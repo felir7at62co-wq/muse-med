@@ -55,7 +55,8 @@ export async function withRegisteredJobs(run,{scope='gen.read',contributions=[]}
    const headers={authorization:'Bearer '+token,'content-type':'application/json',accept:'application/json, text/event-stream'};
    if(modern)Object.assign(headers,{'mcp-protocol-version':version,'mcp-method':method,...method==='tools/call'?{'mcp-name':params.name}:{}});
    const body=JSON.stringify({jsonrpc:'2.0',id:++id,method,params:modern?{...params,_meta:meta}:params});
-   const answer=await handle({method:'POST',headers,body});
+   const prepared=await handle({method:'POST',headers,body});
+   const answer=prepared.beforeReply?.()??prepared;
    return {status:answer.status,body:JSON.parse(answer.body)};
   }
   function snapshot(){

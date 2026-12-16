@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/console-data-station-reads/guide.md
+/:
+  en: 5939f253b975f6b8
+  zh: a814afcc45c87233
+/console-data-station-reads-require-the-station:
+  en: e0e44f827d534171
+  zh: 9c63498021cf6b9f
+/console-data-station-reads-require-the-station/change:
+  en: 6aab8225efbcd44a
+  zh: 7e8d04dfbcf34821
+/console-data-station-reads-require-the-station/migration:
+  en: b3a4737590d3691f
+  zh: 89ff303f240aaa96

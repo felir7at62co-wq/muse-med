@@ -820,7 +820,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[ToolCallId](subsystems/core.zh.md)
 
-来源：[`packages/host/muse-account/src/types.ts:712`](../packages/host/muse-account/src/types.ts)
+来源：[`packages/host/muse-account/src/types.ts:732`](../packages/host/muse-account/src/types.ts)
 
 <a id="muse-accountconnector-token-masked--log-only"></a>
 
@@ -6996,7 +6996,7 @@ SHA-256: `64ed5eddf8de105f6be51b856a2827c26b900ca3a19605c7331deb356ba72cf8`
 
 SHA-256: `74c6eceb2856990df79a86a0c9cc1c66afe08dbbe4587531df9351f96475050b`
 
-来源：[`packages/host/muse-account/src/types.ts:712`](../packages/host/muse-account/src/types.ts)
+来源：[`packages/host/muse-account/src/types.ts:732`](../packages/host/muse-account/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

@@ -7,7 +7,7 @@ import { createPortal } from 'react-dom'
 import { ACCENT_INKS, INKS } from './inks.js'
 import { ArrowUpIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, ClockIcon, SearchIcon } from './icons.js'
 import { BotAvatar } from './mark.js'
-import { accentIn, BACKGROUND_STARTS, deriveThemeMode, moveBasics, themesOf, effectsOf, flatWidthOf, layoutOf, thinkingShown, widthOf, MESSAGE_WIDTH } from './themes.js'
+import { accentIn, BACKGROUND_STARTS, deriveThemeMode, moveBasics, themesOf, effectsOf, flatWidthOf, layoutOf, thinkingShown, widthOf, MESSAGE_WIDTH, selectedThemeId } from './themes.js'
 import { parseVscodeTheme } from './vscode-theme-import.js'
 import { backgroundPaint, DEFAULT_APPEARANCE_CHANGE, leaveSafeAppearance, onSafeAppearance, pictureUrl, safeAppearance, triggerColorMorph } from './appearance.js'
 import { call } from './api.js'
@@ -227,7 +227,7 @@ function OwnThemeActions({ id, theme, prefs, actions, run }) {
 function ThemeSection({ prefs, actions, run, Section, Row, Choice, ownWindow, dshRows }) {
   const dark = useDarkMode()
   const themes = themesOf(prefs)
-  const current = themes[prefs.theme] ? prefs.theme : 'deepseek'
+  const current = selectedThemeId(themes, prefs.theme)
   const appearance = readAppearance(prefs.appearance)
   const pick = (id) => { triggerColorMorph(); return run(actions.setPrefs({ theme: id })) }
   const ownCount = Object.values(themes).filter(theme => theme.own).length
@@ -296,7 +296,7 @@ function ThemeSection({ prefs, actions, run, Section, Row, Choice, ownWindow, ds
 export function ColorsSection({ prefs, actions, run, Section, Row, Choice }) {
   const dark = useDarkMode()
   const themes = themesOf(prefs)
-  const current = themes[prefs.theme] ? prefs.theme : 'deepseek'
+  const current = selectedThemeId(themes, prefs.theme)
   const theme = themes[current]
   const [mode, setMode] = useState(() => (dark ? 'dark' : 'light'))
   useEffect(() => { setMode(dark ? 'dark' : 'light') }, [dark])

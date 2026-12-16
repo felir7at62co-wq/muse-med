@@ -12,7 +12,7 @@ import {createGenRelay} from './gen-relay.mjs';
 import {createJubianGen} from './jubian-gen.mjs';
 import {openVideoProjectStore} from './video-projects-store.mjs';
 
-test('a malformed supplier receipt records the same unpriced amount before and after a ledger failure and restart',async t=>{
+test('a malformed supplier receipt leaves the job uncertain with the same hold before and after a ledger failure and restart',async t=>{
  const results=[];
  for(const interrupted of [false,true])await t.test(interrupted?'interrupted ledger write':'normal settlement',async child=>{
   const root=await mkdtemp(join(tmpdir(),'muse-final-generation-cost-'));
@@ -54,21 +54,22 @@ test('a malformed supplier receipt records the same unpriced amount before and a
   assert.equal(status,202);
   await settled.promise;
   const job=store.get(receipt.job_id);
-  assert.equal(job.status,'failed');assert.equal(job.error_kind,'upstream_failed');
-  assert.equal(job.quote_fen,200);assert.equal(job.cost_fen,null);assert.equal(job.cost_state,'unpriced');
-  assert.match(job.cost_basis,/供应商可能已扣费/);
-  assert.equal(ledger.wallet('p:acct').held,interrupted?2000000:0);
+  // A 200 answer without a task id does not show whether the supplier accepted the request, so the job stays uncertain and keeps its hold.
+  assert.equal(job.status,'uncertain');assert.equal(job.error_kind,'uncertain');
+  assert.equal(job.quote_fen,200);assert.match(job.cost_basis,/结果不确定，可能已扣费/);
+  assert.equal(JSON.parse(job.attempts_json).at(-1).diagnostic.admission,'unknown');
+  assert.equal(ledger.wallet('p:acct').held,2000000);
   if(injection){injection.exec('DROP TRIGGER fail_settlement');injection.close();injection=undefined;}
   await close();await open();
   const wallet=ledger.wallet('p:acct'),charge=ledger.charge('gen:acct:'+requestId),clip=projects.clipByJob(receipt.job_id);
-  assert.equal(wallet.held,0);assert.equal(wallet.spent,0);
-  assert.equal(charge.micros,0);assert.equal(charge.basis,'unpriced');
-  assert.equal(clip.state,'failed');assert.equal(clip.cost_fen,null);assert.equal(clip.cost_state,'unpriced');
+  assert.equal(wallet.held,2000000);assert.equal(wallet.spent,0);
+  assert.equal(charge.state,'held');assert.equal(charge.settledAt,null);
+  assert.equal(clip.state,'uncertain');
   await close();await open();
   assert.deepEqual(ledger.wallet('p:acct'),wallet);
   assert.deepEqual(projects.clipByJob(receipt.job_id),clip);
   assert.equal(upstreamCalls,1);
-  results.push({held:wallet.held,spent:wallet.spent,micros:charge.micros,basis:charge.basis});
+  results.push({held:wallet.held,spent:wallet.spent,state:charge.state,clip:clip.state});
  });
  assert.deepEqual(results[0],results[1]);
 });

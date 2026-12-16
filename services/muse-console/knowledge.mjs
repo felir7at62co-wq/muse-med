@@ -81,6 +81,26 @@ export function knowledgeReads(db,page,limit=30){
 const viewerOf=ctx=>({scope:ctx.scope,org:ctx.org?.current?.()??null});
 const docsOf=ctx=>ctx.knowledgePages??null;
 
+// Narrow the existing reader before it hashes or pages through matches. The underlying collection still enforces
+// visibility and guards against copies of private pages across all sources. A text query must not match held text.
+/**
+ * @param {object} ctx Current reader and knowledge sources.
+ * @returns {object|null} Company Markdown view, or null without configured pages.
+ */
+export function companyPages(ctx){
+ const pages=ctx.knowledgePages;
+ if(!pages)return null;
+ const sources=pages.sources().filter(source=>source.default==='company');
+ const ids=new Set(sources.map(source=>source.id));
+ const status=()=>pages.status().filter(entry=>ids.has(entry.id));
+ return {sources:()=>sources,status,
+  page:(viewer,source,path)=>ids.has(source)?pages.page(viewer,source,path):null,
+  pages(viewer){
+   const held=pageHeldFor(ctx);
+   return pages.pages(viewer).filter(page=>ids.has(page.source)&&held(page)===null);
+  }};
+}
+
 /**
  * The pages a markdown page links to that this viewer may read, by the target as written.
  * @param {object} ctx Console context.

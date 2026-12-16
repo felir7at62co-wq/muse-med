@@ -33,7 +33,9 @@ test('a failed collection says why, and credentials saved since then wait for th
  assert.deepEqual([expired.dot,expired.label],['warn','已过期']);
  assert.match(expired.lines[0],/最近一次采集失败：ADX 登录已过期/);assert.match(expired.lines.join(' '),/重新导出 Cookie/);
  const vpn=state(saved(),board(failed('vpn-auth')));
- assert.deepEqual([vpn.dot,vpn.label],['bad','失败']);assert.match(vpn.lines.join(' '),/核对 VPN 账号、密码和配置/);
+ assert.deepEqual([vpn.dot,vpn.label],['warn','等 VPN']);assert.match(vpn.lines.join(' '),/核对 VPN 账号、密码和配置/);
+ assert.deepEqual(['dot','label'].map(key=>state(saved(),board(failed('vpn-down')))[key]),['warn','等 VPN']);
+ assert.deepEqual(['dot','label'].map(key=>state(saved(),board(failed('network')))[key]),['bad','失败']);
  assert.match(state(saved(),board(failed('something-new'))).lines[0],/采集未完成/);
  const again=state(saved({updatedAt:'2026-12-07T03:30:00Z'}),board(failed('login-expired')));
  assert.deepEqual([again.dot,again.label],['off','已更新，等下一次采集']);
@@ -52,7 +54,7 @@ test('the Cookie end date shows, ends the connection past it and warns ahead of 
  const warned=state(soon,board(done),{warnMs:3*86_400_000});
  assert.deepEqual([warned.dot,warned.label],['warn','快到期']);
  // A failure is never hidden behind the warning.
- assert.equal(state(soon,board(failed('vpn-down')),{warnMs:3*86_400_000}).label,'失败');
+ assert.equal(state(soon,board(failed('vpn-down')),{warnMs:3*86_400_000}).label,'等 VPN');
  const past=state(saved({cookieExpiresAt:'2026-12-06T04:00:00Z'}),board(done));
  assert.deepEqual([past.dot,past.label],['warn','已过期']);
  assert.match(past.lines[0],/Cookie 已在 .* 到期/);assert.match(past.lines.join(' '),/重新导出 Cookie/);

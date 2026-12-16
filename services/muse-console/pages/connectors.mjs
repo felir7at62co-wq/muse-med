@@ -1,8 +1,6 @@
 /** Connector pages: one card per connector with a write-only token box, and the record of calls made with the tokens. No script; every dynamic value passes through `escape`. */
 import {escape,number,time,seg,pill,chip,pager} from '../html.mjs';
 import {ACCESS_CONNECTOR,CONNECTORS} from '../connectors.mjs';
-import {ADX_CSS,adxConnectorCard} from './adx-connector.mjs';
-import {SHORTDRAMAS_CSS,shortdramasConnectorCard} from './shortdramas-connector.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
 export const CONNECTORS_CSS=`.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
@@ -25,11 +23,11 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 /**
  * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.
  * A token that states its expiry shows it; within `warnMs` of it the card says 快到期 (never with `warnMs` 0), and past it 已过期.
- * The ADX card and the 短剧创作者中心 card (company-wide, administrators only) follow them when `adx` and `shortdramas` are given.
- * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null,adx?:{credentials:object|null,board:object|null,notice:{text:string,bad:boolean}|null,focused:boolean}|null,shortdramas?:{status:object|null,probe:object|null,notice:{text:string,bad:boolean}|null,focused:boolean}|null}} data Base path, form token, the viewer's states from the gateway, time and warning lead time, focused card, last save error and, for an administrator, what the station says about ADX.
+ * The company ADX and 短剧创作者中心 credentials are not here: they are kept on 数据 → 设置.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway, time and warning lead time, focused card and last save error.
  * @returns {string} Page body.
  */
-export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null,adx=null,shortdramas=null}){
+export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null}){
  const byId=new Map(states.map(item=>[item.id,item]));
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
   const item=byId.get(id),ends=item.state!=='none'&&Number.isSafeInteger(item.expiresAt)?item.expiresAt:null;
@@ -45,8 +43,8 @@ ${access?'<span class="note">剧变 API 控制台 → 个人设置 → 系统访
 ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}
 ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
  }).join('');
- return `<style>${CONNECTORS_CSS}${ADX_CSS}${SHORTDRAMAS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:true,href:base+'/connectors'},{label:'记录',on:false,href:base+'/connectors/calls'}],'连接器')}</div>
-<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}${adx?adxConnectorCard({base,csrf,now,warnMs,...adx}):''}${shortdramas?shortdramasConnectorCard({base,csrf,now,warnMs,...shortdramas}):''}</div>`;
+ return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:true,href:base+'/connectors'},{label:'记录',on:false,href:base+'/connectors/calls'}],'连接器')}</div>
+<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}</div>`;
 }
 
 /**

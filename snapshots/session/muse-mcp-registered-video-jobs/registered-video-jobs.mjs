@@ -110,7 +110,8 @@ export async function apply(ctx) {
         projectWrites = changes()
       }
     }
-    res.writeHead(answer.status, answer.headers).end(answer.body)
+    const final = answer.beforeReply?.() ?? answer
+    res.writeHead(final.status, final.headers).end(final.body)
   })
   ctx.effect(() => async () => {
     server.closeAllConnections()

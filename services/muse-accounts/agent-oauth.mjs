@@ -151,7 +151,7 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   if(typeof current.token!=='string'||!current.token){problem(res,403,'请重新登录后再连接智能体。');return;}
   request.review={id:current.account.id,revision:current.account.revision,login:digest(current.token),nonce:random(32).toString('base64url')};
   const review=`<input type="hidden" name="review" value="${request.review.nonce}">`;
-  const allow=knowledge?(permissions.length>1?'允许以上两项':'允许读取公司知识'):'允许';
+  const allow=permissions.length>2?'允许以上'+permissions.length+'项':knowledge?(permissions.length>1?'允许以上两项':'允许读取公司知识'):'允许';
   const can=permissions.map(name=>`<li>${escape(AGENT_SCOPES[name])}</li>`).join('');
   // A no-referrer form POST arrives with Origin: null. Send just the origin on this same-site form, never the request URL.
   show(res,200,`<h1>允许这个智能体连接 Muse 吗？</h1><p style="overflow-wrap:anywhere">它自己报的名字：<strong>${agent}</strong></p><p style="overflow-wrap:anywhere">允许后会回到：${where}</p><p style="overflow-wrap:anywhere">允许后它能替你（${escape(current.account.username)}）：</p><ul>${can}</ul>`

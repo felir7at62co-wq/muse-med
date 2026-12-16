@@ -9,6 +9,7 @@ import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {JubianGenError,classifyJubianFailure} from './jubian-gen.mjs';
 import {createGenRelay,validateGenModels,DEFAULT_GEN_MODELS,resolveGenConfig,parseGenUnavailable,applyGenUnavailable,parseGenNotes,applyGenNotes,probeVideo,parseVideoProbe} from './gen-relay.mjs';
+import {MediaKitError} from './volc-mediakit.mjs';
 import {DatabaseSync} from 'node:sqlite';
 // The built-in table prices gpt-image-2.6-sunburst at 剧变's flat ¥0.20; tests of token pricing price the head model by its tokens.
 const TOKEN_PRICED=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,models:DEFAULT_GEN_MODELS.image.models.map(m=>m.id!=='gpt-image-2.6-sunburst'?m:
@@ -51,12 +52,12 @@ function fakeJubian({images,submit,status,models=ALL_IDS}={}){
 }
 const success=(extra={})=>async()=>({images:[{url:'https://cdn.jubian.example/out/1.png?token=abc'}],usage:{input:82,output:229,image:0,cached:0},...extra});
 
-async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,probe,models,limits={},offset={ms:0},storeFile,start=true}={}){
+async function setup(t,{jubian=fakeJubian({images:success()}),tos=fakeTos(),mediakit,stopList,credit,viewers,videoProjects,probe,probeVideo=mediaProbe,models,limits={},offset={ms:0},storeFile,start=true}={}){
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-gen-relay-'));
  const now=()=>Date.now()+offset.ms;
  const store=await openGenStore(storeFile??join(root,'generations','generations.sqlite'),{now});
  const pricing=createGenPricing({fetchImpl:async()=>new Response(JSON.stringify(PRICES),{status:200}),onWarn:()=>{}});await pricing.ready();
- const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
+ const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,probeVideo,now,...models?{models}:{},limits:{pollMs:20,pollJitterMs:1,tickMs:10,storageRetryMs:1,closeWaitMs:500,...limits}});
  const recovered=start?relay.start():undefined;
  const server=http.createServer((req,res)=>{void relay.handle(req,res,{path:new URL(req.url,'http://x').pathname,session:{id:req.headers['x-account'],token:'t'},currentSession:()=>({token:'t'})});});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -143,8 +144,10 @@ test('model table and settings validate strictly',()=>{
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  const former=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,cooldownMinutes:15,moveOn:['content_rejected']}});
  assert.deepEqual(Object.keys(former.image),['chain','models'],'a table written for the channel chain still loads; its cool-down and move-on list are ignored');
- assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',imageTotal:60,imagePerAccount:20,jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
+ assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{mediaKit:{total:20,erase:20,upscale:20,perAccount:3},dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',imageTotal:60,imagePerAccount:20,jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
   portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,ffprobe:'ffprobe',mediakitMaxSeconds:600});
+ assert.deepEqual(resolveGenConfig({MUSE_GEN_MEDIAKIT_TOTAL:'60',MUSE_GEN_MEDIAKIT_ERASE:'50',MUSE_GEN_MEDIAKIT_UPSCALE:'20',MUSE_GEN_MEDIAKIT_PER_ACCOUNT:'10'},{accountFile:'/a/b.json'}).mediaKit,{total:60,erase:50,upscale:20,perAccount:10});
+ for(const bad of ['0','excess','1e2','501','1.5'])assert.throws(()=>resolveGenConfig({MUSE_GEN_MEDIAKIT_TOTAL:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_MEDIAKIT_TOTAL/);
  assert.throws(()=>resolveGenConfig({MUSE_GEN_THUMBS:'maybe'},{accountFile:'/a/b.json'}),/MUSE_GEN_THUMBS/);
  assert.equal(resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:'30'},{accountFile:'/a/b.json'}).refusedHoldMs,1800000);
  for(const bad of ['0','10081','1.5','soon',''])assert.throws(()=>resolveGenConfig({MUSE_GEN_REFUSED_HOLD_MINUTES:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_REFUSED_HOLD_MINUTES/);
@@ -483,7 +486,9 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  mode='quota';
  const a=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(a.state,'failed');assert.equal(a.error.kind,'upstream_unavailable');
- assert.equal(a.error.text,'出视频模型 doubao-seedance-2-0-260128 暂时不可用（余额或额度不足），可以换一个模型再试');
+ assert.equal(a.error.text,'供应商未接受这次请求；可核实的原因见诊断信息。');
+ assert.deepEqual({code:a.error.diagnostic.code,admission:a.error.diagnostic.admission,http_status:a.error.diagnostic.http_status},
+  {code:'VIDEO_BALANCE_OR_QUOTA',admission:'refused',http_status:402});
  assert.ok(a.error.alternatives.length>=1);assert.ok(a.error.alternatives.every(item=>item.id!=='doubao-seedance-2-0-260128'&&item.price.unit==='second'));
  assert.ok(a.error.alternatives.every(item=>item.price.by_resolution!==null&&typeof item.price.by_resolution==='object'),'each alternative carries its price per resolution');
  assert.deepEqual({fen:a.cost.fen,state:a.cost.state},{fen:0,state:'exact'});
@@ -497,10 +502,11 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
 });
 
 test('MediaKit upscale and erase quote Muse\'s source length at Volcengine list prices and settle at MediaKit\'s output; both name our signed source',async t=>{
+ let durationSec=12.4;
  const calls=[];
  const mediakit={async submitUpscale(input){calls.push(['upscale',input]);return {taskId:'mk-1'};},async submitErase(input){calls.push(['erase',input]);return {taskId:'mk-2'};},
   async status(kind){return {state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:kind==='upscale'?12.4:8};}};
- const s=await setup(t,{mediakit});
+ const s=await setup(t,{mediakit,probeVideo:async()=>({durationSec,frames:Math.round(durationSec*25)})});
  const upload=await s.call('POST','/api/muse/gen/upload',{body:{kind:'video',mime:'video/mp4',bytes:5_000_000,sha256:'b'.repeat(64)}});
  s.tos.objects.set(s.tos.puts[0].key,{bytes:5_000_000,contentType:'video/mp4'});
  const quote=await s.call('POST','/api/muse/gen/upscale/quote',{body:{source:upload.body.ref,source_seconds:12.4}});
@@ -511,6 +517,8 @@ test('MediaKit upscale and erase quote Muse\'s source length at Volcengine list 
  assert.ok(s.logs.includes(`[muse-gen] job ${up.job_id} output frame rate and size unreadable (no probe configured); charged at the quoted frame rate and 1080p`));
  assert.ok(s.logs.some(line=>new RegExp(`^\\[muse-gen\\] job ${up.job_id} upscale done at \\d{4}-\\d\\d-\\d\\dT[0-9:.]+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$`).test(line)),'a finished job logs when it finished and how long it took');
  assert.equal(calls[0][1].resolution,'1080p');assert.equal(calls[0][1].clientToken,up.job_id);assert.match(calls[0][1].videoUrl,/X-Tos-Signature/);
+ assert.equal(s.tos.signed[0].expiresSec,6*3600);
+ durationSec=8;
  const er=await s.settled((await s.call('POST','/api/muse/gen/erase',{body:{request_id:'e1',source:upload.body.ref,source_seconds:8,region:{x:0,y:0.7,w:1,h:0.2},carded:false}})).body.job_id);
  assert.equal(er.state,'done');assert.deepEqual(er.cost,{fen:14,yuan:'0.14',state:'exact',basis:'MediaKit 字幕擦除精细化版，按火山输出 8 秒'});
  assert.deepEqual(calls[1][1].region,{x:0,y:0.7,w:1,h:0.2});
@@ -652,6 +660,196 @@ test('Muse\'s reading prices a job while it agrees with the gateway\'s; past 1 s
  assert.equal((await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'r1',source:ref,source_seconds:20,carded:false}})).status,202);
  const changed=await s.call('POST','/api/muse/gen/upscale',{body:{request_id:'r1',source:ref,source_seconds:20.4,carded:false}});
  assert.deepEqual([changed.status,changed.body.code],[409,'request_conflict'],'a retry carries the same reading');
+});
+
+const mediaProbe=async()=>({durationSec:8,frames:200});
+const mediaSuccess={state:'succeeded',resultUrl:'https://mediakit.example/out.mp4',durationSec:8};
+async function mediaSource(s,account='acct'){
+ const upload=await s.call('POST','/api/muse/gen/upload',{account,body:{kind:'video',mime:'video/mp4',bytes:1000,sha256:'b'.repeat(64)}});
+ assert.equal(upload.status,200);
+ s.tos.objects.set(s.tos.puts.at(-1).key,{bytes:1000,contentType:'video/mp4'});
+ return upload.body.ref;
+}
+
+test('MediaKit retries a rate-limit refusal from the stored queue after the gateway restarts',async t=>{
+ const tokens=[],holds=[],charges=[],offset={ms:0},tos=fakeTos();
+ const credit={reconcileGenHolds(){},genHold(input){holds.push(input.requestId);},genSettle(row){charges.push(row.request_id);}};
+ const mediakit={
+  async submitErase({clientToken}){
+   tokens.push(clientToken);
+   if(tokens.length===1)throw new MediaKitError('submitErase','throttled',{status:429,retryAfterMs:60_000});
+   return {taskId:'mk-1'};
+  },
+  async status(){return mediaSuccess;},
+ };
+ const first=await setup(t,{mediakit,tos,offset,credit,probeVideo:mediaProbe});
+ const source=await mediaSource(first);
+ const receipt=(await first.call('POST','/api/muse/gen/erase',{body:{request_id:'retry',source_seconds:8,source,carded:false}})).body;
+ await waitFor(()=>tokens.length===1&&first.store.get(receipt.job_id)?.status==='queued');
+ assert.ok(JSON.parse(first.store.get(receipt.job_id).params_json).mediaKitRetryAt>Date.now());
+ assert.deepEqual(charges,[]);
+ await first.relay.close();
+ const resumed=await setup(t,{mediakit,tos,offset,credit,probeVideo:mediaProbe,storeFile:join(first.root,'generations','generations.sqlite')});
+ assert.equal(resumed.recovered.queued,1);
+ assert.equal((await resumed.job(receipt.job_id)).state,'queued');
+ assert.deepEqual(tokens,[receipt.job_id]);
+ offset.ms=61_000;
+ assert.equal((await resumed.settled(receipt.job_id)).state,'done');
+ assert.deepEqual(tokens,[receipt.job_id,receipt.job_id]);
+ assert.deepEqual([holds,charges],[['retry'],['retry']]);
+ assert.deepEqual(tos.signed.map(item=>item.expiresSec),[21600,21600]);
+});
+
+test('MediaKit limits accepted tasks by kind and in total until a provider task completes',async t=>{
+ const submitted=[],ready=new Set();
+ const start=kind=>async({clientToken})=>{submitted.push({kind,clientToken});return {taskId:clientToken};};
+ const mediakit={submitUpscale:start('upscale'),submitErase:start('erase'),async status(_kind,id){return ready.has(id)?mediaSuccess:{state:'running'};}};
+ const s=await setup(t,{mediakit,probeVideo:mediaProbe,limits:{mediaKit:{total:2,erase:1,upscale:2,perAccount:2}}});
+ const source=await mediaSource(s);
+ const submit=async(kind,request_id)=>(await s.call('POST','/api/muse/gen/'+kind,{body:{source_seconds:8,source,request_id,carded:false}})).body.job_id;
+ const eraseA=await submit('erase','erase-a'),eraseB=await submit('erase','erase-b');
+ const upscaleA=await submit('upscale','up-a'),upscaleB=await submit('upscale','up-b');
+ await waitFor(()=>submitted.length===2);
+ assert.deepEqual(submitted.map(row=>row.clientToken),[eraseA,upscaleA]);
+ assert.deepEqual([(await s.job(eraseB)).state,(await s.job(upscaleB)).state],['queued','queued']);
+ ready.add(eraseA);
+ await waitFor(()=>submitted.length===3);
+ assert.equal(submitted[2].clientToken,eraseB);
+ assert.equal((await s.job(upscaleB)).state,'queued');
+ ready.add(upscaleA);
+ await waitFor(()=>submitted.length===4);
+ assert.equal(submitted[3].clientToken,upscaleB);
+});
+
+test('MediaKit account caps apply across both tools and leave room for a second account',async t=>{
+ const submitted=[],ready=new Set();
+ const start=async({clientToken})=>{submitted.push(clientToken);return {taskId:clientToken};};
+ const mediakit={submitUpscale:start,submitErase:start,async status(_kind,id){return ready.has(id)?mediaSuccess:{state:'running'};}};
+ const s=await setup(t,{mediakit,probeVideo:mediaProbe,limits:{mediaKit:{total:3,erase:3,upscale:3,perAccount:1}}});
+ const first=await mediaSource(s),second=await mediaSource(s,'another');
+ const submit=async(kind,request_id,account,source)=>{
+  const receipt=await s.call('POST','/api/muse/gen/'+kind,{account,body:{source_seconds:8,source,request_id,carded:false}});
+  assert.equal(receipt.status,202);
+  return receipt.body.job_id;
+ };
+ const a=await submit('erase','a','acct',first);
+ const b=await submit('upscale','b','acct',first);
+ const c=await submit('upscale','c','another',second);
+ await waitFor(()=>submitted.includes(c));
+ assert.deepEqual(submitted,[a,c]);
+ assert.equal((await s.job(b)).state,'queued');
+ ready.add(a);
+ await waitFor(()=>submitted.includes(b));
+});
+
+test('the same media entry offers a choice only while the shared slots are confirmed full',async t=>{
+ const accepted=[],holds=[];
+ const states=new Map();
+ const submit=async({clientToken})=>{accepted.push(clientToken);return {taskId:clientToken};};
+ const mediakit={submitErase:submit,submitUpscale:submit,async status(_kind,id){
+  const state=states.get(id);
+  if(state==='network')throw new MediaKitError('status','network');
+  return state==='done'?mediaSuccess:{state:'running'};
+ }};
+ const credit={reconcileGenHolds(){},genHold(row){holds.push(row.requestId);},genSettle(){}};
+ const s=await setup(t,{mediakit,credit,probeVideo:mediaProbe,limits:{mediaKit:{total:2,erase:2,upscale:2,perAccount:1}}});
+ const source={};
+ for(const acc of ['erase-owner','scale-owner','choice-owner','retry-owner'])source[acc]=await mediaSource(s,acc);
+ const send=(kind,account,request_id,offer=true)=>s.call('POST','/api/muse/gen/'+kind+(offer?'?capacity=offer':''),{
+  account,body:{source_seconds:8,source:source[account],request_id,carded:true}});
+ const erase=await send('erase','erase-owner','erase');
+ const upscale=await send('upscale','scale-owner','scale');
+ assert.equal(erase.status,202);assert.equal(upscale.status,202);
+ assert.equal(erase.body.media_capacity.limit,2);
+ assert.equal(erase.body.media_queue.provider_accepted,null);
+ await waitFor(()=>s.relay.status().mediaKit.confirmed===2);
+ const full=await s.call('GET','/api/muse/gen/media-capacity',{account:'choice-owner'});
+ assert.equal(full.status,200);assert.deepEqual([full.body.occupied,full.body.available,full.body.state],[2,0,'full']);
+ for(const kind of ['erase','upscale']){
+  const choice=await send(kind,'choice-owner',kind+'-choice');
+  assert.equal(choice.status,409);assert.equal(choice.body.code,'mediakit_shared_capacity');assert.match(choice.body.reason,/剧变/);
+  assert.equal(choice.body.media_capacity.state,'full');
+  assert.equal(choice.body.media_options.jubian.operation,kind==='erase'?'erase_subtitle':'upscale');
+  assert.equal(choice.body.media_options.jubian.quote,null);assert.ok(choice.body.media_options.muse.basis);
+  assert.equal(s.store.byRequest('choice-owner',kind+'-choice'),undefined);
+ }
+ assert.deepEqual(holds,['erase','scale']);
+ const repeats=await send('erase','erase-owner','erase');
+ assert.equal(repeats.body.job_id,erase.body.job_id);
+ const personal=await send('upscale','erase-owner','personal');
+ assert.equal(personal.status,202);
+ const wait=await send('upscale','choice-owner','upscale-choice',false);
+ assert.equal(wait.status,202);
+ assert.equal(s.store.get(wait.body.job_id).status,'queued');
+ assert.deepEqual(wait.body.media_queue,{provider_accepted:false,earlier_waiting:1});
+ assert.equal(wait.body.media_capacity.own_waiting,1);
+ assert.deepEqual((await s.job(wait.body.job_id,'choice-owner')).media_queue,wait.body.media_queue);
+ assert.equal((await s.call('GET','/api/muse/gen/jobs/'+wait.body.job_id,{account:'retry-owner'})).status,403);
+ states.set(upscale.body.job_id,'network');
+ await waitFor(()=>s.relay.status().mediaKit.confirmed===1);
+ const uncertainCapacity=await s.call('GET','/api/muse/gen/media-capacity',{account:'retry-owner'});
+ assert.equal(uncertainCapacity.body.state,'unconfirmed');
+ const unconfirmed=await send('erase','retry-owner','network');
+ assert.equal(unconfirmed.status,202);
+ assert.equal(s.store.get(unconfirmed.body.job_id).status,'queued');
+ assert.equal(accepted.length,2,'a failed query keeps its slot reserved for Muse');
+ states.set(upscale.body.job_id,'done');
+ await waitFor(()=>accepted.includes(wait.body.job_id));
+ assert.ok(s.relay.status().mediaKit.peak>=2);assert.ok(s.relay.status().mediaKit.fullCount>=1);
+ states.set(erase.body.job_id,'done');
+ states.set(wait.body.job_id,'done');
+ states.set(unconfirmed.body.job_id,'done');
+ states.set(personal.body.job_id,'done');
+ await s.settled(personal.body.job_id,'erase-owner');
+ const restored=await send('erase','choice-owner','erase-choice');
+ assert.equal(restored.status,202);
+ assert.deepEqual(holds,['erase','scale','personal','upscale-choice','network','erase-choice']);
+});
+
+test('MediaKit polling survives intermittent 404 and throttling, and never publishes a frame mismatch',async t=>{
+ const replies=['not_found','not_found','running','not_found','throttled','not_found','done'];
+ const mediakit={async submitErase(){return {taskId:'mk-1'};},async status(){
+  const reply=replies.shift();
+  if(reply==='running')return {state:'running'};
+  if(reply==='done')return mediaSuccess;
+  throw new MediaKitError('status',reply);
+ }};
+ const probes=[];
+ const probeVideo=async(_tos,key)=>{probes.push(key);return {durationSec:8,frames:key.includes('/out/')?197:200};};
+ const s=await setup(t,{mediakit,probeVideo,limits:{pollMs:5}});
+ const source=await mediaSource(s);
+ const id=(await s.call('POST','/api/muse/gen/erase',{body:{source_seconds:8,source,request_id:'mismatch',carded:false}})).body.job_id;
+ const failed=await s.settled(id);
+ assert.equal(failed.state,'failed');
+ assert.deepEqual(failed.error,{kind:'media_verification_failed',text:'成片的视频帧数与原片不符，请联系管理员核对'});
+ assert.deepEqual(failed.outputs,[]);
+ assert.equal(failed.cost.fen,0);
+ assert.deepEqual(replies,[]);
+ assert.equal(probes.length,2);
+ const ref='go_'+id.slice(3)+'_0';
+ assert.equal((await s.call('POST','/api/muse/gen/media',{body:{refs:[ref]}})).body.items[0].ok,false);
+});
+
+test('MediaKit queue expiration releases the hold while ambiguous submits stay uncertain',async t=>{
+ const offset={ms:0},attempts=[];
+ const mediakit={async submitErase(){
+  attempts.push('submit');
+  if(attempts.length===1)throw new MediaKitError('submitErase','throttled',{status:429,retryAfterMs:1000});
+  throw new MediaKitError('submitErase','network',{uncertain:true});
+ }};
+ const s=await setup(t,{mediakit,offset,limits:{mediakitDeadlineMs:800}});
+ const source=await mediaSource(s);
+ const submit=async(request_id)=>(await s.call('POST','/api/muse/gen/erase',{body:{source_seconds:8,source,request_id,carded:false}})).body.job_id;
+ const expires=await submit('expire');
+ await waitFor(()=>attempts.length===1&&s.store.get(expires)?.status==='queued');
+ offset.ms=1200;
+ const expired=await s.settled(expires);
+ assert.equal(expired.state,'failed');
+ assert.equal(expired.cost.fen,0);
+ assert.match(expired.error.text,/尚未提交/);
+ const unknown=await s.settled(await submit('unknown'));
+ assert.equal(unknown.state,'uncertain');
+ assert.equal(attempts.length,2);
 });
 
 test('media links: owner, viewers, readiness, thumbnails and unknown refs',async t=>{
@@ -906,18 +1104,20 @@ test('a finished video whose output was not stored reads its task again for a fr
  assert.ok(s.logs.some(line=>/output not stored; reading the task again in 0 s \(1 of 2\)/.test(line)));
 });
 
-test('a finished video whose output is never stored ends failed, keeps its charge and is recorded for a refund',async t=>{
+test('a finished video whose output is never stored ends failed, keeps the gateway amount and asks for the original and its charge to be checked',async t=>{
  let reads=0;
  const tos=fakeTos();tos.fetchFromUrl=async()=>{throw Object.assign(Error('tos down'),{code:'server_error'});};
  const jubian=fakeJubian({submit:async()=>({taskId:'cgt-l'}),status:async()=>({state:'succeeded',resultUrl:`https://ark.example/v.mp4?sig=${++reads}`,tokens:50639,durationSec:5.04})});
  const s=await setup(t,{jubian,tos,limits:{refetchTries:2,refetchMs:30}});
  const sent=await s.call('POST','/api/muse/gen/video',{body:{request_id:'l1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',carded:false}});
  const lost=await s.settled(sent.body.job_id);
- assert.equal(lost.state,'failed');assert.equal(lost.error.kind,'storage_failed');assert.match(lost.error.text,/管理员会按供应商实收核对退款/);
+ assert.equal(lost.state,'failed');assert.equal(lost.error.kind,'storage_failed');
+ assert.equal(lost.error.text,'供应商报告任务完成，但成品传输或存储失败；请核对原单及费用。');assert.doesNotMatch(lost.error.text,/退款/);
+ assert.deepEqual({code:lost.error.diagnostic.code,stage:lost.error.diagnostic.stage},{code:'VIDEO_OUTPUT_STORAGE',stage:'output_storage'});
  assert.equal(reads,3,'the first read and two more');
  assert.equal(lost.cost.fen,233);
  assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).output_lost,true);
- assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; charged 233 fen, recorded for a refund/.test(line)));
+ assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; gateway amount 233 fen \(\w+\); supplier charge requires reconciliation/.test(line)));
  assert.ok(s.logs.some(line=>/^\[muse-gen\] job gj_\w+ video failed storage_failed at \S+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$/.test(line)));
 });
 
@@ -1642,7 +1842,7 @@ test('videoModels lists every video model with the durations, resolutions and ra
 });
 
 
-test('#58 a terminal clip write recovers through the original receipt without new paid work',async t=>{
+test('#58 a terminal clip write recovers through an ordinary repeat of the original request without new paid work; a receipt lookup only reads',async t=>{
  const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
  let s;t.after(async()=>{if(s)await s.relay.close();projects.close();});
  const project=projects.createProject({owner:'acct',name:'合成原单终态'}),episode=projects.createEpisode({project_id:project.id,number:1});
@@ -1664,6 +1864,9 @@ test('#58 a terminal clip write recovers through the original receipt without ne
  assert.equal(projects.clipByJob(id).state,'running');
  const receipt=await s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
  assert.equal(receipt.status,202);assert.equal(receipt.body.job_id,id);assert.equal(receipt.body.state,'done');
+ assert.equal(projects.clipByJob(id).state,'running','a receipt lookup only reads');
+ const repeat=await s.call('POST','/api/muse/gen/video',{body});
+ assert.equal(repeat.status,202);assert.equal(repeat.body.job_id,id);assert.equal(repeat.body.state,'done');
  const repaired=projects.clipByJob(id);assert.equal(repaired.state,'done');
  await s.job(id);await s.call('GET','/api/muse/gen/jobs');
  assert.deepEqual(projects.clipByJob(id),repaired);assert.deepEqual(s.store.get(id),before.record);
@@ -1755,4 +1958,65 @@ test('T04 recorded provider facts use the same authorized HTTP and Agent owner r
  allowed=false;
  const denied=await s.call('GET','/api/muse/gen/jobs/'+id,{account:'lead'});assert.equal(denied.status,403);assert.equal(denied.body.provider_observation,undefined);
  assert.deepEqual(s.store.get(id),before);assert.equal(s.jubian.calls.length,0,'readback adds no provider traffic or submissions');
+});
+
+test('MediaKit rejects unreadable and short output after a storage retry and releases the actual hold',async t=>{
+ const ledger=createCreditStore(new DatabaseSync(':memory:'),{migrate:true});
+ t.after(()=>ledger.close());
+ const credit=createCredit({store:ledger,accounts:{ownerId:'acct',get:id=>({id}),list:()=>[{id:'acct'}]},mode:()=>'enforce'});
+ credit.transfer({actor:'acct',requestId:'fund-media',from:'company',to:'p:acct',fen:10000,via:'console'});
+ const tos=fakeTos(),copy=tos.fetchFromUrl,before=ledger.wallet('p:acct');
+ let reads=0,attempts=0;
+ const mediakit={async submitUpscale({clientToken}){return {taskId:clientToken};},async status(){reads++;return mediaSuccess;}};
+ tos.fetchFromUrl=async(...args)=>{if(!attempts++)throw Error('temporary');return copy(...args);};
+ const probeVideo=async(_tos,key)=>{
+  if(!key.includes('/out/'))return mediaProbe();
+  if(attempts===2)return {durationSec:7.9,frames:200};
+  throw Error('private probe details');
+ };
+ const s=await setup(t,{credit,tos,mediakit,probeVideo,limits:{storageAttempts:1,refetchMs:20}});
+ const source=await mediaSource(s);
+ for(const [request_id,reason] of [['short','时长与原片不符'],['broken','无法读取']]){
+  const receipt=await s.call('POST','/api/muse/gen/upscale',{body:{source,source_seconds:8,request_id,carded:false}});
+  assert.equal(receipt.status,202);
+  const key='gen:acct:'+request_id;
+  assert.equal(ledger.charge(key).state,'held');
+  const result=await s.settled(receipt.body.job_id);
+  assert.equal(result.error.kind,'media_verification_failed');
+  assert.ok(result.error.text.includes(reason));
+  assert.deepEqual(result.outputs,[]);
+  assert.equal(ledger.charge(key).state,'released');
+  assert.deepEqual(ledger.wallet('p:acct'),before);
+ }
+ assert.equal(reads,3);
+ assert.equal(s.relay.status().mediaKit.tracked,0);
+});
+
+test('the default twenty slots serve both methods and a duplicate racing for the last slot gets its receipt',async t=>{
+ const blocked=Promise.withResolvers(),resume=Promise.withResolvers();
+ let pause=false,started=0;
+ const submit=async({clientToken})=>{started++;return {taskId:clientToken};};
+ const mediakit={submitErase:submit,submitUpscale:submit,async status(){return {state:'running'};}};
+ const stopList={async check(){if(pause){pause=false;blocked.resolve();await resume.promise;}}};
+ const s=await setup(t,{mediakit,stopList});
+ const send=async(index,offer=false)=>{
+  const account='member-'+index,source=await mediaSource(s,account);
+  const path='/api/muse/gen/'+(index%2?'erase':'upscale')+(offer?'?capacity=offer':'');
+  return ()=>s.call('POST',path,{account,body:{source,source_seconds:8,request_id:'media-'+index,carded:false}});
+ };
+ for(let i=0;i<19;i++)assert.equal((await (await send(i))()).status,202);
+ const last=await send(19,true);
+ pause=true;
+ const racing=last();
+ await blocked.promise;
+ try{
+  const first=await last();
+  assert.equal(first.status,202);
+  await waitFor(()=>s.relay.status().mediaKit.confirmed===20);
+  resume.resolve();
+  assert.equal((await racing).body.job_id,first.body.job_id);
+ }finally{resume.resolve();}
+ const next=await send(20,true);
+ assert.equal((await next()).body.code,'mediakit_shared_capacity');
+ assert.equal(started,20);
 });

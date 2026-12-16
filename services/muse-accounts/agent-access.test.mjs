@@ -24,7 +24,7 @@ test('only a working account with a verified Feishu identity may connect agents'
  assert.equal(mayConnectAgents({id:'a',disabled:true,feishuIdentities:[{appId:'cli_x',openId:'ou_a'}]}),false);
  assert.equal(mayConnectAgents({id:'a',disabled:false,feishuIdentities:[{appId:'cli_x',openId:'ou_a'}]}),true);
  assert.equal(DEFAULT_SCOPE,'gen.read');
- assert.deepEqual(Object.keys(AGENT_SCOPES),[DEFAULT_SCOPE,'knowledge.read']);
+ assert.deepEqual(Object.keys(AGENT_SCOPES),['novel.use','data.read',DEFAULT_SCOPE,'knowledge.read']);
 });
 
 test('a connection issues a credential pair once and the store keeps only digests',()=>{

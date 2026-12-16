@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/shortdramas-snapshots/guide.md
+/:
+  en: ca74e3ab914be8ad
+  zh: 178e7f7726db4f00
+/short-drama-creator-center-saved-rankings:
+  en: a407d8fd1f17a2a8
+  zh: 7bb028676a5e5f14
+/short-drama-creator-center-saved-rankings/change:
+  en: 7efafab84675600d
+  zh: 87d41d8d2999c516
+/short-drama-creator-center-saved-rankings/migration:
+  en: 1a18e1f0432225c0
+  zh: 0ddf8639b9db1061

@@ -39,8 +39,10 @@ export function createFiles({storage, log = () => {}}) {
     const range = rangeOf(request.headers.range, info.size);
     if (range === 'unsatisfiable') return plain(416, 'range not satisfiable\n', {'content-range': `bytes */${info.size}`});
     const {from, to} = range ?? {from: 0, to: info.size - 1};
-    response.writeHead(range ? 206 : 200, {'content-type': 'video/mp4', 'content-length': info.size ? to - from + 1 : 0, 'accept-ranges': 'bytes',
-      'cache-control': 'private, no-store', 'content-disposition': `attachment; filename="${opened.key.split('/').slice(-3).join('-')}"`,
+    const novel = opened.key.startsWith('novels/') && opened.key.endsWith('.txt');
+    response.writeHead(range ? 206 : 200, {'content-type': novel ? 'text/plain; charset=utf-8' : 'video/mp4', 'content-length': info.size ? to - from + 1 : 0, 'accept-ranges': 'bytes',
+      ...(novel ? {'x-content-type-options': 'nosniff'} : {}),
+      'cache-control': 'private, no-store', 'content-disposition': `attachment; filename="${novel ? opened.key.split('/').at(-1) : opened.key.split('/').slice(-3).join('-')}"`,
       ...(range ? {'content-range': `bytes ${from}-${to}/${info.size}`} : {})});
     if (request.method === 'HEAD' || !info.size) return response.end();
     try { await pipeline(createReadStream(opened.path, {start: from, end: to}), response); } catch (error) {

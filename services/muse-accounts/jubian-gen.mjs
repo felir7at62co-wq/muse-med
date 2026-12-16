@@ -210,7 +210,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    * @param {string} taskId Provider task id.
    * @param {object} [options] `{signal}`.
    * @returns {Promise<{state:'queued'|'running'|'succeeded'|'failed'|'output_unavailable', unconfirmed?:true, resultUrl?:string, tokens?:number, durationSec?:number, errorCode?:string}>} A conflicting in-progress reply cannot confirm the requested task.
-   * @throws {JubianGenError} `not_found` for an unknown task, or another classified failure.
+   * @throws {JubianGenError} `not_found` for an unknown task, `bad_response` for a finished reply naming another task, or another classified failure.
    */
   async videoStatus(taskId,{signal}={}){
    if(typeof taskId!=='string'||!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new JubianGenError('rejected');
@@ -221,7 +221,8 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    const usage=plain(value.usage)?value.usage:{};
    const tokens=Number.isSafeInteger(usage.completion_tokens)?usage.completion_tokens:Number.isSafeInteger(usage.total_tokens)?usage.total_tokens:undefined;
    const code=providerCode(value);
-   if((value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId))throw new JubianGenError('bad_response',{status:200});
+   const otherTask=(value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId);
+   if(otherTask&&raw!=='queued'&&raw!=='running')throw new JubianGenError('bad_response',{status:200});
    if(raw==='succeeded'){
     const url=plain(value.content)?value.content.video_url:value.video_url;
     if(typeof url!=='string'||!/^https?:\/\//i.test(url)||url.length>4096)return {state:'output_unavailable',...tokens===undefined?{}:{tokens}};
@@ -229,7 +230,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    }
    if(['failed','cancelled','canceled','expired'].includes(raw))return {state:'failed',...code?{errorCode:code}:{},diagnostic:providerDetails(value),...tokens===undefined?{}:{tokens}};
    if(raw==='queued'||raw==='running'){
-    const conflict=value.success===false||value.error||(value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId);
+    const conflict=value.success===false||value.error||otherTask;
     return conflict?{state:raw,unconfirmed:true}:{state:raw,...Number.isFinite(value.progress)&&value.progress>=0&&value.progress<=1?{progress:value.progress}:{}};
    }
    throw new JubianGenError('bad_response',{status:200});

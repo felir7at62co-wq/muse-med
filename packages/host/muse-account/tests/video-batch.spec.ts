@@ -920,7 +920,7 @@ it('names each shot\'s portraits in the estimate, shows a failed one on the card
     { shot: '1', prompt: '陈山回头', refs: ['portrait:c_1', 'ref-x'], duration_sec: 5 },
     { shot: '2', prompt: '林月看陈山', refs: ['portrait:c_2'], first_frame: 'portrait:c_1', duration_sec: 5 },
     { shot: '3', prompt: '空镜', duration_sec: 5 },
-    { shot: '4', prompt: '陈山走远', refs: ['portrait:c_1', 'portrait:c_1'], duration_sec: 5 },
+    { shot: '4', prompt: '陈山走远', refs: ['portrait:c_1'], duration_sec: 5 },
   ] }] })
   expect(client.videoEstimate.mock.calls[0]![0]).toEqual([
     { model: 'seedance-2.0', resolution: '720p', ratio: '9:16', duration_sec: 5, shots: 2, portraits: ['c_1'] },
@@ -938,6 +938,9 @@ it('names each shot\'s portraits in the estimate, shows a failed one on the card
   await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
     episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', first_frame: 'portrait:x_1', duration_sec: 5 }] }] }))
     .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的人像要写成 portrait:c_…，编号来自 muse_asset_card。' })
+  await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
+    episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', refs: ['portrait:c_1', 'portrait:c_1'], duration_sec: 5 }] }] }))
+    .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的参考图不能重复。' })
 })
 
 it('stops on a shot refused for a failed portrait nobody confirmed, then names it on the resume card and confirms it', async () => {

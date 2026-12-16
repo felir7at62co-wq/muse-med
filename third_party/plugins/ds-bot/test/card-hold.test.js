@@ -18,6 +18,7 @@ const { outputFiles } = await build({
       "export { AnsweredCell } from './src/client/questions.js'",
       "export { HandoffCall, HandoffDock, PendingHandoff, SettledHandoff } from './src/client/handoff-card.js'",
       "export { CellEmpty } from './src/client/cell-empty.js'",
+      "export { installLocale } from './src/client/i18n.js'",
     ].join('\n'),
     resolveDir: fileURLToPath(new URL('..', import.meta.url)),
   },
@@ -161,6 +162,24 @@ test('changing session, request or kind releases the old identity before a fresh
   assert.equal(count('other', 'secret', 'next'), 1)
   instance.unmount()
   assert.deepEqual(source.getSnapshot(), { chief: {}, other: {} })
+})
+
+test('a withheld private question explains where to answer without exposing an IM address', () => {
+  const { actions } = lease()
+  for (const [imWithheld, expected] of [
+    [undefined, []],
+    [{ reason: 'mixed-origin', platform: 'feishu' }, ['This question did not reach Feishu / Lark. Answer it here.']],
+    [{ reason: 'unknown-request' }, ['This question did not reach IM. Answer it here.']],
+  ]) {
+    const pending = mount(PendingQuestion, { actions, sessionId: 'chief', question: { ...question, multiSelect: false, imWithheld }, inline: false })
+    const initial = childOf(pending.render())
+    const view = mount(initial.type, initial.props)
+    const form = view.render()
+    assert.deepEqual(all(form, node => node.props?.className === 'bt-q-detail').map(childOf), expected)
+    assert.equal(options(form).length, 2)
+    view.unmount()
+    pending.unmount()
+  }
 })
 
 test('a question keeps its custom answer and selection while submitting, after failure, and on retry', async () => {
@@ -730,4 +749,25 @@ test('settled question and settled view cards expand and collapse cleanly with l
   vTree = vInstance.render()
   assert.equal(find(vTree, node => node.props?.className?.includes('bt-q-expand')), undefined)
   vInstance.unmount()
+})
+
+// Last in the file: it leaves the Chinese copy installed.
+test('in Chinese the hint spaces a Latin platform name and no Chinese one', () => {
+  const { actions } = lease()
+  const dicts = {}
+  module.exports.installLocale({
+    register: (ns, id, dict) => { dicts[id] = dict },
+    bind: () => (key, values) => (dicts.zh[key] ?? key).replace(/\{(\w+)\}/g, (all, name) => values?.[name] ?? all),
+  })
+  for (const [platform, expected] of [
+    ['feishu', '这个问题没能发到飞书 / Lark，请在这里回答。'],
+    ['telegram', '这个问题没能发到 Telegram，请在这里回答。'],
+  ]) {
+    const pending = mount(PendingQuestion, { actions, sessionId: 'chief', question: { ...question, multiSelect: false, imWithheld: { reason: 'mixed-origin', platform } }, inline: false })
+    const initial = childOf(pending.render())
+    const view = mount(initial.type, initial.props)
+    assert.deepEqual(all(view.render(), node => node.props?.className === 'bt-q-detail').map(childOf), [expected])
+    view.unmount()
+    pending.unmount()
+  }
 })

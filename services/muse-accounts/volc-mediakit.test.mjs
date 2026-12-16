@@ -95,6 +95,15 @@ test('a fallback running state or conflicting error cannot confirm an original t
  assert.deepEqual(await mk.status('erase','t1'),{state:'queued',unconfirmed:true});
 });
 
+test('only a definite rate-limit response carries a safe retry hint',async()=>{
+ const {mk}=kit(()=>new Response(JSON.stringify({error:{code:'RequestLimitExceeded'}}),{status:429,headers:{'retry-after':'21'}}));
+ const submit=await rejectsWith(mk.submitUpscale({videoUrl:source}),'throttled');
+ assert.equal(submit.retryAfterMs,21_000);
+ assert.equal(submit.uncertain,undefined);
+ const status=await rejectsWith(mk.status('upscale','t1'),'throttled');
+ assert.equal(status.retryAfterMs,21_000);
+});
+
 test('status maps running, queued and completed tasks and returns the result link and duration',async()=>{
  const replies=[
   {success:true,task_id:'t1',status:'running',created_at:1700484518},

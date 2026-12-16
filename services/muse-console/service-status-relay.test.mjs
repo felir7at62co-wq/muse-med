@@ -15,7 +15,7 @@ import {createMediaStatusSource} from './service-status.mjs';
 
 const JOB='gj_'+'b'.repeat(24),REF='go_'+'b'.repeat(24)+'_0',COOKIE='test-session',NOW=Date.parse('2026-12-13T12:00:00Z');
 
-async function fixture(t,{kind='video',status='done',old=false,legacy=false,throttled=false,retryAfter}={}){
+async function fixture(t,{capacityEnabled=false,kind='video',status='done',old=false,legacy=false,throttled=false,retryAfter}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-status-relay-'));
  let state,relay,server;
  t.after(async()=>{if(server?.listening)await new Promise(resolve=>server.close(resolve));await relay?.close();state?.close();rmSync(dir,{recursive:true,force:true});});
@@ -27,7 +27,7 @@ async function fixture(t,{kind='video',status='done',old=false,legacy=false,thro
  const clip={id:'synthetic-clip',account:row.account_id,state:'running'};
  const store={get:id=>id===JOB?row:undefined,getMany:ids=>new Map(ids.filter(id=>id===JOB).map(id=>[id,row])),close(){},
   list({accountId,from,to,match}){events.push('list');return {rows:row.account_id===accountId&&row.created_at>=from&&row.created_at<=to&&match(row)?[row]:[],next:null};}};
- relay=createGenRelay({store,now:()=>NOW,pricing:{},
+ relay=createGenRelay({store,now:()=>NOW,pricing:{},mediakit:capacityEnabled?{}:undefined,
   jubian:{configured:()=>true,async listModels(){events.push('catalog');return new Set([row.model]);}},
   videoProjects:{clipByJob(){events.push('clip-read');return clip;},updateClip(id,fields){events.push('clip-write');Object.assign(clip,fields);}},
   credit:{genSettle(){events.push('charge');throw Error('Unexpected charge');}},
@@ -43,7 +43,7 @@ async function fixture(t,{kind='video',status='done',old=false,legacy=false,thro
   return new Response(body,{status:code});
  };
  const config={basePath:'/console',gatewayOrigin:'http://synthetic.invalid',publicOrigin:'https://synthetic.invalid',cookieName:COOKIE,roles:{owner:'synthetic-admin',admins:[]}};
- const options={origin:config.gatewayOrigin,cookieName:COOKIE,fetch:upstream,capacityEnabled:false,timeoutMs:1000};
+ const options={origin:config.gatewayOrigin,cookieName:COOKIE,fetch:upstream,capacityEnabled,timeoutMs:1000};
  const source=createMediaStatusSource(options);
  if(throttled)source.lookup=async()=>{throw Object.assign(new SourceError('rate_limited',429),retryAfter===undefined?{}:{retryAfter});};
  server=createServer(createConsole({config,gateway:createGatewayReader(options),state,secret:formSecret(state),org:{current:()=>null},
@@ -133,4 +133,12 @@ test('web and Agent retain the original id and reported retry seconds without do
   assert.match(page,retryAfter===17?/17 秒后按原号再查/:retryAfter===0?/可立即按原号再查/:/稍后按原号再查/);
   assert.deepEqual(f.events,[]);
  });
+});
+
+test('service status reads the shared MediaKit limit from the relay when enabled',async t=>{
+ const {twin,events}=await fixture(t,{capacityEnabled:true,kind:'erase'});
+ const {capacity}=await twin();
+ assert.equal(capacity.status,'ready');
+ assert.deepEqual(capacity.value,{state:'available',limit:20,occupied:0,confirmed:0,available:20,waiting:0,own_waiting:0,sampled_at:new Date(NOW).toISOString()});
+ assert.ok(!events.includes('charge'));
 });

@@ -8,7 +8,7 @@ import { modelRefOf } from './bot-model-batch.js'
 import { nextScheduleText, useSchedules } from './schedules.js'
 import { platformOf } from './im-page.js'
 import { RANGES, compact, summarize } from './usage-data.js'
-import { effectsOf, layoutOf, themesOf } from './themes.js'
+import { effectsOf, layoutOf, themesOf, selectedThemeId } from './themes.js'
 import { isLocalRoute } from './agent-routes.js'
 import { t } from './i18n.js'
 
@@ -157,7 +157,7 @@ function Tiles({ roster, actions, icons, view, hasProviders, narrow }) {
   const soonest = [...tasks].sort((a, b) => Date.parse(a.scheduledAt) - Date.parse(b.scheduledAt))[0]
 
   const themes = themesOf(prefs)
-  const theme = themes[prefs.theme] ?? themes.deepseek
+  const theme = themes[selectedThemeId(themes, prefs.theme)]
   const peak = week ? Math.max(1, ...week.days) : 1
 
   return h('section', { className: 'bt-ov-tiles', 'aria-label': t('Overview') },

@@ -4,6 +4,8 @@ English | [中文](README.zh.md)
 
 The data station (数据站) is Muse's work-data site at `/data/` on the Muse website. It collects the public rankings of Hongguo, Fanqie and Qimao into its own PGlite database, searches Douyin and saves Douyin videos to TOS, takes the 绿泡泡 rankings that a Mac collector pushes, keeps the scripts and original novels that members obtained, and runs the 储备看板, which selects hit dramas every day and tracks their transcription jobs. The client is React built by Vite; the server is Hono on Node, bundled by esbuild into one file.
 
+Hongguo catalog topics report collected-work coverage separately from same-board heat samples; desktop Muse reads the same data with its member account token. See [the API](docs/api.md#红果全部收录题材).
+
 The ADX pilot adds a separate, source-preserving daily heat board and administrator-only credential storage. Its server collector and production integration require separate validation; see [ADX heat board](docs/adx.md).
 
 The 短剧创作者中心 connector keeps one company login Cookie, encrypted, and reads the source's work rankings itself: one fixed GET at a time, at a measured pace and within a daily allowance, with an administrator pause switch. See [短剧创作者中心 connector](docs/shortdramas.md).

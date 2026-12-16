@@ -18,6 +18,8 @@
 | `GET /api/rank/options` | 数据榜筛选条的全部选项：大类、平台顺序、各平台的榜单、默认选择和起止日期最多几天，见下文「数据榜筛选项」 |
 | `GET /api/boards/period?platform=...&board=...&period=day\|week\|month&date=YYYY-MM-DD` | 该榜单的日榜、周榜或月榜完整名单，一次返回全部成员；也可用 `from`、`to` 指定起止日期，用 `category` 只看一个大类 |
 | `GET /api/boards/themes?platform=...&board=...&windowDays=30` | 每个题材在榜的作品与它们的热度合计，按采集日列出；省略 `board` 用该平台默认榜单 |
+| `GET /api/catalog/hongguo/themes?windowDays=8` | 红果全部收录题材数量与综合热播榜独立样本 |
+| `GET /api/catalog/hongguo/themes/:topicId/works?page=1&limit=50` | 一项红果题材的全部收录作品分页及最近综合榜状态 |
 | `GET /api/boards/batches?platform=...&board=...` | 该平台该榜单的采集批次时间 `batches`（新到旧），最多 2000 个；还有更早批次时 `truncated` 为 `true` |
 | `GET /api/boards/compare?platform=...&board=...&from=...&to=...` | 同一平台、榜单、来源中较早批次 `from` 与较晚批次 `to` 的成员和名次对比 |
 | `GET /api/works` | 分页作品；支持 `platform`、`board`、`at`、`tag`、`q`、`sort`、`page`、`limit`，以及全部收录用的 `category`、`from`、`to`，默认真实来源 |
@@ -68,6 +70,18 @@
 - **每行**：`count` 是最近一天在榜且带这个题材的作品数，`heat` 是它们热度之和（都没有时 `null`），`series` 是窗口里这个题材出现过的采集日（旧到新；没出现的日子不列，整张榜有采集的日子见 `days`；某天带它的作品都没有热度时 `heat` 为 `null`），`works` 是最近一天带这个题材的作品（按名次）。
 - **涨跌**：`change` 是最近一天与 `since`（这个题材在窗口里第一次有热度的那天）之比，`since` 是最近一天或没有可比的更早一天时为 `null`。
 - 该平台没有榜单或该榜从未采集时返回 404；`windowDays` 不是 1–90 的整数返回 400。桌面 Muse 的 `/api/muse-client/data/boards/themes` 走同一条路线。
+
+### 红果全部收录题材
+
+`GET /api/catalog/hongguo/themes` 按 `works` 中 `platform=hongguo`、`origin=live` 的去重作品统计题材，与全部收录同一范围，不代表红果官方全库。`catalogCount` 是作品数，`catalogHeatSampleCount` 是当前目录记录中 `heat` 有值的作品数，`untagged` 是没有题材的作品数；多题材作品在各题材各计一次。`latestCatalogObservationAt` 是目录最新一条记录的观测时间，不表示全库同步刷新。 总体和每题材的 `catalogHeatSources` 按目录记录保存的榜名分组，含 `board`（目录未标榜时为 `null`）、`sampleCount`、`oldestObservedAt` 和 `latestObservedAt`；这些是覆盖与读数时间，不是不同来源热度的合计。`metric` 固定为 `heat`，不以点赞替代。
+
+每个 `themes` 项含 `id`、`label`、`group`、`catalogCount`、`catalogHeatSampleCount`，以及最近一次「综合热播榜」中的 `onBoardCount`、`heatSampleCount`、`heat`。`heat` 只加该榜同一批次有值的 `heat`，不含目录其他作品；无有效值为 `null`，该榜从未采集时在榜和样本数也是 `null`。`boardUpdatedAt` 与目录水位分列。`windowDays` 为 1–90 的自然日，默认 8，结束于该榜最近采集日；`days` 和 `series` 只列有批次的北京时间日历日，每天取最后一批，不跨日加总。 7／30 天页面分别取 8／31 天以包含比较基准；图表只显示最近 7／30 个自然日，不按有数据的点数补齐。实际采集的一天某题材无人上榜时计数为 0、热度为 `null`；没采集的日子不列。`change` 和 `since` 只比较窗口首尾恰好两个自然日且两端有值作品 ID 集合相同、基准总热度大于 0 的情形；否则均为 `null`。
+
+目录当前 `heat` 可能来自作品详情，也可能来自其他榜单卡片，读数时间也可能不同；不把这些值直接加成全库同步热度。`GET /api/catalog/hongguo/themes/:topicId/works` 返回 `{topicId,total,page,limit,items,boardUpdatedAt,latestCatalogObservationAt}`，按作品 ID 排序，`page` 从 1 开始，`limit` 为 1–100；未知题材返回 404；`topicId=unclassified` 返回无题材的作品，即使没有也返回空页，与 `untagged` 和现有 `tag=unclassified` 同口径。`items` 的 `catalogHeat`、`catalogHeatObservedAt`、`catalogHeatSourceBoard` 表示该作品目录记录保存的指标与可判定来源；`inBoard`、`rank`、`heat`、`heatObservedAt` 分别表示最新综合热播榜的状态和指标。没有该榜批次时 `inBoard` 为 `null`。两次请求间目录更新时，分页和统计可能读到不同快照。
+
+标签依据、仅文本依据和未分类覆盖的独立统计见[红果全部收录题材依据](hongguo-catalog-evidence.zh.md)（[English](hongguo-catalog-evidence.md)）。
+
+题材 ID 使用与 `/api/works?tag=…` 相同的当前分类规则，可用于筛选番茄小说；同题材或同名不代表改编关系。榜单样本和红果来源水位须由调用方另存，番茄查询不接收这些附加字段。桌面 Muse 以本人的 Muse 账号令牌，通过 `/api/muse-client/data/catalog/hongguo/themes` 和 `/api/muse-client/data/catalog/hongguo/themes/:topicId/works` 只读同一数据，仍须通过数据站成员校验，参数限制与上述接口相同。
 
 ### 榜单批次与对比
 
@@ -181,7 +195,7 @@ Muse 工具使用只认服务令牌的同一套接口 `/api/service/douyin/downl
 
 ## 短剧创作者中心
 
-成员读 `GET /api/shortdramas/status` 和 `GET /api/shortdramas/ranking`；管理员用 `/api/admin/shortdramas/credentials`、`/settings`、`/probe` 保存加密的公司 Cookie、暂停读取和试读。读取方式、原因码和每个字段见 [shortdramas.md](shortdramas.md)。
+成员读 `GET /api/shortdramas/status`、已存榜 `GET /api/shortdramas/snapshot`（带 `date` 读某一天的历史）和有历史的日期 `GET /api/shortdramas/periods`；管理员用 `/api/admin/shortdramas/credentials`、`/settings`、`/probe`、`/sync` 管理连接、试读和逐榜同步。旧 `ranking` 路径也只读已存榜。读取方式、兼容限制和原因码见 [shortdramas.md](shortdramas.md)。
 
 ## 剧本绑定与个人书架
 
@@ -218,3 +232,7 @@ Muse 工具使用只认服务令牌的同一套接口 `/api/service/douyin/downl
 `NovelArtifact` 保留 `workId`、`platform`、`fileName`、`contentType`、`byteLength`、`sha256`、`createdAt`、`sourceUrl`、`directoryObservedAt`、`chapterCount` 和 `scope`。`complete-book` 仅用于来源明确已完结且目录完整的版本；其他成功文件的 `current-published-directory` 只代表当时已发布章节，不表示未完结作品已有全集。更新另建不可变版本，准备与下载均不写剧本书架。
 
 原小说有独立的个人书架：`POST /api/bookshelf/originals` 在网页核对文件长度和 SHA-256 并保存后提交 JSON `{ "artifactId": "UUID" }`，重复下载只更新下载时间；`GET /api/bookshelf/originals` 返回本人的 `NovelShelfItem`（作品最新数据、下载的版本、下载时间及该作品最新版本 ID `latestArtifactId`）；`DELETE /api/bookshelf/originals/:artifactId` 仅移出本人记录，不删除共享文件或他人记录。版本不存在返回 404，所有路由要求登录。
+
+## ADX 题材
+
+成员可通过 `GET /api/adx/themes` 和 `GET /api/adx/themes/{id}/works` 读取保留原标签和逐日覆盖的 ADX 题材与作品。参数、数据口径、方向线索和读取上限见 [ADX 题材](adx-themes.zh.md)（[English](adx-themes.md)）。

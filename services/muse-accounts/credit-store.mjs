@@ -358,6 +358,10 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   },
   /** One charge. @param {string} key Charge key. @returns {object|null} Charge. */
   charge(key){return chargeView(getCharge.get(key));},
+  /** Read only. A corrected charge no longer confirms the original price. */
+  asrUncorrected(key){
+   return chargeView(db.prepare('SELECT * FROM charges WHERE key=? AND NOT EXISTS (SELECT 1 FROM corrections WHERE charge_key=charges.key)').get(key));
+  },
   /**
    * Charges of one person, newest first.
    * @param {object} input `{account, kind?, from, to, limit?, before?, beforeKey?}`. A key breaks ties at the cursor timestamp.
