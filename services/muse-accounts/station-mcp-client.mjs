@@ -26,12 +26,14 @@ async function post(socket,operation,body){
 /**
  * Open a station reader only when the existing console reports its configured station is ready.
  * @param {{socket?:string}} options Private console socket path.
- * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, or undefined when unavailable.
+ * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, with `available` and the board read `board`
+ *  (`{tool,args}` answered by the console's Muse read ability) when the console offers it, or undefined when unavailable.
  */
 export async function openStationSearch({socket}={}){
  if(typeof socket!=='string'||!isAbsolute(socket)||socket.includes('\0')||Buffer.byteLength(socket)>100)return undefined;
+ let status;
  try{
-  const status=await post(socket,'status',{version:1});
+  status=await post(socket,'status',{version:1});
   if(status.version!==1||status.enabled!==true)return undefined;
  }catch{return undefined;}
  const valid=identity=>username(identity?.username)&&typeof identity.connection==='string'&&/^[0-9a-f]{12}$/.test(identity.connection);
@@ -40,6 +42,13 @@ export async function openStationSearch({socket}={}){
  const search=async(account,args,identity)=>{
   if(!valid(identity))throw Error('Identity unavailable');
   const value=await post(socket,'search',{...envelope(account,identity),args});
+  if(!matches(value,account,identity)||!plain(value.result))throw Error('Private service unavailable');
+  return value.result;
+ };
+ // A console that does not report `boards` predates the board route; its agents keep the search tool only.
+ if(status.boards===true)search.board=async(account,{tool,args},identity)=>{
+  if(!valid(identity))throw Error('Identity unavailable');
+  const value=await post(socket,'board',{...envelope(account,identity),tool,args});
   if(!matches(value,account,identity)||!plain(value.result))throw Error('Private service unavailable');
   return value.result;
  };
