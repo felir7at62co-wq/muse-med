@@ -1241,6 +1241,32 @@ it('offers a Host confirmation only for exact same-project previews and binds ap
   }
 })
 
+it('limits explicit episode counts and models to a single reviewed batch', async () => {
+  const root = await ledger(), signal = new AbortController().signal
+  const current = state('用 doubao-seedance-2.5-flash 提交 EP83 七包')
+  expect(current).toMatchObject({ grant: null, clarifyCount: 7, clarify: { first: 83, last: 83 } })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context()
+  ui.provide('userQuestions', { ask })
+  const cards = Array.from({ length: 7 }, (_, index) => ({ ...board, episode: 83, pack: index + 1,
+    storyboardId: 100 + index, key: 'card-' + String(index), model: { modelId: 'doubao-seedance-2.5-flash', resolution: '480p' } }))
+  const review = (targets: VideoPaymentTarget[]) => confirmImplicitVideoTargets(ui, projection(current), operator, targets, signal, root)
+  await expect(review(cards.slice(1))).rejects.toThrow()
+  await expect(review(cards.map(card => ({ ...card, episode: 84 })))).resolves.toBeUndefined()
+  await expect(review(cards.map(card => ({ ...card, model: { ...card.model, modelId: 'other' } })))).resolves.toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+  expect((await review(cards))?.keys.size).toBe(7)
+  expect(ask).toHaveBeenCalledTimes(1)
+  for (const text of ['EP96 的 12 张卡全部提交生成', '提交生成 EP96 全部 12 个视频包', 'EP96 全部 12 包校验通过就提交生成']) {
+    expect(state(text)).toMatchObject({ grant: null, clarifyCount: 12, clarify: { first: 96, last: 96 } })
+  }
+  expect(state('只生成EP96-P2').grant).toMatchObject({ first: 96, last: 96, pack: 2 })
+  expect(state('第96集只生成2个视频包')).toMatchObject({ grant: null, clarifyCount: 2 })
+  for (const text of ['只生成 EP96-P2 和 P3', 'EP96 的 12 张卡不要提交', '提交 EP0 七包']) {
+    expect(state(text)).toMatchObject({ grant: null, clarify: false })
+  }
+})
+
 it('binds a counted confirmation to four distinct cards in one project and honors a later stop', async () => {
   const root = await ledger(), signal = new AbortController().signal
   const current = state('改好的四张卡生成视频')

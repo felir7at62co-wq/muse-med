@@ -1853,7 +1853,6 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       canonical_method: method }
     }
     case 'select_assets': {
-      requireKey(args.idempotency_key)
       return await selectAssetsMethod(client, ledger, { storyboard_id: args.storyboard_id,
         selections: args.selections, idempotency_key: args.idempotency_key,
         continuity_storyboard_id: args.continuity_storyboard_id }, deps.selectionVideoModel)
