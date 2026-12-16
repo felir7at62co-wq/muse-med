@@ -1,4 +1,4 @@
-/** Quota stop list and record viewers for the generation relay: two small files the console writes, reread by mtime at most every 30 s and held in memory. */
+/** Quota stop list and record viewers for the generation relay: two small files the console writes, reread by mtime and held in memory; the stop list is checked at most every 30 s, the viewers file at most every second so a withdrawn view ends within about a second. */
 import {stat,readFile} from 'node:fs/promises';
 
 /** 402 `quota_exhausted` text when the stop list gives no reason or amounts. */
@@ -103,10 +103,11 @@ export function createStopList({file,staleOpen=true,now=Date.now,recheckMs=30000
 
 /** Read the console's viewers file: `{version:1, generated_at, all:[ids], sees:{viewerId:[ids]}}`.
  * A missing, unreadable, invalid or older-than-`staleMs` file leaves only the owner rule: permissions fail closed.
+ * The file is checked by modification time at most every `recheckMs` (1 s): one `stat` a second while requests come in, a reread only when it changed.
  * @param {object} options `{file, now?, recheckMs?, staleMs?, maxBytes?, onWarn?}`.
  * @returns {{canSee:(viewerId:string,ownerId:string)=>Promise<boolean>, status:()=>object}} Permission check and a health view.
  */
-export function createViewers({file,now=Date.now,recheckMs=30000,staleMs=3600000,maxBytes=4*1024*1024,onWarn=()=>console.error('[muse-gen] Viewers file is invalid; only owners can see their records')}){
+export function createViewers({file,now=Date.now,recheckMs=1000,staleMs=3600000,maxBytes=4*1024*1024,onWarn=()=>console.error('[muse-gen] Viewers file is invalid; only owners can see their records')}){
  const parse=value=>{
   if(!plain(value)||value.version!==1||!stamp(value.generated_at)||!Array.isArray(value.all)||!plain(value.sees)||value.all.length>10000)throw Error('format');
   let total=0;
