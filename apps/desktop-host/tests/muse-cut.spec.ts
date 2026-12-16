@@ -167,7 +167,7 @@ it('limits version list, preview and one-shot adoption to the linked project and
   expect(listed.chosenId).toBe(old)
   expect(reader.choose).not.toHaveBeenCalled()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('ok', { headers: { 'content-type': 'video/mp4' } })))
-  context.onTestFinished(() => vi.unstubAllGlobals())
+  context.onTestFinished(() => { vi.unstubAllGlobals() })
   expect(await (await preview(get(`/api/muse-cut/version-preview?${common}&clipId=${candidate}`))).text()).toBe('ok')
   expect(reader.choose).not.toHaveBeenCalled()
   expect((await list(get(`/api/muse-cut/versions?sessionId=other&project=drama&episodeId=${videoEpisode}&shotId=${videoShot}`))).status).toBe(404)
