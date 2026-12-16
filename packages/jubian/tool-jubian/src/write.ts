@@ -133,7 +133,7 @@ export interface WriteOptions {
   /** Project the charge belongs to; the budget gate refuses a paid call without it. */
   readonly scriptId?: number | undefined
   /** Frozen preview and pre-dispatch task IDs attached only to a new native intent. */
-  readonly videoRecovery?: Pick<JubianLedgerBegin, 'beforeTaskIds' | 'videoPreviewPath'>
+  readonly videoRecovery?: Pick<JubianLedgerBegin, 'beforeTaskIds' | 'videoPreviewPath' | 'videoStoryboardId'>
   /** Verified original video task for an ordinary cloud-HD order. */
   readonly upscaleSourceTaskId?: number | undefined
   /** Authorization file to read instead of the ledger's own; tests set this. */

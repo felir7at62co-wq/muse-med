@@ -751,7 +751,9 @@ export interface VideoPaymentTarget {
 }
 
 /** Return the operator's per-episode ceiling in CNY cents when it is stricter than the ordinary submit policy. */
-export type AssertVideoPaymentIntent = (target: VideoPaymentTarget) => Promise<number | void>
+export type AssertVideoPaymentIntent = ((target: VideoPaymentTarget) => Promise<number | void>) & {
+  reviewRetake?: (target: VideoPaymentTarget, previous: string[], amount: string) => Promise<boolean>
+}
 
 /**
  * Explain an unrecognized compound repair without changing its payment scope.
