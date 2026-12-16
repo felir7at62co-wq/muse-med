@@ -97,9 +97,9 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata}){
   if(response.statusCode<200||response.statusCode>=300){
    metadata?.failed('upstream_http');
    console.error('[muse-model-relay] upstream status',response.statusCode);
-   const {failure,credentialsRejected}=await readModelFailureDetails(response);
+   const {failure,credentialsRejected,paymentRequired}=await readModelFailureDetails(response);
    const retryAfter=response.headers['retry-after'];
-   const status=response.statusCode===403&&failure.error.code==='insufficient_quota'?402
+   const status=paymentRequired?402
     :response.statusCode>=400&&response.statusCode<500?response.statusCode:502;
    metadata?.client(status);
    res.writeHead(status,{'content-type':'application/json','cache-control':'no-store',...timings,

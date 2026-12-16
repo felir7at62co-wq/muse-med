@@ -144,6 +144,52 @@ for(const mode of ['cloud','desktop'])test(mode+' invalid requests retain no raw
  assert.doesNotMatch(JSON.stringify(f.records),/PRIVATE_|Bearer/);assert.equal(f.written.length,1);
 });
 
+for(const mode of ['cloud','desktop'])test(mode+' relay distinguishes explicit payment refusals from input errors, rate limits and denials',async t=>{
+ const cases=[
+  [400,{message:'余额不足'},402,'insufficient_quota'],
+  [400,{message:'账号已欠费。'},402,'insufficient_quota'],
+  [400,{code:'insufficient_quota',message:'PRIVATE_PROVIDER_KEY'},402,'insufficient_quota'],
+  [400,{type:'insufficient_balance'},402,'insufficient_quota'],
+  [400,{message:'Insufficient balance.'},402,'insufficient_quota'],
+  [400,{message:'当前账户额度已用尽'},402,'insufficient_quota'],
+  [400,{message:'欠费'},402,'insufficient_quota'],
+  [400,{code:'quota_exceeded',type:'permission_error'},400],
+  [400,{message:'余额不足，示例内容'},400],
+  [400,{message:'欠费',code:'rate_limit_exceeded'},400,'rate_limit_exceeded'],
+  [400,{message:' '.repeat(65536)+'欠费'},400,'invalid_request_error'],
+  [400,{message:'不是余额不足，请检查输入'},400],
+  [400,{message:'示例：账号欠费'},400,'invalid_request_error'],
+  [400,{code:'invalid_api_key',message:'余额不足'},400],
+  [400,{type:'permission_error',message:'账号欠费'},400],
+  [400,{message:'请检查是否欠费'},400,'invalid_request_error'],
+  [401,{message:'账号欠费'},401,'authentication_error'],
+  [403,{message:'账号欠费'},403,'authentication_error'],
+  [403,{code:'insufficient_quota'},402,'insufficient_quota'],
+  [429,{message:'账号欠费'},429,'insufficient_quota'],
+  [429,{message:'请求频率过高'},429,'rate_limit_exceeded'],
+  [500,{message:'账号欠费'},502,'upstream_error'],
+ ];
+ let index=0;
+ const f=await relay(t,mode,res=>{
+  const [status,error]=cases[index++];
+  res.writeHead(status,{'content-type':'application/json'});
+  res.end(JSON.stringify({error}));
+ });
+ for(const [upstream,error,status,code] of cases){
+  const response=await f.post(JSON.stringify({model:'catalog-model',messages:[],stream:true}));
+  const body=await response.json();
+  assert.equal(response.status,status,error.message);
+  if(code)assert.equal(body.error.code,code);
+  assert.doesNotMatch(JSON.stringify(body),/PRIVATE_|账号欠费/);
+  assert.equal(f.written.length,index);
+  const record=f.records.at(-1);
+  assert.equal(record.upstream_status,upstream);
+  assert.equal(record.client_status,status);
+ }
+ assert.equal(index,cases.length);
+ assert.doesNotMatch(JSON.stringify(f.records),/PRIVATE_|账号欠费/);
+});
+
 test('a supplier UUID key is never recorded when reused as the valid client correlation id',async()=>{
  const {metadata,records}=fixture();metadata.forwarded({model:'wire-model',bytes:10,stream:true,secret:client});
  await observed([Buffer.from(event({id:client,model:'reflected-'+client,choices:[{index:0,finish_reason:'reason-'+client}]})+'data: [DONE]\n\n')],metadata);
