@@ -111,7 +111,14 @@ export function install(rt) {
     // Deleted private Bots whose folder, memory and chats stay closed to the others.
     privateArchives: rt.archivesView(),
     exchangeTurns: state.exchangeTurns,
-    questions: state.questions,
+    questions: Object.fromEntries(Object.entries(state.questions ?? {}).map(([sessionId, question]) => {
+      const imWithheld = rt.questionImWithheld?.(sessionId, question)
+      const card = { ...question }
+      delete card.imOrigin
+      delete card.imWithheld
+      if (imWithheld) card.imWithheld = imWithheld
+      return [sessionId, card]
+    })),
     views: state.views ?? {},
     closedCards: state.closedCards ?? {},
     // Aside answers of each Bot's current part, newest first. Not part of the

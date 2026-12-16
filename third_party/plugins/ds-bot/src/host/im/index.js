@@ -13,6 +13,7 @@ import { cleanIdleDays, IDLE_BOT_PASS_LIMIT, idleDaysOf, judge } from './idle-bo
 import { imPlatform, IM_PLATFORMS } from '../../shared/im-platforms.js'
 import { isSilentTurnText, REPLY_KIND, SOURCE_KIND } from '../constants.js'
 import { adapters } from './platforms/index.js'
+import { sameImOrigin } from './origin.js'
 import { connectDshImFeishu, feishuDshImConfig } from './platforms/feishu-dsh-im.js'
 import { connectDshIm, consumable, dshImConfig, isDshImBotId } from './platforms/dsh-im.js'
 import { createFeishuTurn } from './feishu-turn.js'
@@ -24,6 +25,8 @@ import { nameProblem } from '../../shared/mentions.js'
 const CONNECTION_KEY_NAMES = { jubian: { zh: '剧变 token', 'zh-TW': '劇變 token', default: 'Jubian token' } }
 
 const RECONCILE_MS = 15_000
+const WITHHELD_ORIGINS_MAX = 500
+const LAUNCH_ORIGINS_MAX = 200
 // Unused chat Bots are looked for this long after the host starts (the schedule service
 // and the Session list are up by then) and then this often.
 const IDLE_BOTS_FIRST_MS = 10 * 60_000
@@ -491,6 +494,19 @@ export function install(rt) {
   const sendStatuses = new Map()
   const failedSends = new Map()
   const pendingSends = new Map()
+  const outboundWork = new Set()
+  const trackOutbound = (work) => {
+    outboundWork.add(work)
+    const done = () => { outboundWork.delete(work) }
+    work.then(done, done)
+    return work
+  }
+  const imWhenIdle = async () => {
+    // Dispatch and drains can add work on a different chat while we wait.
+    do {
+      await Promise.allSettled(outboundWork)
+    } while (outboundWork.size > 0)
+  }
   const setPendingSend = (id, chatKey, entry) => {
     let chats = pendingSends.get(id)
     if (chats === undefined) pendingSends.set(id, chats = new Map())
@@ -600,6 +616,18 @@ export function install(rt) {
   // Session id → the chat its running turn came from.
   const origins = new Map()
   const mixed = new Set()
+  const withheldOrigins = new Map()
+  const withheldQuestions = new Map()
+  const sentQuestions = new Set()
+  const setWithheldOrigin = (sessionId, value) => {
+    withheldOrigins.delete(sessionId)
+    withheldOrigins.set(sessionId, value)
+    while (withheldOrigins.size > WITHHELD_ORIGINS_MAX) withheldOrigins.delete(withheldOrigins.keys().next().value)
+  }
+  const markWithheldOrigin = (id, reason, platform) => {
+    if (!withheldOrigins.has(id)) setWithheldOrigin(id, { reason, platform })
+  }
+  const platformOfOrigin = id => connections()[id]?.platform
   const feishuTurns = new Map()
   const cancelFeishuTurn = sessionId => {
     feishuTurns.get(sessionId)?.cancel()
@@ -673,7 +701,14 @@ export function install(rt) {
   const topicOf = reply => reply?.threadId ?? reply?.rootId
   const claimOrigin = (sessionId, connId, chatKey, senderId, binding, reply) => {
     if (sessionId === undefined || connId === undefined) return
-    if (mixed.has(sessionId)) return
+    if (turnWork.get(sessionId)?.api) {
+      markWithheldOrigin(sessionId, 'API turn cannot claim an IM origin', platformOfOrigin(connId))
+      return
+    }
+    if (mixed.has(sessionId)) {
+      markWithheldOrigin(sessionId, 'turn origin was dropped or mixed', platformOfOrigin(connId))
+      return
+    }
     const previous = origins.get(sessionId)
     if (previous !== undefined && (previous.connId !== connId || previous.chatKey !== chatKey
       || previous.senderId !== senderId || topicOf(previous.reply) !== topicOf(reply))) {
@@ -694,12 +729,15 @@ export function install(rt) {
     origins.set(sessionId, { connId, chatKey, senderId, binding: bound, reply, at: Date.now() })
   }
   const dropOrigin = (sessionId) => {
+    const origin = origins.get(sessionId)
+    if (origin) markWithheldOrigin(sessionId, 'turn origin was dropped or mixed', platformOfOrigin(origin.connId))
     cancelFeishuTurn(sessionId)
     origins.delete(sessionId)
     mixed.add(sessionId)
     for (const [token, held] of resumedOrigins) if (held.activeOn === sessionId) resumedOrigins.delete(token)
   }
   const resetOrigin = (sessionId) => {
+    withheldOrigins.delete(sessionId)
     cancelFeishuTurn(sessionId)
     origins.delete(sessionId)
     mixed.delete(sessionId)
@@ -723,6 +761,55 @@ export function install(rt) {
     return { conn, chatKey: entry.chatKey, chat: entry.reply === undefined ? chat : { ...chat, reply: entry.reply } }
   }
   const originOf = sessionId => resolveOrigin(origins.get(sessionId))
+  const warnWithheldOrigin = (sessionId, turn) => {
+    const withheld = withheldOrigins.get(sessionId)
+    if (withheld?.warned === true) return
+    const origin = origins.get(sessionId)
+    if (withheld === undefined && origin === undefined) return
+    const reason = withheld?.reason ?? 'IM origin is no longer routable'
+    const platform = withheld?.platform ?? platformOfOrigin(origin?.connId)
+    setWithheldOrigin(sessionId, { reason, platform, warned: true })
+    rt.warn('ds-bot: IM reply withheld: %s (session=%s turn=%s source=%s)', reason, sessionId,
+      Number.isInteger(turn) ? turn : 'unknown', imPlatform(platform)?.id ?? 'unknown')
+  }
+  const withheldReasonCode = (reason) => {
+    if (reason === 'unknown IM request') return 'unknown-request'
+    if (reason === 'API turn cannot claim an IM origin') return 'api-turn'
+    if (reason === 'IM origin is no longer routable') return 'unroutable'
+    return 'mixed-origin'
+  }
+  const pruneQuestionImState = () => {
+    const openIds = new Set(Object.values(state.questions ?? {}).map(question => question?.id).filter(Boolean))
+    for (const id of withheldQuestions.keys()) if (!openIds.has(id)) withheldQuestions.delete(id)
+    for (const id of sentQuestions) if (!openIds.has(id)) sentQuestions.delete(id)
+  }
+  const questionImWithheld = (sessionId, question) => {
+    if (question === undefined || typeof question.id !== 'string' || question.id === '') return undefined
+    if (rt.groupOwners.has(sessionId) || sentQuestions.has(question.id)) return undefined
+    const cached = withheldQuestions.get(question.id)
+    if (cached !== undefined) return cached
+    if (originOf(sessionId) !== undefined) return undefined
+    const withheld = withheldOrigins.get(sessionId)
+    const liveOrigin = origins.get(sessionId)
+    if (withheld === undefined && liveOrigin === undefined) return undefined
+    const reason = withheld?.reason ?? 'IM origin is no longer routable'
+    const rawPlatform = withheld?.platform ?? platformOfOrigin(liveOrigin?.connId)
+    const platform = imPlatform(rawPlatform)?.id
+    const entry = {
+      reason: withheldReasonCode(reason),
+      ...(platform !== undefined ? { platform } : {}),
+    }
+    withheldQuestions.set(question.id, entry)
+    return entry
+  }
+  const recordWithheldQuestions = () => {
+    pruneQuestionImState()
+    for (const [sessionId, question] of Object.entries(state.questions ?? {})) {
+      if (questionImWithheld(sessionId, question) !== undefined) {
+        warnWithheldOrigin(sessionId, turnWork.get(sessionId)?.turn)
+      }
+    }
+  }
   // Muse: the chat this Session's current turn answers, if a chat app asked for it.
   rt.imOriginOf = originOf
   const rememberRequest = (requestId, conn, chatKey, senderId, reply, feishu, mark) => {
@@ -786,7 +873,8 @@ export function install(rt) {
     const waiterDone = settled?.waiter !== undefined && current === settled.waiter.runner && (current.queues.get(chatKey)?.jobs.length ?? 0) === 0
     if (activeDone || waiterDone) setSendStatus(id, chatKey, undefined)
   }
-  const drain = async (conn, chatKey) => {
+  const drain = (conn, chatKey) => trackOutbound(drainQueue(conn, chatKey))
+  const drainQueue = async (conn, chatKey) => {
     const runner = runners.get(conn.id)
     const queue = runner?.queues.get(chatKey)
     // A reserved slot has no handle until connect() lands; start() re-kicks
@@ -1160,7 +1248,7 @@ export function install(rt) {
     let raw
     try {
       raw = await readFile(idleLogFile, 'utf8')
-    } catch (error) {
+    } catch {
       // No log: nothing was ever deleted.
       return []
     }
@@ -1174,8 +1262,9 @@ export function install(rt) {
         const row = JSON.parse(line)
         if (row.failed !== undefined) failed.add(row.botId)
         else if (!failed.has(row.botId)) rows.push(row)
-      } catch (error) {
-        // A line cut short by a crash is skipped; the others stand.
+      } catch {
+        // A partial line does not invalidate earlier entries.
+        continue
       }
     }
     return rows
@@ -1602,7 +1691,7 @@ export function install(rt) {
     approval: (id) => [{ data: `a:${id}:allow`, label: text('allow') }, { data: `a:${id}:reject`, label: text('reject') }],
   }
 
-  const sendCard = async (conn, cardKey, targets, body, buttons) => {
+  const sendCard = async (conn, cardKey, targets, body, buttons, { allowed, delivered } = {}) => {
     const data = await cardsOf(conn.id)
     if (!runners.has(conn.id)) return
     const entries = data.cards[cardKey] ??= []
@@ -1617,7 +1706,11 @@ export function install(rt) {
         chat: { key: chatKey, kind: chat.kind, title: chat.title, reply: chat.reply },
         text: body,
         buttons,
-        after: (sent) => { void markCard(conn.id, cardKey, chatKey, sent?.messageId, body) },
+        ...(allowed ? { allowed } : {}),
+        after: (sent) => {
+          delivered?.()
+          void markCard(conn.id, cardKey, chatKey, sent?.messageId, body)
+        },
         onDrop: () => unmarkCard(conn.id, cardKey, chatKey),
       })
     }
@@ -1634,12 +1727,21 @@ export function install(rt) {
         const cardKey = `q:${question.id}`
         const botId = rt.chatOwners.get(sessionId) ?? rt.pastOwners.get(sessionId)?.botId
         const bot = rt.botOf(botId)
-        if (bot === undefined) continue
+        if (bot === undefined || withheldQuestions.has(question.id) || sentQuestions.has(question.id)) continue
         // A card follows its own turn: only the chat that asked for it gets one.
         const origin = originOf(sessionId)
         if (origin === undefined || origin.conn.id !== conn.id) continue
         const buttons = supportsButtons(conn) ? cardButtons.question(question) : undefined
-        await sendCard(conn, cardKey, [{ chatKey: origin.chatKey, chat: origin.chat }], cardText.question(bot.name, question), buttons)
+        const saved = origins.get(sessionId)
+        const allowed = () => state.questions?.[sessionId]?.id === question.id
+          && !withheldQuestions.has(question.id) && resolveOrigin(saved) !== undefined
+          && (!origins.has(sessionId) || sameRoute(saved, origins.get(sessionId)))
+        await sendCard(conn, cardKey, [{ chatKey: origin.chatKey, chat: origin.chat }], cardText.question(bot.name, question), buttons, {
+          allowed,
+          delivered: () => {
+            if (state.questions?.[sessionId]?.id === question.id) sentQuestions.add(question.id)
+          },
+        })
       }
       // Approvals: one card per open approval id, resent to chats whose earlier send dropped.
       // Muse: a money card is answered only in the owner's own Muse (approvals.js), so no chat gets one.
@@ -2341,8 +2443,78 @@ export function install(rt) {
   }
 
   // ----------------------------------------------------------------- outbound
+  // A background result may arrive after its launch turn. The claim belongs to
+  // the exact Session, binding, sender and topic and is never saved across restarts.
+  const turnWork = new Map()
+  const launchOrigins = new Map()
+  const sameRoute = (a, b) => sameImOrigin(a, b) && topicOf(a.reply) === topicOf(b.reply)
+  const noticeIdentity = (message) => {
+    const source = message?.source
+    if (source?.kind === 'tool-jobs') {
+      const text = message.content?.[0]?.text
+      const id = typeof text === 'string' ? /^background job (\S+)(?=\s|$)/.exec(text)?.[1] : undefined
+      return { kind: 'job', id, progress: source.progress === true }
+    }
+    if (source?.kind === 'subagent-settled') return { kind: 'child', id: source.senderSessionId, progress: false }
+    return { kind: undefined, id: undefined, progress: false }
+  }
+
+  const noteWork = (id, key, late) => {
+    const work = turnWork.get(id)
+    const origin = origins.get(id)
+    if (work === undefined || origin === undefined || mixed.has(id) || rt.groupOwners.has(id)) return
+    work.launches.set(key, { origin, late })
+  }
+
+  const finishWork = id => {
+    const work = turnWork.get(id)
+    turnWork.delete(id)
+    if (work === undefined || work.nonIm || mixed.has(id) || !originOf(id)) return
+    for (const [key, entry] of work.launches) {
+      // A continuable child may complete silently, then run for another caller.
+      if (!entry.late || !sameRoute(entry.origin, origins.get(id))) continue
+      launchOrigins.delete(key)
+      launchOrigins.set(key, { id, origin: entry.origin })
+      while (launchOrigins.size > LAUNCH_ORIGINS_MAX) launchOrigins.delete(launchOrigins.keys().next().value)
+    }
+  }
+
+  function claimNotice(id, message) {
+    const { kind, id: job, progress } = noticeIdentity(message)
+    const member = rt.groupOwners.get(id)
+    const work = turnWork.get(id)
+    const key = kind + ':' + job
+    const current = work?.launches.get(key)
+    const late = launchOrigins.get(key)
+    const saved = current?.origin ?? (late?.id === id ? late.origin : undefined)
+    if (!progress) {
+      work?.launches.delete(key)
+      if (late?.id === id) launchOrigins.delete(key)
+    }
+    const room = rt.roomOf(id)
+    const expected = room ? 'room:' + room.id : 'bot:' + rt.chatOwners.get(id)
+    const target = resolveOrigin(saved)
+    if (member === undefined && job !== undefined && !work?.nonIm && !mixed.has(id)
+      && target !== undefined && saved.binding === expected && runners.has(saved.connId)
+      && (saved.senderId === undefined || paired(target.conn, saved.senderId))
+      && (current === undefined || sameRoute(saved, origins.get(id)))) {
+      claimOrigin(id, saved.connId, saved.chatKey, saved.senderId, saved.binding, saved.reply)
+      return
+    }
+    dropOrigin(id)
+    if (member !== undefined) {
+      const owner = rt.roomOf(member.roomId)
+      if (owner !== undefined) {
+        const roomId = rt.sessionOfRoom(owner)
+        pendingReset.delete(roomId)
+        dropOrigin(roomId)
+      }
+    }
+  }
+
   ctx.on('session/event', (session, event) => {
     if (event.type === 'turn/start') {
+      turnWork.set(session.id, { turn: event.data?.turn, launches: new Map(), nonIm: false })
       const room = rt.roomOf(session.id)
       if (room === undefined) {
         resetOrigin(session.id)
@@ -2354,12 +2526,30 @@ export function install(rt) {
         if (!working) pendingReset.add(session.id)
       }
     }
+    const data = event.data
+    if (event.type === 'job/registered' && data?.owner === session.id && typeof data.jobId === 'string') {
+      noteWork(session.id, 'job:' + data.jobId, true)
+    }
+    if (event.type === 'job/settled' && data?.cause === 'teardown' && typeof data.jobId === 'string') {
+      const key = 'job:' + data.jobId
+      turnWork.get(session.id)?.launches.delete(key)
+      if (launchOrigins.get(key)?.id === session.id) launchOrigins.delete(key)
+    }
+    if (event.type === 'subagent/catalog' && Number.isInteger(data?.version) && data.version >= 0
+      && ['one-shot', 'continuable'].includes(data.mode) && typeof data.childId === 'string') {
+      noteWork(session.id, 'child:' + data.childId, data.mode === 'one-shot')
+    }
     if (event.type === 'user/message') {
       const source = event.data?.source
       const imOrigin = source?.imOrigin
       const rpcId = source?.rpcId
       // Model context uses user-role events without creating a new request. A notice can wake
       // a group's own Session by itself, so as that turn's first message it settles the reset.
+      if (source?.kind === 'tool-jobs' || source?.kind === 'subagent-settled') {
+        if (pendingReset.delete(session.id)) resetOrigin(session.id)
+        claimNotice(session.id, event.data)
+        return
+      }
       if (imOrigin === undefined && rpcId === undefined && isModelContext(source)) {
         if (source.form === 'notice' && pendingReset.delete(session.id)) resetOrigin(session.id)
         return
@@ -2378,8 +2568,10 @@ export function install(rt) {
         // process never registered — after a restart, or a redelivery — leaves no origin.
         const asked = requests.get(rpcId)
         requests.delete(rpcId)
-        if (asked === undefined) dropOrigin(session.id)
-        else {
+        if (asked === undefined) {
+          markWithheldOrigin(session.id, 'unknown IM request', rpcId.split(':')[1])
+          dropOrigin(session.id)
+        } else {
           claimOrigin(session.id, asked.connId, asked.chatKey, asked.senderId, asked.binding, asked.reply)
           cancelFeishuTurn(session.id)
           if (asked.mark !== undefined) holdWorkMark(session.id, asked.mark)
@@ -2397,6 +2589,18 @@ export function install(rt) {
             }))
           }
         }
+      } else if (typeof rpcId === 'string' && rpcId.startsWith('api:')) {
+        const work = turnWork.get(session.id)
+        if (work) work.api = true
+        dropOrigin(session.id)
+      } else if (source?.kind === 'web' && !origins.has(session.id)) {
+        const work = turnWork.get(session.id)
+        if (work) work.nonIm = true
+      } else if (source?.kind === 'user' && typeof rpcId === 'string' && /^\d+$/.test(rpcId)
+        && rt.chatOwners.has(session.id) && origins.has(session.id)) {
+        // An owner responding to a pending IM question keeps the current reply address.
+        const work = turnWork.get(session.id)
+        if (work) work.nonIm = true
       } else if (source?.kind === REPLY_KIND) {
         // Web and phone answers carry no registered IM request.
         dropOrigin(session.id)
@@ -2410,6 +2614,8 @@ export function install(rt) {
       }
     }
     if (event.type === 'turn/end') {
+      recordWithheldQuestions()
+      finishWork(session.id)
       // Whether the turn completed, failed or was stopped, the Bot is no longer working on these messages.
       clearWorkMarks(session.id)
       const feishu = feishuTurns.get(session.id)
@@ -2476,7 +2682,11 @@ export function install(rt) {
   })
 
   rt.onSaved(() => {
-    void diffCards().then(settleGone).catch(() => {})
+    for (const [key, { id }] of launchOrigins) {
+      if (!rt.chatOwners.has(id) && !rt.roomOf(id)) launchOrigins.delete(key)
+    }
+    recordWithheldQuestions()
+    void trackOutbound(diffCards().then(settleGone)).catch(error => rt.warn('ds-bot: IM cards could not be updated: %s', error))
     void sync().catch(() => {})
   })
 
@@ -2501,6 +2711,11 @@ export function install(rt) {
       clearInterval(idleTimer)
       clearInterval(interval)
       resumedOrigins.clear()
+      launchOrigins.clear()
+      withheldOrigins.clear()
+      withheldQuestions.clear()
+      sentQuestions.clear()
+      turnWork.clear()
       return Promise.all([...runners.keys()].map(stop)).then(async () => {
         for (const held of runtimes.values()) if (held.timer !== undefined) clearTimeout(held.timer)
         await Promise.all([...runtimes.keys()].map(writeRuntime)).catch(() => {})
@@ -2657,5 +2872,5 @@ export function install(rt) {
     }
   }
 
-  Object.assign(rt, { imView, imStatusView, imAvailableView, imViaView, imEndpoint, holdImOrigin, peekImOrigin, dropImOrigin, imChatsOf, imSend, imHistory, imIdleBotReport: idleBotReport, imIdleBotLog: idleBotLog, imCleanIdleBots: cleanIdleChatBots, imSetIdleDays: setIdleDays })
+  Object.assign(rt, { imView, imStatusView, imAvailableView, imViaView, imEndpoint, imWhenIdle, questionImWithheld, holdImOrigin, peekImOrigin, dropImOrigin, imChatsOf, imSend, imHistory, imIdleBotReport: idleBotReport, imIdleBotLog: idleBotLog, imCleanIdleBots: cleanIdleChatBots, imSetIdleDays: setIdleDays })
 }
