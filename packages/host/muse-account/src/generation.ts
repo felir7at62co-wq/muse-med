@@ -105,7 +105,7 @@ export const videoFailureDiagnosticSchema = z.object({
     'upstream_text_reply', 'InvalidParameter', 'InvalidParameterValue', 'RateLimitExceeded']).nullable().catch(null),
   parameter: z.enum(['duration', 'duration_sec', 'resolution', 'ratio', 'generate_audio', 'audio', 'prompt', 'content', 'refs', 'first_frame']).nullable(),
   retryable: z.boolean().nullable(), retry_after_seconds: z.number().int().min(0).max(86400).nullable(),
-  supplier_usage_tokens: z.number().int().nonnegative().safe().nullable().catch(null), supplier_charge: z.enum(['recorded', 'not_applicable', 'unknown']),
+  supplier_usage_tokens: z.number().int().nonnegative().nullable().catch(null), supplier_charge: z.enum(['recorded', 'not_applicable', 'unknown']),
 })
 const inputSnapshot = z.object({
   reference_ids: z.array(ref).max(9).nullable(), first_frame_known: z.boolean(), first_frame_id: ref.nullable(),
