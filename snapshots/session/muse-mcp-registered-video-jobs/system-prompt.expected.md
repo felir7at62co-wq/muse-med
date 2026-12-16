@@ -39,7 +39,7 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
 
 这是 Muse 生成服务（出图、出视频）的门。你是某个人用飞书登录后连上来的，查到的都是这个人自己的东西。
 
-现在开放的都是只读工具，不花钱：
+以下生成查询工具都是只读的，不花钱：
 - gen_models：有哪些模型、每个的价格、现在通不通、能出什么比例、分辨率和时长。估价或做计划之前先查它，不要凭记忆报价，价格会变。
 - gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（钱可能已经花了但结果不明，不要自己重提，告诉用户）。失败时看 error.text；error.alternatives 是当时可以换的模型。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。
 - account_balance：余额和本月额度。
