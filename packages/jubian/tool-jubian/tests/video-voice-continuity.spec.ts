@@ -14,6 +14,23 @@ function card(speech: string, cards: Row[] = [face, sound], models: Row[] | stri
 }
 
 describe('character dialogue voice evidence', () => {
+  it.each([2, 3])('does not infer a voice from image category %i or conflate a same-name speaker', (assetType) => {
+    const prop = { ...face, materialKey: 'prop', materialAssetId: 22, assetType }
+    const materials = [face, prop]
+    const scene = '@[大厅](prop)：灯光亮起。'
+    const character = '@[小星](face)：「到了。」'
+    const voices = speakingVoices(card(scene + '\n' + character, materials), [])
+    expect(voices.map(voice => voice.slot)).toEqual(['asset:11/'])
+    const sameName = scene.replace('大厅', '小星')
+    expect(speakingVoices(card(sameName + '\n' + character, materials), []).map(voice => voice.slot)).toEqual(['asset:11/'])
+  })
+
+  it('ignores a visual reference in a second sentence and keeps later dialogue', () => {
+    const hall = { ...face, materialKey: 'hall', materialAssetId: 22 }
+    const prompt = '场景及道具锁定：前半段大门。后半段 @[会堂](hall)：灯光亮起。小星：「大家好。」'
+    expect(speakingVoices(card(prompt, [face, hall]), [actor]).map(voice => voice.name)).toEqual(['小星'])
+  })
+
   it.each(['场景与站位锁定：', '场景与站位锁定：前半段 ', '道具参考：'])(
     'keeps visual references out of voice slots under %s', (label) => {
       const location = { ...face, materialKey: 'hall', materialAssetId: 22 }
