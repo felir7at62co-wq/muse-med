@@ -1,7 +1,17 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { contrast } from '../src/shared/appearance.js'
-import { deriveThemeMode } from '../src/client/themes.js'
+import { allThemes, deriveThemeMode, selectedThemeId, themeCss } from '../src/client/themes.js'
+
+test('settings and the main window resolve a missing or retired selection to a renderable theme', () => {
+  const themes = allThemes()
+  for (const id of [undefined, 'muse', 'deleted-custom-theme', 'constructor']) {
+    const selected = selectedThemeId(themes, id)
+    assert.equal(selected, 'deepseek')
+    assert.match(themeCss(themes[selected]), /data-ds-dark-theme/)
+  }
+  assert.equal(selectedThemeId(themes, 'paper'), 'paper')
+})
 
 // Deriving a whole palette from two colors must never strand the user with unreadable
 // text: the canvas decides the mode, the text aims at 7:1 on it, the surfaces step off

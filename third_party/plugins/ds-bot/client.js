@@ -19768,6 +19768,7 @@ function registerTheme(id, theme) {
   };
 }
 var allThemes = () => ({ ...THEMES, ...customThemes });
+var selectedThemeId = (themes, id) => typeof id === "string" && Object.hasOwn(themes, id) ? id : "deepseek";
 function themesOf(prefs) {
   const own2 = {};
   for (const [id, theme] of Object.entries(prefs?.themes ?? {})) {
@@ -28129,7 +28130,7 @@ function OwnThemeActions({ id, theme, prefs, actions, run: run2 }) {
 function ThemeSection({ prefs, actions, run: run2, Section: Section2, Row: Row4, Choice: Choice4, ownWindow, dshRows }) {
   const dark = useDarkMode();
   const themes = themesOf(prefs);
-  const current2 = themes[prefs.theme] ? prefs.theme : "deepseek";
+  const current2 = selectedThemeId(themes, prefs.theme);
   const appearance = readAppearance(prefs.appearance);
   const pick2 = (id) => {
     triggerColorMorph();
@@ -28240,7 +28241,7 @@ function ThemeSection({ prefs, actions, run: run2, Section: Section2, Row: Row4,
 function ColorsSection({ prefs, actions, run: run2, Section: Section2, Row: Row4, Choice: Choice4 }) {
   const dark = useDarkMode();
   const themes = themesOf(prefs);
-  const current2 = themes[prefs.theme] ? prefs.theme : "deepseek";
+  const current2 = selectedThemeId(themes, prefs.theme);
   const theme = themes[current2];
   const [mode, setMode] = (0, import_react16.useState)(() => dark ? "dark" : "light");
   (0, import_react16.useEffect)(() => {
@@ -56453,7 +56454,7 @@ function Tiles({ roster, actions, icons, view, hasProviders, narrow }) {
   const tasks = (schedules?.tasks ?? []).filter((task) => task.status === "active");
   const soonest = [...tasks].sort((a, b2) => Date.parse(a.scheduledAt) - Date.parse(b2.scheduledAt))[0];
   const themes = themesOf(prefs);
-  const theme = themes[prefs.theme] ?? themes.deepseek;
+  const theme = themes[selectedThemeId(themes, prefs.theme)];
   const peak = week ? Math.max(1, ...week.days) : 1;
   return (0, import_react81.createElement)(
     "section",
@@ -65809,7 +65810,7 @@ function apply(ctx) {
       const snapshot = roster.getSnapshot();
       const prefs = snapshot.ready ? snapshot.prefs ?? {} : savedPrefs;
       const themes = allThemes();
-      const id = themes[prefs.theme] ? prefs.theme : "deepseek";
+      const id = selectedThemeId(themes, prefs.theme);
       const accent = isHex(prefs.accent) ? prefs.accent : void 0;
       const motion = prefs.motion === "quiet" || prefs.motion === "lively" ? prefs.motion : "normal";
       const layout = layoutOf(prefs);
@@ -66644,7 +66645,7 @@ function apply(ctx) {
     const snapshot = roster.getSnapshot();
     const prefs = snapshot.ready ? snapshot.prefs ?? {} : savedPrefs;
     const themes = allThemes();
-    const theme = themes[prefs.theme] ?? themes.muse;
+    const theme = themes[selectedThemeId(themes, prefs.theme)];
     const offs = [
       roster.subscribe(syncEffects),
       ...SHELL_SHEETS.map(([text, tag]) => installCompiledStyles(botOwnCss(text), `settings-${tag}`)),
