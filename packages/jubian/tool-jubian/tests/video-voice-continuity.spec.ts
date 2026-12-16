@@ -14,6 +14,15 @@ function card(speech: string, cards: Row[] = [face, sound], models: Row[] | stri
 }
 
 describe('character dialogue voice evidence', () => {
+  it.each(['场景与站位锁定：', '场景与站位锁定：前半段 ', '道具参考：'])(
+    'keeps visual references out of voice slots under %s', (label) => {
+      const location = { ...face, materialKey: 'hall', materialAssetId: 22 }
+      const prompt = label + '@[会堂](hall)：舞台居中。小星（轻声）：「到了。」'
+      for (const materials of [[face, location], [face, location, sound]]) {
+        const speakers = speakingVoices(card(prompt, materials), [actor])
+        expect(speakers.map(speaker => speaker.name)).toEqual(['小星'])
+      }
+    })
   it.each(['电话音', '电话那头', '听筒里', '通话失真', '对讲机', '多人混音', '齐声', '人声重叠'])(
     'does not nominate a %s line for a first voice sample', (direction) => {
       const prompt = '小星（' + direction + '）：「我到了。」'

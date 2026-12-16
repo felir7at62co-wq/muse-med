@@ -14,6 +14,7 @@ const promptHeading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|�
 const numberedShotHeading = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu
 const promptListPrefix = /^(?:[-*+]\s+|\d+[.)、]\s*)/u
 const quotedText = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu
+const visualField = /(?:^|[\s；;：:])(?:场景|道具|布景|站位)(?:与站位|和站位|及站位|与道具|及道具)?(?:锁定|参考|设定|描述|说明|布局|位置)?\s*[:：]/u
 const speechLabel = /台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue/u
 const speechField = new RegExp(String.raw`^(?:${speechLabel.source})\s*(?:[（(][^（）()]*[）)]\s*)?[：:]`, 'iu')
 const silentDirection = /不说话|不发声|没有发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音)|^\s*(?:沉默|默不作声|一言不发|闭口不言|静默)\s*$/u
@@ -255,7 +256,8 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
   // Reuse the production grammar for negative prompts, on-screen text and silent actions.
   // Speaker-bound @audio markers may occur between a stage direction and its colon.
   const voiced = withFaceNames(prompt).replace(/@\[[^\]\n]+\]\([^()\s]+\)(?=\s*[：:])/gu, '')
-  const hasSpeech = hasPromptSpeech(voiced)
+  const hasSpeech = hasPromptSpeech(voiced) || voiced.split(/\r?\n/u)
+    .some(line => visualField.test(line) && hasPromptSpeech(dialogueAfterAppearance(line)))
   const speechPrompt = withFaceNames(cuePrompt)
   for (const name of names) {
     if (!hasSpeech && !offscreenNames.has(name)) continue
@@ -266,6 +268,9 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const spoken = [...speechPrompt.matchAll(cue)].filter((match) => {
       const lineStart = speechPrompt.lastIndexOf('\n', match.index)
       const before = speechPrompt.slice(lineStart + 1, match.index + match[0].indexOf(name))
+      if (visualField.test(before) && !/^[“"「『]/u.test(String(match[3]).trim()) && !match[2]
+        && !/(?:台词|对白|旁白|画外音|OS|VO)\s*[:：][^。；;]*$/iu.test(before)
+        && !characters.some(character => aliases(character).includes(name))) return false
       const content = String(match[3]).trim().replace(/^[“"「『](.*)[”"」』]$/u, '$1').trim()
       if (silentDirection.test(match[1] ?? '')
         || /^(?:无|无台词|无对白|不说话|不发声|none|null)[。.!！]?$/iu.test(content)
