@@ -8,7 +8,8 @@ import { sameAudioSource } from './audio-source.ts'
 type Row = Record<string, unknown>
 type Status = 'bound' | 'missing' | 'bind_existing' | 'identify_period' | 'identify_speaker'
 
-const offscreenDirection = /(?:\bOS\b|\bVO\b|心声|内心|画外|旁白|电话(?:中|那边|另一[端头]))/iu
+const offscreenDirection = /(?:\bOS\b|\bVO\b|心声|内心|画外|旁白|电话(?:中|音|声|里|那[边头端]|另一[端头]|滤镜|失真)|听筒(?:中|里|音)|免提(?:声|音|中)|远端人声)/iu
+const unsuitableSample = /(?:^|[，,、\s])(?:电话|通话|听筒|免提|扬声器|对讲机)|电流音|录音回放|变声|失真|混响|齐声|合声|多人(?:混音|同时|重叠)|人声重叠|叠音/u
 const promptHeading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|配音指令|配音台词|对白台词)\s*[：:]?$/u
 const numberedShotHeading = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu
 const promptListPrefix = /^(?:[-*+]\s+|\d+[.)、]\s*)/u
@@ -308,7 +309,10 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const status: Status = ambiguous ? 'identify_period' : matches.length === 1 ? 'bound'
       : suppliedVoice ? 'bind_existing' : 'missing'
     const slot = identity + '/' + text(period?.voice_period_id)
-    const direct = spoken.some(match => !offscreenDirection.test(match[1] ?? ''))
+    const direct = spoken.some((match) => {
+      const direction = match[1] ?? ''
+      return !offscreenDirection.test(direction) && !unsuitableSample.test(direction)
+    })
     result.set(slot, { name, slot, status, clear_dialogue: direct || result.get(slot)?.clear_dialogue === true,
       ...(status === 'bind_existing' && existingKeys.length ? { existing_material_keys: existingKeys } : {}) })
   }

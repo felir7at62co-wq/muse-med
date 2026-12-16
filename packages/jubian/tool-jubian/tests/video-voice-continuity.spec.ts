@@ -14,6 +14,22 @@ function card(speech: string, cards: Row[] = [face, sound], models: Row[] | stri
 }
 
 describe('character dialogue voice evidence', () => {
+  it.each(['电话音', '电话那头', '听筒里', '通话失真', '对讲机', '多人混音', '齐声', '人声重叠'])(
+    'does not nominate a %s line for a first voice sample', (direction) => {
+      const prompt = '小星（' + direction + '）：「我到了。」'
+      const missing = { ...actor, voice_profiles: [] }
+      expect(speakingVoices(card(prompt, [face]), [missing])).toMatchObject([{ status: 'missing', clear_dialogue: false }])
+      expect(speakingVoices(card(prompt.replace('）：', '）@[儿童声线](voice)：')), [actor]))
+        .toMatchObject([{ status: 'bound', clear_dialogue: false }])
+      expect(speakingVoices(card(prompt + '\n小星（现场）：「电话里听不清。」', [face]), [missing]))
+        .toMatchObject([{ status: 'missing', clear_dialogue: true }])
+    })
+
+  it('keeps phone props and silent characters out of voice sampling', () => {
+    expect(speakingVoices(card('小星（接电话，不说话）：「无台词。」'), [actor])).toEqual([])
+    expect(speakingVoices(card('小星（平静）：「请接电话。」'), [actor])).toMatchObject([{ clear_dialogue: true }])
+    expect(speakingVoices(card('小星（放下电话，现场）：「到了。」'), [actor])).toMatchObject([{ clear_dialogue: true }])
+  })
   it('accepts the project audio when the saved native row has a URL and key in both lists but no parent ID', () => {
     const prompt = '镜头一：他坐下。小星（OS，轻声）@[儿童声线](voice)：「刚才谁来了？」\n'
       + '镜头二：她转过头。小星（很认真）@[儿童声线](voice)：「我看见了。」'
