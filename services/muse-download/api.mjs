@@ -29,6 +29,8 @@ const MAX_BODY = 64 * 1024;
 const STATUS = {
   invalid_request: 400, not_found: 404, title_not_found: 404, episode_not_found: 404, title_ambiguous: 409, title_not_exact: 409,
   search_failed: 424, search_unavailable: 424, search_refused: 429, search_paused: 429, search_pending: 429,
+  novels_disabled: 503, busy: 429, idempotency_conflict: 409, not_ready: 409, expired: 409, source_refused: 429,
+  authorization_required: 403, source_failed: 424, internal_error: 500,
 };
 
 const refuse = (code, reason) => ({ok: false, code, reason});
@@ -58,7 +60,7 @@ async function body(request) {
  * @param {(event: string, fields?: object) => void} [options.log] Operator log.
  * @returns {{handle: Function, listen: (path: string, mode?: number) => Promise<void>, close: () => Promise<void>}}
  */
-export function createApi({jobs, store, status = () => ({}), log = () => {}}) {
+export function createApi({jobs, store, novels = null, status = () => ({}), log = () => {}}) {
   const moment = value => (Number.isSafeInteger(value) && value >= 0 ? value : undefined);
   const calls = {
     start: input => jobs.start(input),
@@ -68,10 +70,18 @@ export function createApi({jobs, store, status = () => ({}), log = () => {}}) {
     stop: (input, accountId) => jobs.stop(accountId, input.job_id),
   };
 
-  async function route(request) {
+  async function route(request, signal) {
     const path = new URL(request.url, 'http://service').pathname;
     if (request.method === 'GET' && path === '/healthz') return {ok: true};
-    if (request.method === 'GET' && path === '/v1/status') return {...jobs.status(), ...status()};
+    if (request.method === 'GET' && path === '/v1/status') return {...jobs.status(), ...status(),
+      capabilities: {novels: novels?.capabilities() ?? {version: 1, enabled: false, chapterPagination: false, sourceBlocked: false}}};
+    const novel = /^\/v1\/novels\/(search|info|submit|job|links|stop)$/u.exec(path)?.[1];
+    if (request.method === 'POST' && novel) {
+      if (!novels) return refuse('novels_disabled', '小说下载未启用，请联系服务维护者。');
+      const input = await body(request);
+      const operation = novel === 'job' ? 'get' : novel;
+      return novels[operation](input, signal);
+    }
     const name = /^\/v1\/([a-z]+)$/u.exec(path)?.[1];
     if (request.method !== 'POST' || !(name === 'usage' || Object.hasOwn(calls, name))) return refuse('not_found', '没有这个接口。');
     const input = await body(request);
@@ -86,14 +96,18 @@ export function createApi({jobs, store, status = () => ({}), log = () => {}}) {
 
   async function handle(request, response) {
     let code = 200, answer;
+    const controller = new AbortController();
+    const abort = () => { if (!response.writableEnded) controller.abort(); };
+    response.once('close', abort);
     try {
-      answer = await route(request);
+      answer = await route(request, controller.signal);
       if (answer?.ok === false) code = STATUS[answer.code] ?? 422;
     } catch (error) {
       code = error?.status ?? 500;
       answer = code === 500 ? refuse('internal_error', '下载服务内部出错。') : refuse('invalid_request', error.message);
       if (code === 500) log('api_error', {name: error?.name ?? 'Error', path: request.url?.split('?')[0]});
     }
+    response.off('close', abort);
     const text = JSON.stringify(answer);
     response.writeHead(code, {'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store'});
     response.end(text);

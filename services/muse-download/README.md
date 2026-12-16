@@ -1,5 +1,5 @@
 ---
-description: "Server-side Hongguo download service: find a drama by name, download it once for everyone, and hand out time-limited links."
+description: "Server-side Hongguo and optional Fanqie downloads with account-owned novel jobs and short-lived file links."
 kind: "package-reference"
 ---
 
@@ -9,9 +9,9 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The Muse download service downloads Hongguo short dramas on the server. A caller gives a drama name, a Hongguo series ID or a series page link; the service finds the drama, downloads the episodes through one gate for the whole server, stores each episode once, and answers with time-limited links. It is its own process with its own SQLite file. It does not sign anyone in: the gateway's MCP door and the console reach it over a Unix socket and say which account a request is for.
+The service downloads Hongguo dramas and optional Fanqie novels and issues short-lived links. Hongguo episodes are shared; novel jobs and results belong to each account. The authenticated gateway supplies identity over a protected Unix socket. Novel requests require explicit book selection and verify the current published directory, without claiming the author has finished the book.
 
-The download engine is the `muse-hongguo-download` plugin, loaded unchanged from a directory. The service does not log in to Hongguo, uses nobody's account or cookie, does not bypass unlocking or payment, and does not change address or use a proxy when Hongguo refuses.
+Both engines load the existing plugins unchanged. Paid, VIP and otherwise restricted novel content is refused. The service does not switch sources, proxy modes or accounts to evade rejection.
 
 ## Interface
 
@@ -106,3 +106,42 @@ A missing or malformed value stops the start with a message that names the varia
 ## Tests
 
 `node --test` in this directory runs the whole service on a stand-in engine with no network: `testing.mjs` exports `startTestService`, which other services' tests can start and reach over a socket. Name matching and preview verdicts in the tests are the plugin's real functions.
+
+## Novel downloads
+
+The optional novel engine lives in this service. Set `MUSE_DL_NOVEL_ENGINE_DIR` to the absolute path of its bundled `novel-engine` directory, `MUSE_DL_NOVEL_PYTHON` to an isolated Python 3 interpreter and `MUSE_DL_NOVEL_APPROVED_CATALOG` to an operator-controlled, read-only licensed catalog. Only Python standard modules are needed for novels. Subprocess and Cordis are shared with Hongguo. Leave all three unset to keep novels disabled. An invalid runtime or catalog fails startup. Check `GET /v1/status` for `capabilities.novels` before offering tools.
+
+The protected socket accepts the following POST routes. Every body requires the gateway-injected `account: {id, name?}`. Do not forward model-supplied identity, paths, source selection, runtime settings or credentials. Unknown fields are rejected. Book IDs are 10–24 digit strings; supported URLs are official `https://fanqienovel.com/page/<bookId>` pages. Only one book is handled per request.
+
+| Route under `/v1/novels/` | Parameters besides account | Result |
+|---|---|---|
+| `search` | `query`; optional `author`, `passback` | Bounded title/author candidates and pagination; never auto-selects a book |
+| `info` | `bookId` or `url`; optional `offset`, `limit`, `catalog_sha256` | Fresh directory count, SHA-256 and observation time; safe chapter IDs/titles with `page.nextOffset` |
+| `submit` | `bookId` or `url`, `request_id`; optional `expected_catalog_sha256` | An account-owned job, immediately |
+| `job` | `job_id` | Only that account's job |
+| `links` | `job_id`; optional `ttl_sec` | Short-lived TXT URL, byte count and SHA-256 for a completed, unexpired job |
+| `stop` | `job_id` | Waits for execution and cleanup; completed jobs remain completed |
+
+Search accepts a title or author query; an optional author is an exact candidate filter. `info` defaults to 50 chapters per page. Later offsets require the first page's `catalog_sha256`; each page reads the source again and rejects a changed directory. Directory reads always report `downloadVerified: false` and `complete: false`. `scope: current-published-directory` is distinct from a finished work: the existing engine does not expose a reliable completion flag, so `bookFinished` is null.
+
+Keep the same `request_id` for one operation across disconnects and retries. It accepts 1–128 ASCII letters, digits, underscores or hyphens. The same account/key/parameters return the same job, including failure; changed parameters return `idempotency_conflict`. A new key with an explicit matching directory digest can reuse that account's verified, unexpired file and reports `reused: true`; this does not refresh the source or grant access to another account. Ask for `info` when a current directory is required. Requests without an exact retained version perform a new directory check. Temporary delivery jobs and files expire; this is not a second library, bookshelf or version catalog.
+
+Job states are queued, running, done, failed, refused, stopped, interrupted and expired. Only done reports `complete: true`, `downloadVerified: true` and artifact bytes/SHA-256/expiry. HTTP 200 can carry a failed job: inspect state/code/reason. Direct request failures use `{ok:false,code,reason}` with a fixed safe explanation: invalid_request, not_found, busy, idempotency_conflict, not_ready, expired, authorization_required, source_refused, source_failed, catalog_changed, invalid_catalog, invalid_download or internal_error. Other accounts' jobs look absent. A restart marks unfinished jobs interrupted and cleans abandoned staging/publication files; it does not resume source access.
+
+Only approved offline editions with perpetual company TXT redistribution rights may be supplied. The operator must verify the rights and catalogue completeness before ingestion. The engine checks the grant marker and evidence reference, never signs in or contacts a platform, and rejects unlisted IDs. The service verifies the directory before and after assembly, ordered chapters, UTF-8 bytes and digests. The browser uses the console's own session and CSRF. A stale directory returns HTTP 409 there, even when the private API returns 422.
+
+TXT files use the existing local HMAC delivery and a controlled loopback file listener, with `text/plain; charset=utf-8`, `<bookId>.txt`, `nosniff` and no-store headers. Hongguo local storage shares its listener. With Hongguo TOS storage, additionally set `MUSE_DL_NOVEL_FILES_PORT` and `MUSE_DL_NOVEL_PUBLIC_BASE`: novels then use a separate private local directory and listener; Hongguo TOS behavior remains unchanged. Novel TXT is not sent directly through the existing video-oriented TOS links. A valid TXT URL is a transferable bearer credential until its expiry; only issuance is account-bound. Do not log URLs/tokens. Public responses and service logs omit body text, local paths, devices, keys and raw engine diagnostics. The unchanged Desktop plugin still returns local workspace paths to its original caller; this service does not forward those results.
+
+| Novel setting suffix after `MUSE_DL_NOVEL_` | Default | Limit or meaning |
+|---|---|---|
+| `MAX_ACTIVE`, `MAX_PENDING`, `MAX_PER_ACCOUNT` | 1, 64, 8 | Concurrent engine calls, waiting calls, calls per account |
+| `MAX_JOBS`, `MAX_STORED_MIB`, `MAX_BOOK_MIB`, `MAX_CHAPTER_MIB` | 1000, 1024, 128, 2 | Retained jobs and byte budgets; reservations count before fetching |
+| `MAX_CATALOG_CHAPTERS`, `CATALOG_PAGE_SIZE` | 20000, 200 | Accepted full directory size and maximum page size |
+| `MIN_FREE_MIB` | 256 | Free disk reserve, in addition to an in-flight book reservation |
+| `TIMEOUT_SEC`, `SEARCH_TIMEOUT_SEC`, `REQUEST_TIMEOUT_SEC` | 1800, 45, 30 | Total engine operation, search, and source request deadlines |
+| `REFUSAL_MINUTES` | 30 | Persistent source refusal cooldown |
+| `RETAIN_DAYS`, `LINK_TTL_SEC`, `MAX_LINK_TTL_SEC` | 7, 300, 3600 | File retention and short link lifetimes; links never outlive files |
+
+A sweep removes expired files and forgotten terminal jobs, and retries uncertain publication cleanup without exposing links. Data-station originals, immutable versions and member bookshelves remain owned by the existing service. This path does not read its private files, create placeholders, trigger its downloads or use its special modes. Existing library transport and client workspace saving need their own authenticated adaptation; the old 20 MiB client limit does not become 128 MiB by exposing this API. Runtime, Linux deployment, real source access and bucket/proxy configuration require separate release validation.
+
+`novel-testing.mjs` exports `startNovelTestService` for offline socket integration. It uses the real FanqieClient with a fake managed subprocess and invented books, plus the original fake Hongguo service. `node --test` in this directory exercises the service without contacting sources. These fixtures are not evidence of live content authorization, production deployment or real-source completeness.
