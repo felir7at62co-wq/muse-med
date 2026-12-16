@@ -110,6 +110,63 @@ class Rendering(unittest.TestCase):
                 self.assertNotIn('auth_basic off', site)
                 self.assertNotIn('satisfy any', site)
 
+    def test_private_novel_files_use_the_existing_https_door_only_after_opt_in(self):
+        route = (DEV / 'novels/files.nginx.example').read_text().split('\n', 1)[1]
+        block = ''.join('    ' + line for line in route.splitlines(keepends=True))
+        for door, allow in (('basic', ()), ('ip', ('203.0.113.7',)), ('open', ())):
+            with self.subTest(door=door):
+                default = dev.nginx_site('dev.example.cn', door, allow)
+                site = dev.nginx_site('dev.example.cn', door, allow, novel_files=True)
+                self.assertEqual(site.count(block), 1)
+                self.assertEqual(site.replace(block, ''), default)
+                self.assertNotIn('29864', default)
+                self.assertNotIn('29864', dev.nginx_site('dev.example.cn', door, allow, False, novel_files=True))
+                self.assertGreater(site.index(block), site.index('listen 443 ssl;'))
+                self.assertNotIn('auth_basic off', site)
+                self.assertNotIn('@NOVEL_FILES', site)
+                self.assertIn('location ^~ /novel-files/ { access_log off; error_log /dev/null crit; return 404; }',
+                              site.split('listen 443 ssl;')[0])
+        for part in ('location ^~ /novel-files/f/ {', 'limit_except GET { deny all; }',
+                     'access_log off;', 'error_log /dev/null crit;', 'proxy_pass_request_headers off;',
+                     'proxy_set_header Range $http_range;', 'proxy_cache off;', 'proxy_next_upstream off;',
+                     'proxy_buffering off;', 'proxy_max_temp_file_size 0;', 'proxy_pass http://127.0.0.1:29864/f/;'):
+            self.assertIn(part, block)
+
+    def test_novel_file_approval_survives_regeneration_and_can_be_withdrawn(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = dev.Layout(tmp)
+            write(layout.etc / 'dev.json', json.dumps({'host': 'dev.example.cn', 'door': 'open'}))
+            write(layout.p('/etc/letsencrypt/live/dev.example.cn/fullchain.pem'), 'fixture')
+            marker = layout.etc / 'novel-files.enabled'
+            with mock.patch.object(dev, 'L', layout), mock.patch.object(dev, 'say'), \
+                    mock.patch.object(dev, 'run', side_effect=AssertionError('no system commands')), \
+                    mock.patch.object(dev, 'nginx_test_or_restore', return_value=True):
+                dev.nginx_apply()
+                initial = layout.nginx_site.read_text()
+                self.assertNotIn('29864', initial)
+                write(marker, 'off')
+                self.assertFalse(dev.novel_files_enabled(marker))
+                write(marker, '')
+                marker.chmod(0o660)
+                self.assertFalse(dev.novel_files_enabled(marker))
+                marker.chmod(0o600)
+                with mock.patch.object(dev.os, 'geteuid', return_value=marker.stat().st_uid + 1):
+                    self.assertFalse(dev.novel_files_enabled(marker))
+                dev.nginx_apply()
+                published = layout.nginx_site.read_text()
+                self.assertIn('proxy_pass http://127.0.0.1:29864/f/;', published)
+                dev.nginx_apply()
+                self.assertEqual(layout.nginx_site.read_text(), published)
+                marker.unlink()
+                dev.nginx_apply()
+                self.assertEqual(layout.nginx_site.read_text(), initial)
+                other = layout.etc / 'another-service.enabled'
+                write(other, '')
+                other.chmod(0o600)
+                marker.symlink_to(other)
+                dev.nginx_apply()
+                self.assertEqual(layout.nginx_site.read_text(), initial)
+
     def test_site_without_tls_only_answers_acme(self):
         site = dev.nginx_site('dev.example.cn', 'basic', with_tls=False)
         self.assertIn('/.well-known/acme-challenge/', site)
@@ -212,6 +269,20 @@ class Settings(unittest.TestCase):
 
 
 class Peripherals(unittest.TestCase):
+    def test_dev_novel_unit_and_gateway_drop_in_need_no_production_registration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = dev.Layout(tmp)
+            name = 'muse-dev-novels.service'
+            write(layout.systemd / name, (DEV / 'novels' / name).read_text())
+            write(layout.systemd / 'muse-dev-gateway.service', '[Service]\nExecStart=fixture')
+            write(layout.systemd / 'muse-dev-gateway.service.d/novels.conf',
+                  (DEV / 'novels/gateway.conf.example').read_text())
+            registry = dev.load_peripherals()
+            self.assertNotIn(name, registry['units'])
+            texts = dev.unit_texts(layout)
+            self.assertEqual(texts, {})
+            self.assertEqual(dev.classify_peripherals(texts, registry)['unknown'], [])
+
     def test_units_that_touch_gateway_or_console_are_classified(self):
         registry = json.loads((DEV / 'config' / 'peripherals.json').read_text())
         texts = {

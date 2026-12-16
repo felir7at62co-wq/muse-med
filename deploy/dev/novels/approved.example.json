@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "editions": [
+    {
+      "bookId": "7555555555555555551",
+      "title": "纸桥",
+      "author": "测试笔名",
+      "grant": "perpetual-company-txt-redistribution-v1",
+      "evidence": "Self-authored two-chapter fixture for local Muse novel delivery checks.",
+      "chapters": [
+        {"itemId": "50000000000001", "title": "序", "body": "河边有座桥。"},
+        {"itemId": "50000000000002", "title": "风停了", "body": "河边的船靠岸了。"}
+      ]
+    }
+  ]
+}

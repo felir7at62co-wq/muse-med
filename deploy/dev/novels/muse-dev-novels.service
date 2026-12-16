@@ -1,4 +1,4 @@
-# Optional dev unit. Install separately after the deployment owner approves the private store and file route.
+# Optional dev unit. The initial offline check uses only the private store and loopback listener.
 [Unit]
 Description=Muse development novel service
 After=network.target

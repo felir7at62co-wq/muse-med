@@ -5,6 +5,7 @@ import {cp, mkdtemp, readFile, readdir, rm, stat, writeFile} from 'node:fs/promi
 import {createServer} from 'node:net';
 import {tmpdir} from 'node:os';
 import {basename, join} from 'node:path';
+import {DatabaseSync} from 'node:sqlite';
 import {test} from 'node:test';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
@@ -26,15 +27,20 @@ async function freePort() {
   return String(port);
 }
 
-test('the dev-only service advertises exactly six novel tools and can identify a reviewed book while offline', async t => {
-  const env = Object.fromEntries((await read('novels.env.example')).split('\n').filter(s => s.startsWith('MUSE_DL_')).map(s => s.split('=')));
+test('a new offline dev service exposes six novel tools and delivers one approved chapter without a metadata index', async t => {
+  const template = await read('novels.env.example');
+  const env = Object.fromEntries(template.split('\n').filter(s => s.startsWith('MUSE_DL_')).map(s => s.split('=')));
   const unit = await read('muse-dev-novels.service'), gateway = await read('gateway.conf.example'), route = await read('files.nginx.example');
   assert.equal(env.MUSE_DL_MODE,'novels');
   assert.equal(env.MUSE_DL_NOVEL_NETWORK,'off');
   assert.ok(unit.includes('IPAddressDeny=any') && unit.includes('IPAddressAllow=localhost'));
   assert.ok(gateway.includes('Environment=MUSE_DOWNLOAD_SOCKET=' + env.MUSE_DL_SOCKET + '\n'));
   assert.ok(gateway.includes('After=muse-dev-novels.service') && gateway.includes('SupplementaryGroups=muse-dev-novels'));
-  assert.ok(route.includes(new URL(env.MUSE_DL_PUBLIC_BASE).pathname + '/f/'));
+  assert.equal(env.MUSE_DL_PUBLIC_BASE,'http://127.0.0.1:' + env.MUSE_DL_FILES_PORT);
+  assert.equal(env.MUSE_DL_DATA_DIR,'/var/lib/muse-dev-novels');
+  assert.ok(template.includes('# MUSE_DL_NOVEL_APPROVED_CATALOG=/opt/muse/dev/novels/metadata/approved.json'));
+  assert.ok(template.includes('# MUSE_DL_PUBLIC_BASE=https://dev.muse.aigc-pipeline.cn/novel-files'));
+  assert.ok(route.includes('location ^~ /novel-files/f/ {'));
   assert.ok(route.includes('proxy_pass http://127.0.0.1:' + env.MUSE_DL_FILES_PORT + '/f/;'));
   assert.ok(route.includes('access_log off;') && route.includes('proxy_cache off;'));
   const tmp = await mkdtemp(join(tmpdir(),'nv-'));
@@ -45,18 +51,17 @@ test('the dev-only service advertises exactly six novel tools and can identify a
   });
   const {startService} = await import(pathToFileURL(join(standalone,'server.mjs')).href);
   const python = (await exec('python3',['-I','-B','-c','import sys; print(sys.executable)'])).stdout.trim();
-  const socket = join(tmp,'d.sock'), index = join(tmp,'books.json'), licensed = join(tmp,'licensed.json');
-  const edition = {bookId:DEMO.bookId, title:DEMO.title, author:DEMO.author, evidence:'invented-fixture',
-    grant:'perpetual-company-txt-redistribution-v1',chapters:[
-      {itemId:'50000000000001',title:'序',body:'河边有座桥。'},
-      {itemId:'50000000000002',title:'风停了',body:'风停了\n船靠了岸。'},
-    ]};
-  const save = () => writeFile(licensed,JSON.stringify({version:1,editions:[edition]}),{mode:0o600});
-  await save();
-  await writeFile(index,JSON.stringify(INDEX),{mode:0o600});
-  Object.assign(env,{MUSE_DL_DATA_DIR:tmp, MUSE_DL_FILES_PORT:await freePort(), MUSE_DL_SOCKET:socket,
-    MUSE_DL_NOVEL_PYTHON:python, MUSE_DL_NOVEL_INDEX:index, MUSE_DL_NOVEL_APPROVED_CATALOG:licensed});
+  const socket = join(tmp,'d.sock'), index = join(tmp,'books.json'), licensed = join(tmp,'approved.json');
+  const sample = await read('approved.example.json');
+  const catalog = JSON.parse(sample), [edition] = catalog.editions;
+  const save = () => writeFile(licensed,JSON.stringify(catalog),{mode:0o600});
+  await writeFile(licensed,sample,{mode:0o600});
+  const port = await freePort();
+  Object.assign(env,{MUSE_DL_DATA_DIR:tmp, MUSE_DL_FILES_PORT:port, MUSE_DL_SOCKET:socket,
+    MUSE_DL_PUBLIC_BASE:'http://127.0.0.1:' + port, MUSE_DL_NOVEL_PYTHON:python, MUSE_DL_NOVEL_APPROVED_CATALOG:licensed});
   if (process.platform === 'darwin') env.MUSE_DL_NOVEL_CA_FILE = '/etc/ssl/cert.pem';
+  const database = join(tmp,'novels.sqlite');
+  assert.ok(!(await readdir(tmp)).includes('novels.sqlite'));
   const service = await startService(env);
   try {
     await exec(python,['-I','-B',path('ready.py')],{env,timeout:5000});
@@ -66,14 +71,12 @@ test('the dev-only service advertises exactly six novel tools and can identify a
     assert.deepEqual(library.scopes,['novel.use']);
     const tools = library.contributions[0].tools;
     assert.deepEqual(tools.map(x=>x.name).sort(),['novel_download','novel_info','novel_job','novel_links','novel_search','novel_stop']);
-    const find = tools.find(tool=>tool.name==='novel_search');
-    const answer = await find.run({hongguo_series_id:INDEX.hongguo[0].series_id_str},{account:{id:'local-reader'}});
-    assert.equal(answer.items[0].bookId,DEMO.bookId);
-    assert.equal(answer.relation.status,'verified');
+    const asReader = (name, args) => tools.find(tool=>tool.name===name).run(args,{account:{id:'local-reader'}});
+    const answer = await asReader('novel_search',{query:edition.title});
+    assert.deepEqual(answer.items.map(item=>item.bookId),[edition.bookId]);
     assert.equal((await downloadCall(socket,'/v1/novels/info',{account:{id:'local-reader'},bookId:'7999999999999999999'})).body.code,'network_disabled');
     assert.equal((await downloadCall(socket,'/v1/submit',{account:{id:'local-reader'}})).status,404);
-    assert.equal((await downloadCall(socket,'/v1/usage',{})).body.novels[0].calls,2);
-    const asReader = (name, args) => tools.find(tool=>tool.name===name).run(args,{account:{id:'local-reader'}});
+    assert.equal((await downloadCall(socket,'/v1/usage',{})).body.novels.find(row=>row.account==='local-reader').calls,2);
     const book = {book_id:answer.items[0].bookId};
     assert.equal(answer.items[0].edition,'approved');
     const meta = await asReader('novel_info',book);
@@ -89,25 +92,55 @@ test('the dev-only service advertises exactly six novel tools and can identify a
     assert.equal(current.state,'done');
     assert.equal(current.book.edition,'approved');
     const [item] = (await asReader('novel_links',id)).items;
-    const location = 'http://127.0.0.1:' + env.MUSE_DL_FILES_PORT + new URL(item.url).pathname.replace(/^\/novel-files/,'');
+    const location = item.url;
+    assert.equal(new URL(location).origin,env.MUSE_DL_PUBLIC_BASE);
+    assert.ok(new URL(location).pathname.startsWith('/f/'));
     const file = await fetch(location,{redirect:'error'});
     assert.equal(file.status,200);
+    assert.equal(file.headers.get('cache-control'),'private, no-store');
     const original = await file.text();
-    assert.equal(original,DEMO.title+'\n\n风停了\n船靠了岸。\n\n');
+    assert.equal(original,DEMO.title+'\n\n风停了\n河边的船靠岸了。\n\n');
     assert.equal(digest(original),item.sha256);
+    const slice = await fetch(location,{headers:{Range:'bytes=0-5'},redirect:'error'});
+    assert.equal(slice.status,206);
+    assert.equal(await slice.text(),edition.title);
+    const [short] = (await asReader('novel_links',{...id,ttl_sec:1})).items;
+    assert.ok(short.expires_at <= Date.now()+1000 && short.expires_at < item.expires_at);
+    await wait(Math.max(0,short.expires_at-Date.now())+20);
+    assert.equal((await fetch(short.url,{method:'HEAD',redirect:'error'})).status,403);
+    assert.equal((await fetch(location,{method:'HEAD',redirect:'error'})).status,200);
     await library.novelControls.set('local-reader',false);
     assert.equal((await fetch(location,{method:'HEAD',redirect:'error'})).status,403);
     await library.novelControls.set('local-reader',true);
     edition.chapters[1].body = '风停了\n船离了岸。';
     await save();
     assert.notEqual((await asReader('novel_info',book)).catalog.sha256,meta.catalog.sha256);
-    edition.grant = 'unverified';
-    await save();
-    assert.equal((await downloadCall(socket,'/v1/novels/info',{account:{id:'local-reader'},bookId:DEMO.bookId})).body.code,'authorization_required');
     const created = await readdir(tmp);
     assert.ok(!created.includes('download.sqlite') && !created.includes('link-secret'));
   } finally {
     await service.close();
+  }
+  const db = new DatabaseSync(database,{readOnly:true});
+  try {
+    assert.equal(db.prepare('PRAGMA user_version').get().user_version,2);
+  } finally {
+    db.close();
+  }
+  await writeFile(index,JSON.stringify(INDEX),{mode:0o600});
+  env.MUSE_DL_NOVEL_INDEX = index;
+  const indexed = await startService(env);
+  try {
+    const library = await openLibraryTools({download:{socket}});
+    const find = library.contributions[0].tools.find(tool=>tool.name==='novel_search');
+    const answer = await find.run({hongguo_series_id:INDEX.hongguo[0].series_id_str},{account:{id:'local-reader'}});
+    assert.equal(answer.items[0].bookId,DEMO.bookId);
+    assert.equal(answer.items[0].edition,'approved');
+    assert.equal(answer.relation.status,'verified');
+    edition.grant = 'unverified';
+    await save();
+    assert.equal((await downloadCall(socket,'/v1/novels/info',{account:{id:'local-reader'},bookId:DEMO.bookId})).body.code,'authorization_required');
+  } finally {
+    await indexed.close();
   }
   await assert.rejects(startService(env),TypeError);
 });
