@@ -13,12 +13,14 @@ const NOT_CONFIGURED = '短剧创作者中心凭证存储尚未配置';
 const credentialsInput = z.object({ cookie: z.string().max(16_384) }).strict();
 const settingsInput = z.object({ paused: z.boolean() }).strict();
 const syncInput = z.object({ board: z.enum(SHORTDRAMAS_BOARDS) }).strict();
+const day = z.string().regex(/^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/);
 const rankingQuery = z.object({ board: z.enum(SHORTDRAMAS_BOARDS).default('hongguo_hot'),
-  offset: z.coerce.number().int().min(0).max(99).default(0), limit: z.coerce.number().int().min(1).max(25).default(10) });
+  offset: z.coerce.number().int().min(0).max(99).default(0), limit: z.coerce.number().int().min(1).max(25).default(10), date: day.optional() });
+const periodsQuery = z.object({ board: z.enum(SHORTDRAMAS_BOARDS).default('hongguo_hot') });
 
 /** What each failure means to the person asking, and the HTTP status that carries it. */
 const FAILURES: Record<ShortdramasReason, { status: 429 | 502 | 503; text: string }> = {
-  'login-expired': { status: 502, text: '短剧创作者中心登录已过期，要管理员在管理台连接器里重新保存 Cookie' },
+  'login-expired': { status: 502, text: '短剧创作者中心登录已过期，要管理员在管理台「数据 → 设置」里重新保存 Cookie' },
   'access-denied': { status: 502, text: '创作者中心拒绝访问' },
   'risk-control': { status: 502, text: '创作者中心要求检查账号安全' },
   'rate-limited': { status: 429, text: '创作者中心限制了访问频率' },
@@ -74,8 +76,9 @@ export function registerShortdramasRoutes(app: Hono, service: ShortdramasService
     const query = rankingQuery.safeParse(c.req.query());
     if (!query.success) return c.json({ error: '榜单参数不对' }, 400);
     try {
-      const ranking = await service.ranking(query.data.board, query.data.offset, query.data.limit);
-      return ranking ? c.json(ranking) : c.json({ error: '这张榜尚未同步', reason: 'not-synced' }, 404);
+      const ranking = await service.ranking(query.data.board, query.data.offset, query.data.limit, query.data.date);
+      if (ranking) return c.json(ranking);
+      return query.data.date ? c.json({ error: '这张榜这一天没有采集', reason: 'not-synced' }, 404) : c.json({ error: '这张榜尚未同步', reason: 'not-synced' }, 404);
     } catch (error) {
       if (!(error instanceof ShortdramasSnapshotError)) throw error;
       return c.json({ error: '已保存的榜单暂时不可用', reason: 'snapshot-unavailable' }, 503);
@@ -83,4 +86,12 @@ export function registerShortdramasRoutes(app: Hono, service: ShortdramasService
   };
   app.get('/api/shortdramas/snapshot', savedRanking);
   app.get('/api/shortdramas/ranking', savedRanking);
+  app.get('/api/shortdramas/periods', async c => {
+    const query = periodsQuery.safeParse(c.req.query());
+    if (!query.success) return c.json({ error: '榜单参数不对' }, 400);
+    try { return c.json(await service.periods(query.data.board)); } catch (error) {
+      if (!(error instanceof ShortdramasSnapshotError)) throw error;
+      return c.json({ error: '已保存的榜单暂时不可用', reason: 'snapshot-unavailable' }, 503);
+    }
+  });
 }

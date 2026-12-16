@@ -17,8 +17,8 @@ const BOARD_ARGS={
   &&(args.period===undefined||['day','week','month'].includes(args.period))&&(args.date===undefined||typeof args.date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(args.date))
   &&words(args.board,200)&&args.board!=='',
  adx:args=>exact(args,['q','page','limit'])&&words(args.q,100)&&whole(args.page,1,100000)&&whole(args.limit,1,50),
- shortdramas:args=>exact(args,['board','offset','limit'])&&(args.board===undefined||SHORTDRAMAS_BOARDS.includes(args.board))
-  &&whole(args.offset,0,99)&&whole(args.limit,1,25),
+ shortdramas:args=>exact(args,['board','offset','limit','date'])&&(args.board===undefined||SHORTDRAMAS_BOARDS.includes(args.board))
+  &&whole(args.offset,0,99)&&whole(args.limit,1,25)&&(args.date===undefined||typeof args.date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(args.date)),
 };
 
 /**
