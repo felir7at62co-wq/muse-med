@@ -483,7 +483,9 @@ test('a video supplier failure offers alternatives and never resubmits; unanswer
  mode='quota';
  const a=await s.settled((await s.call('POST','/api/muse/gen/video',{body:{request_id:'w1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,carded:false}})).body.job_id);
  assert.equal(a.state,'failed');assert.equal(a.error.kind,'upstream_unavailable');
- assert.equal(a.error.text,'出视频模型 doubao-seedance-2-0-260128 暂时不可用（余额或额度不足），可以换一个模型再试');
+ assert.equal(a.error.text,'供应商未接受这次请求；可核实的原因见诊断信息。');
+ assert.deepEqual({code:a.error.diagnostic.code,admission:a.error.diagnostic.admission,http_status:a.error.diagnostic.http_status},
+  {code:'VIDEO_BALANCE_OR_QUOTA',admission:'refused',http_status:402});
  assert.ok(a.error.alternatives.length>=1);assert.ok(a.error.alternatives.every(item=>item.id!=='doubao-seedance-2-0-260128'&&item.price.unit==='second'));
  assert.ok(a.error.alternatives.every(item=>item.price.by_resolution!==null&&typeof item.price.by_resolution==='object'),'each alternative carries its price per resolution');
  assert.deepEqual({fen:a.cost.fen,state:a.cost.state},{fen:0,state:'exact'});
@@ -906,18 +908,20 @@ test('a finished video whose output was not stored reads its task again for a fr
  assert.ok(s.logs.some(line=>/output not stored; reading the task again in 0 s \(1 of 2\)/.test(line)));
 });
 
-test('a finished video whose output is never stored ends failed, keeps its charge and is recorded for a refund',async t=>{
+test('a finished video whose output is never stored ends failed, keeps the gateway amount and asks for the original and its charge to be checked',async t=>{
  let reads=0;
  const tos=fakeTos();tos.fetchFromUrl=async()=>{throw Object.assign(Error('tos down'),{code:'server_error'});};
  const jubian=fakeJubian({submit:async()=>({taskId:'cgt-l'}),status:async()=>({state:'succeeded',resultUrl:`https://ark.example/v.mp4?sig=${++reads}`,tokens:50639,durationSec:5.04})});
  const s=await setup(t,{jubian,tos,limits:{refetchTries:2,refetchMs:30}});
  const sent=await s.call('POST','/api/muse/gen/video',{body:{request_id:'l1',model:'doubao-seedance-2-0-260128',prompt:PROMPT,resolution:'480p',carded:false}});
  const lost=await s.settled(sent.body.job_id);
- assert.equal(lost.state,'failed');assert.equal(lost.error.kind,'storage_failed');assert.match(lost.error.text,/管理员会按供应商实收核对退款/);
+ assert.equal(lost.state,'failed');assert.equal(lost.error.kind,'storage_failed');
+ assert.equal(lost.error.text,'供应商报告任务完成，但成品传输或存储失败；请核对原单及费用。');assert.doesNotMatch(lost.error.text,/退款/);
+ assert.deepEqual({code:lost.error.diagnostic.code,stage:lost.error.diagnostic.stage},{code:'VIDEO_OUTPUT_STORAGE',stage:'output_storage'});
  assert.equal(reads,3,'the first read and two more');
  assert.equal(lost.cost.fen,233);
  assert.equal(JSON.parse(s.store.get(sent.body.job_id).units_json).output_lost,true);
- assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; charged 233 fen, recorded for a refund/.test(line)));
+ assert.ok(s.logs.some(line=>/output not stored after 3 reads of the task; gateway amount 233 fen \(\w+\); supplier charge requires reconciliation/.test(line)));
  assert.ok(s.logs.some(line=>/^\[muse-gen\] job gj_\w+ video failed storage_failed at \S+Z, [0-9.]+ s after it was created, [0-9.]+ s after it started$/.test(line)));
 });
 
@@ -1642,7 +1646,7 @@ test('videoModels lists every video model with the durations, resolutions and ra
 });
 
 
-test('#58 a terminal clip write recovers through the original receipt without new paid work',async t=>{
+test('#58 a terminal clip write recovers through an ordinary repeat of the original request without new paid work; a receipt lookup only reads',async t=>{
  const projects=createVideoProjectStore(new DatabaseSync(':memory:'));
  let s;t.after(async()=>{if(s)await s.relay.close();projects.close();});
  const project=projects.createProject({owner:'acct',name:'合成原单终态'}),episode=projects.createEpisode({project_id:project.id,number:1});
@@ -1664,6 +1668,9 @@ test('#58 a terminal clip write recovers through the original receipt without ne
  assert.equal(projects.clipByJob(id).state,'running');
  const receipt=await s.call('POST','/api/muse/gen/video',{body:{...body,receipt_only:true}});
  assert.equal(receipt.status,202);assert.equal(receipt.body.job_id,id);assert.equal(receipt.body.state,'done');
+ assert.equal(projects.clipByJob(id).state,'running','a receipt lookup only reads');
+ const repeat=await s.call('POST','/api/muse/gen/video',{body});
+ assert.equal(repeat.status,202);assert.equal(repeat.body.job_id,id);assert.equal(repeat.body.state,'done');
  const repaired=projects.clipByJob(id);assert.equal(repaired.state,'done');
  await s.job(id);await s.call('GET','/api/muse/gen/jobs');
  assert.deepEqual(projects.clipByJob(id),repaired);assert.deepEqual(s.store.get(id),before.record);

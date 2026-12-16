@@ -1686,7 +1686,7 @@ test('M04 shot costs show recorded charges, estimates, verified zero and refunds
  const cases=[
   {state:'failed',cost_state:'estimated',cost_fen:14,text:'暂记约 ¥0.14'},
   {state:'failed',cost_state:'exact',cost_fen:14,text:'已记录 ¥0.14'},
-  {state:'failed',cost_state:'exact',cost_fen:0,text:'已记录 ¥0.00 · 未扣费'},
+  {state:'failed',cost_state:'exact',cost_fen:0,text:'已记录 ¥0.00 · 网关记账为零'},
   {state:'failed',cost_state:'refunded',cost_fen:0,text:'已退回'},
   {state:'failed',cost_state:'unpriced',cost_fen:null,text:'费用待核对'},
   {state:'failed',cost_state:null,cost_fen:0,text:'费用待核对'},
