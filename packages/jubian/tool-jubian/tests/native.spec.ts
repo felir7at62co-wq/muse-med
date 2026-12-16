@@ -2493,6 +2493,80 @@ describe('submit_video_batch', () => {
       idempotency_key: String(preview.idempotencyKey) })) }
   }
 
+  async function changedCard() {
+    const prior = (await batch(1)).items[0]!
+    const original = JSON.parse(await readFile(prior.preview_path, 'utf8')) as NativeVideoPreview
+    const { provider, items } = await batch(2, ['镜头推近。'])
+    const task = { id: 335343, scriptId: 2708, taskType: 1, taskStatus: 'succeeded', storyboardId: 916953 }
+    const child = childOf(original.payload, { taskStatus: 'succeeded', scriptId: 2708, resultVideoUrl: 'https://example.invalid/old.mp4' })
+    provider.tasks = [task]
+    provider.subtasks['335343'] = [child]
+    const ask = vi.fn(async () => true)
+    const review = Object.assign(async () => {}, { reviewRetake: ask })
+    const send = () => submitVideoMethod(clientFor(provider), ledger, { ...items[0]!, estimated_cost_cny: '1.00',
+      estimate_basis: 'fixture' }, undefined, false, undefined, undefined, undefined, review)
+    return { prior, original, task, child, provider, items, ask, send }
+  }
+
+  it.each(['succeeded', 'running', 'failed', 'wrong-parent', 'wrong-project', 'no-media', 'no-child-id'])(
+    'does not silently reissue a changed same-card order: %s', async (mode) => {
+      const { task, child, provider, items, ask, send } = await changedCard()
+      if (mode === 'wrong-parent') child.aigcVideoTaskId = 1
+      else if (mode === 'wrong-project') child.scriptId = 1
+      else if (mode === 'no-media') delete child.resultVideoUrl
+      else if (mode === 'no-child-id') delete child.id
+      else task.taskStatus = mode
+      const client = clientFor(provider)
+      const reason = mode === 'no-child-id' ? 'lacks unique child IDs' : '已有生成记录'
+      await expect(submitVideoMethod(client, ledger, items[0]!)).rejects.toThrow(reason)
+      await expect(submitVideoBatchMethod(client, ledger, { items })).rejects.toThrow(reason)
+      if (mode !== 'succeeded') await expect(send()).rejects.toThrow(reason)
+      expect(ask).not.toHaveBeenCalled()
+      expect(await ledger.records()).toEqual([])
+      expect(putCalls(provider)).toEqual([])
+    })
+
+  it.each(['verified', 'pending', 'unknown', 'unrelated', 'corrupt', 'missing', 'hash', 'drift'])(
+    'only reviews an evidenced changed same-card order: %s', async (mode) => {
+      const { prior, original, provider, ask, send } = await changedCard()
+      const idempotencyKey = prior.idempotency_key
+      await ledger.begin({ method: 'storyboard_native_submit', scriptId: 2709, idempotencyKey: 'other-project',
+        requestSha256: 'sha256:other', videoStoryboardId: 916953, quotedAmount: '1.00', quoteUnit: 'CNY' })
+      await ledger.begin({ method: 'storyboard_native_submit', scriptId: 2708, idempotencyKey,
+        requestSha256: mode === 'hash' ? 'a'.repeat(64) : bodyHash(original.payload), quotedAmount: '1.00', quoteUnit: 'CNY',
+        beforeTaskIds: mode === 'unrelated' ? ['335343'] : [], videoPreviewPath: await realpath(prior.preview_path) })
+      if (mode !== 'pending') await ledger.settle(idempotencyKey, { httpStatus: 200, applicationCode: 200,
+        responseSha256: null, outcome: mode === 'unknown' ? 'unknown' : 'accepted' })
+      if (mode === 'corrupt') await writeFile(prior.preview_path, '{')
+      if (mode === 'missing') await rm(prior.preview_path)
+      if (mode === 'drift') ask.mockImplementation(async () => {
+        provider.storyboards!['916953'] = STORYBOARD
+        return true
+      })
+      if (mode === 'verified') {
+        expect(await send()).toMatchObject({ put_sent: true })
+        expect(ask).toHaveBeenCalledWith(expect.objectContaining({ storyboardId: 916953 }), ['335343/972949'], '1.00')
+        expect(putCalls(provider)).toHaveLength(1)
+      } else {
+        await expect(send()).rejects.toThrow('已有生成记录')
+        expect(ask).toHaveBeenCalledTimes(mode === 'drift' ? 1 : 0)
+        expect(putCalls(provider)).toEqual([])
+      }
+    })
+
+  it('keeps changed same-card single and batch claims exclusive before history becomes visible', async () => {
+    const single = await batch(1)
+    const many = await batch(2, ['镜头推近。'])
+    expect(single.items[0]!.idempotency_key).not.toBe(many.items[0]!.idempotency_key)
+    const second = new JubianLedger({ root: join(root, 'ledger') })
+    const results = await Promise.allSettled([submitVideoMethod(clientFor(single.provider), ledger, single.items[0]!),
+      submitVideoBatchMethod(clientFor(many.provider), second, { items: many.items })])
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1)
+    expect(results.find(result => result.status === 'rejected')?.reason).toMatchObject({ code: 'VIDEO_PRIOR_TASK' })
+    expect((await ledger.records()).filter(record => record.video_storyboard_id === 916953)).toHaveLength(1)
+    expect([single, many].filter(worker => putCalls(worker.provider).length)).toHaveLength(1)
+  })
+
   it('rejects two versions of the same episode slot before proposing a paid batch', async () => {
     const { provider, items, directory } = await batch()
     const client = clientFor(provider)
@@ -2774,7 +2848,7 @@ describe('submit_video_batch', () => {
   it('refuses a prior remote task and a missing per-item price without reserving', async () => {
     const { provider, items } = await batch()
     provider.tasks = [{ id: 123, scriptId: 2708, storyboardId: 916953, taskType: 1 }]
-    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items })).rejects.toThrow('prior or ambiguous')
+    await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items })).rejects.toThrow('本批未提交')
     provider.tasks = []
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { '2708': { limit: '1000', unit: 'CNY' } } }))

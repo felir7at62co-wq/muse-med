@@ -29,7 +29,7 @@ import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
 import { reviewCostumeSelection } from './costume-selection.ts'
-import { join, resolve, sep } from 'node:path'
+import { basename, join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { centsOf, checkBudget, JubianError, readEpisodeVideoLimits, readEpisodeVideoReservations } from '@deepseek-ai/dsh-jubian'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
@@ -37,7 +37,7 @@ import {
   assertImageReferenceConsistency, buildNativeVideoPreview, buildSubjectSelection, childrenOf, classifyExistingNativeMatches,
   classifyNewNativeCandidates, isExplicitUnusedSubject, isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeResultUrls,
   responseRecords, stableJson, stableSha256, submissionSemantics, storyboardMaterials, taskIdOf, taskSemanticFields, taskStatusOf,
-  validateNativeVideoPreview, verifySubjectSelection, wireText,
+  terminalOutcome, validateNativeVideoPreview, verifySubjectSelection, wireText,
   referenceAudioUrls, normalizedPrompt, referenceVideoModeCorrection, resolveMaterialChannelIds, resolveVideoModel,
   subjectIdentitySignature,
 } from '@deepseek-ai/dsh-jubian-api'
@@ -607,6 +607,69 @@ async function hydrateRelated(client: JubianClient, records: Record<string, unkn
     hydrated.push({ taskId, task, children })
   }
   return hydrated
+}
+
+function priorCard(card: number, detail: string): HarnessError {
+  return new HarnessError('分镜卡 ' + String(card) + ' 已有生成记录。' + detail
+    + ' 本次未发送生成请求，保留预览。请先查原单，不要换键重投；其他无关分镜可继续。', 'VIDEO_PRIOR_TASK')
+}
+
+function localCard(record: JubianLedgerRecord): number {
+  return record.video_storyboard_id ?? Number(/^storyboard-(\d+)-/u.exec(basename(record.video_preview_path ?? ''))?.[1])
+}
+
+async function checkCardReservations(ledger: JubianLedger, project: number, cards: Set<number>, reviewed?: Set<string>) {
+  for (const record of await ledger.records()) {
+    if (record.script_id !== project || record.method !== 'storyboard_native_submit' || record.outcome === 'not_sent') continue
+    const card = localCard(record)
+    if (cards.has(card) && !reviewed?.has(record.record_id)) {
+      throw priorCard(card, '本地已有其他版本的付费预留或待核订单。')
+    }
+  }
+}
+
+async function reviewCardHistory(ledger: JubianLedger, preview: NativeVideoPreview, history: HydratedTask[],
+  target: VideoPaymentTarget | undefined, amount: string | undefined, intent?: AssertVideoPaymentIntent) {
+  if (!history.length) return
+  const { scriptId, storyboardId } = preview
+  const previous: string[] = []
+  for (const { taskId, task, children } of history) {
+    const child = children[0]
+    if (!/^[1-9]\d*$/u.test(taskId) || taskIdOf(task) !== taskId || wireText(task.scriptId) !== String(scriptId) || task.taskType !== 1
+      || children.length !== 1 || !child || wireText(child.aigcVideoTaskId) !== taskId
+      || (task.storyboardId != null && !statesStoryboard(task, storyboardId))
+      || (child.scriptId != null && wireText(child.scriptId) !== String(scriptId))
+      || !Number.isSafeInteger(child.id) || Number(child.id) < 1
+      || terminalOutcome(taskStatusOf(task)) !== 'succeeded' || terminalOutcome(taskStatusOf(child)) !== 'succeeded'
+      || !nativeResultUrls(child).length) {
+      throw priorCard(storyboardId, '旧任务在途、未成功或来源证据不完整。')
+    }
+    previous.push(taskId + '/' + String(child.id))
+  }
+  const decline = () => priorCard(storyboardId, '请优先复用成功回片；确需重新付费时，单独核对该卡的新预览和费用。')
+  if (!target || !amount || !intent?.reviewRetake) throw decline()
+  const reviewed = new Set<string>(), claimed = new Set<string>()
+  let project: ReturnType<typeof recoveryProject> | undefined
+  for (const record of await ledger.records()) {
+    if (record.script_id !== scriptId || record.method !== 'storyboard_native_submit'
+      || record.outcome === 'not_sent' || localCard(record) !== storyboardId) continue
+    const unresolved = () => priorCard(storyboardId, '尚有未核实的本地预留。')
+    if (record.outcome !== 'accepted' || !record.before_task_ids) throw unresolved()
+    const path = await recordedVideoPreview(record, await (project ??= recoveryProject(target.projectDir)))
+    if (!path) throw unresolved()
+    let original: NativeVideoPreview
+    try { original = validateNativeVideoPreview(JSON.parse(await readFile(path, 'utf8'))) }
+    catch { throw unresolved() }
+    if (original.idempotencyKey !== record.idempotency_key || original.storyboardId !== storyboardId
+      || original.scriptId !== scriptId || bodyHash(original.payload) !== record.request_sha256) throw unresolved()
+    const match = classifyExistingNativeMatches(history.filter(item => !record.before_task_ids?.includes(item.taskId)),
+      expectationOf(original, []))
+    if (match.status !== 'matched' || claimed.has(match.taskId)) throw unresolved()
+    claimed.add(match.taskId)
+    reviewed.add(record.record_id)
+  }
+  if (!await intent.reviewRetake(target, previous, amount)) throw decline()
+  return reviewed
 }
 
 /** Read the ordered trusted identity a preview claims. */
@@ -1303,6 +1366,11 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
         + '保留原 preview，并用 original_idempotency_key 只读对账；旧文件缺失或远端任务暂未出现不允许换新 key 再付费。' }
   }
 
+  const quote = estimatedCostReservation(args)
+  const reviewed = await reviewCardHistory(ledger, preview, preflight, target, quote?.amount, assertIntent)
+  if (reviewed && (await livePreview(client, preview.storyboardId, preview.createdAt)).idempotencyKey !== key) {
+    throw priorCard(preview.storyboardId, '核对期间分镜内容已变更，请重新准备预览。')
+  }
   const beforeRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const firstIds = preflightRecords.map(taskIdOf).filter((value): value is string => value !== null).sort()
   const secondIds = beforeRecords.map(taskIdOf).filter((value): value is string => value !== null).sort()
@@ -1364,9 +1432,10 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
         state.reconciliationFailed = true
       }
       return response
-    }, () => estimatedCostReservation(args), { scriptId: preview.scriptId,
-      videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
+    }, () => quote, { scriptId: preview.scriptId,
+      videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview, videoStoryboardId: preview.storyboardId },
       async beforeReserve(intent) {
+        await checkCardReservations(ledger, preview.scriptId, new Set([preview.storyboardId]), reviewed)
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
         const voicePlan = await voiceDispatchPlan(ledger, [{ preview_path: canonicalPreview, idempotency_key: key, preview }])
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
@@ -1798,7 +1867,7 @@ Promise<FrozenBatchItem[]> {
     await Promise.all(items.map(({ preview }) => limitedRead(async () => {
       const related = await hydrateRelated(review.client, history, preview.scriptId, preview.storyboardId,
         nativeEpisodeScope(preview.payload), review.signal, undefined, true)
-      if (related.length) throw new JubianError('INVALID_ARGUMENT', `分镜卡 ${preview.storyboardId} 已有任务，请查原单，勿重复生成。`)
+      if (related.length) throw priorCard(preview.storyboardId, '已有任务，请查原单，勿重复生成。')
     })))
   }
   return items
@@ -1858,8 +1927,9 @@ Promise<VideoBatchReport> {
       const receipt = { status: 'not_sent', put_sent: false, reason: 'prior_or_ambiguous_task',
         results: keys.map(idempotency_key => ({ idempotency_key, task_id: null })),
         next: '本次批量预检未提交付费生成，等待不会启动本次出片。保留各自原预览和原键，先只读核对已有或归属不明的任务。' }
-      throw new JubianError('CONTRACT_CHANGED', `Storyboard ${item.preview.storyboardId} has a prior or ambiguous task. ${JSON.stringify(receipt)}`)
+      throw priorCard(item.preview.storyboardId, '本批未提交。' + JSON.stringify(receipt))
     }
+    await reviewCardHistory(ledger, item.preview, related, undefined, undefined)
     const legacyRecord = await recordedLegacyKey(ledger, item.preview)
     if (legacyRecord !== null) throw new JubianError('CONTRACT_CHANGED',
       `Storyboard ${item.preview.storyboardId} has recorded original key ${legacyRecord.key}; keep its original preview for read-only reconciliation; no new reservation or PUT sent`)
@@ -1878,6 +1948,7 @@ Promise<VideoBatchReport> {
   const budgetReceipts: WriteBudgetReceipt[] = []
   const requestedLimits = new Map<string, number | void>()
   const reservation = await ledger.beginManyChecked(keys, async () => {
+    await checkCardReservations(ledger, first.preview.scriptId, new Set(items.map(item => item.preview.storyboardId)))
     const voicePlan = await voiceDispatchPlan(ledger, items)
     if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
     const decisions = await Promise.all(items.map(item => checkBudget({ ledger,
@@ -1913,7 +1984,8 @@ Promise<VideoBatchReport> {
         method: 'storyboard_native_submit' as const, scriptId: item.preview.scriptId,
         requestSha256: bodyHash(item.preview.payload), beforeTaskIds: item.beforeTaskIds,
         ...(episodeId != null && budgeted.has(episodeId) ? { videoEpisodeId: episodeId } : {}),
-        videoPreviewPath: item.preview_path, voiceSampleSlots: voicePlan.samples.get(item.idempotency_key) ?? [],
+        videoPreviewPath: item.preview_path, videoStoryboardId: item.preview.storyboardId,
+        voiceSampleSlots: voicePlan.samples.get(item.idempotency_key) ?? [],
         quotedAmount: budget.amount, quoteUnit: budget.unit }
     })
   }).catch(async (error: unknown) => {

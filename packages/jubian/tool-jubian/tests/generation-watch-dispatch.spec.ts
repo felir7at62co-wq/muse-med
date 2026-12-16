@@ -92,14 +92,18 @@ async function host(options: {
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: imageUrl, sortOrder: 1 }] }
   const requests: { method: string; path: string }[] = []
   const historicalTasks: Record<string, unknown>[] = []
+  const historicalChildren: Record<string, unknown>[] = []
   const paidWrites: number[] = []
   const dispatch = (method: string, path: string) => {
     requests.push({ method, path })
     if (method === 'PUT' && path === '/aigc/storyboard' && options.recorded === false) return Response.json({ code: 200, data: 1 })
-    if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') return Response.json({ code: 200, data: { rows: [], total: 0 } })
+    if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') {
+      return Response.json({ code: 200, data: { rows: historicalChildren, total: historicalChildren.length } })
+    }
     if (method !== 'GET') throw new Error('Offline dispatch fixture rejects unexpected writes')
     let data: unknown
     if (path === '/admin/aigc/video/task/42') data = { id: 42, scriptId, episodeCount: 9, taskType: 1, taskStatus: 'failed', realCost: '0.0' }
+    else if (path === '/admin/aigc/video/task/47') data = historicalTasks[0]
     else if (path === '/aigc/storyboard/1') data = board
     else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
     else if (options.sharedCanvas && /^\/aigc\/storyboard\/20[1-4]$/u.test(path)) {
@@ -228,9 +232,33 @@ async function host(options: {
     await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
       projects: { [scriptId]: { limit: '10', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
   }
-  return { ctx: current, root, project, requests, paidWrites, historicalTasks, agent, store, ledger, plan, invoke, workspace,
-    directoryFiber, ownedFiber, board, model, coordinator }
+  return { ctx: current, root, project, requests, paidWrites, historicalTasks, historicalChildren, agent, store, ledger,
+    plan, invoke, workspace, directoryFiber, ownedFiber, board, model, coordinator }
 }
+
+it.each(['approve', 'decline', 'stop', 'unattended'])('reviews a changed same-card order once: %s', async (mode) => {
+  const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集', loopback: true })
+  if (mode === 'unattended') fixture.ctx.provide('sessionCoordinator', fixture.coordinator)
+  fixture.historicalTasks.push({ id: 47, scriptId: fixture.board.scriptId, taskType: 1, taskStatus: 'succeeded', storyboardId: 1 })
+  fixture.historicalChildren.push({ id: 67, taskStatus: 'succeeded', aigcVideoTaskId: 47, storyboardId: 1,
+    scriptId: fixture.board.scriptId, resultVideoUrl: 'https://example.invalid/prior.mp4',
+    imageMaterials: fixture.board.storyboardMaterialList, modelConfig: JSON.stringify({ ...fixture.model, prompt: 'Prior version' }) })
+  const ask = vi.fn(async () => {
+    if (mode === 'stop') {
+      fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停' }] }))
+      await fixture.agent.whenIdle()
+    }
+    return { answers: [{ selected: [mode === 'decline' ? '保留原结果，不重新付费' : '仅本次重新生成此卡（计费）'] }] }
+  })
+  fixture.ctx.provide('userQuestions', { ask })
+  const send = () => fixture.invoke({ method: 'submit_video', preview_path: fixture.plan.preview_path,
+    idempotency_key: fixture.plan.idempotencyKey, estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })
+  const reply = await send()
+  await send()
+  expect(ask, JSON.stringify(reply.content).slice(0, 400)).toHaveBeenCalledTimes(mode === 'unattended' ? 0 : 1)
+  expect(fixture.paidWrites).toEqual(mode === 'approve' ? [1] : [])
+  expect(await fixture.ledger.records()).toHaveLength(mode === 'approve' ? 1 : 0)
+})
 
 it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '照定稿把第9集做完，交付成片和同版剪映草稿' })

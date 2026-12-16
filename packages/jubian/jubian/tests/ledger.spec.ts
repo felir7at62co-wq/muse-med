@@ -78,6 +78,18 @@ describe('JubianLedger', () => {
     await expect(new JubianLedger({ root }).records()).rejects.toThrow('invalid native video episode ID')
     expect(await readFile(path, 'utf8')).toBe(body + '\n')
   })
+  it('retains card ownership across a restart and rejects invalid card records', async () => {
+    await new JubianLedger({ root }).begin({ idempotencyKey: 'card', method: 'storyboard_native_submit',
+      scriptId: 1, videoStoryboardId: 123, requestSha256: 'sha256:card' })
+    expect((await new JubianLedger({ root }).find('card'))?.video_storyboard_id).toBe(123)
+    for (const [method, id] of [['storyboard_save', 1], ['storyboard_native_submit', '1'],
+      ['storyboard_native_submit', 1.5], ['storyboard_native_submit', 0]]) {
+      await writeFile(join(root, '2026-09-01.ndjson'), JSON.stringify({ phase: 'begin', record_id: 'invalid',
+        idempotency_key: 'invalid', method, video_storyboard_id: id }) + '\n')
+      await expect(new JubianLedger({ root }).records()).rejects.toThrow('invalid native video storyboard ID')
+    }
+  })
+
   it('claims a key once across distinct ledger instances sharing one resolved root', async () => {
     const ledgers = [new JubianLedger({ root }), new JubianLedger({ root: join(root, '.') })]
     const outcomes = await Promise.all(ledgers.map(ledger => ledger.begin({ idempotencyKey: 'shared',
