@@ -585,7 +585,7 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .wb .vp{flex:none;overflow:visible}
 .wb .vhist:empty{display:none}.wb .vtakes{height:auto;flex-direction:row;justify-content:flex-start;overflow-x:auto}
 .wb .vr{grid-column:auto}.wb .vr .acts{height:auto;min-height:28px;flex-wrap:wrap}
-.wb .vr .wcost{flex-basis:100%;white-space:normal;overflow:visible;text-overflow:clip}.wb .vr .wcost:empty{display:none}
+.wb .vr .wcost{flex-basis:100%;white-space:normal}.wb .vr .wcost:empty{display:none}
 .wb .wep,.wb .wgap{padding-right:0}.wb .wgap{width:28px;height:34px}.wb .wep[aria-current]{width:76px;padding-right:28px}
 }
 @media (pointer:coarse){.wb .ved textarea,.wb .ved input{font-size:16px}}`;
