@@ -224,3 +224,60 @@ test('an older DSH still draws the text through its projection, folded', () => {
   assert.doesNotMatch(words(tree), /第 11 行/)
   assert.equal(find(tree, node => node.props?.['data-folded'] === true).length, 1)
 })
+
+// Fictional values in recognised formats; none is a real credential. A message that is one
+// long line previews its first 600 characters: `seen` puts that many of the value in them.
+const SK = 'sk-FAKE0000FAKE0000FAKE0000'
+const URL_SECRET = 'https://demo:FAKEPASS甲乙丙丁0000@example.invalid/x'
+const across = (value, seen) => `${'占'.repeat(599 - seen)}：${value} 完稿 ${'后'.repeat(1200)}`
+const factoryText = drawn => drawn.filter(item => item.name === 'conversation.chat.user.content').at(-1).input.content.text
+// What the host is given folded and after "Show all", and what the copy button holds.
+const foldedSecret = async (text) => {
+  fresh()
+  const { props, drawn } = hostProps([{ type: 'text', text }])
+  const tree = render(current, props)
+  const folded = factoryText(drawn)
+  const [copy] = find(tree, node => node.type?.name === 'CopyButton')
+  await find(tree, node => node.props?.className === 'bt-more')[0].props.onClick()
+  render(current, props)
+  return { folded, open: factoryText(drawn), copied: copy.props.text }
+}
+
+test('a fold that cuts a key masks the part the host gets', async () => {
+  // 9, 16 and 22 characters are too few for the host to know the key; 23 are enough.
+  for (const seen of [9, 16, 22, 23]) {
+    const text = across(SK, seen)
+    const { folded, open, copied } = await foldedSecret(text)
+    assert.equal(folded, `${text.slice(0, 600 - seen)}sk-FAKE0${'*'.repeat(seen - 8)}`, `seen ${seen}`)
+    assert.equal(open, text, 'opened, the host gets the whole text and masks it itself')
+    assert.ok(!copied.includes(SK) && !copied.includes('sk-FAKE00') && copied.includes('完稿'), 'the copy is masked')
+  }
+})
+
+test('a fold that cuts a URL password before its @ masks it', async () => {
+  // The password starts after 13 characters; 29 keeps all of it, still without the @.
+  for (const seen of [14, 21, 29]) {
+    const text = across(URL_SECRET, seen)
+    const { folded, open, copied } = await foldedSecret(text)
+    assert.ok(folded.startsWith(`${text.slice(0, 600 - seen)}https://demo:*`), `seen ${seen}`)
+    assert.match(folded.slice(600 - seen + 13), /^\*+$/, `seen ${seen}`)
+    assert.equal(open, text)
+    assert.ok(!copied.includes('FAKEPASS') && copied.includes('完稿'), 'the copy is masked')
+  }
+})
+
+test('a fold leaves a credential the host can see whole to the host', async () => {
+  for (const [value, seen] of [[URL_SECRET, 30], [URL_SECRET, URL_SECRET.length + 6], [SK, SK.length + 6], [SK, 0]]) {
+    const text = across(value, seen)
+    assert.equal((await foldedSecret(text)).folded, text.slice(0, 600), `seen ${seen}`)
+  }
+})
+
+test('a fold that cuts a private key block leaves it to the host, which needs no END line', async () => {
+  const keys = Array.from({ length: 40 }, (_, i) => `FAKEKEYLINE${String(i).padStart(2, '0')}${'A'.repeat(20)}`)
+  const text = `样本：\n-----BEGIN PRIVATE KEY-----\n${keys.join('\n')}\n-----END PRIVATE KEY-----\n完稿`
+  const { folded, open, copied } = await foldedSecret(text)
+  assert.equal(folded, text.split('\n', 10).join('\n'))
+  assert.equal(open, text)
+  assert.ok(!copied.includes('FAKEKEYLINE'), 'the copy is masked')
+})

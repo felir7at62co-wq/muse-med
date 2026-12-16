@@ -37958,10 +37958,14 @@ function ProjectedContent({ data, text, shown, folded, control, fullSecrets, rev
     referenceLabels.length > 0 ? (0, import_react38.createElement)("div", { className: "bt-urefs" }, t("Referenced {labels}", { labels: referenceLabels.join(t(", ")) })) : null
   );
 }
-function HostContent({ data, prepared, shown, folded, control, loadImage, renderFactorySlot, onClick }) {
+function maskFoldCut(text, shown, spans) {
+  const cut = projectSecretsToSlice(text, shown, spans).find((span) => span.end === shown.length && span.kind !== "private-key" && (span.clipped || span.kind === "url-password"));
+  return cut ? shown.slice(0, cut.start) + cut.masked : shown;
+}
+function HostContent({ data, prepared, text, shown, folded, control, fullSecrets, loadImage, renderFactorySlot, onClick }) {
   const referenceLabels = data.referenceLabels ?? [];
   const content = renderFactorySlot("conversation.chat.user.content", {
-    content: { text: shown, attachments: prepared.attachments, extraBlocks: prepared.extraBlocks },
+    content: { text: folded ? maskFoldCut(text, shown, fullSecrets) : shown, attachments: prepared.attachments, extraBlocks: prepared.extraBlocks },
     loadImage,
     facts: prepared.facts,
     interactive: true
@@ -38042,7 +38046,7 @@ function UserMessageCell({ node, sessionId, useRoster, actions, renderMessageIma
     (0, import_react38.createElement)(
       "div",
       { className: "bt-ustack" },
-      prepared === void 0 ? (0, import_react38.createElement)(ProjectedContent, { ...fold, fullSecrets, revealedSecrets, onToggleSecret: toggleSecret, roster, sessionId, actions, renderMessageImages, openFile, openSkill }) : (0, import_react38.createElement)(HostContent, { ...fold, prepared, loadImage, renderFactorySlot }),
+      prepared === void 0 ? (0, import_react38.createElement)(ProjectedContent, { ...fold, fullSecrets, revealedSecrets, onToggleSecret: toggleSecret, roster, sessionId, actions, renderMessageImages, openFile, openSkill }) : (0, import_react38.createElement)(HostContent, { ...fold, prepared, fullSecrets, loadImage, renderFactorySlot }),
       sentAt || via ? (0, import_react38.createElement)("div", { className: "bt-utime", title: clockLabel(data.time) }, ...via ? [(0, import_react38.createElement)(ViaTag, { key: "via", via })] : [], sentAt) : null
     ),
     text === "" ? null : (0, import_react38.createElement)("div", { className: "bt-utools", "data-open": toolsOpen || void 0 }, (0, import_react38.createElement)(CopyButton, { text: copyText }))

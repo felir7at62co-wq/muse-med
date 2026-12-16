@@ -289,15 +289,24 @@ function ProjectedContent({ data, text, shown, folded, control, fullSecrets, rev
     referenceLabels.length > 0 ? h('div', { className: 'bt-urefs' }, t('Referenced {labels}', { labels: referenceLabels.join(t(', ')) })) : null)
 }
 
+// The host draws only the part shown and finds a credential only where it is whole there,
+// so one the fold cuts is masked here, from what was found in the full text. A key block
+// stays with the host, which masks it without its END line.
+function maskFoldCut(text, shown, spans) {
+  const cut = projectSecretsToSlice(text, shown, spans).find(span => span.end === shown.length
+    && span.kind !== 'private-key' && (span.clipped || span.kind === 'url-password'))
+  return cut ? shown.slice(0, cut.start) + cut.masked : shown
+}
+
 // Since DSH 0.2.1-alpha.3: the host's content factory draws the attachments, the part of
 // the text the fold shows (with every text rule: files, skills, conversations, Bot
 // mentions) and the other blocks, in its own bubble. The fold control sits under it.
 // The reference line is DS Bot's, so the fold's fade lands on the text, the last thing
 // the factory draws.
-function HostContent({ data, prepared, shown, folded, control, loadImage, renderFactorySlot, onClick }) {
+function HostContent({ data, prepared, text, shown, folded, control, fullSecrets, loadImage, renderFactorySlot, onClick }) {
   const referenceLabels = data.referenceLabels ?? []
   const content = renderFactorySlot('conversation.chat.user.content', {
-    content: { text: shown, attachments: prepared.attachments, extraBlocks: prepared.extraBlocks },
+    content: { text: folded ? maskFoldCut(text, shown, fullSecrets) : shown, attachments: prepared.attachments, extraBlocks: prepared.extraBlocks },
     loadImage,
     facts: prepared.facts,
     interactive: true,
@@ -371,7 +380,7 @@ export function UserMessageCell({ node, sessionId, useRoster, actions, renderMes
     h('div', { className: 'bt-ustack' },
       prepared === undefined
         ? h(ProjectedContent, { ...fold, fullSecrets, revealedSecrets, onToggleSecret: toggleSecret, roster, sessionId, actions, renderMessageImages, openFile, openSkill })
-        : h(HostContent, { ...fold, prepared, loadImage, renderFactorySlot }),
+        : h(HostContent, { ...fold, prepared, fullSecrets, loadImage, renderFactorySlot }),
       (sentAt || via) ? h('div', { className: 'bt-utime', title: clockLabel(data.time) }, ...(via ? [h(ViaTag, { key: 'via', via })] : []), sentAt) : null),
     text === '' ? null : h('div', { className: 'bt-utools', 'data-open': toolsOpen || undefined }, h(CopyButton, { text: copyText })))
 }
