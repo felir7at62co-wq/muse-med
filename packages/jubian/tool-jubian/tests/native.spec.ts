@@ -2500,6 +2500,22 @@ describe('submit_video_batch', () => {
     expect(putCalls(provider)).toHaveLength(1)
   })
 
+  it('does not reserve a scene as a voice sample or block its next shot in a batch', async () => {
+    const scene = '场景与站位锁定：@[会堂](guest)：大门在左侧。'
+    const { provider, items } = await batch(3, [
+      scene + '\n陆沉舟：「到了。」',
+      scene,
+      scene + '\n陆沉舟：「进来吧。」',
+    ])
+    const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
+    expect(result.results[0]).toMatchObject({ put_sent: true, voice_sample_slots: ['asset:81285/'] })
+    expect(result.results[1]).toMatchObject({ put_sent: true })
+    expect(result.results[1]).not.toHaveProperty('voice_sample_slots')
+    expect(result.results[2]).toMatchObject({ put_sent: false, status: 'waiting_for_voice_reference',
+      waiting_speakers: [{ speaker: '陆沉舟', original_idempotency_key: items[0]?.idempotency_key }] })
+    expect(putCalls(provider)).toHaveLength(2)
+  })
+
   it('defers the real repeat speaker after a wardrobe note and sends the independent silent shot', async () => {
     const { provider, items } = await batch(4, [
       '陆沉舟：「等我。」',
