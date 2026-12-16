@@ -132,6 +132,8 @@ Muse Desktop 打开 `consoleTools` 时，`muse_console_read` 和 `muse_console_c
 
 `generation_job` 在单条、精简列表和完整列表中保留网关可选的 `clip_target`：已核对的原生项目、分集、镜头标识，仅在当前项目权限允许时可见。标识说明原单目标，不表示片段已登记或已经成片。目标缺失或无效时，结果省略 `clip_target`，原单状态、费用和错误仍可读。名称和提示词不能证明对应关系。
 
+`generation_job` 的 `action: capacity` 从网关读取 MediaKit 共享名额和排队件数。MediaKit 提交回执带同源容量快照和本任务的排队状态。`video_upscale` 和 `subtitle_erase` 在确认共享满额时可返回 Muse 报价和对应剧变操作。剧变报价需单独查询，操作需项目权限。`wait_for_muse: true` 让原请求沿用既有花钱确认并在 Muse 排队。
+
 <a id="asset-card"></a>
 ### Asset card
 
