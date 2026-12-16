@@ -22,6 +22,7 @@
 import { sameVideoProjectDirectory, type AssertVideoPaymentIntent, type VideoPaymentTarget } from './video-intent.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
+import { assertAudioNotHeld } from './audio-source.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
@@ -1477,6 +1478,11 @@ async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem
   const first = items[0]
   if (!first) return { waits, samples }
   const root = projectRootOfPreview(first.preview_path)
+  for (const item of items) {
+    for (const material of storyboardMaterials(item.preview.payload).materials) {
+      if (material.materialType === 'audio') assertAudioNotHeld(material.materialUrl)
+    }
+  }
   const characters = await readVoiceCharacters(root)
   const shots = items.map(item => ({ item, speakers: speakingVoices(item.preview, characters) }))
   if (!shots.some(shot => shot.speakers.some(voice => voice.status !== 'bound'))) return { waits, samples }

@@ -1,5 +1,6 @@
 /** Original-card audio edits retain image selection, generation settings and remote identity. */
 import { lstat, mkdtemp, readFile, readdir, rm, unlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
@@ -379,6 +380,19 @@ it('adds the voice with one free PUT and verifies both material lists on the sam
     modelConfig: JSON.stringify({ ...model, prompt: audioPrompt, materialList: [image, voice] }),
     storyboardMaterialList: [image, voice] })
   expect(calls.at(-1)).toMatchObject({ method: 'GET', path: '/aigc/storyboard/1745324' })
+})
+
+it('rechecks a saved audio preview against held sources before binding', async () => {
+  const plan = await preview([voice])
+  onTestFinished(() => { vi.unstubAllEnvs() })
+  vi.stubEnv('MUSE_HELD_AUDIO_URL_SHA256', 'invalid')
+  await expect(apply(plan)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+  vi.stubEnv('MUSE_HELD_AUDIO_URL_SHA256', createHash('sha256').update(voice.materialUrl).digest('hex'))
+  await expect(apply(plan)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+  await expect(preview([voice])).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+  expect(writes()).toEqual([])
+  vi.stubEnv('MUSE_HELD_AUDIO_URL_SHA256', 'a'.repeat(64))
+  await expect(apply(plan)).resolves.toMatchObject({ verified_readback: true })
 })
 
 it('updates an existing voice URL without creating another card or losing image selections', async () => {
