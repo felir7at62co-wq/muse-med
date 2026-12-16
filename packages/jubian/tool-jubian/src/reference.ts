@@ -328,7 +328,7 @@ async function transferVoice(client: Pick<JubianClient, 'assertHistoryWritable'>
  * @returns A stable object for replay, without re-uploading.
  */
 export async function uploadGeneratedSample(client: Pick<JubianClient, 'assertHistoryWritable'>, source: Buffer,
-  seed: SampleOrder, deps: ReferenceUploadDeps = {}) {
+  seed: SampleOrder, deps: ReferenceUploadDeps = {}): ReturnType<typeof transferVoice> {
   seed.signal.throwIfAborted()
   const directory = await mkdtemp(join(tmpdir(), 'muse-voice-'))
   try {

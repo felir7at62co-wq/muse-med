@@ -39,7 +39,14 @@ export async function generatedVoice(input: unknown, options: {
   signal: AbortSignal
   verify: HistoricalVideoSourceVerifier
   deps?: ReferenceUploadDeps
-}) {
+}): Promise<{
+  script_id: number
+  asset_name: string
+  asset_url: string
+  character_id: string
+  voice_period_id: string
+  idempotency_key: string
+}> {
   const args = request.parse(input)
   const { generated_voice: sample, character_id, voice_period_id, script_id } = args
   const { signal, ledger, client } = options
