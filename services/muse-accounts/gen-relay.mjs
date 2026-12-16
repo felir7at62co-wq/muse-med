@@ -1247,7 +1247,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
   if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
    const existing=store.byRequest(session.id,requestId);
-   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:requestId,state:existing.status,...versionOf(existing.id)});return;}
+   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');if(!receiptOnly)reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:requestId,state:existing.status,...versionOf(existing.id)});return;}
   }
   if(body?.receipt_only===true)throw new HttpError(404,'receipt_missing','暂未查到已受理原单，请稍后核对；重新生成须重新报价后确认');
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
