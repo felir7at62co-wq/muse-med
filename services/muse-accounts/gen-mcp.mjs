@@ -36,7 +36,7 @@ export const INSTRUCTIONS=[
  '',
  '现在开放的都是只读工具，不花钱：',
  '- gen_models：有哪些模型、每个的价格、现在通不通、能出什么比例、分辨率和时长。估价或做计划之前先查它，不要凭记忆报价，价格会变。',
- '- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（钱可能已经花了但结果不明，不要自己重提，告诉用户）。失败时看 error.text；error.alternatives 是当时可以换的模型。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。',
+ '- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（先核原单，不能假定未受理或未扣费）。视频 error.diagnostic 是脱敏诊断码、阶段、受理证据、已确认的上游码或参数、上游明确给出的可重试性和等待、已报告的用量以及供应商扣费是否已核；null 和 unknown 表示未知。error.alternatives 是当时可以换的模型，不代表应当重试。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。',
  '- account_balance：余额和本月额度。',
  '',
  '钱的单位：名字以 _fen 结尾的是分，yuan 或 yuan_per_unit 是元。任务的 cost.state：estimated 是估算，exact 是已结算，unpriced 是没有价格，refunded 是已退回。',
@@ -87,7 +87,7 @@ const READ_ONLY=Object.freeze({readOnlyHint:true,openWorldHint:false});
 const TOOLS=[
  {
   name:'gen_models',title:'模型和价格',annotations:READ_ONLY,
-  description:'查现在能用的生成模型：出图（image）、出视频（video）、转高清（upscale）、去字幕（erase）。每个模型有价格（price：单位、单价、算法说明）、现在通不通（status）、能出的比例、分辨率、时长，和近期成功率（stats）。估价和选模型之前先查。',
+  description:'查现在能用的生成模型：出图（image）、出视频（video）、转高清（upscale）、去字幕（erase）。视频模型的 capabilities 是本渠道接受的参考素材、首帧、声音、数量和默认参数；durations 是可选整数秒。价格（price）、状态（status）和近期成功率（stats）会变化。估价和选模型之前先查。',
   inputSchema:{type:'object',additionalProperties:false,properties:{
    kind:{type:'string',enum:JOB_KINDS,description:'只看一类：image、video、upscale 或 erase；不填看全部'},
   }},
@@ -119,7 +119,7 @@ const TOOLS=[
  },
  {
   name:'gen_job',title:'一条生成任务',annotations:READ_ONLY,
-  description:'查这个人自己的一条生成任务：状态、进度、提示词开头、模型、花费、出错原因和当时可换的模型、成品。成品要下载链接时带 links:true，每个成品会多一个 link（url 一小时内有效）；任务没做完时没有链接。',
+  description:'查这个人自己的一条生成任务：原 job_id 和 request_id、状态、进度、提示词开头、模型、花费、脱敏失败诊断、可见镜头目标和成品。诊断的 supplier_usage_tokens 是供应商报告的用量，supplier_charge 是供应商扣费证据，cost 是网关记录；未知不作零。本人 input_snapshot 是原请求参数、引用编号及可核实的资产版本快照；null 是未知，资产版本列表不保证涵盖所有参考。成品要下载链接时带 links:true，每个成品会多一个 link（url 一小时内有效）；任务没做完时没有链接。',
   inputSchema:{type:'object',additionalProperties:false,required:['job_id'],properties:{
    job_id:{type:'string',maxLength:40,description:'任务号，gen_jobs 结果里的 job_id，样子是 gj_ 加 24 位十六进制'},
    links:{type:'boolean',description:'true 时给每个成品一个临时下载链接'},

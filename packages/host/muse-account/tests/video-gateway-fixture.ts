@@ -21,7 +21,7 @@ export const PARAMS = { model: 'seedance-2.0', resolution: '720p', ratio: '9:16'
 export function videoGateway(decide: (key: string, reads: number) => Partial<MuseGenerationJob> | undefined = () => ({ state: 'done' })) {
   const workbench = videoProjects()
   const client = { videoEstimate: vi.fn<MuseGenerationClient['videoEstimate']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
-    job: vi.fn<MuseGenerationClient['job']>(), models: vi.fn<MuseGenerationClient['models']>(), videoProject: workbench.call }
+    videoReceipt: vi.fn<MuseGenerationClient['videoReceipt']>(), job: vi.fn<MuseGenerationClient['job']>(), models: vi.fn<MuseGenerationClient['models']>(), videoProject: workbench.call }
   const jobs = new Map<string, { key: string; reads: number; job: MuseGenerationJob }>()
   const submitted: Array<{ key: string; body: object; inFlight: number }> = []
   client.models.mockResolvedValue(MODELS)
@@ -35,6 +35,11 @@ export function videoGateway(decide: (key: string, reads: number) => Partial<Mus
     submitted.push({ key, body, inFlight: [...jobs.values()].filter(entry => entry.job.state === 'running').length })
     return { job_id: id, request_id: key, state: 'queued' }
   })
+  client.videoReceipt.mockImplementation(async (key) => {
+    const entry = [...jobs.values()].find(item => item.key === key)
+    if (entry === undefined) throw new MuseGenerationError('not-found')
+    return { job_id: entry.job.job_id, request_id: key, state: 'queued' }
+  })
   client.job.mockImplementation(async (id) => {
     const entry = jobs.get(id)
     if (entry === undefined) throw new MuseGenerationError('not-found')
@@ -44,7 +49,16 @@ export function videoGateway(decide: (key: string, reads: number) => Partial<Mus
       const duration = (submitted.find(item => item.key === entry.key)?.body as { duration_sec: number }).duration_sec
       const made = { outputs: [{ ref: brandString<MuseGenerationRef>(`out-${entry.key}`), type: 'video' as const, sec: duration }],
         cost: { fen: duration * 100, state: 'exact' as const } }
-      entry.job = { ...entry.job, ...(change.state === 'done' ? made : {}), ...change }
+      const error = change.error
+      // The fixture's explicit settled charge stands for a synthetic supplier record, not just a gateway estimate.
+      const diagnostic = error === undefined ? undefined : error.diagnostic ?? {
+        code: 'VIDEO_PROVIDER_FAILED', stage: 'supplier_status' as const, admission: 'accepted' as const,
+        evidence: 'supplier_status' as const, http_status: null, provider_code: null, parameter: null,
+        retryable: null, retry_after_seconds: null, supplier_usage_tokens: null,
+        supplier_charge: change.cost?.state === 'exact' ? 'recorded' as const : 'unknown' as const,
+      }
+      entry.job = { ...entry.job, ...(change.state === 'done' ? made : {}), ...change,
+        ...(error === undefined ? {} : { error: { ...error, diagnostic } }) }
     }
     return entry.job
   })

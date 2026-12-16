@@ -23,6 +23,9 @@ export type MuseVideoEpisodeId = Branded<'MuseVideoEpisodeId'>
 /** Native video shot identity; independent of its prompt and current position. */
 export type MuseVideoShotId = Branded<'MuseVideoShotId'>
 
+/** Native video clip identity. */
+export type MuseVideoClipId = Branded<'MuseVideoClipId'>
+
 /** Originally checked video target, readable only with current project permission; absence means unknown. */
 export interface MuseGenerationClipTarget {
   readonly project_id: MuseVideoProjectId
@@ -33,8 +36,25 @@ export interface MuseGenerationClipTarget {
 /** Paid operations relayed by the gateway. */
 export type MuseGenerationKind = 'image' | 'video' | 'upscale' | 'erase'
 
-/** Job lifecycle; `uncertain` means the gateway could not confirm whether the supplier accepted the job. */
+/** Job lifecycle; `uncertain` requires checking the original before any new submission. */
 export type MuseGenerationState = 'queued' | 'running' | 'done' | 'failed' | 'canceled' | 'uncertain'
+
+/** Sanitized facts about one video failure; null means the supplier did not provide that fact. */
+export interface MuseVideoFailureDiagnostic {
+  readonly code: string
+  readonly stage: 'host_upload' | 'gateway_submit' | 'supplier_submit' | 'supplier_status' | 'output_storage' | 'unknown'
+  readonly admission: 'not_sent' | 'refused' | 'accepted' | 'unknown'
+  readonly evidence: 'host' | 'gateway_refusal' | 'transport' | 'supplier_http' | 'supplier_status' | 'gateway_storage' | 'stored_job'
+  readonly http_status: number | null
+  readonly provider_code: 'OutputVideoSensitiveContentDetected' | 'content_policy_violation' | 'insufficient_user_quota'
+    | 'upstream_text_reply' | 'InvalidParameter' | 'InvalidParameterValue' | 'RateLimitExceeded' | null
+  readonly parameter: 'duration' | 'duration_sec' | 'resolution' | 'ratio' | 'generate_audio' | 'audio' | 'prompt' | 'content' | 'refs' | 'first_frame' | null
+  readonly retryable: boolean | null
+  readonly retry_after_seconds: number | null
+  /** Supplier-reported usage, when supplied; a null is not zero. */
+  readonly supplier_usage_tokens: number | null
+  readonly supplier_charge: 'recorded' | 'not_applicable' | 'unknown'
+}
 
 /** Media kind of one uploaded input or generated output. */
 export type MuseGenerationMediaType = 'image' | 'video'
@@ -69,6 +89,7 @@ export interface MuseGenerationJob extends Pick<MuseGenerationJobView, 'progress
   readonly error?: {
     readonly kind: string
     readonly text: string
+    readonly diagnostic?: MuseVideoFailureDiagnostic | undefined
     readonly hint?: string | undefined
     readonly alternatives?: readonly MuseGenerationAlternative[] | undefined
   } | undefined
@@ -81,6 +102,21 @@ export interface MuseGenerationJob extends Pick<MuseGenerationJobView, 'progress
   readonly episode?: number | null | undefined
   /** Checked target IDs, not a registered clip or proof that a video was made. */
   readonly clip_target?: MuseGenerationClipTarget | undefined
+  /** Original request facts recorded for this account; null fields were not verified. */
+  readonly input_snapshot?: {
+    readonly reference_ids: readonly MuseGenerationRef[] | null
+    readonly first_frame_known: boolean
+    readonly first_frame_id: MuseGenerationRef | null
+    readonly parameters: {
+      readonly duration_sec: number | null
+      readonly resolution: string | null
+      readonly ratio: string | null
+      readonly audio: boolean | null
+    }
+    readonly clip_id: MuseVideoClipId | null
+    readonly prompt_sha256: string | null
+    readonly asset_versions: ReadonlyArray<{ readonly version: number | null; readonly ref: MuseGenerationRef | null }> | null
+  } | undefined
   readonly cost?: MuseGenerationCost | undefined
   /** Channels tried before the one that produced the result. */
   /** `possible_double_charge` marks an attempt whose supplier may have charged although it gave no result. */
@@ -405,6 +441,13 @@ export interface MuseVideoBatchShot {
   readonly seq: number
   readonly state: MuseVideoShotState
   readonly job_id?: MuseGenerationJobId | undefined
+  readonly request_id?: MuseGenerationRequestId | undefined
+  readonly clip_target?: MuseGenerationClipTarget | undefined
+  readonly failure?: {
+    readonly kind: string
+    readonly text: string
+    readonly diagnostic?: MuseVideoFailureDiagnostic | undefined
+  } | undefined
   readonly seconds: number
   readonly outputs?: ReadonlyArray<{ readonly ref: MuseGenerationRef; readonly sec?: number | undefined }> | undefined
   /** Actual cost when the gateway reported one. */

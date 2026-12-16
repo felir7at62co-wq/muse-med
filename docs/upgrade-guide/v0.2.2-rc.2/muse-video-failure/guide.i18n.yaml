@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-video-failure/guide.md
+/:
+  en: 9e40fd9368f5e179
+  zh: 0025812383766ff0
+/video-failure-facts-and-receipt-recovery:
+  en: eb6a5a16c7830559
+  zh: 78955b286fb06dcc
+/video-failure-facts-and-receipt-recovery/change:
+  en: 283acf862df1b389
+  zh: 115331ccbdc0b945
+/video-failure-facts-and-receipt-recovery/migration:
+  en: 61c72ce8b1816640
+  zh: 5d8ef66111d56005

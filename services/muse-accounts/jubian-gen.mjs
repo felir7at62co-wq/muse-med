@@ -9,8 +9,8 @@ import {resolveSearchKey} from './web-search.mjs';
  * `upstream_text_reply` (剧变's code of that name: the image model answered with text and no picture), `content_rejected` (moderation), `rejected` (other 4xx), `not_found` (task id unknown), `source_failed` (our own reference read failed mid-upload, request incomplete), `not_configured`.
  */
 export class JubianGenError extends Error{
- /** @param {string} kind Failure class. @param {object} [details] `{status, code, requestId}`; `code` is the provider's short error code when it is a plain token, `requestId` 剧变's `X-Oneapi-Request-Id` when the failed answer carried one. */
- constructor(kind,{status,code,requestId}={}){super('剧变 generation failed: '+kind+(status?` (HTTP ${status})`:''));this.name='JubianGenError';this.kind=kind;if(status)this.status=status;if(code)this.code=code;if(requestId)this.requestId=requestId;}
+ /** @param {string} kind Failure class. @param {object} [details] `{status, code, requestId, parameter, retryable, retryAfter}`; provider codes and parameters use the reviewed allowlists, and retry fields are included only when reported. `requestId` is 剧变's `X-Oneapi-Request-Id` when present. */
+ constructor(kind,{status,code,requestId,parameter,retryable,retryAfter}={}){super('剧变 generation failed: '+kind+(status?` (HTTP ${status})`:''));this.name='JubianGenError';this.kind=kind;if(status)this.status=status;if(code)this.code=code;if(requestId)this.requestId=requestId;if(parameter)this.parameter=parameter;if(typeof retryable==='boolean')this.retryable=retryable;if(retryAfter!==undefined)this.retryAfter=retryAfter;}
 }
 /** 剧变 portrait id (`char_id`). Only the 剧变 account that uploaded a portrait can read or use it. */
 export const PORTRAIT_ID=/^c_[A-Za-z0-9_-]{1,80}$/;
@@ -22,6 +22,17 @@ export const outcomeUnknown=kind=>SENT_UNKNOWN.has(kind);
 
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const providerCode=value=>{const code=plain(value)?(plain(value.error)?value.error.code??value.error.type:value.code):undefined;return typeof code==='string'&&/^[A-Za-z0-9._-]{1,64}$/.test(code)?code:undefined;};
+// Provider bodies can contain prompts, URLs or credentials. Only explicit, reviewed fields leave this adapter.
+const SAFE_CODES=new Set(['OutputVideoSensitiveContentDetected','content_policy_violation','insufficient_user_quota','upstream_text_reply','InvalidParameter','InvalidParameterValue','RateLimitExceeded']);
+const SAFE_PARAMS=new Set(['duration','duration_sec','resolution','ratio','generate_audio','audio','prompt','content','refs','first_frame']);
+const retrySeconds=value=>Number.isSafeInteger(value)&&value>=0&&value<=86400?value:undefined;
+/** Retain only reviewed provider codes and typed retry/parameter fields. @param {unknown} value Provider reply. @returns {object} Safe fields. */
+export function providerDetails(value){
+ const info=plain(value?.error)?value.error:plain(value)?value:{};
+ const code=providerCode(value),parameter=typeof info.param==='string'&&SAFE_PARAMS.has(info.param)?info.param:undefined;
+ const retryAfter=retrySeconds(info.retry_after_seconds);
+ return {...SAFE_CODES.has(code)?{code}:{},...parameter?{parameter}:{},...typeof info.retryable==='boolean'?{retryable:info.retryable}:{},...retryAfter===undefined?{}:{retryAfter}};
+}
 
 /** Classify one non-2xx 剧变 answer from its status and at most 64 KiB of body. The body is used for classification only.
  * @param {number} status HTTP status.
@@ -42,7 +53,7 @@ export function classifyJubianFailure(status,text){
  else if(status>=500)kind='server_error';
  else if(status===404||/model[\s_-]*not[\s_-]*found|no available channel|无可用渠道/.test(low))kind='supplier_refused';
  else kind='rejected';
- return new JubianGenError(kind,{status,code});
+ return new JubianGenError(kind,{status,...providerDetails(parsed)});
 }
 
 /** HTTPS exchange pinned to public IPv4 answers, without redirects, with one deadline and a bounded response.
@@ -64,7 +75,7 @@ export function httpsTransport({url,method,headers,body,timeoutMs,maxBytes,signa
    request=https.request(url,{method,lookup:publicLookup,headers:{...headers,...length===undefined?{}:{'content-length':String(length)}}},response=>{
     const ok=response.statusCode>=200&&response.statusCode<300,limit=ok?maxBytes:65536,chunks=[];let size=0;
     response.on('data',chunk=>{size+=chunk.length;if(size>limit){if(ok){response.destroy();finish(new JubianGenError('bad_response',{status:response.statusCode}));}return;}chunks.push(chunk);});
-    response.on('end',()=>finish(undefined,{status:response.statusCode,contentType:String(response.headers['content-type']??''),requestId:String(response.headers['x-oneapi-request-id']??''),body:Buffer.concat(chunks)}));
+    response.on('end',()=>finish(undefined,{status:response.statusCode,contentType:String(response.headers['content-type']??''),requestId:String(response.headers['x-oneapi-request-id']??''),retryAfter:response.headers['retry-after'],body:Buffer.concat(chunks)}));
     response.on('error',()=>lost('network'));response.on('close',()=>{if(!response.complete)lost('network');});
    });
   }catch(error){void error;finish(new JubianGenError('unsent'));return;}
@@ -114,7 +125,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
   // 剧变's request id keys its per-call charge log; a refused or unusable answer carries it on the thrown error.
   const requestId=typeof answer.requestId==='string'&&/^[A-Za-z0-9_-]{8,80}$/.test(answer.requestId)?answer.requestId:undefined;
   if(requestId)onRequestId?.(requestId);
-  if(answer.status<200||answer.status>299){const error=classifyJubianFailure(answer.status,answer.body.toString('utf8'));if(requestId)error.requestId=requestId;throw error;}
+  if(answer.status<200||answer.status>299){const error=classifyJubianFailure(answer.status,answer.body.toString('utf8'));if(requestId)error.requestId=requestId;const raw=answer.retryAfter;const seconds=typeof raw==='string'&&/^\d{1,5}$/.test(raw)?retrySeconds(Number(raw)):undefined;if(error.retryAfter===undefined&&seconds!==undefined)error.retryAfter=seconds;throw error;}
   const value=json(answer.body);if(!plain(value))throw new JubianGenError('bad_response',{status:answer.status,requestId});
   return value;
  }
@@ -198,7 +209,7 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
   /** Read one Seedance task.
    * @param {string} taskId Provider task id.
    * @param {object} [options] `{signal}`.
-   * @returns {Promise<{state:'queued'|'running'|'succeeded'|'failed', unconfirmed?:true, resultUrl?:string, tokens?:number, durationSec?:number, errorCode?:string}>} A conflicting in-progress reply cannot confirm the requested task.
+   * @returns {Promise<{state:'queued'|'running'|'succeeded'|'failed'|'output_unavailable', unconfirmed?:true, resultUrl?:string, tokens?:number, durationSec?:number, errorCode?:string}>} A conflicting in-progress reply cannot confirm the requested task.
    * @throws {JubianGenError} `not_found` for an unknown task, or another classified failure.
    */
   async videoStatus(taskId,{signal}={}){
@@ -210,12 +221,13 @@ export function createJubianGen({globalModels,key=()=>resolveSearchKey(globalMod
    const usage=plain(value.usage)?value.usage:{};
    const tokens=Number.isSafeInteger(usage.completion_tokens)?usage.completion_tokens:Number.isSafeInteger(usage.total_tokens)?usage.total_tokens:undefined;
    const code=providerCode(value);
+   if((value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId))throw new JubianGenError('bad_response',{status:200});
    if(raw==='succeeded'){
     const url=plain(value.content)?value.content.video_url:value.video_url;
-    if(typeof url!=='string'||!/^https?:\/\//i.test(url)||url.length>4096)return {state:'failed',errorCode:'NoResultUrl',...tokens===undefined?{}:{tokens}};
+    if(typeof url!=='string'||!/^https?:\/\//i.test(url)||url.length>4096)return {state:'output_unavailable',...tokens===undefined?{}:{tokens}};
     return {state:'succeeded',resultUrl:url,...tokens===undefined?{}:{tokens},...Number.isFinite(value.duration)&&value.duration>0?{durationSec:value.duration}:{}};
    }
-   if(['failed','cancelled','canceled','expired'].includes(raw))return {state:'failed',...code?{errorCode:code}:{},...tokens===undefined?{}:{tokens}};
+   if(['failed','cancelled','canceled','expired'].includes(raw))return {state:'failed',...code?{errorCode:code}:{},diagnostic:providerDetails(value),...tokens===undefined?{}:{tokens}};
    if(raw==='queued'||raw==='running'){
     const conflict=value.success===false||value.error||(value.id!==undefined&&value.id!==taskId)||(value.task_id!==undefined&&value.task_id!==taskId);
     return conflict?{state:raw,unconfirmed:true}:{state:raw,...Number.isFinite(value.progress)&&value.progress>=0&&value.progress<=1?{progress:value.progress}:{}};

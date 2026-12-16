@@ -99,7 +99,8 @@ test('Seedance status maps provider states and keeps billing tokens',async()=>{
  const {gen}=client((request,n)=>answers[n-1]);
  assert.deepEqual(await gen.videoStatus('cgt-1'),{state:'running'});
  assert.deepEqual(await gen.videoStatus('cgt-1'),{state:'succeeded',resultUrl:'https://ark.example/v.mp4',tokens:48038});
- assert.deepEqual(await gen.videoStatus('cgt-1'),{state:'failed',errorCode:'OutputVideoSensitiveContentDetected'});
+ assert.deepEqual(await gen.videoStatus('cgt-1'),{state:'failed',errorCode:'OutputVideoSensitiveContentDetected',diagnostic:{code:'OutputVideoSensitiveContentDetected'}});
+ assert.deepEqual(await client({body:{status:'succeeded',content:{},usage:{completion_tokens:0}}}).gen.videoStatus('cgt-1'),{state:'output_unavailable',tokens:0});
  await assert.rejects(gen.videoStatus('cgt-1'),error=>error.kind==='not_found');
  await assert.rejects(gen.videoStatus('../x'),error=>error.kind==='rejected');
 });
