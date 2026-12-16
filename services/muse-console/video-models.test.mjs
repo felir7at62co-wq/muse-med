@@ -11,13 +11,14 @@ test('the video models are the gateway list\'s, in its order, with whether each 
   {id:'bad id with spaces'},
  ]}};
  assert.deepEqual(videoModelsOf(body),[
-  {id:'doubao-seedance-2-0-260128',name:'豆包视频 2.0',usable:true,reason:'',price:'¥0.80/秒',resolutions:['480p','720p'],ratios:['9:16','16:9'],durations:[4,5]},
-  {id:'doubao-seedance-2-5-260628',name:'豆包视频 2.5',usable:true,reason:'',price:'',resolutions:null,ratios:null,durations:null},
+  {id:'doubao-seedance-2-0-260128',name:'Seedance 2.0',usable:true,reason:'',price:'¥0.80/秒',resolutions:['480p','720p'],ratios:['9:16','16:9'],durations:[4,5]},
+  {id:'doubao-seedance-2-5-260628',name:'Seedance 2.5',usable:true,reason:'',price:'',resolutions:null,ratios:null,durations:null},
   {id:'kling-2.5',name:'kling-2.5',usable:false,reason:'供应商维护中',price:'',resolutions:null,ratios:null,durations:null},
   {id:'odd',name:'odd',usable:false,reason:'x',price:'',resolutions:null,ratios:null,durations:null},
  ]);
  assert.deepEqual(videoModelsOf({}),[]);
  assert.equal(videoModelName(null),'—');
+ assert.equal(videoModelName('doubao-seedance-2-5-flash-261115'),'doubao-seedance-2-5-flash-261115','a model with no official name shows its id');
 });
 
 test('the list is asked with the viewer\'s own cookie',async()=>{

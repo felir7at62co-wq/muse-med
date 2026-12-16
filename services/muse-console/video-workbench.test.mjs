@@ -495,7 +495,7 @@ test('出视频 shows the fixed confirmation with the quote, and a refusal from 
  const app=await serve();
  try{
   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
-  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt" data-quote-price>¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
+  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*Seedance 2.0 · 720P · 9:16[\s\S]*<dd class="amt" data-quote-price>¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
   const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
   assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console',assets:[]},'a clip asked for in the console records its resolved assets');
   const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
