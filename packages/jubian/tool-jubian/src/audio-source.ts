@@ -1,6 +1,9 @@
 import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 
+/** Reject a held audio source or an unverifiable source when the hold list is enabled.
+ * @param source - Audio URL checked by origin and pathname, allowing renewed authorization.
+ */
 export function assertAudioNotHeld(source: unknown): void {
   const configured = process.env.MUSE_HELD_AUDIO_URL_SHA256?.trim()
   if (!configured) return
