@@ -49,7 +49,7 @@ it('chooses only the requested shot once, rejects a simultaneous click and does 
   let finish!: (value: { id: string; project_id: string; episode_id: string; chosen_clip: string }) => void
   source.choose.mockImplementationOnce(async () => await new Promise((resolve) => { finish = resolve }))
   const pending = chooser.choose(source, P, E, S, NEW, OLD)
-  await vi.waitFor(() => expect(source.choose).toHaveBeenCalledTimes(1))
+  await vi.waitFor(() => { expect(source.choose).toHaveBeenCalledTimes(1) })
   await expect(chooser.choose(source, P, E, S, NEW, OLD)).rejects.toThrow(/正在采用/u)
   finish({ id: S, project_id: P, episode_id: E, chosen_clip: NEW })
   expect(await pending).toEqual({ changed: true, previousId: OLD })
@@ -133,7 +133,7 @@ it('keeps a multi-shot original when an older gateway cannot provide its saved a
     { id: S, chosen: { id: OLD, shot_seconds: [2, 3] }, latest: { id: NEW } },
     { id: OTHER, chosen: { id: OLD }, latest: { id: OLD } },
   ] } as never)
-  source.clips.mockResolvedValue({ clips: [row(NEW), row(OLD, 'done', [S, OTHER], 5)] } as never)
+  source.clips.mockResolvedValue({ clips: [row(NEW), row(OLD, 'done', [S, OTHER], 5)] })
   const old = (await shotVersions(source, P, E, S)).versions.find(item => item.id === OLD)
   expect(old?.window).toEqual({ fromMs: 0, toMs: 2000 })
   expect(old?.restorable).toBe(false)

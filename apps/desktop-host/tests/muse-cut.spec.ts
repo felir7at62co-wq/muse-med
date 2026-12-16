@@ -163,7 +163,8 @@ it('limits version list, preview and one-shot adoption to the linked project and
   const list = routes.get('/api/muse-cut/versions') as Handler
   const preview = routes.get('/api/muse-cut/version-preview') as Handler
   const choose = routes.get('/api/muse-cut/version-choose') as Handler
-  expect((await (await list(get(`/api/muse-cut/versions?${common}`))).json()).chosenId).toBe(old)
+  const listed = await (await list(get(`/api/muse-cut/versions?${common}`))).json() as { chosenId: string | null }
+  expect(listed.chosenId).toBe(old)
   expect(reader.choose).not.toHaveBeenCalled()
   vi.stubGlobal('fetch', vi.fn(async () => new Response('ok', { headers: { 'content-type': 'video/mp4' } })))
   context.onTestFinished(() => vi.unstubAllGlobals())
