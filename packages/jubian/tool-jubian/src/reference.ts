@@ -287,6 +287,13 @@ export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'ass
   deps: ReferenceUploadDeps = {}): Promise<Record<string, unknown>> {
   if (!args.audio_path?.trim()) throw new JubianError('INVALID_ARGUMENT', 'upload_audio requires audio_path')
   const bytes = await readFile(resolve(args.audio_path))
+  const digest = createHash('sha256').update(bytes).digest('hex')
+  const held = process.env.MUSE_HELD_MEDIA_SHA256?.trim().toLowerCase().split(/[\s,]+/)
+  const approved = process.env.MUSE_APPROVED_VOICE_SHA256?.trim().toLowerCase().split(/[\s,]+/)
+  if (held?.includes(digest) || approved && !approved.includes(digest)
+    || [...held ?? [], ...approved ?? []].some(value => !/^[a-f0-9]{64}$/.test(value))) {
+    throw new JubianError('INVALID_ARGUMENT', '本地声线来源未通过核验，未上传。请核实授权及文件摘要，不要改名重试。')
+  }
   const audio = readReferenceAudio(bytes)
   const transport = deps.fetch ?? fetch
   const now = deps.now?.() ?? new Date()
@@ -297,7 +304,7 @@ export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'ass
   await putObject(client, transport, signed.url, signed.headers, bytes)
   return { materialType: 'audio', materialUrl: signed.url, sortOrder: 1, audioDuration: audio.duration_seconds,
     duration_verified: true, bytes: bytes.byteLength, paidRequests: 0,
-    sha256: `sha256:${createHash('sha256').update(bytes).digest('hex')}`,
+    sha256: `sha256:${digest}`,
     next: '先按项目 audio_list/audio_get 核对已有声线，未登记时 register asset_type=4，再回读真实音频资产 ID。'
       + '已有同角色、同人生时期声线就复用并归档本地候选；没有时，把 URL、资产 ID、裸64位 SHA-256 与实测时长写入对应 voice_profiles 项。'
       + '时期用 voice_period_id 区分儿童与成年，换装不换声线；旧项目没有分期时才用 voice_profile。'
