@@ -92,7 +92,7 @@
     },
     {
       "name": "generation_job",
-      "description": "Read generation jobs and models, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, clip_target (checked project_id, episode_id and shot_ids when currently readable; absence means unknown, never infer these from the title or prompt), the original model, authorized input_snapshot (null fields mean unknown and asset versions may be incomplete), sanitized error.diagnostic, channels tried, and the gateway cost with its basis; diagnostic.supplier_usage_tokens is provider-reported usage when known and diagnostic.supplier_charge independently says whether the supplier charge is verified; with job_ids it reads up to 3 jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other models with their prices, quality notes and stats, for you to choose from); when an image model's channel was unavailable, the notes say when to ask the person before using another model; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices, last known status, the ratios each makes, its quality note (how its results compare with the other models') and stats (what the gateway measured from its own finished jobs over the last 30 days; with enough false there are too few jobs to go by), notes which gpt-image model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to source/media/generated) and never replaces an existing file; job_ids saves up to 3 jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.",
+      "description": "Read generation jobs and models, check shared MediaKit slots with capacity, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, clip_target (checked project_id, episode_id and shot_ids when currently readable; absence means unknown, never infer these from the title or prompt), the original model, authorized input_snapshot (null fields mean unknown and asset versions may be incomplete), sanitized error.diagnostic, channels tried, and the gateway cost with its basis; diagnostic.supplier_usage_tokens is provider-reported usage when known and diagnostic.supplier_charge independently says whether the supplier charge is verified; with job_ids it reads up to 3 jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other models with their prices, quality notes and stats, for you to choose from); when an image model's channel was unavailable, the notes say when to ask the person before using another model; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices, last known status, the ratios each makes, its quality note (how its results compare with the other models') and stats (what the gateway measured from its own finished jobs over the last 30 days; with enough false there are too few jobs to go by), notes which gpt-image model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to source/media/generated) and never replaces an existing file; job_ids saves up to 3 jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -102,7 +102,8 @@
               "get",
               "list",
               "save",
-              "models"
+              "models",
+              "capacity"
             ]
           },
           "job_id": {
@@ -574,6 +575,10 @@
             "type": "string",
             "description": "Video file in the working folder."
           },
+          "wait_for_muse": {
+            "type": "boolean",
+            "description": "Queue in Muse even when its shared MediaKit slots are full."
+          },
           "region": {
             "type": "object",
             "additionalProperties": false,
@@ -768,6 +773,10 @@
           "file": {
             "type": "string",
             "description": "Video file in the working folder."
+          },
+          "wait_for_muse": {
+            "type": "boolean",
+            "description": "Queue in Muse even when its shared MediaKit slots are full."
           },
           "resolution": {
             "type": "string",

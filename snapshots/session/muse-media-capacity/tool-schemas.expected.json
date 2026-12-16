@@ -92,7 +92,7 @@
     },
     {
       "name": "generation_job",
-      "description": "Read generation jobs and models, check shared MediaKit capacity, and save results. get reads one job_id: state, progress when the supplier reports it, error, result refs, stored prompt head, the model that made the result, channels tried before it, and the actual cost with its basis; with job_ids it reads up to 3 jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry hint (the image model that picks a working channel itself) or alternatives (other video models with prices), and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices and last known status, for images the default model's channel order, and this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to source/media/generated) and never replaces an existing file; job_ids saves up to 3 jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale. Nothing here submits or spends.",
+      "description": "Read generation jobs and models, check shared MediaKit slots with capacity, and save results. get reads one job_id (with wait_seconds it keeps reading until the job ends, which is how to follow an upscale, an erase or an image still running): state, progress when the supplier reports it, error, result refs, stored prompt head, clip_target (checked project_id, episode_id and shot_ids when currently readable; absence means unknown, never infer these from the title or prompt), the original model, authorized input_snapshot (null fields mean unknown and asset versions may be incomplete), sanitized error.diagnostic, channels tried, and the gateway cost with its basis; diagnostic.supplier_usage_tokens is provider-reported usage when known and diagnostic.supplier_charge independently says whether the supplier charge is verified; with job_ids it reads up to 3 jobs as short rows (state, model, result refs, cost, error) with a one-line count; a failed job's error may carry alternatives (other models with their prices, quality notes and stats, for you to choose from); when an image model's channel was unavailable, the notes say when to ask the person before using another model; and an attempt marked possible_double_charge may have been charged without a result. models lists each operation's models with prices, last known status, the ratios each makes, its quality note (how its results compare with the other models') and stats (what the gateway measured from its own finished jobs over the last 30 days; with enough false there are too few jobs to go by), notes which gpt-image model an image without model uses now, and gives this month's generation quota (left, limit, used) when the gateway reports it. list pages one person's jobs by time (yourself unless who names someone you may read), filtered by state, kind, time, project or prompt text; a page may hold fewer rows than limit while next continues; rows are short unless full is true, and a note that applies to several rows is given once in shared_notes with their row numbers. save downloads a done job's results into <dir>/<job_id>/1.<ext>, 2.<ext> … in the working folder (dir defaults to source/media/generated) and never replaces an existing file; job_ids saves up to 3 jobs in one call; audio_from puts the sound of a video in the working folder into the job's single saved video, such as the source of an upscale that came back silent. Nothing here submits or spends.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -116,6 +116,10 @@
             "items": {
               "type": "string"
             }
+          },
+          "wait_seconds": {
+            "type": "number",
+            "description": "get: wait up to this many seconds (at most 1) for the jobs to end, reading them every 0.01 s, and return as soon as none is queued or running."
           },
           "full": {
             "type": "boolean",
@@ -237,7 +241,7 @@
     },
     {
       "name": "image_generate",
-      "description": "Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. References are result refs from earlier jobs or image files in the working folder. Without model, muse-image uses whichever channel currently works; a named model is used exactly. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.",
+      "description": "Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use gpt-image normally: without model, each item uses the first available gpt-image model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists in generation_job models the ratios it makes and, in specs, every ratio at each resolution (1K, 2K, 4K) with whether it can be made now and why not: make the ratio and resolution you need directly with a model whose spec is available, rather than making another ratio and cropping. When no gpt-image model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -294,9 +298,18 @@
                     "21:9"
                   ]
                 },
+                "resolution": {
+                  "type": "string",
+                  "description": "Image size class, 1K when omitted. One image channel must offer this ratio at this resolution; each model's specs in generation_job models lists them.",
+                  "enum": [
+                    "1K",
+                    "2K",
+                    "4K"
+                  ]
+                },
                 "count": {
                   "type": "integer",
-                  "description": "Images from this prompt, 1–4."
+                  "description": "Images from this prompt, 1–4. One image channel must take this count together with the ratio; generation_job models lists the ratios and counts of each model."
                 },
                 "purpose": {
                   "type": "string",
@@ -315,12 +328,20 @@
                 "based_on": {
                   "type": "string",
                   "description": "Result ref of the earlier image this one revises."
+                },
+                "allow_text": {
+                  "type": "boolean",
+                  "description": "true only when the person asked for readable words in this image, such as a sign or a title, written out in the prompt."
                 }
               },
               "required": [
                 "prompt"
               ]
             }
+          },
+          "dir": {
+            "type": "string",
+            "description": "Folder in the working folder. Each image done within the wait is saved there in this call, as generation_job save does (<dir>/<job_id>/1.<ext> …), so it needs no separate save. Without dir nothing is saved."
           }
         },
         "required": [
@@ -359,7 +380,7 @@
     },
     {
       "name": "job_output",
-      "description": "Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job.",
+      "description": "Read a background job: output since the previous read for stream jobs, or the result of a finished final-output job. Output already shown when a command moved to the background, or in a completion notice that includes it, counts as a read and is not returned again.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -530,7 +551,7 @@
     },
     {
       "name": "subtitle_erase",
-      "description": "Remove burned-in subtitles from one video through the company gateway, charged to the signed-in person. The source is a result ref or a video file in the working folder. region (x, y, w, h from 0 to 1, top-left origin) limits erasing to the subtitle area; without it the supplier finds the text. quote:true prices it without spending.",
+      "description": "Remove burned-in subtitles from one video through the company gateway with the Muse login, charged to the signed-in person; it needs no 剧变 connection or token. The source is a result ref or a video file in the working folder. The quote follows the source's length, which Muse measures on this computer first for a working-folder file, and source_seconds on the quote is the length it used; the charge follows the supplier's actual output, usually the same length. region (x, y, w, h from 0 to 1, top-left origin) limits erasing to the subtitle area; without it the supplier finds the text. quote:true prices it without spending.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -729,7 +750,7 @@
     },
     {
       "name": "video_upscale",
-      "description": "Upscale one video through the company gateway, charged to the signed-in person. The source is a result ref or a video file in the working folder. The upscaled file has no sound; generation_job save with audio_from puts the original sound back. quote:true prices it without spending.",
+      "description": "Upscale one video through the company gateway with the Muse login, charged to the signed-in person; it needs no 剧变 connection or token. The source is a result ref or a video file in the working folder. The quote follows the source's length, which Muse measures on this computer first for a working-folder file, and source_seconds on the quote is the length it used; the charge follows the supplier's actual output, usually the same length. The upscaled video normally keeps the source's sound: check the saved file before saying it has none, and if it has none, generation_job save with audio_from puts the original sound back. quote:true prices it without spending.",
       "parameters": {
         "type": "object",
         "properties": {
