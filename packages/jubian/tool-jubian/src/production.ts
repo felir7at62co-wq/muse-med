@@ -2,7 +2,11 @@
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { readStoryboard, readVoiceSlot, referenceVideoModeCorrection,
-  stableSha256, storyboardMaterials, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
+  nativeEpisodeScope, readTaskPage, stableSha256, storyboardMaterials, trustedSubjectId } from '@deepseek-ai/dsh-jubian-api'
+import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
+import { readVideoBatchPreviews, reconcileRecordedVideo } from './native.ts'
+import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
+import { bodyHash } from './write.ts'
 import { storyboardMethod } from './methods.ts'
 import { corroborateAudioMetadata } from './audio-readback.ts'
 import { getAudioAsset } from './audio-asset-read.ts'
@@ -10,6 +14,72 @@ import { productionRows } from './project-inventory.ts'
 export { productionRows } from './project-inventory.ts'
 
 type Row = Record<string, unknown>
+
+/** Explicit original submission identities; package order belongs to the caller's source plan. */
+export interface AcceptedProductionVideoRequest {
+  storyboard_id: number
+  task_id: number
+  preview_path: string
+  idempotency_key: string
+}
+
+/** Frozen submission and accepted ledger facts corroborated by strict native task reconciliation. */
+export interface AcceptedProductionVideo extends AcceptedProductionVideoRequest {
+  preview: NativeVideoPreview
+  request_sha256: string
+  response_sha256: string
+  ledger_record_id: string
+}
+
+/**
+ * Read already accepted native submissions without any provider write or ledger transition.
+ * @param client - Configured provider read transport.
+ * @param ledger - Original account's submission ledger.
+ * @param projectDirectory - Authorized local project containing the original previews.
+ * @param episode - Explicit display episode number, never an inferred task name.
+ * @param requests - Distinct original cards, tasks, preview paths and keys in declared package order.
+ * @param signal - Cancellation of local and provider reads.
+ * @returns Verified frozen submissions in input order; missing or conflicting evidence throws.
+ */
+export async function readAcceptedProductionVideos(client: JubianClient, ledger: JubianLedger, projectDirectory: string,
+  episode: number, requests: readonly AcceptedProductionVideoRequest[], signal: AbortSignal):
+Promise<readonly [AcceptedProductionVideo, ...AcceptedProductionVideo[]]> {
+  const project = await recoveryProject(projectDirectory, signal)
+  const frozen = await readVideoBatchPreviews([...requests], requests.length)
+  if (new Set(requests.map(request => request.task_id)).size !== requests.length) {
+    throw new JubianError('INVALID_ARGUMENT', '既有来源不能重复使用同一原任务。')
+  }
+  const verified: AcceptedProductionVideo[] = []
+  for (const [index, request] of requests.entries()) {
+    signal.throwIfAborted()
+    const item = frozen[index] as (typeof frozen)[number]
+    const record = await ledger.find(request.idempotency_key)
+    const responseHash = record?.response_sha256
+    const scope = nativeEpisodeScope(item.preview.payload)
+    if (record?.outcome !== 'accepted' || record.before_task_ids === undefined
+      || typeof responseHash !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(responseHash)
+      || record.request_sha256 !== bodyHash(item.preview.payload)
+      || await recordedVideoPreview(record, project, signal) !== item.preview_path
+      || item.preview.scriptId !== project.scriptId || item.preview.storyboardId !== request.storyboard_id
+      || scope.episodeId === null || scope.episodeCount !== episode) {
+      throw new JubianError('CONTRACT_CHANGED', '缺少同项目同集的原生受理回执或冻结预览；保留原卡和原键，只读对账，不重新生成。')
+    }
+    const task = readTaskPage((await client.request({ method: 'GET',
+      path: `/admin/aigc/video/task/${request.task_id}`, signal })).data)
+    if (task.task_id !== request.task_id || task.task_type !== 1 || task.script_id !== project.scriptId
+      || task.episode_id !== scope.episodeId || task.episode_count !== episode) {
+      throw new JubianError('VIDEO_TASK_EVIDENCE_INVALID', '指定原任务的项目或分集归属未核实；不登记来源，也不重新提交。')
+    }
+    const reconciled = await reconcileRecordedVideo(client, ledger, item, signal)
+    if (reconciled?.outcome !== 'accepted' || reconciled.status !== 'submitted'
+      || reconciled.task_id !== String(request.task_id)) {
+      throw new JubianError('VIDEO_TASK_EVIDENCE_INVALID', '原生对账未唯一命中指定原任务；保留原预览与键，不登记或重新生成。')
+    }
+    verified.push({ ...request, preview_path: item.preview_path, preview: item.preview,
+      request_sha256: record.request_sha256, response_sha256: responseHash, ledger_record_id: record.record_id })
+  }
+  return verified as [AcceptedProductionVideo, ...AcceptedProductionVideo[]]
+}
 
 /** Complete live inventory, bounded by provider pagination rather than output truncation. */
 export interface ProductionLibraryEntry {
