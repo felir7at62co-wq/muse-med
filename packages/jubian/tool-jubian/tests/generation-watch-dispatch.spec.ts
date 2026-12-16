@@ -47,11 +47,14 @@ import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 // This suite isolates native dispatch; handoff process visibility has dedicated process tests.
 vi.mock('../../../../apps/desktop-host/src/workspace-handoff.ts', () => ({ assertWorkspaceMigrationHandoff: vi.fn(async () => undefined) }))
 import { bodyHash } from '../src/write.ts'
+import * as voiceEvidence from '../src/generated-voice.ts'
+import * as audioLibrary from '../src/audio-asset-register.ts'
 import { projectPreviewPath, resolveVideoSubmitPaths, sameFrozenPreview } from '../src/video-submit-paths.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
 async function host(options: {
+  sourceVerification?: boolean
   recorded?: boolean
   missingSelection?: boolean
   reasoningEffort?: ReasoningEffortId
@@ -177,6 +180,7 @@ async function host(options: {
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl, workspaceSecrets: false,
+      historicalVideoSourceVerification: options.sourceVerification ?? false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
       requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: options.videoBatchMaxItems ?? 2,
@@ -301,6 +305,46 @@ it.runIf(process.platform === 'win32')('recognizes the same authorized batch pre
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect((await f.ledger.find(f.plan.idempotencyKey))?.outcome).toBe('accepted')
   expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+})
+
+it('delivers only a host-derived voice to the existing shared registration path', async () => {
+  const derived = { script_id: 2708, character_id: 'lead', voice_period_id: 'adult', asset_name: 'lead',
+    asset_url: 'https://example.invalid/sample.wav', idempotency_key: 'fixture' }
+  const prepare = vi.spyOn(voiceEvidence, 'generatedVoice').mockResolvedValue(derived)
+  const register = vi.spyOn(audioLibrary, 'registerAudioAsset').mockResolvedValue({ status: 'reuse_current' })
+  try {
+    vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
+    const { ctx, agent } = await host({ sourceVerification: true })
+    const run = (owned: boolean) => executeToolFixture(ctx, { callId: ToolCallId('voice-' + String(owned)), name: 'jubian_asset',
+      arguments: { method: 'register_generated_voice' }, signal: new AbortController().signal, ...owned ? { agent } : {} })
+    expect((await run(false)).isError).toBe(true)
+    expect(prepare).not.toHaveBeenCalled()
+    const response = await run(true)
+    expect(response.isError, JSON.stringify(response.content)).toBe(false)
+    expect(register.mock.calls[0]?.[2]).toEqual(derived)
+    expect(prepare.mock.calls[0]?.[1].review).toBeUndefined()
+    const ask = vi.fn(async (input: { agent: typeof agent; questions: unknown[] }) => {
+      expect(input.agent.id).toBe(agent.id)
+      expect(input.questions).toEqual([{ id: 'speaker', question: '听核' }])
+      return { answers: [] }
+    })
+    ctx.provide('userQuestions', { ask })
+    const mode = { unattended: false }
+    ctx.provide('sessionCoordinator', { mode })
+    await run(true)
+    const review = prepare.mock.calls[1]?.[1].review
+    expect(review).toBeDefined()
+    await review?.ask([{ id: 'speaker', question: '听核' }])
+    expect(ask).toHaveBeenCalledTimes(1)
+    await expect(review?.owner()).rejects.toThrow('signed-in')
+    mode.unattended = true
+    await run(true)
+    expect(prepare.mock.calls[2]?.[1].review).toBeUndefined()
+  } finally {
+    prepare.mockRestore()
+    register.mockRestore()
+    vi.unstubAllEnvs()
+  }
 })
 
 it('reads live scope on old exact previews, still honours a later pause and never asks, writes intent, or contacts the supplier', async () => {

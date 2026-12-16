@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { uploadGeneratedSample } from '../src/reference.ts'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fixtureHistoryClient } from './fixtures/history-write-client.ts'
 import { tmpdir } from 'node:os'
@@ -10,11 +12,7 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return { ...actual, readFile: vi.fn(actual.readFile) }
 })
-
-const FRONTEND_HTML = '<html><script src="/static/js/app.abc123.js"></script></html>'
-const APP_JS = 'var modules={{"6c3d":function(e,t,n){var o=(t.default,"AKIDEXAMPLE");'
-  + 'var s="SECRETEXAMPLE";var r="cn-beijing";var u="jubian-aigc";'
-  + 'var l="tos-cn-beijing.volces.com";return 1}},"6ea0":function(){return 1}}'
+import { FRONTEND_HTML, transport } from './fixtures/reference-transport.ts'
 
 /** The ASCII bytes of a short tag, for building a container header in a fixture. */
 function tag(text: string): number[] {
@@ -31,48 +29,6 @@ function pngHeader(width: number, height: number): Uint8Array {
   view.setUint32(16, width)
   view.setUint32(20, height)
   return bytes
-}
-
-interface Recorded {
-  url: string
-  method: string
-  headers: Record<string, string>
-  body: Uint8Array
-}
-
-/** One stubbed request, in the shape this transport is actually called with. */
-interface StubRequest {
-  method?: string
-  headers?: Record<string, string>
-  body?: unknown
-}
-
-/** A transport that serves the workbench bundle and records the object PUT. */
-function transport(options: { status?: number; failBundle?: boolean; failScript?: boolean } = {}): {
-  fetch: typeof fetch
-  uploads: Recorded[]
-  bundleLoads: number
-} {
-  const uploads: Recorded[] = []
-  const state = { bundleLoads: 0 }
-  const stub = async (url: string | URL, init?: StubRequest): Promise<Response> => {
-    const target = url.toString()
-    if (target === 'https://web.jubianai.net/') {
-      state.bundleLoads += 1
-      if (options.failBundle === true) return new Response('missing', { status: 500 })
-      return new Response(FRONTEND_HTML, { status: 200 })
-    }
-    if (target.endsWith('/static/js/app.abc123.js')) {
-      state.bundleLoads += 1
-      if (options.failScript) return new Response('missing script', { status: 503 })
-      return new Response(APP_JS, { status: 200 })
-    }
-    const body = init?.body
-    uploads.push({ url: target, method: init?.method ?? 'GET', headers: { ...init?.headers },
-      body: body instanceof Uint8Array ? body : new Uint8Array() })
-    return new Response(null, { status: options.status ?? 200 })
-  }
-  return { fetch: stub as typeof fetch, uploads, get bundleLoads() { return state.bundleLoads } }
 }
 
 let root: string
@@ -180,6 +136,32 @@ describe('upload_reference', () => {
     expect(result).toMatchObject({ materialType: 'audio', audioDuration: 2, duration_verified: true, paidRequests: 0 })
     expect(JSON.stringify(result)).not.toContain('SECRETEXAMPLE')
   })
+
+  it.runIf(spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status === 0)(
+    'extracts a generated sample from the verified track, checks holds and never reuploads a replay', async () => {
+      const clip = join(root, 'generated.mp4')
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=3',
+        '-f', 'lavfi', '-i', 'sine=duration=3', '-map', '0:v', '-map', '1:a', clip], { windowsHide: true })
+      const bytes = await readFile(clip)
+      const stub = transport()
+      const seed = { token: 'fixture', startMs: 200, replay: false, at: new Date(), signal: new AbortController().signal }
+      const send = async (options: Parameters<typeof uploadGeneratedSample>[2] = seed) =>
+        await uploadGeneratedSample(fixtureHistoryClient(), bytes, options, { fetch: stub.fetch })
+      const voice = await send()
+      expect(voice.audioDuration).toBe(2)
+      expect((await send({ ...seed, replay: true })).materialUrl).toBe(voice.materialUrl)
+      await expect(send({ ...seed, startMs: 2500 })).rejects.toThrow('不足两秒')
+      await expect(uploadGeneratedSample(fixtureHistoryClient(), Buffer.from('invalid'), seed)).rejects.toThrow()
+      vi.stubEnv('MUSE_HELD_MEDIA_SHA256', voice.sha256.slice(7))
+      try { await expect(send()).rejects.toThrow('未上传') } finally { vi.unstubAllEnvs() }
+      vi.stubEnv('MUSE_APPROVED_VOICE_SHA256', voice.sha256.slice(7))
+      try {
+        await expect(send({ ...seed, review: async (_video: string, path: string) => {
+          await writeFile(path, 'replacement')
+        } })).rejects.toThrow('听核期间')
+      } finally { vi.unstubAllEnvs() }
+      expect(stub.uploads).toHaveLength(1)
+    })
 
   it('uploads an already aligned image byte for byte and returns the material item', async () => {
     const png = pngHeader(1680, 944)
