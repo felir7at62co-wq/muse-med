@@ -7,7 +7,7 @@ export const CONNECTORS_CSS=`.cards{display:grid;grid-template-columns:repeat(au
 .cc{display:flex;flex-direction:column;gap:10px;padding:14px 16px}.cc.on{outline:2px solid var(--accent);outline-offset:-2px}
 .cc h2{margin:0;font-size:15px;display:flex;align-items:center;gap:8px}.cc h2 i{width:10px;height:10px;border-radius:3px;background:var(--tc)}.cc .st2{display:flex;align-items:center;gap:6px;font-size:13px}.cc .st2 .dot{justify-self:auto}
 .cc form{display:flex;gap:8px;margin:0}.cc input{flex:1;min-width:0;height:34px;padding:0 12px;border-radius:10px;border:.5px solid var(--line2);background:var(--card);color:var(--ink);font:inherit}
-.cc .bad{color:var(--danger);font-size:12px}.cc input.uid{flex:0 0 96px}.cc>a.btn{align-self:flex-start}
+.cc .bad{color:var(--danger);font-size:12px}.cc input.uid{flex:0 0 96px}
 .calls{grid-template-columns:120px minmax(90px,.7fr) 70px minmax(130px,.9fr) minmax(160px,1.2fr) 80px 60px 70px;min-width:900px}`;
 
 const STATES={ready:['ok','已连接'],expired:['warn','已过期'],failed:['bad','失败'],none:['off','没填']};
@@ -23,12 +23,11 @@ const query=params=>{const search=new URLSearchParams();for(const [key,value] of
 /**
  * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.
  * A token that states its expiry shows it; within `warnMs` of it the card says 快到期 (never with `warnMs` 0), and past it 已过期.
- * With `dataSettings` (administrators, when the console reads the data station) a last card links to 数据 → 设置, where the company
- * ADX and 短剧创作者中心 credentials are kept.
- * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null,dataSettings?:boolean}} data Base path, form token, the viewer's states from the gateway, time and warning lead time, focused card, last save error and whether to link to 数据 → 设置.
+ * The company ADX and 短剧创作者中心 credentials are not here: they are kept on 数据 → 设置.
+ * @param {{base:string,csrf:string,states:Array<{id:string,state:string,checkedAt:number|null,reason:string|null,expiresAt?:number|null}>,now?:number,warnMs?:number,focus?:string|null,error?:{id:string,code:string}|null}} data Base path, form token, the viewer's states from the gateway, time and warning lead time, focused card and last save error.
  * @returns {string} Page body.
  */
-export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null,dataSettings=false}){
+export function connectorsBody({base,csrf,states,now=Date.now(),warnMs=0,focus=null,error=null}){
  const byId=new Map(states.map(item=>[item.id,item]));
  const cards=CONNECTORS.filter(({id})=>byId.has(id)).map(({id,name})=>{
   const item=byId.get(id),ends=item.state!=='none'&&Number.isSafeInteger(item.expiresAt)?item.expiresAt:null;
@@ -44,9 +43,8 @@ ${access?'<span class="note">剧变 API 控制台 → 个人设置 → 系统访
 ${item.state!=='none'?`<form method="post" action="${escape(base+'/connectors/delete')}"><input type="hidden" name="csrf" value="${escape(csrf)}"><input type="hidden" name="connector" value="${escape(id)}"><button class="btn" type="submit">删除</button></form>`:''}
 ${failed?`<span class="bad">${escape(failed)}</span>`:''}</div>`;
  }).join('');
- const moved=dataSettings?`<div class="card cc" id="data-settings"><h2 class="c-gray"><i aria-hidden="true"></i>ADX、短剧创作者中心</h2><a class="btn" href="${escape(base+'/data?view=settings#adx')}">去数据设置</a></div>`:'';
  return `<style>${CONNECTORS_CSS}</style><div class="head"><h1>连接器</h1><span class="sp"></span>${seg([{label:'连接',on:true,href:base+'/connectors'},{label:'记录',on:false,href:base+'/connectors/calls'}],'连接器')}</div>
-<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}${moved}</div>`;
+<div class="cards">${cards||'<div class="card cc"><span class="note">网关还没有连接器</span></div>'}</div>`;
 }
 
 /**

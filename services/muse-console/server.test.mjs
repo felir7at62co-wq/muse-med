@@ -149,11 +149,11 @@ test('ADX credential form lives on 数据 → 设置 beside 抖音 and 绿泡泡
   assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
   for(const name of ['vpnConfig','vpnCa','vpnCert','vpnKey'])assert.match(form,new RegExp('<textarea name="'+name+'"[^>]*required'));
   assert.ok(form.indexOf('id="lvpaopao"')<form.indexOf('id="adx"')&&form.indexOf('id="adx"')<form.indexOf('id="shortdramas"'),'ADX follows 绿泡泡 and comes before 短剧创作者中心');
-  // 连接器 keeps no copy of the form: administrators get a card that links to 设置, everyone else nothing.
-  const connectors=await (await app.get('own','/console/connectors')).text();
-  assert.doesNotMatch(connectors,/name="cookieJson"/);assert.doesNotMatch(connectors,/ADX 短剧热力榜/);
-  assert.match(connectors,/<div class="card cc" id="data-settings">[^]*?ADX、短剧创作者中心[^]*?<a class="btn" href="\/console\/data\?view=settings#adx">去数据设置<\/a><\/div>/);
-  assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/data-settings|cookieJson/);
+  // 连接器 shows nothing of ADX or 短剧创作者中心 to anyone (owner 12-17: 「连接器里的ui就不用留了」).
+  for(const who of ['own','d']){
+   const connectors=await (await app.get(who,'/console/connectors')).text();
+   assert.doesNotMatch(connectors,/cookieJson|ADX|短剧创作者中心|data\?view=settings/,who);
+  }
   assert.equal((await app.get('d','/console/data?view=settings')).status,403);
   assert.equal((await app.post('d','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
   assert.equal((await app.post('d','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
