@@ -1332,6 +1332,7 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
         // The operator may stop or narrow the order while the watch fence is being persisted.
         if (target) assertUnchangedEpisodeCeiling(requestedLimit, await assertIntent?.(target))
       }
+      signal?.throwIfAborted()
       state.sent = true
       try {
         response = await client.request({ method: 'PUT', path: '/aigc/storyboard',
@@ -1373,6 +1374,7 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
         const episodeId = nativeEpisodeScope(live.payload).episodeId
         const budgeted = await checkNativeEpisodeBudget(ledger, live.scriptId, projectRootOfPreview(canonicalPreview),
           [{ episodeId, amount: intent.quotedAmount, unit: intent.quoteUnit, requestedLimit }], signal)
+        signal?.throwIfAborted()
         voiceSampleSlots = voicePlan.samples.get(key) ?? []
         return { voiceSampleSlots,
           ...(episodeId !== null && budgeted.has(episodeId) ? { videoEpisodeId: episodeId } : {}) }
@@ -1612,7 +1614,8 @@ function readLimiter(concurrency: number): <T>(operation: () => Promise<T>) => P
 }
 
 async function submitReservedVideo(client: JubianClient, ledger: JubianLedger, item: FrozenBatchItem,
-  reservedLimit: number | void, beforeSend?: (key: string) => Promise<void>, assertIntent?: AssertVideoPaymentIntent):
+  reservedLimit: number | void, beforeSend?: (key: string) => Promise<void>, assertIntent?: AssertVideoPaymentIntent,
+  signal?: AbortSignal):
 Promise<{ response_sha256: string | null
   put_sent: boolean
   outcome: 'accepted' | 'unknown'
@@ -1622,12 +1625,14 @@ Promise<{ response_sha256: string | null
   let errorDetail: { code: string; message: string } | null = null
   let putSent = false
   try {
+    signal?.throwIfAborted()
     const target = assertIntent && paymentTarget(item.preview_path, item.preview)
     if (target) assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent(target))
     if (beforeSend) {
       await beforeSend(item.idempotency_key)
       if (target) assertUnchangedEpisodeCeiling(reservedLimit, await assertIntent(target))
     }
+    signal?.throwIfAborted()
     putSent = true
     response = await client.request({ method: 'PUT', path: '/aigc/storyboard', body: item.preview.payload })
   }
@@ -1808,7 +1813,7 @@ Promise<FrozenBatchItem[]> {
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
-  args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
+  args: { items?: VideoBatchItem[] | undefined; signal?: AbortSignal | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
   beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent):
 Promise<VideoBatchReport> {
@@ -1822,6 +1827,7 @@ Promise<VideoBatchReport> {
   }
 
   assertDistinctVideoSlots(items, false)
+  args.signal?.throwIfAborted()
   for (const item of items) await assertIntent?.(paymentTarget(item.preview_path, item.preview))
   const limitedRead = readLimiter(options.concurrency)
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
@@ -1892,6 +1898,7 @@ Promise<VideoBatchReport> {
     }))
     const budgeted = await checkNativeEpisodeBudget(ledger, first.preview.scriptId,
       projectRootOfPreview(first.preview_path), episodeClaims)
+    args.signal?.throwIfAborted()
     budgetReceipts.push(...decisions.map(decision => checkedWriteBudget('storyboard_native_submit', decision)))
     return items.map((item, index) => {
       const budget = budgets[index] as { amount: string; unit: string }
@@ -1907,7 +1914,8 @@ Promise<VideoBatchReport> {
     if (error instanceof VoicePaused) {
       const ready = items.filter(item => !error.waits.has(item.idempotency_key))
       const continued = ready.length
-        ? await submitVideoBatchMethod(client, ledger, { items: ready }, options, assertModel, beforeSend, warnings, assertIntent)
+        ? await submitVideoBatchMethod(client, ledger, { items: ready, signal: args.signal }, options,
+          assertModel, beforeSend, warnings, assertIntent)
         : undefined
       const results = new Map(continued?.results.map(result => [result.idempotency_key, result]))
       return videoBatchReport(items.map(item => need(error.waits.get(item.idempotency_key) ?? results.get(item.idempotency_key))))
@@ -1927,7 +1935,8 @@ Promise<VideoBatchReport> {
       const index = nextIndex++
       const item = items[index]
       if (item === undefined) break
-      sent[index] = await submitReservedVideo(client, ledger, item, requestedLimits.get(item.idempotency_key), beforeSend, assertIntent)
+      sent[index] = await submitReservedVideo(client, ledger, item, requestedLimits.get(item.idempotency_key),
+        beforeSend, assertIntent, args.signal)
       earlyReads[index] = limitedRead(() => batchReadback(client, item, warnings))
     }
   }))
