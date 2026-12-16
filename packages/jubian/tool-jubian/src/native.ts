@@ -869,7 +869,8 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   selections?: SubjectSelectionRequest[] | undefined
   idempotency_key?: string | undefined
 }, expectedModel?: SelectedVideoOption): Promise<Record<string, unknown>> {
-  const explicitKey = args.idempotency_key === undefined ? undefined : requireKey(args.idempotency_key)
+  const explicitKey = args.idempotency_key === undefined && Array.isArray(args.selections) && args.selections.length > 0
+    ? undefined : requireKey(args.idempotency_key)
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const storyboard = await storyboardSnapshot(client, storyboardId)
   const scriptId = positiveInteger(storyboard.scriptId)

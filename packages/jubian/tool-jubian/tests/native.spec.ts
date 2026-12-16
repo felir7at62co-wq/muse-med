@@ -383,6 +383,9 @@ describe('selection-only save', () => {
   it('refuses an empty serialized selection before any PUT', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
     await expect(selectAssetsMethod(clientFor(provider), ledger,
+      { storyboard_id: 916953, selections: [] })).rejects.toThrow(/idempotency_key/)
+    expect(provider.calls).toHaveLength(0)
+    await expect(selectAssetsMethod(clientFor(provider), ledger,
       { storyboard_id: 916953, idempotency_key: 'empty', selections: [] })).rejects.toThrow()
     expect(putCalls(provider)).toEqual([])
   })
