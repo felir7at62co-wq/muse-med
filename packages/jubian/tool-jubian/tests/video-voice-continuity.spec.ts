@@ -14,6 +14,48 @@ function card(speech: string, cards: Row[] = [face, sound], models: Row[] | stri
 }
 
 describe('character dialogue voice evidence', () => {
+  it.each([2, 3])('does not infer a voice from image category %i or conflate a same-name speaker', (assetType) => {
+    const prop = { ...face, materialKey: 'prop', materialAssetId: 22, assetType }
+    const materials = [face, prop]
+    const scene = '@[大厅](prop)：灯光亮起。'
+    const character = '@[小星](face)：「到了。」'
+    const voices = speakingVoices(card(scene + '\n' + character, materials), [])
+    expect(voices.map(voice => voice.slot)).toEqual(['asset:11/'])
+    const sameName = scene.replace('大厅', '小星')
+    expect(speakingVoices(card(sameName + '\n' + character, materials), []).map(voice => voice.slot)).toEqual(['asset:11/'])
+  })
+
+  it('ignores a visual reference in a second sentence and keeps later dialogue', () => {
+    const hall = { ...face, materialKey: 'hall', materialAssetId: 22 }
+    const prompt = '场景及道具锁定：前半段大门。后半段 @[会堂](hall)：灯光亮起。小星：「大家好。」'
+    expect(speakingVoices(card(prompt, [face, hall]), [actor]).map(voice => voice.name)).toEqual(['小星'])
+  })
+
+  it.each(['场景与站位锁定：', '场景与站位锁定：前半段 ', '道具参考：'])(
+    'keeps visual references out of voice slots under %s', (label) => {
+      const location = { ...face, materialKey: 'hall', materialAssetId: 22 }
+      const prompt = label + '@[会堂](hall)：舞台居中。小星（轻声）：「到了。」'
+      for (const materials of [[face, location], [face, location, sound]]) {
+        const speakers = speakingVoices(card(prompt, materials), [actor])
+        expect(speakers.map(speaker => speaker.name)).toEqual(['小星'])
+      }
+    })
+  it.each(['电话音', '电话那头', '听筒里', '通话失真', '对讲机', '多人混音', '齐声', '人声重叠'])(
+    'does not nominate a %s line for a first voice sample', (direction) => {
+      const prompt = '小星（' + direction + '）：「我到了。」'
+      const missing = { ...actor, voice_profiles: [] }
+      expect(speakingVoices(card(prompt, [face]), [missing])).toMatchObject([{ status: 'missing', clear_dialogue: false }])
+      expect(speakingVoices(card(prompt.replace('）：', '）@[儿童声线](voice)：')), [actor]))
+        .toMatchObject([{ status: 'bound', clear_dialogue: false }])
+      expect(speakingVoices(card(prompt + '\n小星（现场）：「电话里听不清。」', [face]), [missing]))
+        .toMatchObject([{ status: 'missing', clear_dialogue: true }])
+    })
+
+  it('keeps phone props and silent characters out of voice sampling', () => {
+    expect(speakingVoices(card('小星（接电话，不说话）：「无台词。」'), [actor])).toEqual([])
+    expect(speakingVoices(card('小星（平静）：「请接电话。」'), [actor])).toMatchObject([{ clear_dialogue: true }])
+    expect(speakingVoices(card('小星（放下电话，现场）：「到了。」'), [actor])).toMatchObject([{ clear_dialogue: true }])
+  })
   it('accepts the project audio when the saved native row has a URL and key in both lists but no parent ID', () => {
     const prompt = '镜头一：他坐下。小星（OS，轻声）@[儿童声线](voice)：「刚才谁来了？」\n'
       + '镜头二：她转过头。小星（很认真）@[儿童声线](voice)：「我看见了。」'

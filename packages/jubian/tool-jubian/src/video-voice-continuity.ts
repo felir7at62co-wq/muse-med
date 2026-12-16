@@ -8,11 +8,13 @@ import { sameAudioSource } from './audio-source.ts'
 type Row = Record<string, unknown>
 type Status = 'bound' | 'missing' | 'bind_existing' | 'identify_period' | 'identify_speaker'
 
-const offscreenDirection = /(?:\bOS\b|\bVO\b|心声|内心|画外|旁白|电话(?:中|那边|另一[端头]))/iu
+const offscreenDirection = /(?:\bOS\b|\bVO\b|心声|内心|画外|旁白|电话(?:中|音|声|里|那[边头端]|另一[端头]|滤镜|失真)|听筒(?:中|里|音)|免提(?:声|音|中)|远端人声)/iu
+const unsuitableSample = /(?:^|[，,、\s])(?:电话|通话|听筒|免提|扬声器|对讲机)|电流音|录音回放|变声|失真|混响|齐声|合声|多人(?:混音|同时|重叠)|人声重叠|叠音/u
 const promptHeading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|配音指令|配音台词|对白台词)\s*[：:]?$/u
 const numberedShotHeading = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu
 const promptListPrefix = /^(?:[-*+]\s+|\d+[.)、]\s*)/u
 const quotedText = /“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu
+const visualField = /(?:^|[\s；;：:])(?:场景|道具|布景|站位)(?:[与和及、](?:场景|道具|布景|站位))*(?:锁定|参考|设定|描述|说明|布局|位置)?\s*[:：]/u
 const speechLabel = /台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue/u
 const speechField = new RegExp(String.raw`^(?:${speechLabel.source})\s*(?:[（(][^（）()]*[）)]\s*)?[：:]`, 'iu')
 const silentDirection = /不说话|不发声|没有发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音)|^\s*(?:沉默|默不作声|一言不发|闭口不言|静默)\s*$/u
@@ -231,10 +233,16 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     offscreenNames.add(name)
   }
   const faces = new Map<string, Set<string>>()
+  const visualKeys = new Set<string>()
   for (const marker of prompt.matchAll(/@\[([^\]\n]+)\]\(([^()\s]+)\)/gu)) {
     const face = materials.find(row => row.materialType === 'image' && row.materialKey === marker[2])
     if (!face || !Number.isSafeInteger(Number(face.materialAssetId)) || Number(face.materialAssetId) <= 0) continue
     const name = String(marker[1]).trim()
+    const type = Number(face.assetType ?? face.asset_type)
+    if (type === 2 || type === 3) {
+      visualKeys.add(String(marker[2]))
+      continue
+    }
     names.add(name)
     const ids = faces.get(name) ?? new Set<string>()
     ids.add(String(face.materialAssetId))
@@ -249,12 +257,13 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     && !projectProfiles.some(profile => sameAudioSource(profile.reference_audio, row.materialUrl)))
   const withFaceNames = (input: string) => input.replace(
     /@\[([^\]\n]+)\]\(([^()\s]+)\)(?=\s*(?:[（(][^（）()\r\n]*[）)]\s*)?[：:])/gu,
-    (full, name: string) => faces.has(name) ? name : full,
+    (full, name: string, key: string) => faces.has(name) && !visualKeys.has(key) ? name : full,
   )
   // Reuse the production grammar for negative prompts, on-screen text and silent actions.
   // Speaker-bound @audio markers may occur between a stage direction and its colon.
   const voiced = withFaceNames(prompt).replace(/@\[[^\]\n]+\]\([^()\s]+\)(?=\s*[：:])/gu, '')
-  const hasSpeech = hasPromptSpeech(voiced)
+  const hasSpeech = hasPromptSpeech(voiced) || voiced.split(/\r?\n/u)
+    .some(line => visualField.test(line) && hasPromptSpeech(dialogueAfterAppearance(line)))
   const speechPrompt = withFaceNames(cuePrompt)
   for (const name of names) {
     if (!hasSpeech && !offscreenNames.has(name)) continue
@@ -265,6 +274,9 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const spoken = [...speechPrompt.matchAll(cue)].filter((match) => {
       const lineStart = speechPrompt.lastIndexOf('\n', match.index)
       const before = speechPrompt.slice(lineStart + 1, match.index + match[0].indexOf(name))
+      if (visualField.test(before) && !/^[“"「『]/u.test(String(match[3]).trim()) && !match[2]
+        && !/(?:台词|对白|旁白|画外音|OS|VO)\s*[:：][^。；;]*$/iu.test(before)
+        && !characters.some(character => aliases(character).includes(name))) return false
       const content = String(match[3]).trim().replace(/^[“"「『](.*)[”"」』]$/u, '$1').trim()
       if (silentDirection.test(match[1] ?? '')
         || /^(?:无|无台词|无对白|不说话|不发声|none|null)[。.!！]?$/iu.test(content)
@@ -308,7 +320,10 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
     const status: Status = ambiguous ? 'identify_period' : matches.length === 1 ? 'bound'
       : suppliedVoice ? 'bind_existing' : 'missing'
     const slot = identity + '/' + text(period?.voice_period_id)
-    const direct = spoken.some(match => !offscreenDirection.test(match[1] ?? ''))
+    const direct = spoken.some((match) => {
+      const direction = match[1] ?? ''
+      return !offscreenDirection.test(direction) && !unsuitableSample.test(direction)
+    })
     result.set(slot, { name, slot, status, clear_dialogue: direct || result.get(slot)?.clear_dialogue === true,
       ...(status === 'bind_existing' && existingKeys.length ? { existing_material_keys: existingKeys } : {}) })
   }
