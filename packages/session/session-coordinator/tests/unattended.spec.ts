@@ -21,7 +21,7 @@ import { setup, textResponse } from './fixture.ts'
 type Script = Parameters<typeof setup>[1]
 
 /** Answer each first delivery of an assignment with `outcome`; every other request replies with text. */
-function reporting(outcome: 'completed' | 'failed' | 'needs-input', summary: string): Script {
+function reporting(outcome: 'completed' | 'failed' | 'blocked' | 'needs-input', summary: string): Script {
   const reported = new Set<string>()
   return Array.from({ length: 60 }, () => (options) => {
     const assignment = options.messages.findLast(message => message.role === 'user'
@@ -116,7 +116,7 @@ describe('unattended Main Session', () => {
     expect(await forwarded(test, worker.id)).toHaveLength(0)
   })
 
-  it('runs ready stages while another episode waits, reuses valid outputs and invalidates only affected descendants', async () => {
+  it.each([false, true])('rechecks dependencies before publication and reuse (input changed in flight: %s)', async (changed) => {
     vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
     onTestFinished(() => { vi.unstubAllEnvs() })
     const release = Promise.withResolvers<boolean>()
@@ -143,6 +143,7 @@ describe('unattended Main Session', () => {
       output: { schema: { type: 'string' }, render: (_args, result) => [{ type: 'text', text: result }] },
       async execute(args, { agent }) {
         if (started[0] === args.id) await release.promise
+        if (changed && started.length === 3) await writeFile(join(test.root, String(started[0]) + '.txt'), 'new input')
         const path = join(test.root, args.id + '.txt')
         await writeFile(path, 'receipt')
         agent?.session.append('deliverables/presented', { turn: 1, callId: ToolCallId('present-' + args.id), files: [{ path }] })
@@ -174,6 +175,13 @@ describe('unattended Main Session', () => {
       expect(workClock(events.filter(event => event.type === 'tool/result'))).toEqual({ calls: 0, modelStepMs: 0, toolMs: 0 })
       expect(started).toEqual([first.id, third.id])
     } finally { release.resolve(true) }
+    if (changed) {
+      const held = await waitTask(test, row => row.id === second.id && latest(row).status === 'blocked')
+      expect(latest(held).report).toBeNull()
+      expect(latest(held).issue).toContain(first.id)
+      expect((await test.service.dispatch(test.main, { ...ready, key: 'unchanged' })).id).toBe(third.id)
+      return
+    }
     await settled(second.id)
     expect((await test.service.dispatch(test.main, { ...edit, key: 'repeat' })).id).toBe(second.id)
     await writeFile(join(test.root, first.id + '.txt'), 'changed caption')
@@ -189,19 +197,21 @@ describe('unattended Main Session', () => {
     expect(started).toEqual([first.id, third.id, second.id])
   })
 
-  it('isolates a failed voice stage without automatically reissuing a generation order', async () => {
+  it.each(['voice', 'cloud'] as const)('isolates a %s failure without a verified pending order or an automatic retry', async (stage) => {
     vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
     onTestFinished(() => { vi.unstubAllEnvs() })
-    const test = await fixture({ maxWorkers: 1 }, reporting('failed', 'Voice not registered'))
+    const reason = stage === 'voice' ? 'Voice not registered' : 'Order receipt unavailable'
+    const test = await fixture({ maxWorkers: 1 }, reporting(stage === 'voice' ? 'failed' : 'blocked', reason))
     test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '请启动一次无人值守制作。使用原预览，查原订单。' }] }))
     await test.main.whenIdle()
-    const job = { ...request, cwd: test.root, production: { episode: 5, stage: 'voice' as const, unit: 'actor', after: [] } }
+    const job = { ...request, cwd: test.root, production: { episode: 5, stage, unit: 'actor', after: [] } }
     const first = await test.service.dispatch(test.main, job)
     const failed = await waitTask(test, row => row.id === first.id && latest(row).attention !== undefined)
     expect(failed.attempts).toHaveLength(1)
-    expect(latest(failed).attention?.reason).toContain('Voice not registered')
+    expect(latest(failed).attention?.reason).toContain(reason)
+    expect(latest(failed).production?.watchPending).toBe(false)
     const dependent = await test.service.dispatch(test.main, { ...job, key: 'downstream',
-      production: { ...job.production, stage: 'cloud', after: [{ id: first.id, revision: 1 }] } })
+      production: { ...job.production, stage: 'edit', after: [{ id: first.id, revision: 1 }] } })
     expect(latest(dependent).status).toBe('blocked')
     expect((await test.service.dispatch(test.main, { ...job, key: 'retry' })).id).toBe(first.id)
     expect(test.service.list(test.main.id)).toHaveLength(2)
@@ -810,6 +820,7 @@ describe('unattended Main Session', () => {
       const first = await test.service.dispatch(test.main, scenario === 'owned run'
         ? { ...request, production: { episode: 10, stage: 'cloud', unit: 'P1', after: [] } } : request)
       const blocked = await waitTask(test, row => row.id === first.id && latest(row).status === 'blocked')
+      if (scenario === 'owned run') expect(latest(blocked).production?.watchPending).toBe(true)
       const sid = latest(blocked).sessionId
       if (scenario === 'newer revision') {
         await human('请派发无人值守制作任务，只处理新的修订。')
@@ -848,6 +859,7 @@ describe('unattended Main Session', () => {
         expect(done.attempts).toHaveLength(1)
         expect(latest(done).sessionId).toBe(sid)
         expect(latest(done).production?.cloudWaitMs).toBeGreaterThanOrEqual(0)
+        expect(latest(done).production?.watchPending).toBe(false)
         expect(await receipts(test, first.id)).toContain('同一次制作完成')
       } else {
         expect(late.data.message.isError).toBe(true)

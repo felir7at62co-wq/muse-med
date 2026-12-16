@@ -14,6 +14,7 @@ export const scheduledSchema = stepSchema.extend({
   toolMs: z.number().nonnegative().optional(),
   calls: z.number().int().nonnegative().optional(),
   cloudWaitMs: z.number().nonnegative().optional(),
+  watchPending: z.boolean().optional(),
   evidence: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
 })
 export type ProductionStep = z.infer<typeof stepSchema>

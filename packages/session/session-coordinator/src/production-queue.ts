@@ -73,7 +73,7 @@ function dependencyState(attempt: Assignment, tasks: ReadonlyMap<string, Coordin
       || upstream.changedInputSeq !== undefined) return { id: link.id, waiting: false }
     if (ready.has(link.id)) continue
     if (upstream.status !== 'completed' || upstream.report?.outcome !== 'completed') {
-      const watching = upstream.production.stage === 'cloud' && upstream.status === 'blocked' && upstream.report?.outcome === 'blocked'
+      const watching = upstream.status === 'blocked' && upstream.production.watchPending === true
       return { id: link.id, waiting: watching || ['dispatching', 'accepted', 'running', 'finishing'].includes(upstream.status) }
     }
     ready.set(link.id, upstream)
@@ -171,14 +171,16 @@ export function productionOrder(queue: CoordinationTask[], now: number): Coordin
  * @returns Bounded counts so Main need not re-read every worker after each receipt.
  */
 export function stageProgress(tasks: CoordinationTask[], source: Assignment) {
-  const counts = { queued: 0, active: 0, attention: 0, finished: 0, candidates: 0 }
+  const counts = { queued: 0, active: 0, watching: 0, attention: 0, finished: 0, candidates: 0 }
+  const index = new Map(tasks.map(task => [task.id, task]))
   for (const task of tasks) {
     const attempt = latest(task)
     if (!attempt.production || !sameScope(attempt, source)) continue
     if (attempt.status === 'dispatching') counts.queued++
-    else if (attempt.status === 'completed' && attempt.changedInputSeq === undefined) {
+    else if (attempt.status === 'blocked' && attempt.production.watchPending) counts.watching++
+    else if (attempt.status === 'completed' && attempt.changedInputSeq === undefined && !waitingFor(attempt, index)) {
       counts.finished++
-      if (attempt.production.stage === 'candidate') counts.candidates++
+      if (attempt.production.stage === 'candidate' && attempt.production.evidence) counts.candidates++
     } else if (['accepted', 'running', 'finishing'].includes(attempt.status)) counts.active++
     else counts.attention++
   }

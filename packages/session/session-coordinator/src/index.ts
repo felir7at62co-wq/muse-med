@@ -910,7 +910,7 @@ export class SessionCoordinator extends TypertRemoteService {
     if (JSON.stringify(list).length > this.config.readChars) throw new ToolArgsError(['The empty task list exceeds the configured readChars budget'])
     for (const task of selected.slice(0, this.config.searchLimit)) {
       const attempt = latest(task)
-      const pending = attempt.production && attempt.status === 'dispatching' && waitingFor(attempt, byId)
+      const pending = attempt.production && (attempt.status === 'dispatching' || attempt.status === 'completed') && waitingFor(attempt, byId)
       const next = { ...list, tasks: [...list.tasks, { ...routingTask(task), ...pending ? { waitingFor: pending.id } : {} }] }
       list = JSON.stringify(next).length <= this.config.readChars ? next : { ...list, truncated: true }
     }
@@ -1058,10 +1058,12 @@ export class SessionCoordinator extends TypertRemoteService {
       const files = events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
       await this.ctx.sessions.flush(worker.session)
       assertWatchReport()
+      const watch = attempt.production && outcome === 'blocked' && this.unattendedWatch.stateOf(worker.session)
       return this.save(revise(task, { status: 'finishing', issue: null, report: {
         outcome, summary, files, throughSeq: events.reduce((_seq, event) => event.seq, input.seq),
       }, ...attempt.production ? { production: { ...attempt.production,
         ...workClock(events.filter(event => event.seq > brief.seq)),
+        watchPending: !!watch && watch.brief?.id === attempt.briefId && watch.submissions.length > 0,
         ...watchReport && attempt.production.ended !== undefined ? {
           cloudWaitMs: Math.max(0, Date.now() - attempt.production.ended),
         } : {},
@@ -1696,6 +1698,11 @@ export class SessionCoordinator extends TypertRemoteService {
   private async publish(task: CoordinationTask, signal?: AbortSignal): Promise<void> {
     const step = latest(task).production
     if (step) {
+      if (latest(task).status === 'completed' && step.after.length) {
+        const upstream = await invalidInput(latest(task), new Map(this.list(task.owner).map(item => [item.id, item])))
+        if (upstream) task = revise(task, { status: 'blocked', report: null,
+          issue: '执行期间前置任务或文件已变化，保留当前产物，仅复核依赖工序：' + upstream })
+      }
       const evidence = await fileVersion(latest(task))
       task = revise(task, { production: { ...step, ended: Date.now(), evidence } })
     }
@@ -1739,6 +1746,7 @@ export class SessionCoordinator extends TypertRemoteService {
 
   private awaitsFollowUp(attempt: Assignment): boolean {
     return this.config.unattended && attempt.attention === undefined && unresolvedStatuses.has(attempt.status)
+      && !(attempt.status === 'blocked' && attempt.production?.watchPending)
   }
 
   /** Re-decide from stored state, so repeated scheduling for one receipt acts once. */

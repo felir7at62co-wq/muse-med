@@ -42,9 +42,11 @@ it('prioritizes only ready finishing work in the same request, eventually lettin
   expect(productionOrder(input, 10).map(task => task.id)).toEqual(['near', 'task-1', 'edit', 'other', 'old'])
   expect(productionOrder(input, 600002).map(task => task.id)).toEqual(['old', 'task-1', 'near', 'other', 'edit'])
   expect(issues(record({ ...ordinary, production: stage }))).toContain('Missing unattended assignment')
-  const rows = [...input, planned('file', { stage: 'candidate' }, { status: 'completed' }),
+  const rows = [...input, planned('file', { stage: 'candidate', evidence: '1'.repeat(64) }, { status: 'completed' }),
+    planned('stale', { stage: 'candidate', after: [{ id: 'file', revision: 2 }] }, { status: 'completed' }),
+    planned('cloud', { watchPending: true }, { status: 'blocked' }),
     planned('modified', {}, { status: 'completed', changedInputSeq: 11 })]
-  expect(stageProgress(rows, latest(planned('scope')))).toEqual({ queued: 0, active: 3, attention: 1, finished: 1, candidates: 1 })
+  expect(stageProgress(rows, latest(planned('scope')))).toEqual({ queued: 0, active: 3, watching: 1, attention: 2, finished: 1, candidates: 1 })
 })
 
 it('bounds file checks to nonempty regular files under the project and never trusts an unverified receipt', async () => {
@@ -83,7 +85,9 @@ it('waits for an original watch, rejects stale or foreign links and checks a sha
     expect(waitingFor(downstream, new Map(tasks.map(task => [task.id, task])))).toEqual({ id: link.id, waiting: false })
   }
   const report = { files: [], outcome: 'blocked', throughSeq: 8, summary: 'watching' }
-  const watch = planned(link.id, { stage: 'cloud' }, { status: 'blocked', report })
+  const failed = planned(link.id, { stage: 'cloud' }, { status: 'blocked', report })
+  expect(waitingFor(downstream, new Map([[link.id, failed]]))).toEqual({ id: link.id, waiting: false })
+  const watch = planned(link.id, { stage: 'cloud', watchPending: true }, { status: 'blocked', report })
   expect(waitingFor(downstream, new Map([[link.id, watch]]))).toEqual({ id: link.id, waiting: true })
   const complete = planned(link.id, {}, { status: 'completed', report: { ...report, outcome: 'completed' } })
   const index = new Map([[link.id, complete]])
