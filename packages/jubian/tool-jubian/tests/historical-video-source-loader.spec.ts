@@ -39,6 +39,54 @@ it('rejects a string where the Host must explicitly enable historical video proo
   }
 })
 
+it('reports cross-episode history unknown through the native Loader without issuing source proof or writes', async () => {
+  const { ctx, home } = await configurationFixture({ hmr: false, rows: [
+    { name: 'cordis:prompt' }, { name: 'cordis:tools' }, { name: 'cordis:native-executor' },
+    { name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'offline-fixture' } },
+  ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeToolExecutor, credentials: MemoryCredentials, jubian: Jubian } })
+  const inventory = Array.from({ length: 121 }, (_, index) => ({ id: 1000 + index,
+    scriptId: card.scriptId, episodeId: 30, taskType: 1, taskStatus: 'succeeded' }))
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(requestUrl(input)), path = url.pathname.replace('/prod-api', '')
+    if (init?.method !== 'GET') throw new Error('The offline source replay permits only reads')
+    if (path === '/aigc/storyboard/201') return Response.json({ code: 200, data: card })
+    if (path === '/aigc/storyboard/byStoryboard/201') return Response.json({ code: 200, data: { total: 121, rows: [] } })
+    if (path === '/admin/aigc/video/task/list') return Response.json({ code: 200, data: { total: 121,
+      rows: url.searchParams.get('pageNum') === '1' ? inventory.slice(0, 100) : inventory.slice(100) } })
+    throw new Error('Unexpected offline source replay request')
+  })
+  try {
+    await ctx.plugin(Llm)
+    await ctx.plugin(SessionStore)
+    await ctx.plugin(SessionProjections)
+    await ctx.plugin(AgentRegistry)
+    await ctx.plugin(AgentLoop, { agents: [] })
+    await ctx.loader.create({ name: 'cordis:jubian', config: { ledgerRoot: home, workspaceSecrets: false,
+      historicalVideoSourceVerification: true } })
+    await ctx.loader.await()
+    for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+    const adapter = new MockAdapter([
+      toolCallResponse('read-cross-episode-history', 'jubian_video', { method: 'sources', script_id: card.scriptId, storyboard_id: card.id }),
+      textResponse('Historical ownership remains unknown; no generation was requested.'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('cross-episode-history'), { provider: 'mock', model: 'mock' }, { cwd: home })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Read existing sources without generating.' }] }))
+    await agent.whenIdle()
+    const recorded = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    expect(recorded).toHaveLength(1)
+    expect(recorded[0]?.data.message.isError).toBe(false)
+    const output: unknown = JSON.parse(recorded[0]!.data.message.content.filter(block => block.type === 'text').map(block => block.text).join(''))
+    expect(output).toMatchObject({ sources: { status: 'unknown', complete: false, sources: [], tasks: [],
+      issues: ['CROSS_EPISODE_HISTORY_UNKNOWN'], coverage: { tasks_checked: 0, pages_read: 2 } } })
+    expect(recorded[0]?.data.meta).toMatchObject({ [TOOL_BODY_META_KEY]: { historical_video_sources: [] } })
+    expect(fetcher).toHaveBeenCalledTimes(4)
+  } finally {
+    fetcher.mockRestore()
+    await ctx.fiber.dispose()
+  }
+})
+
 it('uses only the exact original URL and a fresh native download owned by the current Session', async () => {
   const fixture = await configurationFixture({ hmr: false, rows: [
     { name: 'cordis:prompt' }, { name: 'cordis:tools' }, { name: 'cordis:native-executor' },

@@ -69,6 +69,8 @@ Muse 自有批量制作通过导出的 `productionRows`、`readProductionLibrary
 
 `tasks` 与 `subtasks` 实际传递 `page_num`、`page_size`，并返回查询时间、返回数量、`total_verified`、`complete`、`has_more` 与 `next_page`。`total_verified` 只表示提供方返回了本次查询的有效数值总数。`complete` 只描述相应查询范围内的本次响应；读到末页不代表前页已查。对于 `tasks`，只有未按类型筛选且本次响应包含提供方报告的完整项目列表时，`project_complete` 才可能为 true；它不证明提供方保留了全部历史任务。部分查询未返回某条记录，不证明该卡从未生成。`prepare_video` 同时返回提示性 `existing_video_sources`，这些观测不写进冻结预览，也不改变生成指纹。历史查询失败时，准备仍可完成，来源覆盖标记为未知。
 
+回退到项目列表时，明确属于其它集、既不同卡也未关联原卡历史的任务，不逐条读取详情和子结果。同卡跨集任务、已关联历史、集号未知的候选和同集缺卡任务仍会核对。按集号跳过时返回 `CROSS_EPISODE_HISTORY_UNKNOWN` 并保留覆盖不完整：卡片可以移到其它集，当前集号不能排除历史来源，也不能形成原生原片证明。后续应只读核对原卡历史或已知原 `task_id`，不因此授权生成。
+
 来源查询使用 `videoSourcePageSize`（100）、`videoSourcePageLimit`（20）、`videoSourceTaskLimit`（50）、`videoSourceResultLimit`（20），四项范围均为 1–100；`videoSourceMaxResultChars` 默认将完整结果限制为 12000 个 JSON 字符，范围 2048–1000000。达到限制时保留能容纳的已核实记录，删除整行而不截断 URL，并明确覆盖不完整。来源查询或缺少声线样本不会发起付费请求。新用户消息不再自动追加提取或复用提示；历史提示仍作为已保存的普通上下文保留。
 
 部署可以为局部修音启用 `historicalVideoSourceVerification`。在同一个普通会话中，用原生 `jubian_video sources` 完整查询制作卡片，再用原生 `jubian_media download`（`resume: true`）把核实的原片下载到项目。Host 核对实际原始结果、原生下载回执和当前文件字节。原会话复用本地文件时可以沿用已核实的下载凭据。新会话需要建立自己的凭据。内容仍需审核。
