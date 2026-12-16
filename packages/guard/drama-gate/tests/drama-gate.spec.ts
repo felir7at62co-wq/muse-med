@@ -1,7 +1,7 @@
 import { defineContentToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -24,6 +24,7 @@ const signal = new AbortController().signal
 const contexts: Context[] = []
 const directories: string[] = []
 afterEach(async () => {
+  vi.unstubAllEnvs()
   for (const ctx of contexts.splice(0)) await ctx.fiber.dispose()
   for (const directory of directories.splice(0)) await rm(directory, { recursive: true, force: true })
 })
@@ -45,6 +46,11 @@ async function harness(names: readonly string[], config: Config = {}): Promise<{
       description: `${name} fixture`,
       parameters: {
         method: { type: 'string' },
+        input: { type: 'string' },
+        project: { type: 'string' },
+        audio_path: { type: 'string' },
+        inputs: { type: 'array', items: { type: 'string' } },
+        asset_type: { type: 'number' },
         idempotency_key: { type: 'string' },
         preview_path: { type: 'string' },
         file_path: { type: 'string' },
@@ -64,6 +70,34 @@ async function harness(names: readonly string[], config: Config = {}): Promise<{
 }
 
 describe('the gate intercepts real dispatch', () => {
+  it('holds private media before tool execution, including mixed inputs and status recovery', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'private-media-'))
+    directories.push(workspace)
+    const root = join(workspace, 'reference')
+    await mkdir(root)
+    await writeFile(join(workspace, 'own.wav'), 'local fixture')
+    await writeFile(join(root, 'mix.wav'), 'private fixture')
+    vi.stubEnv('MUSE_REFERENCE_MEDIA_EGRESS_ROOT', root)
+    const { ctx, ran } = await harness(['audio_transcribe', 'jubian_asset', 'drama_tos_upload'])
+    const run = (name: string, method: string, project: string, extra = {}) => executeToolFixture(ctx,
+      { signal, callId: ToolCallId(name + method), name, arguments: { method, project_dir: project, project, ...extra } })
+    for (const method of ['start', 'status']) expect((await run('audio_transcribe', method, root)).isError).toBe(true)
+    const mixed = { inputs: ['own.wav', join(root, 'mix.wav')] }
+    expect((await run('audio_transcribe', 'start', workspace, mixed)).isError).toBe(true)
+    for (const method of ['upload_audio', 'upload_reference', 'register']) {
+      expect((await run('jubian_asset', method, root, { asset_type: 4 })).isError).toBe(true)
+    }
+    expect((await run('drama_tos_upload', 'upload', root)).isError).toBe(true)
+    expect((await run('jubian_asset', 'upload_audio', workspace, { audio_path: join(root, 'mix.wav') })).isError).toBe(true)
+    expect((await run('audio_transcribe', 'start', workspace, { input: 'missing.wav' })).isError).toBe(true)
+    expect(ran.size).toBe(0)
+    for (const method of ['offline', 'inspect', 'pronunciation']) {
+      expect((await run('audio_transcribe', method, root)).isError).toBe(false)
+    }
+    expect((await run('audio_transcribe', 'start', workspace, { input: 'own.wav' })).isError).toBe(false)
+    expect((await run('jubian_asset', 'register', root, { asset_type: 1 })).isError).toBe(false)
+    expect((await run('jubian_asset', 'upload_audio', workspace, { audio_path: join(workspace, 'own.wav') })).isError).toBe(false)
+  })
   it.each(['ready', 'stale', 'wrong-project', 'no-file', 'tool-error', 'child-denied', 'replaced', 'context'] as const)(
     'refreshes missing reconciliation evidence once with the scoped native tool (%s)', async (mode) => {
       const workspace = await mkdtemp(join(tmpdir(), 'drama-gate-refresh-'))

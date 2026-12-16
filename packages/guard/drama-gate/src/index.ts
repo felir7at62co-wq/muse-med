@@ -19,8 +19,8 @@
  * @module @deepseek-ai/dsh-guard-drama
  */
 
-import { readFileSync, readdirSync } from 'node:fs'
-import { isAbsolute } from 'node:path'
+import { readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
@@ -30,7 +30,7 @@ import type {} from '@deepseek-ai/dsh-tools'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
 import { evaluateCall, warningProject } from './rules.ts'
 import { captureWarningScope, recordEpisodeWarnings } from './episode-warnings.ts'
-import type { GateReader, RuleSwitches } from './rules.ts'
+import type { GateCall, GateReader, RuleSwitches } from './rules.ts'
 
 export { evaluateCall } from './rules.ts'
 export type { GateCall, GateDecision, GateReader, RuleSwitches } from './rules.ts'
@@ -141,6 +141,38 @@ function validatedRoot(label: string, value: string): string {
   return trimmed
 }
 
+function insideReference(root: string, path: string): boolean {
+  const distance = relative(root, path)
+  return distance !== '..' && !distance.startsWith('..' + sep) && !isAbsolute(distance)
+}
+
+function localReferenceOnly(root: string, call: GateCall): boolean {
+  const args = call.arguments as Record<string, unknown> | undefined
+  const method = args?.method
+  const speech = call.toolName === 'audio_transcribe'
+    && method !== 'inspect' && method !== 'offline' && method !== 'pronunciation'
+  const upload = call.toolName === 'jubian_asset' && (method === 'upload_audio' || method === 'upload_reference'
+    || method === 'register' && args?.asset_type === 4)
+  if (!speech && !upload && call.toolName !== 'drama_tos_upload') return false
+  const cwd = call.sessionCwd
+  const project = speech ? args?.project : args?.project_dir
+  const files = Array.isArray(args?.files) ? args.files.map((entry: { path?: unknown } | null) => entry?.path) : []
+  const inputs: readonly unknown[] = Array.isArray(args?.inputs) ? args.inputs : []
+  const paths = [args?.input, args?.audio_path, args?.image_path, args?.file_path, args?.receipt, ...inputs, ...files]
+  const base = typeof project === 'string' && isAbsolute(project) ? project : cwd
+  if (!base || !isAbsolute(base)) return true
+  const directory = typeof project === 'string' ? resolve(base, project) : base
+  const candidates = [cwd, directory, ...paths.filter((path): path is string => typeof path === 'string')
+    .map(path => speech ? resolve(directory, path) : resolve(path))]
+  try {
+    const actualRoot = realpathSync.native(root)
+    return candidates.some(path => path !== undefined
+      && (insideReference(root, path) || insideReference(actualRoot, realpathSync.native(path))))
+  } catch (_error) {
+    return true
+  }
+}
+
 /**
  * Install the gate's pre-execute interceptor.
  * @param ctx - plugin context; the listener is scoped to it and disposed with it.
@@ -151,6 +183,7 @@ export function apply(ctx: Context, config: Config): void {
   const workshopDir = validatedWorkshopDir(config.workshopDir as string)
   const configuredRoot = validatedRoot('workspaceRoot', config.workspaceRoot as string)
   const projectRoot = validatedRoot('projectRoot', config.projectRoot as string)
+  const referenceRoot = validatedRoot('MUSE_REFERENCE_MEDIA_EGRESS_ROOT', process.env.MUSE_REFERENCE_MEDIA_EGRESS_ROOT ?? '')
   const switches: RuleSwitches = {
     idempotencyKey: config.idempotencyKey as boolean,
     shotScript: config.shotScript as boolean,
@@ -173,6 +206,9 @@ export function apply(ctx: Context, config: Config): void {
       workshopDir,
       projectRoot,
       registered: ctx.tools.get(exec.name, exec.agent) !== undefined,
+    }
+    if (referenceRoot && localReferenceOnly(referenceRoot, call)) {
+      return { kind: 'deny', reason: '复刻素材仅限本地，或无法核实文件所在目录。未外发。请使用 offline 本机识别，已有转写用 inspect 只读查询。' }
     }
     let decision = evaluateCall(call)
     if (decision.kind === 'deny' && decision.refreshProject !== undefined
