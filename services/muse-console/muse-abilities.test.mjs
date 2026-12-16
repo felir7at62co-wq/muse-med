@@ -1098,6 +1098,51 @@ test('shortdramas ability reads only the chosen stored snapshot and preserves ex
  }finally{fixture.close();}
 });
 
+test('data.adx reads the last complete ADX board, and an outside agent reading it through the private socket gets the same answer',async()=>{
+ const fixture=await readFixture();
+ try{
+  const entry=(rank,title,heat)=>({rank,sourceId:'adx-'+rank,title,sourceMetrics:{consumeNum:heat,totalConsumeNum:null},materialCount:3,tags:['都市']});
+  let latest={schema:1,source:'ADX',board:'短剧热力榜',sourceUrl:'https://example.invalid/',boardDate:'2026-12-15',observedAt:'2026-12-15T03:00:00.000Z',
+   coverage:{total:3,pagesRead:1,partial:false},entries:[entry(1,'考题剧','2w'),entry(2,'合成甲','1.5w'),entry(3,'合成乙',null)]};
+  const attempt={status:'failed',reason:'vpn-auth',finishedAt:'2026-12-16T15:05:35.000Z'},asked=[];
+  const data={adxBoard:async viewer=>{asked.push(viewer.account);return {configured:true,lastAttempt:attempt,latest};}};
+  const now=Date.parse('2026-12-16T16:30:00.000Z');
+  addExam({...fixture.contextOfViewer('u0'),sources:{data}},{category:'exam',hide:'script',names:'考题剧',works:''});
+  const member={...fixture.contextOfViewer('u3'),now},adx=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}}).get('data.adx');
+  const first=await adx.run(member,{});
+  assert.deepEqual(first.works.map(work=>work.title),['合成甲','合成乙']);
+  assert.equal(first.works[1].heat,undefined);assert.equal(first.date,'2026-12-15');assert.equal(first.daysOld,2);assert.equal(first.covered,3);
+  assert.equal(first.lastCollection.state,'failed');assert.match(first.lastCollection.reason,/VPN/);
+  assert.doesNotMatch(JSON.stringify(first),/adx-\d|materialCount/);
+  assert.deepEqual((await adx.run(member,{q:'乙'})).works.map(work=>work.title),['合成乙']);
+  await assert.rejects(()=>adx.run(member,{limit:51}),error=>error.code==='invalid');
+  // The private socket route runs the same ability over the station; the agent's answer equals Muse's.
+  const {createStationMcpHandler}=await import('./station-mcp-handler.mjs');
+  const fetch=async(url,init)=>{
+   const path=new URL(url).pathname,body=path==='/api/health'?{app:'muse-data-web',mode:'server',auth:'console'}
+    :path==='/api/adx/board'?(asked.push(init.headers['x-muse-console-account']),{configured:true,lastAttempt:attempt,latest}):null;
+   return {status:body?200:404,json:async()=>body,text:async()=>JSON.stringify(body)};
+  };
+  const handler=await createStationMcpHandler({socketPath:'/offline/data.sock',fetch,
+   resolveAuthorizedContext:async id=>id==='u3'?{...fixture.contextOfViewer('u3'),now}:null});
+  const post=async(url,input)=>{
+   const req={method:'POST',url,headers:{'content-type':'application/json'},async *[Symbol.asyncIterator](){yield Buffer.from(JSON.stringify(input));}};
+   const res={destroyed:false,writeHead(status){this.status=status;},end(text){this.value=JSON.parse(text);}};
+   await handler(req,res);return res;
+  };
+  const envelope={version:1,account:'u3',connection:'0123456789ab',username:'丙'};
+  const viaAgent=await post('/v1/station/board',{...envelope,tool:'adx',args:{}});
+  assert.equal(viaAgent.status,200,JSON.stringify(viaAgent.value));
+  assert.deepEqual(viaAgent.value.result,first);assert.equal(asked.at(-1),'u3');
+  assert.equal((await post('/v1/station/board',{...envelope,tool:'adx',args:{limit:51}})).value.code,'invalid_request');
+  assert.equal((await post('/v1/station/board',{...envelope,tool:'shortdramas',args:{board:'other'}})).value.code,'invalid_request');
+  assert.equal((await post('/v1/station/board',{...envelope,tool:'reserve',args:{}})).status,404);
+  assert.equal((await post('/v1/station/board',{...envelope,account:'u4',tool:'adx',args:{}})).status,503);
+  latest=null;
+  assert.deepEqual((await adx.run(member,{})).works,[]);
+ }finally{fixture.close();}
+});
+
 test('the data station reads leave out a drama the 对照考试名单 holds by name or work id, except to a grading Bot',async()=>{
  const fixture=await readFixture();
  try{
