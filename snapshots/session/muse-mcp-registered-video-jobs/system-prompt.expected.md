@@ -41,7 +41,7 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
 
 现在开放的都是只读工具，不花钱：
 - gen_models：有哪些模型、每个的价格、现在通不通、能出什么比例、分辨率和时长。估价或做计划之前先查它，不要凭记忆报价，价格会变。
-- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（钱可能已经花了但结果不明，不要自己重提，告诉用户）。失败时看 error.text；error.alternatives 是当时可以换的模型。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。
+- gen_jobs、gen_job：这个人的生成任务和成品。state 是 queued（排队）、running（在做）、done（做完）、failed（失败）、canceled（取消）、uncertain（先核原单，不能假定未受理或未扣费）。视频 error.diagnostic 是脱敏诊断码、阶段、受理证据、已确认的上游码或参数、上游明确给出的可重试性和等待、已报告的用量以及供应商扣费是否已核；null 和 unknown 表示未知。error.alternatives 是当时可以换的模型，不代表应当重试。成品要下载链接，在 gen_job 里带 links:true，链接一小时内有效。
 - account_balance：余额和本月额度。
 
 钱的单位：名字以 _fen 结尾的是分，yuan 或 yuan_per_unit 是元。任务的 cost.state：estimated 是估算，exact 是已结算，unpriced 是没有价格，refunded 是已退回。
