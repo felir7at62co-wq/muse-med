@@ -235,28 +235,6 @@ async function host(options: {
     directoryFiber, ownedFiber, board, model, coordinator }
 }
 
-it('delivers only a host-derived voice to the existing shared registration path', async () => {
-  const derived = { script_id: 2708, character_id: 'lead', voice_period_id: 'adult', asset_name: 'lead',
-    asset_url: 'https://example.invalid/sample.wav', idempotency_key: 'fixture' }
-  const prepare = vi.spyOn(voiceEvidence, 'generatedVoice').mockResolvedValue(derived)
-  const register = vi.spyOn(audioLibrary, 'registerAudioAsset').mockResolvedValue({ status: 'reuse_current' })
-  try {
-    vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
-    const { ctx, agent } = await host({ sourceVerification: true })
-    const run = (owned: boolean) => executeToolFixture(ctx, { callId: ToolCallId('voice-' + String(owned)), name: 'jubian_asset',
-      arguments: { method: 'register_generated_voice' }, signal: new AbortController().signal, ...owned ? { agent } : {} })
-    expect((await run(false)).isError).toBe(true)
-    expect(prepare).not.toHaveBeenCalled()
-    const response = await run(true)
-    expect(response.isError, JSON.stringify(response.content)).toBe(false)
-    expect(register.mock.calls[0]?.[2]).toEqual(derived)
-  } finally {
-    prepare.mockRestore()
-    register.mockRestore()
-    vi.unstubAllEnvs()
-  }
-})
-
 it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '照定稿把第9集做完，交付成片和同版剪映草稿' })
   const root = await mkdtemp(join(tmpdir(), 'muse-scope-alias-'))
@@ -298,6 +276,28 @@ it.runIf(process.platform === 'win32')('recognizes the same authorized batch pre
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect((await f.ledger.find(f.plan.idempotencyKey))?.outcome).toBe('accepted')
   expect(f.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+})
+
+it('delivers only a host-derived voice to the existing shared registration path', async () => {
+  const derived = { script_id: 2708, character_id: 'lead', voice_period_id: 'adult', asset_name: 'lead',
+    asset_url: 'https://example.invalid/sample.wav', idempotency_key: 'fixture' }
+  const prepare = vi.spyOn(voiceEvidence, 'generatedVoice').mockResolvedValue(derived)
+  const register = vi.spyOn(audioLibrary, 'registerAudioAsset').mockResolvedValue({ status: 'reuse_current' })
+  try {
+    vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
+    const { ctx, agent } = await host({ sourceVerification: true })
+    const run = (owned: boolean) => executeToolFixture(ctx, { callId: ToolCallId('voice-' + String(owned)), name: 'jubian_asset',
+      arguments: { method: 'register_generated_voice' }, signal: new AbortController().signal, ...owned ? { agent } : {} })
+    expect((await run(false)).isError).toBe(true)
+    expect(prepare).not.toHaveBeenCalled()
+    const response = await run(true)
+    expect(response.isError, JSON.stringify(response.content)).toBe(false)
+    expect(register.mock.calls[0]?.[2]).toEqual(derived)
+  } finally {
+    prepare.mockRestore()
+    register.mockRestore()
+    vi.unstubAllEnvs()
+  }
 })
 
 it('reads live scope on old exact previews, still honours a later pause and never asks, writes intent, or contacts the supplier', async () => {
