@@ -61,6 +61,8 @@ export interface MuseGenerationOutput {
 
 /** Account-owned job as reported by the gateway. */
 export interface MuseGenerationJob extends Pick<MuseGenerationJobView, 'progress' | 'submission' | 'provider_observation'> {
+  /** MediaKit provider acceptance and the count of earlier items still in the live queue. */
+  readonly media_queue?: MuseMediaQueue | undefined
   readonly job_id: MuseGenerationJobId
   readonly request_id?: MuseGenerationRequestId | undefined
   readonly kind: MuseGenerationKind
@@ -95,6 +97,10 @@ export interface MuseGenerationJob extends Pick<MuseGenerationJobView, 'progress
 
 /** Submission acknowledgement; a receipt for a reused key is the original job. */
 export interface MuseGenerationReceipt {
+  /** The authenticated caller's MediaKit capacity snapshot on receipt. */
+  readonly media_capacity?: MuseMediaCapacity | undefined
+  /** Present for MediaKit tasks while their queue and provider state are observable. */
+  readonly media_queue?: MuseMediaQueue | undefined
   readonly job_id: MuseGenerationJobId
   readonly request_id: MuseGenerationRequestId
   readonly state: MuseGenerationState
@@ -520,11 +526,40 @@ export interface MuseGenerationModels {
   readonly erase: { readonly price?: MuseGenerationPrice | undefined } | null
 }
 
+/** Observed MediaKit occupancy and queue sizes with the sample time. */
+export interface MuseMediaCapacity {
+  readonly limit: number
+  readonly occupied: number
+  readonly confirmed: number
+  readonly available: number
+  readonly waiting: number
+  readonly own_waiting: number
+  readonly state: 'available' | 'full' | 'unconfirmed'
+  readonly sampled_at: string
+}
+
+/** State of a specific MediaKit task visible to the caller. */
+export interface MuseMediaQueue {
+  readonly provider_accepted: boolean | null
+  readonly earlier_waiting?: number | undefined
+}
+
+/** Prices and eligibility recorded in a shared-capacity choice. */
+export interface MuseMediaOptions {
+  readonly muse: MuseGenerationQuote
+  readonly jubian: {
+    readonly operation: 'erase_subtitle' | 'upscale'
+    readonly requires_source_task: true
+    readonly quote: null
+  }
+}
+
 /** Bounded failures without response bodies, signed links or credentials. */
 export type MuseGenerationFailure =
   | 'sign-in-required' | 'quota-exhausted' | 'upstream-unavailable' | 'request-conflict' | 'rate-limited' | 'invalid-input'
   | 'forbidden' | 'not-found' | 'not-ready' | 'gone' | 'uncertain' | 'server-not-configured' | 'invalid-response'
   | 'unavailable' | 'upload-failed' | 'file-too-large' | 'portrait-fallback-unconfirmed' | 'source-length-unknown'
+  | 'mediakit-shared-capacity'
 
 /** Origin-bound private session and explicit transport limits supplied by the product. */
 export interface MuseGenerationOptions {

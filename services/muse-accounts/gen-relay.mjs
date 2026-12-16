@@ -1,4 +1,4 @@
-/** Generation relay (`/api/muse/gen/*`): images through 剧变 on a named model or the table's default (`muse-image`), Seedance videos and MediaKit upscale/erase on a named model, background jobs with bounded queues and polling, outputs copied into our TOS bucket, signed links and uploads, and the per-person quota stop. Media bytes pass through the gateway only for 剧变 b64 images and image references. */
+/** Generation relay (`/api/muse/gen/*`): images through 剧变 on a named model or the table's default (`muse-image`), Seedance videos and MediaKit upscale/erase on a named model, background jobs with bounded queues and polling, outputs copied into our TOS bucket, signed links and uploads, and the per-person quota stop. Media bytes pass through the gateway for 剧变 b64 images, image references and MediaKit video verification. */
 import {generationObservation,providerObservationPatch} from './generation-observation.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -12,6 +12,7 @@ import {MICROS_PER_YUAN} from './credit-store.mjs';
 import {createJubianGen,JubianGenError,outcomeUnknown,PORTRAIT_ID} from './jubian-gen.mjs';
 import {VideoProjectError} from './video-projects-store.mjs';
 import {generationClipTarget,readableVideoProject} from './video-projects-access.mjs';
+import {probeMediaKitVideo, mediaKitVideoMismatch} from './mediakit-video-check.mjs';
 
 /** Logical image model: a request without a model gets the first available model of the table's `image.chain` that supports its ratio,
  * count and references, chosen once at submit. No other model is tried when that one fails (owner 12-07: the agent, not the gateway,
@@ -23,6 +24,11 @@ const VIDEO_RESOLUTIONS=['480p','720p','1080p','2k','4k'];
 const UPSCALE_RESOLUTIONS=['240p','360p','480p','540p','720p','1080p','2k','4k','6k','8k'];
 /** Supplier failures that mark a model `failing` in the model list until it next succeeds. */
 const FAILING_KINDS=['upstream_quota','supplier_refused','rate_limited','server_error','unsent','timeout','network'];
+const MEDIAKIT_SOURCE_TTL_SEC=6*3600;
+const DEFAULT_MEDIAKIT_CONCURRENCY=20;
+const MEDIAKIT_MAX_CONCURRENCY=500;
+const MEDIAKIT_RETRY_MS=30_000,MEDIAKIT_RETRY_MAX_MS=600_000,POLL_BACKOFF_MAX_MS=120_000;
+const MEDIAKIT_VIDEO_MAX_BYTES=5*1024*1024*1024;
 const IMAGE_MAX_BYTES=20*1024*1024,VIDEO_MAX_BYTES=2*1024*1024*1024,GEMINI_REF_BYTES=20*1024*1024;
 const MIME_EXT={'image/png':'png','image/jpeg':'jpg','image/webp':'webp','video/mp4':'mp4','video/quicktime':'mov'};
 const UPLOAD_MIMES={image:['image/png','image/jpeg','image/webp'],video:['video/mp4','video/quicktime']};
@@ -47,6 +53,10 @@ const TEXT={
  textReply:'模型这次回了文字、没出图，可以再试一次；没扣钱',
  taskFailed:'供应商生成失败',storage:'成品没能存进对象存储，请联系管理员',
  storageLost:'成品生成好了，但几次都没能存进对象存储，没有拿到文件；这笔费用已经记下，管理员会按供应商实收核对退款',refMissing:'参考文件读不到（还没上传完成或已删除）',
+ mediaQueueExpired:'火山处理队列长时间没有空位，本次尚未提交，可稍后再试',
+ mediaUnverified:'无法读取原片或成片的视频流来核对时长和帧数，请联系管理员',
+ mediaDuration:'成片的视频流时长与原片不符，请联系管理员核对',
+ mediaFrames:'成片的视频帧数与原片不符，请联系管理员核对',
  deadline:'供应商长时间没有结果，结果不确定',lost:'供应商查不到这个任务，结果不确定',restarting:'网关正在重启，请稍后再试',busy:'生成任务太多，请稍后再试',
 };
 const CLIP_ADMISSION_FAILED=Object.freeze({status:'failed',error_kind:'interrupted',error_text:TEXT.clipNotRecorded,cost_fen:0,cost_state:'exact',cost_basis:'没有出结果，没有扣费'});
@@ -261,7 +271,7 @@ export function probeVideo(url,ffprobe,{timeoutMs=20000}={}){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, ffprobe:string, mediakitMaxSeconds:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
+ * @returns {{mediaKit:object, dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, ffprobe:string, mediakitMaxSeconds:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
  *  `ffprobe` (`MUSE_GEN_FFPROBE`, an absolute path, default `ffprobe` on PATH) reads an upscale or erase source's length and frame rate before the quote
  *  and a finished upscale's frame rate and size before it is charged, and
  *  `mediakitMaxSeconds` (`MUSE_GEN_MEDIAKIT_MAX_SECONDS`, whole seconds 10–7200, default 600) is the longest source either accepts;
@@ -294,7 +304,16 @@ export function resolveGenConfig(env,{accountFile}){
  if(ffprobe!=='ffprobe'&&!isAbsolute(ffprobe))throw Error('Invalid MUSE_GEN_FFPROBE; use an absolute path');
  const mediakit={ffprobe,mediakitMaxSeconds:whole('MUSE_GEN_MEDIAKIT_MAX_SECONDS','600',10,7200)};
  const images={imageTotal:whole('MUSE_GEN_IMAGE_TOTAL','60',1,500),imagePerAccount:whole('MUSE_GEN_IMAGE_PER_ACCOUNT','20',1,500)};
- return {dbFile,...images,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
+ const concurrency=(name,fallback)=>{
+  const raw=env[name];
+  if(raw===undefined)return fallback;
+  const value=Number(raw);
+  if(!/^[1-9][0-9]*$/.test(raw)||!Number.isSafeInteger(value)||value>MEDIAKIT_MAX_CONCURRENCY)throw Error(`Invalid ${name}; use an integer from 1 to ${MEDIAKIT_MAX_CONCURRENCY}`);
+  return value;
+ };
+ const total=concurrency('MUSE_GEN_MEDIAKIT_TOTAL',DEFAULT_MEDIAKIT_CONCURRENCY);
+ const mediaKit={total,erase:concurrency('MUSE_GEN_MEDIAKIT_ERASE',total),upscale:concurrency('MUSE_GEN_MEDIAKIT_UPSCALE',total),perAccount:concurrency('MUSE_GEN_MEDIAKIT_PER_ACCOUNT',3)};
+ return {dbFile,mediaKit,...images,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -377,23 +396,28 @@ export function sniffImage(bytes){
 }
 
 /** Create the relay over opened parts. Parts that are missing turn their routes into 503 `gen_not_configured`.
- * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, probe?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
+ * @param {object} options `{store, jubian?, tos?, mediakit?, pricing, stopList?, credit?, viewers?, videoProjects?, probe?, probeVideo?, models?, thumbs?, now?, random?, limits?}`; `videoProjects`
  *  (video-projects-store.mjs) records the clip of a video job that names one; `credit` (credit.mjs) holds its quote, settles final costs and reconciles held charges on startup;
  *  `probe(url)` reads a video like `probeVideo`: an uploaded upscale or erase source, to check Muse's own reading (without it only Muse's reading
  *  prices an upload, and an upload Muse sends no length for is refused with 422 `source_length_unknown`), and a finished upscale's stored output,
  *  whose frame rate and size set its price row (without it the quote's frame rate and the requested resolution do).
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `supplierQuoted({key, micros})`, `setImageCatalog(read)`, `stopAdmission()`, `close()`, `status()`.
  */
-export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
+export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,probeVideo:verifyVideo=probeMediaKitVideo,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
  const limits={imageTotal:60,imagePerAccount:20,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:2000,queuePerAccount:400,pollTracked:5000,
   imageSubmitsPerMinute:600,quotesPerMinute:1200,jobReadsPerMinute:1200,rateRetries:4,rateRetryMs:3000,
   rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,
-  portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,mediakitMaxSeconds:600,...overrides};
- const imageQueue=[],submitQueue=[],activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map(),measured=new Map();
+  portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,mediakitMaxSeconds:600,mediakitRetryMs:MEDIAKIT_RETRY_MS,mediakitVerifyTotal:2,mediaKit:{total:DEFAULT_MEDIAKIT_CONCURRENCY,erase:DEFAULT_MEDIAKIT_CONCURRENCY,upscale:DEFAULT_MEDIAKIT_CONCURRENCY,perAccount:3},...overrides};
+ const imageQueue=[],submitQueue=[],mediaQueue=[],activeMediaSubmit=new Map(),activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map(),measured=new Map();
  const controller=new AbortController();
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,catalog={ids:null,at:-Infinity,task:undefined};
+ const mediaActive=new Map(),mediaConfirmed=new Set();
+ let mediaPeak=0,mediaFullSince=null,mediaFullCount=0,mediaFullMs=0;
+ let mediaVerifyRunning=0,mediaSubmitting=0,mediaSubmitAfter=0;
  const hex=()=>random(12).toString('hex');
  const jitter=()=>Math.floor(Math.random()*limits.pollJitterMs);
+ const isMediaKit=row=>row.provider==='mediakit';
+ const mediaQueueExpired=(createdAt,time)=>time>=createdAt+limits.mediakitDeadlineMs;
  const track=promise=>{inflight.add(promise);promise.finally(()=>inflight.delete(promise));return promise;};
  // A picture of a completed image job: its account and storage key (the relay's `imageOutput`).
  const imageOutputOf=ref=>{
@@ -784,6 +808,20 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   for(const [id,entry] of table){if(id===model||ids&&!ids.has(id)||entry.unavailable||heldUntil(id)!==null||health.get(id)?.status==='failing')continue;out.push({id,price:kind==='video'?videoPrice(id):imagePrice(entry),status:healthView(id).status,...entry.quality?{quality:entry.quality}:{},stats:statsOf(kind,id)});}
   return out;
  }
+ function mediaQueueView(row){
+  const earlier=mediaQueue.findIndex(item=>item.id===row.id);
+  const providerAccepted=row.upstream_task_id?true:row.status==='running'||row.status==='uncertain'?null:false;
+  return {provider_accepted:providerAccepted,...earlier<0?{}:{earlier_waiting:earlier}};
+ }
+ function mediaCapacityView(accountId){
+  const limit=limits.mediaKit.total,available=Math.max(0,limit-mediaActive.size);
+  return {limit,occupied:mediaActive.size,confirmed:mediaConfirmed.size,available,waiting:mediaQueue.length,
+   own_waiting:mediaQueue.filter(item=>item.account===accountId).length,
+   state:mediaConfirmed.size>=limit?'full':available===0?'unconfirmed':'available',sampled_at:iso(now())};
+ }
+ function receiptView(row,state=row.status){
+  return {job_id:row.id,request_id:row.request_id,state,...isMediaKit(row)?{media_capacity:mediaCapacityView(row.account_id),media_queue:mediaQueueView(row)}:{}};
+ }
  async function jobView(row,{list,viewer}){
   const original=row.kind==='video'&&row.params_json===undefined?store.get(row.id)??row:row;
   const target=await generationClipTarget(original,{store:videoProjects,viewers,viewer});
@@ -800,6 +838,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    ...generationObservation(row),...error?{error}:{},outputs,
    ...list?{prompt_preview:row.prompt_preview??''}:{prompt:row.prompt_head??''},model:row.model,project:row.project??null,purpose:row.purpose??null,episode:row.episode??null,...target?{clip_target:target}:{},cost:costView(row),
    ...attempts.length?{attempts:attempts.map(item=>({model:item.model,error_kind:item.error_kind,...item.possible_double_charge?{possible_double_charge:true}:{}}))}:{},
+   ...isMediaKit(row)?{media_queue:mediaQueueView(row)}:{},
    started_at:iso(row.started_at??row.created_at),finished_at:iso(row.finished_at)};
  }
 
@@ -977,7 +1016,12 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  async function runSubmit(id){
   const row=store.get(id);if(!row||row.status!=='queued')return;
   const params=parse(row.params_json,{});
+  const mediaKit=isMediaKit(row);
+  if(mediaKit&&mediaQueueExpired(row.created_at,now())){
+   return finish(row,params,{...failure(row,params,'rate_limited'),error_text:TEXT.mediaQueueExpired});
+  }
   if(!store.update(id,{status:'running'},['queued']))return;
+  if(mediaKit)mediaActive.set(id,{kind:row.kind,account:row.account_id});
   if(row.kind==='video')clipUpdate(id,{state:'running'});
   let taskId,upstreamRequestId;
   try{
@@ -990,43 +1034,90 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     for(const charId of portraits)if(store.portrait(charId)?.status==='pending')watchPortrait(charId);
    }else{
     const head=await tos.headObject(params.source.key);if(!head)throw new JubianGenError('source_failed');
-    const videoUrl=tos.presignGet(params.source.key,{expiresSec:3600});
-    ({taskId}=row.kind==='upscale'?await mediakit.submitUpscale({videoUrl,resolution:params.resolution,clientToken:id}):await mediakit.submitErase({videoUrl,...params.region?{region:params.region}:{},clientToken:id}));
+    const videoUrl=tos.presignGet(params.source.key,{expiresSec:MEDIAKIT_SOURCE_TTL_SEC});
+    ({taskId}=row.kind==='upscale'?await mediakit.submitUpscale({videoUrl,resolution:params.resolution,clientToken:id,signal:controller.signal}):await mediakit.submitErase({videoUrl,...params.region?{region:params.region}:{},clientToken:id,signal:controller.signal}));
    }
   }catch(error){
    const kind=error instanceof JubianGenError?error.kind:error?.name==='MediaKitError'?mediaKitKind(error):error?.name==='TosError'?'source_failed':'timeout';
+   if(mediaKit&&kind==='rate_limited'){
+    const retryCount=(params.mediaKitRetryCount??0)+1;
+    const backoff=limits.mediakitRetryMs*2**Math.min(retryCount-1,10);
+    const wait=Math.min(limits.mediakitDeadlineMs,MEDIAKIT_RETRY_MAX_MS,Math.max(backoff,error.retryAfterMs??0)+jitter());
+    const retryAt=now()+wait;
+    if(retryCount===1)console.error(`[muse-gen] job ${id} ${row.model} rate limited; queued for retry`);
+    params.mediaKitRetryCount=retryCount;
+    params.mediaKitRetryAt=retryAt;
+    if(store.update(id,{status:'queued',params_json:JSON.stringify(params)},['running']))enqueue(row,params);
+    return;
+   }
    if(row.kind==='video')mark(row.model,kind,error?.status);
    console.error(`[muse-gen] job ${id} submit ${row.model} ${kind}${failureDetail(error)}`);
    return finish(row,params,failure(row,params,kind));
   }
   // 剧变's request id for the submit rides in `units` to the ledger charge (`upstream_request_id`), for reconciliation by request id.
-  store.update(id,{upstream_task_id:taskId,...upstreamRequestId?{units_json:JSON.stringify({...parse(row.units_json,{}),upstream_request_id:upstreamRequestId})}:{}},['running']);
-  watch(row,limits.pollMs+jitter());
+  if(store.update(id,{upstream_task_id:taskId,...mediaKit?{started_at:now()}:{},...upstreamRequestId?{units_json:JSON.stringify({...parse(row.units_json,{}),upstream_request_id:upstreamRequestId})}:{}},['running']))watch(row,limits.pollMs+jitter(),{accepted:true});
  }
- function watch(row,wait){polls.set(row.id,{due:now()+wait,account:row.account_id,misses:0,notFound:0,busy:false});}
+ function confirmMediaCapacity(id,confirmed){
+  if(confirmed)mediaConfirmed.add(id);else if(!mediaConfirmed.delete(id))return;
+  if(mediaConfirmed.size>mediaPeak){
+   mediaPeak=mediaConfirmed.size;
+   console.log(`[muse-gen] MediaKit peak confirmed occupancy: ${mediaPeak}/${limits.mediaKit.total}`);
+  }
+  if(mediaConfirmed.size>=limits.mediaKit.total){
+   if(mediaFullSince===null){
+    mediaFullSince=now();mediaFullCount++;
+    console.log(`[muse-gen] MediaKit shared capacity full: ${mediaConfirmed.size}/${limits.mediaKit.total}`);
+   }
+  }else if(mediaFullSince!==null){
+   const elapsed=Math.max(0,now()-mediaFullSince);mediaFullMs+=elapsed;mediaFullSince=null;
+   console.log(`[muse-gen] MediaKit shared capacity no longer confirmed full after ${elapsed} ms`);
+  }
+ }
+ function watch(row,wait,{accepted=false,refetch=false}={}){
+  polls.set(row.id,{due:now()+wait,account:row.account_id,misses:0,notFound:0,busy:false});
+  if(isMediaKit(row)&&!refetch){
+   mediaActive.set(row.id,{kind:row.kind,account:row.account_id});
+   if(accepted)confirmMediaCapacity(row.id,true);
+  }
+ }
+ function stopWatching(id){polls.delete(id);mediaActive.delete(id);confirmMediaCapacity(id,false);}
  async function poll(id,entry){
   const row=store.get(id);
-  if(!row||row.status!=='running'||!row.upstream_task_id){polls.delete(id);return;}
+  if(!row||row.status!=='running'||!row.upstream_task_id){stopWatching(id);return;}
   const params=parse(row.params_json,{}),deadline=(row.started_at??row.created_at)+(row.kind==='video'?limits.videoDeadlineMs:limits.mediakitDeadlineMs);
   let state;
-  try{state=row.provider==='mediakit'?await mediakit.status(row.kind,row.upstream_task_id):await jubian.videoStatus(row.upstream_task_id,{signal:controller.signal});entry.misses=0;}
+  try{state=row.provider==='mediakit'?await mediakit.status(row.kind,row.upstream_task_id,{signal:controller.signal}):await jubian.videoStatus(row.upstream_task_id,{signal:controller.signal});}
   catch(error){
    if(closed)return;
+   if(isMediaKit(row))confirmMediaCapacity(id,false);
    const missing=error?.kind==='not_found'||error?.code==='not_found';
    if(missing)entry.notFound++;
    entry.misses++;
-   if(entry.notFound>=3){polls.delete(id);finish(row,params,failure(row,params,'lost'));return;}
-   if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
-   entry.due=now()+Math.min(limits.pollMs*2**Math.min(entry.misses,4),120000)+jitter();return;
+   if(entry.notFound>=3){stopWatching(id);finish(row,params,failure(row,params,'lost'));return;}
+   if(now()>=deadline){stopWatching(id);finish(row,params,failure(row,params,'deadline'));return;}
+   const backoff=Math.min(limits.pollMs*2**Math.min(entry.misses,4),POLL_BACKOFF_MAX_MS);
+   entry.due=Math.min(deadline,now()+Math.max(backoff,error?.retryAfterMs??0)+jitter());return;
   }
+  if(closed)return;
+  entry.misses=0;
   if(state.state==='queued'||state.state==='running'){
+   if(isMediaKit(row)){
+    if(!state.unconfirmed)mediaActive.set(id,{kind:row.kind,account:row.account_id});
+    confirmMediaCapacity(id,!state.unconfirmed);
+   }
    if(!state.unconfirmed)entry.notFound=0;
    const observed=providerObservationPatch(row,state,now());
    if(Object.keys(observed).length)store.update(id,observed,['running']);
-   if(now()>=deadline){polls.delete(id);finish(row,params,failure(row,params,'deadline'));return;}
+   if(now()>=deadline){stopWatching(id);finish(row,params,failure(row,params,'deadline'));return;}
    entry.due=now()+limits.pollMs+jitter();return;
   }
-  polls.delete(id);
+  if(state.state==='succeeded'&&isMediaKit(row)){
+   mediaActive.delete(id);
+   confirmMediaCapacity(id,false);
+   entry.completed={row,params,state};
+   return;
+  }
+  stopWatching(id);
   if(state.state==='succeeded')return completeTask(row,params,state);
   const content=/sensitive|risk|moderation|policy|审核|违规|敏感/i.test(state.errorCode??'');
   if(Number.isSafeInteger(state.tokens)&&state.tokens>0&&row.kind==='video'){
@@ -1093,11 +1184,30 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    if(refetches<limits.refetchTries){
     store.update(row.id,{units_json:JSON.stringify({...units,output_refetches:refetches+1})},['running']);
     console.error(`[muse-gen] job ${row.id} output not stored; reading the task again in ${Math.round(limits.refetchMs/1000)} s (${refetches+1} of ${limits.refetchTries})`);
-    watch(row,limits.refetchMs);return;
+    watch(row,limits.refetchMs,{refetch:true});return;
    }
    const lost=priced(undefined),fields=fieldsOf(lost);
    console.error(`[muse-gen] job ${row.id} output not stored after ${refetches+1} reads of the task; charged ${fields.cost_fen??'unpriced'} fen, recorded for a refund at the supplier's amount`);
    return finish(row,params,{...fields,units_json:JSON.stringify({...lost.units,output_lost:true}),status:'failed',error_kind:'storage_failed',error_text:TEXT.storageLost});
+  }
+  if(isMediaKit(row)){
+   let mismatch;
+   try{
+    const read=objectKey=>verifyVideo(tos,objectKey,{maxBytes:MEDIAKIT_VIDEO_MAX_BYTES,signal:controller.signal,ffprobe:limits.ffprobe});
+    const source=await read(params.source.key);
+    const result=await read(key);
+    mismatch=mediaKitVideoMismatch(row.kind,source,result);
+   }catch(error){
+    void error; // Probe failures can include local paths or subprocess diagnostics.
+    mismatch='unverified';
+   }
+   if(closed)return;
+   if(mismatch){
+    const text={unverified:TEXT.mediaUnverified,duration:TEXT.mediaDuration,frames:TEXT.mediaFrames};
+    console.error(`[muse-gen] job ${row.id} ${row.model} MediaKit output rejected (${mismatch})`);
+    return finish(row,params,{...fieldsOf(priced(undefined)),status:'failed',error_kind:'media_verification_failed',error_text:text[mismatch],
+     cost_fen:0,cost_state:'exact',cost_basis:'成片未通过核对，已退还冻结额度'});
+   }
   }
   const settled=priced(row.kind==='upscale'&&Number.isFinite(units.seconds)&&Number.isFinite(state.durationSec)?await readOutput(key):undefined);
   if(closed)return;// A restart polls the task again, copies the output again and reads it again.
@@ -1108,13 +1218,33 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
 
  // ---- queues ----
  function release(accountId){const n=(pending.get(accountId)??1)-1;if(n>0)pending.set(accountId,n);else pending.delete(accountId);}
- function enqueue(row){(row.kind==='image'?imageQueue:submitQueue).push({id:row.id,account:row.account_id});pending.set(row.account_id,(pending.get(row.account_id)??0)+1);}
- function drain(queue,active,room,perAccount,run,count){
+ function enqueue(row,params){
+  const item={id:row.id,account:row.account_id};
+  if(isMediaKit(row)){
+   const retryAt=(params??parse(row.params_json,{})).mediaKitRetryAt??0;
+   mediaSubmitAfter=Math.max(mediaSubmitAfter,retryAt);
+   item.media={kind:row.kind,createdAt:row.created_at};
+  }
+  const queue=item.media?mediaQueue:row.kind==='image'?imageQueue:submitQueue;
+  queue.push(item);
+  pending.set(row.account_id,(pending.get(row.account_id)??0)+1);
+ }
+ function mediaSubmitReady({media,account},time){
+  if(mediaQueueExpired(media.createdAt,time))return true;
+  if(time<mediaSubmitAfter||mediaActive.size>=limits.mediaKit.total||polls.size>=limits.pollTracked)return false;
+  let sameKind=0,sameAccount=0;
+  for(const active of mediaActive.values()){
+   if(active.kind===media.kind)sameKind++;
+   if(active.account===account)sameAccount++;
+  }
+  return sameKind<limits.mediaKit[media.kind]&&sameAccount<limits.mediaKit.perAccount;
+ }
+ function drain(queue,active,room,perAccount,run,count,ready=()=>true){
   for(let i=0;i<queue.length&&room();){
-   const item=queue[i];if((active.get(item.account)??0)>=perAccount){i++;continue;}
+   const item=queue[i];if((active.get(item.account)??0)>=perAccount||!ready(item)){i++;continue;}
    queue.splice(i,1);active.set(item.account,(active.get(item.account)??0)+1);count(1);
    track(run(item.id).catch(error=>{void error;console.error('[muse-gen] job runner failed');}).finally(()=>{
-    const n=(active.get(item.account)??1)-1;if(n>0)active.set(item.account,n);else active.delete(item.account);count(-1);release(item.account);pump();
+    const n=(active.get(item.account)??1)-1;if(n>0)active.set(item.account,n);else active.delete(item.account);count(-1);if(!polls.has(item.id))mediaActive.delete(item.id);release(item.account);pump();
    }));
   }
  }
@@ -1122,13 +1252,24 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   if(closed)return;
   drain(imageQueue,activeImage,()=>imageRunning<limits.imageTotal,limits.imagePerAccount,runImage,n=>{imageRunning+=n;});
   drain(submitQueue,activeSubmit,()=>submitRunning<limits.submitTotal,limits.submitPerAccount,runSubmit,n=>{submitRunning+=n;});
+  drain(mediaQueue,activeMediaSubmit,()=>true,limits.mediaKit.perAccount,runSubmit,n=>{mediaSubmitting+=n;},item=>mediaSubmitReady(item,now()));
  }
  function tick(){
   if(closed)return;
+  pump();
   const time=now();
   for(const [id,entry] of polls){
-   if(pollRunning>=limits.pollsInFlight)break;
    if(entry.busy||entry.due>time)continue;
+   if(entry.completed){
+    if(mediaVerifyRunning>=limits.mediakitVerifyTotal)continue;
+    const {row,params,state}=entry.completed;
+    entry.busy=true;mediaVerifyRunning++;
+    track(completeTask(row,params,state).catch(error=>{void error;console.error('[muse-gen] MediaKit completion failed');}).finally(()=>{
+     if(polls.get(id)===entry)stopWatching(id);mediaVerifyRunning--;pump();
+    }));
+    continue;
+   }
+   if(pollRunning>=limits.pollsInFlight)continue;
    entry.busy=true;pollRunning++;
    // Retain the same due/backoff record while yielding its position to the other accepted tasks.
    polls.delete(id);polls.set(id,entry);
@@ -1137,12 +1278,32 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  }
  function admit(kind,accountId){
   if(!admitting)throw new HttpError(503,'gateway_restarting',TEXT.restarting);
-  const queued=kind==='image'?imageQueue.length+imageRunning:submitQueue.length+submitRunning;
+  const queued=kind==='image'?imageQueue.length+imageRunning:submitQueue.length+submitRunning+mediaQueue.length+mediaSubmitting;
   if(queued>=limits.queueTotal||(pending.get(accountId)??0)>=limits.queuePerAccount||kind!=='image'&&polls.size>=limits.pollTracked)throw new HttpError(429,'rate_limited',TEXT.busy,{retryAfter:30});
  }
 
+ function mediaCapacityChoice(kind,accountId,job){
+  if(mediaConfirmed.size<limits.mediaKit.total)return;
+  let forAccount=0,forKind=0;
+  for(const active of mediaActive.values()){
+   if(active.account===accountId)forAccount++;
+   if(active.kind===kind)forKind++;
+  }
+  if(forAccount>=limits.mediaKit.perAccount||forKind>=limits.mediaKit[kind]&&limits.mediaKit[kind]<limits.mediaKit.total)return;
+  const operation=kind==='erase'?'去字幕':'转高清';
+  console.log(`[muse-gen] MediaKit capacity choice offered for ${kind}`);
+  throw new HttpError(409,'mediakit_shared_capacity',
+   `Muse 的火山去字幕和转高清共享名额已满。这笔尚未提交或冻结额度。你可以继续等 Muse。若这条视频已有你有权限处理的剧变任务，也可以先核对剧变${operation}的报价再选。`,{
+    media_capacity:mediaCapacityView(accountId),
+    media_options:{
+     muse:{fen:job.quote.fen,basis:job.basis,model:job.model},
+     jubian:{operation:kind==='erase'?'erase_subtitle':'upscale',requires_source_task:true,quote:null},
+    },
+   });
+ }
+
  // ---- routes ----
- async function submit(kind,req,res,session,currentSession,answer){
+ async function submit(kind,req,res,session,currentSession,answer,offerJubian){
   const body=await readJson(req);
   const receiptOnly=kind==='video'&&body?.receipt_only===true;
   rate(receiptOnly?'jobs':'submit:'+kind,session.id,receiptOnly?limits.jobReadsPerMinute:kind==='image'?limits.imageSubmitsPerMinute:60);
@@ -1159,16 +1320,26 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   // A receipt names the asset version an image job makes.
   const versionOf=jobId=>{const found=kind==='image'?videoProjects?.assetVersionByJob(jobId):undefined;return found?{asset:{asset_id:found.asset_id,n:found.n}}:{};};
   // A repeated submit returns the original receipt before any other check, so a client can always recover its job id.
-  if(typeof requestId==='string'&&REQUEST_ID.test(requestId)){
+  function existingReceipt(){
    const existing=store.byRequest(session.id,requestId);
-   if(existing){if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:requestId,state:existing.status,...versionOf(existing.id)});return;}
+   if(!existing)return false;
+   if(!same(existing))throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');
+   reconcileFinishedClip(existing);
+   answer(202,{...receiptView(existing),...versionOf(existing.id)});
+   return true;
   }
+  if(typeof requestId==='string'&&REQUEST_ID.test(requestId)&&existingReceipt())return;
   if(body?.receipt_only===true)throw new HttpError(404,'receipt_missing','暂未查到已受理原单，请稍后核对；重新生成须重新报价后确认');
   if(!configured(kind))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);
   const job=await prepare(kind,body,session,{quote:false});
   const stop=await stopList?.check(session.id);if(stop)throw new HttpError(402,'quota_exhausted',stop.reason,{...Number.isSafeInteger(stop.limitFen)?{limit_fen:stop.limitFen,left_fen:Math.max(0,stop.limitFen-stop.usedFen)}:{},...quotaLabels(stop)});
   admit(kind,session.id);
   if(currentSession&&currentSession()?.token!==session.token)throw new HttpError(401,'account_session_expired','登录已失效，请重新登录');
+  if(offerJubian&&isMediaKit(job)){
+   // Another request with this key may have taken the last slot while its source was being measured.
+   if(existingReceipt())return;
+   mediaCapacityChoice(kind,session.id,job);
+  }
   const id='gj_'+hex(),time=now();
   // The whole clip record is checked before any money is held, so a refused record costs nothing.
   const clip=job.clip?{entrance:'ours',job_id:id,account:session.id,...job.clip,prompt:job.prompt,quote_fen:job.quote.fen,
@@ -1188,7 +1359,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    quote_fen:job.quote.fen,carded:job.carded?1:0,outputs_json:'[]',attempts_json:'[]',created_at:time,started_at:time,
    ...clip?CLIP_ADMISSION_FAILED:version?ASSET_ADMISSION_FAILED:GEN_ADMISSION_FAILED,finished_at:time,
    params_json:JSON.stringify(clip?{clip_admission_pending:true,clip_target:{project_id:clip.project_id,episode_id:clip.episode_id,shot_ids:clip.shot_ids}}:version?{asset_admission_pending:true}:{admission_pending:true})};
-  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){reconcileFinishedClip(existing);answer(202,{job_id:existing.id,request_id:job.requestId,state:existing.status,...versionOf(existing.id)});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
+  if(!store.insert(row)){const existing=store.byRequest(session.id,job.requestId);if(existing&&same(existing)){reconcileFinishedClip(existing);answer(202,{...receiptView(existing),...versionOf(existing.id)});return;}throw new HttpError(409,'request_conflict','这个 request_id 已经用过，参数不一样');}
   if(clip){
    try{videoProjects.insertClip(clip);}catch(error){
     console.error(`[muse-video-projects] clip of job ${id} was not recorded; the job is not sent: ${String(error?.code??error?.name??'error').slice(0,80)}`);
@@ -1217,8 +1388,8 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    throw new HttpError(500,clip?'clip_not_recorded':version?'asset_not_recorded':'job_not_recorded',clip?TEXT.clipNotRecorded:version?TEXT.assetNotRecorded:TEXT.jobNotRecorded);
   }
   if(refused)throw quotaError(refused);
-  enqueue({id,kind,account_id:session.id});pump();
-  answer(202,{job_id:id,request_id:job.requestId,state:'queued',...versionOf(id)});
+  enqueue({id,kind,provider:job.provider,account_id:session.id,created_at:time},job.params);pump();
+  answer(202,{...receiptView(store.get(id),'queued'),...versionOf(id)});
  }
  /** Workbench video quotes include the last same-account/content/target admission, even when its clip was not recorded. Quoting never reserves money. */
  async function quote(kind,req,session,answer){
@@ -1421,6 +1592,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    try{
     const sub=path.slice('/api/muse/gen/'.length),method=req.method,url=new URL(req.url,'http://localhost');
     const expect=verb=>{if(method!==verb)throw new HttpError(405,'method_not_allowed','请求方法不对');};
+    if(sub==='media-capacity'){expect('GET');if(!configured('erase'))throw new HttpError(503,'gen_not_configured',TEXT.notConfigured);rate('media-capacity',session.id,120);answer(200,mediaCapacityView(session.id));return;}
     if(sub==='models'){expect('GET');await modelList(session,answer);return;}
     if(sub==='quota'){expect('GET');await quotaView(session,answer);return;}
     if(sub==='jobs'){expect('GET');await listJobs(url.searchParams,session,answer);return;}
@@ -1431,7 +1603,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
     if(sub==='portraits'){if(method==='POST')await addPortrait(req,session,answer);else{expect('GET');await listPortraits(url.searchParams,session,answer);}return;}
     if(sub.startsWith('portraits/')){expect('GET');await getPortrait(sub.slice(10),session,answer);return;}
     const [kind,action,...rest]=sub.split('/');
-    if(GEN_KINDS.includes(kind)&&!rest.length&&(action===undefined||action==='quote')){expect('POST');if(action)await quote(kind,req,session,answer);else await submit(kind,req,res,session,currentSession,answer);return;}
+    if(GEN_KINDS.includes(kind)&&!rest.length&&(action===undefined||action==='quote')){expect('POST');if(action)await quote(kind,req,session,answer);else await submit(kind,req,res,session,currentSession,answer,url.searchParams.get('capacity')==='offer');return;}
     throw new HttpError(404,'not_found','接口不存在');
    }catch(error){
     if(error instanceof HttpError){answer(error.status,{code:error.code,reason:error.reason,...error.extra.retryAfter?{}:error.extra},error.status===429?{'retry-after':String(error.extra.retryAfter??60)}:error.status===405?{allow:'GET, POST'}:{});return;}
@@ -1585,7 +1757,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    store.close();
   },
   /** Health view without ids, prompts or URLs. @returns {object} Queue sizes and part states. */
-  status(){return {images:{queued:imageQueue.length,running:imageRunning},submits:{queued:submitQueue.length,running:submitRunning},polls:{tracked:polls.size,running:pollRunning},
+  status(){return {images:{queued:imageQueue.length,running:imageRunning},submits:{queued:submitQueue.length+mediaQueue.length,running:submitRunning+mediaSubmitting},polls:{tracked:polls.size,running:pollRunning},
+   mediaKit:{confirmed:mediaConfirmed.size,tracked:mediaActive.size,queued:mediaQueue.length,limit:limits.mediaKit.total,peak:mediaPeak,fullCount:mediaFullCount,
+    fullMs:mediaFullMs+(mediaFullSince===null?0:Math.max(0,now()-mediaFullSince))},
    configured:{image:configured('image'),video:configured('video'),upscale:configured('upscale'),erase:configured('erase')},pricing:pricing.status?.()};},
  };
 }
@@ -1608,7 +1782,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,limits:{imageTotal:config.imageTotal,imagePerAccount:config.imagePerAccount,mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,limits:{mediaKit:config.mediaKit,ffprobe:config.ffprobe,imageTotal:config.imageTotal,imagePerAccount:config.imagePerAccount,mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
    portraitCheckTries:config.portraitCheckTries,portraitSubmitMs:config.portraitSubmitMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);

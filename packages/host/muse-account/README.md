@@ -130,6 +130,8 @@ Models stay the agent's choice, and `generationImageFamily` is the one to use no
 
 `generation_job` preserves the gateway’s optional `clip_target` in single-job reads and short or full lists: checked native project, episode and shot IDs, visible only with current project permission. The IDs identify the original target, not a registered clip or completed video. If the target is missing or malformed, the result omits `clip_target` and keeps the original state, cost and error. Names and prompts do not establish correspondence.
 
+`generation_job` with `action: capacity` reads the shared MediaKit slots and waiting counts from the gateway. MediaKit submission receipts include the same capacity snapshot and the job's queue facts. `video_upscale` and `subtitle_erase` may return a definite shared-capacity refusal with the Muse quote and the corresponding Jubian operation. The Jubian price requires its own lookup and project permission. `wait_for_muse: true` allows the original request to queue in Muse under the existing spending rule.
+
 <a id="asset-card"></a>
 ### Asset card
 

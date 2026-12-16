@@ -72,6 +72,7 @@ async function fixture(answer: 'yes' | 'no' = 'yes', sync?: AssetSyncService, pu
     }),
     job: vi.fn<MuseGenerationClient['job']>(async id => jobs.get(id) ?? job(id, 'failed')),
     media: vi.fn<MuseGenerationClient['media']>(async refs => refs.map(ref => ({ ref, url: `${origin}/${ref}.png`, expires_at: Date.now() + 60_000, kind: 'image' as const, mime: 'image/png', bytes: PNG.length }))),
+    mediaCapacity: vi.fn<MuseGenerationClient['mediaCapacity']>(),
     list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
     models: vi.fn<MuseGenerationClient['models']>(async () => ({ upscale: null, erase: null, video: { models: [] },
       image: { models: [{ id: 'gemini-3.1-flash-image' }, { id: 'gpt-image-2', price: { unit: 'image' as const, yuan_per_unit: 0.6 } }] } })),

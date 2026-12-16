@@ -11,6 +11,7 @@ import type {
   MuseGenerationAlternative, MuseGenerationMediaLink, MuseGenerationMediaRefusal, MuseGenerationMediaType, MuseGenerationModels,
   MuseGenerationOptions, MuseGenerationPage, MuseGenerationQuota, MuseGenerationQuote,
   MuseGenerationReceipt, MuseGenerationRef, MuseGenerationRequestId, MuseGenerationRequests, MusePortrait, MusePortraitId,
+  MuseMediaCapacity, MuseMediaOptions,
   MuseVideoEstimate, MuseVideoEstimateItem, MuseVideoProjectId, MuseVideoEpisodeId, MuseVideoShotId,
 } from './generation-types.ts'
 
@@ -85,6 +86,9 @@ export const generationProgressFields = {
   }).optional(),
 }
 
+const mediaCapacity = z.object({ limit: count, occupied: count, confirmed: count, available: count, waiting: count,
+  own_waiting: count, state: z.enum(['available', 'full', 'unconfirmed']), sampled_at: text(64) })
+const mediaQueue = z.object({ provider_accepted: z.boolean().nullable(), earlier_waiting: count.optional() })
 // The gateway sends null for a value it does not have, such as a running job's finish time or a job without a project.
 // Text limits are twice the gateway's, which cuts by code point while these count UTF-16 units.
 // Optional target metadata from an older or damaged gateway stays unknown without hiding the original receipt.
@@ -97,6 +101,7 @@ const clipTarget = z.object({
 const job = z.object({
   job_id: jobId, request_id: requestId.optional(), kind, state,
   ...generationProgressFields,
+  media_queue: mediaQueue.optional(),
   error: z.object({ kind: text(64), text: text(320), hint: text(200).optional(),
     alternatives: z.array(alternative).max(32).optional() }).optional(),
   outputs: z.array(output).max(64).default([]),
@@ -112,9 +117,12 @@ const job = z.object({
   return { ...rest, ...(clip_target === undefined ? {} : { clip_target }),
     ...(shown === undefined || shown === null ? {} : { prompt: shown }) }
 })
-const receipt = z.object({ job_id: jobId, request_id: requestId, state })
+const receipt = z.object({ job_id: jobId, request_id: requestId, state,
+  media_capacity: mediaCapacity.optional(), media_queue: mediaQueue.optional() })
 const quote = z.object({ fen, yuan: yuan.nullable().optional(), basis: text(500), model: text(200).optional(),
   cap_fen: fen.optional(), cap_yuan: yuan.nullable().optional(), source_seconds: z.number().positive().optional() })
+const mediaOptions = z.object({ muse: quote, jubian: z.object({ operation: z.enum(['erase_subtitle', 'upscale']),
+  requires_source_task: z.literal(true), quote: z.null() }) })
 const page = z.object({ items: z.array(job).max(50), next: z.string().max(4096).nullable(),
   window: z.object({ from: text(64), to: text(64) }).optional() })
 const choices = z.array(z.string().max(64)).max(64)
@@ -172,6 +180,7 @@ const media = z.object({ items: z.array(z.union([
 ])).max(120) })
 const failure = z.object({ code: z.string().max(64).optional(), reason: z.string().max(400).optional(),
   hint: z.string().max(200).optional(), alternatives: z.array(alternative).max(32).optional(),
+  media_capacity: mediaCapacity.optional(), media_options: mediaOptions.optional(),
   limit_fen: z.number().int().nonnegative().optional(), left_fen: z.number().int().nonnegative().optional(),
   need_fen: z.number().int().nonnegative().optional() })
 const amount = z.number().int().nonnegative().nullish().transform(value => value ?? null)
@@ -187,6 +196,7 @@ const REFUSALS: Readonly<Record<string, MuseGenerationFailure>> = {
   gen_not_configured: 'server-not-configured', gateway_restarting: 'unavailable', cursor_mismatch: 'invalid-input',
   model_unavailable: 'invalid-input', portrait_fallback_unconfirmed: 'portrait-fallback-unconfirmed',
   source_length_unknown: 'source-length-unknown',
+  mediakit_shared_capacity: 'mediakit-shared-capacity',
 }
 
 /** Fixed generation failure; the gateway's short reason is kept only for codes it owns. */
@@ -199,10 +209,12 @@ export class MuseGenerationError extends Error {
    * @param alternatives - Other video models usable now, after a video model's supplier failed; the gateway never switches itself.
    * @param quota - What is left, with a `quota-exhausted` refusal that names it: the money ledger adds what the call
    *   needs, the console's stop list this month's quota.
+   * @param media - Capacity snapshot and route options for a definite shared-capacity refusal.
    */
   constructor(readonly code: MuseGenerationFailure, readonly reason?: string, readonly retryAfter?: number, readonly hint?: string,
     readonly alternatives?: readonly MuseGenerationAlternative[],
-    readonly quota?: { readonly limit_fen?: number; readonly left_fen: number; readonly need_fen?: number }) {
+    readonly quota?: { readonly limit_fen?: number; readonly left_fen: number; readonly need_fen?: number },
+    readonly media?: { readonly media_capacity?: MuseMediaCapacity | undefined; readonly media_options?: MuseMediaOptions | undefined }) {
     super(`Muse generation: ${code}`)
   }
 }
@@ -244,7 +256,8 @@ export class MuseGenerationClient {
     let body: z.infer<typeof failure> = {}
     try { body = failure.parse(await bounded(response, maxBytes)) }
     catch (_error) { /* A body without the gateway's fields is an unknown refusal. */ }
-    const known = body.code === undefined ? undefined : REFUSALS[body.code]
+    const known = body.code === undefined || body.code === 'mediakit_shared_capacity' && response.status !== 409
+      ? undefined : REFUSALS[body.code]
     const reason = known === undefined || body.reason === undefined ? undefined : body.reason.slice(0, 160)
     if (response.status === 429) return { error: new MuseGenerationError('rate-limited', reason, retryAfter(response)), named: true }
     // A named model that failed comes with the logical model to use instead.
@@ -255,7 +268,11 @@ export class MuseGenerationClient {
       ...(body.limit_fen === undefined ? {} : { limit_fen: body.limit_fen }),
       ...(body.need_fen === undefined ? {} : { need_fen: body.need_fen }) } : undefined
     if (known !== undefined) {
-      return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives, quota), named: true }
+      const media = known === 'mediakit-shared-capacity'
+        ? { ...(body.media_capacity === undefined ? {} : { media_capacity: body.media_capacity }),
+          ...(body.media_options === undefined ? {} : { media_options: body.media_options }) }
+        : undefined
+      return { error: new MuseGenerationError(known, reason, retryAfter(response), hint, alternatives, quota, media), named: true }
     }
     const unnamed = (code: MuseGenerationFailure, after?: number) =>
       ({ error: new MuseGenerationError(code, undefined, after), named: false })
@@ -384,19 +401,29 @@ export class MuseGenerationClient {
    * @param body - The submission content.
    * @param carded - The owner confirmed this spend on the money card.
    * @param signal - Caller cancellation.
-   * @param labels - The Session, Bot and batch the money ledger reports the charge under; they never change the receipt.
+   * @param labels - The Session, Bot and batch used by the ledger, and the optional pre-submission MediaKit capacity choice.
    * @returns The gateway receipt.
    * @throws {MuseGenerationError} `uncertain` when acceptance cannot be confirmed; resend the same key and content to read it.
    *   `portrait-fallback-unconfirmed` when a clip names a portrait whose enrolment failed without `confirm_portrait_fallback`.
    */
   async submit<K extends MuseGenerationKind>(operation: K, key: MuseGenerationRequestId, body: MuseGenerationRequests[K], carded: boolean,
-    signal?: AbortSignal, labels: MuseCallLabels = {}): Promise<MuseGenerationReceipt> {
+    signal?: AbortSignal, labels: MuseCallLabels & { readonly offerJubian?: boolean } = {}): Promise<MuseGenerationReceipt> {
+    const offer = labels.offerJubian === true && (operation === 'erase' || operation === 'upscale') ? '?capacity=offer' : ''
     // 剧变 enrols a portrait during the first video that names it, so the gateway may take longer to answer that submission.
     const video = operation === 'video' ? body as MuseGenerationRequests['video'] : undefined
     const named = [...(video?.refs ?? []), ...(video?.first_frame === undefined ? [] : [video.first_frame])]
     const portrait = named.some(each => each.startsWith('portrait:'))
-    return await this.request('POST', `/api/muse/gen/${operation}`, { request_id: key, ...body, carded }, receipt, signal, true,
+    return await this.request('POST', `/api/muse/gen/${operation}${offer}`, { request_id: key, ...body, carded }, receipt, signal, true,
       museCallLabelHeaders(labels), portrait ? this.options.portraitSubmitTimeoutMs : this.options.requestTimeoutMs)
+  }
+
+  /**
+   * Read shared MediaKit occupancy and the current caller's waiting count.
+   * @param signal - Caller cancellation.
+   * @returns A read-only capacity snapshot.
+   */
+  async mediaCapacity(signal?: AbortSignal): Promise<MuseMediaCapacity> {
+    return await this.request('GET', '/api/muse/gen/media-capacity', undefined, mediaCapacity, signal)
   }
 
   /**

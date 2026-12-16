@@ -76,6 +76,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   if (gate !== undefined) ctx.provide('museSpend', gate)
   const client = { quote: vi.fn<MuseGenerationClient['quote']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
+    mediaCapacity: vi.fn<MuseGenerationClient['mediaCapacity']>(),
     media: vi.fn<MuseGenerationClient['media']>(), models: vi.fn<MuseGenerationClient['models']>(async () => MODELS),
     quota: vi.fn<MuseGenerationClient['quota']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
@@ -1085,4 +1086,32 @@ it('distinguishes a successful lookup from the video outcome and preserves image
   expect(await f.call('generation_job', { action: 'get', job_id })).not.toHaveProperty('notes')
   f.client.job.mockResolvedValueOnce({ ...prior, kind: 'image', state: 'running' })
   expect((await f.call('generation_job', { action: 'get', job_id })).notes).toEqual([expect.stringContaining('不保证实时')])
+})
+
+it('asks before changing media providers and keeps the existing spending confirmation when a person chooses Muse', async () => {
+  const confirm = vi.fn(async () => ({ go: true, asked: true }))
+  const { call, client } = await fixture({ confirm })
+  client.quote.mockResolvedValue({ fen: 14, basis: 'MediaKit' })
+  client.submit.mockRejectedValueOnce(new MuseGenerationError('mediakit-shared-capacity', '共享名额已满'))
+    .mockResolvedValueOnce({ job_id: brandString<MuseGenerationJobId>('muse-job'), request_id: brandString<MuseGenerationRequestId>('media-1'), state: 'queued' })
+  const args = { request_id: 'media-1', source: 'source-1' }
+  const choice = await call('subtitle_erase', args)
+  expect(JSON.stringify(choice)).toMatch(/mediakit-shared-capacity.*matching authorized source task/)
+  expect(client.submit.mock.calls[0]?.[5]?.offerJubian).toBe(true)
+  const queued = await call('subtitle_erase', { ...args, wait_for_muse: true })
+  expect(queued.state).toBe('submitted')
+  expect(client.submit.mock.calls[1]?.[5]?.offerJubian).toBeUndefined()
+  expect(client.submit.mock.calls.map(entry => entry[1])).toEqual(['media-1', 'media-1'])
+  expect(confirm).toHaveBeenCalledTimes(2)
+})
+
+it('reports media capacity without quoting, asking for payment or submitting', async () => {
+  const confirm = vi.fn()
+  const { call, client } = await fixture({ confirm })
+  const capacity = { limit: 20, occupied: 20, confirmed: 20, available: 0, waiting: 3, own_waiting: 1,
+    state: 'full' as const, sampled_at: '2026-12-02T00:00:00.000Z' }
+  client.mediaCapacity.mockResolvedValue(capacity)
+  expect(await call('generation_job', { action: 'capacity' })).toMatchObject({ state: 'ok', media_capacity: capacity })
+  expect(client.submit).not.toHaveBeenCalled()
+  expect(confirm).not.toHaveBeenCalled()
 })

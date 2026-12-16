@@ -16,13 +16,13 @@ export class MediaKitError extends Error{
  /**
   * @param op `submitUpscale|submitErase|status`.
   * @param code `auth|forbidden|insufficient_balance|bad_request|not_found|throttled|unavailable|timeout|network|bad_response`.
-  * @param details Optional `{status, upstreamCode, requestId, uncertain}`; `uncertain: true` means a submit may have created a task anyway (no answer, timeout, 504, or 2xx without task id).
+  * @param details Optional `{status, upstreamCode, requestId, retryAfterMs, uncertain}`; `uncertain: true` means a submit may have created a task anyway (no answer, timeout, 504, or 2xx without task id).
   */
  constructor(op,code,details={}){
-  const {status,upstreamCode,requestId,uncertain}=details;
+  const {status,upstreamCode,requestId,retryAfterMs,uncertain}=details;
   super(`MediaKit ${op} failed: ${code}${status?` (HTTP ${status}${upstreamCode?' '+upstreamCode:''})`:upstreamCode?` (${upstreamCode})`:''}`);
   this.name='MediaKitError';this.op=op;this.code=code;
-  if(status)this.status=status;if(upstreamCode)this.upstreamCode=upstreamCode;if(requestId)this.requestId=requestId;if(uncertain)this.uncertain=true;
+  if(status)this.status=status;if(upstreamCode)this.upstreamCode=upstreamCode;if(requestId)this.requestId=requestId;if(retryAfterMs!==undefined)this.retryAfterMs=retryAfterMs;if(uncertain)this.uncertain=true;
  }
 }
 
@@ -83,13 +83,20 @@ export function createMediaKit(options){
   ||typeof fetchImpl!=='function'||typeof now!=='function'||!Number.isSafeInteger(timeoutMs)||timeoutMs<=0)throw Error('Invalid MediaKit configuration');
  const root=base.href.replace(/\/+$/,'');
 
- async function call(op,method,path,body){
+ function retryAfter(value){
+  if(!value)return undefined;
+  const ms=/^[0-9]+$/.test(value)?Number(value)*1000:Date.parse(value)-now();
+  return Number.isSafeInteger(ms)&&ms>=0?ms:undefined;
+ }
+ async function call(op,method,path,body,signal){
+  signal?.throwIfAborted();
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);timer.unref?.();
+  const requestSignal=signal?AbortSignal.any([controller.signal,signal]):controller.signal;
   const isSubmit=op!=='status';
   try{
    let response;
    try{
-    response=await fetchImpl(root+path,{method,headers:{authorization:`Bearer ${apiKey}`,accept:'application/json',...body?{'content-type':'application/json'}:{}},body:body?JSON.stringify(body):undefined,redirect:'manual',signal:controller.signal});
+    response=await fetchImpl(root+path,{method,headers:{authorization:`Bearer ${apiKey}`,accept:'application/json',...body?{'content-type':'application/json'}:{}},body:body?JSON.stringify(body):undefined,redirect:'manual',signal:requestSignal});
    }catch{throw new MediaKitError(op,controller.signal.aborted?'timeout':'network',{uncertain:isSubmit});}
    let data;
    try{const text=await response.text();data=text?JSON.parse(text):{};}
@@ -97,13 +104,13 @@ export function createMediaKit(options){
     if(controller.signal.aborted)throw new MediaKitError(op,'timeout',{status:response.status,uncertain:isSubmit});
     data=undefined;
    }
-   return {status:response.status,data:data&&typeof data==='object'&&!Array.isArray(data)?data:undefined};
+   return {status:response.status,retryAfterMs:response.status===429?retryAfter(response.headers.get('retry-after')):undefined,data:data&&typeof data==='object'&&!Array.isArray(data)?data:undefined};
   }finally{clearTimeout(timer);}
  }
- async function submit(op,tool,body){
-  const {status,data}=await call(op,'POST',`/tools/${tool}`,body);
+ async function submit(op,tool,body,signal){
+  const {status,data,retryAfterMs}=await call(op,'POST',`/tools/${tool}`,body,signal);
   const upstreamCode=upstreamCodeOf(data),requestId=requestIdOf(data);
-  if(status<200||status>299||data?.success===false)throw new MediaKitError(op,classify(status,data),{status,upstreamCode,requestId,uncertain:status===504});
+  if(status<200||status>299||data?.success===false)throw new MediaKitError(op,classify(status,data),{status,upstreamCode,requestId,retryAfterMs,uncertain:status===504});
   const taskId=typeof data?.task_id==='string'?data.task_id:'';
   if(!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new MediaKitError(op,'bad_response',{status,requestId,uncertain:true});
   return {taskId};
@@ -112,21 +119,21 @@ export function createMediaKit(options){
  return {
   /**
    * Submit a standard-version upscale (`POST /tools/enhance-video`). The result video has no audio track; the client puts the original audio back.
-   * @param input `{videoUrl, resolution?, clientToken?}`: `videoUrl` is a public or presigned http(s) URL that must stay valid while the task queues; `clientToken` (≤64 printable ASCII) makes MediaKit deduplicate the submit.
+   * @param input `{videoUrl, resolution?, clientToken?, signal?}`: `videoUrl` is a public or presigned http(s) URL that must stay valid while the task queues; `clientToken` (≤64 printable ASCII) makes MediaKit deduplicate the submit.
    * @returns `{taskId}`.
    */
-  async submitUpscale({videoUrl:url,resolution:target=resolution,clientToken:token}={}){
+  async submitUpscale({videoUrl:url,resolution:target=resolution,clientToken:token,signal}={}){
    if(!MEDIAKIT_RESOLUTIONS.includes(target))throw new MediaKitError('submitUpscale','bad_request');
    const body={video_url:videoUrl(url,'submitUpscale'),scene,resolution:target},dedupe=clientToken(token,'submitUpscale');
    if(dedupe)body.client_token=dedupe;
-   return submit('submitUpscale',TOOLS.upscale,body);
+   return submit('submitUpscale',TOOLS.upscale,body,signal);
   },
   /**
    * Submit a fine subtitle erase (`POST /tools/erase-video-subtitle-pro`, model v5.6, mode Text). Without `region` MediaKit finds text in the whole frame.
-   * @param input `{videoUrl, region?, clientToken?}`; `region` is `{x, y, w, h}` in 0–1 frame ratios (left-top corner plus size) or an array of up to 20 such boxes.
+   * @param input `{videoUrl, region?, clientToken?, signal?}`; `region` is `{x, y, w, h}` in 0–1 frame ratios (left-top corner plus size) or an array of up to 20 such boxes.
    * @returns `{taskId}`.
    */
-  async submitErase({videoUrl:url,region,clientToken:token}={}){
+  async submitErase({videoUrl:url,region,clientToken:token,signal}={}){
    const body={video_url:videoUrl(url,'submitErase'),model_version:ERASE_MODEL,mode:'Text'},dedupe=clientToken(token,'submitErase');
    if(region!==undefined&&region!==null){
     const boxes=Array.isArray(region)?region:[region];
@@ -134,20 +141,21 @@ export function createMediaKit(options){
     body.erase_ratio_location=boxes.map(ratioBox);
    }
    if(dedupe)body.client_token=dedupe;
-   return submit('submitErase',TOOLS.erase,body);
+   return submit('submitErase',TOOLS.erase,body,signal);
   },
   /**
    * Poll one task (`GET /tasks/{id}`). MediaKit states `running`/`completed`/`failed` map to `running`/`succeeded`/`failed`; queue-like states map to `queued`.
    * A rejection is a failed poll, not a failed task: `not_found` (404; Jingliu treated 3 in a row as lost), `auth`, `throttled`, `unavailable`, `timeout`, `network`, `bad_response`.
    * @param kind `upscale|erase` (both use the same endpoint).
    * @param taskId Task id from the submit.
+   * @param options Optional cancellation signal.
    * @returns `{state, unconfirmed?, progress?, resultUrl?, resultExpiresAt?, durationSec?, error?, errorCode?}`. An unfamiliar status, error or conflicting task ID marks the in-progress state `unconfirmed`. Copy the temporary `resultUrl` (valid ~24 h) with TOS fetch and never log it. `durationSec` is the output duration. `progress` is 0–1 when reported.
    */
-  async status(kind,taskId){
+  async status(kind,taskId,{signal}={}){
    if(!Object.hasOwn(TOOLS,kind)||typeof taskId!=='string'||!/^[A-Za-z0-9._:-]{1,200}$/.test(taskId))throw new MediaKitError('status','bad_request');
-   const {status,data}=await call('status','GET',`/tasks/${encodeURIComponent(taskId)}`);
+   const {status,data,retryAfterMs}=await call('status','GET',`/tasks/${encodeURIComponent(taskId)}`,undefined,signal);
    if(status===410)return {state:'failed',error:shortText(data)||'TaskCanceled',errorCode:upstreamCodeOf(data)??'TaskCanceled'};
-   if(status<200||status>299||data?.success===false)throw new MediaKitError('status',classify(status,data),{status,upstreamCode:upstreamCodeOf(data),requestId:requestIdOf(data)});
+   if(status<200||status>299||data?.success===false)throw new MediaKitError('status',classify(status,data),{status,upstreamCode:upstreamCodeOf(data),requestId:requestIdOf(data),retryAfterMs});
    if(!data)throw new MediaKitError('status','bad_response',{status});
    const raw=typeof data.status==='string'?data.status.trim().toLowerCase():'';
    const out={};
@@ -158,7 +166,7 @@ export function createMediaKit(options){
     if(!/^https?:\/\//i.test(url))return {state:'failed',error:'completed without a result URL',errorCode:'NoResultUrl'};
     out.state='succeeded';out.resultUrl=url;
     const duration=Number(result.duration);
-    if(result.duration!==undefined&&Number.isFinite(duration)&&duration>=0)out.durationSec=duration;
+    if(result.duration!=null&&Number.isFinite(duration)&&duration>0)out.durationSec=duration;
     const expires=Number(data.expires_at);
     out.resultExpiresAt=Number.isSafeInteger(expires)&&expires>0?expires*1000:now()+24*3600_000;
     delete out.progress;
