@@ -13,3 +13,15 @@ export function quoteToComposer(actions, sessionId, citation) {
   const { label, title, detail, body = '', text } = citation
   return actions.quote(sessionId, text, { summary: { label, title, ...(detail === undefined ? {} : { detail }), body } })
 }
+
+/**
+ * Insert a card's complete citation into the existing session composer.
+ * @param {{ insertQuote?: (text: string, summary: object) => boolean } | undefined} input - Session composer actions.
+ * @param {{ label: string, title: string, detail?: string, body?: string, text: string }} citation - Card citation.
+ * @returns {boolean} Whether the composer accepted the citation.
+ */
+export function quoteToInput(input, citation) {
+  if (typeof input?.insertQuote !== 'function') return false
+  const { label, title, detail, body = '', text } = citation
+  return input.insertQuote(text, { label, title, ...(detail === undefined ? {} : { detail }), body }) === true
+}

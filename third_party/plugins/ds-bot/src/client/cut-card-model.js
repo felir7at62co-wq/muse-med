@@ -137,7 +137,8 @@ export function regenerateText(request, packages = []) {
 }
 
 /**
- * What the composer shows when a segment is to be made again, and what the Bot reads once the person has written how to change it:
+ * What the composer shows when a segment is to be made again (the shot card's 再出一版 sends `again` with the selected `ranges`), and
+ * what the Bot reads once the person has written how to change it:
  * the episode and segment, where it lies in the edit, its shots and packages, its subtitle lines, and the request to change the shots'
  * prompts as the person says and make the segment again, with the price confirmed first.
  * @param {string} project - The project folder.
@@ -147,11 +148,13 @@ export function regenerateText(request, packages = []) {
  *   toMs?: number, lines?: readonly string[], place?: { project_id: string, episode_id: string, shot_ids: readonly string[] } }} request -
  *   What the card asked for; `atMs` and `toMs` are on the edited timeline.
  * @param {readonly number[]} [packages] - The video packages the shots are in, when known.
+ * @param {readonly { id: string, package?: number }[]} [shots] - The shots of the episode, which say the package of each segment of 再出一版.
  * @returns {{ label: string, title: string, detail: string, body: string, text: string }} The composer summary and the text for the Bot.
  */
-export function regenerationQuote(project, request, packages = []) {
+export function regenerationQuote(project, request, packages = [], shots = []) {
   const episode = `第 ${request.episode} 集`
   if (request.place !== undefined) return shotsQuote(project, request, episode)
+  if (request.again === true && Array.isArray(request.ranges) && request.ranges.length > 0) return againQuote(project, request, episode, shots)
   const part = request.index === undefined ? `片段 ${request.segment}` : `第 ${request.index} 段`
   const range = request.atMs === undefined || request.toMs === undefined ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`
   const lines = request.lines ?? []
@@ -168,6 +171,7 @@ export function regenerationQuote(project, request, packages = []) {
 /** {@link regenerationQuote} for a run of shots of a video project. */
 function shotsQuote(project, request, episode) {
   const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place
+  if (request.ranges !== undefined) return selectedShotsQuote(project, request, episode, request.again === true)
   const count = shotIds.length
   const part = request.index === undefined ? `${count} 个镜头` : count > 1 ? `第 ${request.index}–${request.index + count - 1} 段` : `第 ${request.index} 段`
   const range = request.atMs === undefined || request.toMs === undefined ? '' : `剪辑后的 ${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒，`
@@ -180,6 +184,79 @@ function shotsQuote(project, request, episode) {
   ]
   const title = `${episode} · ${part} · 引用`
   return { label: title, title, detail: `${secondsText(request.ms)} 秒`, body: '', text: text.join('\n') }
+}
+
+/** One composer reference containing the actual selected clips and no intervening shots; `again` asks for a new version of each. */
+function selectedShotsQuote(project, request, episode, again = false) {
+  const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place
+  const ranges = request.ranges
+  const unique = values => [...new Set(values)]
+  if (!Array.isArray(ranges) || ranges.length === 0 || ranges.some(range => !Array.isArray(range.shots) || range.shots.length !== 1
+    || typeof range.shots[0] !== 'string' || !Number.isSafeInteger(range.index) || range.index < 1
+    || ![range.atMs, range.toMs, range.srcInMs, range.srcOutMs].every(Number.isFinite)
+    || range.atMs < 0 || range.toMs <= range.atMs || range.srcInMs < 0 || range.srcOutMs < range.srcInMs
+    || typeof range.src !== 'string' || !Array.isArray(range.lines) || range.lines.some(line => typeof line !== 'string')
+    || (range.clipId !== undefined && !/^cl_[0-9a-f]{16}$/u.test(range.clipId)))) throw new Error('剪辑卡选中范围不完整')
+  const ids = unique(ranges.flatMap(range => range.shots))
+  if (!Array.isArray(shotIds) || ids.length !== shotIds.length || ids.some((id, index) => id !== shotIds[index])
+    || !Array.isArray(request.shots) || ids.length !== request.shots.length || ids.some((id, index) => id !== request.shots[index])) {
+    throw new Error('剪辑卡的镜头范围不一致')
+  }
+  const total = ranges.reduce((sum, range) => sum + range.toMs - range.atMs, 0)
+  const parts = ranges.map(range => {
+    const source = range.src === '' ? '当前没有可播放版本' : `源文件 ${pathOfVideo(range.src)}，文件时间 ${range.srcInMs}–${range.srcOutMs} 毫秒`
+    const clip = range.clipId === undefined ? '' : `，视频项目片子 ${range.clipId}`
+    const lines = range.lines.length === 0 ? '这段没有字幕' : `字幕 ${range.lines.join(' / ')}`
+    return `第 ${range.index} 段 · 镜头 ${range.shots.join('、')} · 剪辑 ${range.atMs}–${range.toMs} 毫秒 · ${source}${clip} · ${lines}`
+  })
+  const text = [
+    `【剪辑卡·${again ? '再出一版' : '引用'}】${episode} · 已选 ${ranges.length} 段，合计 ${total} 毫秒`,
+    `项目：${project}`,
+    `视频项目 ${projectId} · 分集 ${episodeId} · 镜头 ${ids.join('、')}`,
+    ...parts,
+    ...(again ? [AGAIN] : []),
+    '仅处理以上列明的镜头和范围，不纳入未选镜头。这里的时间是现有剪辑范围，不是生成时长；如需生成，按模型支持的时长分别处理不相邻的镜头，保留原片，先报价并使用原有确认。',
+  ]
+  const title = `${episode} · ${ranges.length} 段 · ${again ? '再出一版' : '引用'}`
+  return { label: title, title, detail: `${secondsText(total)} 秒`, body: '', text: text.join('\n') }
+}
+
+/** What 再出一版 asks of the Bot, besides the facts of the selection. */
+const AGAIN = '用户要以上每个镜头再出一版：他在这条引用后面写的话就是怎么改，照着改这些镜头原来的提示词再生成；他没写要求，就先问他想怎么改，不要直接提交。原来的版本留着，新版本做好后用户在剪辑卡里对比，自己决定用不用。'
+
+/** One line per selected range of a project folder's cut: its place in the edit, its picture and its lines. */
+function rangeLines(ranges) {
+  return ranges.map((range) => {
+    const shots = range.shots.length === 0 ? '' : ` · 镜头 ${range.shots.join('、')}`
+    const source = range.src === '' ? '还没有画面' : `画面来源 ${pathOfVideo(range.src)} 的 ${secondsText(range.srcInMs)}–${secondsText(range.srcOutMs)} 秒`
+    const lines = range.lines.length === 0 ? '这段没有字幕' : `字幕 ${range.lines.join(' / ')}`
+    return `第 ${range.index} 段${shots} · 剪辑后的 ${secondsText(range.atMs)}–${secondsText(range.toMs)} 秒 · ${source} · ${lines}`
+  })
+}
+
+/** 再出一版 of the selected shots of a project folder: their ranges, the wish, and one request per production segment they are in. */
+function againQuote(project, request, episode, shots) {
+  const ranges = request.ranges
+  const total = ranges.reduce((sum, range) => sum + range.toMs - range.atMs, 0)
+  // The folder's pipeline makes a whole production segment again; each segment of the selection is asked for once.
+  const segments = []
+  for (const range of ranges) {
+    const segment = range.segment ?? request.segment
+    const had = segments.find(item => item.segment === segment)
+    const ms = range.segmentMs ?? range.toMs - range.atMs
+    if (had === undefined) segments.push({ segment, shots: [...range.shots], ms })
+    else had.shots.push(...range.shots.filter(shot => !had.shots.includes(shot)))
+  }
+  const text = [
+    `【剪辑卡·再出一版】${episode} · 已选 ${ranges.length} 段，剪辑后共 ${secondsText(total)} 秒`,
+    `项目：${project}`,
+    ...rangeLines(ranges),
+    AGAIN,
+    '只处理以上列明的镜头，不碰没选的镜头。',
+    ...segments.map(item => regenerateText({ episode: request.episode, segment: item.segment, shots: item.shots, ms: item.ms }, packagesOf(shots, item.shots))),
+  ]
+  const title = `${episode} · ${ranges.length} 段 · 再出一版`
+  return { label: title, title, detail: `${secondsText(total)} 秒`, body: '', text: text.join('\n') }
 }
 
 /**
@@ -218,11 +295,15 @@ const secondsText = ms => (ms / 1000).toFixed(1)
  * which stretch is meant.
  * @param {string} project - The project folder.
  * @param {{ episode: number, segment?: string, index?: number, fromMs: number, toMs: number, src?: string, srcInMs?: number, srcOutMs?: number,
- *   lines: readonly string[], shots: readonly string[] }} request - What the card cited.
+ *   lines: readonly string[], shots: readonly string[], ranges?: readonly object[], place?: object }} request - What the card cited; the shot
+ *   card adds every selected range, and the place of a video project's shots.
  * @returns {{ label: string, title: string, detail: string, body: string, text: string }} The composer summary and the text for the Bot.
  */
 export function citation(project, request) {
   const episode = `第 ${request.episode} 集`
+  // The shot card quotes what is selected: the shots of a video project with their ids, or several stretches of a folder's cut.
+  if (Array.isArray(request.ranges) && request.place !== undefined) return selectedShotsQuote(project, request, episode)
+  if (Array.isArray(request.ranges) && request.ranges.length > 1) return rangesCitation(project, request, episode)
   const part = request.index === undefined ? '整集' : `第 ${request.index} 段`
   const range = `${secondsText(request.fromMs)}–${secondsText(request.toMs)}`
   const cutFile = `${project.replace(/[\\/]+$/u, '')}/exports/cut/ep${String(request.episode).padStart(2, '0')}/cut.json`
@@ -236,4 +317,19 @@ export function citation(project, request) {
     ...(request.lines.length === 0 ? ['这段没有字幕'] : [`这段字幕：${request.lines.join(' / ')}`]),
   ]
   return { label: `${episode} · ${part}`, title: `${episode} · ${part}`, detail: `${range} 秒`, body: '', text: lines.join('\n') }
+}
+
+/** {@link citation} of several stretches of a project folder's cut that need not lie next to each other. */
+function rangesCitation(project, request, episode) {
+  const total = request.ranges.reduce((sum, range) => sum + range.toMs - range.atMs, 0)
+  const cutFile = `${project.replace(/[\\/]+$/u, '')}/exports/cut/ep${String(request.episode).padStart(2, '0')}/cut.json`
+  const text = [
+    `【剪辑卡引用】${episode} · 已选 ${request.ranges.length} 段，剪辑后共 ${secondsText(total)} 秒`,
+    `项目：${project}`,
+    `剪辑：${cutFile}（用户在卡片里剪过才有）`,
+    ...rangeLines(request.ranges),
+    '只说以上列明的镜头和范围，没选的镜头不算在内。',
+  ]
+  const title = `${episode} · ${request.ranges.length} 段`
+  return { label: title, title, detail: `${secondsText(total)} 秒`, body: '', text: text.join('\n') }
 }
