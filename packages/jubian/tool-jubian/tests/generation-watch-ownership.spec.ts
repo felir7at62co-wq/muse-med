@@ -401,11 +401,15 @@ it('retains a checkpoint for review when another Host moves its keys between obs
   const fetch = vi.fn(async () => { throw new Error('Ambiguous ownership must not call the provider') })
   const deliver = vi.fn(async () => 'settled' as const)
   const warn = vi.fn()
+  let firstPollCompleted = false
   const runtime = new GenerationWatchRuntime({ store,
     client: new JubianClient({ credential: async () => 'fixture', fetch }),
     ledger: new JubianLedger({ root: join(root, 'ledger') }), deliver, warn,
     watchTimeoutMs: 5000, watchPollIntervalMs: 20,
-    withoutInitiator: async (operation) => { await operation() } })
+    withoutInitiator: async (operation) => {
+      await operation()
+      firstPollCompleted = true
+    } })
   // oxlint-disable-next-line typescript/unbound-method -- The race calls the real method with its Store receiver.
   const observed = GenerationWatchStore.prototype.mayObserve
   let raced = false
@@ -423,8 +427,9 @@ it('retains a checkpoint for review when another Host moves its keys between obs
   try {
     await store.create(original)
     runtime.start()
-    await vi.waitFor(async () => { expect((await store.load(original.id))?.reviewRequired).toBe(true) })
+    await vi.waitUntil(() => firstPollCompleted, { timeout: 10_000 })
     await runtime.close()
+    expect((await store.load(original.id))?.reviewRequired).toBe(true)
     expect(raced).toBe(true)
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/ambiguous ownership/u), expect.any(GenerationWatchOwnershipConflict))
     expect(deliver).not.toHaveBeenCalled()
