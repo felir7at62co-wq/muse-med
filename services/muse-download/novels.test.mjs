@@ -62,7 +62,13 @@ test('same-user retries are idempotent; verified TXT stays private until its own
   assert.equal(bytes.length, link.bytes);
   assert.equal(link.expires_at <= Date.now() + 30000, true);
   assert.equal((await fetch(`http://127.0.0.1:${s.port}${url.pathname}`)).status, 200, 'a copied bearer link is usable within its lifetime');
-  assert.equal((await fetch(`http://127.0.0.1:${s.port}${url.pathname.slice(0, -1)}z`)).status, 403);
+  // Change a full byte. The last base64url character can contain unused bits.
+  const [prefix, encoded] = url.pathname.split(".");
+  const changed = Buffer.from(encoded, "base64url");
+  changed[0] ^= 1;
+  const modified = prefix + "." + changed.toString("base64url");
+  assert.notEqual(modified, url.pathname);
+  assert.equal((await fetch(`http://127.0.0.1:${s.port}${modified}`)).status, 403);
   const text = JSON.stringify({opened, done, links, logs});
   for (const privateValue of [s.directory, '/offline/python', NOVEL_FIXTURE.chapters[0].body, 'device_id', 'outputDir']) assert.equal(text.includes(privateValue), false);
   for (const action of ['job', 'stop', 'links']) {
