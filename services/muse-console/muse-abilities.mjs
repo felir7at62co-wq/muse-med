@@ -203,8 +203,8 @@ export const MONEY_UNIT='fen';
 /** Longest `q` and largest page of `data.adx`, the same as the desktop `data_station_adx_board`. */
 const ADX_QUERY_MAX=100,ADX_PAGE_MAX=50;
 /** What a failed ADX collection means, by the station's reason code (the desktop tool's wording). */
-const ADX_FAILURES={'login-expired':'ADX 登录已过期，要管理员在管理台「连接器」里重新保存 ADX 的 Cookie',network:'服务器连不上 ADX','vpn-down':'ADX 的 VPN 没连上',
- 'vpn-auth':'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「连接器」里核对','access-denied':'ADX 拒绝了这次访问','risk-control':'ADX 要求检查账号安全，要管理员处理',
+const ADX_FAILURES={'login-expired':'ADX 登录已过期，要管理员在管理台「数据 → 设置」里重新保存 ADX 的 Cookie',network:'服务器连不上 ADX','vpn-down':'ADX 的 VPN 没连上',
+ 'vpn-auth':'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「数据 → 设置」里核对','access-denied':'ADX 拒绝了这次访问','risk-control':'ADX 要求检查账号安全，要管理员处理',
  'rate-limited':'ADX 限制了访问频率','site-changed':'ADX 页面变了，采集读不出榜单，要开发处理',incomplete:'这次榜单没有读完整'};
 
 /** What Muse is told with a page fewer people than everyone may read (owner 12-04: 主人的页也上服务器，防转给别人). */
