@@ -774,6 +774,55 @@ it.each([
   expect(state(message).grant).toEqual({ kind: 'episodes', first, last, pack: null })
 })
 
+it('keeps progress checks neutral across replay and never revives stopped work', async () => {
+  const root = await ledger()
+  const original = state('暂停第81集', state('继续做80-120集'))
+  const pay = (current: State, episode: number) => assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode }, root)
+  for (const text of ['现在做到哪了', '不打断你，问一下进度', '还有几集没做完？', '第80集现在做得怎么样了？', '第121集做得怎么样了']) {
+    const current = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(state(text, original))))
+    expect(current).toEqual(original)
+    await expect(pay(current, 80)).resolves.toBeUndefined()
+    await expect(pay(current, 81)).rejects.toThrow()
+    await expect(pay(current, 121)).rejects.toThrow()
+    expect(state(text).grant).toBeNull()
+    expect(state(text, state('暂停', original)).grant).toBeNull()
+  }
+  for (const text of ['问一下进度，先停一下', '现在做到哪了？等我确认', '还有几集没做完？只改分镜']) {
+    await expect(pay(state(text, original), 80)).rejects.toThrow()
+  }
+})
+
+it('accepts explicit packs and card lists without broadening the order', async () => {
+  const root = await ledger()
+  const pay = (current: State, pack: number, storyboardId: number) => assertPaidVideoIntent(ctx, projection(current),
+    operator, { ...board, episode: 11, pack, storyboardId }, root)
+  for (const text of ['只提交第11集第2包', '只提交第11集P2', '请把第11集第2包提交']) {
+    const current = state(text)
+    expect(current.grant).toEqual({ kind: 'episodes', first: 11, last: 11, pack: 2 })
+    await expect(pay(current, 2, 123)).resolves.toBeUndefined()
+    await expect(pay(current, 3, 124)).rejects.toThrow()
+  }
+  for (const text of ['帮忙提交分镜卡123、124', '提交分镜卡123 和 124', '提交分镜卡123及124']) {
+    const current = state(text)
+    await expect(pay(current, 2, 123)).resolves.toBeUndefined()
+    await expect(pay(current, 3, 124)).resolves.toBeUndefined()
+    await expect(pay(current, 4, 125)).rejects.toThrow()
+  }
+  for (const text of ['只提交第11集P2吗？', '帮忙提交分镜卡123和124先报价', '提交分镜卡123和', '只提交第11集第2包，先别生成']) {
+    expect(state(text).grant).toBeNull()
+  }
+})
+
+it('separates a trial, a reference request and an explicit reference generation order', () => {
+  for (const text of ['先出第11集看看效果再说', '第11集先帮我出一下', '按1:1复刻第11到15集，先生成第11集看看']) {
+    expect(state(text).grant).toEqual({ kind: 'episodes', first: 11, last: 11, pack: null })
+  }
+  expect(state('按1:1复刻第6到15集并生成视频').grant).toMatchObject({ first: 6, last: 15 })
+  const request = state('按1:1复刻第6到15集')
+  expect(request.grant).toBeNull()
+  expect(request.clarify).toMatchObject({ first: 6, last: 15 })
+})
+
 it('preserves the exact list and clears generation intent on an edit-only followup', async () => {
   const only = state('生成第6、8、10集')
   expect(only.grant).toEqual({ kind: 'episodes', first: 6, last: 10, pack: null, only: [6, 8, 10] })
