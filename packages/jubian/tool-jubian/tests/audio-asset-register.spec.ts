@@ -1,4 +1,5 @@
 /** Voice registration preserves claims and reconciles only complete, stable inventories. */
+import { createHash } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -58,6 +59,16 @@ it.each(['invalid', 'http://media.example/voice.wav', 'https://name:secret@media
   await expect(registerAudioAsset(f.client, f.ledger, { ...args, asset_url: url }, limits))
     .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
   expect(f.requests).toEqual([])
+})
+
+it('holds a quarantined voice before registration even after URL renewal', async () => {
+  const client = await fixture()
+  vi.stubEnv('MUSE_HELD_AUDIO_URL_SHA256', createHash('sha256').update(args.asset_url).digest('hex'))
+  try {
+    await expect(registerAudioAsset(client.client, client.ledger, { ...args, asset_url: args.asset_url + '?Expires=2' }, limits))
+      .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail: '音频来源已隔离，停止登记、绑定及生成。请核验新回片的对白来源，不要改名重传。' })
+    expect(client.requests).toEqual([])
+  } finally { vi.unstubAllEnvs() }
 })
 
 it('rejects an empty voice name and a claimed key belonging to another request', async () => {

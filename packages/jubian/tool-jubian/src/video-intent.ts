@@ -299,10 +299,10 @@ function command(text: string): Grant | null {
   if (exact && Number.isSafeInteger(Number(exact[1])) && Number(exact[1]) > 0) {
     return { kind: action.startsWith('重试') ? 'retry' : 'storyboard', id: Number(exact[1]) }
   }
-  const cards = /^(?:只|仅)?提交(?:生成)?分镜卡\s*/u.exec(action)
+  const cards = /^(?:帮忙\s*)?(?:只|仅)?提交(?:生成)?分镜卡\s*/u.exec(action)
   if (cards) {
     const list = action.slice(cards[0].length)
-    const ids = listedIds(list.split(/(?:[、,]|\r?\n)\s*(?:提交(?:生成)?分镜卡)?/u), /^#?(\d+)$/u)
+    const ids = listedIds(list.split(/(?:[、,和及与]|\r?\n)\s*(?:提交(?:生成)?分镜卡)?/u), /^#?(\d+)$/u)
     return ids && { kind: 'storyboards', ids }
   }
   const shot = /^(?:先)?(?:只|仅)?(?:跑|提交生成|提交|生成)\s*(?:ep)?(\d+)[- ]?p(\d+)$/iu.exec(action)
@@ -315,7 +315,7 @@ function command(text: string): Grant | null {
   const selection = episodeOrder(action)
   if (selection) return selection
   const subject = '第?\\s*0*(\\d+)\\s*集(?:第\\s*(\\d+)\\s*(?:镜|包)|[ -]*P(\\d+))'
-  const generate = '(?:生成(?:视频)?|制作(?:成片)?|提交(?:视频)?生成|生出来|做成成片|做完|做)'
+  const generate = '(?:生成(?:视频)?|制作(?:成片)?|提交(?:(?:视频)?生成)?|生出来|做成成片|做完|做)'
   const prefix = '^(?:全自动|无人值守|自动)?\\s*(?:直接|继续|先只|先|只)?\\s*'
   const sample = '(?:\\s*看(?:看|1下)?效果)?'
   const match = new RegExp(prefix + '(?:把|将)?\\s*' + subject + '\\s*' + generate + '(?:1下)?' + sample + '$', 'iu').exec(action)
@@ -612,7 +612,7 @@ function continuationEpisode(text: string): number | undefined {
 
 function preservesVideoIntent(text: string, active: boolean): boolean {
   if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)) return true
-  const clauses = text.replace(/^(?:不打断|不打斷|请问|請問|想问1下)[\s,]*/u, '')
+  const clauses = text.replace(/^不打[断斷]你?[\s,]*/u, '').replace(/^(?:请问|請問|想?问1下)[\s,]*/u, '')
     .split(/[\n,、。.!?~;…]+/u).map(value => value.trim()).filter(Boolean)
   if (!clauses.length) return false
   const status = /^(?:现在|現在|目前|当前|當前)?(?:什么进度|進度|进度|到哪1?步|还有多久|還有多久|还要多久|還要多久|怎么样|怎麼樣)(?:呢|如何|怎么样|怎麼樣|到哪)?了?$/u
@@ -620,8 +620,9 @@ function preservesVideoIntent(text: string, active: boolean): boolean {
   const feedback = /^(?:你?收到(?:了?[吗嗎]|没|沒)|能正常提交[吗嗎]|好[的哒]?|收到|明白了?|谢谢你?|謝謝你?|辛苦了)$/u
   const english = /^(?:how(?:'s| is) (?:it going|the progress)|any updates?|is (?:this|that) (?:ok|okay|fine)|thanks?|thank you)$/iu
   const japanese = /^(?:これで(?:いい|大丈夫)ですか|進捗はどうですか)$/u
+  const progress = /^(?:第\s*\d+\s*集\s*)?(?:现在|目前|当前)?(?:做到哪(?:里|1步)?了?|做得怎么样了?|还有几集没做完)(?:呢|啊)?$/u
   return clauses.every(clause => status.test(clause)
-    || active && (wording.test(clause) || feedback.test(clause) || english.test(clause) || japanese.test(clause)))
+    || active && (progress.test(clause) || wording.test(clause) || feedback.test(clause) || english.test(clause) || japanese.test(clause)))
 }
 
 function episodeBatch(text: string) {
@@ -640,7 +641,7 @@ function episodeBatch(text: string) {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 20,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 21,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),

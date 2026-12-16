@@ -2,6 +2,7 @@
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { encodeVoiceSlot } from './voice-slot.ts'
+import { assertAudioNotHeld } from './audio-source.ts'
 import { getAudioAsset, listAudioAssets } from './audio-asset-read.ts'
 import type { AudioAsset } from './audio-asset-read.ts'
 import type { AudioReferenceScanOptions } from './audio-asset-delete.ts'
@@ -187,6 +188,7 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     || prior.request_sha256 !== bodyHash(body))) {
     throw new JubianError('CONTRACT_CHANGED', 'Idempotency key belongs to a different audio registration request')
   }
+  if (prior === undefined) assertAudioNotHeld(args.asset_url)
   const before = prior === undefined ? await inventory(client, args.script_id, limits) : []
   if (prior === undefined) {
     prior = await ledger.find(key)
