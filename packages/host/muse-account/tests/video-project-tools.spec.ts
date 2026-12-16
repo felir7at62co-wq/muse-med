@@ -89,6 +89,21 @@ it('reads projects, episodes and clip links for the cut card, and turns a refusa
   expect(videoProject.mock.calls.map(call => call[1])).toEqual([`episodes/${E}/shots`, `projects/${P}`])
 })
 
+it('uses the existing gateway routes to list and choose one shot version under the signed-in account', async () => {
+  const videoProject = vi.fn(async (_method: string, _path: string, _body?: object, _signal?: AbortSignal) =>
+    ({ status: 200, body: { ok: true } }))
+  const reader = videoProjectReader({ videoProject })
+  expect(await reader.clips(S)).toEqual({ ok: true })
+  expect(await reader.choose(S, C)).toEqual({ ok: true })
+  expect(videoProject.mock.calls.map(call => call.slice(0, 3))).toEqual([
+    ['GET', `clips?shot=${S}&limit=500`, undefined], ['POST', `shots/${S}/choose`, { clip_id: C }],
+  ])
+  await expect(reader.choose('../wrong', C)).rejects.toMatchObject({ code: 'invalid-input' })
+  expect(videoProject).toHaveBeenCalledTimes(2)
+  const refused = videoProjectReader({ videoProject: async () => ({ status: 403, body: { reason: '无权选择' } }) })
+  await expect(refused.choose(S, C)).rejects.toMatchObject({ code: 'forbidden', reason: '无权选择' })
+})
+
 it('guides oversized episode reads to shot pages and passes the continuation cursor', async () => {
   const cursor = `${E}.9.8`
   const page = { episode_id: E, number: 1, shots: [{ id: S }], next_cursor: cursor }

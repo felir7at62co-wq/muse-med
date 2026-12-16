@@ -96,7 +96,7 @@ export function videoProjectRoute(args: VideoProjectArgs): Route {
   }
 }
 
-/** The reads the desktop cut card makes of video projects through the current login; provided as `museVideoProjects`. */
+/** The desktop cut card’s video-project access through the current login; provided as `museVideoProjects`. */
 export interface MuseVideoProjectReader {
   /** One project with its episodes summarised. */
   project(id: string, signal?: AbortSignal): Promise<unknown>
@@ -104,10 +104,14 @@ export interface MuseVideoProjectReader {
   episode(id: string, signal?: AbortSignal): Promise<unknown>
   /** A signed link to our clip, or a 剧变 clip's task ids. */
   media(clipId: string, signal?: AbortSignal): Promise<unknown>
+  /** Clips covering one shot, at most 500 newest entries. */
+  clips(shotId: string, signal?: AbortSignal): Promise<unknown>
+  /** Choose one finished clip for one shot through the gateway. */
+  choose(shotId: string, clipId: string, signal?: AbortSignal): Promise<unknown>
 }
 
 /**
- * The cut card's reads over the gateway client.
+ * The cut card's video-project access over the gateway client.
  * @param client - The gateway client of the current login.
  * @returns The reader; a refusal throws `MuseGenerationError` with the gateway's reason.
  */
@@ -152,6 +156,14 @@ export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProj
     project: async (projectId, signal) => await read(`projects/${id(projectId, /^pj_[0-9a-f]{16}$/u)}`, signal),
     episode,
     media: async (clipId, signal) => await read(`clips/${id(clipId, /^cl_[0-9a-f]{16}$/u)}/media`, signal),
+    clips: async (shotId, signal) => await read(`clips?${new URLSearchParams({ shot: id(shotId, /^sh_[0-9a-f]{16}$/u), limit: '500' })}`, signal),
+    choose: async (shotId, clipId, signal) => {
+      const answer = await client.videoProject('POST', `shots/${id(shotId, /^sh_[0-9a-f]{16}$/u)}/choose`, { clip_id: id(clipId, /^cl_[0-9a-f]{16}$/u) }, signal)
+      if (answer.status === 200) return answer.body
+      const reason = typeof answer.body === 'object' && answer.body !== null && 'reason' in answer.body && typeof answer.body.reason === 'string'
+        ? answer.body.reason.slice(0, 160) : undefined
+      throw new MuseGenerationError(answer.status === 403 ? 'forbidden' : answer.status === 503 ? 'server-not-configured' : answer.status === 404 ? 'invalid-input' : 'unavailable', reason)
+    },
   }
 }
 
