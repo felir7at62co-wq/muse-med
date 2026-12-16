@@ -116,13 +116,14 @@ export interface MuseVideoProjectReader {
  * @returns The reader; a refusal throws `MuseGenerationError` with the gateway's reason.
  */
 export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProject'>): MuseVideoProjectReader {
-  const read = async (path: string, signal: AbortSignal | undefined): Promise<unknown> => {
-    const answer = await client.videoProject('GET', path, undefined, signal)
+  const bodyOf = (answer: { readonly status: number; readonly body: unknown }): unknown => {
     if (answer.status === 200) return answer.body
     const reason = typeof answer.body === 'object' && answer.body !== null && 'reason' in answer.body && typeof answer.body.reason === 'string'
       ? answer.body.reason.slice(0, 160) : undefined
     throw new MuseGenerationError(answer.status === 403 ? 'forbidden' : answer.status === 503 ? 'server-not-configured' : answer.status === 404 ? 'invalid-input' : 'unavailable', reason)
   }
+  const read = async (path: string, signal: AbortSignal | undefined): Promise<unknown> =>
+    bodyOf(await client.videoProject('GET', path, undefined, signal))
   const id = (value: string, pattern: RegExp): string => { if (!pattern.test(value)) throw new MuseGenerationError('invalid-input'); return value }
   const episode = async (episodeId: string, signal?: AbortSignal): Promise<unknown> => {
     const path = `episodes/${id(episodeId, EPISODE_ID)}`
@@ -157,13 +158,8 @@ export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProj
     episode,
     media: async (clipId, signal) => await read(`clips/${id(clipId, /^cl_[0-9a-f]{16}$/u)}/media`, signal),
     clips: async (shotId, signal) => await read(`clips?${new URLSearchParams({ shot: id(shotId, /^sh_[0-9a-f]{16}$/u), limit: '500' })}`, signal),
-    choose: async (shotId, clipId, signal) => {
-      const answer = await client.videoProject('POST', `shots/${id(shotId, /^sh_[0-9a-f]{16}$/u)}/choose`, { clip_id: id(clipId, /^cl_[0-9a-f]{16}$/u) }, signal)
-      if (answer.status === 200) return answer.body
-      const reason = typeof answer.body === 'object' && answer.body !== null && 'reason' in answer.body && typeof answer.body.reason === 'string'
-        ? answer.body.reason.slice(0, 160) : undefined
-      throw new MuseGenerationError(answer.status === 403 ? 'forbidden' : answer.status === 503 ? 'server-not-configured' : answer.status === 404 ? 'invalid-input' : 'unavailable', reason)
-    },
+    choose: async (shotId, clipId, signal) =>
+      bodyOf(await client.videoProject('POST', `shots/${id(shotId, /^sh_[0-9a-f]{16}$/u)}/choose`, { clip_id: id(clipId, /^cl_[0-9a-f]{16}$/u) }, signal)),
   }
 }
 
