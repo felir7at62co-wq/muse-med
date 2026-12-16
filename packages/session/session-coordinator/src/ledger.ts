@@ -1,5 +1,6 @@
 /** Validated durable task domain and revision helpers. */
 import { z } from 'zod'
+import { scheduledSchema } from './production-step.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
@@ -17,6 +18,7 @@ const assignment = z.object({
   revision: z.number().int().positive(), key: z.string().min(1), requestHash: z.string().regex(/^[a-f0-9]{64}$/u),
   instructions: z.string().min(1),
   reason: z.string().min(1), sourceSeq: z.number().int().nonnegative(), unattendedProduction: z.literal(true).optional(),
+  production: scheduledSchema.optional(),
   reconciliation: z.object({ throughSeq: z.number().int().nonnegative(), humanSeq: z.number().int().nonnegative(),
     humanMessageId: z.string().transform(value => brandString<MessageId>(value)) }).optional(),
   messageId: z.string().transform(value => brandString<MessageId>(value)),
@@ -30,6 +32,7 @@ const assignment = z.object({
   redispatch: z.object({ after: status }).optional(),
   attention: z.object({ reason: z.string().min(1), at: z.number() }).optional(),
 }).superRefine((value, refinement) => {
+  if (value.production && !value.unattendedProduction) refinement.addIssue({ code: 'custom', message: 'Missing unattended assignment' })
   const resumesOriginal = value.redispatch !== undefined && !value.createSession && value.messageId === value.briefId
   if (value.reconciliation === undefined && ((!resumesOriginal && value.forwardedIds.length === 0) || value.status === 'reconciling')) {
     refinement.addIssue({ code: 'custom', message: 'Ordinary assignments require forwarded human input' })
@@ -109,6 +112,7 @@ function reportFields(task: CoordinationTask, attempt: Assignment): Omit<ReportT
 export function routingTask(task: CoordinationTask): RoutingTask {
   const attempt = latest(task)
   return { ...reportFields(task, attempt),
+    ...attempt.production ? { production: attempt.production } : {},
     report: attempt.report === null ? null
       : { outcome: attempt.report.outcome, summary: attempt.report.summary, fileCount: attempt.report.files.length },
     ...(attempt.attention === undefined ? {} : { attention: attempt.attention }) }

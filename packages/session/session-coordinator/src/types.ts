@@ -3,6 +3,7 @@ import type { Branded } from '@deepseek-ai/dsh-brand'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { MessageId } from '@deepseek-ai/dsh-llm/brand'
 import type { ContextFormed } from '@deepseek-ai/dsh-llm'
+import type { ProductionStep, ScheduledStep } from './production-step.ts'
 
 /** Coordinator-owned goal identity, independent of the execution Session. */
 export type CoordinationTaskId = Branded<'CoordinationTaskId'>
@@ -33,6 +34,7 @@ export interface Assignment {
   readonly sourceSeq: number
   /** The verified current Main input explicitly asked to run this production without interactive questions. */
   readonly unattendedProduction?: true | undefined
+  readonly production?: ScheduledStep | undefined
   /** Existing worker input and log position recorded at reconciliation; reconciliation never replays its business command. */
   readonly reconciliation?: {
     readonly throughSeq: number
@@ -114,6 +116,8 @@ export interface ReportTask {
 
 /** Main's routing facts for one task's latest revision; receipts and report cards carry the presented file paths. */
 export interface RoutingTask {
+  readonly production?: ScheduledStep
+  readonly waitingFor?: string
   readonly id: CoordinationTaskId
   readonly title: string
   readonly revision: number
@@ -149,6 +153,7 @@ export interface CoordinationReport {
 
 /** Agent-selected routing decision. Omitted target creates an ordinary worker. */
 export interface DispatchRequest {
+  readonly production?: ProductionStep
   readonly key: string
   readonly title: string
   /** Main's short routing note; never human-authored requirements. */

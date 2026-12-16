@@ -7158,7 +7158,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Assignment',
-    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly unattendedProduction?: true | undefined;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
+    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly unattendedProduction?: true | undefined;\n    readonly production?: ScheduledStep | undefined;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
   },
   {
     name: 'AssignmentStatus',
@@ -10222,7 +10222,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'RoutingTask',
-    declaration: 'export interface RoutingTask {\n    readonly id: CoordinationTaskId;\n    readonly title: string;\n    readonly revision: number;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: AssignmentStatus;\n    readonly issue: string | null;\n    readonly warnings?: readonly string[];\n    readonly report: {\n        readonly outcome: WorkerReport[\'outcome\'];\n        readonly summary: string;\n        readonly fileCount: number;\n    } | null;\n    readonly attention?: TaskAttention;\n}',
+    declaration: 'export interface RoutingTask {\n    readonly production?: ScheduledStep;\n    readonly waitingFor?: string;\n    readonly id: CoordinationTaskId;\n    readonly title: string;\n    readonly revision: number;\n    readonly sessionId: SessionId;\n    readonly cwd: string;\n    readonly status: AssignmentStatus;\n    readonly issue: string | null;\n    readonly warnings?: readonly string[];\n    readonly report: {\n        readonly outcome: WorkerReport[\'outcome\'];\n        readonly summary: string;\n        readonly fileCount: number;\n    } | null;\n    readonly attention?: TaskAttention;\n}',
   },
   {
     name: 'RoutingTaskList',
@@ -10323,6 +10323,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ScheduleDeliveryRecord',
     declaration: 'export interface ScheduleDeliveryRecord extends ScheduleDeliveryReceipt {\n    readonly prompt?: string;\n}',
+  },
+  {
+    name: 'ScheduledStep',
+    declaration: 'export type ScheduledStep = z.infer<typeof scheduledSchema>;',
   },
   {
     name: 'ScheduleEditRequest',
