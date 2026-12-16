@@ -98,3 +98,32 @@ test('viewers: owner always, all and sees from a fresh file, owner only when mis
  assert.equal(await viewers.canSee('boss','z'),false,'invalid file: owner only, no last-good fallback');
  assert.equal(viewers.status().usable,false);
 });
+
+test('viewers: by default a withdrawn view ends within a second, and nothing is checked before the second is up',async t=>{
+ const root=await dir(t),file=join(root,'viewers.json');let clock=20_000_000;
+ const viewers=createViewers({file,now:()=>clock,onWarn:quiet});
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,all:[],sees:{lead:['a']}}));
+ assert.equal(await viewers.canSee('lead','a'),true);
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,all:[],sees:{lead:[]}}));
+ clock+=999;
+ assert.equal(await viewers.canSee('lead','a'),true,'inside the second: the copy in memory answers');
+ clock+=1;
+ assert.equal(await viewers.canSee('lead','a'),false,'one second after the last check: withdrawn');
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,all:[],sees:{lead:['a']}}));clock+=1000;
+ assert.equal(await viewers.canSee('lead','a'),true,'granted again a second later');
+ await writeFile(file,'not json at all, same file name');
+ clock+=500;
+ assert.equal(await viewers.canSee('lead','a'),true,'no check before the second is up');
+});
+
+test('stop list keeps its 30-second check',async t=>{
+ const root=await dir(t),file=join(root,'blocked.json');let clock=30_000_000;
+ const list=createStopList({file,now:()=>clock,onWarn:quiet});
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,blocked:[]}));
+ assert.equal(await list.check('u1'),null);
+ await writeFile(file,JSON.stringify({version:1,generated_at:clock,blocked:[{account:'u1'}]}));
+ clock+=1000;
+ assert.equal(await list.check('u1'),null,'a second later the stop list is not checked yet');
+ clock+=29000;
+ assert.ok(await list.check('u1'),'thirty seconds after the last check it is');
+});
