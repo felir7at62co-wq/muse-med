@@ -817,6 +817,44 @@ function page(args: MethodArgs): string {
   return `pageNum=${num}&pageSize=${size}`
 }
 
+async function storyboardWindow(client: JubianClient, scriptId: number, args: MethodArgs, signal?: AbortSignal) {
+  const { num, size } = pageSelection(args)
+  const start = (num - 1) * size, end = start + size
+  if (!Number.isSafeInteger(end)) throw new JubianError('INVALID_ARGUMENT', 'page offset exceeds safe integer range')
+  const read = async (width: number) => {
+    const rows: ReturnType<typeof readStoryboardPage>['rows'] = []
+    const seen = new Set<number>()
+    let total: number | null | undefined
+    for (let offset = start - start % width; offset < end; offset += width) {
+      signal?.throwIfAborted()
+      const result = await client.request({ method: 'GET',
+        path: `/aigc/storyboard/list?scriptId=${scriptId}&pageNum=${offset / width + 1}&pageSize=${width}` })
+      const current = readStoryboardPage(result.data, scriptId)
+      if (total !== undefined && total !== current.total) {
+        throw new JubianError('CONTRACT_CHANGED', '分镜总数变化，列表未核全；请重新读取，不要据此补建。')
+      }
+      total = current.total
+      if (current.rows.length > width || total !== null && current.rows.length !== Math.min(width, Math.max(0, total - offset))) {
+        throw new JubianError('CONTRACT_CHANGED', '分镜页长度与总数不符，不要按缺卡补建。')
+      }
+      for (const [index, row] of current.rows.entries()) {
+        if (seen.has(row.storyboard_id)) throw new JubianError('CONTRACT_CHANGED', '分镜页重复，不要按缺卡补建。')
+        seen.add(row.storyboard_id)
+        if (offset + index >= start && offset + index < end) rows.push(row)
+      }
+      if (current.rows.length < width || total === offset + width) break
+    }
+    return { total: total ?? null, rows }
+  }
+  const initial = Math.min(size, 100)
+  try { return await read(initial) }
+  catch (error) {
+    if (initial <= 20 || !(error instanceof JubianError) || error.code !== 'CONTRACT_CHANGED'
+      || !/^response body exceeded the \d+-byte cap$/u.test(error.detail ?? '')) throw error
+    return await read(20)
+  }
+}
+
 /**
  * Read provider catalogues with an optional deployment image-channel restriction.
  * @param client - Authenticated read transport.
@@ -1777,9 +1815,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
 
     case 'list': {
       const scriptId = positiveInteger(need(args.script_id, 'script_id'))
-      const result = await client.request({ method: 'GET',
-        path: `/aigc/storyboard/list?scriptId=${scriptId}&${page(args)}` })
-      return { storyboards: readStoryboardPage(result.data, scriptId), page_num: args.page_num ?? 1,
+      return { storyboards: await storyboardWindow(client, scriptId, args, deps.signal), page_num: args.page_num ?? 1,
         page_size: args.page_size ?? 20,
         next: '按 total 与分页读取当前项目；total 未返回时继续到空页。先按内容确定视频包，不按空卡数量分包，多余空卡保留不用。'
           + '再按分集选择已有视频卡，get 读取详情，'
