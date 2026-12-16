@@ -21,6 +21,7 @@ import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
+import { COVERAGE_TEST_TIMEOUT_ENV, parseCoverageTestTimeout } from '../../../../scripts/coverage-partitions.ts'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
@@ -456,6 +457,8 @@ it('submits a parallel episode list after a progress query without filling gaps 
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(2)
 })
 
+// Each submitted episode writes its own watch and budget records.
+const fullSeriesTimeout = Math.max(60_000, parseCoverageTestTimeout(process.env[COVERAGE_TEST_TIMEOUT_ENV]) ?? 0)
 it('submits each of the fifty explicitly requested source episodes once and leaves episode 51 untouched', async () => {
   const f = await host({ requireVideoIntent: true, recorded: false, numberedBoards: true, sourceEpisodes: 50,
     humanRequest: '按定稿剧本制作第 1 至 50 集并交付' })
@@ -474,7 +477,7 @@ it('submits each of the fifty explicitly requested source episodes once and leav
       expect(written()).toBe(50)
     }
   }
-}, 60_000)
+}, fullSeriesTimeout)
 
 async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId: number) {
   const reply = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
