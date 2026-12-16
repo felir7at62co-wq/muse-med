@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { uploadGeneratedSample } from '../src/reference.ts'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fixtureHistoryClient } from './fixtures/history-write-client.ts'
 import { tmpdir } from 'node:os'
@@ -180,6 +182,25 @@ describe('upload_reference', () => {
     expect(result).toMatchObject({ materialType: 'audio', audioDuration: 2, duration_verified: true, paidRequests: 0 })
     expect(JSON.stringify(result)).not.toContain('SECRETEXAMPLE')
   })
+
+  it.runIf(spawnSync('ffmpeg', ['-version'], { windowsHide: true }).status === 0)(
+    'extracts a generated sample from the verified track, checks holds and never reuploads a replay', async () => {
+      const clip = join(root, 'generated.mp4')
+      execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=s=64x64:d=3',
+        '-f', 'lavfi', '-i', 'sine=duration=3', '-map', '0:v', '-map', '1:a', clip], { windowsHide: true })
+      const bytes = await readFile(clip)
+      const stub = transport()
+      const seed = { token: 'fixture', startMs: 200, replay: false, at: new Date(), signal: new AbortController().signal }
+      const send = async (options = seed) => await uploadGeneratedSample(fixtureHistoryClient(), bytes, options, { fetch: stub.fetch })
+      const voice = await send()
+      expect(voice.audioDuration).toBe(2)
+      expect((await send({ ...seed, replay: true })).materialUrl).toBe(voice.materialUrl)
+      await expect(send({ ...seed, startMs: 2500 })).rejects.toThrow('不足两秒')
+      await expect(uploadGeneratedSample(fixtureHistoryClient(), Buffer.from('invalid'), seed)).rejects.toThrow()
+      vi.stubEnv('MUSE_HELD_MEDIA_SHA256', voice.sha256.slice(7))
+      try { await expect(send()).rejects.toThrow('未上传') } finally { vi.unstubAllEnvs() }
+      expect(stub.uploads).toHaveLength(1)
+    })
 
   it('uploads an already aligned image byte for byte and returns the material item', async () => {
     const png = pngHeader(1680, 944)

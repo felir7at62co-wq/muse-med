@@ -46,11 +46,14 @@ import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 // This suite isolates native dispatch; handoff process visibility has dedicated process tests.
 vi.mock('../../../../apps/desktop-host/src/workspace-handoff.ts', () => ({ assertWorkspaceMigrationHandoff: vi.fn(async () => undefined) }))
 import { bodyHash } from '../src/write.ts'
+import * as voiceEvidence from '../src/generated-voice.ts'
+import * as audioLibrary from '../src/audio-asset-register.ts'
 import { projectPreviewPath, resolveVideoSubmitPaths, sameFrozenPreview } from '../src/video-submit-paths.ts'
 
 const selection = { provider: 'mock', model: 'mock' }
 
 async function host(options: {
+  sourceVerification?: boolean
   recorded?: boolean
   missingSelection?: boolean
   reasoningEffort?: ReasoningEffortId
@@ -172,6 +175,7 @@ async function host(options: {
     { id: 'loop', name: 'cordis:loop', config: { agents: [] } },
     { id: 'controller', name: 'cordis:controller' },
     { id: 'jubian', name: 'cordis:jubian', config: { baseUrl, workspaceSecrets: false,
+      historicalVideoSourceVerification: options.sourceVerification ?? false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
       requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: options.videoBatchMaxItems ?? 2,
@@ -230,6 +234,28 @@ async function host(options: {
   return { ctx: current, root, project, requests, paidWrites, historicalTasks, agent, store, ledger, plan, invoke, workspace,
     directoryFiber, ownedFiber, board, model, coordinator }
 }
+
+it('delivers only a host-derived voice to the existing shared registration path', async () => {
+  const derived = { script_id: 2708, character_id: 'lead', voice_period_id: 'adult', asset_name: 'lead',
+    asset_url: 'https://example.invalid/sample.wav', idempotency_key: 'fixture' }
+  const prepare = vi.spyOn(voiceEvidence, 'generatedVoice').mockResolvedValue(derived)
+  const register = vi.spyOn(audioLibrary, 'registerAudioAsset').mockResolvedValue({ status: 'reuse_current' })
+  try {
+    vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
+    const { ctx, agent } = await host({ sourceVerification: true })
+    const run = (owned: boolean) => executeToolFixture(ctx, { callId: ToolCallId('voice-' + String(owned)), name: 'jubian_asset',
+      arguments: { method: 'register_generated_voice' }, signal: new AbortController().signal, ...owned ? { agent } : {} })
+    expect((await run(false)).isError).toBe(true)
+    expect(prepare).not.toHaveBeenCalled()
+    const response = await run(true)
+    expect(response.isError, JSON.stringify(response.content)).toBe(false)
+    expect(register.mock.calls[0]?.[2]).toEqual(derived)
+  } finally {
+    prepare.mockRestore()
+    register.mockRestore()
+    vi.unstubAllEnvs()
+  }
+})
 
 it.each(['submit_video', 'generate', 'submit_video_batch'])('allows the same project alias in %s but rejects a foreign preview directory or copy', async (method) => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '照定稿把第9集做完，交付成片和同版剪映草稿' })

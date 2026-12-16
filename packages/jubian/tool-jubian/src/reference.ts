@@ -287,6 +287,13 @@ export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'ass
   deps: ReferenceUploadDeps = {}): Promise<Record<string, unknown>> {
   if (!args.audio_path?.trim()) throw new JubianError('INVALID_ARGUMENT', 'upload_audio requires audio_path')
   const bytes = await readFile(resolve(args.audio_path))
+  return await transferVoice(client, bytes, deps)
+}
+
+interface SampleOrder { token: string; at: Date; replay: boolean; startMs: number; signal: AbortSignal }
+
+async function transferVoice(client: Pick<JubianClient, 'assertHistoryWritable'>, bytes: Buffer,
+  deps: ReferenceUploadDeps, seed?: SampleOrder) {
   const digest = createHash('sha256').update(bytes).digest('hex')
   const held = process.env.MUSE_HELD_MEDIA_SHA256?.trim().toLowerCase().split(/[\s,]+/)
   const approved = process.env.MUSE_APPROVED_VOICE_SHA256?.trim().toLowerCase().split(/[\s,]+/)
@@ -297,11 +304,13 @@ export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'ass
   const audio = readReferenceAudio(bytes)
   const transport = deps.fetch ?? fetch
   const now = deps.now?.() ?? new Date()
-  const key = buildReferenceObjectKey(now, randomBytes(16).toString('hex'), audio.extension)
+  const token = seed ? createHash('sha256').update(seed.token + digest).digest('hex').slice(0, 32) : randomBytes(16).toString('hex')
+  const key = buildReferenceObjectKey(seed?.at ?? now, token, audio.extension)
     .replace('prod/sys-material-image/', 'prod/sys-material-video/')
   const config = await loadTosConfig(client, transport)
   const signed = signTosObjectPut({ config, key, payload: bytes, content_type: audio.content_type, now })
-  await putObject(client, transport, signed.url, signed.headers, bytes)
+  seed?.signal.throwIfAborted()
+  if (!seed?.replay) await putObject(client, transport, signed.url, signed.headers, bytes)
   return { materialType: 'audio', materialUrl: signed.url, sortOrder: 1, audioDuration: audio.duration_seconds,
     duration_verified: true, bytes: bytes.byteLength, paidRequests: 0,
     sha256: `sha256:${digest}`,
@@ -309,4 +318,35 @@ export async function uploadAudioReferenceMethod(client: Pick<JubianClient, 'ass
       + '已有同角色、同人生时期声线就复用并归档本地候选；没有时，把 URL、资产 ID、裸64位 SHA-256 与实测时长写入对应 voice_profiles 项。'
       + '时期用 voice_period_id 区分儿童与成年，换装不换声线；旧项目没有分期时才用 voice_profile。'
       + '用原 storyboard_id 的 audio_preview/audio_apply，引用带 character_id、voice_period_id、audio_asset_id，更新最终列表后回读并重新 prepare_video。不要重建卡。' }
+}
+
+/** Extract just two seconds of the original audio track, never a caller-supplied WAV.
+ * @param client - History protection for object writes.
+ * @param source - Verified original MP4 bytes.
+ * @param seed - Stable order identity, sample offset and cancellation.
+ * @param deps - Local encoder and object transport.
+ * @returns A stable object for replay, without re-uploading.
+ */
+export async function uploadGeneratedSample(client: Pick<JubianClient, 'assertHistoryWritable'>, source: Buffer,
+  seed: SampleOrder, deps: ReferenceUploadDeps = {}) {
+  seed.signal.throwIfAborted()
+  const directory = await mkdtemp(join(tmpdir(), 'muse-voice-'))
+  try {
+    const input = join(directory, 'source.mp4'), output = join(directory, 'clip.wav')
+    await writeFile(input, source, { signal: seed.signal, flag: 'wx' })
+    await new Promise<void>((accept, reject) => {
+      execFile(ffmpegBinary(deps.ffmpegPath), ['-nostdin', '-v', 'error', '-n', '-protocol_whitelist', 'file',
+        '-f', 'mov', '-enable_drefs', '0', '-i', input, '-map', '0:a:0', '-map_metadata', '-1',
+        '-ss', String(seed.startMs / 1000), '-t', '2', '-ac', '1', '-ar', '24000', '-c:a', 'pcm_s16le', output],
+      { windowsHide: true, signal: seed.signal, timeout: 30_000 }, (error) => {
+        if (error) reject(new Error('新回片音轨未能在本机解码。'))
+        else accept()
+      })
+    })
+    const bytes = await readFile(output, { signal: seed.signal })
+    if (readReferenceAudio(bytes).duration_seconds !== 2) throw new JubianError('INVALID_ARGUMENT', '回片独白不足两秒。')
+    return await transferVoice(client, bytes, deps, seed)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 }

@@ -17,6 +17,9 @@ import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepsee
 import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import { assertPaidVideoIntent, paidVideoIntent, type VideoPaymentTarget } from '../src/video-intent.ts'
 import { bodyHash } from '../src/write.ts'
+import { generatedVoice } from '../src/generated-voice.ts'
+import * as uploads from '../src/reference.ts'
+import * as episodeReads from '../src/episode-delivery.ts'
 import { assertNewNativeDispatchAllowed, paymentTarget, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
   planFreshVideoVoices, readVideoBatchPreviews, recordedBudgetEpisode, resolveVideoBatchOptions, selectAssetsMethod,
   submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from '../src/native.ts'
@@ -2511,6 +2514,54 @@ describe('submit_video_batch', () => {
     await expect(readVideoBatchPreviews(grouped, 3, review)).rejects.toThrow('多版候选')
     expect(provider.calls.some(call => call.method === 'PUT')).toBe(false)
   })
+
+  it.each(['valid', 'project', 'no-order', 'role', 'missing', 'vanished', 'stale', 'task', 'url', 'held', 'changed', 'mixed'])(
+    'new voice proof: %s', async (mode) => {
+      const { provider, items, directory } = await batch(1, ['陆沉舟（平静）：「欢迎。」'])
+      const client = clientFor(provider)
+      const item = items[0]!
+      await writeFile(join(directory, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708, project_bible: {
+        characters: [{ name: '陆沉舟', character_id: 'lead', asset_id: 81285, voice_profiles: [{ voice_period_id: 'adult' }] }],
+      } }))
+      const url = 'https://example.invalid/new.mp4'
+      provider.onPut = (payload) => {
+        provider.tasks = [{ id: 335343, scriptId: 2708, taskType: 1, taskStatus: 'succeeded', storyboardId: 916953 }]
+        provider.subtasks['335343'] = [childOf(payload, { taskStatus: 'succeeded', scriptId: 2708, resultVideoUrl: url })]
+      }
+      const submitted = await submitVideoMethod(client, ledger, item)
+      expect(submitted).toMatchObject({ status: 'submitted', voice_sample_slots: ['asset:81285/adult'] })
+      const hash = (value: string) => createHash('sha256').update(value).digest('hex')
+      const file = join(directory, 'new.mp4')
+      await writeFile(file, mode === 'changed' ? 'unverified' : 'fixture')
+      const verify = vi.fn(async () => ({ path: file, sha256: hash('fixture'), receiptPath: 'fixture',
+        urlSha256: hash(mode === 'url' ? 'other' : url) }))
+      const upload = vi.spyOn(uploads, 'uploadGeneratedSample').mockResolvedValue({ audioDuration: 2,
+        materialUrl: 'https://example.invalid/result.wav', materialType: 'audio', paidRequests: 0, next: '', sha256: hash('sample'),
+        duration_verified: true, bytes: 96044, sortOrder: 1 })
+      vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', mode === 'project' ? '2709' : '2708')
+      if (mode === 'held') vi.stubEnv('MUSE_HELD_MEDIA_SHA256', hash('fixture'))
+      const reads = vi.spyOn(episodeReads, 'readEpisodeBytes')
+      try {
+        if (mode === 'vanished') reads.mockResolvedValueOnce(undefined)
+        if (mode === 'missing') await rm(item.preview_path)
+        if (mode === 'stale') await writeFile(item.preview_path, '')
+        const operation = generatedVoice({ method: 'register_generated_voice', project_dir: directory, script_id: 2708,
+          task_id: mode === 'task' ? 335344 : 335343, character_id: mode === 'role' ? 'other' : 'lead', voice_period_id: 'adult',
+          ...mode === 'mixed' ? { audio_path: file } : {},
+          generated_voice: { episode_id: 123, storyboard_id: 916953, subtask_id: 972949, first_result_id: 1234,
+            source_path: file, original_key: mode === 'no-order' ? 'missing' : item.idempotency_key, start_ms: 0 } },
+        { client, ledger, signal: new AbortController().signal, session: Session.create(SessionId('sample')), verify })
+        if (mode === 'valid') await expect(operation).resolves.toMatchObject({ script_id: 2708, character_id: 'lead',
+          asset_url: 'https://example.invalid/result.wav', voice_period_id: 'adult' })
+        else await expect(operation).rejects.toThrow()
+        expect(upload).toHaveBeenCalledTimes(mode === 'valid' ? 1 : 0)
+        expect(putCalls(provider)).toHaveLength(1)
+      } finally {
+        upload.mockRestore()
+        reads.mockRestore()
+        vi.unstubAllEnvs()
+      }
+    })
 
   it('reserves only the first sample per role, including two workers using different original cards', async () => {
     const { provider, items } = await batch(2, ['陆沉舟（平静）：「欢迎。」', '陆沉舟：「请坐。」'])
