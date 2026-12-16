@@ -2497,6 +2497,32 @@ describe('jubian_storyboard', () => {
     expect(await ledger.records()).toEqual([])
   })
 
+  it.each([[1, 611, 611], [2, 101, 101], [7, 100, 11], [8, 100, 0]])(
+    'preserves storyboard window %i at size %i when the provider caps large replies', async (num, size, count) => {
+      const { client, calls } = stubClient(({ path }) => {
+        const query = new URL(path).searchParams
+        const width = Number(query.get('pageSize')), start = (Number(query.get('pageNum')) - 1) * width
+        if (width > 20) return new Response('x'.repeat(2097153))
+        return { total: 611, rows: Array.from({ length: Math.min(width, 611 - start) }, (_, index) =>
+          ({ id: start + index + 1, scriptId: 2708 })) }
+      })
+      const result = await storyboardMethod(client, ledger, { method: 'list', script_id: 2708, page_num: num, page_size: size })
+      expect(result).toMatchObject({ page_num: num, page_size: size, storyboards: { total: 611,
+        rows: Array.from({ length: count }, (_, index) => ({ storyboard_id: (num - 1) * size + index + 1 })) } })
+      expect(calls.every(call => call.method === 'GET')).toBe(true)
+    })
+
+  it.each(['repeat', 'missing', 'changed'])('does not report incomplete storyboard pages as missing cards: %s', async (mode) => {
+    const { client } = stubClient(({ path }) => {
+      const first = new URL(path).searchParams.get('pageNum') === '1'
+      return { total: !first && mode === 'changed' ? 201 : 200,
+        rows: Array.from({ length: !first && mode === 'missing' ? 0 : 100 }, (_, index) =>
+          ({ id: index + (first || mode === 'repeat' ? 1 : 101), scriptId: 2708 })) }
+    })
+    await expect(storyboardMethod(client, ledger, { method: 'list', script_id: 2708, page_size: 200 }))
+      .rejects.toThrow('补建')
+  })
+
   it('lists an empty project without model settings, local project files or writes', async () => {
     const { client, calls } = stubClient(() => ({ rows: [], total: 0 }))
     expect(await storyboardMethod(client, ledger, { method: 'list', script_id: 2708 }))
