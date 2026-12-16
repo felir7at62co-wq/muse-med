@@ -23,19 +23,34 @@ async function post(socket,operation,body){
  });
 }
 
+// A deploy can replace the console after the gateway started (the dev deploy restarts the gateway first), so what the console
+// offers is asked again once this old, instead of being fixed by whichever console answered at startup.
+export const STATION_STATUS_TTL_MS=15000;
+
 /**
- * Open a station reader only when the existing console reports its configured station is ready.
- * @param {{socket?:string}} options Private console socket path.
- * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, with `available` and the board read `board`
- *  (`{tool,args}` answered by the console's Muse read ability) when the console offers it, or undefined when unavailable.
+ * Open a station reader unless the existing console answers that it has no configured station.
+ * A console that cannot answer yet (still starting) leaves the reader in place; its tools stay hidden until the console answers.
+ * @param {{socket?:string,now?:()=>number}} options Private console socket path; `now` only for tests.
+ * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, with `available`, `boards` (whether the
+ *  console currently offers the board reads) and the board read `board` (`{tool,args}` answered by the console's Muse read ability),
+ *  or undefined when the console answered without a station.
  */
-export async function openStationSearch({socket}={}){
+export async function openStationSearch({socket,now=Date.now}={}){
  if(typeof socket!=='string'||!isAbsolute(socket)||socket.includes('\0')||Buffer.byteLength(socket)>100)return undefined;
- let status;
- try{
-  status=await post(socket,'status',{version:1});
-  if(status.version!==1||status.enabled!==true)return undefined;
- }catch{return undefined;}
+ const ask=async()=>{
+  try{
+   const value=await post(socket,'status',{version:1}),enabled=value.version===1&&value.enabled===true;
+   // A console that does not report `boards` predates the board route; its agents keep the search tool only.
+   return {answered:true,enabled,boards:enabled&&value.boards===true};
+  }catch{return {answered:false,enabled:false,boards:false};}
+ };
+ let offer=await ask(),askedAt=now(),asking;
+ if(offer.answered&&!offer.enabled)return undefined;
+ const current=async()=>{
+  if(now()-askedAt<STATION_STATUS_TTL_MS)return offer;
+  asking??=ask().then(value=>{offer=value;askedAt=now();return value;}).finally(()=>{asking=undefined;});
+  return asking;
+ };
  const valid=identity=>username(identity?.username)&&typeof identity.connection==='string'&&/^[0-9a-f]{12}$/.test(identity.connection);
  const envelope=(account,identity)=>({version:1,account,connection:identity.connection,username:identity.username});
  const matches=(value,account,identity)=>value.version===1&&value.account===account&&value.connection===identity.connection;
@@ -45,15 +60,16 @@ export async function openStationSearch({socket}={}){
   if(!matches(value,account,identity)||!plain(value.result))throw Error('Private service unavailable');
   return value.result;
  };
- // A console that does not report `boards` predates the board route; its agents keep the search tool only.
- if(status.boards===true)search.board=async(account,{tool,args},identity)=>{
+ search.boards=async()=>(await current()).boards;
+ search.board=async(account,{tool,args},identity)=>{
   if(!valid(identity))throw Error('Identity unavailable');
+  if(!await search.boards())throw Error('Private service unavailable');
   const value=await post(socket,'board',{...envelope(account,identity),tool,args});
   if(!matches(value,account,identity)||!plain(value.result))throw Error('Private service unavailable');
   return value.result;
  };
  search.available=async(account,identity)=>{
-  if(!valid(identity))return false;
+  if(!valid(identity)||!(await current()).enabled)return false;
   try{const value=await post(socket,'identity',envelope(account,identity));return matches(value,account,identity)&&value.available===true;}
   catch{return false;}
  };

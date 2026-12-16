@@ -6,6 +6,7 @@ const scope='data.read';
 const platforms=['hongguo','lvpaopao','douyin','fanqie','qimao'];
 const note='数据站只查已收录的作品。结果不代表可下载，也不能作为下载授权。';
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
+const boardNote='榜单工具读的是管理台和 Muse 看到的同一份数据，只读已采集的，不发起采集。';
 const pageField={type:'integer',minimum:1,maximum:100000,description:'从 1 起的页码，默认 1'};
 /** Board reads: each is the console's Muse read ability of the same data, so Muse, the console page and an agent see the same rows. */
 const BOARDS=[
@@ -73,8 +74,14 @@ function stationTools(search){
    }catch{throw refuse('data_unavailable','当前不可查询，请核对数据站权限与服务状态。');}
   },
  };
- return {scope,note,tools:[tool,...typeof search.board==='function'?boardTools(search):[]],...typeof search.available==='function'?{available:({account,grantId,stationIdentity})=>
-  search.available(account.id,{username:stationIdentity?.username,connection:grantId})}:{}};
+ const available=typeof search.available==='function'?({account,grantId,stationIdentity})=>
+  search.available(account.id,{username:stationIdentity?.username,connection:grantId}):undefined;
+ const groups=[{scope,note,tools:[tool],...available?{available}:{}}];
+ // The board tools are listed only while the console offers them; it is asked again after a while, so a console that is
+ // replaced after the gateway started (a deploy restarting the gateway first) adds them without restarting the gateway.
+ if(typeof search.board==='function')groups.push({scope,note:boardNote,tools:boardTools(search),
+  available:async context=>(typeof search.boards!=='function'||await search.boards())&&(!available||await available(context))});
+ return groups;
 }
 
 /** Pass only a trusted station reader. A null novel configuration disables novels without disabling the download service. */
@@ -82,6 +89,6 @@ export async function openLibraryTools({download,novelDownload=download,stationS
  const novel=await openNovelDownloadTools(novelDownload??{});
  const contributions=[];
  if(novel.status==='enabled')contributions.push(novel);
- if(typeof stationSearch==='function')contributions.push(stationTools(stationSearch));
- return {contributions,scopes:contributions.map(group=>group.scope),novelStatus:novel.status};
+ if(typeof stationSearch==='function')contributions.push(...stationTools(stationSearch));
+ return {contributions,scopes:[...new Set(contributions.map(group=>group.scope))],novelStatus:novel.status};
 }
