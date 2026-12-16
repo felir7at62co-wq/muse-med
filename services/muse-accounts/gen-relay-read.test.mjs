@@ -8,6 +8,9 @@ import {realpathSync} from 'node:fs';
 import {openGenStore} from './gen-store.mjs';
 import {createGenPricing} from './gen-pricing.mjs';
 import {createGenRelay,DEFAULT_GEN_MODELS} from './gen-relay.mjs';
+import {createAgentAccessStore} from './agent-access.mjs';
+import {createGenMcp} from './gen-mcp.mjs';
+import {DatabaseSync} from 'node:sqlite';
 
 const PRICES={success:true,pricing_version:'relay-read-test',group_ratio:{default:1},data:[{model_name:'gpt-image-2.6-sunburst',quota_type:0,model_ratio:37.5,completion_ratio:2}]};
 const ALL_IDS=[...DEFAULT_GEN_MODELS.image.models,...DEFAULT_GEN_MODELS.video.models].map(m=>m.id);
@@ -35,7 +38,7 @@ async function setup(t,{viewers,stopList}={}){
   for(let tries=0;tries<400;tries++){if((await get('/api/muse/gen/jobs/'+id,account)).value.state==='done')return id;await sleep(10);}
   throw Error('the image did not finish');
  };
- return {relay,get,image};
+ return {relay,get,image,tos};
 }
 
 test('read answers each read exactly as its HTTP route does',async t=>{
@@ -109,4 +112,32 @@ test('M04 original reads expose local video submission stages without supplier i
  assert.ok(!JSON.stringify(listed).includes('private-synthetic-provider-id'));
  assert.equal((await fetch(base+'/api/muse/gen/jobs/'+ids[1],{headers:{'x-account':'qa-b'}})).status,403);
  assert.deepEqual(ids.map(id=>store.get(id)),before);assert.deepEqual(effects,{submit:0,poll:0,hold:0,settle:0});
+});
+
+test('MCP checks revocation at the actual signature after the relay starts its async work',async t=>{
+ const s=await setup(t),id=await s.image('ann','r-mcp-sign-check');
+ const account={id:'ann',revision:1,disabled:false,feishuIdentities:[{appId:'synthetic',openId:'synthetic'}]};
+ const access=createAgentAccessStore(new DatabaseSync(':memory:'));t.after(()=>access.close());
+ const agent=access.registerClient({name:'synthetic',redirectUris:['http://127.0.0.1/callback']});
+ const grant=access.connect(account,agent.id,'gen.read'),accounts={get:id=>id==='ann'?account:undefined};
+ let signatures=0;const sign=s.tos.presignGet;s.tos.presignGet=(...args)=>{signatures++;return sign(...args);};
+ const relay={read(what,input,session,options){
+  const pending=s.relay.read(what,input,session,options);
+  if(what==='links')assert.equal(access.disconnect(account,grant.grantId),true);
+  return pending;
+ }};
+ const handle=createGenMcp({access,accounts,relay,publicOrigin:'https://fixture.invalid'});
+ const prepared=await handle({method:'POST',headers:{authorization:'Bearer '+grant.access},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',
+  params:{name:'gen_job',arguments:{job_id:id,links:true}}})});
+ const response=prepared.beforeReply?.()??prepared;
+ assert.equal(response.status,401);assert.equal(JSON.parse(response.body).code,'unauthorized');
+ assert.equal(signatures,0,'an ended connection cannot start a signature after the relay yields');
+});
+
+test('the generation relay checks before every signature and propagates a refused check',async t=>{
+ const s=await setup(t),id=await s.image('ann','r-each-sign-check'),ref=`go_${id.slice(3)}_0`;
+ let signatures=0,checks=0;const sign=s.tos.presignGet,stopped=new Error('synthetic connection ended');
+ s.tos.presignGet=(...args)=>{signatures++;return sign(...args);};
+ await assert.rejects(s.relay.read('links',{refs:[ref,ref]},{id:'ann'},{beforeLink:()=>{if(++checks===2)throw stopped;}}),error=>error===stopped);
+ assert.equal(checks,2);assert.equal(signatures,1);
 });
