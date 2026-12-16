@@ -656,6 +656,10 @@ Readiness can retain `lease.admission` for a later short claim through the same 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation
 
+For a request to generate cards with assets and then download and edit them, review the proposed batch once before payment. Check the project, episode range, card list and estimate. Draft instructions and an explicit request to skip upscaling do not authorize other episodes. A default card name such as `分镜1` identifies no pack. The frozen preview must carry both the provider episode ID and the display number to identify its episode.
+
+Video task audits can read up to 100 pages of 100 rows when the provider declares a stable total. Without a total the limit remains 20 pages. An incomplete inventory stops the write. Keep the original cards and orders for reconciliation.
+
 <details>
 <summary>Implementation internals — click to expand</summary>
 
