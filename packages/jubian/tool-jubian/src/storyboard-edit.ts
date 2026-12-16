@@ -176,9 +176,12 @@ function patched(board: Row, changes: Row, catalogue?: unknown): Row {
 function targetOf(board: Row, next: Row, version: Plan['version']): Target {
   const oldMarkers = markers(configOf(board).prompt)
   const newMarkers = markers(configOf(next).prompt)
-  const selectedKeys = materialsOf(board).map(row => object(row).materialKey ?? null)
+  const selected = materialsOf(board).map(object)
+  const selectedKeys = selected.map(row => row.materialKey ?? null)
   const promptKeys = newMarkers.map(marker => marker.key)
-  const needsReselect = stableJson(promptKeys) !== stableJson(selectedKeys)
+  const audioKeys = new Set(selected.filter(row => row.materialType === 'audio').map(row => row.materialKey))
+  const order = (keys: readonly unknown[]) => [keys.filter(key => !audioKeys.has(key)), keys.filter(key => audioKeys.has(key))]
+  const needsReselect = stableJson(order(promptKeys)) !== stableJson(order(selectedKeys))
     || (selectedKeys.length > 0 && stableJson(oldMarkers) !== stableJson(newMarkers))
   return { storyboard_id: positiveInteger(board.id), before_hash: stableSha256(snapshot(board)),
     expected_hash: stableSha256(comparable(next, version)), request_hash: bodyHash(next), before: view(board), after: view(next),
@@ -312,6 +315,10 @@ export async function storyboardEditMethod(client: JubianClient, ledger: JubianL
   limits: ImageBatchOptions, review?: PromptRiskReviewOptions): Promise<Row> {
   if (args.method === 'edit_apply') return apply(client, ledger, args, limits)
   if (args.method !== 'edit_preview' && args.method !== 'edit_batch_preview') invalid('Unknown storyboard edit method')
+  if (args.method === 'edit_batch_preview' && (args.storyboard_id !== undefined || args.changes !== undefined)) {
+    invalid('edit_batch_preview: put storyboard_id and changes inside each edits item, not at the top level')
+  }
+  if (args.method === 'edit_preview' && args.edits !== undefined) invalid('Use edit_batch_preview for edits')
   const edits = editsOf(args.method === 'edit_preview'
     ? [{ storyboard_id: need(args.storyboard_id, 'storyboard_id'), changes: need(args.changes, 'changes') }]
     : need(args.edits, 'edits'), limits)

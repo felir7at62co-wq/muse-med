@@ -223,6 +223,30 @@ it('applies a free batch with refreshed model selectors and disables generation 
   expect(writes()).toHaveLength(2)
 })
 
+it('checks six mixed-media cards by type without changing the saved asset order', async () => {
+  const prompt = '@[甲](lead) @[甲声](voice) @[乙](guest) @[乙声](other)'
+  const image = { materialKey: 'lead', materialType: 'image' }
+  const guest = { materialKey: 'guest', materialType: 'image' }
+  const voice = { materialKey: 'voice', materialType: 'audio' }
+  const other = { materialKey: 'other', materialType: 'audio' }
+  const selections = [[image, guest, voice, other], [voice, image, other, guest], [guest, image, voice, other],
+    [image, guest, other, voice], [image, guest, voice], [image, guest, voice, other, { ...other, materialKey: 'extra' }]]
+  boards = selections.map((storyboardMaterialList, index) => ({ ...boards[0], id: index + 1, storyboardMaterialList,
+    modelConfig: JSON.stringify({ ...config, prompt }) }))
+  const plan = await storyboardMethod(client, ledger, { method: 'edit_batch_preview', project_dir: root, script_id: 2708,
+    edits: selections.map((_, index) => ({ storyboard_id: index + 1, changes: { name: 'edited' } })) })
+  expect(plan).toMatchObject({ targets: ['unchanged', 'unchanged', 'needs_reselect', 'needs_reselect',
+    'needs_reselect', 'needs_reselect'].map(selection_status => ({ selection_status })) })
+  expect(writes()).toHaveLength(0)
+})
+
+it.each(['edit_preview', 'edit_batch_preview'])('rejects mixed scopes before reading cards: %s', async (method) => {
+  await expect(storyboardMethod(client, ledger, { method, project_dir: root, script_id: 2708, storyboard_id: 1,
+    changes: { name: 'first' }, edits: [{ storyboard_id: 2, changes: { name: 'second' } }] }))
+    .rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+  expect(calls).toHaveLength(0)
+})
+
 it('rejects a generation flag in a batch edit before reading or writing any card', async () => {
   await expect(storyboardMethod(client, ledger, {
     method: 'edit_batch_preview', project_dir: root, script_id: 2708,
