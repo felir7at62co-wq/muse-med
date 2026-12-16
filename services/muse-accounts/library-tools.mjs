@@ -76,11 +76,12 @@ function stationTools(search){
  };
  const available=typeof search.available==='function'?({account,grantId,stationIdentity})=>
   search.available(account.id,{username:stationIdentity?.username,connection:grantId}):undefined;
- const groups=[{scope,note,tools:[tool],...available?{available}:{}}];
+ const offered=typeof search.offered==='function'?{offered:search.offered}:{};
+ const groups=[{scope,note,tools:[tool],...available?{available}:{},...offered}];
  // The board tools are listed only while the console offers them; it is asked again after a while, so a console that is
  // replaced after the gateway started (a deploy restarting the gateway first) adds them without restarting the gateway.
  if(typeof search.board==='function')groups.push({scope,note:boardNote,tools:boardTools(search),
-  available:async context=>(typeof search.boards!=='function'||await search.boards())&&(!available||await available(context))});
+  available:async context=>(typeof search.boards!=='function'||await search.boards())&&(!available||await available(context)),...offered});
  return groups;
 }
 

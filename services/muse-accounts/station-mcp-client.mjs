@@ -31,7 +31,8 @@ export const STATION_STATUS_TTL_MS=15000;
  * Open a station reader unless the existing console answers that it has no configured station.
  * A console that cannot answer yet (still starting) leaves the reader in place; its tools stay hidden until the console answers.
  * @param {{socket?:string,now?:()=>number}} options Private console socket path; `now` only for tests.
- * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, with `available`, `boards` (whether the
+ * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, with `available`, `offered` (false once the
+ *  console answers that it has no configured station), `boards` (whether the
  *  console currently offers the board reads) and the board read `board` (`{tool,args}` answered by the console's Muse read ability),
  *  or undefined when the console answered without a station.
  */
@@ -44,11 +45,11 @@ export async function openStationSearch({socket,now=Date.now}={}){
    return {answered:true,enabled,boards:enabled&&value.boards===true};
   }catch{return {answered:false,enabled:false,boards:false};}
  };
- let offer=await ask(),askedAt=now(),asking;
+ let offer=await ask(),askedAt=now(),asking,said=offer.answered?offer:undefined;
  if(offer.answered&&!offer.enabled)return undefined;
  const current=async()=>{
   if(now()-askedAt<STATION_STATUS_TTL_MS)return offer;
-  asking??=ask().then(value=>{offer=value;askedAt=now();return value;}).finally(()=>{asking=undefined;});
+  asking??=ask().then(value=>{offer=value;askedAt=now();if(value.answered)said=value;return value;}).finally(()=>{asking=undefined;});
   return asking;
  };
  const valid=identity=>username(identity?.username)&&typeof identity.connection==='string'&&/^[0-9a-f]{12}$/.test(identity.connection);
@@ -61,6 +62,9 @@ export async function openStationSearch({socket,now=Date.now}={}){
   return value.result;
  };
  search.boards=async()=>(await current()).boards;
+ // `data.read` is offered before the console's first answer and afterwards by its last answer, so a console that is
+ // restarting does not bring back a read it withdrew.
+ search.offered=async()=>{await current();return !said||said.enabled;};
  search.board=async(account,{tool,args},identity)=>{
   if(!valid(identity))throw Error('Identity unavailable');
   if(!await search.boards())throw Error('Private service unavailable');

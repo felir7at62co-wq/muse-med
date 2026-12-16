@@ -14,7 +14,7 @@ const pkce=()=>{const verifier=randomBytes(32).toString('base64url');return {ver
 
 // The sign-in routes behind a real HTTP server, with the gateway's helpers replaced by small ones: a browser is signed in
 // when its `sid` cookie names a person; ann has a Feishu identity, pat signed up with a password and has none.
-async function fixture(t,{feishuEnabled=true,rateLimits={},scopes}={}){
+async function fixture(t,{feishuEnabled=true,rateLimits={},scopes,scopeOffered}={}){
  const clock={ms:1_797_000_000_000},now=()=>clock.ms;
  const people=new Map([['ann',{id:'ann',username:'ann<b>',revision:1,disabled:false,feishuIdentities:[{appId:'cli_test',openId:'ou_ann'}]}],['pat',{id:'pat',username:'pat',revision:1,disabled:false,feishuIdentities:[]}]]);
  const accounts={get:id=>people.get(id)},access=createAgentAccessStore(new DatabaseSync(':memory:'),{now});
@@ -23,7 +23,7 @@ async function fixture(t,{feishuEnabled=true,rateLimits={},scopes}={}){
  const form=async(req,max=8192)=>{let size=0;const chunks=[];for await(const chunk of req){size+=chunk.length;if(size>max)throw Object.assign(Error('too large'),{status:413});chunks.push(chunk);}return new URLSearchParams(Buffer.concat(chunks).toString('utf8'));};
  const counts=new Map(),rate=(req,type,limit)=>{counts.set(type,(counts.get(type)??0)+1);return counts.get(type)<=(rateLimits[type]??limit);};
  const oauth=createAgentOAuth({access,accounts,publicOrigin:origin,session,originOK:(req,required=false)=>req.headers.origin?req.headers.origin===origin:!required,rate,form,reply,
-  page:(title,body)=>`<!doctype html><title>${escape(title)}</title>${body}`,escape,feishuEnabled,now,scopes});
+  page:(title,body)=>`<!doctype html><title>${escape(title)}</title>${body}`,escape,feishuEnabled,now,scopes,scopeOffered});
  const server=http.createServer(async(req,res)=>{if(!await oauth.handle(req,res,new URL(req.url,origin).pathname)){res.writeHead(404);res.end('not ours');}});
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
@@ -354,4 +354,29 @@ test('a knowledge-only service requires an explicit request and a generation-onl
   assert.equal(response.status,303);
   assert.equal(new URL(response.headers.get('location')).searchParams.get('error'),'invalid_scope');
  }
+});
+
+test('a read withdrawn while the gateway runs leaves discovery, registration, new requests and the confirmation page',async t=>{
+ const scopes=['gen.read','data.read'],withdrawn=new Set(),asked=[];
+ const f=await fixture(t,{scopes,scopeOffered:async scope=>{asked.push(scope);return !withdrawn.has(scope);}});
+ const advertised=async()=>Promise.all(['/.well-known/oauth-authorization-server','/.well-known/oauth-protected-resource/api/muse/mcp']
+  .map(async path=>(await f.call(path)).json.scopes_supported));
+ assert.deepEqual(await advertised(),[scopes,scopes]);
+ const client=(await f.register()).json;assert.equal(client.scope,'gen.read data.read');
+ const both=pkce(),pending=await f.open(client,both,{scope:'gen.read data.read'}),only=await f.open(client,pkce(),{scope:'data.read'});
+ assert.match((await f.call('/oauth/authorize?request='+pending,{who:'ann'})).text,/数据站收录作品/);
+ withdrawn.add('data.read');
+ assert.deepEqual(await advertised(),[['gen.read'],['gen.read']]);
+ assert.equal((await f.register()).json.scope,'gen.read');
+ const refused=new URL((await f.call(f.authorizeUrl(client,pkce(),{scope:'data.read'}))).headers.get('location'));
+ assert.equal(refused.searchParams.get('error'),'invalid_scope');
+ const page=await f.call('/oauth/authorize?request='+pending,{who:'ann'});
+ assert.equal(page.status,200);assert.doesNotMatch(page.text,/数据站收录作品/);
+ const code=new URL(f.forwarded(await f.decide(pending,'allow',{page}))).searchParams.get('code');
+ assert.equal((await f.trade(client,both,code)).json.scope,'gen.read');
+ const gone=await f.call('/oauth/authorize?request='+only,{who:'ann'});
+ assert.equal(gone.status,410);assert.doesNotMatch(gone.text,/数据站收录作品/);
+ withdrawn.delete('data.read');
+ assert.deepEqual(await advertised(),[scopes,scopes]);
+ assert.ok(asked.includes('data.read'));
 });

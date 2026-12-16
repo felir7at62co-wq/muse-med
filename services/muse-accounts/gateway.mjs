@@ -729,7 +729,12 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   const scopes=[...genRelay?.read?[DEFAULT_SCOPE]:[],...contributions.map(service=>service.scope)];
   if(!scopes.length)return {door:false};
   const mcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,contributions,now,onWarn:message=>console.error('[muse-mcp]',message)});
-  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  // A scope stays offered while any of its services has no `offered` check or its check answers true.
+  const scopeOffered=async scope=>{
+   for(const service of contributions)if(service.scope===scope&&(typeof service.offered!=='function'||await service.offered()))return true;
+   return !contributions.some(service=>service.scope===scope);
+  };
+  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   genMcp=mcp;
   agentConnections=createAgentConnections({access,publicOrigin,originOK,rate,reply});
   return {door:true};

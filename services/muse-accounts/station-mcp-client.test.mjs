@@ -6,6 +6,11 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {openStationSearch,STATION_STATUS_TTL_MS} from './station-mcp-client.mjs';
 import {openLibraryTools} from './library-tools.mjs';
+import {EventEmitter} from 'node:events';
+import {DatabaseSync} from 'node:sqlite';
+import {createAccountServer,prepareAgentDoor} from './gateway.mjs';
+import {createAgentAccessStore} from './agent-access.mjs';
+import {createMemorySessionStore} from './session-store.mjs';
 
 const identity={username:'login-alpha',connection:'0123456789ab'};
 
@@ -57,6 +62,19 @@ test('a console replaced after the gateway started adds the board reads within t
  assert.equal(await reader.boards(),false,'a console rolled back to one without boards closes them again');
 });
 
+test('data.read is offered before the console first answers and afterwards by its last answer, also while it restarts',async t=>{
+ const {socket,state}=await fakeConsole(t);
+ let time=0;const now=()=>time;
+ const reader=await openStationSearch({socket,now});
+ assert.equal(await reader.offered(),true,'only the seconds before the first answer offer it unconfirmed');
+ state.status={version:1,enabled:false};await state.start();time+=STATION_STATUS_TTL_MS;
+ assert.equal(await reader.offered(),false,'a console without a station withdraws it');
+ await state.stop();time+=STATION_STATUS_TTL_MS;
+ assert.equal(await reader.offered(),false,'a restarting console does not bring it back');
+ state.status={version:1,enabled:true,boards:true};await state.start();time+=STATION_STATUS_TTL_MS;
+ assert.equal(await reader.offered(),true,'a console that reports a station again offers it again');
+});
+
 test('a console still starting at gateway startup is asked again; one that answers without a station keeps the door closed',async t=>{
  const {socket,state}=await fakeConsole(t);
  let time=0;const now=()=>time;
@@ -85,3 +103,26 @@ test('the board tools are their own group, listed only while the console offers 
  boards=true;assert.equal(await boardGroup.available(context),true);
  available=false;assert.equal(await boardGroup.available(context),false);assert.equal(await searchGroup.available(context),false);
 });
+
+test('the gateway stops advertising data.read while the station reader withdraws it, and keeps generation',async t=>{
+ let offered=true;
+ const stationSearch=Object.assign(async()=>({items:[],total:0}),{offered:async()=>offered,available:async()=>offered,boards:async()=>offered,board:async()=>({})});
+ class Accounts extends EventEmitter{get(){return undefined;}list(){return [];}}
+ const gateway=createAccountServer({store:new Accounts(),sessionStore:createMemorySessionStore({}),genRelay:{read:async()=>({status:200,value:{items:[]}})},
+  publicOrigin:'https://fixture.invalid',environment:'development'});
+ const access=createAgentAccessStore(new DatabaseSync(':memory:'));
+ const open=await prepareAgentDoor({accountServer:gateway,env:{},stationSearch});
+ assert.equal(open(access).door,true);
+ const directory=await mkdtemp(join(tmpdir(),'msg-')),socketPath=join(directory,'g.sock');
+ await new Promise(resolve=>gateway.listen(socketPath,resolve));
+ t.after(async()=>{gateway.closeAllConnections?.();await new Promise(resolve=>gateway.close(resolve));access.close();await rm(directory,{recursive:true,force:true});});
+ const advertised=()=>new Promise((resolve,reject)=>{
+  http.get({socketPath,path:'/.well-known/oauth-protected-resource/api/muse/mcp',agent:false},res=>{
+   const parts=[];res.on('data',part=>parts.push(part));res.on('end',()=>resolve(JSON.parse(Buffer.concat(parts).toString()).scopes_supported));
+  }).on('error',reject);
+ });
+ assert.deepEqual(await advertised(),['gen.read','data.read']);
+ offered=false;assert.deepEqual(await advertised(),['gen.read']);
+ offered=true;assert.deepEqual(await advertised(),['gen.read','data.read']);
+});
+
