@@ -155,13 +155,14 @@ function localReferenceOnly(root: string, call: GateCall): boolean {
     || method === 'register' && args?.asset_type === 4)
   if (!speech && !upload && call.toolName !== 'drama_tos_upload') return false
   const cwd = call.sessionCwd
-  const project = speech ? args?.project : args?.project_dir
+  const project = (speech ? args?.project : args?.project_dir) ?? ''
   const files = Array.isArray(args?.files) ? args.files.map((entry: { path?: unknown } | null) => entry?.path) : []
   const inputs: readonly unknown[] = Array.isArray(args?.inputs) ? args.inputs : []
   const paths = [args?.input, args?.audio_path, args?.image_path, args?.file_path, args?.receipt, ...inputs, ...files]
-  const base = typeof project === 'string' && isAbsolute(project) ? project : cwd
+  if (typeof project !== 'string') return true
+  const base = isAbsolute(project) ? project : cwd
   if (!base || !isAbsolute(base)) return true
-  const directory = typeof project === 'string' ? resolve(base, project) : base
+  const directory = resolve(base, project)
   const candidates = [cwd, directory, ...paths.filter((path): path is string => typeof path === 'string')
     .map(path => speech ? resolve(directory, path) : resolve(path))]
   try {

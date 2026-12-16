@@ -50,6 +50,8 @@ async function harness(names: readonly string[], config: Config = {}): Promise<{
         project: { type: 'string' },
         audio_path: { type: 'string' },
         inputs: { type: 'array', items: { type: 'string' } },
+        files: { type: 'array', items: { type: 'object', additionalProperties: false,
+          properties: { path: { type: 'string', required: true } } } },
         asset_type: { type: 'number' },
         idempotency_key: { type: 'string' },
         preview_path: { type: 'string' },
@@ -88,6 +90,12 @@ describe('the gate intercepts real dispatch', () => {
       expect((await run('jubian_asset', method, root, { asset_type: 4 })).isError).toBe(true)
     }
     expect((await run('drama_tos_upload', 'upload', root)).isError).toBe(true)
+    const files = [{ path: join(workspace, 'own.wav') }, { path: join(root, 'mix.wav') }]
+    expect((await run('drama_tos_upload', 'upload', workspace, { files })).isError).toBe(true)
+    expect((await run('audio_transcribe', 'start', 'relative-project')).isError).toBe(true)
+    expect((await run('audio_transcribe', 'start', workspace, { project: 1 })).isError).toBe(true)
+    expect((await executeToolFixture(ctx, { signal, callId: ToolCallId('no-project'), name: 'drama_tos_upload',
+      arguments: { files } })).isError).toBe(true)
     expect((await run('jubian_asset', 'upload_audio', workspace, { audio_path: join(root, 'mix.wav') })).isError).toBe(true)
     expect((await run('audio_transcribe', 'start', workspace, { input: 'missing.wav' })).isError).toBe(true)
     expect(ran.size).toBe(0)
@@ -95,6 +103,7 @@ describe('the gate intercepts real dispatch', () => {
       expect((await run('audio_transcribe', method, root)).isError).toBe(false)
     }
     expect((await run('audio_transcribe', 'start', workspace, { input: 'own.wav' })).isError).toBe(false)
+    expect((await run('drama_tos_upload', 'upload', workspace, { files: files.slice(0, 1) })).isError).toBe(false)
     expect((await run('jubian_asset', 'register', root, { asset_type: 1 })).isError).toBe(false)
     expect((await run('jubian_asset', 'upload_audio', workspace, { audio_path: join(workspace, 'own.wav') })).isError).toBe(false)
   })
