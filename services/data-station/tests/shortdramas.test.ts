@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { PGlite } from '@electric-sql/pglite';
 import { chmod, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -128,8 +128,8 @@ describe('ranking validation', () => {
 });
 
 /** A station with a fake source, a fake clock that only moves when the gate waits or a test moves it, and a captured log. */
-async function station(options: { key?: Buffer | null; limit?: number; cacheMs?: number } = {}) {
-  const database = new PGlite();
+async function station(options: { key?: Buffer | null; limit?: number; cacheMs?: number; databasePath?: string } = {}) {
+  const database = new PGlite(options.databasePath);
   const repository = new DataRepository(database);
   await repository.initialize({ seedDemo: false });
   let time = Date.parse('2026-12-08T04:00:00.000Z');
@@ -147,16 +147,18 @@ async function station(options: { key?: Buffer | null; limit?: number; cacheMs?:
   const service = new ShortdramasService(credentials, store, new ShortdramasClient(fetcher), gate, { now, log: line => logs.push(line), ...(options.cacheMs ? { cacheMs: options.cacheMs } : {}) });
   const member = identities.member!;
   const { app } = createApp({ repository, shortdramas: { service }, identity: async request => identities[request.headers.get('test-user') ?? ''] ?? null,
-    accountIdentity: async request => request.headers.get('X-Muse-Account-Token') === 'a'.repeat(32) ? member : { denied: 'login' } });
-  const call = (path: string, init: { user?: string; method?: string; json?: unknown; headers?: Record<string, string> } = {}) => app.request(`${origin}${path}`, {
-    method: init.method ?? 'GET', headers: { ...(init.method === 'POST' ? { origin } : {}), ...(init.user ? { 'test-user': init.user } : {}), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers },
+    accountIdentity: async request => request.headers.get('X-Muse-Account-Token') === 'a'.repeat(32) ? member
+      : request.headers.get('X-Muse-Account-Token') === 'b'.repeat(32) ? identities.admin! : { denied: 'login' } });
+  const call = (path: string, init: { user?: string; method?: string; json?: unknown; headers?: Record<string, string>; desktop?: boolean } = {}) => app.request(`${origin}${path}`, {
+    method: init.method ?? 'GET', headers: { ...(init.method === 'POST' && !init.desktop ? { origin } : {}), ...(init.user ? { 'test-user': init.user } : {}), ...(init.json !== undefined ? { 'content-type': 'application/json' } : {}), ...init.headers },
     ...(init.json !== undefined ? { body: JSON.stringify(init.json) } : {}) });
   const save = async () => {
     const response = await call('/api/admin/shortdramas/credentials', { user: 'admin', method: 'POST', json: { cookie: COOKIE } });
     expect(response.status, await response.clone().text()).toBe(200);
     return response;
   };
-  return { database, service, store, calls, logs, sleeps, control, call, save, advance: (ms: number) => { time += ms; }, clock: () => time, close: () => database.close() };
+  const sync = (board: string = 'hongguo_hot') => call('/api/admin/shortdramas/sync', { user: 'admin', method: 'POST', json: { board } });
+  return { database, credentials, service, store, calls, logs, sleeps, control, call, save, sync, advance: (ms: number) => { time += ms; }, clock: () => time, close: () => database.close() };
 }
 
 describe('connector routes', () => {
@@ -165,7 +167,7 @@ describe('connector routes', () => {
   afterEach(async () => { await s.close(); });
 
   it('lets only an administrator see and change the connector, and never shows the Cookie', async () => {
-    for (const [path, method] of [['/api/admin/shortdramas/credentials', 'GET'], ['/api/admin/shortdramas/credentials', 'POST'], ['/api/admin/shortdramas/settings', 'POST'], ['/api/admin/shortdramas/probe', 'POST']] as const) {
+    for (const [path, method] of [['/api/admin/shortdramas/credentials', 'GET'], ['/api/admin/shortdramas/credentials', 'POST'], ['/api/admin/shortdramas/settings', 'POST'], ['/api/admin/shortdramas/probe', 'POST'], ['/api/admin/shortdramas/sync', 'POST']] as const) {
       expect((await s.call(path, { user: 'member', method, ...(method === 'POST' ? { json: { cookie: COOKIE, paused: true } } : {}) })).status).toBe(403);
     }
     expect((await s.call('/api/admin/shortdramas/credentials')).status).toBe(401);
@@ -192,12 +194,13 @@ describe('connector routes', () => {
     } finally { await bare.close(); }
   });
 
-  it('serves a page of the ranking with its age and reuses it for the cache time', async () => {
+  it('serves saved pages and marks their age without reading the account', async () => {
     await s.save();
+    expect(await (await s.sync()).json()).toMatchObject({ ok: true, board: 'hongguo_hot', returned: 100 });
     const first = await s.call('/api/shortdramas/ranking?board=hongguo_hot&offset=2&limit=3', { user: 'member' });
     expect(first.status).toBe(200);
-    const body = await first.json() as { source: string; board: string; returned: number; requested: number; offset: number; fromCache: boolean; observedAt: string; cachedAt: string; items: { rank: number; id: string }[] };
-    expect(body).toMatchObject({ source: '短剧创作者中心', board: 'hongguo_hot', returned: 100, requested: 100, offset: 2, fromCache: false });
+    const body = await first.json() as { source: string; board: string; returned: number; requested: number; offset: number; fromCache: boolean; stale: boolean; observedAt: string; cachedAt: string; items: { rank: number; id: string }[] };
+    expect(body).toMatchObject({ source: '短剧创作者中心', board: 'hongguo_hot', returned: 100, requested: 100, offset: 2, fromCache: true, stale: false });
     expect(body.items.map(item => item.rank)).toEqual([3, 4, 5]);
     expect(body.items[0]!.id).toBe('7714349585551854656');
     expect(body.cachedAt).toBe(body.observedAt);
@@ -207,27 +210,169 @@ describe('connector routes', () => {
     expect(second.items).toHaveLength(10);
     expect(s.calls).toHaveLength(1);
     s.advance(25 * 60_000);
-    expect((await (await s.call('/api/shortdramas/ranking', { user: 'member' })).json() as { fromCache: boolean }).fromCache).toBe(false);
-    expect(s.calls).toHaveLength(2);
+    expect(await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json()).toMatchObject({ fromCache: true, stale: true, observedAt: body.observedAt });
+    expect(s.calls).toHaveLength(1);
   });
 
   it('checks the query, the sign-in and the board name', async () => {
     await s.save();
-    expect((await s.call('/api/shortdramas/ranking')).status).toBe(401);
-    for (const query of ['board=nope', 'offset=100', 'offset=-1', 'limit=0', 'limit=26', 'limit=x']) expect((await s.call(`/api/shortdramas/ranking?${query}`, { user: 'member' })).status).toBe(400);
+    for (const route of ['ranking', 'snapshot']) {
+      expect((await s.call(`/api/shortdramas/${route}`)).status).toBe(401);
+      for (const query of ['board=nope', 'offset=100', 'offset=-1', 'limit=0', 'limit=26', 'limit=x']) expect((await s.call(`/api/shortdramas/${route}?${query}`, { user: 'member' })).status).toBe(400);
+    }
     expect(s.calls).toHaveLength(0);
   });
 
   it('keeps the last result visible to members and reaches desktop Muse by the data prefix, and only the member reads', async () => {
     await s.save();
-    await s.call('/api/shortdramas/ranking', { user: 'member' });
+    await s.sync();
     expect(await (await s.call('/api/shortdramas/status', { user: 'member' })).json()).toMatchObject({ configured: true, paused: false, lastRead: { status: 'ok', reason: null, board: 'hongguo_hot', returned: 100 }, budget: { usedToday: 1, limit: 500 } });
     const desktop = { 'X-Muse-Account-Token': 'a'.repeat(32) };
     expect((await s.call('/api/muse-client/data/shortdramas/status', { headers: desktop })).status).toBe(200);
-    expect((await s.call('/api/muse-client/data/shortdramas/ranking?board=douyin_hot', { headers: desktop })).status).toBe(200);
+    expect((await s.call('/api/muse-client/data/shortdramas/ranking?board=hongguo_hot', { headers: desktop })).status).toBe(200);
+    expect((await s.call('/api/muse-client/data/shortdramas/snapshot?board=hongguo_hot', { headers: desktop })).status).toBe(200);
     expect((await s.call('/api/muse-client/data/admin/shortdramas/credentials', { headers: desktop })).status).toBe(404);
   });
 });
+
+describe('administrator sync and member snapshots', () => {
+  let s: Awaited<ReturnType<typeof station>>;
+  beforeEach(async () => { s = await station(); });
+  afterEach(async () => { await s.close(); });
+
+  it('never opens the source account on missing or stored member reads', async () => {
+    const header = vi.spyOn(s.credentials, 'header');
+    for (const route of ['snapshot', 'ranking']) {
+      const missing = await s.call(`/api/shortdramas/${route}`, { user: 'member' });
+      expect(missing.status).toBe(404);
+      expect(await missing.json()).toMatchObject({ reason: 'not-synced' });
+    }
+    expect(s.calls).toHaveLength(0);
+    expect(header).not.toHaveBeenCalled();
+    await s.save();
+    expect((await s.sync()).status).toBe(200);
+    header.mockClear();
+    const before = s.calls.length;
+    for (const route of ['snapshot', 'ranking']) {
+      const response = await s.call(`/api/shortdramas/${route}?offset=2&limit=3`, { user: 'member' });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toMatchObject({ source: '短剧创作者中心', fromCache: true, stale: false, returned: 100, offset: 2 });
+    }
+    expect(s.calls).toHaveLength(before);
+    expect(header).not.toHaveBeenCalled();
+  });
+
+  it('keeps each board separate and rejects an invalid administrator request', async () => {
+    await s.save();
+    for (const json of [{}, { board: 'other' }, { board: 'hongguo_hot', extra: true }]) {
+      expect((await s.call('/api/admin/shortdramas/sync', { user: 'admin', method: 'POST', json })).status).toBe(400);
+    }
+    expect(s.calls).toHaveLength(0);
+    for (const board of ['hongguo_hot', 'hongguo_rating', 'hongguo_upcoming', 'douyin_hot'] as const) {
+      expect(await (await s.sync(board)).json()).toMatchObject({ ok: true, board, returned: 100 });
+      expect(await (await s.call(`/api/shortdramas/snapshot?board=${board}`, { user: 'member' })).json()).toMatchObject({ board, returned: 100 });
+    }
+    expect(s.calls).toHaveLength(4);
+    const rows = await s.database.query<{ count: number }>('SELECT count(*)::integer AS count FROM shortdramas_snapshots');
+    expect(rows.rows[0]!.count).toBe(4);
+  });
+
+  it('allows member snapshots through the desktop proxy but denies every administrator action for both member and admin tokens', async () => {
+    await s.save();
+    await s.sync();
+    for (const token of ['a', 'b']) {
+      const headers = { 'X-Muse-Account-Token': token.repeat(32) };
+      expect((await s.call('/api/muse-client/data/shortdramas/snapshot', { headers, desktop: true })).status).toBe(200);
+      for (const action of ['sync', 'probe', 'settings', 'credentials']) {
+        const response = await s.call(`/api/muse-client/data/admin/shortdramas/${action}`, { method: 'POST', json: { board: 'hongguo_hot' }, headers, desktop: true });
+        expect(response.status).toBe(404);
+      }
+      expect((await s.call('/api/muse-client/data/shortdramas/snapshot', { method: 'POST', json: {}, headers, desktop: true })).status).toBe(404);
+    }
+    expect((await s.call('/api/admin/shortdramas/sync', { user: 'member', method: 'POST', json: { board: 'hongguo_hot' } })).status).toBe(403);
+    expect((await s.call('/api/admin/shortdramas/sync', { method: 'POST', json: { board: 'hongguo_hot' } })).status).toBe(401);
+    expect((await s.call('/api/shortdramas/snapshot')).status).toBe(401);
+    expect(s.calls).toHaveLength(1);
+  });
+
+  it('retains a stale success through failure, pause and an expired synthetic login', async () => {
+    await s.save();
+    const success = await (await s.sync()).json() as { observedAt: string };
+    s.advance(30 * 60_000);
+    s.control.respond = () => new Response('', { status: 401 });
+    expect(await (await s.sync()).json()).toMatchObject({ ok: false, reason: 'login-expired' });
+    const saved = await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json();
+    expect(saved).toMatchObject({ observedAt: success.observedAt, cachedAt: success.observedAt, fromCache: true, stale: true, returned: 100 });
+    await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: true } });
+    expect(await (await s.sync()).json()).toMatchObject({ ok: false, reason: 'paused' });
+    expect(await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json()).toEqual(saved);
+    await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: false } });
+    const expired = JSON.stringify([{ name: 'fake', value: 'fixture', expirationDate: 1_700_000_000 }]);
+    await s.call('/api/admin/shortdramas/credentials', { user: 'admin', method: 'POST', json: { cookie: expired } });
+    const before = s.calls.length;
+    expect(await (await s.sync()).json()).toMatchObject({ ok: false, reason: 'login-expired' });
+    expect(s.calls).toHaveLength(before);
+    expect(await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json()).toEqual(saved);
+  });
+
+  it('does not replace the saved ranking if paused while a source read is in flight', async () => {
+    await s.save();
+    await s.sync();
+    const before = await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json();
+    let release: () => void = () => undefined;
+    s.control.respond = () => new Promise(resolve => { release = () => resolve(new Response(JSON.stringify(board(3)))); });
+    const pending = s.sync();
+    await vi_waitFor(() => s.calls.length === 2);
+    await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: true } });
+    release();
+    expect(await (await pending).json()).toMatchObject({ ok: false, reason: 'paused' });
+    expect(await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json()).toEqual(before);
+    expect((await s.service.memberStatus()).lastRead).toMatchObject({ status: 'failed', reason: 'paused' });
+  });
+
+  it('reports a failed snapshot write without replacing the previous result', async () => {
+    await s.save();
+    await s.sync();
+    const before = await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json();
+    vi.spyOn(s.store, 'saveSnapshot').mockRejectedValueOnce(new Error('synthetic failure'));
+    const result = await s.sync();
+    expect(result.status).toBe(503);
+    expect(await result.json()).toMatchObject({ ok: false, reason: 'snapshot-unavailable' });
+    expect(await (await s.call('/api/shortdramas/snapshot', { user: 'member' })).json()).toEqual(before);
+  });
+
+  it('treats a malformed persisted snapshot as unavailable without fetching a replacement', async () => {
+    await s.save();
+    await s.sync();
+    await s.database.query("UPDATE shortdramas_snapshots SET items='[{\"title\":\"incomplete\"}]'::jsonb");
+    const before = s.calls.length;
+    const result = await s.call('/api/shortdramas/snapshot', { user: 'member' });
+    expect(result.status).toBe(503);
+    expect(await result.json()).toMatchObject({ reason: 'snapshot-unavailable' });
+    expect(s.calls).toHaveLength(before);
+  });
+});
+
+it('reopens a persistent PGlite snapshot without touching the synthetic source account', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'shortdramas-snapshot-'));
+  const databasePath = join(directory, 'db');
+  try {
+    const first = await station({ databasePath });
+    try { await first.save(); expect((await first.sync('douyin_hot')).status).toBe(200); } finally { await first.close(); }
+    const reopened = await station({ databasePath });
+    try {
+      const header = vi.spyOn(reopened.credentials, 'header');
+      const response = await reopened.call('/api/shortdramas/snapshot?board=douyin_hot&offset=10&limit=5', { user: 'member' });
+      expect(response.status).toBe(200);
+      const result = await response.json() as { observedAt: string; cachedAt: string; items: unknown[] };
+      expect(result).toMatchObject({ board: 'douyin_hot', fromCache: true, stale: false, returned: 100, offset: 10 });
+      expect(result.cachedAt).toBe(result.observedAt);
+      expect(result.items).toHaveLength(5);
+      expect(reopened.calls).toHaveLength(0);
+      expect(header).not.toHaveBeenCalled();
+    } finally { await reopened.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+}, 30_000);
 
 describe('what leaves the station', () => {
   let s: Awaited<ReturnType<typeof station>>;
@@ -235,7 +380,7 @@ describe('what leaves the station', () => {
   afterEach(async () => { await s.close(); });
 
   it('sends one fixed GET to the source host with the Cookie only in its header', async () => {
-    await s.service.ranking('douyin_hot', 0, 10);
+    await s.service.sync('douyin_hot');
     const { url, init } = s.calls[0]!;
     expect(init.method).toBe('GET');
     expect(init.redirect).toBe('error');
@@ -247,7 +392,7 @@ describe('what leaves the station', () => {
     expect((init.headers as Record<string, string>).cookie).toBe(COOKIE);
     expect(init.signal).toBeInstanceOf(AbortSignal);
     for (const [board, query] of [['hongguo_hot', '1&rank_type=1'], ['hongguo_rating', '1&rank_type=2'], ['hongguo_upcoming', '1&rank_type=3']] as const) {
-      await s.service.ranking(board, 0, 1);
+      await s.service.sync(board);
       expect(s.calls.at(-1)!.url.search).toContain(`rank_channel=${query}`);
     }
     expect(s.calls.every(call => call.init.method === 'GET' && call.url.host === 'www.shortdramas.com')).toBe(true);
@@ -259,7 +404,7 @@ describe('what leaves the station', () => {
     s.control.respond = () => s.calls.length === 1
       ? new Promise(resolve => { release = () => resolve(new Response(JSON.stringify(board()))); })
       : new Response(JSON.stringify(board()));
-    const first = s.service.ranking('hongguo_hot', 0, 1), second = s.service.ranking('hongguo_rating', 0, 1);
+    const first = s.service.sync('hongguo_hot'), second = s.service.sync('hongguo_rating');
     await vi_waitFor(() => s.calls.length === 1);
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(s.calls).toHaveLength(1);
@@ -285,7 +430,7 @@ describe('what leaves the station', () => {
     for (const [respond, reason, status] of cases) {
       s.control.respond = respond;
       s.advance(31 * 60_000);
-      const response = await s.call('/api/shortdramas/ranking?board=hongguo_upcoming', { user: 'member' });
+      const response = await s.sync('hongguo_upcoming');
       const text = await response.text();
       expect(response.status, reason).toBe(status);
       expect(JSON.parse(text).reason).toBe(reason);
@@ -300,20 +445,20 @@ describe('what leaves the station', () => {
   });
 
   it('does not let a failed read take a good ranking away', async () => {
-    await s.service.ranking('hongguo_hot', 0, 1);
+    await s.service.sync('hongguo_hot');
     s.control.respond = () => new Response('', { status: 401 });
     expect((await s.service.probe())).toMatchObject({ ok: false, reason: 'login-expired', returned: 0, sample: [] });
     const again = await s.service.ranking('hongguo_hot', 0, 1);
-    expect(again.fromCache).toBe(true);
+    expect(again?.fromCache).toBe(true);
   });
 
   it('keeps reading on the budget of a Beijing day and counts every request, kept across a restart', async () => {
     const small = await station({ limit: 3 });
     try {
       await small.save();
-      for (const board of ['hongguo_hot', 'hongguo_rating', 'hongguo_upcoming'] as const) await small.service.ranking(board, 0, 1);
-      await expect(small.service.ranking('douyin_hot', 0, 1)).rejects.toMatchObject({ reason: 'budget-exhausted' });
-      expect((await small.call('/api/shortdramas/ranking?board=douyin_hot', { user: 'member' })).status).toBe(429);
+      for (const board of ['hongguo_hot', 'hongguo_rating', 'hongguo_upcoming'] as const) await small.service.sync(board);
+      await expect(small.service.sync('douyin_hot')).rejects.toMatchObject({ reason: 'budget-exhausted' });
+      expect((await small.sync('douyin_hot')).status).toBe(429);
       expect(small.calls).toHaveLength(3);
       expect((await small.service.memberStatus()).budget).toEqual({ usedToday: 3, limit: 3 });
       const reopened = new ShortdramasStore(small.database, 3, small.clock);
@@ -321,24 +466,25 @@ describe('what leaves the station', () => {
       small.advance(24 * 3_600_000);
       expect(beijingDay(small.clock())).toBe('2026-12-09');
       expect((await small.service.memberStatus()).budget.usedToday).toBe(0);
-      await small.service.ranking('douyin_hot', 0, 1);
+      await small.service.sync('douyin_hot');
       expect(small.calls).toHaveLength(4);
     } finally { await small.close(); }
   });
 
   it('sends nothing while paused, but still serves a fresh cached ranking, and says so', async () => {
-    await s.service.ranking('hongguo_hot', 0, 1);
+    await s.service.sync('hongguo_hot');
     expect(await (await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: true } })).json()).toMatchObject({ paused: true });
     const before = s.calls.length;
     const miss = await s.call('/api/shortdramas/ranking?board=hongguo_rating', { user: 'member' });
-    expect(miss.status).toBe(503);
-    expect((await miss.json() as { reason: string }).reason).toBe('paused');
+    expect(miss.status).toBe(404);
+    expect((await miss.json() as { reason: string }).reason).toBe('not-synced');
     expect((await s.service.probe())).toMatchObject({ ok: false, reason: 'paused' });
-    expect((await s.service.ranking('hongguo_hot', 0, 1)).fromCache).toBe(true);
+    expect((await s.sync('hongguo_rating')).status).toBe(503);
+    expect((await s.service.ranking('hongguo_hot', 0, 1))?.fromCache).toBe(true);
     expect(s.calls).toHaveLength(before);
     expect((await s.service.memberStatus()).paused).toBe(true);
     await s.call('/api/admin/shortdramas/settings', { user: 'admin', method: 'POST', json: { paused: false } });
-    await s.service.ranking('hongguo_rating', 0, 1);
+    await s.service.sync('hongguo_rating');
     expect(s.calls).toHaveLength(before + 1);
   });
 
@@ -348,14 +494,15 @@ describe('what leaves the station', () => {
     await s.call('/api/admin/shortdramas/probe', { user: 'admin', method: 'POST', json: {} });
     expect(s.calls).toHaveLength(2);
     expect((await s.service.adminStatus()).budget.usedToday).toBe(2);
-    expect((await s.service.ranking('hongguo_hot', 0, 1)).fromCache).toBe(false);
+    expect(await s.service.ranking('hongguo_hot', 0, 1)).toBeNull();
   });
 
   it('shows that nothing is configured without sending a request', async () => {
     const empty = await station();
     try {
       expect(await empty.service.probe()).toMatchObject({ ok: false, reason: 'not-configured' });
-      expect((await empty.call('/api/shortdramas/ranking', { user: 'member' })).status).toBe(503);
+      expect((await empty.call('/api/shortdramas/ranking', { user: 'member' })).status).toBe(404);
+      expect(await (await empty.sync()).json()).toMatchObject({ reason: 'not-configured' });
       expect(empty.calls).toHaveLength(0);
     } finally { await empty.close(); }
   });
@@ -366,9 +513,9 @@ describe('what leaves the station', () => {
     expect(s.calls).toHaveLength(0);
   });
 
-  it('shares one request between members asking for the same ranking at once', async () => {
-    const results = await Promise.all([s.service.ranking('hongguo_hot', 0, 1), s.service.ranking('hongguo_hot', 0, 5), s.service.ranking('hongguo_hot', 0, 25)]);
-    expect(results.map(result => result.items.length)).toEqual([1, 5, 25]);
+  it('shares one request between simultaneous administrator syncs of the same ranking', async () => {
+    const results = await Promise.all([s.service.sync('hongguo_hot'), s.service.sync('hongguo_hot'), s.service.sync('hongguo_hot')]);
+    expect(results.map(result => result.returned)).toEqual([100, 100, 100]);
     expect(s.calls).toHaveLength(1);
   });
 });

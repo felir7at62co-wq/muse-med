@@ -98,11 +98,14 @@ const DESKTOP_DATA_PREFIX = '/api/muse-client/data/';
 const DESKTOP_MEMBER_HEADER = 'x-muse-data-desktop-member';
 const DESKTOP_DATA_ROUTES: readonly { method: 'GET' | 'POST'; path: RegExp }[] = [
   { method: 'GET', path: /^\/api\/(?:boards|boards\/period|boards\/themes|works|facets|hits\/board|lvpaopao\/status|rank\/options)$/ },
+  { method: 'GET', path: /^\/api\/catalog\/hongguo\/themes$/ },
+  { method: 'GET', path: /^\/api\/catalog\/hongguo\/themes\/[a-z0-9-]{1,120}\/works$/ },
   // The 抖音日增榜 and the 抖音全部收录 with each drama's days.
   { method: 'GET', path: /^\/api\/(?:douyin-topic\/board|douyin-collection)$/ },
-  { method: 'GET', path: /^\/api\/adx\/board$/ },
+  { method: 'GET', path: /^\/api\/adx\/(?:board|themes)$/ },
+  { method: 'GET', path: /^\/api\/adx\/themes\/[a-z0-9-]{1,120}\/works$/ },
   // The 短剧创作者中心 ranking and the state of its connector.
-  { method: 'GET', path: /^\/api\/shortdramas\/(?:status|ranking)$/ },
+  { method: 'GET', path: /^\/api\/shortdramas\/(?:status|ranking|snapshot)$/ },
   { method: 'GET', path: /^\/api\/douyin-collection\/[^/]+\/days$/ },
   { method: 'GET', path: /^\/api\/works\/[^/]+$/ },
   // The daily Douyin topic curve of one drama, and every drama's newest reading.
@@ -394,6 +397,17 @@ export function createApp(options: {
     if (!view) return c.json({ error: '该榜单还没有采集记录' }, 404);
     return c.json(view);
   });
+  app.get('/api/catalog/hongguo/themes', async c => {
+    const query = z.object({ windowDays: z.coerce.number().int().min(1).max(90).default(8) }).strict().parse(c.req.query());
+    return c.json(await options.repository.hongguoCatalogThemes(query.windowDays));
+  });
+  app.get('/api/catalog/hongguo/themes/:topicId/works', async c => {
+    const topicId = z.string().regex(/^[a-z0-9-]{1,120}$/).parse(c.req.param('topicId'));
+    const query = z.object({ page: z.coerce.number().int().min(1).max(100_000).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(50) }).strict().parse(c.req.query());
+    const view = await options.repository.hongguoCatalogThemeWorks(topicId, query.page, query.limit);
+    return view ? c.json(view) : c.json({ error: '该题材没有收录作品' }, 404);
+  });
   app.get('/api/boards/compare', async c => {
     const query = boardScopeSchema.extend({ from: batchTime, to: batchTime }).strict()
       .refine(value => Date.parse(value.from) < Date.parse(value.to)).parse(c.req.query());
@@ -575,7 +589,7 @@ export function createApp(options: {
   if (options.douyinClips) registerClipRoutes(app, { clips: options.douyinClips, repository: options.repository, identity });
   else for (const path of ['/api/works/:id/douyin-clips', '/api/douyin-clips/status']) app.get(path, c => c.json({ error: '抖音切片收集尚未开启' }, 503));
   if (options.lvpaopao) registerLvpaopaoRoutes(app, { store: options.lvpaopao.store, identity });
-  if (options.adx) registerAdxRoutes(app, options.adx.store, options.adx.credentials, identity);
+  if (options.adx) registerAdxRoutes(app, options.adx.store, options.adx.credentials, identity, () => options.hits?.selector.ruleSet.sink);
   if (options.shortdramas) registerShortdramasRoutes(app, options.shortdramas.service, identity);
   registerDouyinSearchRoutes(app, { service: options.douyinSearch, identity,
     ...(options.accountIdentity ? { client: async (request: Request) => { const result = await options.accountIdentity!(request); return result && 'id' in result ? result : null; } } : {}) });

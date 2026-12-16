@@ -43,6 +43,9 @@ import {createKbMcp} from './kb-mcp.mjs';
 import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
 import {DEFAULT_SCOPE,openAgentAccessStore} from './agent-access.mjs';
 import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
+import {openLibraryTools} from './library-tools.mjs';
+import {openStationSearch} from './station-mcp-client.mjs';
+import {resolveNovelMcpOptions} from './novel-download-tools.mjs';
 import {createAgentOAuth} from './agent-oauth.mjs';
 import {CONNECTIONS_PATH,createAgentConnections} from './agent-connections.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
@@ -116,13 +119,38 @@ export function applyFeishuOrganizationSync(config,value){
 
 /**
  * Resolve the optional private console transport before opening the connection store.
- * @param {{accountServer:object,env:object}} options Gateway and its startup environment.
- * @returns {Function} Open the enabled reads with the existing connection store.
+ * @param {{accountServer:object,env:object,library?:object}} options Gateway, environment and verified optional contributions.
+ * @returns {Function} Open enabled services with the existing connection store.
  */
-export function configureAgentDoor({accountServer,env}){
+export function configureAgentDoor({accountServer,env,library}){
  const socket=env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim();
  const knowledge=socket?createCompanyKnowledgeTools({socket}):undefined;
- return access=>accountServer.openAgentDoor({access,knowledge});
+ return access=>accountServer.openAgentDoor({access,knowledge,library});
+}
+
+/**
+ * Discover the shared download service and the console's station reader before advertising scopes.
+ * The station reader receives only the identity verified for the current connection.
+ * @param {{accountServer:object,env:object,stationSearch?:Function}} options Server-owned dependencies.
+ * @returns {Promise<Function>} Opener for the existing connection store.
+ */
+export async function prepareAgentDoor({accountServer,env,stationSearch}){
+ stationSearch??=await openStationSearch({socket:env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim()});
+ let download,novelDownload=null,library;
+ if(env.MUSE_DOWNLOAD_SOCKET){
+  try{download=resolveNovelMcpOptions({MUSE_DOWNLOAD_SOCKET:env.MUSE_DOWNLOAD_SOCKET});}
+  catch{console.error('[muse-mcp] download discovery unavailable: invalid MUSE_DOWNLOAD_SOCKET');}
+  try{
+   const {timeoutMs}=resolveNovelMcpOptions({MUSE_NOVEL_MCP_TIMEOUT_MS:env.MUSE_NOVEL_MCP_TIMEOUT_MS});
+   if(download)novelDownload={socket:download.socket,timeoutMs};
+  }catch{console.error('[muse-mcp] novel discovery unavailable: MUSE_NOVEL_MCP_TIMEOUT_MS must be 100 to 120000');}
+ }
+ try{library=await openLibraryTools({download,novelDownload,stationSearch});}
+ catch{
+  console.error('[muse-mcp] novel discovery unavailable');
+  library=await openLibraryTools({stationSearch});
+ }
+ return configureAgentDoor({accountServer,env,library});
 }
 
 const escape=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -362,7 +390,8 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    if(!rate(req,'mcp',300)){reply(res,429,JSON.stringify({code:'rate_limited',reason:'请稍后再试'}),{'content-type':'application/json; charset=utf-8','retry-after':'60'});return;}
    const chunks=[];let size=0,tooLarge=false;
    for await(const chunk of req){size+=chunk.length;if(size>MCP_MAX_BODY){tooLarge=true;break;}chunks.push(chunk);}
-   const result=await genMcp({method:req.method,headers:req.headers,body:tooLarge?null:Buffer.concat(chunks).toString('utf8')});
+   const prepared=await genMcp({method:req.method,headers:req.headers,body:tooLarge?null:Buffer.concat(chunks).toString('utf8')});
+   const result=prepared.beforeReply?.()??prepared;
    reply(res,result.status,result.body??'',result.headers);
    return;
   }
@@ -690,12 +719,13 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  server.on('close',()=>{desktopRelay.close();desktopModels.close();void webSearch.close();store.off('change',changed);for(const token of activeTokens.keys())disconnect(token);});
  /**
   * Open the site sign-in and MCP together for the enabled services. Each contribution requires its own permission.
-  * @param {{access:object,knowledge?:object}} options Connection store and optional console reads.
-  * @returns {{door:boolean}} Whether any read service is available.
+  * @param {{access:object,knowledge?:object,library?:object}} options Connection store and enabled services.
+  * @returns {{door:boolean}} Whether any service is available.
   */
- server.openAgentDoor=({access,knowledge})=>{
+ server.openAgentDoor=({access,knowledge,library})=>{
   if(genMcp)throw Error('MCP is already open');
   const contributions=knowledge?[knowledge]:[];
+  if(library)contributions.push(...library.contributions);
   const scopes=[...genRelay?.read?[DEFAULT_SCOPE]:[],...contributions.map(service=>service.scope)];
   if(!scopes.length)return {door:false};
   const mcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,contributions,now,onWarn:message=>console.error('[muse-mcp]',message)});
@@ -972,7 +1002,9 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    const credentials={appId:resource.appId,accessToken:resource.accessToken,resourceId:resource.resourceId,timeoutMs:config.timeoutMs,speakerDiarization:config.speakerDiarization,speakerDiarizationVersion:config.speakerDiarizationVersion,speakerLongAudioSeconds:config.speakerLongAudioSeconds};
    return {...resource,provider:{submit:input=>submitAsr(credentials,input),query:id=>queryAsr(credentials,id),recognize:input=>recognizeFlashAsr(credentials,input)}};
   });
-  asr=createAsrService({onSettled:credit?(account,job)=>credit.asrSettle(account,job):undefined,asrRate:credit?version=>credit.asrRate(version):undefined,root:config.root,storage,storageKind:config.storageKind,resources,quotaGroups:config.quotaGroups,defaultPoolId:config.defaultPoolId,legacyAppId:config.legacyAppId,routes:config.routes,providerKind:config.providerKind,autoStart:false,pollIntervalMs:config.pollIntervalMs,queryBackoffMaxMs:config.queryBackoffMaxMs,queryBlockedRetryMs:config.queryBlockedRetryMs,terminalQueryConfirmations:config.terminalQueryConfirmations,maxProcessingSeconds:config.maxProcessingSeconds,maxConcurrentJobs:config.maxConcurrentJobs,maxQueuedJobs:config.maxQueuedJobs,maxPendingUploadsPerAccount:config.maxPendingUploadsPerAccount,probe:file=>import('./asr-service.mjs').then(module=>module.probeAudio(file,config.ffprobePath)),maxAudioBytes:config.maxAudioBytes,maxDurationSeconds:config.maxDurationSeconds,maxDailySeconds:config.maxDailySeconds,maxDailyJobs:config.maxDailyJobs,maxActiveJobs:config.maxActiveJobs,retentionSeconds:config.retentionSeconds});
+  asr=createAsrService({
+   readAsrCharge:creditStore?key=>creditStore.asrUncorrected(key):undefined,
+   onSettled:credit?(account,job)=>credit.asrSettle(account,job):undefined,asrRate:credit?version=>credit.asrRate(version):undefined,root:config.root,storage,storageKind:config.storageKind,resources,quotaGroups:config.quotaGroups,defaultPoolId:config.defaultPoolId,legacyAppId:config.legacyAppId,routes:config.routes,providerKind:config.providerKind,autoStart:false,pollIntervalMs:config.pollIntervalMs,queryBackoffMaxMs:config.queryBackoffMaxMs,queryBlockedRetryMs:config.queryBlockedRetryMs,terminalQueryConfirmations:config.terminalQueryConfirmations,maxProcessingSeconds:config.maxProcessingSeconds,maxConcurrentJobs:config.maxConcurrentJobs,maxQueuedJobs:config.maxQueuedJobs,maxPendingUploadsPerAccount:config.maxPendingUploadsPerAccount,probe:file=>import('./asr-service.mjs').then(module=>module.probeAudio(file,config.ffprobePath)),maxAudioBytes:config.maxAudioBytes,maxDurationSeconds:config.maxDurationSeconds,maxDailySeconds:config.maxDailySeconds,maxDailyJobs:config.maxDailyJobs,maxActiveJobs:config.maxActiveJobs,retentionSeconds:config.retentionSeconds});
   await asr.ready();
   asrSweepIntervalSeconds=config.sweepIntervalSeconds;asrRequestRatePerMinute=config.requestRatePerMinute;
  }
@@ -983,11 +1015,11 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // that does not open leaves the gateway running with `/api/muse/mcp` answering 503.
  if(!['on','off',undefined].includes(process.env.MUSE_MCP_DOOR))throw Error('Invalid MUSE_MCP_DOOR; use on or off');
  if(process.env.MUSE_MCP_DOOR==='on'){
-  const openAgentDoor=configureAgentDoor({accountServer,env:process.env});
+  const openAgentDoor=await prepareAgentDoor({accountServer,env:process.env});
   try{
    const agentAccess=await openAgentAccessStore(process.env.MUSE_AGENT_ACCESS_DB||join(dirname(accountFile),'agent-access','agent-access.sqlite'));
    process.once('exit',()=>{try{agentAccess.close();}catch{/* the process is ending */}});
-   console.log('[muse-mcp] agent connections ready; the MCP door is '+(openAgentDoor(agentAccess).door?'open':'closed: no read service is enabled'));
+   console.log('[muse-mcp] agent connections ready; the MCP door is '+(openAgentDoor(agentAccess).door?'open':'closed: no service is enabled'));
   }catch(error){console.error('[muse-mcp] agent connection store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
  }
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});

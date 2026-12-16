@@ -4,20 +4,19 @@ import { SHORTDRAMAS_ORIGIN, SHORTDRAMAS_SOURCE, type ShortdramasAdminStatus, ty
 import type { ShortdramasClient, RequestGate } from './client.ts';
 import type { ShortdramasCredentials } from './credentials.ts';
 import { ShortdramasReadError } from './parse.ts';
-import type { ShortdramasStore } from './store.ts';
+import type { ShortdramasSnapshot, ShortdramasStore } from './store.ts';
 
 /** A ranking reading with the time it was taken. */
-interface Reading { items: ShortdramasItem[]; observedAt: string }
+type Reading = ShortdramasSnapshot;
 
 /** Settings the station's wiring may change; the defaults are the conservative ones. */
 export interface ShortdramasServiceOptions {
-  /** How long a ranking is reused before the source is asked again. */
+  /** How long a saved ranking is considered fresh. */
   cacheMs?: number; now?: () => number; log?: (line: string) => void;
 }
 
-/** Reads rankings for members and for the administrator's supervised probe, and keeps the connector's visible state. */
+/** Reads saved rankings for members and fetches the source only for administrator actions. */
 export class ShortdramasService {
-  private readonly cache = new Map<ShortdramasBoard, Reading>();
   private readonly inflight = new Map<ShortdramasBoard, Promise<Reading>>();
   private readonly cacheMs: number;
   private readonly now: () => number;
@@ -66,22 +65,23 @@ export class ShortdramasService {
   }
 
   /**
-   * A page of one ranking, from the cache while it is fresh and otherwise from the source.
-   * @throws ShortdramasReadError With the fixed reason the read failed for.
+   * A page of the last saved ranking, without contacting the source, or null if it has never been synced.
    */
-  async ranking(board: ShortdramasBoard, offset: number, limit: number): Promise<ShortdramasRanking> {
-    const cached = this.fresh(board);
-    const reading = cached ?? await this.read(board, true);
-    return { source: SHORTDRAMAS_SOURCE, sourceUrl: `${SHORTDRAMAS_ORIGIN}/`, board, observedAt: reading.observedAt, cachedAt: reading.observedAt, fromCache: cached !== undefined,
-      returned: reading.items.length, requested: 100, offset, items: reading.items.slice(offset, offset + limit) };
+  async ranking(board: ShortdramasBoard, offset: number, limit: number): Promise<ShortdramasRanking | null> {
+    const reading = await this.store.snapshot(board);
+    if (!reading) return null;
+    const age = this.now() - Date.parse(reading.observedAt);
+    return { source: SHORTDRAMAS_SOURCE, sourceUrl: `${SHORTDRAMAS_ORIGIN}/`, board, observedAt: reading.observedAt, cachedAt: reading.observedAt, fromCache: true,
+      stale: age < 0 || age >= this.cacheMs, returned: reading.items.length, requested: 100, offset, items: reading.items.slice(offset, offset + limit) };
   }
 
-  private fresh(board: ShortdramasBoard): Reading | undefined {
-    const reading = this.cache.get(board);
-    return reading && this.now() - Date.parse(reading.observedAt) < this.cacheMs ? reading : undefined;
+  /** Fetches and stores one ranking for an administrator; a failed or paused read keeps the last success. */
+  async sync(board: ShortdramasBoard): Promise<{ ok: true; board: ShortdramasBoard; observedAt: string; returned: number }> {
+    const reading = await this.read(board, true);
+    return { ok: true, board, observedAt: reading.observedAt, returned: reading.items.length };
   }
 
-  /** A read that reaches the source; a failure never replaces a good cached ranking. */
+  /** A source request; simultaneous syncs of one board share the same request. */
   private read(board: ShortdramasBoard, useCache: boolean): Promise<Reading> {
     if (!useCache) return this.fetchFresh(board, false);
     const pending = this.inflight.get(board);
@@ -92,23 +92,41 @@ export class ShortdramasService {
   }
 
   private async fetchFresh(board: ShortdramasBoard, keep: boolean): Promise<Reading> {
-    const state = await this.store.state();
-    if (state.paused) throw new ShortdramasReadError('paused');
-    let cookie: string | null;
-    try { cookie = await this.credentials.header(); } catch { this.log(`shortdramas read: ${board} failed not-configured`); cookie = null; }
-    if (cookie === null) throw new ShortdramasReadError('not-configured');
-    if (!(await this.store.reserve())) throw new ShortdramasReadError('budget-exhausted');
-    try {
-      const items = await this.gate.run(() => this.client.rank(board, cookie));
+    return this.gate.run(async () => {
+      const state = await this.store.state();
+      if (state.paused) throw new ShortdramasReadError('paused');
+      await this.checkExpiry();
+      let cookie: string | null;
+      try { cookie = await this.credentials.header(); } catch { this.log(`shortdramas read: ${board} failed not-configured`); cookie = null; }
+      if (cookie === null) throw new ShortdramasReadError('not-configured');
+      if (!(await this.store.reserve())) throw new ShortdramasReadError('budget-exhausted');
+      let items: ShortdramasItem[];
+      try {
+        items = await this.client.rank(board, cookie);
+        await this.checkExpiry();
+      } catch (error) {
+        const reason: ShortdramasReason = error instanceof ShortdramasReadError ? error.reason : 'network';
+        await this.finish(board, 'failed', reason, 0);
+        throw error instanceof ShortdramasReadError ? error : new ShortdramasReadError(reason);
+      }
       const reading: Reading = { items, observedAt: new Date(this.now()).toISOString() };
-      if (keep) this.cache.set(board, reading);
-      await this.finish(board, 'ok', null, items.length);
+      if (keep) {
+        const lastRead: ShortdramasLastRead = { status: 'ok', reason: null, finishedAt: reading.observedAt, board, returned: items.length };
+        if (!await this.store.saveSnapshot(board, reading, lastRead)) {
+          await this.finish(board, 'failed', 'paused', 0);
+          throw new ShortdramasReadError('paused');
+        }
+        this.log(`shortdramas read: ${board} ok -`);
+      } else {
+        await this.finish(board, 'ok', null, items.length);
+      }
       return reading;
-    } catch (error) {
-      const reason: ShortdramasReason = error instanceof ShortdramasReadError ? error.reason : 'network';
-      await this.finish(board, 'failed', reason, 0);
-      throw error instanceof ShortdramasReadError ? error : new ShortdramasReadError(reason);
-    }
+    });
+  }
+
+  private async checkExpiry(): Promise<void> {
+    const { cookieExpiresAt } = await this.credentials.status();
+    if (cookieExpiresAt !== null && Date.parse(cookieExpiresAt) <= this.now()) throw new ShortdramasReadError('login-expired');
   }
 
   private async finish(board: ShortdramasBoard, status: ShortdramasLastRead['status'], reason: ShortdramasReason | null, returned: number): Promise<void> {

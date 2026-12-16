@@ -1,0 +1,33 @@
+/** Bind to the existing trusted station socket and the console's fresh data access check. No browser cookies or caller roles. */
+import {createDataSource,dataViewer} from './sources.mjs';
+import {isAbsolute} from 'node:path';
+
+/**
+ * Open the station in console authentication mode with a fresh context for each caller.
+ * @param {{socketPath?:string|null,resolveAuthorizedContext?:Function,fetch?:Function}} options Configured socket and console-owned identity resolver.
+ * @returns {Promise<Function|undefined>} Uncached catalog reader with an availability check, or undefined when the station is unavailable.
+ */
+export async function createStationReader({socketPath,resolveAuthorizedContext,fetch}={}){
+ if(!socketPath||!isAbsolute(socketPath)||Buffer.byteLength(socketPath)>100||typeof resolveAuthorizedContext!=='function')return undefined;
+ const source=()=>createDataSource({socketPath,fetch,ttlMs:0});
+ const available=async()=>{
+  const health=await source().health().catch(()=>null);
+  return health?.app==='muse-data-web'&&health.mode==='server'&&health.auth==='console';
+ };
+ if(!await available())return undefined;
+ async function viewer(id,identity){
+  const ctx=await resolveAuthorizedContext(id,identity);
+  if(!ctx||ctx.me.id!==id||!id||ctx.me.disabled||ctx.viewer.state!=='signed-in'||ctx.viewer.account?.disabled||ctx.viewer.account?.id!==id)throw Error('Access unavailable');
+  return dataViewer(ctx);
+ }
+ const read=async (id,query,identity)=>{
+  const before=await viewer(id,identity);
+  const result=await source().collected(before,query);
+  const after=await viewer(id,identity);
+  if(before.role!==after.role||before.username!==after.username)throw Error('Viewer changed');
+  return {total:result.total,items:result.items.map(({id,sourceId,title,author,platform,origin,observedAt})=>
+   ({id,sourceId,title,author,platform,origin,observedAt}))};
+ };
+ read.available=available;
+ return read;
+}

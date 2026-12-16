@@ -11,7 +11,7 @@ it('uses one gateway for Dev services and does not fall back to production when 
     const config = entries.find(row => row.id === id)?.config as Record<string, { __jsExpr: string }>
     return config[field]!.__jsExpr
   }
-  const evaluate = (value: string, env: Record<string, string>) => runInNewContext(value, { process: { env }, URL })
+  const evaluate = (value: string, env: Record<string, string>): unknown => runInNewContext(value, { process: { env }, URL })
   const account = expression('muse-account', 'baseUrl')
   const market = expression('muse-market-cloud', 'baseUrl')
   const feedback = expression('ui-muse-account', 'feedbackUrl')

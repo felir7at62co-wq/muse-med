@@ -1068,6 +1068,36 @@ test('changes to the reserve are Muse abilities under the page rule: administrat
  } finally{fixture.close();}
 });
 
+
+test('shortdramas ability reads only the chosen stored snapshot and preserves exam visibility',async()=>{
+ const fixture=await readFixture();
+ try{
+  const calls=[],at='2026-12-13T06:00:00.000Z';let mode='ok';
+  const row=(rank,title)=>({id:String(rank),rank,title,genreType:1,metricType:'热度',metricValue:10,changeType:null,changeAmount:null,description:'不向模型输出'});
+  const data={shortdramasSnapshot:async(viewer,query)=>{
+   calls.push({viewer,query});
+   if(mode==='none')return {state:'not-synced',...query};
+   if(mode==='old')throw new SourceError('incompatible',404);
+   return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,observedAt:at,cachedAt:at,fromCache:true,
+    stale:true,returned:2,requested:100,offset:query.offset,items:[row(1,'考题剧'),row(2,'其他合成剧')]};
+  }};
+  const owner={...fixture.contextOfViewer('u0'),sources:{data}};
+  addExam(owner,{category:'exam',hide:'script',names:'考题剧',works:''});
+  const member={...fixture.contextOfViewer('u3'),sources:{data}},abilities=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{data}});
+  const ability=abilities.get('data.shortdramas');
+  assert.equal(ability.kind,'read');assert.equal(abilities.has('data.shortdramas.sync'),false);
+  const first=await ability.run(member,{});
+  assert.deepEqual(calls[0].query,{board:'hongguo_hot',offset:0,limit:10});assert.equal(calls[0].viewer.account,'u3');
+  assert.equal(first.stale,true);assert.deepEqual(first.items.map(item=>item.title),['其他合成剧']);
+  assert.doesNotMatch(JSON.stringify(first),/不向模型输出/);
+  await ability.run(member,{board:'douyin_hot',offset:25,limit:25});
+  assert.deepEqual(calls.at(-1).query,{board:'douyin_hot',offset:25,limit:25});
+  const before=calls.length;await assert.rejects(()=>ability.run(member,{limit:26}),error=>error.code==='invalid');assert.equal(calls.length,before);
+  mode='none';assert.equal((await ability.run(member,{})).state,'not-synced');
+  mode='old';await assert.rejects(()=>ability.run(member,{}),error=>error.code==='unavailable'&&error.reason==='数据站版本不兼容');
+ }finally{fixture.close();}
+});
+
 test('the data station reads leave out a drama the 对照考试名单 holds by name or work id, except to a grading Bot',async()=>{
  const fixture=await readFixture();
  try{

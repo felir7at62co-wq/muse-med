@@ -161,7 +161,8 @@ export async function apply(ctx) {
           }
         }
       }
-      res.writeHead(answer.status, answer.headers).end(answer.body)
+      const final = answer.beforeReply?.() ?? answer
+      res.writeHead(final.status, final.headers).end(final.body)
     })()
     pending.add(work)
     void work.catch(error => { requestFailure ??= error; res.destroy(error) }).finally(() => pending.delete(work))

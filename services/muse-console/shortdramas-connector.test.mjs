@@ -80,21 +80,24 @@ const card=(value,extra={})=>shortdramasConnectorCard({base:'/console',csrf:'tok
 test('the card has the write-only Cookie form, the pause switch and the trial read, and never fills the Cookie back in',()=>{
  const html=card(status({lastRead:ok}));
  assert.match(html,/id="shortdramas"/);assert.match(html,/短剧创作者中心/);
- assert.match(html,/<form class="sdcred" method="post" action="\/console\/connectors\/shortdramas">/);
+ assert.match(html,/<form class="sdcred" method="post" action="\/console\/data\/shortdramas">/);
  assert.match(html,/<textarea name="cookie"[^>]*maxlength="16384"/);assert.doesNotMatch(html,/<textarea name="cookie"[^>]*required/);
  assert.match(html,/<summary class="btn">更新凭证<\/summary>/);assert.doesNotMatch(html,/<details class="sdform" open>/);
- assert.match(html,/action="\/console\/connectors\/shortdramas\/settings"[^]*name="paused" value="1"[^]*暂停读取/);
- assert.match(html,/action="\/console\/connectors\/shortdramas\/probe"[^]*试读一次/);
+ assert.match(html,/action="\/console\/data\/shortdramas\/settings"[^]*name="paused" value="1"[^]*暂停读取/);
+ assert.match(html,/action="\/console\/data\/shortdramas\/probe"[^]*试读一次/);
  assert.match(html,/name="csrf" value="tok"/);
- assert.match(html,/公司数据，一份凭证全员共用，只有管理员看得到这张卡/);
+ assert.match(html,/action="\/console\/data\/shortdramas\/sync"[^]*name="board"/);
+ for(const board of ['hongguo_hot','hongguo_rating','hongguo_upcoming','douyin_hot'])assert.match(html,new RegExp('value="'+board+'"'));
+ assert.match(card(status({paused:true,lastRead:ok})),/type="submit" disabled>同步一次/);
+ assert.match(html,/公司数据，凭证由管理员维护。同步只更新所选榜单。/);
  assert.match(card(status({paused:true,lastRead:ok})),/name="paused" value="0"[^]*恢复读取/);
  const fresh=card(status({saved:false,updatedAt:null}));
  assert.match(fresh,/填写凭证/);assert.match(fresh,/<textarea name="cookie"[^>]*required/);assert.match(fresh,/<details class="sdform" open>/);
- assert.doesNotMatch(fresh,/试读一次|暂停读取/,'nothing to pause or try before a Cookie is saved');
+ assert.doesNotMatch(fresh,/试读一次|暂停读取|同步一次/,'nothing to pause or try before a Cookie is saved');
  assert.match(card(status({manageable:false})),/凭证存储未配置，请联系管理员/);
  assert.doesNotMatch(card(status({manageable:false})),/<textarea/);
  assert.match(card(null),/暂不可用/);assert.doesNotMatch(card(null),/<form/);
- assert.match(card(status(),{focused:true}),/class="card cc wide on"/);
+ assert.match(card(status(),{focused:true}),/<h2 class="st2" id="shortdramas">短剧创作者中心<\/h2><div class="card cc on">/,'a section like 抖音账号 and 绿泡泡采集 on 设置');
 });
 
 test('the trial read shows the count and the top three, and every value passes through escape',()=>{

@@ -49,11 +49,13 @@ import {serviceStatusBody} from './pages/service-status.mjs';
 import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createAgentConnectionsSource,createMediaSource,dataViewer} from './sources.mjs';
 import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
-import {dataBoardBody,adxBoardBody,dataSettingsBody,settingsNotice,topicsBody,stationDownBody} from './pages/data.mjs';
+import {dataBoardBody,adxBoardBody,shortdramasBoardBody,dataSettingsBody,settingsNotice,topicsBody,catalogTopicsBody,stationDownBody} from './pages/data.mjs';
+import {readAdxTopics,optionalTopicRead} from './adx-topic-data.mjs';
 import {reserveSchema,mayPick,addPick,removePick,stationReserve,readReserve,workCategory,RESERVE_PLATFORMS,RESERVE_CATEGORY_PLATFORMS,RESERVE_STATES} from './reserve.mjs';
 import {reserveBody} from './pages/reserve.mjs';
 import {adxNotice} from './pages/adx-connector.mjs';
-import {shortdramasNotice,SHORTDRAMAS_WHY} from './pages/shortdramas-connector.mjs';
+import {shortdramasNotice,SHORTDRAMAS_WHY,SHORTDRAMAS_REASONS} from './pages/shortdramas-connector.mjs';
+import {SHORTDRAMAS_BOARDS,SHORTDRAMAS_FAILURES,isShortdramasBoard} from './shortdramas.mjs';
 import {rankChoice,beijingDay} from './rank-choice.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -68,6 +70,7 @@ import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
 import {createCompanyKnowledgeHandler,listenCompanyKnowledge} from './company-knowledge.mjs';
+import {createStationMcpHandler} from './station-mcp-handler.mjs';
 import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
 import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
@@ -662,14 +665,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  // The library's copy of each drama (剧壳 official first, then 剧变's, then a transcription; an adaptation made from a drama is
  // not that drama), by station work id and by the one written form of its title.
- function scriptsForData(){
+ function scriptsForData({titleFallback=true}={}){
   const byWork=new Map(),byTitle=new Map();
   for(const row of state.prepare("SELECT id,title,work_id,drama_key,kind,status,episodes,episodes_total,current_version FROM scripts WHERE kind IS NULL OR kind IN ('shell','jubian','transcribe') ORDER BY kind='shell' DESC,kind='jubian' DESC,updated_at DESC").all()){
    const script={id:row.id,state:row.status==='final'?'final':'running',episodes:row.episodes,total:row.episodes_total,version:row.current_version};
    if(row.work_id&&!byWork.has(row.work_id))byWork.set(row.work_id,script);
    const key=row.drama_key??dramaKey(row.title);if(key&&!byTitle.has(key))byTitle.set(key,script);
   }
-  return work=>byWork.get(work.id)??byTitle.get(dramaKey(work.title))??null;
+  return work=>byWork.get(work.id)??(titleFallback?byTitle.get(dramaKey(work.title)):null)??null;
  }
  // Who has started a reserve drama: the task row a 候选 start made for its station work, else the newest task row that
  // carries the drama's name, which the 转写主编 adds when it takes a drama.
@@ -941,7 +944,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   redirect(res,ours?back:base+'/reserve');
  }
 
- // The ADX card on 连接器: the station's credential record and its board are read on their own, so one it cannot answer leaves the rest of the page.
+ // The ADX section of 数据 → 设置: the station's credential record and its board are read on their own, so one it cannot answer leaves the rest of the page.
  async function adxConnector(ctx,params){
   const viewer=dataViewer(ctx),apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
   const [credentials,board]=await Promise.all([typeof sources.data.adxCredentials==='function'?apart(sources.data.adxCredentials(viewer)):null,
@@ -950,12 +953,28 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   return {credentials,board,notice:here?adxNotice(params):null,focused:here};
  }
 
- // The 短剧创作者中心 card on 连接器: the station's status object (no credential is in it) and the last trial read, which only this process keeps.
+ // The data source settings keep a short-lived, account-bound notice; they never retain a credential.
  let shortdramasProbe=null;
+ const shortdramasNotices=new Map();
+ const shortdramasSyncing=new Set();
+ function rememberShortdramasNotice(ctx,notice){
+  const now=Date.now();
+  for(const [key,value] of shortdramasNotices)if(value.expires<=now)shortdramasNotices.delete(key);
+  while(shortdramasNotices.size>=100)shortdramasNotices.delete(shortdramasNotices.keys().next().value);
+  const key=randomBytes(18).toString('hex');
+  shortdramasNotices.set(key,{account:ctx.me.id,expires:now+600_000,notice});
+  return key;
+ }
+ function takeShortdramasNotice(ctx,params){
+  const key=params.get('sync'),entry=shortdramasNotices.get(key);
+  if(!entry||entry.account!==ctx.me.id||entry.expires<=Date.now())return null;
+  shortdramasNotices.delete(key);return entry.notice;
+ }
  async function shortdramasConnector(ctx,params){
   const here=params.get('c')==='shortdramas';
   const status=typeof sources.data.shortdramasStatus==='function'?await sources.data.shortdramasStatus(dataViewer(ctx)).catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};}):null;
-  return {status,probe:shortdramasProbe,notice:here?shortdramasNotice(params):null,focused:here};
+  return {status,probe:shortdramasProbe,notice:here?shortdramasNotice(params):null,syncNotice:here?takeShortdramasNotice(ctx,params):null,
+   focused:here,now:ctx.now,warnMs:config.connectorWarnDays*86_400_000};
  }
 
  // Signed links for pictures, asked for with the viewer's own sign-in in pages of 120; a gateway that does not answer
@@ -1469,34 +1488,61 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   * @param {import('node:http').IncomingMessage} req Request.
   * @param {import('node:http').ServerResponse} res Response.
   * @param {object} ctx Request context.
-  * @param {string} path `/data/douyin`, `/connectors/adx`, `/connectors/shortdramas` (with `/settings` and `/probe`) or `/data/lvpaopao/login`.
+  * @param {string} path Data source, compatibility, or connector action.
   * @returns {Promise<void>} Redirects back to 设置 (the ADX form: 连接器) with a notice.
   */
  async function stationAdminPost(req,res,ctx,path){
   if(!manages(ctx.scope))throw status('administrator_required',403);
   // A cookie line is up to 16 KB and grows when form-encoded; the ADX form also carries a VPN profile and three PEM files (up to 80 KB).
-  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(path==='/connectors/adx'?8:4)*MAX_FORM_BYTES});
+  const adx=path==='/data/adx'||path==='/connectors/adx';
+  const form=await readForm(req,{secret,session:ctx.viewer.session,publicOrigin:config.publicOrigin,max:(adx?8:4)*MAX_FORM_BYTES});
   const viewer=dataViewer(ctx),origin={origin:config.publicOrigin},back=(query,anchor)=>redirect(res,base+'/data?'+new URLSearchParams({view:'settings',...query})+'#'+anchor);
-  if(path==='/connectors/adx'){
-   const here=query=>redirect(res,base+'/connectors?'+new URLSearchParams({c:'adx',...query})+'#adx');
+  // `/connectors/adx` is the address the form had on 连接器; a page opened before the move still posts there.
+  if(adx){
+   const here=query=>back({c:'adx',...query},'adx');
    try{await sources.data.saveAdxCredentials(viewer,{cookieJson:String(form.get('cookieJson')??''),vpnUsername:String(form.get('vpnUsername')??''),vpnPassword:String(form.get('vpnPassword')??''),
     vpnConfig:String(form.get('vpnConfig')??''),vpnCa:String(form.get('vpnCa')??''),vpnCert:String(form.get('vpnCert')??''),vpnKey:String(form.get('vpnKey')??'')},origin);}
    catch(error){if(error?.name!=='SourceError')throw error;here({e:String(error.upstream||error.code)});return;}
    recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'adx',after:{action:'save'}});
    here({n:'adx-saved'});return;
   }
-  if(path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'){
+  if(['/connectors/shortdramas','/connectors/shortdramas/settings','/connectors/shortdramas/probe',
+   '/data/shortdramas','/data/shortdramas/settings','/data/shortdramas/probe','/data/shortdramas/sync'].includes(path)){
    // The Cookie goes to the station and nowhere else: not into the address, the change record or an error.
-   const here=query=>redirect(res,base+'/connectors?'+new URLSearchParams({c:'shortdramas',...query})+'#shortdramas');
+   const here=query=>redirect(res,base+'/data?'+new URLSearchParams({view:'settings',c:'shortdramas',...query})+'#shortdramas');
+   if(path==='/data/shortdramas/sync'){
+    const board=String(form.get('board')??'');
+    if(!isShortdramasBoard(board))throw status('invalid_action',400);
+    if(shortdramasSyncing.has(board)){
+     here({sync:rememberShortdramasNotice(ctx,{text:'该榜正在同步，完成后刷新查看',bad:true})});return;
+    }
+    let notice;shortdramasSyncing.add(board);
+    try{
+     if(typeof sources.data.syncShortdramas!=='function')notice={text:'数据站版本不支持单榜同步',bad:true};
+     else{
+      const answer=await sources.data.syncShortdramas(viewer,board,origin);
+      recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'data-shortdramas',subject:board,after:{action:'sync'}});
+      notice={text:`${SHORTDRAMAS_BOARDS.find(item=>item.id===board).label}同步完成 · ${answer.returned} 条`,bad:false};
+     }
+    }catch(error){
+     if(error?.name!=='SourceError')throw error;
+     const reason=error.sourceReason;
+     const text=SHORTDRAMAS_FAILURES.includes(reason)?SHORTDRAMAS_REASONS[reason]
+      :error.code==='incompatible'&&error.upstream===404?'数据站版本不支持单榜同步'
+      :error.code==='forbidden'?'没有权限同步':'同步结果未确认，请刷新数据页查看';
+     notice={text,bad:true};
+    }finally{shortdramasSyncing.delete(board);}
+    here({sync:rememberShortdramasNotice(ctx,notice)});return;
+   }
    try{
-    if(path==='/connectors/shortdramas'){
+    if(path==='/connectors/shortdramas'||path==='/data/shortdramas'){
      const cookie=String(form.get('cookie')??'');
      if(!cookie.trim()){here({n:'shortdramas-nochange'});return;}
      await sources.data.saveShortdramasCredentials(viewer,{cookie},origin);
      recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'shortdramas',after:{action:'save'}});
      here({n:'shortdramas-saved'});return;
     }
-    if(path==='/connectors/shortdramas/settings'){
+    if(path==='/connectors/shortdramas/settings'||path==='/data/shortdramas/settings'){
      const paused=form.get('paused')==='1';
      await sources.data.setShortdramasPaused(viewer,paused,origin);
      recordChange(state,{at:ctx.now,actor:ctx.me.id,kind:'connector',subject:'shortdramas',after:{action:paused?'pause':'resume'}});
@@ -1937,7 +1983,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
-  if((path==='/data/douyin'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
+  if((path==='/data/douyin'||path==='/data/adx'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/shortdramas'||path==='/data/shortdramas/settings'||path==='/data/shortdramas/probe'||path==='/data/shortdramas/sync'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
   if((path==='/reserve/add'||path==='/reserve/remove')&&sources.data){await reservePost(req,res,ctx,path);return;}
   // Everyone keeps their own connector tokens; every other form is for the owner and full administrators.
   const own=sources.connectors&&(path==='/connectors/token'||path==='/connectors/delete');
@@ -2145,11 +2191,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(target){res.writeHead(303,{...HEADERS,'referrer-policy':'no-referrer',location:target});res.end();return;}
     send(res,404,messagePage({title:'无法打开成片',text:'文件可能已过期，或者当前账号没有查看权限。',href:base+'/service-status',label:'返回服务状态'}));return;
    }
+   // The ADX and 短剧创作者中心 cards moved from 连接器 to 数据 → 设置; their old links land there.
+   if(path==='/connectors'&&(params.get('c')==='shortdramas'||params.get('c')==='adx')&&sources.data){
+    if(!manages(ctx.scope))throw status('administrator_required',403);
+    const next=new URLSearchParams(params);next.set('view','settings');
+    redirect(res,base+'/data?'+next+'#'+params.get('c'));return;
+   }
    if(path==='/connectors'&&sources.connectors){
     const focus=CONNECTORS.some(item=>item.id===params.get('c'))?params.get('c'):null,code=params.get('e');
-    // ADX is company-wide and administrators only: its credentials and last collections come from the station, each read on its own.
-    const station=sources.data&&manages(ctx.scope),[adx,shortdramas]=station?await Promise.all([adxConnector(ctx,params),shortdramasConnector(ctx,params)]):[null,null];
-    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,adx,shortdramas,error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
+    page(res,ctx,{active:'connectors',title:'连接器',body:connectorsBody({base,csrf,states:await sources.connectors.list(viewer.session),now:ctx.now,warnMs:config.connectorWarnDays*86_400_000,focus,
+     error:focus&&code&&/^[a-z_]{1,32}$/.test(code)?{id:focus,code}:null})});return;
    }
    if(path==='/tasks'){await tasksPage(res,ctx,params);return;}
    // 放行记录: read-only; managers see every account's rows, everyone else their own (pages/releases.mjs).
@@ -2244,6 +2295,26 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
    if(path==='/data'&&sources.data)try{
     const view=params.get('view'),admin=manages(ctx.scope);
+    if(view==='shortdramas'){
+     const board=params.get('board')??'hongguo_hot';
+     if(!isShortdramasBoard(board))throw status('invalid_action',400);
+     const current=Math.min(pageOf(params),4);let snapshot;
+     try{
+      snapshot=typeof sources.data.shortdramasSnapshot==='function'
+       ?await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset:(current-1)*25,limit:25}):{state:'incompatible'};
+     }catch(error){
+      if(error?.name!=='SourceError'||error.code!=='incompatible')throw error;
+      snapshot={state:'incompatible'};
+     }
+     if(snapshot.state==='ok'){
+      const last=pageAt(current,snapshot.returned,25).number;
+      if(last!==current){
+       const next=new URLSearchParams({view:'shortdramas',...board==='hongguo_hot'?{}:{board},...last===1?{}:{page:String(last)}});
+       redirect(res,base+'/data?'+next+'#list');return;
+      }
+     }
+     page(res,ctx,{active:'data',title:'数据榜 · 创作者中心',body:shortdramasBoardBody({base,admin,board,page:current,snapshot})});return;
+    }
     if(view==='adx'){
      const board=await sources.data.adxBoard(dataViewer(ctx)),q=(params.get('q')??'').slice(0,200).trim(),find=q.toLocaleLowerCase();
      const matches=(board.latest?.entries??[]).filter(item=>!find||item.title.toLocaleLowerCase().includes(find)||item.tags?.some(tag=>tag.toLocaleLowerCase().includes(find)));
@@ -2260,8 +2331,39 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(view==='topics'){
      const platform=['hongguo','lvpaopao','douyin','fanqie','qimao'].includes(params.get('platform'))?params.get('platform'):'hongguo';
      const win=params.get('win')==='30'?30:7,sort=['change','count'].includes(params.get('sort'))?params.get('sort'):'heat';
-     const open=(params.get('open')??'').slice(0,100)||null,scriptOf=scriptsForData();
-     // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.
+     const open=(params.get('open')??'').slice(0,platform==='hongguo'?120:100)||null;
+     if(platform==='hongguo'){
+      const viewer=dataViewer(ctx),endRaw=params.get('endDate')??'',direction=params.get('direction')==='hit'?'hit':null,
+       basis=['text','all'].includes(params.get('basis'))?params.get('basis'):'platform';
+      const endDate=/^20\d{2}-\d{2}-\d{2}$/.test(endRaw)&&Number.isFinite(Date.parse(endRaw+'T00:00:00Z'))
+       &&new Date(endRaw+'T00:00:00Z').toISOString().slice(0,10)===endRaw?endRaw:null;
+      if(endRaw&&!endDate)throw status('invalid',400);
+      const readPage=name=>{const raw=params.get(name)??'';return /^[1-9]\d{0,4}$/.test(raw)?Number(raw):1;};
+      const readTrend=async()=>{
+       if(typeof sources.data.themes!=='function')return null;
+       try{return await sources.data.themes(viewer,{platform,windowDays:win===7?8:31,fresh:true});}
+       catch(error){if(error?.name==='SourceError')return null;throw error;}
+      };
+      const [answer,adx,trendBoard]=await Promise.all([
+       typeof sources.data.catalogThemes==='function'?sources.data.catalogThemes(viewer,{windowDays:win===7?8:31}):null,
+       optionalTopicRead(()=>readAdxTopics(sources.data,viewer,{windowDays:win,endDate,direction,summaryPage:readPage('adxTopicsPage')})),readTrend()]);
+      const redTopic=answer?.themes.find(item=>item.id===open)??(answer&&open==='unclassified'?{id:'unclassified'}:null);
+      const adxTopic=adx?.themes.find(item=>item.id===open&&(!redTopic||item.kind==='dictionary'))??null,topic=redTopic??adxTopic;
+      const [detail,adxDetail,topicBooks]=await Promise.all([
+       redTopic&&typeof sources.data.catalogThemeWorks==='function'?sources.data.catalogThemeWorks(viewer,{topicId:redTopic.id,page:readPage('topicPage'),limit:50}):null,
+       adxTopic&&typeof sources.data.adxThemeWorks==='function'?optionalTopicRead(()=>sources.data.adxThemeWorks(viewer,{topicId:adxTopic.id,windowDays:win,...endDate?{endDate}:{},page:readPage('adxPage'),limit:20})):null,
+       topic&&topic.id!=='unclassified'&&(redTopic||adxTopic?.kind==='dictionary')&&typeof sources.data.fanqieTopicWorks==='function'?optionalTopicRead(()=>sources.data.fanqieTopicWorks(viewer,{topicId:topic.id,page:readPage('bookPage'),limit:20})):null]);
+      const exactScriptOf=scriptsForData({titleFallback:false});
+      // 「我们」 as the board page counts it: the topic's works on the 综合热播榜 in this window that have a finished script.
+      // Only when every board topic lists its works; otherwise the column stays 待核. The cached station answer is not changed.
+      const boardScriptOf=scriptsForData();
+      const ours=trendBoard&&Array.isArray(trendBoard.themes)&&trendBoard.themes.every(item=>Array.isArray(item.works))
+       ?new Map(trendBoard.themes.map(item=>[item.id,item.works.filter(work=>boardScriptOf({id:work.id,title:work.title})?.state==='final').length])):null;
+      const works=detail?{...detail,items:detail.items.map(work=>({...work,script:exactScriptOf(work)}))}:null;
+      const notice=!answer?'红果全部收录的题材数据暂不可用，请稍后再试':open&&!topic?'所选题材目前不在可用结果中':null;
+      page(res,ctx,{active:'data',title:'数据榜 · 题材',body:catalogTopicsBody({base,admin,win,sort,open,board:answer,detail:works,notice,adx,adxDetail,topicBooks,trendBoard,direction,endDate,basis,ours})});return;
+     }
+     const scriptOf=scriptsForData();
      const answer=await sources.data.themes(dataViewer(ctx),{platform,windowDays:win===7?8:31});
      const board=answer?{...answer,themes:answer.themes.map(topic=>{
       const works=topic.works.map(work=>({...work,script:scriptOf({id:work.id,title:work.title})}));
@@ -2274,10 +2376,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      if(!admin)throw status('administrator_required',403);
      // The accounts and the 绿泡泡 collector are read on their own: one the station cannot answer leaves the rest of the page.
      const apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
-     const [settings,collectors,douyin,lvpaopao]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
-      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx)))]);
-     const said=settingsNotice(params);
-     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
+     const [settings,collectors,douyin,lvpaopao,adx,shortdramas]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
+      apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx))),adxConnector(ctx,params),shortdramasConnector(ctx,params)]);
+     // A form of the ADX or 短剧创作者中心 section says how it went on its own card, not again at the top.
+     const said=params.get('c')==='shortdramas'||params.get('c')==='adx'?null:settingsNotice(params);
+     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,adx:{...adx,now:ctx.now,warnMs:config.connectorWarnDays*86_400_000},shortdramas,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
     }
     const board=await dataBoardPage(ctx,params);
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...board,reserve:await reserveMarks(ctx,params)})});return;
@@ -2333,8 +2436,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // main()'s daily timer builds the candidate list through the same single-flight function.
  handle.buildCandidates=buildCandidatesNow;
  // Only the local socket owns these reads. The public HTTP router never receives a caller-supplied identity.
- handle.openCompanyKnowledge=()=>config.companyKnowledgeSocket?listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
-  handler:createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()})}):null;
+ handle.openCompanyKnowledge=async()=>{
+  if(!config.companyKnowledgeSocket)return null;
+  const knowledge=createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()});
+  const station=await createStationMcpHandler({socketPath:config.dataSocket,resolveAuthorizedContext:async(id,username)=>{
+   const matches=org.current()?.members?.filter(member=>member.id===id);
+   if(matches?.length!==1||matches[0].disabled)return null;
+   return contextOf({state:'signed-in',account:{id,name:username},session:null},deps);
+  }});
+  return listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
+   handler:(req,res)=>req.url?.startsWith('/v1/station/')?station(req,res):knowledge(req,res)});
+ };
  return handle;
 }
 

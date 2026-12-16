@@ -1,10 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {EventEmitter} from 'node:events';
 import {mkdtemp,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
-import {createAgentAccessStore} from './agent-access.mjs';
+import {ACCESS_TTL_MS,createAgentAccessStore} from './agent-access.mjs';
 import {createGenMcp,INSTRUCTIONS,MCP_MAX_BODY} from './gen-mcp.mjs';
 import {openStore} from './store.mjs';
 import {createAccountServer} from './gateway.mjs';
@@ -32,7 +33,8 @@ function door({relay:overrides={},credit=true,now}={}){
  const token=connect('ann').access;
  let nextId=0;
  const post=async(message,headers={},bearer=token)=>{
-  const answer=await handle({method:'POST',headers:{...bearer?{authorization:'Bearer '+bearer}:{},'content-type':'application/json',accept:'application/json, text/event-stream',...headers},body:typeof message==='string'?message:JSON.stringify(message)});
+  const prepared=await handle({method:'POST',headers:{...bearer?{authorization:'Bearer '+bearer}:{},'content-type':'application/json',accept:'application/json, text/event-stream',...headers},body:typeof message==='string'?message:JSON.stringify(message)});
+  const answer=prepared.beforeReply?.()??prepared;
   return {status:answer.status,headers:answer.headers,body:answer.body===null?null:JSON.parse(answer.body)};
  };
  // One request the way a handshake-era client sends it, and one the way a 2026-07-28 client does.
@@ -295,4 +297,97 @@ test('the gateway serves the door at /api/muse/mcp ahead of the sign-in gate, an
   assert.equal(response.status,401,path);await response.text();
  }
  assert.ok(![...seen,...logs].join('\n').includes(token.slice(4)),'the credential appears in no answer and no log line');
+});
+
+function heldRead(value){
+ let entered,release;
+ const started=new Promise(resolve=>{entered=resolve;}),held=new Promise(resolve=>{release=resolve;});
+ return {started,release,async read(){entered();await held;return {status:200,value};}};
+}
+
+test('gen.read recheck blocks link signing when the connection ends during the job read',async()=>{
+ for(const era of ['old','modern'])for(const end of ['disconnect','revision','disabled','identity']){
+  const job=heldRead(JOB),d=door({relay:{job:()=>job.read()}});
+  const request=d[era]('tools/call',{name:'gen_job',arguments:{job_id:JOB.job_id,links:true}});
+  await job.started;
+  if(end==='disconnect')d.access.revokeCredential(d.token);
+  if(end==='revision')d.people.get('ann').revision++;
+  if(end==='disabled')d.people.get('ann').disabled=true;
+  if(end==='identity')d.people.get('ann').feishuIdentities=[];
+  job.release();const response=await request;
+  assert.equal(response.status,401,`${era}, ${end}`);
+  assert.equal(response.body.code,'unauthorized');
+  assert.deepEqual(d.reads.map(item=>item.what),['job'],'no signed link is requested after the loss');
+  assert.ok(!JSON.stringify(response.body).includes(JOB.job_id),'the private job is not returned');
+ }
+});
+
+test('gen.read recheck discards a link signed while the connection was ending',async()=>{
+ for(const era of ['old','modern']){
+  const link=heldRead({items:[{ref:JOB.outputs[0].ref,ok:true,url:'https://example.invalid/private-signed',expires_at:1797000003,mime:'image/png',bytes:4321}]});
+  const d=door({relay:{links:()=>link.read()}});
+  const request=d[era]('tools/call',{name:'gen_job',arguments:{job_id:JOB.job_id,links:true}});
+  await link.started;d.access.revokeCredential(d.token);link.release();
+  const response=await request;
+  assert.equal(response.status,401);assert.equal(response.body.code,'unauthorized');
+  assert.deepEqual(d.reads.map(item=>item.what),['job','links']);
+  assert.ok(!JSON.stringify(response.body).includes('private-signed'));
+ }
+});
+
+test('gen.read recheck protects each long generation read before the result leaves the door',async()=>{
+ const cases=[['gen_models','models',MODELS,{}],['gen_jobs','jobs',{items:[JOB],next:null,window:{}},{}],
+  ['gen_job','job',JOB,{job_id:JOB.job_id}],['account_balance','quota',QUOTA,{}]];
+ for(const era of ['old','modern'])for(const [name,read,value,args] of cases){
+  const held=heldRead(value),d=door({relay:{[read]:()=>held.read()}});
+  const request=d[era]('tools/call',{name,arguments:args});
+  await held.started;d.access.revokeCredential(d.token);held.release();
+  const response=await request;
+  assert.equal(response.status,401,`${era}, ${name}`);assert.equal(response.body.code,'unauthorized');
+  assert.ok(!JSON.stringify(response.body).includes(JOB.job_id));
+  assert.ok(!JSON.stringify(response.body).includes('left_fen'));
+ }
+});
+
+test('gen.read recheck preserves an in-flight call when its still-valid credential is refreshed',async()=>{
+ const job=heldRead(JOB),d=door({relay:{job:()=>job.read()}}),pair=d.connect('ann');
+ const message={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'gen_job',arguments:{job_id:JOB.job_id,links:true}}};
+ const request=d.post(message,{},pair.access);await job.started;
+ const accounts={get:id=>d.people.get(id)},next=d.access.renew(pair.refresh,d.agent.id,accounts);
+ assert.ok(next);assert.equal(next.grantId,pair.grantId);
+ assert.ok(d.access.renew(pair.refresh,d.agent.id,accounts),'the original refresh grace still permits concurrent renewal');
+ job.release();const response=await request;
+ assert.equal(response.status,200);assert.equal(response.body.result.structuredContent.job_id,JOB.job_id);
+ assert.deepEqual(d.reads.map(item=>item.what),['job','links']);
+});
+
+test('gen.read recheck refuses an expired original credential after its connection was refreshed',async()=>{
+ const clock={ms:1797000000000},job=heldRead(JOB),d=door({now:()=>clock.ms,relay:{job:()=>job.read()}}),pair=d.connect('ann');
+ const message={jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'gen_job',arguments:{job_id:JOB.job_id,links:true}}};
+ const pending=d.post(message,{},pair.access);await job.started;clock.ms+=ACCESS_TTL_MS-1;
+ const next=d.access.renew(pair.refresh,d.agent.id,{get:id=>d.people.get(id)});assert.ok(next);clock.ms+=1;
+ job.release();const expired=await pending;assert.equal(expired.status,401);
+ assert.deepEqual(d.reads.map(item=>item.what),['job'],'the expired credential does not sign');
+ const renewed=await d.post(message,{},next.access);assert.equal(renewed.status,200);
+ assert.equal(renewed.body.result.structuredContent.job_id,JOB.job_id);
+});
+
+test('gen.read recheck protects the final HTTP write if the connection ends after the handler returns',async t=>{
+ const account={id:'synthetic-a',revision:1,disabled:false,feishuIdentities:[{appId:'fixture',openId:'fixture'}]};
+ class Accounts extends EventEmitter{get(id){return id===account.id?account:undefined;}list(){return [account];}}
+ const store=new Accounts(),access=createAgentAccessStore(new DatabaseSync(':memory:'));t.after(()=>access.close());
+ const agent=access.registerClient({name:'synthetic',redirectUris:['http://127.0.0.1/callback']}),grant=access.connect(account,agent.id,'gen.read');
+ let checks=0,revoked=false;
+ const wrapped={...access,verify(token,accounts){const result=access.verify(token,accounts);
+  if(++checks===2)queueMicrotask(()=>{access.disconnect(account,grant.grantId);revoked=true;});return result;}};
+ const relay={async read(){return {status:200,value:{...JOB,marker:'synthetic-private-result'}};}};
+ const server=createAccountServer({store,genRelay:relay,publicOrigin:'https://fixture.invalid'});
+ assert.equal(server.openAgentDoor({access:wrapped}).door,true);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+ t.after(async()=>{server.closeAllConnections();await new Promise(resolve=>server.close(resolve));});
+ const response=await fetch('http://127.0.0.1:'+server.address().port+'/api/muse/mcp',{method:'POST',
+  headers:{authorization:'Bearer '+grant.access,'content-type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'gen_job',arguments:{job_id:JOB.job_id}}})});
+ const body=await response.json();assert.equal(revoked,true);assert.equal(response.status,401);
+ assert.equal(body.code,'unauthorized');assert.ok(!JSON.stringify(body).includes('synthetic-private-result'));
 });

@@ -5,8 +5,9 @@
  * carries the object key and its expiry under an HMAC of a secret that never leaves the data directory; the file
  * listener serves a file only for a link whose signature matches and whose time has not passed.
  */
-import {createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
-import {copyFile, mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
+import {createHash, createHmac, randomBytes, timingSafeEqual} from 'node:crypto';
+import {createReadStream} from 'node:fs';
+import {copyFile, lstat, mkdir, readFile, rename, rm, stat, writeFile} from 'node:fs/promises';
 import {dirname, join} from 'node:path';
 
 const KEY = /^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)*$/u;
@@ -55,6 +56,17 @@ export async function openLocalStorage({root, secretPath, publicBase, loopbackBa
     },
     async has(key) {
       return stat(pathOf(key)).then(info => info.isFile(), error => { if (error.code === 'ENOENT') return false; throw error; });
+    },
+    /** Revalidate private TXT bytes before issuing or reusing a novel delivery. */
+    async verify(key, {bytes, sha256}) {
+      const path = pathOf(key);
+      try {
+        const info = await lstat(path);
+        if (!info.isFile() || info.isSymbolicLink() || info.size !== bytes) return false;
+        const hash = createHash('sha256');
+        for await (const chunk of createReadStream(path)) hash.update(chunk);
+        return hash.digest('hex') === sha256;
+      } catch (error) { if (error.code === 'ENOENT') return false; throw error; }
     },
     async remove(key) { await rm(pathOf(key), {force: true}); },
 

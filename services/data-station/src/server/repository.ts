@@ -10,6 +10,7 @@ import { buildTopicFacets, classifyTopics } from './taxonomy.ts';
 import { availableBoards, compareBoardBatches, listBoardBatches, projectBoardBatch, projectBoardWorks } from './board-catalog.ts';
 import { listBoardDays, projectBoardPeriod, type BoardSelection } from './board-periods.ts';
 import { projectBoardThemes } from './board-themes.ts';
+import { projectHongguoCatalogThemes, projectHongguoCatalogThemeWorks, type HongguoCatalogThemes, type HongguoCatalogThemeWorks } from './hongguo-catalog-themes.ts';
 import type { RankCategory } from '../shared/rank.ts';
 import { beijingDate } from '../shared/board-period.ts';
 import { workHeat } from '../shared/themes.ts';
@@ -80,6 +81,8 @@ export class DataRepository {
    * drops every entry, not only those of the changed work's board.
    */
   private readonly themesCache = new Map<string, { board: string; value: Promise<ThemeBoard | null> }>();
+  /** Hongguo catalog topics share the current catalog snapshot and are invalidated on any Hongguo update. */
+  private readonly hongguoCatalogThemesCache = new Map<number, Promise<HongguoCatalogThemes>>();
   constructor(readonly database: PGlite) {}
 
   /** Creates schema version one and optionally installs fictional preview data once. */
@@ -195,6 +198,7 @@ export class DataRepository {
     }
     for (const [key, entry] of this.daysCache) if (boards.has(entry.board)) this.daysCache.delete(key);
     if (works.length) this.themesCache.clear();
+    if (works.some(work => work.platform === 'hongguo')) this.hongguoCatalogThemesCache.clear();
   }
 
   /** Keeps a cache at most `CACHED_BOARD_VIEWS` entries by dropping the oldest. */
@@ -398,6 +402,31 @@ export class DataRepository {
     this.themesCache.set(key, entry);
     entry.value.catch(() => { if (this.themesCache.get(key) === entry) this.themesCache.delete(key); });
     return entry.value;
+  }
+
+  /**
+   * Counts current live Hongguo catalog topics and reads their separate board samples.
+   * @param windowDays Inclusive calendar days ending on the latest board day.
+   * @returns Catalog and board topic statistics.
+   */
+  async hongguoCatalogThemes(windowDays: number): Promise<HongguoCatalogThemes> {
+    const cached = this.hongguoCatalogThemesCache.get(windowDays);
+    if (cached) return cached;
+    const result = this.liveWorks('hongguo').then(works => projectHongguoCatalogThemes(this.database, works, windowDays, Date.now()));
+    this.hongguoCatalogThemesCache.set(windowDays, result);
+    void result.catch(() => { if (this.hongguoCatalogThemesCache.get(windowDays) === result) this.hongguoCatalogThemesCache.delete(windowDays); });
+    return result;
+  }
+
+  /**
+   * Pages the collected Hongguo works carrying a topic.
+   * @param topicId Topic ID from the catalog summary.
+   * @param page One-based page number.
+   * @param limit Page size.
+   * @returns A page or null for a topic absent from the current catalog.
+   */
+  async hongguoCatalogThemeWorks(topicId: string, page: number, limit: number): Promise<HongguoCatalogThemeWorks | null> {
+    return projectHongguoCatalogThemeWorks(this.database, await this.liveWorks('hongguo'), topicId, page, limit);
   }
 
   /**
