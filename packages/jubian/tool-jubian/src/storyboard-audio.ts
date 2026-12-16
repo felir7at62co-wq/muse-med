@@ -7,7 +7,7 @@ import { normalizedPrompt, referenceAudioUrls, stableJson, stableSha256, storybo
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import { readPreparedJson } from './prepared-file.ts'
 import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
-import { sameAudioSource } from './audio-source.ts'
+import { assertAudioNotHeld, sameAudioSource } from './audio-source.ts'
 import { getAudioAsset } from './audio-asset-read.ts'
 import { assertNoAudioDeletion } from './audio-operation-lock.ts'
 import { corroborateAudioMetadata } from './audio-readback.ts'
@@ -212,6 +212,7 @@ async function audioReferences(client: JubianClient, root: string, scriptId: num
   warnings: Set<string>
 }> {
   for (const row of input) validateAudioMaterial(row)
+  for (const row of input) assertAudioNotHeld(row.materialUrl)
   referenceAudioUrls(input)
   const bindings: AudioBinding[] = []
   const audio = input.map((row) => {
@@ -444,6 +445,7 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
       return await readback(client, plan, true, prior.outcome ?? 'unknown')
     }
     const warnings = new Set<string>()
+    for (const row of plan.audio_references) assertAudioNotHeld(row.materialUrl)
     await verifyBindings(client, scriptId, plan.audio_asset_bindings, warnings)
     const board = await readBoard(client, scriptId, storyboardId)
     if (stableSha256(snapshot(board, plan.before_snapshot)) !== stableSha256(plan.before_snapshot)) refuse('Stale storyboard audio preview; preview again')

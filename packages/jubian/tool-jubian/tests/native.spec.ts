@@ -1,4 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
 import { createServer } from 'node:http'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -1962,6 +1963,23 @@ describe('submit_video', () => {
     expect((await ledger.find(idempotencyKey))?.method).toBe('storyboard_native_submit')
   })
 
+
+  it('refuses a quarantined voice on old single and batch previews before reserving', async () => {
+    const audio = { materialType: 'audio', materialKey: 'voice-lead', materialUrl: 'https://media.example/voice.wav',
+      fileName: '陆沉舟声线', sortOrder: 1, audioDuration: 2 }
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...STORYBOARD,
+      storyboardMaterialList: [MATERIALS[1]!, audio, MATERIALS[0]!],
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: '@[陆沉舟](lead) @[陆沉舟声线](voice-lead) @[苏晚](guest)' }) } }
+    const { previewPath, idempotencyKey } = await prepared(provider)
+    const item = { preview_path: previewPath, idempotency_key: idempotencyKey }
+    vi.stubEnv('MUSE_HELD_AUDIO_URL_SHA256', createHash('sha256').update(audio.materialUrl).digest('hex'))
+    try {
+      await expect(submitVideoMethod(clientFor(provider), ledger, item)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(submitVideoBatchMethod(clientFor(provider), ledger, { items: [item] })).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(putCalls(provider)).toHaveLength(0)
+      expect(await ledger.records()).toHaveLength(0)
+    } finally { vi.unstubAllEnvs() }
+  })
 
   it('submits interleaved materials once and reconciles the original key after physical reorder', async () => {
     const audio = { materialType: 'audio', materialKey: 'voice-lead', materialUrl: 'https://media.example/voice.wav',
