@@ -2498,23 +2498,6 @@ describe('submit_video_batch', () => {
       idempotency_key: String(preview.idempotencyKey) })) }
   }
 
-  it('separates default card names across episodes while retaining same-episode duplicate checks', async () => {
-    const { provider, directory } = await batch()
-    const client = clientFor(provider)
-    const review = { client, filter: { voice: false, sceneAndCast: false }, signal: new AbortController().signal, concurrency: 1 }
-    const cards = []
-    if (!provider.storyboards) throw new Error('Expected fixture inventory')
-    for (const [id, episodeCount] of [[916956, 17], [916957, 18], [916958, 17]] as const) {
-      provider.storyboards[String(id)] = { ...STORYBOARD, id, storyboardName: '分镜1', episodeId: episodeCount + 10000, episodeCount }
-      const preview = await prepareVideoMethod(client, ledger, { storyboard_id: id, project_dir: directory })
-      cards.push({ preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) })
-    }
-    const ready = await readVideoBatchPreviews(cards.slice(0, 2), 3, review)
-    expect(ready.map(item => paymentTarget(item.preview_path, item.preview).episode)).toEqual([17, 18])
-    await expect(readVideoBatchPreviews(cards, 3, review)).rejects.toThrow('多版候选')
-    expect(putCalls(provider)).toHaveLength(0)
-  })
-
   it('rejects two versions of the same episode slot before proposing a paid batch', async () => {
     const { provider, items, directory } = await batch()
     const client = clientFor(provider)
@@ -2585,6 +2568,23 @@ describe('submit_video_batch', () => {
         waiting_speakers: [{ speaker: '陆沉舟', original_idempotency_key: items[0]?.idempotency_key }] })
     }
     expect(putCalls(provider).map(call => call.body?.id).sort()).toEqual([916953, 916954])
+  })
+
+  it('separates default card names across episodes while retaining same-episode duplicate checks', async () => {
+    const { provider, directory } = await batch()
+    const client = clientFor(provider)
+    const review = { client, filter: { voice: false, sceneAndCast: false }, signal: new AbortController().signal, concurrency: 1 }
+    const cards = []
+    if (!provider.storyboards) throw new Error('Expected fixture inventory')
+    for (const [id, episodeCount] of [[916956, 17], [916957, 18], [916958, 17]] as const) {
+      provider.storyboards[String(id)] = { ...STORYBOARD, id, storyboardName: '分镜1', episodeId: episodeCount + 10000, episodeCount }
+      const preview = await prepareVideoMethod(client, ledger, { storyboard_id: id, project_dir: directory })
+      cards.push({ preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) })
+    }
+    const ready = await readVideoBatchPreviews(cards.slice(0, 2), 3, review)
+    expect(ready.map(item => paymentTarget(item.preview_path, item.preview).episode)).toEqual([17, 18])
+    await expect(readVideoBatchPreviews(cards, 3, review)).rejects.toThrow('多版候选')
+    expect(putCalls(provider)).toHaveLength(0)
   })
 
   it('defers a repeated role while independently submitting a different speaker and a silent shot', async () => {
