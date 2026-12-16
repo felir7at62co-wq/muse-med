@@ -649,6 +649,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/file-too-large': { readonly reason?: string }
     'muse-gen/portrait-fallback-unconfirmed': { readonly reason?: string }
     'muse-gen/source-length-unknown': { readonly reason?: string }
+    'muse-gen/mediakit-shared-capacity': { readonly reason?: string }
     'muse-credit/sign-in-required': {}
     'muse-credit/not-configured': {}
     'muse-credit/rate-limited': {}

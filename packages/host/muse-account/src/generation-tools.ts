@@ -1123,7 +1123,7 @@ export function mountMuseGenerationTools(ctx: Context,
    * at the deadline is left for generation_job get. A failed read is tried again at the next interval.
    * @returns Finished results by item index: state, the model that made it, outputs, cost and notes.
    */
-  async function settle(exec: ToolRunContext, outcomes: ReadonlyArray<{ readonly job_id?: MuseGenerationJobId }>,
+  async function settle(exec: ToolRunContext, outcomes: ReadonlyArray<{ readonly index: number; readonly job_id?: MuseGenerationJobId }>,
     priced: ReadonlyArray<{ readonly fen: number | null }>): Promise<Map<number, Settled>> {
     const finished = new Map<number, Settled>()
     const open = new Map(outcomes.flatMap((item, index) => item.job_id === undefined ? [] : [[index, item.job_id] as const]))
