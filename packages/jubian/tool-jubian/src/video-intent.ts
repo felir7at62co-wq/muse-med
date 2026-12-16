@@ -32,6 +32,7 @@ const archiveProof = z.object({ project: z.string().min(1), draft: z.string().mi
   sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const stageRequest = z.object({ method: z.literal('stage_delivery'), project: z.string().min(1), episode: z.number().int().positive() })
 const batchFilter = z.object({ scriptId: z.number().int().positive().optional(), modelId: z.string().optional(),
+  title: z.string().optional(),
   voice: z.boolean(), sceneAndCast: z.boolean(), resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
   pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional(),
@@ -240,7 +241,28 @@ function productionText(text: string): string {
   })
 }
 
+function assetCardProposal(text: string): z.infer<typeof proposalLimit> | undefined {
+  const order = text.replace(/\s+/gu, '').replace(/^【/u, '').replace(/[。!]+$/u, '')
+    .replace(/[,;]?】?,?(?:注意,?)?(?:这部剧)?(?:不用|无需|不要)转高清$/u, '').replace(/[,;]?】$/u, '')
+  const parts = order.split(/[,;]/u).filter(Boolean)
+  const tail = parts.at(-1)
+  if (tail && /^(?:随后|然后|再)?(?:把|将)?视频(?:片段)?下载(?:下来)?并剪辑成剪映草稿(?:[A-Za-z]:[\\/][^,;]+)?$/u.test(tail)) parts.pop()
+  const core = parts.join(',')
+  if (/[?？否不勿别]|暂停|取消|示例|引用|如果|等待|确认|预算|只做|先做|跳过|排除/u.test(core)) return
+  const prefix = /^(?:请|帮我)?(?:在剧变[-—]([\p{L}\d·_]{2,48})的)?(第?\d+集?(?:[-–—~至到]第?\d+集)?)(?:当中|中)?,?/u.exec(core)
+  if (!prefix) return
+  const cards = /^(?:把|将)?(?:有?所有|全部)?(?:已?放入|已绑定|已添加|有)(?:资产|素材)的(?:提示词卡片|分镜卡片?|卡片)(?:都|全部)?(?:提交)?生成视频$/u
+  if (!cards.test(core.slice(prefix[0].length))) return
+  const selection = episodeOrder(String(prefix[2]), 'limit')
+  if (!selection) return
+  return { ...selection, pack: null, filtered: { voice: false, sceneAndCast: false, ...(prefix[1] ? { title: prefix[1] } : {}) } }
+}
+
 function filteredProposal(text: string): z.infer<typeof proposalLimit> | undefined {
+  if (text.length <= 4096) {
+    const proposal = assetCardProposal(text)
+    if (proposal) return proposal
+  }
   if (text.length > 4096 || /[?？“”"'‘’]|不|勿|别|先|禁止|取消|暂停|等待|确认|假如|如果|报价|预览|示例|询价/u.test(text)) return
   const bound = /(?:已经?|都已)?绑(?:定好?|好)/u
   const unmade = /(?:尚未|未|还没|没有|没)生成/u
@@ -725,7 +747,10 @@ function selectedEpisode(scope: Pick<z.infer<typeof proposalLimit>, 'first' | 'l
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
   if (typeof state.clarify === 'object' && state.clarify.requestedModelId
     && target.model?.modelId !== state.clarify.requestedModelId) return false
-  const filter = typeof state.clarify === 'object' && state.clarify.filtered
+  const filter = typeof state.clarify === 'object' ? state.clarify.filtered : undefined
+  if (filter?.title && filter.title !== productionText(target.scriptName ?? basename(win32.basename(target.projectDir))).replace(/\s+/gu, '')) {
+    return false
+  }
   if (filter && (!target.model || filter.scriptId !== undefined && filter.scriptId !== target.scriptId
     || filter.modelId !== undefined
       && (target.model.modelId !== filter.modelId || target.model.resolution !== filter.resolution))) return false
@@ -739,6 +764,7 @@ export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<stri
 
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
+  scriptName?: string
   projectDir: string
   scriptId: number
   key?: string

@@ -55,6 +55,7 @@ export { atomicWriteJson } from './json-file.ts'
 const MAX_PAGES = 20
 /** Rows requested per task-list page. */
 const TASK_PAGE_SIZE = 100
+const MAX_TASK_PAGES = 100
 /** Rows requested per subject-material page. */
 const SUBJECT_PAGE_SIZE = 100
 /** Cap on related tasks hydrated from one snapshot, so reconciliation stays bounded. */
@@ -170,6 +171,13 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
   return Number.isSafeInteger(pack) && pack > 0 ? { episode, pack } : { episode: null }
 }
 
+function previewEpisode(payload: Record<string, unknown>) {
+  const name = payload.storyboardName
+  if (typeof name !== 'string' || !/^分镜\s*0*[1-9]\d*$/u.test(name)) return namedVideoPack(name)
+  const { episodeCount, episodeId } = nativeEpisodeScope(payload)
+  return { episode: episodeId && episodeCount ? episodeCount : null }
+}
+
 /** Read the addressed video job identity from a validated frozen preview.
  * @param path - Canonical preview path in the project.
  * @param preview - Validated preview.
@@ -186,7 +194,8 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
     ? { modelId: config.modelId, resolution: config.resolution,
       ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
-    storyboardId: preview.storyboardId, ...namedVideoPack(preview.payload.storyboardName), ...(model ? { model } : {}) }
+    ...(typeof preview.payload.scriptName === 'string' ? { scriptName: preview.payload.scriptName } : {}),
+    storyboardId: preview.storyboardId, ...previewEpisode(preview.payload), ...(model ? { model } : {}) }
 }
 
 /** Read one paged envelope, refusing a page whose rows cannot be listed. */
@@ -263,7 +272,7 @@ async function listAllVideoTasks(client: JubianClient, scriptId: number,
   const collected: Record<string, unknown>[] = []
   const taskPages = new Map<string, number | null>()
   let knownTotal: number | null = null
-  for (let pageNum = 1; pageNum <= MAX_PAGES; pageNum += 1) {
+  for (let pageNum = 1; pageNum <= MAX_TASK_PAGES; pageNum += 1) {
     signal?.throwIfAborted()
     const response = await client.request({ method: 'GET',
       path: `/admin/aigc/video/task/list?scriptId=${scriptId}&pageNum=${pageNum}&pageSize=${TASK_PAGE_SIZE}`
@@ -285,8 +294,9 @@ async function listAllVideoTasks(client: JubianClient, scriptId: number,
     }
     const complete = completeInventoryPage(page, collected, knownTotal, TASK_PAGE_SIZE)
     if (complete !== undefined) return complete
+    if (pageNum === MAX_PAGES && knownTotal === null) break
   }
-  throw new JubianError('CONTRACT_CHANGED')
+  throw new JubianError('CONTRACT_CHANGED', '视频任务历史未能完整读取，已停止写入。请保留原卡和订单，核对分页及总数，不要删除分镜。')
 }
 
 /** Read every child result of one task, in provider order. */
@@ -1745,7 +1755,9 @@ function assertDistinctVideoSlots(items: FrozenBatchItem[], reviewAll: boolean) 
   for (const { preview } of items) {
     const name = String(preview.payload.storyboardName)
     const { episode, pack } = namedVideoPack(name)
-    const slot = pack === undefined ? name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
+    const ordinal = previewEpisode(preview.payload).episode
+    const label = name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
+    const slot = pack === undefined ? String(ordinal) + '/' + label
       : `EP${episode}-P${pack}`
     const revised = revisedVideoPack(name) !== null
     const prior = slots.get(slot)

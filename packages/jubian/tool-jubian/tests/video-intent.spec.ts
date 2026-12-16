@@ -8,8 +8,8 @@ import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepsee
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
-import { assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets, paidVideoIntent,
-  preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
+import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
+  paidVideoIntent, preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const directory = mkdtempSync(join(tmpdir(), 'muse-paid-intent-project-'))
@@ -898,6 +898,32 @@ it('only proposes bound ungenerated cards within the stated project, model, rang
   await expect(approve([first, { ...target, key: 'changed' }])).rejects.toThrow('原预览键')
   await expect(approve([target])).resolves.toBeDefined()
   expect(ask).toHaveBeenCalledOnce()
+})
+
+it('keeps an asset-only video request scoped across download, draft and no-upscale instructions', async () => {
+  const message = '【在剧变-样例项目\n 的第17–27集 当中，将有所有放入资产的提示词卡片生成视频，随后将视频片段下载下来并剪辑成剪映草稿C:\\App\\draft；】，注意，这部剧不用转高清'
+  const current = state(message)
+  expect(current.grant).toBeNull()
+  expect(current.clarify).toMatchObject({ first: 17, last: 27, filtered: { title: '样例项目' } })
+  const cards = Array.from({ length: 11 }, (_, index) => ({ ...board, scriptName: '样例项目', episode: 17 + index,
+    storyboardId: 200 + index, key: 'card-' + String(index), estimatedCents: 20, model: { modelId: 'video', resolution: '480p' } }))
+  for (const episode of [16, 28, null]) expect(canOfferPreview(current, { ...board, ...cards[0], episode })).toBe(false)
+  expect(canOfferPreview(current, { ...board, ...cards[0], scriptName: '其他项目' })).toBe(false)
+  expect(canOfferPreview(current, board)).toBe(false)
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  const ui = new Context()
+  ui.provide('userQuestions', { ask })
+  const root = await ledger()
+  const approved = await confirmImplicitVideoTargets(ui, projection(current), operator, cards, new AbortController().signal, root)
+  expect(approved?.keys.size).toBe(11)
+  expect(ask).toHaveBeenCalledOnce()
+  for (const card of cards) {
+    await expect(assertPaidVideoIntent(ctx, projection(current), operator, card, root, approved)).resolves.toBeUndefined()
+  }
+  expect(state('第7到8集，把已绑定素材的分镜卡生成视频').clarify).toMatchObject({ first: 7, last: 8 })
+  for (const order of ['第8–7集，把已绑定素材的卡片生成视频', '第7集，不要把已绑定资产的卡片生成视频', '第7集，把有素材的卡片生成视频，只做第1张']) {
+    expect(state(order)).toMatchObject({ grant: null, clarify: false })
+  }
 })
 
 it('separates a trial episode from instructions to leave other episodes alone', async () => {
