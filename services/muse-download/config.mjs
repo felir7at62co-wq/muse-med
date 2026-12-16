@@ -5,6 +5,7 @@
  * The table in README.md lists every variable with its default.
  */
 import {isAbsolute, join} from 'node:path';
+import {novelConfig} from './novel-config.mjs';
 
 const QUALITIES = ['auto', '720p', '1080p'];
 
@@ -54,6 +55,7 @@ export function loadConfig(env) {
     .map(([key, name]) => [key, path(name, {required: false})]).filter(([, value]) => value));
 
   return {
+    novels: novelConfig(env, dataDir, {ownFileListener: kind === 'tos'}),
     paths: {dataDir, database: join(dataDir, 'download.sqlite'), workRoot: join(dataDir, 'work'), objects: join(dataDir, 'objects'), linkSecret: join(dataDir, 'link-secret')},
     socket: {path: path('MUSE_DL_SOCKET'), mode: Number.parseInt(mode, 8)},
     files: {host: '127.0.0.1', port},

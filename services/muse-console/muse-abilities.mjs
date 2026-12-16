@@ -29,7 +29,7 @@ import {getScript,getEpisodes,scriptStats,finalLocks} from './scripts.mjs';
 import {FIELDS,TAG_SETS,TAG_COLORS,todayOf} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate,examSkip} from './candidates.mjs';
-import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
+import {companyPages,listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
 import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
 import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
@@ -220,7 +220,7 @@ const COMPANY_READER='audience:company';
 function reachOf(ctx,args){
  if(args.audience===undefined)return ctx;
  if(args.audience!=='company')throw fail('invalid');
- return {...ctx,scope:{...ctx.scope,role:'member',id:COMPANY_READER,all:false,sees:new Set()},readsScripts:false};
+ return {...ctx,knowledgePages:companyPages(ctx),scope:{...ctx.scope,role:'member',id:COMPANY_READER,all:false,sees:new Set()},readsScripts:false};
 }
 /**
  * The audience an answer was narrowed to, echoed so Muse can refuse an answer from a console that did not narrow it.
@@ -291,6 +291,7 @@ export function abilitiesFor(reach){
    const {id,title,body,revision,href,links,related,ruleLinks,references,sourceHref,doc}=page;
    const exam=knowledgeHeldFor(ctx)(page);
    recordKnowledgeRead(ctx,{page:id,via:'muse',version:doc?doc.sha256:String(revision),outcome:exam===null?'ok':'held'});
+   if(doc&&exam!==null&&args.audience==='company')return {id,body:null,readOnly:true,exam,...echoOf(args)};
    const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks,...echoOf(args)};
    if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
    const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;

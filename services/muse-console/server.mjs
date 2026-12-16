@@ -70,6 +70,7 @@ import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
 import {createCompanyKnowledgeHandler,listenCompanyKnowledge} from './company-knowledge.mjs';
+import {createStationMcpHandler} from './station-mcp-handler.mjs';
 import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
 import {graphBody,graphPayload} from './pages/graph.mjs';
 import {canEditScript,mayShelve,mayAssignClaims,mayWithdrawFinal,claimAssignees,claimDrama,releaseDrama,assignDrama,holdTaskDrama,mayReleaseHold,uploadScriptFor,shelveDrama,finalize,withdrawFinal,editScriptEpisode,
@@ -2361,7 +2362,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
       page(res,ctx,{active:'data',title:'数据榜 · 题材',body:catalogTopicsBody({base,admin,win,sort,open,board:answer,detail:works,notice,adx,adxDetail,topicBooks,trendBoard,direction,endDate,basis,ours})});return;
      }
      const scriptOf=scriptsForData();
-     // The station's answer is cached for every viewer, so this viewer's copy is new objects, never changes to it.
      const answer=await sources.data.themes(dataViewer(ctx),{platform,windowDays:win===7?8:31});
      const board=answer?{...answer,themes:answer.themes.map(topic=>{
       const works=topic.works.map(work=>({...work,script:scriptOf({id:work.id,title:work.title})}));
@@ -2433,8 +2433,17 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // main()'s daily timer builds the candidate list through the same single-flight function.
  handle.buildCandidates=buildCandidatesNow;
  // Only the local socket owns these reads. The public HTTP router never receives a caller-supplied identity.
- handle.openCompanyKnowledge=()=>config.companyKnowledgeSocket?listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
-  handler:createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()})}):null;
+ handle.openCompanyKnowledge=async()=>{
+  if(!config.companyKnowledgeSocket)return null;
+  const knowledge=createCompanyKnowledgeHandler({context:account=>contextOf({state:'signed-in',account,session:null},deps),members:()=>org.current()});
+  const station=await createStationMcpHandler({socketPath:config.dataSocket,resolveAuthorizedContext:async(id,username)=>{
+   const matches=org.current()?.members?.filter(member=>member.id===id);
+   if(matches?.length!==1||matches[0].disabled)return null;
+   return contextOf({state:'signed-in',account:{id,name:username},session:null},deps);
+  }});
+  return listenCompanyKnowledge({socket:config.companyKnowledgeSocket,
+   handler:(req,res)=>req.url?.startsWith('/v1/station/')?station(req,res):knowledge(req,res)});
+ };
  return handle;
 }
 

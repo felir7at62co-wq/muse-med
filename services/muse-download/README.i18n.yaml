@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write services/muse-download/README.md
 /:
-  en: 23b5e273d9a454f5
-  zh: edda8069e06eeac6
+  en: 28f3a95dcc8a6f6d
+  zh: 81291726561b406a
 /muse-download:
   en: 99c2e93b9a3ce80e
   zh: 98be45e9b2d196c1
 /muse-download/summary:
-  en: e385c1094230ed86
-  zh: 42071192ea40f3a2
+  en: 1e008583256e0f06
+  zh: c3c9b3ed411266d9
 /muse-download/interface:
   en: 1cbb787690d029a4
   zh: f8c248d73ce7a873
@@ -44,3 +44,6 @@
 /muse-download/tests:
   en: bbbb30523d5ba6d1
   zh: 04733cb703894712
+/muse-download/novel-downloads:
+  en: e54a077d5f76fa61
+  zh: b613fc67af466546

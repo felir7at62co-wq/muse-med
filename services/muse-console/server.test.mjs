@@ -1390,7 +1390,8 @@ test('我的电脑 lists the agents connected through the MCP door while it is o
 });
 
 test('我的电脑 distinguishes same-name grants and keeps old or unknown permissions disconnected from service availability',async()=>{
- const scopes=['gen.read','knowledge.read','gen.read knowledge.read','knowledge.read gen.read',undefined,'gen.read extra','',null,['gen.read'],'<script>invented</script>'];
+ const scopes=['gen.read','knowledge.read','gen.read knowledge.read','knowledge.read gen.read',undefined,'gen.read extra','',null,['gen.read'],'<script>invented</script>',
+  'novel.use','data.read','gen.read novel.use data.read','novel.use gen.read novel.use','dl.use'];
  const items=scopes.map((scope,i)=>({id:String(i).padStart(12,'0'),agent:'同名助手',scope,connected_at:1797000000000,last_used_at:null}));
  const calls=[];
  const agentConnections=createAgentConnectionsSource({origin:'http://gw.test',cookieName:'muse',fetch:async(url,init)=>{
@@ -1405,8 +1406,11 @@ test('我的电脑 distinguishes same-name grants and keeps old or unknown permi
   assert.equal(rows.length,items.length);
   const gen='查看模型与价格、我的生成任务与成品、余额与额度',knowledge='读取公司知识';
   const labels=['已授权'+gen,'已授权'+knowledge,'已授权'+knowledge+'，'+gen,'已授权'+knowledge+'，'+gen];
+  const novel='搜索授权小说、提交和管理本人的下载并领取 TXT',data='查询本人可见的数据站书目';
+  const added=new Map([['novel.use','已授权'+novel],['data.read','已授权'+data],
+   ['gen.read novel.use data.read','已授权'+[gen,novel,data].join('，')]]);
   for(const [i,row] of rows.entries()){
-   const label=labels[i]??'授权范围未知';
+   const label=labels[i]??added.get(scopes[i])??'授权范围未知';
    assert.ok(row.includes('<span class="granted">'+label+'</span>'));
    assert.ok(row.includes('name="id" value="'+items[i].id+'"'));
    assert.ok(row.includes('aria-label="断开 同名助手，'+label+'"'));

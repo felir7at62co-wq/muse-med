@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/mcp-read-authorization/guide.md
+/:
+  en: 7661ce40d9dfbedf
+  zh: 68acc84ad7b5e4cd
+/handle-authorization-ending-during-mcp-reads:
+  en: 335f38fedd20182b
+  zh: 044a9f458d6f043d
+/handle-authorization-ending-during-mcp-reads/change:
+  en: d2cdc1f209039452
+  zh: 2eebba35181247ae
+/handle-authorization-ending-during-mcp-reads/migration:
+  en: 1d6d62f6d48d1f03
+  zh: b3876a567f382275

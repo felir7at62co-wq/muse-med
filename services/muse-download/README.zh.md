@@ -1,5 +1,5 @@
 ---
-description: "服务器上的红果下载服务：按剧名找到剧，同一部剧全服务器只下一遍，交回限时链接。"
+description: "服务器上的红果与可选番茄下载服务，按账号隔离小说任务并交回短时文件链接。"
 kind: "package-reference"
 ---
 
@@ -9,9 +9,9 @@ kind: "package-reference"
 
 ## Summary
 
-Muse 下载服务在服务器上下载红果短剧。调用方给一个剧名、红果剧集编号或剧集页链接；服务找到这部剧，让所有下载走全服务器同一道闸门，每一集只存一份，然后交回限时链接。它是单独的进程，有自己的 SQLite 文件。它不负责登录：网关的 MCP 门和控制台通过 Unix socket 找它，并告诉它这次请求是哪个账号的。
+服务在服务器上下载红果短剧与可选番茄小说，交回短时链接。红果分集共享，小说任务和结果归各账号；已认证网关通过受保护 Unix socket 提供身份。小说请求须明确选书，核对当前已发布目录，不把目录齐全当作作者已完结。
 
-下载引擎就是 `muse-hongguo-download` 插件，从一个目录原样加载。服务不登录红果，不用任何人的账号或 Cookie，不绕过解锁和付费，被红果拒绝时不换地址、不挂代理。
+两种引擎都原样加载已有插件。付费、VIP 和其他限制小说正文会拒绝；服务不通过换来源、代理模式或账号规避拒绝。
 
 ## Interface
 
@@ -106,3 +106,42 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 ## Tests
 
 在这个目录里跑 `node --test`，整个服务跑在一个不联网的替身引擎上：`testing.mjs` 导出 `startTestService`，别的服务的测试可以启动它，再通过 socket 访问。测试里的剧名匹配和试看判断用的是插件的真函数。
+
+## Novel downloads
+
+小说引擎由本服务持有。将 `MUSE_DL_NOVEL_ENGINE_DIR` 指向随服务发布的 `novel-engine` 绝对目录，`MUSE_DL_NOVEL_PYTHON` 指向隔离的 Python 3，`MUSE_DL_NOVEL_APPROVED_CATALOG` 指向由维护方管控的只读授权书目。小说仅需 Python 标准库，子进程与 Cordis 复用红果。三项均不设时小说关闭。运行时或书目无效会导致启动失败。提供工具前通过 `GET /v1/status` 核对 `capabilities.novels`。
+
+受保护 socket 接受下列 POST 路由。每个正文都需要网关注入的 `account: {id, name?}`；不能转发模型自报身份、路径、来源选择、运行时设置或凭据。未知字段会拒绝。书号是 10–24 位十进制字符串，只接受官方 `https://fanqienovel.com/page/<bookId>` 书页；一次一本。
+
+| `/v1/novels/` 下的路由 | account 之外的参数 | 结果 |
+|---|---|---|
+| `search` | `query`；可选 `author`、`passback` | 有上限的书名/作者候选及翻页信息，不自动选第一本 |
+| `info` | `bookId` 或 `url`；可选 `offset`、`limit`、`catalog_sha256` | 最新目录数量、SHA-256 和观察时间；安全的章节 ID/标题与 `page.nextOffset` |
+| `submit` | `bookId` 或 `url`、`request_id`；可选 `expected_catalog_sha256` | 立即返回本人任务 |
+| `job` | `job_id` | 仅本人任务 |
+| `links` | `job_id`；可选 `ttl_sec` | 已完成且未过期文件的短时 TXT 地址、字节数、SHA-256 |
+| `stop` | `job_id` | 等待执行和清理结束；已完成任务保持完成 |
+
+搜索接受书名或作者关键词，可选 author 精确过滤作者。`info` 默认每页 50 章；后续 offset 必须带第一页的 `catalog_sha256`，每页重读来源目录，版本变化时拒绝混合章目。目录读取始终返回 `downloadVerified: false`、`complete: false`。`scope: current-published-directory` 与作者已完结不同：现有引擎没有可靠完结字段，`bookFinished` 为 null。
+
+同一次操作断线或重试都保留原 `request_id`，它接受 1–128 位 ASCII 字母、数字、下划线、连字符。同账号、同键、同参数返回原任务，包括失败；改参数返回 `idempotency_conflict`。新键明确指定相同目录摘要时，可续取本人已验证且未过期的文件，返回 `reused: true`；这不刷新来源，也不让其他账号继承权限。需要当前目录时先调用 `info`；没有准确保留版本的请求会重新核目录。临时交付任务和文件会过期，不形成第二个图书库、书架或版本目录。
+
+任务状态为 queued、running、done、failed、refused、stopped、interrupted、expired。只有 done 返回 `complete: true`、`downloadVerified: true` 及文件字节数/摘要/到期时间。HTTP 200 也可能是一条失败任务，须看 state/code/reason。直接请求失败为 `{ok:false,code,reason}`，reason 是固定安全说明；代码包括 invalid_request、not_found、busy、idempotency_conflict、not_ready、expired、authorization_required、source_refused、source_failed、catalog_changed、invalid_catalog、invalid_download、internal_error。他人任务与不存在任务同样回答。重启将未完成任务标 interrupted，清理遗留暂存/发布文件，不恢复来源访问。
+
+只可提供获公司永久 TXT 分发许可的离线版本。维护方须在接入前核实许可和目录完整性。引擎核对授权标记和依据引用，不登录或连接平台，拒绝清单外书号。服务在生成前后复核目录、章节顺序、UTF-8 字节和摘要。浏览器沿用管理台本人登录和 CSRF，目录变更时即使私有 API 返回 422，管理台也返回 409。
+
+TXT 使用已有本机 HMAC 签名和受控 loopback 文件监听，返回 `text/plain; charset=utf-8`、`<bookId>.txt`、`nosniff`、no-store。红果用本机存储时共用监听；红果用 TOS 时另设 `MUSE_DL_NOVEL_FILES_PORT`、`MUSE_DL_NOVEL_PUBLIC_BASE`，小说使用独立私有本机目录和监听，红果 TOS 行为不变。小说 TXT 不直接走现有视频 TOS 直链。有效 TXT URL 是可转发的短时 bearer 凭据，仅签发接口绑定账号；URL/token 不写日志。公开回包与服务日志不含正文、本机路径、设备、密钥或原引擎诊断。未修改的桌面插件仍向原调用者返回本地工作区路径，本服务不转发这些结果。
+
+| `MUSE_DL_NOVEL_` 后缀 | 默认 | 上限或含义 |
+|---|---|---|
+| `MAX_ACTIVE`、`MAX_PENDING`、`MAX_PER_ACCOUNT` | 1、64、8 | 同时引擎调用、等待调用、单账号调用数 |
+| `MAX_JOBS`、`MAX_STORED_MIB`、`MAX_BOOK_MIB`、`MAX_CHAPTER_MIB` | 1000、1024、128、2 | 保留任务和字节预算，读取正文前先预留 |
+| `MAX_CATALOG_CHAPTERS`、`CATALOG_PAGE_SIZE` | 20000、200 | 允许的完整目录数量与单页上限 |
+| `MIN_FREE_MIB` | 256 | 磁盘余量，另加正在读取的整本预留 |
+| `TIMEOUT_SEC`、`SEARCH_TIMEOUT_SEC`、`REQUEST_TIMEOUT_SEC` | 1800、45、30 | 总引擎操作、搜索与来源请求时限 |
+| `REFUSAL_MINUTES` | 30 | 来源拒绝的持久冷却时间 |
+| `RETAIN_DAYS`、`LINK_TTL_SEC`、`MAX_LINK_TTL_SEC` | 7、300、3600 | 文件保留和短链时限，链接不超过文件保留期 |
+
+清理会移除过期文件和过期终态任务，并重试未确认的发布清理，不暴露链接。数据站原著、不可变版本和成员书架仍归原服务；本路径不读其私有文件、不写占位书目、不启动其下载或特殊模式。复用库内取件与客户端工作区落盘还需独立的身份适配；旧客户端 20 MiB 限制不会因为本 API 改成 128 MiB。运行时、Linux 部署、真实来源和桶/代理配置须另行发布验证。
+
+`novel-testing.mjs` 导出 `startNovelTestService` 供离线 socket 联调，使用真实 FanqieClient、假的受管子进程、虚构小说及原有红果替身服务。在本目录运行 `node --test` 不联系来源；这些夹具不证明真实内容授权、生产部署或真实来源完整性。

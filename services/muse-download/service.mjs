@@ -21,7 +21,7 @@ import {createTitles} from './titles.mjs';
  * @param {(event: string, fields?: object) => void} [options.log] Operator log.
  * @returns {{jobs: object, sweep: object, api: object}}
  */
-export function assemble({store, gate, engine, storage, jobs: jobSettings, titles: titleSettings, now = Date.now, log = () => {}}) {
+export function assemble({store, gate, engine, storage, novels = null, jobs: jobSettings, titles: titleSettings, now = Date.now, log = () => {}}) {
   const titles = createTitles({store, engine, gate, cacheMs: titleSettings.cacheMs, missCacheMs: titleSettings.missCacheMs, maxPages: titleSettings.maxPages,
     // A refused search closes the gate for downloads too: the refusal is about this server, not about the name.
     onRefusal(refusal) {
@@ -31,6 +31,6 @@ export function assemble({store, gate, engine, storage, jobs: jobSettings, title
     }});
   const jobs = createJobs({store, engine, gate, storage, titles, config: jobSettings, now, log});
   const sweep = createSweep({store, storage, jobs, workRoot: jobSettings.workRoot, titleCacheMs: titleSettings.cacheMs, now, log});
-  const api = createApi({jobs, store, log, status: () => ({storage: storage.kind, housekeeping: sweep.last()})});
+  const api = createApi({jobs, store, novels, log, status: () => ({storage: storage.kind, housekeeping: sweep.last()})});
   return {jobs, sweep, api};
 }
