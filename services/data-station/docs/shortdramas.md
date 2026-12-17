@@ -38,7 +38,7 @@
 | `not-configured` | 没有密钥、没有保存凭据或保存的记录读不出 |
 | `snapshot-unavailable` | 已存榜无法安全读写 |
 
-已发出的来源读取（含失败）记为「最近一次读取」，日志只有一行 `shortdramas read: <榜> <ok|failed> <原因码>`；数据存储不可用时可能无法记录。暂停、凭据已过期、未配置或额度用完会在发送前拒绝，不更新这条记录。
+已发出的榜单读取（含失败）记为「最近一次读取」，日志只有一行 `shortdramas read: <榜> <ok|failed> <原因码>`；字段试读只记日志 `shortdramas read: ip_list|ip_detail <ok|failed> <原因码>`。数据存储不可用时可能无法记录。暂停、凭据已过期、未配置或额度用完会在发送前拒绝，不更新这条记录。
 
 ## 接口
 
@@ -50,6 +50,7 @@
 | `POST /api/admin/shortdramas/credentials`，体 `{cookie}` | 同上；503 没配密钥，400 格式不对 |
 | `POST /api/admin/shortdramas/settings`，体 `{paused}` | 同上 |
 | `POST /api/admin/shortdramas/probe`，体 `{}` | 一次受监督试读：只读 `hongguo_hot`，不用缓存也不写缓存，计入每日次数；`{ok, reason, finishedAt, returned, sample: [{rank, title}×3]}` |
+| `POST /api/admin/shortdramas/ip-probe`，体 `{kind: 'list', adaptation?, sortType?, page?}` 或 `{kind: 'detail', adaptation?, ipId, bookId}` | 核小说字段用的一次试读：读「版权 IP」列表的一页（每页 12 本）或一本的详情。`adaptation` 是来源的 `ip_adaptation_type`（默认 3，即插件读的漫剧库），`sortType` 是 `sort_type`（默认 1），都只收一位数字；`page` 1–50。计入每日次数，排在榜单读取的同一队列里，什么都不存，不改「最近一次读取」。成功 `{ok: true, kind, finishedAt, total, hasMore, rows, first: {ipId, bookId}, fields: [{path, types, seen, samples, lengths?}]}`：每个字段路径的值类型、有值的次数和打码样子（数字只留首位，文字逐字换成「某/a/#」，链接只留域名和路径，`tag`、`type`、`status`、`category` 一类短标签原样），不回作品内容。失败和 `sync` 一样回 `{ok: false, error, reason}`，原因码出现 `login-expired`、`access-denied`、`risk-control`、`rate-limited` 时停下，不重试。 |
 | `POST /api/admin/shortdramas/sync`，体 `{board}` | 只同步指定的一张榜；成功 `{ok: true, board, observedAt, returned}`，失败返回 `{ok: false, error, reason}` 和对应状态码，不替换最后成功结果 |
 
 所有已登录成员（桌面 Muse 经 `/api/muse-client/data/shortdramas/…` 同样可读）：
@@ -75,7 +76,7 @@
 
 ## English: stored rankings and migration
 
-The station stores the last successful Short Drama Creator Center ranking separately for each of its four boards. An administrator explicitly syncs one board through `POST /api/admin/shortdramas/sync` with `{board}`. A supervised probe is separate and never saves a ranking. The desktop Muse proxy exposes neither administrator action nor credentials.
+The station stores the last successful Short Drama Creator Center ranking separately for each of its four boards. An administrator explicitly syncs one board through `POST /api/admin/shortdramas/sync` with `{board}`. A supervised probe is separate and never saves a ranking. `POST /api/admin/shortdramas/ip-probe` reads one page of the 版权 IP list or one IP's detail for a field check: it counts against the allowance, stores nothing, and answers only field paths with value types, counts and masked samples, the list total and the first listed ids. The desktop Muse proxy exposes neither administrator action nor credentials.
 
 Members read `GET /api/shortdramas/snapshot?board=&offset=&limit=&date=` without accessing the source account. Each success is also kept as the reading of its Beijing day (`period`); a day keeps its last success, and `date` reads a stored day. `previousPeriod` names the latest earlier stored day, and each item's `previousRank` is its rank that day, matched by book id or, without one, by title. `GET /api/shortdramas/periods?board=` lists the stored days, newest first. A success retains the ranking fields, sets `fromCache` to true and `cachedAt` to `observedAt`, and adds `stale`. A missing board returns 404 with `reason: 'not-synced'`; an invalid or unreadable snapshot returns 503 with `reason: 'snapshot-unavailable'`. Paused, expired or failed syncs preserve the last success. The legacy `ranking` route on this version reads the same saved data and never fetches the source.
 

@@ -195,7 +195,7 @@ Muse 工具使用只认服务令牌的同一套接口 `/api/service/douyin/downl
 
 ## 短剧创作者中心
 
-成员读 `GET /api/shortdramas/status`、已存榜 `GET /api/shortdramas/snapshot`（带 `date` 读某一天的历史）和有历史的日期 `GET /api/shortdramas/periods`；管理员用 `/api/admin/shortdramas/credentials`、`/settings`、`/probe`、`/sync` 管理连接、试读和逐榜同步。旧 `ranking` 路径也只读已存榜。读取方式、兼容限制和原因码见 [shortdramas.md](shortdramas.md)。
+成员读 `GET /api/shortdramas/status`、已存榜 `GET /api/shortdramas/snapshot`（带 `date` 读某一天的历史）和有历史的日期 `GET /api/shortdramas/periods`；管理员用 `/api/admin/shortdramas/credentials`、`/settings`、`/probe`、`/sync` 管理连接、试读和逐榜同步，用 `/ip-probe` 试读一次「版权 IP」列表或详情，只回字段和打码后的样子。旧 `ranking` 路径也只读已存榜。读取方式、兼容限制和原因码见 [shortdramas.md](shortdramas.md)。
 
 ## 剧本绑定与个人书架
 

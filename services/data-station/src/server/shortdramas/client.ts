@@ -1,9 +1,12 @@
-/** The station's only reads of 短剧创作者中心: one fixed GET, one request at a time, at a measured pace, within a daily allowance. */
-import { SHORTDRAMAS_ORIGIN, type ShortdramasBoard, type ShortdramasItem, type ShortdramasReason } from '../../shared/shortdramas.ts';
-import { ShortdramasReadError, parseRanking } from './parse.ts';
+/** The station's only reads of 短剧创作者中心: fixed GETs, one request at a time, at a measured pace, within a daily allowance. */
+import { SHORTDRAMAS_ORIGIN, type ShortdramasBoard, type ShortdramasIpProbeRequest, type ShortdramasItem, type ShortdramasReason } from '../../shared/shortdramas.ts';
+import { ShortdramasReadError, parseRanking, reasonForCode } from './parse.ts';
 
 /** The source's ranking endpoint; the path is fixed and no caller can name another. */
 const RANK_PATH = '/api/origin/cp/playlet/rank/list/v:version/';
+/** The source's 版权 IP list and detail endpoints, with the parameters the plugin reads them with. */
+const IP_LIST_PATH = '/api/origin/cp/playlet/ip/list/v:version/';
+const IP_DETAIL_PATH = '/api/origin/cp/playlet/ip/detail/v:version/';
 const CHOICES: Record<ShortdramasBoard, readonly [string, string]> = {
   hongguo_hot: ['1', '1'], hongguo_rating: ['1', '2'], hongguo_upcoming: ['1', '3'], douyin_hot: ['2', '1'],
 };
@@ -64,8 +67,29 @@ export class ShortdramasClient {
    */
   async rank(board: ShortdramasBoard, cookie: string): Promise<ShortdramasItem[]> {
     const [rankChannel, rankType] = CHOICES[board];
-    const url = new URL(RANK_PATH, SHORTDRAMAS_ORIGIN);
-    url.search = new URLSearchParams({ rank_channel: rankChannel, rank_type: rankType, genre_type: '0', count: '100', aid: '791322' }).toString();
+    return parseRanking(await this.get(RANK_PATH, { rank_channel: rankChannel, rank_type: rankType, genre_type: '0', count: '100' }, cookie));
+  }
+
+  /**
+   * Reads one page of the 版权 IP list or one IP's detail for a field check, with the same rules as {@link rank}.
+   * The parameters come only from the validated request: digits for the type, sort, page and ids.
+   * @returns The decoded response, whose `code` the source set to 0.
+   * @throws ShortdramasReadError With one fixed reason; a failure code is classified by the source's message, which is not passed on.
+   */
+  async ipProbe(request: ShortdramasIpProbeRequest, cookie: string): Promise<Record<string, unknown>> {
+    const value = request.kind === 'list'
+      ? await this.get(IP_LIST_PATH, { page_no: String(request.page), page_count: '12', image_fmt: '180x240', op_channel: '2', ip_adaptation_type: request.adaptation, sort_type: request.sortType }, cookie)
+      : await this.get(IP_DETAIL_PATH, { ip_id: request.ipId, book_id: request.bookId, image_fmt: '380x510', op_channel: '2', ip_adaptation_type: request.adaptation }, cookie);
+    const top = typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
+    if (!top || !('code' in top)) throw new ShortdramasReadError('site-changed');
+    if (top.code !== 0) throw new ShortdramasReadError(reasonForCode(top.code, top.msg ?? top.message));
+    return top;
+  }
+
+  /** One GET of a fixed path with the account's Cookie; 64-bit ids are kept as text. */
+  private async get(path: string, params: Record<string, string>, cookie: string): Promise<unknown> {
+    const url = new URL(path, SHORTDRAMAS_ORIGIN);
+    url.search = new URLSearchParams({ ...params, aid: '791322' }).toString();
     let response: Response;
     try {
       response = await this.fetcher(url, { method: 'GET', headers: { cookie, accept: 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(TIMEOUT_MS) });
@@ -76,9 +100,7 @@ export class ShortdramasClient {
     }
     if (!response.ok) { await response.body?.cancel().catch(() => undefined); throw new ShortdramasReadError(reasonForStatus(response.status)); }
     const text = await readBody(response);
-    let value: unknown;
-    // The source's 64-bit book ids are numbers; keep them as text before they pass through a double.
-    try { value = JSON.parse(text.replace(/("book_id"\s*:\s*)(\d{16,})/g, '$1"$2"')); } catch { throw new ShortdramasReadError('site-changed'); }
-    return parseRanking(value);
+    // The source's 64-bit ids are numbers; keep them as text before they pass through a double.
+    try { return JSON.parse(text.replace(/("(?:[a-z_]*_)?id"\s*:\s*)(\d{16,})/g, '$1"$2"')); } catch { throw new ShortdramasReadError('site-changed'); }
   }
 }
