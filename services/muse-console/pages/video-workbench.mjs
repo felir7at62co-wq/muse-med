@@ -536,6 +536,7 @@ button.vtake{cursor:pointer}button.vtake:hover{opacity:.9}.vtake[aria-current]{o
 .vr .acts{flex:none;display:flex;gap:8px;align-items:center;height:30px;margin-top:auto}
 .wb .btn.sm{height:28px;padding:0 11px;font-size:12px;text-decoration:none}.wb .btn.go{background:var(--accent);color:#fff}.wb .btn.go:hover{filter:brightness(1.06)}
 .wcost{color:var(--ink2);font-size:12px;margin-right:auto;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.vr .acts .wcost{white-space:normal;word-break:keep-all;line-height:15px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
 .wtag{font-size:11px;line-height:16px;padding:0 6px;border-radius:4px;background:var(--tag);color:var(--ink2);white-space:nowrap;font-weight:500}.wtag.jb{background:var(--jbsoft);color:var(--jb)}.wtag.us{background:var(--soft);color:var(--accent)}
 .s-ok{color:var(--green)}.s-run{color:var(--accent)}.s-bad{color:var(--danger)}.s-warn{color:var(--warn)}.wmiss{color:var(--warn)}
 .wscroll{overflow-x:auto}

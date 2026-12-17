@@ -42,6 +42,7 @@ import { serveSound, SoundLibrary, type SoundKind } from './muse-cut-sounds.ts'
 import { CutConflict, cutFrom, loadCut, saveCut, setCutAside, type CutState } from './muse-cut-state.ts'
 import { draftTextNotes } from './muse-cut-jianying.ts'
 import { clipDownloader, linkedEpisodes, linkedVideoProject, linkVideoProject, type VideoProjectReader } from './muse-cut-video-project.ts'
+import { ShotVersionChooser, shotVersions, streamShotVersion } from './muse-cut-versions.ts'
 
 /** Deployment-owned media tools, fonts and the folder of the built card. */
 export interface Config {
@@ -55,7 +56,10 @@ export interface Config {
   readonly subtitleFontFamily?: string
   /** ASS watermark font family; defaults to Microsoft YaHei. */
   readonly watermarkFontFamily?: string
-  /** Folder holding `edit-card.js` and `edit-card.css`; `MUSE_CUT_CARD_DIR`, then `muse-cut-card` in the Desktop Host package. */
+  /**
+   * Folder holding the card bundles, `shot-card.js` and `shot-card.css` (and the earlier `edit-card.*`); `MUSE_CUT_CARD_DIR`, then
+   * `muse-cut-card` in the Desktop Host package.
+   */
   readonly cardDirectory?: string
   /**
    * Folder of the host where ffmpeg writes before a file is moved into the project; `muse-cut` in the harness cache folder when not
@@ -137,7 +141,11 @@ export const name = 'muse-cut'
 /** The tool registry, the routes of the connection and the sessions that name a workspace. */
 export const inject = ['tools', 'connection', 'sessionPersistence']
 
-const ASSETS: Readonly<Record<string, string>> = { 'edit-card.js': 'text/javascript; charset=utf-8', 'edit-card.css': 'text/css; charset=utf-8' }
+// The shot card is the one the chat loads; the earlier edit card stays served for a page that still asks for it.
+const ASSETS: Readonly<Record<string, string>> = {
+  'shot-card.js': 'text/javascript; charset=utf-8', 'shot-card.css': 'text/css; charset=utf-8',
+  'edit-card.js': 'text/javascript; charset=utf-8', 'edit-card.css': 'text/css; charset=utf-8',
+}
 const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
 
 /**
@@ -557,6 +565,57 @@ export function registerCard(scope: CardScope, config: Config): void {
   const route = (path: string, methods: readonly ('GET' | 'POST')[], handle: (request: Request) => Promise<Response>): void => {
     scope.effect(() => scope.serve({ path, methods: [...methods], requestBody: 'buffered', fetch: request => owned(handle(request)) }), `muse-cut: ${path}`)
   }
+
+  const versionChooser = new ShotVersionChooser()
+  const versionTarget = async (sessionId: unknown, folder: unknown, episodeId: unknown, shotId: unknown, signal: AbortSignal):
+  Promise<{ reader: VideoProjectReader; linked: string; episodeId: string; shotId: string } | Response> => {
+    if (typeof sessionId !== 'string' || (folder !== null && typeof folder !== 'string')
+      || typeof episodeId !== 'string' || typeof shotId !== 'string') return refuse(400, '需要项目、分集和镜头')
+    const project = await projectOfRequest(sessionId, folder, signal)
+    if (project instanceof Response) return project
+    const linked = await linkedVideoProject(project), reader = scope.videoProjects?.()
+    if (linked === undefined || reader === undefined) return refuse(409, '这个项目暂时不能读取镜头版本')
+    return { reader, linked, episodeId, shotId }
+  }
+
+  route('/api/muse-cut/versions', ['GET'], async (request) => {
+    const url = new URL(request.url), signal = AbortSignal.any([request.signal, stopped.signal])
+    const target = await versionTarget(url.searchParams.get('sessionId'), url.searchParams.get('project'), url.searchParams.get('episodeId'), url.searchParams.get('shotId'), signal)
+    if (target instanceof Response) return target
+    try { return json(await shotVersions(target.reader, target.linked, target.episodeId, target.shotId, signal)) }
+    catch (error) { return refuse(400, messageOf(error)) }
+  })
+
+  route('/api/muse-cut/version-preview', ['GET'], async (request) => {
+    const url = new URL(request.url), signal = AbortSignal.any([request.signal, stopped.signal])
+    const target = await versionTarget(url.searchParams.get('sessionId'), url.searchParams.get('project'), url.searchParams.get('episodeId'), url.searchParams.get('shotId'), signal)
+    if (target instanceof Response) return target
+    const clipId = url.searchParams.get('clipId')
+    if (clipId === null) return refuse(400, '需要片子编号')
+    try {
+      const versions = await shotVersions(target.reader, target.linked, target.episodeId, target.shotId, signal)
+      return await streamShotVersion(target.reader, versions, clipId, new Request(request, { signal }))
+    } catch (error) { return refuse(400, messageOf(error)) }
+  })
+
+  route('/api/muse-cut/version-choose', ['POST'], async (request) => {
+    const body = await request.json().catch(() => undefined) as {
+      sessionId?: unknown
+      project?: unknown
+      episodeId?: unknown
+      shotId?: unknown
+      clipId?: unknown
+      expectedClipId?: unknown
+    } | undefined
+    const signal = AbortSignal.any([request.signal, stopped.signal])
+    const target = await versionTarget(body?.sessionId, body?.project ?? null, body?.episodeId, body?.shotId, signal)
+    if (target instanceof Response) return target
+    if (typeof body?.clipId !== 'string' || typeof body.expectedClipId !== 'string') return refuse(400, '需要片子和当前版本编号')
+    try {
+      return json(await versionChooser.choose(target.reader, target.linked, target.episodeId, target.shotId, body.clipId,
+        body.expectedClipId, signal))
+    } catch (error) { return refuse(409, messageOf(error)) }
+  })
 
   route('/api/muse-cut/asset', ['GET'], async (request) => {
     const file = new URL(request.url).searchParams.get('name') ?? ''

@@ -17489,6 +17489,7 @@ var ZH = {
   "The cut of this episode was changed somewhere else; the card shows the newest one": "这一集的剪辑在别处改过了，已换成最新的",
   "The request could not reach the Bot: {reason}": "没能把请求发给 Bot：{reason}",
   "The quote could not reach the message box: {reason}": "没能把引用放进输入框：{reason}",
+  "Message box is not available": "输入框暂不可用",
   "The episode could not start again: {reason}": "没能重新开始：{reason}",
   "The video was not exported: {reason}": "导出失败：{reason}",
   "The 剪映 draft was not made: {reason}": "剪映草稿没出成：{reason}",
@@ -59820,12 +59821,6 @@ function installHeaderNavigation(slots, face, component, priority) {
   };
 }
 
-// src/client/card-quote.js
-function quoteToComposer(actions, sessionId, citation2) {
-  const { label, title, detail, body = "", text } = citation2;
-  return actions.quote(sessionId, text, { summary: { label, title, ...detail === void 0 ? {} : { detail }, body } });
-}
-
 // src/client/cut-card-model.js
 var CUT_TOOL = "muse_cut_card";
 function hostUrl(path2, params = {}, base = document.baseURI) {
@@ -59897,9 +59892,10 @@ function regenerateText(request, packages = []) {
   const where = packages.length === 0 ? "" : `（它们在视频包 ${packages.map((number) => `EP${String(request.episode).padStart(2, "0")}-P${number}`).join("、")} 里）`;
   return `重新生成第 ${request.episode} 集的片段 ${request.segment}（镜头 ${request.shots.join("、")}，约 ${seconds} 秒${where}），这几个镜头合成一条视频重做。先用剧变报价，等我在确认卡里点头再提交；做好下载到项目里后，调用 muse_cut_version 登记（episode=${request.episode}，segment=${request.segment}），卡片会把这一段换成新版本。`;
 }
-function regenerationQuote(project, request, packages = []) {
+function regenerationQuote(project, request, packages = [], shots = []) {
   const episode = `第 ${request.episode} 集`;
   if (request.place !== void 0) return shotsQuote(project, request, episode);
+  if (request.again === true && Array.isArray(request.ranges) && request.ranges.length > 0) return againQuote(project, request, episode, shots);
   const part = request.index === void 0 ? `片段 ${request.segment}` : `第 ${request.index} 段`;
   const range = request.atMs === void 0 || request.toMs === void 0 ? `约 ${secondsText(request.ms)} 秒` : `${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒`;
   const lines = request.lines ?? [];
@@ -59914,6 +59910,7 @@ function regenerationQuote(project, request, packages = []) {
 }
 function shotsQuote(project, request, episode) {
   const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place;
+  if (request.ranges !== void 0) return selectedShotsQuote(project, request, episode, request.again === true);
   const count = shotIds.length;
   const part = request.index === void 0 ? `${count} 个镜头` : count > 1 ? `第 ${request.index}–${request.index + count - 1} 段` : `第 ${request.index} 段`;
   const range = request.atMs === void 0 || request.toMs === void 0 ? "" : `剪辑后的 ${secondsText(request.atMs)}–${secondsText(request.toMs)} 秒，`;
@@ -59926,6 +59923,64 @@ function shotsQuote(project, request, episode) {
   ];
   const title = `${episode} · ${part} · 引用`;
   return { label: title, title, detail: `${secondsText(request.ms)} 秒`, body: "", text: text.join("\n") };
+}
+function selectedShotsQuote(project, request, episode, again = false) {
+  const { project_id: projectId, episode_id: episodeId, shot_ids: shotIds } = request.place;
+  const ranges = request.ranges;
+  const unique = (values) => [...new Set(values)];
+  if (!Array.isArray(ranges) || ranges.length === 0 || ranges.some((range) => !Array.isArray(range.shots) || range.shots.length !== 1 || typeof range.shots[0] !== "string" || !Number.isSafeInteger(range.index) || range.index < 1 || ![range.atMs, range.toMs, range.srcInMs, range.srcOutMs].every(Number.isFinite) || range.atMs < 0 || range.toMs <= range.atMs || range.srcInMs < 0 || range.srcOutMs < range.srcInMs || typeof range.src !== "string" || !Array.isArray(range.lines) || range.lines.some((line) => typeof line !== "string") || range.clipId !== void 0 && !/^cl_[0-9a-f]{16}$/u.test(range.clipId))) throw new Error("剪辑卡选中范围不完整");
+  const ids = unique(ranges.flatMap((range) => range.shots));
+  if (!Array.isArray(shotIds) || ids.length !== shotIds.length || ids.some((id, index) => id !== shotIds[index]) || !Array.isArray(request.shots) || ids.length !== request.shots.length || ids.some((id, index) => id !== request.shots[index])) {
+    throw new Error("剪辑卡的镜头范围不一致");
+  }
+  const total = ranges.reduce((sum, range) => sum + range.toMs - range.atMs, 0);
+  const parts = ranges.map((range) => {
+    const source = range.src === "" ? "当前没有可播放版本" : `源文件 ${pathOfVideo(range.src)}，文件时间 ${range.srcInMs}–${range.srcOutMs} 毫秒`;
+    const clip2 = range.clipId === void 0 ? "" : `，视频项目片子 ${range.clipId}`;
+    const lines = range.lines.length === 0 ? "这段没有字幕" : `字幕 ${range.lines.join(" / ")}`;
+    return `第 ${range.index} 段 · 镜头 ${range.shots.join("、")} · 剪辑 ${range.atMs}–${range.toMs} 毫秒 · ${source}${clip2} · ${lines}`;
+  });
+  const text = [
+    `【剪辑卡·${again ? "再出一版" : "引用"}】${episode} · 已选 ${ranges.length} 段，合计 ${total} 毫秒`,
+    `项目：${project}`,
+    `视频项目 ${projectId} · 分集 ${episodeId} · 镜头 ${ids.join("、")}`,
+    ...parts,
+    ...again ? [AGAIN] : [],
+    "仅处理以上列明的镜头和范围，不纳入未选镜头。这里的时间是现有剪辑范围，不是生成时长；如需生成，按模型支持的时长分别处理不相邻的镜头，保留原片，先报价并使用原有确认。"
+  ];
+  const title = `${episode} · ${ranges.length} 段 · ${again ? "再出一版" : "引用"}`;
+  return { label: title, title, detail: `${secondsText(total)} 秒`, body: "", text: text.join("\n") };
+}
+var AGAIN = "用户要以上每个镜头再出一版：他在这条引用后面写的话就是怎么改，照着改这些镜头原来的提示词再生成；他没写要求，就先问他想怎么改，不要直接提交。原来的版本留着，新版本做好后用户在剪辑卡里对比，自己决定用不用。";
+function rangeLines(ranges) {
+  return ranges.map((range) => {
+    const shots = range.shots.length === 0 ? "" : ` · 镜头 ${range.shots.join("、")}`;
+    const source = range.src === "" ? "还没有画面" : `画面来源 ${pathOfVideo(range.src)} 的 ${secondsText(range.srcInMs)}–${secondsText(range.srcOutMs)} 秒`;
+    const lines = range.lines.length === 0 ? "这段没有字幕" : `字幕 ${range.lines.join(" / ")}`;
+    return `第 ${range.index} 段${shots} · 剪辑后的 ${secondsText(range.atMs)}–${secondsText(range.toMs)} 秒 · ${source} · ${lines}`;
+  });
+}
+function againQuote(project, request, episode, shots) {
+  const ranges = request.ranges;
+  const total = ranges.reduce((sum, range) => sum + range.toMs - range.atMs, 0);
+  const segments = [];
+  for (const range of ranges) {
+    const segment = range.segment ?? request.segment;
+    const had = segments.find((item) => item.segment === segment);
+    const ms = range.segmentMs ?? range.toMs - range.atMs;
+    if (had === void 0) segments.push({ segment, shots: [...range.shots], ms });
+    else had.shots.push(...range.shots.filter((shot) => !had.shots.includes(shot)));
+  }
+  const text = [
+    `【剪辑卡·再出一版】${episode} · 已选 ${ranges.length} 段，剪辑后共 ${secondsText(total)} 秒`,
+    `项目：${project}`,
+    ...rangeLines(ranges),
+    AGAIN,
+    "只处理以上列明的镜头，不碰没选的镜头。",
+    ...segments.map((item) => regenerateText({ episode: request.episode, segment: item.segment, shots: item.shots, ms: item.ms }, packagesOf(shots, item.shots)))
+  ];
+  const title = `${episode} · ${ranges.length} 段 · 再出一版`;
+  return { label: title, title, detail: `${secondsText(total)} 秒`, body: "", text: text.join("\n") };
 }
 function exportFailure(kind, error, failed = (message) => message) {
   return { status: "failed", kind, message: failed(error instanceof Error ? error.message : String(error)) };
@@ -59940,6 +59995,8 @@ function exportState(kind, answer, failed = (message) => message) {
 var secondsText = (ms) => (ms / 1e3).toFixed(1);
 function citation(project, request) {
   const episode = `第 ${request.episode} 集`;
+  if (Array.isArray(request.ranges) && request.place !== void 0) return selectedShotsQuote(project, request, episode);
+  if (Array.isArray(request.ranges) && request.ranges.length > 1) return rangesCitation(project, request, episode);
   const part = request.index === void 0 ? "整集" : `第 ${request.index} 段`;
   const range = `${secondsText(request.fromMs)}–${secondsText(request.toMs)}`;
   const cutFile = `${project.replace(/[\\/]+$/u, "")}/exports/cut/ep${String(request.episode).padStart(2, "0")}/cut.json`;
@@ -59954,11 +60011,36 @@ function citation(project, request) {
   ];
   return { label: `${episode} · ${part}`, title: `${episode} · ${part}`, detail: `${range} 秒`, body: "", text: lines.join("\n") };
 }
+function rangesCitation(project, request, episode) {
+  const total = request.ranges.reduce((sum, range) => sum + range.toMs - range.atMs, 0);
+  const cutFile = `${project.replace(/[\\/]+$/u, "")}/exports/cut/ep${String(request.episode).padStart(2, "0")}/cut.json`;
+  const text = [
+    `【剪辑卡引用】${episode} · 已选 ${request.ranges.length} 段，剪辑后共 ${secondsText(total)} 秒`,
+    `项目：${project}`,
+    `剪辑：${cutFile}（用户在卡片里剪过才有）`,
+    ...rangeLines(request.ranges),
+    "只说以上列明的镜头和范围，没选的镜头不算在内。"
+  ];
+  const title = `${episode} · ${request.ranges.length} 段`;
+  return { label: title, title, detail: `${secondsText(total)} 秒`, body: "", text: text.join("\n") };
+}
+
+// src/client/card-quote.js
+function quoteToComposer(actions, sessionId, citation2) {
+  const { label, title, detail, body = "", text } = citation2;
+  return actions.quote(sessionId, text, { summary: { label, title, ...detail === void 0 ? {} : { detail }, body } });
+}
+function quoteToInput(input, citation2) {
+  if (typeof input?.insertQuote !== "function") return false;
+  const { label, title, detail, body = "", text } = citation2;
+  return input.insertQuote(text, { label, title, ...detail === void 0 ? {} : { detail }, body }) === true;
+}
 
 // src/client/cut-card.js
 var import_react87 = require("react");
 var POLL_MS3 = 4e3;
 var MIN_HEIGHT2 = 560;
+var CARD = "shot-card";
 var SHELL = '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>';
 var post = async (path2, body) => {
   const response = await fetch(hostUrl(path2), { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -60033,7 +60115,7 @@ function mountCard(element, { sessionId, project, send, quote, note = () => void
     quote: () => null,
     cite: (request) => {
       if (quote === void 0) return;
-      void Promise.resolve(quote(citation(project, request))).catch((error) => {
+      void Promise.resolve().then(() => quote(citation(project, request))).catch((error) => {
         note(t("The quote could not reach the message box: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
       });
     },
@@ -60049,17 +60131,35 @@ function mountCard(element, { sessionId, project, send, quote, note = () => void
       return { path: answer.path, src: soundUrl(answer.path), name: answer.name, ...typeof answer.ms === "number" ? { ms: answer.ms } : {} };
     },
     soundUrl,
+    versionHost: {
+      versions: async (episodeId, shotId, signal) => {
+        const response = await fetch(hostUrl("api/muse-cut/versions", { sessionId, project, episodeId, shotId }), { credentials: "same-origin", signal });
+        const answer = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(answer.error ?? `${response.status}`);
+        return answer;
+      },
+      versionPreview: (episodeId, shotId, clipId) => hostUrl("api/muse-cut/version-preview", { sessionId, project, episodeId, shotId, clipId }),
+      chooseVersion: async (episodeId, shotId, clipId, expectedClipId) => {
+        const answer = await post("api/muse-cut/version-choose", sessionBody({ episodeId, shotId, clipId, expectedClipId }));
+        if (answer.error !== void 0) throw new Error(answer.error);
+        return answer;
+      }
+    },
     leaveFull: () => {
       leaveFull?.();
     },
-    // A segment to make again goes into the message box, for the person to say how it should change; the Bot makes it once they send.
-    // Without a message box the request goes to the Bot at once, as before.
+    // Put a segment in the message box for the person to describe the change. Video-project references require that box.
     regenerate: (request) => {
-      const packages = packagesOf(latest.find((episode) => episode.number === request.episode)?.shots ?? [], request.shots);
+      const shots = latest.find((episode) => episode.number === request.episode)?.shots ?? [];
+      const packages = packagesOf(shots, request.shots);
       if (quote !== void 0) {
-        void Promise.resolve(quote(regenerationQuote(project, request, packages))).catch((error) => {
+        void Promise.resolve().then(() => quote(regenerationQuote(project, request, packages, shots))).catch((error) => {
           note(t("The quote could not reach the message box: {reason}", { reason: error instanceof Error ? error.message : String(error) }));
         });
+        return;
+      }
+      if (request.place !== void 0) {
+        note(t("The quote could not reach the message box: {reason}", { reason: t("Message box is not available") }));
         return;
       }
       const set = busy.get(request.episode) ?? /* @__PURE__ */ new Set();
@@ -60175,10 +60275,10 @@ function mountCard(element, { sessionId, project, send, quote, note = () => void
     const doc = frame2.contentDocument;
     view = doc;
     doc.open();
-    doc.write(SHELL.replace("%CSS%", hostUrl("api/muse-cut/asset", { name: "edit-card.css" })));
+    doc.write(SHELL.replace("%CSS%", hostUrl("api/muse-cut/asset", { name: `${CARD}.css` })));
     doc.close();
     const script = doc.createElement("script");
-    script.src = hostUrl("api/muse-cut/asset", { name: "edit-card.js" });
+    script.src = hostUrl("api/muse-cut/asset", { name: `${CARD}.js` });
     script.onload = start;
     script.onerror = () => note(t("The edit card is not installed"));
     doc.head.append(script);
@@ -60206,21 +60306,25 @@ function mountCard(element, { sessionId, project, send, quote, note = () => void
   };
   return stop;
 }
-function CutCard({ block, hold, cutSession, cutSend, cutQuote, full: full2 = false, setFull }) {
+function CutCard({ block, hold, cutSession, cutSend, inputActions, full: full2 = false, setFull }) {
   const meta = block?.meta;
   const project = meta?.kind === CUT_TOOL && typeof meta.project === "string" ? meta.project : void 0;
   const box = (0, import_react87.useRef)(null);
   const [text, setText] = (0, import_react87.useState)("");
   const mounted2 = (0, import_react87.useRef)(null);
   const leave = (0, import_react87.useRef)(setFull);
+  const input = (0, import_react87.useRef)(inputActions);
   leave.current = setFull;
+  input.current = inputActions;
   (0, import_react87.useLayoutEffect)(() => {
     hold(project !== void 0);
     return () => hold(false);
   }, [hold, project]);
   (0, import_react87.useEffect)(() => {
     if (project === void 0 || box.current === null || typeof cutSession !== "string") return void 0;
-    const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: cutQuote, note: setText, leaveFull: () => leave.current?.(false) });
+    const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: (citation2) => {
+      if (!quoteToInput(input.current, citation2)) throw new Error(t("Message box is not available"));
+    }, note: setText, leaveFull: () => leave.current?.(false) });
     mounted2.current = stop;
     return () => {
       mounted2.current = null;
@@ -66703,7 +66807,7 @@ function apply(ctx) {
     () => installCompiledStyles(CONVERSATION_CSS + READ_ONLY_CSS, "conversation"),
     () => installCompiledStyles(CARD_CSS, "bubble-cards"),
     // The edit card (剪辑卡片) for the tool muse_cut_card; it sends its requests as messages of the conversation it is in.
-    () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CUT_TOOL, inject: (sessionId) => ({ cutSession: sessionId, cutSend: (text) => actions.send?.(sessionId, text), cutQuote: (citation2) => quoteToComposer(actions, sessionId, citation2) }) }, CutCard)),
+    () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: CUT_TOOL, inject: (sessionId) => ({ cutSession: sessionId, cutSend: (text) => actions.send?.(sessionId, text) }) }, CutCard)),
     // The asset card (全资产卡) for the tool muse_asset_card; it asks the Bot for images with a message of the conversation it is in.
     () => installCompiledStyles(ASSET_CARD_CSS, "asset-card"),
     () => ctx.slots.inject(CARD_SLOT, () => ctx.slots.register({ name: CARD_SLOT, key: ASSET_TOOL, inject: (sessionId) => ({ assetSession: sessionId, assetSend: (text) => actions.send?.(sessionId, text) }) }, AssetCard)),

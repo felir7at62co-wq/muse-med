@@ -8,7 +8,7 @@ import { expect, it, vi } from 'vitest'
 import * as MuseCut from '../src/muse-cut.ts'
 import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
 import { loadCut, type CutState } from '../src/muse-cut-state.ts'
-import { linkedVideoProject } from '../src/muse-cut-video-project.ts'
+import { linkedVideoProject, linkVideoProject } from '../src/muse-cut-video-project.ts'
 
 const FIXTURE_PROBE = 'muse-cut-fixture-ffprobe'
 const FIXTURE_PROBE_BAD_EXPORT = 'muse-cut-fixture-ffprobe-bad-export'
@@ -112,14 +112,17 @@ async function workspace() {
   await mkdir(join(project, 'editing'), { recursive: true })
   await mkdir(card)
   await writeFile(join(card, 'edit-card.js'), 'window.EditCard = {}')
+  await writeFile(join(card, 'shot-card.js'), 'window.EditCard = { shot: true }')
+  await writeFile(join(card, 'shot-card.css'), '.card{}')
   await writeFile(join(project, 'e1.mp4'), 'x')
   return { root, project, card }
 }
 
-it('registers the card, export and version tools and the twelve routes', async () => {
+it('registers the card, export and version tools and the card routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
   expect([...routes.keys()]).toEqual([
+    '/api/muse-cut/versions', '/api/muse-cut/version-preview', '/api/muse-cut/version-choose',
     '/api/muse-cut/asset', '/api/muse-cut/episodes', '/api/muse-cut/filmstrip', '/api/muse-cut/waveform', '/api/muse-cut/library', '/api/muse-cut/fetch-sound',
     '/api/muse-cut/sound', '/api/muse-cut/save', '/api/muse-cut/reset', '/api/muse-cut/export', '/api/muse-cut/draft', '/api/muse-cut/open',
   ])
@@ -136,6 +139,50 @@ const videoReader = {
   episode: async () => ({ id: videoEpisode, number: 1, shots: [{ id: videoShot, seconds: 2, chosen: null, latest: null }] }),
   media: async () => undefined,
 }
+
+it('limits version list, preview and one-shot adoption to the linked project and session', async (context) => {
+  const { root, project } = await workspace()
+  context.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  await linkVideoProject(project, videoProject)
+  const old = 'cl_0000000000000001', candidate = 'cl_0000000000000002'
+  let picked = old
+  const row = (id: string) => ({ id, project_id: videoProject, episode_id: videoEpisode, shots: [videoShot], state: 'done', seconds: 4 })
+  const reader = {
+    project: async () => ({ id: videoProject, episodes: [{ id: videoEpisode, number: 1 }] }),
+    episode: async () => ({ id: videoEpisode, number: 1, shots: [{ id: videoShot, chosen: { id: picked }, latest: { id: candidate } }] }),
+    clips: async () => ({ clips: [row(candidate), row(old)] }),
+    media: vi.fn(async () => ({ url: 'https://example.invalid/fixture.mp4' })),
+    choose: vi.fn(async (shotId: string, clipId: string) => {
+      picked = clipId
+      return { id: shotId, project_id: videoProject, episode_id: videoEpisode, chosen_clip: clipId }
+    }),
+  }
+  const { routes, dispose } = await mounted({}, root, { videoProjects: () => reader })
+  context.onTestFinished(dispose)
+  const common = `sessionId=S1&project=drama&episodeId=${videoEpisode}&shotId=${videoShot}`
+  const list = routes.get('/api/muse-cut/versions') as Handler
+  const preview = routes.get('/api/muse-cut/version-preview') as Handler
+  const choose = routes.get('/api/muse-cut/version-choose') as Handler
+  const listed = await (await list(get(`/api/muse-cut/versions?${common}`))).json() as { chosenId: string | null }
+  expect(listed.chosenId).toBe(old)
+  expect(reader.choose).not.toHaveBeenCalled()
+  vi.stubGlobal('fetch', vi.fn(async () => new Response('ok', { headers: { 'content-type': 'video/mp4' } })))
+  context.onTestFinished(() => { vi.unstubAllGlobals() })
+  expect(await (await preview(get(`/api/muse-cut/version-preview?${common}&clipId=${candidate}`))).text()).toBe('ok')
+  expect(reader.choose).not.toHaveBeenCalled()
+  expect((await list(get(`/api/muse-cut/versions?sessionId=other&project=drama&episodeId=${videoEpisode}&shotId=${videoShot}`))).status).toBe(404)
+  const invalid = { sessionId: 'S1', project: 'drama', episodeId: videoEpisode, shotId: 'sh_0000000000000009', clipId: candidate, expectedClipId: old }
+  expect((await choose(post('/api/muse-cut/version-choose', invalid))).status).toBe(409)
+  expect(reader.choose).not.toHaveBeenCalled()
+  const valid = { ...invalid, shotId: videoShot }
+  expect(await (await choose(post('/api/muse-cut/version-choose', valid))).json()).toEqual({ changed: true, previousId: old })
+  expect(reader.choose).toHaveBeenCalledOnce()
+  expect(reader.choose).toHaveBeenCalledWith(videoShot, candidate, expect.any(AbortSignal))
+  expect(await (await choose(post('/api/muse-cut/version-choose', { ...valid, expectedClipId: candidate }))).json()).toEqual({ changed: false })
+  expect(reader.choose).toHaveBeenCalledOnce()
+  expect(await (await choose(post('/api/muse-cut/version-choose', { ...valid, clipId: old, expectedClipId: candidate }))).json()).toEqual({ changed: true, previousId: candidate })
+  expect(reader.choose).toHaveBeenLastCalledWith(videoShot, old, expect.any(AbortSignal))
+})
 
 it('sends the per-shot mode and quote target through the episode route', async (context) => {
   const { root } = await workspace()
@@ -307,6 +354,13 @@ it('serves the built card files and nothing else', async () => {
   const { card } = await workspace()
   const { routes } = await mounted({ cardDirectory: card }, undefined)
   const asset = routes.get('/api/muse-cut/asset') as Handler
+  const shot = await asset(get('/api/muse-cut/asset?name=shot-card.js'))
+  expect(shot.headers.get('content-type')).toContain('javascript')
+  expect(await shot.text()).toBe('window.EditCard = { shot: true }')
+  const style = await asset(get('/api/muse-cut/asset?name=shot-card.css'))
+  expect(style.headers.get('content-type')).toContain('text/css')
+  expect(await style.text()).toBe('.card{}')
+  // The earlier card is still served for a page that asks for it.
   const script = await asset(get('/api/muse-cut/asset?name=edit-card.js'))
   expect(script.headers.get('content-type')).toContain('javascript')
   expect(await script.text()).toBe('window.EditCard = {}')

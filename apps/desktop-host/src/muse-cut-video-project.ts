@@ -13,13 +13,17 @@ import { loadCut } from './muse-cut-state.ts'
 /** Where a project folder names its video project. */
 export const VIDEO_PROJECT_LINK = join('.muse', 'video-project.json')
 /** Largest clip copied into a project. */
-const MAX_CLIP_BYTES = 512 * 1024 * 1024
+export const MAX_CLIP_BYTES = 512 * 1024 * 1024
 
 /** The reads the card makes of video projects; provided by muse-account as `museVideoProjects`. */
 export interface VideoProjectReader {
   project(id: string, signal?: AbortSignal): Promise<unknown>
   episode(id: string, signal?: AbortSignal): Promise<unknown>
   media(clipId: string, signal?: AbortSignal): Promise<unknown>
+  /** Clips covering one shot; absent when this service only supports the older read interface. */
+  clips?(shotId: string, signal?: AbortSignal): Promise<unknown>
+  /** Choose a completed clip for one shot; absent when selection is not offered. */
+  choose?(shotId: string, clipId: string, signal?: AbortSignal): Promise<unknown>
 }
 
 const projectId = z.string().regex(/^pj_[0-9a-f]{16}$/u)
@@ -62,9 +66,8 @@ export async function linkVideoProject(project: string, id: string): Promise<voi
   await writeFileSafely(project, join(project, VIDEO_PROJECT_LINK), JSON.stringify({ project_id: id }) + '\n')
 }
 
-/** The clip a shot shows: one being made wins, then the chosen finished one, then the newest failed one. */
+/** The chosen finished clip remains visible while another version is made. */
 function coverOf(shot: Shot): Clip | null {
-  if (shot.latest !== null && ['queued', 'running', 'uncertain'].includes(shot.latest.state)) return shot.latest
   if (shot.chosen?.state === 'done') return shot.chosen
   return shot.latest ?? null
 }
@@ -168,7 +171,7 @@ export async function linkedEpisodes(project: string, id: string, options: Linke
         }
         const ms = stretch?.ms ?? measured
         packages.push({ package: number, name, shots, status, ...reason ? { reason } : {},
-          ...video === undefined ? {} : { video }, ...ms === undefined ? {} : { ms },
+          ...video === undefined ? {} : { video, clipId: cover.id }, ...ms === undefined ? {} : { ms },
           ...stretch == null ? {} : { part: stretch.part } })
       }
       const cut = await loadCut(cutFilePath(project, item.number))

@@ -1,16 +1,21 @@
 // The edit card in a Bot's chat. The tool `muse_cut_card` says which project it is for; the card itself is the bundle the host
-// serves (/api/muse-cut/asset). It runs in a frame of its own, so the styles it sets stay inside it. It reads the episodes from
+// serves (/api/muse-cut/asset): the shot card (`shot-card.js`, integrations/muse-cut/shot-card). The earlier edit card
+// (`edit-card.js`, integrations/muse-cut/card) stays in the host's folder but is not loaded. It runs in a frame of its own, so the
+// styles it sets stay inside it. It reads the episodes from
 // /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports a
 // video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,
 // plays its pictures through /api/video, and asks the Bot for a segment to be made again with a message.
 import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { CUT_TOOL, citation, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, regenerationQuote, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 import { language, t } from './i18n.js'
+import { quoteToInput } from './card-quote.js'
 
 export { CUT_TOOL }
 
 const POLL_MS = 4000
 const MIN_HEIGHT = 560
+/** The card bundle the frame loads; `edit-card` is the earlier card, kept but not used. */
+const CARD = 'shot-card'
 
 const SHELL = '<!doctype html><html><head><meta charset="utf-8"><meta name="color-scheme" content="light dark"><link rel="stylesheet" href="%CSS%"><style>html,body,#root{margin:0;height:auto;overflow:visible;background:transparent}</style></head><body><div id="root"></div></body></html>'
 
@@ -97,7 +102,7 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
     quote: () => null,
     cite: (request) => {
       if (quote === undefined) return
-      void Promise.resolve(quote(citation(project, request))).catch((error) => { note(t('The quote could not reach the message box: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
+      void Promise.resolve().then(() => quote(citation(project, request))).catch((error) => { note(t('The quote could not reach the message box: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
     },
     library: async (kind) => {
       const response = await fetch(hostUrl('api/muse-cut/library', { sessionId, project, kind }), { credentials: 'same-origin' })
@@ -111,13 +116,31 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
       return { path: answer.path, src: soundUrl(answer.path), name: answer.name, ...(typeof answer.ms === 'number' ? { ms: answer.ms } : {}) }
     },
     soundUrl,
+    versionHost: {
+      versions: async (episodeId, shotId, signal) => {
+        const response = await fetch(hostUrl('api/muse-cut/versions', { sessionId, project, episodeId, shotId }), { credentials: 'same-origin', signal })
+        const answer = await response.json().catch(() => ({}))
+        if (!response.ok) throw new Error(answer.error ?? `${response.status}`)
+        return answer
+      },
+      versionPreview: (episodeId, shotId, clipId) => hostUrl('api/muse-cut/version-preview', { sessionId, project, episodeId, shotId, clipId }),
+      chooseVersion: async (episodeId, shotId, clipId, expectedClipId) => {
+        const answer = await post('api/muse-cut/version-choose', sessionBody({ episodeId, shotId, clipId, expectedClipId }))
+        if (answer.error !== undefined) throw new Error(answer.error)
+        return answer
+      },
+    },
     leaveFull: () => { leaveFull?.() },
-    // A segment to make again goes into the message box, for the person to say how it should change; the Bot makes it once they send.
-    // Without a message box the request goes to the Bot at once, as before.
+    // Put a segment in the message box for the person to describe the change. Video-project references require that box.
     regenerate: (request) => {
-      const packages = packagesOf(latest.find(episode => episode.number === request.episode)?.shots ?? [], request.shots)
+      const shots = latest.find(episode => episode.number === request.episode)?.shots ?? []
+      const packages = packagesOf(shots, request.shots)
       if (quote !== undefined) {
-        void Promise.resolve(quote(regenerationQuote(project, request, packages))).catch((error) => { note(t('The quote could not reach the message box: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
+        void Promise.resolve().then(() => quote(regenerationQuote(project, request, packages, shots))).catch((error) => { note(t('The quote could not reach the message box: {reason}', { reason: error instanceof Error ? error.message : String(error) })) })
+        return
+      }
+      if (request.place !== undefined) {
+        note(t('The quote could not reach the message box: {reason}', { reason: t('Message box is not available') }))
         return
       }
       const set = busy.get(request.episode) ?? new Set()
@@ -216,10 +239,10 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
     const doc = frame.contentDocument
     view = doc
     doc.open()
-    doc.write(SHELL.replace('%CSS%', hostUrl('api/muse-cut/asset', { name: 'edit-card.css' })))
+    doc.write(SHELL.replace('%CSS%', hostUrl('api/muse-cut/asset', { name: `${CARD}.css` })))
     doc.close()
     const script = doc.createElement('script')
-    script.src = hostUrl('api/muse-cut/asset', { name: 'edit-card.js' })
+    script.src = hostUrl('api/muse-cut/asset', { name: `${CARD}.js` })
     script.onload = start
     script.onerror = () => note(t('The edit card is not installed'))
     doc.head.append(script)
@@ -250,22 +273,26 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
   return stop
 }
 
-/** The card of a `muse_cut_card` call, drawn into the bubble of the words it goes with. */
-export function CutCard({ block, hold, cutSession, cutSend, cutQuote, full = false, setFull }) {
+/** The card of a `muse_cut_card` call, drawn as its own conversation block. */
+export function CutCard({ block, hold, cutSession, cutSend, inputActions, full = false, setFull }) {
   const meta = block?.meta
   const project = meta?.kind === CUT_TOOL && typeof meta.project === 'string' ? meta.project : undefined
   const box = useRef(null)
   const [text, setText] = useState('')
   const mounted = useRef(null)
   const leave = useRef(setFull)
+  const input = useRef(inputActions)
   leave.current = setFull
+  input.current = inputActions
   useLayoutEffect(() => {
     hold(project !== undefined)
     return () => hold(false)
   }, [hold, project])
   useEffect(() => {
     if (project === undefined || box.current === null || typeof cutSession !== 'string') return undefined
-    const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: cutQuote, note: setText, leaveFull: () => leave.current?.(false) })
+    const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: citation => {
+      if (!quoteToInput(input.current, citation)) throw new Error(t('Message box is not available'))
+    }, note: setText, leaveFull: () => leave.current?.(false) })
     mounted.current = stop
     return () => { mounted.current = null; stop() }
   }, [project, cutSession])
