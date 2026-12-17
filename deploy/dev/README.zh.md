@@ -14,9 +14,9 @@
 | `muse-dev-registration-credit.service` | 正式注册送额度程序的代码，每 15 秒扫一遍开发网关 | `muse-registration-credit-week-20261203.service` |
 | `muse-dev-spend.timer` | 每 10 分钟把开发网关的模型请求和它们在剧变的请求编号从日志抄到 `/var/lib/muse-dev/spend` | 无 |
 
-开发版不跑云上 Muse、剧本库同步、剧壳导入和飞书账号对应：它们要用正式凭据碰正式数据或外部服务。开发版也没有数据站：开发版管理台的数据榜（`/console/data`）回 503，数据榜在正式站只读测试。[config/peripherals.json](config/peripherals.json) 列着每个加载网关或管理台代码的单元，以及开发版为什么跟或不跟；冒烟发现新的这类单元没登记就会失败。
+开发版不跑云上 Muse、剧本库同步、剧壳导入和正式站的飞书账号对应任务：它们要用正式凭据碰正式数据或外部服务。开发版也没有数据站：开发版管理台的数据榜（`/console/data`）回 503，数据榜在正式站只读测试。[config/peripherals.json](config/peripherals.json) 列着每个加载网关或管理台代码的单元，以及开发版为什么跟或不跟；冒烟发现新的这类单元没登记就会失败。
 
-开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。正式环境的数据、配置、密钥，开发版的进程一个也看不见，只有下面「模型花费」里说的那份正式剧变 key 的副本例外。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版没有飞书登录，不让自己注册。
+开发版和正式环境分开：用户是自己的（`muse-dev-gateway`、`muse-dev-console`），数据在 `/var/lib/muse-dev`，配置在 `/etc/muse-dev`，版本在 `/opt/muse/dev/releases`，`/opt/muse/dev/current` 指向在用的那个。开发版进程不能读取正式环境的文件。共用的剧变和飞书凭证在开发版独立保存。`muse-dev.slice` 把整个开发版限制在 4 个 CPU、4 GB 内存以内。登录 cookie 叫 `__Host-muse-dev`，开发版的登录顶替不了正式的。开发版关闭密码自助注册。
 
 `setup` 把[网关模板](config/gateway.env)里的 `MUSE_ENVIRONMENT=development` 写入 `/etc/muse-dev/gateway.env`。成员登录后，`/api/muse.account` 返回的 `environment` 字段为 `development`。切换版本会保留这个文件的原有内容。
 
@@ -25,6 +25,10 @@
 开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。浏览器先弹框要门口用户（比如 `team`）和它的密码，进门以后才在登录页填开发版账号。`./dev.sh door-mode open` 去掉门口，只剩网关自己的登录；`./dev.sh door-mode basic` 恢复门口；门口用户和密码文件都留着。没有门口时，能打开网站的人都能试开发版账号的密码，登进去的账号会用开发额度花剧变的真钱。
 
 仅对现有的 Desktop 模型目录、试写额度和聊天接口，nginx 转发符合网关格式的 Bearer 会话并清除其他 Authorization 类型；其他路径仍清除 Authorization。已配置的门禁和网关的会话、来源及花费检查都照常生效。basic 密码门禁仍无法在同一个请求头中接收 Bearer 会话。
+
+启用飞书登录时，在同一个企业自建应用中保留正式站重定向 URL，新增 `https://dev.muse.aigc-pipeline.cn/auth/feishu/callback`。HTTPS 回调通过原有门禁后，将查询参数和 Cookie 转给开发网关 `127.0.0.1:29889`。HTTP 直接拒绝该路径，不重定向。两处都不记录回调请求。
+
+开发网关环境设置 `MUSE_FEISHU_LOGIN_CONFIG=/var/lib/muse-dev/gateway/feishu-login.json` 和 `MUSE_FEISHU_KEEP_PASSWORD_LOGIN=on`。私密文件的属主为 `muse-dev-gateway`，权限为 `0600`，重定向 URL 与开发站回调完全一致，设置 `"organizationSync": false`，不另用环境变量开启部门同步。先用已有的开发站管理员密码登录，在「我的账户」绑定飞书，再用飞书登录。未绑定的飞书身份首次登录会创建普通成员。
 
 进门以后用开发版账号登录。`./dev.sh accounts add <名字> --owner` 或 `--admin` 建一个管理台主人或管理员账号，加 `--gateway-admin` 再给网关管理员标记；第一次的密码在服务器 `/etc/muse-dev/passwords/<名字>`，只有 root 能读。第一次的密码请在你自己的终端里看：`ssh -S ~/.ssh/muse-server-control root@<server address> cat /etc/muse-dev/passwords/<名字>`；`dev.sh` 不会打印密码。`./dev.sh accounts password <名字>` 改密码（输入时不显示，或者从标准输入读一行），新密码也写进那个文件，加 `--generate` 由服务器随机生成；`./dev.sh accounts disable <名字>` 让账号不能登录，并把它从管理台管理员里拿掉，`accounts enable` 两样都恢复。另有两个冒烟专用账号（`devprobeadmin`、`devprobemember`）。
 

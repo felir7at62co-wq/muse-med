@@ -47,10 +47,9 @@ class Rendering(unittest.TestCase):
         self.assertIn('auth_basic_user_file /etc/nginx/muse-dev.htpasswd;', site)
         self.assertNotIn('@', site.replace('$request_uri', ''))
         self.assertNotIn('deny all', site)
-        self.assertEqual(site.count('proxy_set_header Authorization "";'), 3)
+        self.assertEqual(site.count('proxy_set_header Authorization "";'), 4)
         self.assertEqual(site.count('proxy_set_header Authorization $muse_dev_desktop_model_bearer;'), 1)
         self.assertIn('ssl_certificate /etc/letsencrypt/live/dev.example.cn/fullchain.pem;', site)
-        self.assertIn('location = /auth/feishu/callback { return 404; }', site)
         self.assertNotIn('muse.aigc-pipeline.cn', site)
 
     def test_ip_door_allows_only_the_listed_addresses(self):
@@ -69,9 +68,34 @@ class Rendering(unittest.TestCase):
         self.assertNotIn('auth_basic', site)
         self.assertNotIn('deny all', site)
         self.assertNotIn('@', site.replace('$request_uri', ''))
-        self.assertIn('location = /auth/feishu/callback { return 404; }', site)
-        self.assertEqual(site.count('proxy_set_header Authorization "";'), 3)
+        self.assertEqual(site.count('proxy_set_header Authorization "";'), 4)
         self.assertEqual(site.count('proxy_set_header Authorization $muse_dev_desktop_model_bearer;'), 1)
+
+    def test_feishu_callback_keeps_the_query_and_door_on_https_without_logging(self):
+        path = 'location = /auth/feishu/callback'
+        for door, allow in (('basic', ()), ('open', ()), ('ip', ('203.0.113.7',))):
+            with self.subTest(door=door):
+                site = dev.nginx_site('dev.example.cn', door, allow)
+                http, https = site.split('listen 443 ssl;')
+                self.assertEqual(http.count(path), 1)
+                self.assertIn(path + ' { access_log off; error_log /dev/null crit; return 404; }', http)
+                self.assertEqual(https.count(path), 1)
+                callback = re.search(r'^    location = /auth/feishu/callback \{\n(.*?)^    \}', https, re.M | re.S)
+                default = re.search(r'^    location / \{\n(.*?)^    \}', https, re.M | re.S)
+                self.assertIsNotNone(callback)
+                self.assertIsNotNone(default)
+                body = callback.group(1)
+                self.assertIn('access_log off;', body)
+                self.assertIn('error_log /dev/null crit;', body)
+                self.assertIn('add_header Referrer-Policy "no-referrer" always;', body)
+                self.assertIn('proxy_cache off;', body)
+                self.assertIn('proxy_next_upstream off;', body)
+                self.assertIn('proxy_pass http://127.0.0.1:29889;', body)
+                self.assertIn('proxy_set_header Host dev.example.cn;', body)
+                self.assertIn('proxy_set_header Authorization "";', body)
+                self.assertTrue(body.endswith(default.group(1)))
+                for forbidden in ('return ', 'rewrite ', 'proxy_set_header Cookie', 'auth_basic off', 'allow all'):
+                    self.assertNotIn(forbidden, body)
 
     def test_only_existing_desktop_model_routes_forward_the_gateway_bearer(self):
         for door, allow in (('basic', ()), ('open', ()), ('ip', ('203.0.113.7',))):
