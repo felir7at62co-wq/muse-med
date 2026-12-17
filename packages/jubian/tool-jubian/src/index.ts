@@ -1696,7 +1696,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
             onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
-            projectInventoryLimits: projectShare,
+            projectInventoryLimits: projectShare, historicalVideoSourceVerification,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
@@ -1829,7 +1829,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           assertPreviewMembership(captured.binding)
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent, { client, signal: dispatchSignal })
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent,
+            { client, signal: dispatchSignal, historicalVideoSourceVerification })
           captured.lease.assertCurrent()
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')

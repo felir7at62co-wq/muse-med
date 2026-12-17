@@ -1305,6 +1305,7 @@ export function recordedBudgetEpisode(directory: string, signal?: AbortSignal):
  * @param beforeSend - Host watch fence persisted before the paid transport begins.
  * @param assertIntent - Current operator scope for a new job; recorded work stays readable.
  * @param warnings - Notices from reconciling historical provider data.
+ * @param historicalVideoSourceVerification - Host opt-in for reconciling unusable samples in the configured voice project.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1314,7 +1315,8 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   idempotency_key?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
-warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record<string, unknown>> {
+warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent,
+historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1397,7 +1399,7 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
   // after-list against the related set reported every unrelated task as new.
   const beforeAllTaskIds = new Set(secondIds)
   const voiceItems = [{ preview_path: canonicalPreview, idempotency_key: key, preview }]
-  const excluded = await unusableSamples(ledger, voiceItems, { client, signal, tasks: beforeRecords })
+  const excluded = await unusableSamples(ledger, voiceItems, { client, signal, tasks: beforeRecords, historicalVideoSourceVerification })
 
   const state = { putFailed: false, putError: null as { code: string; message: string } | null,
     reconciliationFailed: false, sent: false, appearedIds: [] as string[],
@@ -1555,6 +1557,7 @@ class VoicePaused extends Error {
 
 interface VoiceHistoryRead {
   client: JubianClient
+  historicalVideoSourceVerification?: boolean
   signal?: AbortSignal | undefined
   tasks?: Record<string, unknown>[]
 }
@@ -1564,7 +1567,8 @@ interface VoiceHistoryRead {
 async function unusableSamples(ledger: JubianLedger, items: readonly VoiceItem[], read?: VoiceHistoryRead) {
   const excluded = new Map<string, Set<string>>()
   const first = items[0]
-  if (!read || !first || process.env.MUSE_GENERATED_VOICE_PROJECT_ID !== String(first.preview.scriptId)) return excluded
+  if (read?.historicalVideoSourceVerification !== true || !first
+    || process.env.MUSE_GENERATED_VOICE_PROJECT_ID !== String(first.preview.scriptId)) return excluded
   const project = await recoveryProject(projectRootOfPreview(first.preview_path), read.signal)
   const characters = await readVoiceCharacters(project.directory)
   const targets = new Map<string, string>()
@@ -1722,7 +1726,7 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  * @param packs - Preview file paths and original idempotency keys from the tool call.
  * @param warnings - Notices for retried project-state reads.
  * @param assertIntent - Active operator permission for a fresh pack.
- * @param history - Optional read-only provider access for terminal sample evidence.
+ * @param history - Read-only provider access and Host opt-in. Without both, historical samples remain reserved.
  * @returns The voice-dependent fresh packs to defer before enrolling the other Host watches.
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
@@ -1974,12 +1978,14 @@ Promise<FrozenBatchItem[]> {
  * @param beforeSend - Host watch fence persisted before each paid transport begins.
  * @param assertIntent - Active operator permission for each new job.
  * @param warnings - Notices from reconciling historical provider data.
+ * @param historicalVideoSourceVerification - Host opt-in for reconciling unusable samples in the configured voice project.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined; signal?: AbortSignal | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent):
+  beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent,
+  historicalVideoSourceVerification = false):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const items = await readVideoBatchPreviews(args.items, options.maxItems)
@@ -2036,7 +2042,8 @@ Promise<VideoBatchReport> {
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
   const requestedLimits = new Map<string, number | void>()
-  const excluded = await unusableSamples(ledger, items, { client, signal: args.signal, tasks: secondRecords })
+  const excluded = await unusableSamples(ledger, items,
+    { client, signal: args.signal, tasks: secondRecords, historicalVideoSourceVerification })
   const reservation = await ledger.beginManyChecked(keys, async () => {
     await checkCardReservations(ledger, first.preview.scriptId, new Set(items.map(item => item.preview.storyboardId)))
     const voicePlan = await voiceDispatchPlan(ledger, items, excluded)
@@ -2083,7 +2090,7 @@ Promise<VideoBatchReport> {
       const ready = items.filter(item => !error.waits.has(item.idempotency_key))
       const continued = ready.length
         ? await submitVideoBatchMethod(client, ledger, { items: ready, signal: args.signal }, options,
-          assertModel, beforeSend, warnings, assertIntent)
+          assertModel, beforeSend, warnings, assertIntent, historicalVideoSourceVerification)
         : undefined
       const results = new Map(continued?.results.map(result => [result.idempotency_key, result]))
       return videoBatchReport(items.map(item => need(error.waits.get(item.idempotency_key) ?? results.get(item.idempotency_key))))

@@ -1238,6 +1238,41 @@ it('ignores background messages asking for a new paid video after a user only pr
   expect(f.requests.filter(call => call.method === 'PUT')).toEqual([])
 })
 
+it.each([false, true])('gates historical sample release at watch enrollment and dispatch, source verification=%s', async (sourceVerification) => {
+  vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', '2708')
+  const f = await host({ recorded: false, sourceVerification })
+  await writeFile(join(f.project, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708, project_bible: {
+    characters: [{ name: 'Lead', character_id: 'lead', asset_id: 81285, voice_profiles: [{ voice_period_id: 'adult' }] }],
+  } }))
+  f.model.prompt = '@[Lead](lead) speaks.\nLead：“回来了。”'
+  f.board.modelConfig = JSON.stringify(f.model)
+  const prepare = async (storyboard_id: number) => {
+    const result = await f.invoke({ method: 'prepare_video', storyboard_id, project_dir: f.project }, false)
+    expect(result.isError).toBe(false)
+    return result.value as typeof f.plan
+  }
+  const prior = await prepare(1), next = await prepare(2)
+  const { payload } = JSON.parse(await readFile(prior.preview_path, 'utf8')) as { payload: Record<string, unknown> }
+  await f.ledger.begin({ method: 'storyboard_native_submit', idempotencyKey: prior.idempotencyKey, scriptId: 2708,
+    requestSha256: bodyHash(payload), videoPreviewPath: prior.preview_path, beforeTaskIds: [],
+    voiceSampleSlots: ['asset:81285/adult'], quotedAmount: '1', quoteUnit: 'CNY' })
+  await f.ledger.settle(prior.idempotencyKey, { outcome: 'accepted', httpStatus: 200, applicationCode: 200, responseSha256: null })
+  f.historicalTasks.push({ id: 47, scriptId: 2708, storyboardId: 1, taskType: 1, episodeId: 9, taskStatus: 'failed' })
+  f.historicalChildren.push({ id: 67, aigcVideoTaskId: 47, storyboardId: 1, scriptId: 2708, taskStatus: 'failed',
+    imageMaterials: payload.storyboardMaterialList, modelConfig: payload.modelConfig })
+  const result = await f.invoke({ method: 'submit_video', preview_path: next.preview_path, idempotency_key: next.idempotencyKey })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject(sourceVerification
+    ? { put_sent: true, voice_sample_slots: ['asset:81285/adult'] }
+    : { status: 'waiting_for_voice_reference', put_sent: false, waiting_speakers: [{ original_idempotency_key: prior.idempotencyKey }] })
+  expect(await f.store.listAll()).toHaveLength(sourceVerification ? 1 : 0)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(sourceVerification ? 1 : 0)
+  if (!sourceVerification) {
+    expect(await f.ledger.find(next.idempotencyKey)).toBeUndefined()
+    expect(f.requests.some(row => row.path.endsWith('/task/47'))).toBe(false)
+  }
+})
+
 it('watches the first paid dialogue sample and leaves later unbound shots available without phantom generation runs', async () => {
   const f = await host({ recorded: false })
   f.model.prompt = '@[Lead](lead) speaks.\n【配音指令】\nLead：“回来了。”'
