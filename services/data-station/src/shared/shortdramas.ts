@@ -82,3 +82,21 @@ export interface ShortdramasPeriods {
   board: ShortdramasBoard;
   periods: { period: string; observedAt: string; returned: number }[];
 }
+
+/**
+ * One read of the source's 版权 IP library for an administrator checking which novel fields exist: the IP list page or one IP's detail.
+ * `adaptation` is the source's `ip_adaptation_type` (3 is the 漫剧 library the plugin reads); `sortType` is the list's `sort_type`.
+ */
+export type ShortdramasIpProbeRequest =
+  | { kind: 'list'; adaptation: string; sortType: string; page: number }
+  | { kind: 'detail'; adaptation: string; ipId: string; bookId: string };
+
+/** One path of a source response: its value types, how many times it held a non-empty value, masked samples and, for arrays, the shortest and longest length. */
+export interface ShortdramasFieldFormat { path: string; types: string[]; seen: number; samples: string[]; lengths?: [number, number] }
+
+/** What an IP library read returned: field formats only, nothing stored. `first` names the first listed IP so its detail can be read next. */
+export interface ShortdramasIpProbeResult {
+  ok: true; kind: ShortdramasIpProbeRequest['kind']; finishedAt: string;
+  total: number | null; hasMore: boolean | null; rows: number | null; first: { ipId: string; bookId: string } | null;
+  fields: ShortdramasFieldFormat[];
+}

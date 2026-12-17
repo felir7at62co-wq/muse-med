@@ -1,4 +1,4 @@
-/** Routes of the 短剧创作者中心 connector: the administrator's login, switch and probe, and the members' status and ranking. */
+/** Routes of the 短剧创作者中心 connector: the administrator's login, switch, probes and syncs, and the members' status and ranking. */
 import type { Context, Hono } from 'hono';
 import { z } from 'zod';
 import { SHORTDRAMAS_BOARDS, type ShortdramasReason } from '../../shared/shortdramas.ts';
@@ -17,6 +17,12 @@ const day = z.string().regex(/^20\d{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])
 const rankingQuery = z.object({ board: z.enum(SHORTDRAMAS_BOARDS).default('hongguo_hot'),
   offset: z.coerce.number().int().min(0).max(99).default(0), limit: z.coerce.number().int().min(1).max(25).default(10), date: day.optional() });
 const periodsQuery = z.object({ board: z.enum(SHORTDRAMAS_BOARDS).default('hongguo_hot') });
+const digit = z.string().regex(/^[1-9]$/);
+const sourceId = z.string().regex(/^[1-9]\d{0,19}$/);
+const ipProbeInput = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('list'), adaptation: digit.default('3'), sortType: digit.default('1'), page: z.number().int().min(1).max(50).default(1) }).strict(),
+  z.object({ kind: z.literal('detail'), adaptation: digit.default('3'), ipId: sourceId, bookId: sourceId }).strict(),
+]);
 
 /** What each failure means to the person asking, and the HTTP status that carries it. */
 const FAILURES: Record<ShortdramasReason, { status: 429 | 502 | 503; text: string }> = {
@@ -58,6 +64,16 @@ export function registerShortdramasRoutes(app: Hono, service: ShortdramasService
   app.post('/api/admin/shortdramas/probe', async c => {
     if (!await admin(c.req.raw)) return c.json({ error: NOT_ADMIN }, 403);
     return c.json(await service.probe());
+  });
+  app.post('/api/admin/shortdramas/ip-probe', async c => {
+    if (!await admin(c.req.raw)) return c.json({ error: NOT_ADMIN }, 403);
+    const input = ipProbeInput.safeParse(await c.req.json().catch(() => null));
+    if (!input.success) return c.json({ error: '试读参数不对' }, 400);
+    try { return c.json(await service.ipProbe(input.data)); } catch (error) {
+      if (!(error instanceof ShortdramasReadError)) throw error;
+      const failure = FAILURES[error.reason];
+      return c.json({ ok: false, error: failure.text, reason: error.reason }, failure.status);
+    }
   });
   app.post('/api/admin/shortdramas/sync', async c => {
     if (!await admin(c.req.raw)) return c.json({ error: NOT_ADMIN }, 403);

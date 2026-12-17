@@ -1,8 +1,10 @@
 /** What the routes use: the stored login, the connector state and the paced read of a ranking, behind one object. */
-import { SHORTDRAMAS_ORIGIN, SHORTDRAMAS_SOURCE, type ShortdramasAdminStatus, type ShortdramasBoard, type ShortdramasItem, type ShortdramasLastRead,
-  type ShortdramasMemberStatus, type ShortdramasPeriods, type ShortdramasProbeResult, type ShortdramasRanking, type ShortdramasReason } from '../../shared/shortdramas.ts';
+import { SHORTDRAMAS_ORIGIN, SHORTDRAMAS_SOURCE, type ShortdramasAdminStatus, type ShortdramasBoard, type ShortdramasIpProbeRequest, type ShortdramasIpProbeResult,
+  type ShortdramasItem, type ShortdramasLastRead, type ShortdramasMemberStatus, type ShortdramasPeriods, type ShortdramasProbeResult, type ShortdramasRanking,
+  type ShortdramasReason } from '../../shared/shortdramas.ts';
 import type { ShortdramasClient, RequestGate } from './client.ts';
 import type { ShortdramasCredentials } from './credentials.ts';
+import { describeFields } from './field-probe.ts';
 import { ShortdramasReadError } from './parse.ts';
 import { beijingDay, type ShortdramasSnapshot, type ShortdramasStore, type ShortdramasStoredReading } from './store.ts';
 
@@ -62,6 +64,40 @@ export class ShortdramasService {
     } catch (error) {
       return { ok: false, reason: error instanceof ShortdramasReadError ? error.reason : 'network', finishedAt: finishedAt(), returned: 0, sample: [] };
     }
+  }
+
+  /**
+   * One read of the 版权 IP library for an administrator's field check. It waits its turn behind the ranking reads, counts against the allowance,
+   * keeps nothing and leaves the latest board read as it was. It answers field paths, masked value formats, the list's total and the first listed ids.
+   * @throws ShortdramasReadError When paused, not configured, out of allowance or refused by the source; the caller stops there.
+   */
+  async ipProbe(request: ShortdramasIpProbeRequest): Promise<ShortdramasIpProbeResult> {
+    const label = `ip_${request.kind}`;
+    return this.gate.run(async () => {
+      if ((await this.store.state()).paused) throw new ShortdramasReadError('paused');
+      await this.checkExpiry();
+      let cookie: string | null;
+      try { cookie = await this.credentials.header(); } catch { cookie = null; }
+      if (cookie === null) throw new ShortdramasReadError('not-configured');
+      if (!(await this.store.reserve())) throw new ShortdramasReadError('budget-exhausted');
+      let response: Record<string, unknown>;
+      try { response = await this.client.ipProbe(request, cookie); } catch (error) {
+        const reason: ShortdramasReason = error instanceof ShortdramasReadError ? error.reason : 'network';
+        this.log(`shortdramas read: ${label} failed ${reason}`);
+        throw error instanceof ShortdramasReadError ? error : new ShortdramasReadError(reason);
+      }
+      this.log(`shortdramas read: ${label} ok -`);
+      const data = typeof response.data === 'object' && response.data !== null ? response.data as Record<string, unknown> : {};
+      const rows = Array.isArray(data.ip_list) ? data.ip_list as unknown[] : null;
+      const head = rows?.[0];
+      const ids = typeof head === 'object' && head !== null ? head as Record<string, unknown> : null;
+      const digits = (value: unknown): string | null => typeof value === 'string' && /^\d{1,20}$/.test(value) ? value
+        : Number.isSafeInteger(value) && (value as number) > 0 ? String(value) : null;
+      const ipId = digits(ids?.ip_id), bookId = digits(ids?.ip_book_id);
+      return { ok: true, kind: request.kind, finishedAt: new Date(this.now()).toISOString(),
+        total: Number.isSafeInteger(data.total) ? data.total as number : null, hasMore: typeof data.has_more === 'boolean' ? data.has_more : null,
+        rows: rows ? rows.length : null, first: ipId && bookId ? { ipId, bookId } : null, fields: describeFields(response) };
+    });
   }
 
   /**

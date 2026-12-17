@@ -78,16 +78,19 @@ function offered(scope,enabled){
  *  the connection store (agent-access.mjs), the account store, this site's origin, and the gateway's own helpers: `session(req)`
  *  reads the browser account and its session token, `originOK(req,true)` holds for a same-origin POST, `rate(req,type,limit)` counts per address and
  *  minute, `form(req,max)` reads a form body, `reply(res,status,text,headers)` answers, `page(title,body,true)` renders a site
- *  page and `escape` escapes HTML. `scopes` names the enabled reads (default: generation only). `feishuEnabled` says whether `/auth/feishu/start` exists.
+ *  page and `escape` escapes HTML. `scopes` names the enabled reads (default: generation only). `scopeOffered(scope)` answers whether an enabled
+ *  read is offered right now (default: always); a withdrawn read leaves the discovery documents, the registration answer, new requests and
+ *  the confirmation page. `feishuEnabled` says whether `/auth/feishu/start` exists.
  * @returns {{handle(req:object,res:object,path:string):Promise<boolean>, returnPath(id:unknown):string|undefined, resource:string}}
  *  `handle` answers the routes above and returns false for any other path; `returnPath` is where a finished Feishu sign-in
  *  goes back to for a waiting request, or undefined when the id is not one.
  */
-export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,scopes=[DEFAULT_SCOPE],feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
+export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,scopes=[DEFAULT_SCOPE],scopeOffered,feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
  if(!access||!accounts||!publicOrigin)throw Error('The agent sign-in needs the connection store, the accounts and the public origin');
  const resource=publicOrigin+MCP_PATH;
  const enabled=[...new Set(scopes)];
  if(!enabled.length||enabled.some(scope=>!Object.hasOwn(AGENT_SCOPES,scope)))throw Error('Invalid MCP consent scopes');
+ const offeredNow=async()=>{const list=[];for(const name of enabled)if(!scopeOffered||await scopeOffered(name))list.push(name);return list;};
  // Requests waiting for a person, codes waiting for an agent, and codes already traded (a second trade ends that connection).
  const waiting=new Map(),codes=new Map(),spent=new Map();
  const key=value=>digest(value).toString('hex');
@@ -111,7 +114,7 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   show(res,200,`<h1>MUSE</h1><p>${message}</p><p><a href="${to}">${label} →</a></p><meta http-equiv="refresh" content="0;url=${to}">`);
  }
 
- function begin(res,url){
+ async function begin(res,url){
   const fields=url.searchParams,client=access.client(single(fields,'client_id'));
   if(!client){problem(res,400,'这个智能体没有在 Muse 登记过，或者登记已经过期。请在智能体里删掉 Muse 这个连接，再重新添加一次。');return;}
   const given=single(fields,'redirect_uri'),redirectUri=given===undefined&&client.redirectUris.length===1?client.redirectUris[0]:given;
@@ -126,7 +129,7 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   const target=single(fields,'resource'),scope=single(fields,'scope');
   if(target===null||target!==undefined&&target!==resource){fail('invalid_target','resource must be '+resource);return;}
   if(scope===null){fail('invalid_request','scope must appear once');return;}
-  const permission=offered(scope,enabled);
+  const permission=offered(scope,await offeredNow());
   if(!permission){fail('invalid_scope','ask for a supported read scope');return;}
   prune();
   if(waiting.size>=MAX_WAITING){problem(res,503,'现在发起连接的人太多，请过几分钟再回到智能体里重新连接。');return;}
@@ -135,9 +138,13 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   forward(res,'/oauth/authorize?request='+id,'正在打开连接智能体的页面。','继续');
  }
 
- function ask(req,res,id){
+ async function ask(req,res,id){
   const request=find(id);
   if(!request){problem(res,410,'这次连接请求已经过期（10 分钟内有效）或已经用过。请回到智能体里重新连接。');return;}
+  // A read withdrawn after the request was made is no longer shown or granted.
+  const open=await offeredNow(),still=request.scope.split(' ').filter(name=>open.includes(name)).join(' ');
+  if(!still){waiting.delete(id);problem(res,410,'智能体要的读取范围现在不开放。请回到智能体里重新连接。');return;}
+  request.scope=still;
   const current=session(req),agent=escape(request.client.name);
   if(!current||!mayConnect(current.account)){
    if(!feishuEnabled){problem(res,503,'这个环境没有开飞书登录，智能体暂时连不上。');return;}
@@ -227,7 +234,7 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   if(!client){refuse(res,503,'temporarily_unavailable','registration is full; try again later');return;}
   // Whatever the agent asked for, it is registered as a public client: no secret, PKCE at the token endpoint.
   json(res,201,{client_id:client.id,client_id_issued_at:Math.floor(client.created_at/1000),client_name:client.name,redirect_uris:client.redirectUris,
-   token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code'],scope:enabled.join(' ')});
+   token_endpoint_auth_method:'none',grant_types:['authorization_code','refresh_token'],response_types:['code'],scope:(await offeredNow()).join(' ')});
  }
 
  const resourceMetadata={resource,authorization_servers:[publicOrigin],scopes_supported:enabled,bearer_methods_supported:['header'],resource_name:'Muse'};
@@ -246,8 +253,8 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
    if(!methods.includes(req.method)){reply(res,405,'',{allow:methods.join(', ')});return true;}
    if(!rate(req,'agent-oauth',300)){reply(res,429,'请稍后再试',{'retry-after':'60'});return true;}
    try{
-    if(RESOURCE_PATHS.includes(path))json(res,200,resourceMetadata);
-    else if(path===SERVER_PATH)json(res,200,serverMetadata);
+    if(RESOURCE_PATHS.includes(path))json(res,200,{...resourceMetadata,scopes_supported:await offeredNow()});
+    else if(path===SERVER_PATH)json(res,200,{...serverMetadata,scopes_supported:await offeredNow()});
     else if(path==='/oauth/register')await register(req,res);
     else if(path==='/oauth/token')await token(req,res);
     else if(path==='/oauth/revoke'){
@@ -256,7 +263,7 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
     }else if(req.method==='POST')await decide(req,res);
     else{
      const url=new URL(req.url,publicOrigin);
-     if(url.searchParams.has('request'))ask(req,res,single(url.searchParams,'request'));else begin(res,url);
+     if(url.searchParams.has('request'))await ask(req,res,single(url.searchParams,'request'));else await begin(res,url);
     }
    }catch(error){
     if(res.headersSent){res.destroy();return true;}
