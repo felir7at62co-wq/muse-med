@@ -39,6 +39,7 @@ import {recordsPeopleBody,RECORDS_PEOPLE_CSS} from './pages/records-people.mjs';
 import {CREDIT_CSS} from './pages/credit.mjs';
 import {QUOTA_CSS} from './pages/quota.mjs';
 import {createQuotaRoutes} from './quota-routes.mjs';
+import {createQuotaHolds} from './quota-holds.mjs';
 import {patrolSchema,createDoorClient,createCollector,safeOverview,evaluate,readCounts,readBreakdowns,readRestarts} from './patrol.mjs';
 import {serviceStates} from './status.mjs';
 import {timeGateway} from './timing.mjs';
@@ -1232,6 +1233,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
 
  const {page:quotaPage,grantPost,transferPost}=createQuotaRoutes({base,gateway,secret,redirect,audit,
   render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'额度管理',body,code})});
+ const quotaHolds=createQuotaHolds({base,gateway,secret,redirect,audit,
+  render:(res,ctx,body,code)=>page(res,ctx,{active:'quota',title:'冻住的额度',body,code})});
  // ---- 任务表 ----
  // The page state from a query: 分表, search, 筛选, 分组, 排序, the open row, the record column. Unknown values fall back
  // to none; an older link's `view` opens the table.
@@ -2022,6 +2025,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
   if(path==='/quota/transfer'){await transferPost(req,res,ctx);return;}
   if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
+  if(path==='/quota/holds/check'){await quotaHolds.checkPost(req,res,ctx);return;}
+  if(path==='/quota/holds/resolve'){await quotaHolds.resolvePost(req,res,ctx);return;}
   if(path==='/feedback/new'&&sources.feedback){await feedbackNew(req,res,ctx);return;}
   if(path==='/admin/people'||path==='/admin/people/undo'){await accountsPost(req,res,ctx,path);return;}
   if((path==='/data/douyin'||path==='/data/adx'||path==='/connectors/adx'||path==='/connectors/shortdramas'||path==='/connectors/shortdramas/settings'||path==='/connectors/shortdramas/probe'||path==='/data/shortdramas'||path==='/data/shortdramas/settings'||path==='/data/shortdramas/probe'||path==='/data/shortdramas/sync'||path==='/data/lvpaopao/login')&&sources.data){await stationAdminPost(req,res,ctx,path);return;}
@@ -2223,6 +2228,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'records',title:'生成记录',body:body(null)});return;
    }
    if(path==='/quota'){await quotaPage(res,ctx,{params});return;}
+   if(path==='/quota/holds'){await quotaHolds.list(res,ctx,{params});return;}
+   if(path.startsWith('/quota/holds/')){await quotaHolds.one(res,ctx,path.slice('/quota/holds/'.length),{params});return;}
    if(path==='/server'){page(res,ctx,{active:'server',title:'服务器状态',body:serverBody(await serverPage(ctx))});return;}
    if(path==='/service-status'){
     const data=await serviceStatusData({...ctx,params});

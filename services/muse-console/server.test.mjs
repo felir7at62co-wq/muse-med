@@ -3245,6 +3245,50 @@ test('the old transfer form retains pool operations and recovery while personal 
  }finally{await app.close();}
 });
 
+test('冻住的额度 lists frozen holds with their evidence for administrators and settles one by the evidence shown',async()=>{
+ const job='gj_'+'0'.repeat(23)+'1',stopped='gj_'+'0'.repeat(23)+'2',sent=[];
+ const check={id:7,job,account:'u3',at:Date.parse('2026-12-17T03:00:00Z'),source:'auto',actor:null,actor_name:null,task_id:'task_abc',request_id:null,
+  reply:{asked:'task',answer:{state:'succeeded'},kept_because:'unconfirmed'},outcome:'kept',fen:null,video_url:'https://cdn.example/out.mp4?sig=1'};
+ const item=(id,auto,checks)=>({job:id,account:'u3',account_name:'丙',kind:'video',provider:'jubian',model:'doubao-seedance-2-0-260128',quote_fen:300,held_fen:300,
+  created_at:Date.parse('2026-12-17T02:00:00Z'),finished_at:null,request_id:'req-1',upstream_request_id:null,task_id:'task_abc',error_text:'不知道剧变有没有做',
+  cost_basis:'按报价估算；结果不确定，可能已扣费',auto,stops_at:0,next_check_at:Date.parse('2026-12-17T04:00:00Z'),evidence_id:checks[0]?.id??0,checks});
+ const fake=createFakeLedger(),ledger={...fake,credit:async(session,path,options)=>{
+  if(!path.startsWith('/api/muse/credit/holds'))return fake.credit(session,path,options);
+  sent.push([path,options?.body??null]);
+  if(path==='/api/muse/credit/holds')return {status:200,body:{frozen:[item(job,'on',[check]),item(stopped,'stopped',[])],settled:[],
+   rules:{auto:true,every_minutes:10,per_pass:10,again_minutes:60,stop_after_days:7,manual_again_seconds:60,paused_until:null}}};
+  if(path.endsWith('/check'))return {status:200,body:{...check,id:8}};
+  return options.body.evidence_id===7?{status:200,body:{...check,id:9,outcome:'charged',fen:300}}:{status:409,body:{code:'evidence_changed',reason:'这条生成有了新的核对结果，请刷新看过再操作'}};
+ }};
+ const app=await serve({ledger});
+ try{
+  for(const who of ['lead','c']){
+   assert.equal((await app.get(who,'/console/quota/holds')).status,403,who);
+   assert.equal((await app.post(who,'/console/quota/holds/resolve',{job,action:'release',evidence_id:'7'})).status,403,who);
+  }
+  assert.equal(sent.length,0,'nothing reaches the gateway for a non-administrator');
+  assert.match(await (await app.get('own','/console/quota')).text(),/href="\/console\/quota\/holds"/);
+  assert.doesNotMatch(await (await app.get('lead','/console/quota')).text(),/quota\/holds/);
+  const list=await (await app.get('adm','/console/quota/holds')).text();
+  assert.match(list,/冻着的 2 单/);assert.match(list,/丙/);assert.match(list,/已停查/);assert.match(list,/自动查/);
+  assert.match(list,/冻满 7 天停止自动查，留给管理员/);assert.match(list,new RegExp('href="/console/quota/holds/'+job+'"'));
+  const one=await (await app.get('adm','/console/quota/holds/'+job)).text();
+  assert.match(one,/任务 task_abc/);assert.match(one,/剧变的链接大约 24 小时内有效/);assert.match(one,/https:\/\/cdn\.example\/out\.mp4\?sig=1/);
+  assert.match(one,/按报价扣 ¥3\.00/);assert.match(one,/退回 ¥3\.00/);assert.match(one,/name="evidence_id" value="7"/);assert.match(one,/再查一次剧变/);
+  assert.match(await (await app.get('adm','/console/quota/holds/'+'gj_'+'0'.repeat(23)+'9')).text(),/这单已经不冻着了/);
+  assert.equal((await app.get('adm','/console/quota/holds/nope')).status,404);
+  const checked=await app.post('adm','/console/quota/holds/check',{job});
+  assert.equal(checked.status,303);assert.equal(checked.headers.get('location'),'/console/quota/holds/'+job+'?done=check');
+  const stale=await app.post('adm','/console/quota/holds/resolve',{job,action:'charge',evidence_id:'6'});
+  assert.equal(stale.status,409);assert.match(await stale.text(),/请刷新看过再操作/);
+  assert.equal((await app.post('adm','/console/quota/holds/resolve',{job,action:'refund',evidence_id:'7'})).status,400);
+  const settled=await app.post('own','/console/quota/holds/resolve',{job,action:'charge',evidence_id:'7'});
+  assert.equal(settled.status,303);assert.equal(settled.headers.get('location'),'/console/quota/holds?done=charge');
+  assert.deepEqual(sent.filter(([path])=>path!=='/api/muse/credit/holds'),[['/api/muse/credit/holds/check',{job}],
+   ['/api/muse/credit/holds/resolve',{job,action:'charge',evidence_id:6}],['/api/muse/credit/holds/resolve',{job,action:'charge',evidence_id:7}]]);
+ }finally{await app.close();}
+});
+
 test('knowledge links a drama from the company graph to its rules, script and scoped character sources',async()=>{
  const title='雨夜来信',app=await serve({jobs:[{id:'knowledge-job',account:'u3',project:title,purpose:'asset',ago:3500}]});
  try{

@@ -576,6 +576,42 @@ export function createCredit({store,trialAuthority,trialWalletPolicy,pricing,pri
    */
   genSettle:settleGeneration,
   /**
+   * The ledger charge of a generation job: its state and what it holds, or null when it has none.
+   * @param {{account_id:string, request_id:string}} row Job row.
+   * @returns {{state:string, held_fen:number, fen:number|null, units:object}|null} The charge.
+   */
+  genCharge(row){
+   const charge=store.charge('gen:'+row.account_id+':'+row.request_id);
+   return charge&&{state:charge.state,held_fen:charge.held/FEN,fen:charge.micros===null?null:charge.micros/FEN,units:charge.units??{}};
+  },
+  /**
+   * Settle the hold of a job whose outcome was unknown, by evidence (gen-hold-check.mjs: 剧变's answer, or an administrator): `charge`
+   * charges `fen` as an ordinary finished job is charged, `release` gives the hold back. Only a charge still held changes, once.
+   * @param {object} row Job row (`account_id`, `request_id`, `model`, `units_json`).
+   * @param {{action:'charge'|'release', fen?:number, exact?:boolean, priceVersion?:string|null, check:{id:number, by:'auto'|'admin'}}} input
+   *  What to do; `exact` marks a cost priced from 剧变's reported usage rather than the quote; `check` names the evidence, recorded in the
+   *  charge's units as `hold_check` and `hold_check_by`.
+   * @returns {boolean} True when the hold was settled now; false when it was not held any more.
+   */
+  genResolve(row,{action,fen,exact=false,priceVersion=null,check}){
+   const key='gen:'+row.account_id+':'+row.request_id,charge=store.charge(key);
+   if(charge?.state!=='held')return false;
+   let units={};try{units=JSON.parse(row.units_json??'{}');}catch(error){void error;}
+   if(!units||typeof units!=='object'||Array.isArray(units))units={};
+   delete units.clip_target;
+   units={...units,hold_check:check.id,hold_check_by:check.by};
+   if(action==='release'){
+    const released=store.release(key,{units});
+    if(released)remind(row.account_id);
+    return released;
+   }
+   if(action!=='charge'||!Number.isSafeInteger(fen)||fen<0)throw new CreditError('invalid_amount');
+   const requestId=typeof units.upstream_request_id==='string'&&UPSTREAM_ID.test(units.upstream_request_id)?units.upstream_request_id:undefined;
+   store.settle({key,micros:fen*FEN,state:'estimated',units,labels:{model_answered:row.model,basis:exact?'list':'quote',price_version:priceVersion,...requestId?{upstream_request_id:requestId}:{}}});
+   remind(row.account_id);
+   return true;
+  },
+  /**
    * Settle held generation charges from their recorded terminal jobs before generation resumes.
    * Missing jobs and queued, running or uncertain outcomes retain their holds. Payer, request and operation must match.
    * An old unusable supplier answer may still carry its quote in `cost_fen`. Its charge is unpriced.

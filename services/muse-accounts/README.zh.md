@@ -60,6 +60,7 @@ kind: "package-reference"
 | （无） | 开启：供应商回 402，或回 401/403 且说明余额用尽（`insufficient_user_quota`、余额不足、额度不足）时，聊天回 503 `upstream_unavailable` 并带 `Retry-After: 3600`，不再原样转出供应商的状态码；一小时比客户端重试策略最长的等待还长，所以桌面端马上停止重试，有别的路由能用这个模型时换过去。供应商说没有这个模型的通道（`model_not_found` 或「No available channel」）时也一样回 503。回复里写明 `reason`（`quota` 或 `no_channel`）和请求的 `model`，提示语写明是哪个模型、为什么，并建议换 `deepseek-v4.1-flash`。网关还在内存里记这两种拒绝：一个模型 5 分钟内被拒 2 次、中间没有成功，`/api/desktop-models/providers` 就给它加 `unavailable: {reason, since, until}`，description 前面加「暂不可用：…」；任何账号成功一次就去掉，否则最后一次拒绝后 10 分钟去掉，网关重启也清空 | 不能配置 |
 | `MUSE_MODEL_CONNECT_RETRIES`、`MUSE_MODEL_CONNECT_RETRY_DELAY_MS`、`MUSE_MODEL_DNS_CACHE_MS` | 开启：模型请求在发出任何字节前连接失败时，250 毫秒后重试一次；供应商地址缓存 30 秒 | `MUSE_MODEL_CONNECT_RETRIES=0` 关闭重试，`MUSE_MODEL_DNS_CACHE_MS=0` 关闭缓存；`MUSE_MODEL_CONNECT_RETRY_DELAY_MS` 设等待时间（0 表示立刻重试） |
 | `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储的变量配好之前，出图和出视频接口回 503 `gen_not_configured`（它们还用模型目录里的剧变钥匙）；画质提升和擦字幕还需要 MediaKit 的变量 | 改成其他数据库路径 |
+| `MUSE_GEN_HOLD_CHECK` | `on`：网关按生成恢复一节所述去剧变查结果不明的冻结 | `off`：只留管理员的按钮 |
 | `MUSE_SHUTDOWN_DRAIN_MS`、`MUSE_SHUTDOWN_DEADLINE_MS` | 开启：收到 SIGTERM 或 SIGINT 后，进行中的请求最多再给 10 秒，进程最迟在信号后 20 秒退出 | 在各自范围内改成别的毫秒数；见[监听与停止](#listening-and-shutdown) |
 | 市场策略 `web` | `bots-and-skills`：正式环境的 Bot 与 Skill 页面 | `skills` 需要构建好的市场浏览器模块，且目录服务在 `/me` 中返回 `accountId`；见 [Skill 市场代理](#skill-market-proxy) |
 
@@ -236,6 +237,8 @@ MediaKit 使用持久队列。在途上限计入正在提交和火山已接收�
 轮询同一任务时，如果供应商三次返回 `not_found`（404），期间未确认该任务仍在排队或运行，网关会停止查询，标为结果待确认（`uncertain`）并保留预占。确认原任务仍在排队（`queued`）或运行（`running`）时，网关清零该任务的计数。未知状态、任务号不符或 429 等查询错误都不改变计数。计数只保存在内存中。
 
 恢复生成任务之前，网关会核对冻结记录对应任务的最终状态，确认付款人、请求编号和操作类别一致。零费用失败和取消会退回冻结，其余最终任务按记录费用结算，未定价结果保持未定价。缺少任务或仍在排队、运行、结果不明时保留冻结。账本恢复失败时，生成服务保持不可用，待下次启动恢复成功。随后核对尚在排队、运行或结果不明的自有片子，要求它对应同一账号的视频任务。完成的片子恢复任务已登记的视频产出，只为尚未选片的镜头补上选片。片子写入失败会记日志，在有权读取原任务或原单回执时以及下次启动重试。读取只补写同一视频任务、同一账号已有的未结束片段，不发起任务、再次拷片、再次结算或改变任务记录。重复恢复保持已结算金额。
+
+结果一直不明的任务保持冻结，直到有证据结清（`gen-hold-check.mjs`，主人 12-17）。网关每 10 分钟用剧变只读的任务状态接口查至多 10 个冻着的剧变视频，每单最多一小时查一次；没有任务号的，按提交请求号在剧变调用日志里预扣时记下的任务去查，两样都没有的不查。遇到 429 按 `Retry-After` 暂停。任务成功的，像正常完成的视频一样扣费：有回报用量按 token 计，否则按报价；任务失败且没有用量的退回冻结。其他回答、查不到、任务号对不上、超时、失败但记了用量的，都继续冻着。冻满 7 天停止自动查；MediaKit 的活和图片从不自动查。每次查和每次手工结清都记一行 `hold_checks`（问了什么、剧变怎么回的、时间、做了什么、谁做的）；结清的账本记账在 units 里写明这行（`hold_check`、`hold_check_by`），任务的 `cost_basis` 加一句话；剧变回了视频地址的原样写进去，并注明剧变的链接大约 24 小时内有效。任务仍是 `uncertain`：不取成片，片子只改费用。主人和管理员用 `GET /api/muse/credit/holds` 看冻着的额度（带最新证据和自动核对状态，以及最近 30 天凭证据结清的），用 `POST /api/muse/credit/holds/check` `{job}` 再查一次（每单每分钟一次），用 `POST /api/muse/credit/holds/resolve` `{job, action: charge|release, evidence_id}` 结清：`charge` 按报价扣；`evidence_id` 不是最新的回 409 `evidence_changed`；其他人一律 403。
 
 <a id="connectors"></a>
 ## 知识库向量

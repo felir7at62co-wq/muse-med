@@ -6,6 +6,7 @@
  * Amounts in answers are fen (integers, rounded down for what is left and up for what is used) unless named `_micros`.
  */
 import {CreditError,CHARGE_KINDS} from './credit-store.mjs';
+import {HoldCheckError} from './gen-hold-check.mjs';
 
 const MAX_BODY=8192,DAY=86400000,FEN=10_000;
 const reply=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json; charset=utf-8','cache-control':'no-store'});res.end(JSON.stringify(value));};
@@ -25,10 +26,11 @@ const chargeView=charge=>({key:charge.key,account:charge.account,kind:charge.kin
 
 /**
  * Money routes.
- * @param {object} options `{credit, store, accounts, now?}`.
+ * @param {object} options `{credit, store, accounts, holds?, now?}`; `holds()` returns the checker of holds whose outcome is unknown
+ *  (gen-hold-check.mjs), or undefined while generation is off.
  * @returns {{handle(req:object,res:object,context:{path:string,session:object}):Promise<boolean>}} Handler; false for paths it does not own.
  */
-export function createCreditHttp({credit,store,accounts,now=Date.now}){
+export function createCreditHttp({credit,store,accounts,holds=()=>undefined,now=Date.now}){
  const range=params=>{
   const to=params.has('to')?Number(params.get('to')):now()+1,from=params.has('from')?Number(params.get('from')):to-31*DAY;
   if(!Number.isSafeInteger(from)||!Number.isSafeInteger(to)||from>=to||to-from>400*DAY)throw fail('invalid_range');
@@ -113,6 +115,33 @@ export function createCreditHttp({credit,store,accounts,now=Date.now}){
   if(path==='/api/muse/credit/notices'&&req.method==='GET'){
    const scope=credit.scope(viewer);
    reply(res,200,{items:store.notices({account:scope.all?null:viewer,limit:50})});return;
+  }
+  // 冻住的额度: holds of generations whose outcome is unknown, for the owner and administrators only (owner 12-17, 照 a).
+  if(path==='/api/muse/credit/holds'||path.startsWith('/api/muse/credit/holds/')){
+   if(!credit.scope(viewer).all)throw fail('forbidden',403,'只有管理员能看和处理冻住的额度');
+   const checker=holds();if(!checker)throw fail('holds_unavailable',503,'生成服务没开，冻住的额度现在查不了');
+   const named=item=>({...item,account_name:credit.nameOf(item.account)});
+   const actorNamed=item=>({...item,actor_name:item.actor?credit.nameOf(item.actor):null});
+   try{
+    if(path==='/api/muse/credit/holds'&&req.method==='GET'){
+     const list=checker.list();
+     reply(res,200,{...list,frozen:list.frozen.map(item=>({...named(item),checks:item.checks.map(actorNamed)})),settled:list.settled.map(item=>actorNamed(named(item)))});return;
+    }
+    const body=req.method==='POST'?await readJson(req):null;
+    if(path==='/api/muse/credit/holds/check'&&req.method==='POST'){
+     if(!body||typeof body!=='object'||typeof body.job!=='string'||Object.keys(body).some(key=>key!=='job'))throw fail('invalid_request');
+     reply(res,200,actorNamed(await checker.check(body.job,viewer)));return;
+    }
+    if(path==='/api/muse/credit/holds/resolve'&&req.method==='POST'){
+     if(!body||typeof body!=='object'||typeof body.job!=='string'||!Number.isSafeInteger(body.evidence_id)||body.evidence_id<0
+      ||Object.keys(body).some(key=>!['job','action','evidence_id'].includes(key)))throw fail('invalid_request');
+     reply(res,200,actorNamed(checker.resolve(body.job,{action:body.action,evidenceId:body.evidence_id,actor:viewer,actorName:credit.nameOf(viewer)})));return;
+    }
+   }catch(error){
+    if(error instanceof HoldCheckError)throw fail(error.code,error.status,error.reason);
+    throw error;
+   }
+   throw fail('not_found',404);
   }
   if(path==='/api/muse/credit/transfer'&&req.method==='POST'){
    const body=await readJson(req);

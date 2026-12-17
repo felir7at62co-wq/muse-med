@@ -225,6 +225,11 @@ export function createSupplierCharges({origin,apiKey,maxIntervalMs,reads,windowM
   timer=later(()=>{poll().finally(()=>{onTick();if(own===run)schedule(nextDelay(now()),own);});},ms);timer.unref?.();
  }
  return {poll,
+  /** The 剧变 task the call log pre-charged under a submit's request id, from the reads so far (no read of its own).
+   * @param {string} requestId The submit's `X-Oneapi-Request-Id`.
+   * @returns {string|undefined} The task id, or undefined when no read has seen that request's pre-charge.
+   */
+  taskOf(requestId){for(const [task,id] of taskRequests)if(id===requestId)return task;return undefined;},
   start(){if(timer)return;schedule(0,++run);},
   stop(){if(timer)cancel(timer);timer=undefined;run++;}};
 }

@@ -1,4 +1,5 @@
 /** Generation relay (`/api/muse/gen/*`): images through 剧变 on a named model or the table's default (`muse-image`), Seedance videos and MediaKit upscale/erase on a named model, background jobs with bounded queues and polling, outputs copied into our TOS bucket, signed links and uploads, and the per-person quota stop. Media bytes pass through the gateway for 剧变 b64 images, image references and MediaKit video verification. */
+import {createHoldCheck} from './gen-hold-check.mjs';
 import {generationObservation,providerObservationPatch} from './generation-observation.mjs';
 import {randomBytes,createHash} from 'node:crypto';
 import {spawn} from 'node:child_process';
@@ -299,7 +300,8 @@ export function probeVideo(url,ffprobe,{timeoutMs=20000}={}){
 /** Resolve generation settings from the environment.
  * @param {object} env Deployment environment.
  * @param {object} context `{accountFile}` absolute path of the account file; the database defaults beside `model-usage/`.
- * @returns {{mediaKit:object, dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, ffprobe:string, mediakitMaxSeconds:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
+ * @returns {{mediaKit:object, dbFile:string, jubianBaseUrl:string, modelsFile?:string, thumbs:boolean, holdCheckAuto:boolean, refusedHoldMs:number, videoCapMarginPercent:number, refetchTries:number, refetchMs:number, ffprobe:string, mediakitMaxSeconds:number, unavailable?:Map<string,string>, notes?:Map<string,string>}} Settings;
+ *  `holdCheckAuto` (`MUSE_GEN_HOLD_CHECK`, on|off, default on) lets the hold check ask 剧变 about jobs whose outcome is unknown on its own; off leaves only the administrators' buttons;
  *  `ffprobe` (`MUSE_GEN_FFPROBE`, an absolute path, default `ffprobe` on PATH) reads an upscale or erase source's length and frame rate before the quote
  *  and a finished upscale's frame rate and size before it is charged, and
  *  `mediakitMaxSeconds` (`MUSE_GEN_MEDIAKIT_MAX_SECONDS`, whole seconds 10–7200, default 600) is the longest source either accepts;
@@ -317,6 +319,7 @@ export function probeVideo(url,ffprobe,{timeoutMs=20000}={}){
 export function resolveGenConfig(env,{accountFile}){
  const dbFile=env.MUSE_GEN_DB||join(dirname(accountFile),'generations','generations.sqlite');
  const thumbs=env.MUSE_GEN_THUMBS??'on';if(!['on','off'].includes(thumbs))throw Error('Invalid MUSE_GEN_THUMBS; use on or off');
+ const holdCheck=env.MUSE_GEN_HOLD_CHECK??'on';if(!['on','off'].includes(holdCheck))throw Error('Invalid MUSE_GEN_HOLD_CHECK; use on or off');
  const unavailable=parseGenUnavailable(env.MUSE_GEN_UNAVAILABLE),notes=parseGenNotes(env.MUSE_GEN_NOTES);
  const hold=env.MUSE_GEN_REFUSED_HOLD_MINUTES??'360';
  if(!/^[0-9]{1,5}$/.test(hold)||Number(hold)<1||Number(hold)>10080)throw Error('Invalid MUSE_GEN_REFUSED_HOLD_MINUTES; use whole minutes 1–10080');
@@ -341,7 +344,7 @@ export function resolveGenConfig(env,{accountFile}){
  };
  const total=concurrency('MUSE_GEN_MEDIAKIT_TOTAL',DEFAULT_MEDIAKIT_CONCURRENCY);
  const mediaKit={total,erase:concurrency('MUSE_GEN_MEDIAKIT_ERASE',total),upscale:concurrency('MUSE_GEN_MEDIAKIT_UPSCALE',total),perAccount:concurrency('MUSE_GEN_MEDIAKIT_PER_ACCOUNT',3)};
- return {dbFile,mediaKit,...images,jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
+ return {dbFile,mediaKit,...images,holdCheckAuto:holdCheck==='on',jubianBaseUrl:env.MUSE_GEN_JUBIAN_BASE_URL||'https://gw.jubianai.net',...env.MUSE_GEN_MODELS_FILE?{modelsFile:env.MUSE_GEN_MODELS_FILE}:{},thumbs:thumbs==='on',refusedHoldMs:Number(hold)*60000,videoCapMarginPercent:Number(margin),refetchTries:Number(tries),refetchMs:Number(gap)*60000,...portrait,...mediakit,...unavailable.size?{unavailable}:{},...notes.size?{notes}:{}};
 }
 
 class HttpError extends Error{constructor(status,code,reason,extra={}){super(code);this.status=status;this.code=code;this.reason=reason;this.extra=extra;}}
@@ -431,13 +434,17 @@ export function sniffImage(bytes){
  *  whose frame rate and size set its price row (without it the quote's frame rate and the requested resolution do).
  * @returns {object} `handle(req, res, {path, session, currentSession})`, `start()`, `supplierSettled({key, micros})`, `supplierQuoted({key, micros})`, `setImageCatalog(read)`, `stopAdmission()`, `close()`, `status()`.
  */
-export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,probeVideo:verifyVideo=probeMediaKitVideo,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={}}){
+export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe,probeVideo:verifyVideo=probeMediaKitVideo,models=validateGenModels(DEFAULT_GEN_MODELS),thumbs=true,now=Date.now,random=randomBytes,limits:overrides={},taskOfRequest,holdCheckLimits}){
  const limits={imageTotal:60,imagePerAccount:20,submitTotal:8,submitPerAccount:3,pollsInFlight:20,pollMs:10000,pollJitterMs:2000,queueTotal:2000,queuePerAccount:400,pollTracked:5000,
   imageSubmitsPerMinute:600,quotesPerMinute:1200,jobReadsPerMinute:1200,rateRetries:4,rateRetryMs:3000,
   rateEntries:20000,scanLimit:2000,storageAttempts:3,storageRetryMs:2000,tickMs:1000,videoDeadlineMs:3*3600000,mediakitDeadlineMs:8*3600000,closeWaitMs:5000,catalogTtlMs:3600000,refusedHoldMs:6*3600000,refetchTries:6,refetchMs:600000,
   portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,mediakitMaxSeconds:600,mediakitRetryMs:MEDIAKIT_RETRY_MS,mediakitVerifyTotal:2,mediaKit:{total:DEFAULT_MEDIAKIT_CONCURRENCY,erase:DEFAULT_MEDIAKIT_CONCURRENCY,upscale:DEFAULT_MEDIAKIT_CONCURRENCY,perAccount:3},...overrides};
  const imageQueue=[],submitQueue=[],mediaQueue=[],activeMediaSubmit=new Map(),activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map(),measured=new Map();
  const controller=new AbortController();
+ // Holds of jobs whose outcome is unknown, settled from 剧变's answer or by an administrator (gen-hold-check.mjs). Without the ledger there is nothing to
+ // settle; without 剧变 only the administrators' buttons remain.
+ const holdCheck=credit?.genResolve?createHoldCheck({store,credit,jubian,pricing,taskOfRequest,now,limits:holdCheckLimits,signal:controller.signal,
+  onSettled:(jobId,cost)=>clipUpdate(jobId,cost)}):undefined;
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,catalog={ids:null,at:-Infinity,task:undefined};
  const mediaActive=new Map(),mediaConfirmed=new Set();
  let mediaPeak=0,mediaFullSince=null,mediaFullCount=0,mediaFullMs=0;
@@ -1801,7 +1808,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    const queued=store.queued(2*limits.queueTotal);for(const row of queued)enqueue(row);
    const running=store.runningWithTask();for(const row of running)watch(row,jitter());
    if(running.length>limits.pollTracked)console.error(`[muse-gen] restored ${running.length} accepted provider tasks above the admission threshold ${limits.pollTracked}; all retained for polling`);
-   timer=setInterval(tick,limits.tickMs);timer.unref?.();pump();
+   timer=setInterval(tick,limits.tickMs);timer.unref?.();pump();holdCheck?.start();
    return {...recovered,queued:queued.length,polling:running.length};
   },
   /**
@@ -1839,11 +1846,13 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   stopAdmission(){admitting=false;},
   /** Stop timers, abort provider calls (unanswered paid calls become `uncertain`), wait briefly for writes, close the database. @returns {Promise<void>} */
   async close(){
-   if(closed)return;closed=true;admitting=false;clearInterval(timer);controller.abort();
+   if(closed)return;closed=true;admitting=false;clearInterval(timer);holdCheck?.stop();controller.abort();
    for(const watch of portraitWatches.values())clearTimeout(watch);portraitWatches.clear();
-   await Promise.race([Promise.allSettled([...inflight]),delay(limits.closeWaitMs)]);
+   await Promise.race([Promise.allSettled([...inflight,holdCheck?.idle()]),delay(limits.closeWaitMs)]);
    store.close();
   },
+  /** The checker of holds whose outcome is unknown (gen-hold-check.mjs), for the ledger's administrator routes; undefined without the ledger. @returns {object|undefined} The checker. */
+  holds(){return closed?undefined:holdCheck;},
   /** Health view without ids, prompts or URLs. @returns {object} Queue sizes and part states. */
   status(){return {images:{queued:imageQueue.length,running:imageRunning},submits:{queued:submitQueue.length+mediaQueue.length,running:submitRunning+mediaSubmitting},polls:{tracked:polls.size,running:pollRunning},
    mediaKit:{confirmed:mediaConfirmed.size,tracked:mediaActive.size,queued:mediaQueue.length,limit:limits.mediaKit.total,peak:mediaPeak,fullCount:mediaFullCount,
@@ -1857,7 +1866,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
  * @returns {Promise<object>} Started relay.
  * @throws {Error} Invalid settings, model table or database.
  */
-export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,videoProjects,tosModule,mediaKitModule,now=Date.now}){
+export async function openGenRelay({env=process.env,accountFile,globalModels,stopList,credit,viewers,videoProjects,tosModule,mediaKitModule,taskOfRequest,now=Date.now}){
  const config=resolveGenConfig(env,{accountFile});
  const models=validateGenModels(applyGenNotes(applyGenUnavailable(config.modelsFile?JSON.parse(await readFile(config.modelsFile,'utf8')):DEFAULT_GEN_MODELS,config.unavailable??new Map()),config.notes??new Map()));
  // Storage and MediaKit are optional parts: bad or missing settings turn their routes off instead of stopping the gateway.
@@ -1870,7 +1879,7 @@ export async function openGenRelay({env=process.env,accountFile,globalModels,sto
  try{
   // The keyless price list is fetched only when 剧变 is configured; startup waits at most 3 s for it.
   if(jubian.configured())await Promise.race([pricing.ready(),delay(3000)]);
-  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,limits:{mediaKit:config.mediaKit,ffprobe:config.ffprobe,imageTotal:config.imageTotal,imagePerAccount:config.imagePerAccount,mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
+  const relay=createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credit,viewers,videoProjects,probe:url=>probeVideo(url,config.ffprobe),models,thumbs:config.thumbs,now,taskOfRequest,holdCheckLimits:{auto:config.holdCheckAuto},limits:{mediaKit:config.mediaKit,ffprobe:config.ffprobe,imageTotal:config.imageTotal,imagePerAccount:config.imagePerAccount,mediakitMaxSeconds:config.mediakitMaxSeconds,refusedHoldMs:config.refusedHoldMs,refetchTries:config.refetchTries,refetchMs:config.refetchMs,portraitMaxBytes:config.portraitMaxBytes,portraitCheckMs:config.portraitCheckMs,
    portraitCheckTries:config.portraitCheckTries,portraitSubmitMs:config.portraitSubmitMs}});
   const recovered=relay.start();
   console.log(`[muse-gen] ready: storage ${tos?'on':'off'}, MediaKit ${mediakit?'on':'off'}, 剧变 ${jubian.configured()?'on':'off'}; recovered ${recovered.queued} queued, ${recovered.polling} polling, ${recovered.uncertain} uncertain`);
