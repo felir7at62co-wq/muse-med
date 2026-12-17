@@ -66,6 +66,12 @@ export async function openGenStore(file,{now=Date.now}={}){
    CREATE TABLE IF NOT EXISTS portrait_grants(char_id TEXT NOT NULL,account_id TEXT NOT NULL,project_id TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL,PRIMARY KEY(char_id,account_id,project_id));
    CREATE INDEX IF NOT EXISTS portrait_grants_account ON portrait_grants(account_id,created_at);
    CREATE INDEX IF NOT EXISTS portrait_grants_project ON portrait_grants(project_id,created_at);`);
+  // Every look at 剧变 for a job whose outcome is unknown, and every manual settlement of its hold (gen-hold-check.mjs): the evidence
+  // shown before an administrator settles it and named by the ledger charge it settled.
+  db.exec(`CREATE TABLE IF NOT EXISTS hold_checks(id INTEGER PRIMARY KEY AUTOINCREMENT,job_id TEXT NOT NULL,account_id TEXT NOT NULL,at INTEGER NOT NULL,
+    source TEXT NOT NULL,actor TEXT,task_id TEXT,request_id TEXT,reply_json TEXT NOT NULL,outcome TEXT NOT NULL,fen INTEGER,video_url TEXT);
+   CREATE INDEX IF NOT EXISTS hold_checks_job ON hold_checks(job_id,id);
+   CREATE INDEX IF NOT EXISTS hold_checks_at ON hold_checks(at);`);
   // A nullable column added in place keeps `user_version`, so a gateway that knows only this version still opens the file;
   // such a gateway names its columns in every insert, update and list and ignores extra fields of `SELECT *` rows.
   const lacksMicros=()=>!db.prepare("SELECT 1 FROM pragma_table_info('generations') WHERE name='cost_micros'").get();
@@ -93,6 +99,13 @@ export async function openGenStore(file,{now=Date.now}={}){
    AND NOT CASE WHEN json_valid(params_json) THEN COALESCE(json_extract(params_json,'$.admission_pending'),0)=1 OR COALESCE(json_extract(params_json,'$.clip_admission_pending'),0)=1 OR COALESCE(json_extract(params_json,'$.asset_admission_pending'),0)=1 ELSE 0 END
   GROUP BY kind,model,status,COALESCE(error_kind,'')`);
  const queued=db.prepare("SELECT * FROM generations WHERE status='queued' ORDER BY created_at,rowid LIMIT ?");
+ // A settled hold leaves its job `uncertain`; the evidence that settled it takes the job out of this scan.
+ const uncertainJobs=db.prepare(`SELECT * FROM generations g WHERE status='uncertain'
+  AND NOT EXISTS (SELECT 1 FROM hold_checks h WHERE h.job_id=g.id AND h.outcome IN ('charged','released','settled_elsewhere')) ORDER BY created_at DESC,id DESC LIMIT ?`);
+ const insertCheck=db.prepare('INSERT INTO hold_checks(job_id,account_id,at,source,actor,task_id,request_id,reply_json,outcome,fen,video_url) VALUES(?,?,?,?,?,?,?,?,?,?,?)');
+ const checkOutcome=db.prepare('UPDATE hold_checks SET outcome=? WHERE id=?');
+ const checksOfJob=db.prepare('SELECT * FROM hold_checks WHERE job_id=? ORDER BY id DESC LIMIT ?');
+ const settledChecks=db.prepare("SELECT * FROM hold_checks WHERE at>=? AND outcome IN ('charged','released') ORDER BY id DESC LIMIT ?");
  const insertInput=db.prepare('INSERT INTO generation_inputs(ref,account_id,key,kind,mime,bytes,sha256,created_at) VALUES(?,?,?,?,?,?,?,?)');
  const inputByRef=db.prepare('SELECT * FROM generation_inputs WHERE ref=?');
  const insertPortrait=db.prepare('INSERT INTO portraits(char_id,sha256,key,mime,bytes,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(char_id) DO NOTHING');
@@ -208,6 +221,27 @@ export async function openGenStore(file,{now=Date.now}={}){
   },
   /** @param {number} limit Maximum rows. @returns {object[]} Queued jobs, oldest first. */
   queued(limit){live();return queued.all(limit);},
+  /** @param {number} limit Maximum rows. @returns {object[]} The newest `limit` jobs whose outcome is unknown (`uncertain`) and that no
+   *  evidence settled, oldest first. */
+  uncertain(limit){live();return uncertainJobs.all(limit).reverse();},
+  /**
+   * Record one look at 剧变, or one manual settlement, for a job whose outcome is unknown.
+   * @param {{job_id:string, account_id:string, source:'auto'|'admin', actor?:string|null, task_id?:string|null, request_id?:string|null,
+   *  reply:object, outcome:'charged'|'released'|'kept'|'settled_elsewhere', fen?:number|null, video_url?:string|null}} check What was asked and
+   *  answered, and what was done.
+   * @returns {object} The stored row, with its `id`.
+   */
+  addHoldCheck({job_id,account_id,source,actor=null,task_id=null,request_id=null,reply,outcome,fen=null,video_url=null}){
+   live();const at=now();
+   const id=Number(insertCheck.run(job_id,account_id,at,source,actor,task_id,request_id,JSON.stringify(reply),outcome,fen,video_url).lastInsertRowid);
+   return {id,job_id,account_id,at,source,actor,task_id,request_id,reply_json:JSON.stringify(reply),outcome,fen,video_url};
+  },
+  /** @param {number} id Check id. @param {string} outcome New outcome. @returns {void} */
+  setHoldCheckOutcome(id,outcome){live();checkOutcome.run(outcome,id);},
+  /** @param {string} jobId Job id. @param {number} [limit] Maximum rows. @returns {object[]} Its checks, newest first. */
+  holdChecks(jobId,limit=20){live();return checksOfJob.all(jobId,limit);},
+  /** @param {number} since Earliest check time. @param {number} limit Maximum rows. @returns {object[]} Checks that charged or released a hold, newest first. */
+  settledHoldChecks(since,limit){live();return settledChecks.all(since,limit);},
   /** @param {number} [limit] Maximum rows; omitted returns every already accepted provider task.
    * @returns {object[]} Running jobs with a provider task id, oldest first.
    */

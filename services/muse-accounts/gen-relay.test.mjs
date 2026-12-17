@@ -126,6 +126,8 @@ test('model table and settings validate strictly',()=>{
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,video:{models:[{...DEFAULT_GEN_MODELS.video.models[0],note:'a,b'}]}}),/note/);
  assert.deepEqual([...resolveGenConfig({MUSE_GEN_NOTES:`doubao-seedance-2-5-260628=${NOTE}`},{accountFile:'/a/b.json'}).notes],[['doubao-seedance-2-5-260628',NOTE]]);
  assert.throws(()=>resolveGenConfig({MUSE_GEN_NOTES:'a='},{accountFile:'/a/b.json'}),/MUSE_GEN_NOTES/);
+ assert.equal(resolveGenConfig({MUSE_GEN_HOLD_CHECK:'off'},{accountFile:'/a/b.json'}).holdCheckAuto,false);
+ assert.throws(()=>resolveGenConfig({MUSE_GEN_HOLD_CHECK:'no'},{accountFile:'/a/b.json'}),/MUSE_GEN_HOLD_CHECK/);
  assert.deepEqual((({refetchTries,refetchMs})=>({refetchTries,refetchMs}))(resolveGenConfig({MUSE_GEN_OUTPUT_REFETCH_TRIES:'0',MUSE_GEN_OUTPUT_REFETCH_MINUTES:'240'},{accountFile:'/a/b.json'})),{refetchTries:0,refetchMs:14400000});
  for(const [name,bad] of [['MUSE_GEN_OUTPUT_REFETCH_TRIES','49'],['MUSE_GEN_OUTPUT_REFETCH_TRIES','-1'],['MUSE_GEN_OUTPUT_REFETCH_MINUTES','0'],['MUSE_GEN_OUTPUT_REFETCH_MINUTES','241'],['MUSE_GEN_OUTPUT_REFETCH_MINUTES','1.5']])assert.throws(()=>resolveGenConfig({[name]:bad},{accountFile:'/a/b.json'}),new RegExp(name),name+'='+bad);
   const portrait=config=>(({portraitMaxBytes,portraitCheckMs,portraitCheckTries,portraitSubmitMs})=>({portraitMaxBytes,portraitCheckMs,portraitCheckTries,portraitSubmitMs}))(config);
@@ -144,7 +146,7 @@ test('model table and settings validate strictly',()=>{
  assert.throws(()=>validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,chain:['nope']}}),/image chain/);
  const former=validateGenModels({...DEFAULT_GEN_MODELS,image:{...DEFAULT_GEN_MODELS.image,cooldownMinutes:15,moveOn:['content_rejected']}});
  assert.deepEqual(Object.keys(former.image),['chain','models'],'a table written for the channel chain still loads; its cool-down and move-on list are ignored');
- assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{mediaKit:{total:20,erase:20,upscale:20,perAccount:3},dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',imageTotal:60,imagePerAccount:20,jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
+ assert.deepEqual(resolveGenConfig({},{accountFile:'/var/lib/muse/accounts/accounts.json'}),{mediaKit:{total:20,erase:20,upscale:20,perAccount:3},dbFile:'/var/lib/muse/accounts/generations/generations.sqlite',imageTotal:60,imagePerAccount:20,holdCheckAuto:true,jubianBaseUrl:'https://gw.jubianai.net',thumbs:true,refusedHoldMs:21600000,videoCapMarginPercent:10,refetchTries:6,refetchMs:600000,
   portraitMaxBytes:10485760,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,ffprobe:'ffprobe',mediakitMaxSeconds:600});
  assert.deepEqual(resolveGenConfig({MUSE_GEN_MEDIAKIT_TOTAL:'60',MUSE_GEN_MEDIAKIT_ERASE:'50',MUSE_GEN_MEDIAKIT_UPSCALE:'20',MUSE_GEN_MEDIAKIT_PER_ACCOUNT:'10'},{accountFile:'/a/b.json'}).mediaKit,{total:60,erase:50,upscale:20,perAccount:10});
  for(const bad of ['0','excess','1e2','501','1.5'])assert.throws(()=>resolveGenConfig({MUSE_GEN_MEDIAKIT_TOTAL:bad},{accountFile:'/a/b.json'}),/MUSE_GEN_MEDIAKIT_TOTAL/);

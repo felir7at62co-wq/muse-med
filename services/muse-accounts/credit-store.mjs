@@ -340,12 +340,14 @@ export function createCreditStore(db,{now=Date.now,migrate=false}={}){
   },
   /** Release a held call that charged nothing (failed before the supplier charged, or stopped). Only a held key changes.
    * @param {string} key Charge key.
+   * @param {{units?:object}} [options] Units to record in place of the held call's (a settled hold names the evidence it was settled by).
    * @returns {boolean} True when money was released.
    */
-  release(key){
+  release(key,{units}={}){
    checkKey(key);
    return atomic(()=>{
     const row=getCharge.get(key);if(!row||row.state!=='held'||protectedChat(row))return false;
+    if(units)db.prepare('UPDATE charges SET units_json=? WHERE key=?').run(JSON.stringify(units),key);
     db.prepare("UPDATE charges SET state='released',held=0,micros=0,basis='released',settled_at=?,updated_at=? WHERE key=?").run(now(),now(),key);
     move('p:'+row.account,'held',-Number(row.held));return true;
    });

@@ -99,7 +99,7 @@ ${field('csrf',csrf)}${field('at',query)}${confirming?field('ticket',ticket):fie
  * @param {object} options Shared shell data, filtered ledger data, disabled-account lookup, optional dialog state and `canOpen`, whether the viewer may open an account's 用量 page.
  * @returns {string} Page body.
  */
-export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,newId,isDisabled=()=>false,canOpen=()=>false}){
+export function quotaBody({base,csrf,data,query,range,notice,done,detail,grant,newId,isDisabled=()=>false,canOpen=()=>false,holdsHref=null}){
  const overview=filterQuotaPeople(data.rows??[],query,{focus:detail?.row.account??grant?.person.account??null});
  if(overview.page.number>1&&!query.has('page')){query=new URLSearchParams(query);query.set('page',String(overview.page.number));}
  const href=(changes={})=>{
@@ -143,7 +143,7 @@ ${pager({page:overview.page.number,pages:overview.page.pages,href:page=>href({pa
 <dl class="quota-kv quota-inset">${kv('可用余额',money(detail.row.wallet?.left))}${kv('已花',money(spent(detail.row.account)))}${kv('冻结中',money(detail.row.wallet?.held))}${kv('收到',money(detail.row.wallet?.received))}${kv('发出',money(detail.row.wallet?.given))}${kv('近 7 天已花',money(detail.weekFen))}</dl>
 <div class="quota-row-actions" style="justify-content:flex-start">${detail.row.source?link(href({grant:detail.row.account}),'加额度','dark sm'):''}${canOpen(detail.row.account)?link(usageHref(base,detail.row.account),'看用量','sm'):''}</div>
 ${creditPanel({base,csrf,focus:detail,row:detail.row,newId:newId(),values:detail.values,at:new URLSearchParams({...Object.fromEntries(query),who:detail.row.account}),isDisabled})}</div>`,href({})+'#'+rowAnchor(detail.row.account),'quota-detail'):'';
- return `<section class="quota-page"><div class="head"><h1>额度管理</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${retiredLink}${ranges}${link(href({view:'pools'}),'资金池')}</div>
+ return `<section class="quota-page"><div class="head"><h1>额度管理</h1>${mode?`<div class="quota-mode note">${pill(mode[0],mode[1])}${escape(mode[2])}</div>`:''}<span class="sp"></span>${retiredLink}${ranges}${link(href({view:'pools'}),'资金池')}${holdsHref?link(holdsHref,'冻住的额度'):''}</div>
 ${note(notice)}${note(data.spendError)}${note(data.recoveryError)}${done?`<p class="notice quota-success" role="status">${escape(done)}</p>`:''}${data.error?note(data.error):list}
 ${grant?grantDialog({base,csrf,grant,query,href}):details}</section><script src="${escape(base+'/assets/quota.js')}" defer></script>`;
 }

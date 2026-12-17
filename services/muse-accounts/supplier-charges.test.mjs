@@ -359,8 +359,11 @@ test('a task settlement is handed over under its pre-charge\'s request id, from 
  const fetch=async()=>replies.shift();
  const ok=data=>({ok:true,status:200,text:async()=>JSON.stringify(answer(data))});
  const reader=createSupplierCharges({origin:'https://gw.example',apiKey:'k-test',maxIntervalMs:90000,reads:16,windowMs:1200000,quotaPerYuan:500000,onEntries:entries=>handed.push(entries.map(entry=>entry.requestId+'='+entry.micros)),fetch});
+ assert.equal(reader.taskOf(SUBMIT),undefined,'nothing read yet');
  replies.push(ok([preCharge(),preCharge('task_b','202612042250000000000000268d9d6aaaaaaaa'),row('abcdefgh01',5)]));
  assert.equal(await reader.poll(),1,'pre-charges wait for their settlement');
+ assert.equal(reader.taskOf(SUBMIT),TASK,'the hold check asks 剧变 about the task its submit pre-charged');
+ assert.equal(reader.taskOf('abcdefgh01'),undefined,'an ordinary call names no task');
  replies.push(ok([refund(),row('abcdefgh01',5)]));
  assert.equal(await reader.poll(),1,'the pre-charge was read before and has since fallen out of the log');
  replies.push(ok([refund('task_b',0,'abcdefgh09'),refund(),preCharge(),refund('task_unread',500000,'abcdefgh08'),row('abcdefgh01',5)]));

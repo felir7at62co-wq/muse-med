@@ -852,7 +852,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  // the mode file (off|record|enforce) switches it without a restart, and a missing mode file means off.
  let credit,creditHttp,creditStore,supplierOptions=null;
  // The generation relay opens later; until then, and when it is unavailable, 剧变's settled amounts reach only the ledger.
- let genRelay;
+ // 剧变's call log opens after it; its request-to-task memory is what the relay's hold check asks it about (gen-hold-check.mjs).
+ let genRelay,supplierTaskOf;
  if(process.env.MUSE_CREDIT_DB!==''){
   const creditDir=join(dirname(accountFile),'credit');
   // The gateway is the ledger's only migrating opener; other processes that load this module open it without writing.
@@ -867,7 +868,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
    link:id=>consoleOrigin+'/quota?who='+encodeURIComponent(id),openingBefore:Date.parse(process.env.MUSE_CREDIT_OPENING_BEFORE??''),
    supplierUnmatchedMs:supplierOptions?.unmatchedMs??null,supplierImageWaitMs:supplierOptions?.imageWaitMs,supplierCatchUpMs:supplierOptions?.catchUpMs,supplierCatchUpEveryMs:supplierOptions?.catchUpEveryMs,onSupplierSettled:charge=>genRelay?.supplierSettled(charge),
    onSupplierQuoted:charge=>genRelay?.supplierQuoted(charge)});
-  creditHttp=createCreditHttp({credit,store:creditStore,accounts:store});
+  creditHttp=createCreditHttp({credit,store:creditStore,accounts:store,holds:()=>genRelay?.holds?.()});
   // While charging, startup waits at most 3 s for 剧变's keyless price list, so the first calls are priced; off waits for nothing.
   if(credit.mode()!=='off')await Promise.race([creditPricing.ready(),new Promise(resolve=>setTimeout(resolve,3000).unref())]);
   console.log('[muse-credit] ready; mode '+credit.mode());
@@ -899,7 +900,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   try{videoProjects=await openVideoProjectStore(process.env.MUSE_VIDEO_PROJECTS_DB||join(dirname(accountFile),'video-projects','video-projects.sqlite'));}
   catch(error){console.error('[muse-video-projects] store is unavailable ('+String(error?.message??'error').slice(0,200)+')');}
  }
- try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
+ try{genRelay=await openGenRelay({env:process.env,accountFile,globalModels,stopList:quotaStop,credit,viewers:genViewers,videoProjects,taskOfRequest:requestId=>supplierTaskOf?.(requestId),tosModule:{createTosClient,loadTosConfig},mediaKitModule:{createMediaKit,loadMediaKitConfig}});}
  catch(error){console.error('[muse-gen] Generation relay is unavailable ('+String(error?.message??'error').slice(0,200)+'); check MUSE_GEN_DB and MUSE_GEN_MODELS_FILE');}
  // Connector tokens need MUSE_CONNECTOR_KEY_FILE; without a usable key `/api/muse/connectors*` answers 503 connector_not_configured.
  const connectorOptions=resolveConnectorOptions(process.env,dirname(accountFile));
@@ -932,6 +933,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  if(credit&&supplierOptions){
   const onEntries=entries=>credit.supplierCharges(entries),onTick=()=>credit.supplierSweep();
   const tokenLog=createSupplierCharges({origin:supplierOrigin,apiKey:supplierTarget.apiKey,maxIntervalMs:supplierOptions.maxIntervalMs,reads:supplierOptions.reads,windowMs:supplierOptions.windowMs,quotaPerYuan:supplierOptions.quotaPerYuan,onEntries,onTick});
+  supplierTaskOf=requestId=>tokenLog.taskOf(requestId);
   const access=()=>readSupplierAccess(connectorStore,billing?.owner);
   const recordRead=(result,read)=>{try{connectorStore.record({account:billing.owner,connector:SUPPLIER_ACCESS_CONNECTOR,endpoint:'jubian-billing/log',query:{pages:read.pages},at:Date.now()-read.ms,result,rows:read.entries,bytes:read.bytes,ms:read.ms});}
    catch(error){console.error('[muse-credit] personal log read record failed: '+String(error?.message??error).slice(0,200));}};
