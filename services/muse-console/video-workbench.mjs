@@ -44,7 +44,7 @@ export function checkedVideoQuote(quote,model){
 /**
  * Video project reader and writer over the gateway.
  * @param {{origin:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number}} options Loopback gateway origin, cookie name and test seams.
- * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createProject:Function,updateProject:Function,choose:Function,models:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function,registeredJobs:Function}}
+ * @returns {{projects:Function,project:Function,episode:Function,clips:Function,clip:Function,media:Function,updateShot:Function,createEpisode:Function,updateEpisode:Function,deleteEpisode:Function,createProject:Function,updateProject:Function,choose:Function,models:Function,quote:Function,submit:Function,me:Function,job:Function,runningVideos:Function,registeredJobs:Function}}
  *  Calls taking the viewer's bare cookie value; refusals throw `SourceError` whose `reason` is the gateway's own Chinese sentence when it gave one.
  */
 export function createVideoProjectsSource({origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000}){
@@ -138,6 +138,42 @@ export function createVideoProjectsSource({origin,cookieName,fetch:request=globa
   async updateShot(cookie,id,rev,fields,{origin:publicOrigin}){
    if(!Number.isSafeInteger(rev)||rev<1)throw new SourceError('invalid');
    return object(await write(cookie,'PATCH','/api/muse/video-projects/shots/'+need(id,'shot'),{rev,...fields},publicOrigin));
+  },
+  /**
+   * Add an episode to a project; a number the project already has is refused with `conflict` and the gateway's sentence.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {{project_id:string,number:number}} fields The project and the episode's number.
+   * @param {{origin:string}} context The site's public origin.
+   * @returns {Promise<object>} The new episode.
+   */
+  async createEpisode(cookie,{project_id,number},{origin:publicOrigin}){
+   if(!Number.isSafeInteger(number)||number<1)throw new SourceError('invalid');
+   return object(await write(cookie,'POST','/api/muse/video-projects/episodes',{project_id:need(project_id,'project'),number},publicOrigin,[201]));
+  },
+  /**
+   * Change an episode's title; a stale `rev` is refused with `conflict`.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id Episode id.
+   * @param {number} rev The episode's `rev` as read.
+   * @param {{title:string|null}} fields The new title, or null for none.
+   * @param {{origin:string}} context The site's public origin.
+   * @returns {Promise<object>} The changed episode.
+   */
+  async updateEpisode(cookie,id,rev,{title},{origin:publicOrigin}){
+   if(!Number.isSafeInteger(rev)||rev<1)throw new SourceError('invalid');
+   return object(await write(cookie,'PATCH','/api/muse/video-projects/episodes/'+need(id,'episode'),{rev,title},publicOrigin));
+  },
+  /**
+   * Delete an episode with its shots (the gateway keeps them as deleted); a stale `rev` is refused with `conflict`.
+   * @param {string} cookie Viewer's session cookie value.
+   * @param {string} id Episode id.
+   * @param {number} rev The episode's `rev` as read.
+   * @param {{origin:string}} context The site's public origin.
+   * @returns {Promise<object>} `{id, deleted: true}`.
+   */
+  async deleteEpisode(cookie,id,rev,{origin:publicOrigin}){
+   if(!Number.isSafeInteger(rev)||rev<1)throw new SourceError('invalid');
+   return object(await write(cookie,'DELETE','/api/muse/video-projects/episodes/'+need(id,'episode'),{rev},publicOrigin));
   },
   /**
    * Make a video project, owned by the viewer.

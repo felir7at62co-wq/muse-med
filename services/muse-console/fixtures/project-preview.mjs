@@ -124,13 +124,24 @@ const shots=[
 const clip=(value,shotValue,ago,extra={})=>({id:C(value),project_id:PJ,episode_id:EP,shots:[S(shotValue)],state:'done',model:MODEL,seconds:5,ratio:'9:16',resolution:'720p',
  prompt:shots[shotValue-1].prompt,cost_fen:296,created_at:NOW-ago*HOUR,finished_at:NOW-ago*HOUR+90_000,poster:null,...extra});
 const clips=[clip(1,1,30),clip(2,1,20),clip(3,2,18),clip(4,2,6,{state:'failed',error:{text:'画面里出现了文字，被拦了'},cost_fen:0})];
+// Episodes added in the preview stay in memory: the plus adds an empty one, the pen renames it or deletes it.
+const episodes=[{id:EP,number:1,title:null,rev:9}];
+const episodeOf=id=>episodes.find(item=>item.id===id)??Promise.reject(new SourceError('not_found',404));
+const stale=()=>Object.assign(new SourceError('conflict',409,'stale'),{reason:'别人刚改过，这是现在的样子'});
 const videoProjects={
  async models(){return structuredClone({video:DEFAULT_GEN_MODELS.video});},
  async me(){return {total_fen:500000,left_fen:458800};},
  async projects(){return [{id:PJ,owner:'u3',name:MAIN,members:['u0']}];},
- async project(){return {id:PJ,owner:'u3',name:MAIN,ratio:'9:16',members:['u0'],defaults:{model:MODEL,resolution:'720p'},episodes:[{id:EP,number:1,shots:4,done:2,making:0,failed:0,seconds:20}]};},
- async episode(){return {id:EP,project_id:PJ,number:1,rev:9,shots};},
- async clips(){return clips;},
+ async project(){return {id:PJ,owner:'u3',name:MAIN,ratio:'9:16',members:['u0'],defaults:{model:MODEL,resolution:'720p'},
+  episodes:episodes.map(item=>item.id===EP?{id:EP,number:1,title:item.title,shots:4,done:2,making:0,failed:0,seconds:20}:{id:item.id,number:item.number,title:item.title,shots:0,done:0,making:0,failed:0,seconds:0})};},
+ async episode(cookie,id){const item=await episodeOf(id);return {id,project_id:PJ,number:item.number,title:item.title,rev:item.rev,shots:id===EP?shots:[]};},
+ async clips(cookie,{episode}={}){return !episode||episode===EP?clips:[];},
+ async createEpisode(cookie,{number}){
+  if(episodes.some(item=>item.number===number))throw Object.assign(new SourceError('conflict',409,'episode_taken'),{reason:`第 ${number} 集已经有了`});
+  const item={id:'ep_'+hex(100+episodes.length),number,title:null,rev:1};episodes.push(item);return item;
+ },
+ async updateEpisode(cookie,id,rev,{title}){const item=await episodeOf(id);if(item.rev!==rev)throw stale();Object.assign(item,{title,rev:rev+1});return item;},
+ async deleteEpisode(cookie,id,rev){const item=await episodeOf(id);if(item.rev!==rev)throw stale();episodes.splice(episodes.indexOf(item),1);return {id,deleted:true};},
  async job(){return {state:'running'};},
  async quote(){return {fen:296,basis:'估算',model:MODEL};},
 };

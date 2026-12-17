@@ -6,9 +6,12 @@
  */
 import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
 
-/** Display names of the video models; an id not listed shows as it is. */
-export const VIDEO_MODEL_NAMES=Object.freeze({'doubao-seedance-2-0-260128':'豆包视频 2.0','doubao-seedance-2-5-260628':'豆包视频 2.5',
- 'doubao-seedance-2-0-fast-260128':'2.0 快速版','doubao-seedance-2-5-flash-261115':'2.5 闪电版'});
+/**
+ * Display names of the video models, used across the whole console (owner 12-17): Seedance with the version and, for the fast
+ * and flash models, the word their id carries. An id not in this table shows as it is.
+ */
+export const VIDEO_MODEL_NAMES=Object.freeze({'doubao-seedance-2-0-260128':'Seedance 2.0','doubao-seedance-2-0-fast-260128':'Seedance 2.0 Fast',
+ 'doubao-seedance-2-5-260628':'Seedance 2.5','doubao-seedance-2-5-flash-261115':'Seedance 2.5 Flash'});
 const UNITS=Object.freeze({second:'秒',image:'张'});
 /** A video model as the gateway names it in its model list. */
 export const MODEL_ID=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,199}$/;

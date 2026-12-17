@@ -147,6 +147,9 @@ function gatewayFake(){
   async clip(cookie,id){return clips.find(item=>item.id===id)??Promise.reject(new SourceError('not_found',404,'not_found'));},
   async media(cookie,id){calls.push(['media',id]);if(id===C(2))return {url:'https://tos.test/c2.mp4?sig'};if(id===C(5))return {jubian:{task_id:'1052131'}};throw new SourceError('not_found',404,'not_found');},
   async choose(cookie,shotId,clipId,context){calls.push(['choose',shotId,clipId,context.origin]);return {};},
+  async createEpisode(cookie,fields,context){calls.push(['ep-add',fields,context.origin]);if(source.taken?.has(fields.number))throw Object.assign(new SourceError('conflict',409,'episode_taken'),{reason:'第 '+fields.number+' 集已经有了'});return {id:'ep_'+hex(7),number:fields.number};},
+  async updateEpisode(cookie,id,rev,fields){calls.push(['ep-rename',id,rev,fields]);if(rev!==9)throw Object.assign(new SourceError('conflict',409,'stale'),{reason:'别人刚改过，这是现在的样子'});return {};},
+  async deleteEpisode(cookie,id,rev){calls.push(['ep-delete',id,rev]);return {id,deleted:true};},
   async updateShot(cookie,id,rev,fields){calls.push(['edit',id,rev,fields]);if(rev!==4)throw Object.assign(new SourceError('conflict',409,'stale'),{reason:'别人刚改过，这是现在的样子'});return {};},
   async quote(cookie,job){calls.push(['quote',job]);return {fen:596,basis:'估算',model:job.model};},
   async submit(cookie,job){calls.push(['submit',job]);throw Object.assign(new SourceError('rejected',402,'quota_exhausted'),{reason:'这一单要 ¥5.96，你只剩 ¥1.00'});},
@@ -174,6 +177,23 @@ async function serve({now=Date.now,videoProjects=gatewayFake()}={}){
  return {videoProjects,state,page,post,signs:()=>signs,close:async()=>{await new Promise(resolve=>server.close(resolve));records.close();state.close();rmSync(dir,{recursive:true,force:true});}};
 }
 const HREF='/console/workbench?p='+encodeURIComponent(NAME);
+
+test('episode writes go to the gateway as the viewer with the public origin and the episode rev',async()=>{
+ const {fetch,calls}=fake(({init})=>json(init.method==='POST'?{id:EP2,number:2}:{id:EP2,rev:4},init.method==='POST'?201:200));
+ const source=createVideoProjectsSource({origin:'http://127.0.0.1:1',cookieName:'__Host-muse',fetch});
+ assert.equal((await source.createEpisode('tok',{project_id:PJ,number:2},{origin:'https://m.test'})).id,EP2);
+ assert.equal((await source.updateEpisode('tok',EP2,3,{title:'洞房'},{origin:'https://m.test'})).rev,4);
+ await source.deleteEpisode('tok',EP2,4,{origin:'https://m.test'});
+ assert.deepEqual(calls.map(({url,init})=>[init.method,url.pathname,JSON.parse(init.body),init.headers.origin,init.headers.cookie]),[
+  ['POST','/api/muse/video-projects/episodes',{project_id:PJ,number:2},'https://m.test','__Host-muse=tok'],
+  ['PATCH','/api/muse/video-projects/episodes/'+EP2,{rev:3,title:'洞房'},'https://m.test','__Host-muse=tok'],
+  ['DELETE','/api/muse/video-projects/episodes/'+EP2,{rev:4},'https://m.test','__Host-muse=tok'],
+ ]);
+ await assert.rejects(source.createEpisode('tok',{project_id:PJ,number:0},{origin:'x'}),{code:'invalid'});
+ await assert.rejects(source.updateEpisode('tok','../x',1,{title:null},{origin:'x'}),{code:'invalid'});
+ await assert.rejects(source.deleteEpisode('tok',EP2,0,{origin:'x'}),{code:'invalid'});
+ assert.equal(calls.length,3);
+});
 
 test('manual workbench GETs derive the original from the clip, stay static and return by native project ID',async()=>{
  const source=gatewayFake(),project=source.project,made=clip(1,{job_id:'gj_'+'a'.repeat(24),state:'running',media:null}),reads=[];
@@ -269,7 +289,7 @@ test('a locally authorized asset project without videos retains its legitimate s
  }finally{await app.close();}
 });
 
-test('视频 shows each shot as one card: prompt, video with versions and every state in the box, parameters and assets',async()=>{
+test('视频 shows each shot as one card in four blocks: prompt, asset pictures, video with versions and every state in the box, parameters',async()=>{
  const app=await serve();
  try{
   const response=await app.page('c',HREF);
@@ -291,16 +311,29 @@ test('视频 shows each shot as one card: prompt, video with versions and every 
   assert.match(html,/<\/i><b>沈知意<\/b>第 2 版/);
   assert.match(html,/第 2 版 · 已记录 ¥4.97/);
   assert.match(html,/报价 ¥4.97 · 预占中/);
-  assert.match(html,/<aside class="wdr" id="tr-cl_0000000000000002"[\s\S]*?第 1 集 · 镜头 1 · 第 2 版[\s\S]*?替换了<\/dt><dd>第 1 版/,'溯源 says which version it replaced');
-  assert.match(html,/<div class="wask">当时引用：第 1 集 · 镜头 1\n冷一点<\/div>/);
+  const card=html.match(/<article class="vc[^>]*id="sh_0000000000000001"[\s\S]*?<\/article>/)[0];
+  assert.deepEqual([...card.matchAll(/<div class="vm (v[a-z]+)"/g)].map(match=>match[1]),['vl','va','vv','vhist','vr'],'prompt, assets, video with its versions, parameters');
+  assert.match(card,/<div class="vm va"><div class="wcut"[^>]*><\/div><div class="mats"><div class="mat"><i><img src="https:\/\/tos.test\/go_two.png\?n=1"/,'the asset pictures have a block of their own');
+  assert.equal((card.match(/<div class="par">/g)??[]).length,4,'model, resolution, ratio and length; no 参考');
+  assert.doesNotMatch(card,/vline|无台词|你掀错人了|<span>参考<\/span>|溯源|href="#tr-/,'no line, no 参考 and no 溯源 on the card');
+  assert.match(card,/<button type="button" class="vp" popovertarget="ed-sh_0000000000000001"><span>第1镜，/,'the prompt starts at the top of its block');
+  assert.deepEqual([...card.matchAll(/<div class="wcut" data-key="wcut" data-live-keep data-cut="(\d)" role="separator" aria-orientation="vertical" tabindex="0" aria-label="([^"]+)"/g)].map(match=>match[1]+match[2]),
+   ['1调整提示词和资产的宽度','2调整资产和预览的宽度','3调整预览和参数的宽度'],'three handles between the four blocks, which live updates leave alone');
+  assert.doesNotMatch(html,/<aside class="wdr"/,'溯源 is on 生成任务');
+  assert.match(html,/<script defer src="\/console\/assets\/workbench.js\?v=[0-9a-f]{10}"><\/script>/);
+  const jobs=await (await app.page('c',HREF+'&w=jobs')).text();
+  assert.match(jobs,/<aside class="wdr" id="tr-cl_0000000000000002"[\s\S]*?第 1 集 · 镜头 1 · 第 2 版[\s\S]*?替换了<\/dt><dd>第 1 版/,'溯源 says which version it replaced');
+  assert.match(jobs,/<div class="wask">当时引用：第 1 集 · 镜头 1\n冷一点<\/div>/);
+  assert.doesNotMatch(jobs,/workbench\.js/,'生成任务 has no blocks to drag');
   assert.match(html,/data-live-part="wb" data-live="video" data-live-every="4"/,'a page with a clip being made re-reads every 4 seconds');
   assert.match(html,/<form class="ved" id="ed-sh_0000000000000001" popover/,'the owner can edit the prompt in place');
+  assert.doesNotMatch(html.match(/<form class="ved"[\s\S]*?<\/form>/)[0],/name="line"/,'the editor has no line');
   const part=await (await app.page('c',HREF+'&part=wb')).text();
   assert.match(part,/^<div data-live-part="wb"/);
   assert.match(part,/go_two.png\?n=1"/,'a re-read keeps the picture addresses, so the browser does not load them again');
   assert.equal(app.signs(),1);
   const other=await (await app.page('d',HREF)).text();
-  assert.doesNotMatch(other,/class="ved"|op" value="choose"|class="btn sm go"/,'someone who only reads gets no forms');
+  assert.doesNotMatch(other.replace(/<style>[\s\S]*?<\/style>/g,''),/class="ved"|op" value="choose"|class="btn sm go"|ep-add|weped|wep-edit/,'someone who only reads gets no forms');
  }finally{await app.close();}
 });
 
@@ -376,7 +409,9 @@ test('choosing a version and editing a prompt go to the gateway as the viewer; a
   assert.deepEqual(app.videoProjects.calls.find(call=>call[0]==='choose'),['choose',S(1),C(1),'https://muse.test']);
   const edited=await app.post('c',{op:'edit',p:NAME,ep:'1',shot:S(1),rev:'4',prompt:'新的提示词',line:'',seconds:'5.5'});
   assert.equal(edited.status,303);
-  assert.deepEqual(app.videoProjects.calls.find(call=>call[0]==='edit'),['edit',S(1),4,{prompt:'新的提示词',line:null,seconds:5.5}]);
+  assert.deepEqual(app.videoProjects.calls.find(call=>call[0]==='edit'),['edit',S(1),4,{prompt:'新的提示词',line:null,seconds:5.5}],'a form that still sends a line sets it');
+  await app.post('c',{op:'edit',p:NAME,ep:'1',shot:S(1),rev:'4',prompt:'只改提示词',seconds:'5'});
+  assert.deepEqual(app.videoProjects.calls.filter(call=>call[0]==='edit').at(-1),['edit',S(1),4,{prompt:'只改提示词',seconds:5}],'the editor without a line leaves the line as it is');
   const stale=await app.post('c',{op:'edit',p:NAME,ep:'1',shot:S(1),rev:'3',prompt:'x',line:'',seconds:'5'});
   const back=stale.headers.get('location');
   assert.match(back,/&note=[0-9a-f]{16}#sh_/);
@@ -386,11 +421,82 @@ test('choosing a version and editing a prompt go to the gateway as the viewer; a
  }finally{await app.close();}
 });
 
+test('the episode column has numbers only, a plus where a number is missing and at its end, and a pen beside the current episode',()=>{
+ const summary=(number,extra)=>({id:'ep_'+hex(number),number,shots:0,done:0,making:0,failed:0,seconds:0,...extra});
+ const body=(numbers,viewer='u3',current=1)=>workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer,
+  project:{id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:numbers.map(number=>summary(number,number===2?{title:'洞房'}:{}))},
+  episode:numbers.length?{id:'ep_'+hex(current),number:current,title:null,rev:5,shots:[]}:null,clips:[],assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,nameOf:id=>id,now:0});
+ const rail=html=>[...html.match(/<nav class="weps"[\s\S]*?<\/nav>/)[0].matchAll(/aria-label="([^"]+)"/g)].map(match=>match[1]);
+ assert.deepEqual(rail(body([1,2,5,10])),['分集','第 1 集','改第 1 集','第 2 集 洞房','补第 3 集','补第 4 集','第 5 集','补第 6 集','第 10 集','加第 11 集'],
+  'two missing numbers get a plus each; a longer run gets one, for its first number');
+ assert.match(body([1,2]),/<div class="wepw"><a class="wep" href="\/console\/workbench\?p=[^"]+&amp;ep=1" aria-current="page" aria-label="第 1 集">1<\/a><button type="button" class="weped" popovertarget="wep-edit"/);
+ assert.match(body([1,2]),/<form class="wgapf" method="post" action="\/console\/workbench"><input type="hidden" name="csrf" value="t"><input type="hidden" name="op" value="ep-add"><input type="hidden" name="p" value="新婚夜替嫁"><input type="hidden" name="ep" value="3"><button class="wgap wend" aria-label="加第 3 集"/);
+ assert.deepEqual(rail(body([1,2,5],'u4')),['分集','第 1 集','第 2 集 洞房','第 5 集'],'someone who only reads sees the numbers alone');
+ assert.doesNotMatch(body([1,2],'u4'),/wep-edit|ep-add/);
+ const empty=body([]);
+ assert.match(empty,/<p class="wnote">还没有分集<\/p>/);
+ assert.deepEqual(rail(empty),['分集','加第 1 集'],'an empty project can start its first episode');
+ assert.match(body([1,2],'u3',2),/<form class="wconfirm wepform" id="wep-edit" popover[^>]*>[\s\S]*?name="episode" value="ep_0000000000000002"><input type="hidden" name="rev" value="5"><input type="hidden" name="op" value="ep-rename"><h3 id="wep-edit-t">第 2 集<\/h3>/);
+});
+
+test('the pen renames the current episode and deletes one that never had a clip, after a second 确认删除',async()=>{
+ const shot1={id:S(1),seconds:5,prompt:'x',assets:[],params:{},rev:1,latest:null};
+ const page=(clips,summary={})=>workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',
+  project:{id:PJ,owner:'u3',name:NAME,members:[],defaults:{},episodes:[{id:EP,number:1,shots:1,done:0,making:0,failed:0,seconds:5,...summary}]},
+  episode:{id:EP,number:1,title:'新婚夜',rev:9,shots:[shot1]},clips,assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,nameOf:id=>id,now:0});
+ const fresh=page([]);
+ assert.match(fresh,/<input name="title" maxlength="80" placeholder="集名" aria-label="集名" value="新婚夜" autocomplete="off" autofocus><p class="wwhy wepask" role="alert" hidden>删除第 1 集和 1 个镜头<button form="wep-del" class="btn sm wepgo">确认删除<\/button><\/p>/,
+  'the question waits inside the popover; its 确认删除 sends the delete form');
+ assert.match(fresh,/<button type="button" class="btn sm wepdel" popovertarget="wep-del">删除本集<\/button>/);
+ assert.match(fresh,/<form class="wconfirm wepform" id="wep-del" popover[\s\S]*?<input type="hidden" name="op" value="ep-delete"><p class="wwhy" id="wep-del-t" role="alert">删除第 1 集和 1 个镜头<\/p>[\s\S]*?<button class="btn sm wepgo">确认删除<\/button><\/div><\/form>/);
+ for(const made of [page([clip(1)]),page([],{failed:1})]){
+  assert.match(made,/<button type="button" class="btn sm wepdel" disabled title="出过片的集不能删">删除本集<\/button>/);
+  assert.doesNotMatch(made.replace(/<style>[\s\S]*?<\/style>/,''),/id="wep-del"|ep-delete|wepask/);
+ }
+ const app=await serve();
+ try{
+  const fields={op:'ep-rename',p:NAME,ep:'1',episode:EP,rev:'9',title:'  替嫁 '};
+  const renamed=await app.post('c',fields);
+  assert.equal(renamed.status,303);assert.equal(renamed.headers.get('location'),HREF+'&ep=1');
+  await app.post('c',{...fields,title:''});
+  const stale=await app.post('c',{...fields,rev:'8'});
+  assert.deepEqual(app.videoProjects.calls.filter(call=>call[0]==='ep-rename'),[['ep-rename',EP,9,{title:'替嫁'}],['ep-rename',EP,9,{title:null}],['ep-rename',EP,8,{title:'替嫁'}]]);
+  assert.match(await (await app.page('c',stale.headers.get('location'))).text(),/<p class="wnote bad" role="alert">别人刚改过，这是现在的样子<\/p>/);
+  const refused=await app.post('c',{op:'ep-delete',p:NAME,ep:'1',episode:EP,rev:'9'});
+  assert.match(await (await app.page('c',refused.headers.get('location'))).text(),/出过片的集不能删/);
+  app.videoProjects.clips=async(cookie,where)=>{app.videoProjects.calls.push(['clips',where]);return [];};
+  const before=app.videoProjects.calls.length;
+  const deleted=await app.post('c',{op:'ep-delete',p:NAME,ep:'2',episode:EP2,rev:'3'});
+  assert.deepEqual(app.videoProjects.calls.slice(before).filter(call=>call[0]==='clips'||call[0]==='ep-delete'),[['clips',{episode:EP2}],['ep-delete',EP2,3]],'the console reads the episode\'s clips before deleting');
+  assert.equal(deleted.headers.get('location'),HREF+'&ep=1','it opens the episode before the deleted one when none comes after');
+  const gone=await app.post('c',{op:'ep-delete',p:NAME,ep:'3',episode:EP2,rev:'3'});
+  assert.match(await (await app.page('c',gone.headers.get('location'))).text(),/这一集已经不在了，这是现在的样子/);
+  assert.equal(app.videoProjects.calls.filter(call=>call[0]==='ep-delete').length,1);
+  const reader=await app.post('d',{op:'ep-add',p:NAME,ep:'3'});
+  assert.match(await (await app.page('d',reader.headers.get('location'))).text(),/当前不能修改这个项目，请核对权限/);
+  assert.equal(app.videoProjects.calls.filter(call=>call[0]==='ep-add').length,0);
+  assert.equal((await app.post('c',{op:'ep-add',p:NAME,ep:'0'})).status,400);
+ }finally{await app.close();}
+});
+
+test('a plus adds the episode of its number and opens it; a number someone just took says so',async()=>{
+ const app=await serve();
+ try{
+  const added=await app.post('c',{op:'ep-add',p:NAME,ep:'3'});
+  assert.equal(added.status,303);assert.equal(added.headers.get('location'),HREF+'&ep=3');
+  assert.deepEqual(app.videoProjects.calls.find(call=>call[0]==='ep-add'),['ep-add',{project_id:PJ,number:3},'https://muse.test']);
+  app.videoProjects.taken=new Set([3]);
+  const taken=await app.post('c',{op:'ep-add',p:NAME,ep:'3'});
+  assert.match(taken.headers.get('location'),/&ep=3&note=[0-9a-f]{16}$/);
+  assert.match(await (await app.page('c',taken.headers.get('location'))).text(),/<p class="wnote bad" role="alert">第 3 集已经有了<\/p>/);
+ }finally{await app.close();}
+});
+
 test('出视频 shows the fixed confirmation with the quote, and a refusal from the ledger is shown in it as written',async()=>{
  const app=await serve();
  try{
   const html=await (await app.page('c',HREF+'&ep=1&confirm='+S(4))).text();
-  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*豆包视频 2.0 · 720P · 9:16[\s\S]*<dd class="amt" data-quote-price>¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
+  assert.match(html,/<h3 id="wconfirm">出视频<\/h3>[\s\S]*第 1 集 · 镜头 4[\s\S]*Seedance 2.0 · 720P · 9:16[\s\S]*<dd class="amt" data-quote-price>¥5.96<\/dd>[\s\S]*你的额度，还剩 ¥4,588.00/);
   const quote=app.videoProjects.calls.find(call=>call[0]==='quote')[1];
   assert.deepEqual(quote.clip,{project_id:PJ,episode_id:EP,shot_ids:[S(4)],via:'console',assets:[]},'a clip asked for in the console records its resolved assets');
   const requestId=/name="request_id" value="(wb-[0-9a-f]{24})"/.exec(html)[1];
@@ -1083,14 +1189,15 @@ test('submitted asset versions and pictures stay with the original video across 
    putAssetCard(app.state,{account:'u4',now:3,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:2,versions:[{n:2,state:'done',ref:'go_foreign'}]}]}});
    for(const who of ['c','own'])for(const tab of ['','&w=jobs']){
     const html=await (await app.page(who,HREF+tab)).text();
-    const trace=html.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0];
-    assert.ok(trace);
-    assert.match(trace,/go_two\.png/);
-    assert.match(trace,/第 2 版/);
-    assert.doesNotMatch(trace,/go_one|go_replaced|go_foreign/);
-    if(!tab){
+    if(tab){
+     const trace=html.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0];
+     assert.ok(trace);
+     assert.match(trace,/go_two\.png/);
+     assert.match(trace,/第 2 版/);
+     assert.doesNotMatch(trace,/go_one|go_replaced|go_foreign/);
+    }else{
      const article=html.match(new RegExp('<article class="vc[^>]*id="'+S(1)+'"[\\s\\S]*?</article>'))?.[0];
-     const previews=article?.match(/<div class="mats">[\s\S]*?<div class="acts">/)?.[0];
+     const previews=article?.match(/<div class="vm va">[\s\S]*?<div class="vm vv">/)?.[0];
      assert.match(previews,/go_two\.png/);assert.doesNotMatch(previews,/go_one|go_replaced|go_foreign/);
     }
    }
@@ -1113,15 +1220,17 @@ test('historical assets without a saved picture never inherit a current or anoth
   clips[0].assets=[{asset:'沈知意',version:null}];
   clips[1].assets=[{asset:'沈知意',version:2}];
   clips[2].assets=[];
-  for(const tab of ['','&w=jobs']){
-   const html=await (await app.page('c',HREF+tab)).text();
-   for(const id of [C(1),C(2)]){
-    const trace=html.match(new RegExp('<aside class="wdr" id="tr-'+id+'"[\\s\\S]*?</aside>'))?.[0];
-    assert.ok(trace);assert.match(trace,/图片未核实/);assert.doesNotMatch(trace,/<img/);
-   }
-   const empty=html.match(new RegExp('<aside class="wdr" id="tr-'+C(3)+'"[\\s\\S]*?</aside>'))?.[0];
-   assert.match(empty,/未记录资产图片/);assert.doesNotMatch(empty,/<img/);
+  const html=await (await app.page('c',HREF+'&w=jobs')).text();
+  for(const id of [C(1),C(2)]){
+   const trace=html.match(new RegExp('<aside class="wdr" id="tr-'+id+'"[\\s\\S]*?</aside>'))?.[0];
+   assert.ok(trace);assert.match(trace,/图片未核实/);assert.doesNotMatch(trace,/<img/);
   }
+  const empty=html.match(new RegExp('<aside class="wdr" id="tr-'+C(3)+'"[\\s\\S]*?</aside>'))?.[0];
+  assert.match(empty,/未记录资产图片/);assert.doesNotMatch(empty,/<img/);
+  const video=await (await app.page('c',HREF)).text();
+  const card=video.match(new RegExp('<article class="vc[^>]*id="'+S(2)+'"[\\s\\S]*?</article>'))?.[0];
+  assert.match(card,/<div class="vm va">[^]*?<div class="mats"><div class="mat wnone" role="img" aria-label="未记录资产图片" title="未记录资产图片"><i><svg/,'the card shows an empty picture tile, its words only for screen readers and on hover');
+  assert.doesNotMatch(card.match(/<div class="vm va">[\s\S]*?<div class="vm vv">/)[0],/<img|<b>/);
  }finally{await app.close();}
 });
 
@@ -1136,11 +1245,9 @@ test('an unbound asset without a picture records that absence even after a later
   await app.post('c',fields);
   assert.deepEqual(clips.at(-1).assets,[{asset:'沈知意',version:null,kind:'character',snapshot:{id:'a1',account:'u3',ref:null}}]);
   putAssetCard(app.state,{account:'u3',now:3,body:{project:NAME,items:[{id:'a1',category:'character',name:'沈知意',picked:1,versions:[{n:1,state:'done',ref:'go_one'}]}]}});
-  for(const tab of ['','&w=jobs']){
-   const page=await (await app.page('c',HREF+tab)).text();
-   const trace=page.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0];
-   assert.match(trace,/未用图片/);assert.doesNotMatch(trace,/<img/);
-  }
+  const page=await (await app.page('c',HREF+'&w=jobs')).text();
+  const trace=page.match(new RegExp('<aside class="wdr" id="tr-'+C(9)+'"[\\s\\S]*?</aside>'))?.[0];
+  assert.match(trace,/未用图片/);assert.doesNotMatch(trace,/<img/);
  }finally{await app.close();}
 });
 
@@ -1309,9 +1416,9 @@ test('an unpriced failed video remains pending reconciliation in its card, trace
   const html=await (await app.page('c',HREF)).text();
   const card=html.slice(html.indexOf('id="'+S(3)+'"'),html.indexOf('</article>',html.indexOf('id="'+S(3)+'"')));
   assert.match(card,/费用待核对/);assert.doesNotMatch(card,/已退回/);
-  const trace=/<aside class="wdr" id="tr-cl_0000000000000004"[\s\S]*?<\/aside>/.exec(html)[0];
-  assert.match(trace,/费用待核对/);assert.doesNotMatch(trace,/已退回/);
   const jobs=await (await app.page('c',HREF+'&w=jobs')).text();
+  const trace=/<aside class="wdr" id="tr-cl_0000000000000004"[\s\S]*?<\/aside>/.exec(jobs)[0];
+  assert.match(trace,/费用待核对/);assert.doesNotMatch(trace,/已退回/);
   assert.match(/<tr data-key="cl_0000000000000004">[\s\S]*?<\/tr>/.exec(jobs)[0],/费用待核对/);
  }finally{await app.close();}
 });
@@ -1354,7 +1461,9 @@ test('剧变 clip cards and traces use the recorded fee state',()=>{
  const html=workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'video',csrf:'t',viewer:'u3',project,episode:{id:EP,number:1,shots},clips,
   assets:new Map(),thumbs:new Map(),me:null,confirm:null,why:null,kind:'',nameOf:id=>id,now:Date.now()});
  assert.deepEqual([...html.matchAll(/<span class="wcost">([^<]*)<\/span>/g)].map(match=>match[1]),cases.map(item=>item.card));
- assert.deepEqual([...html.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
+ const jobs=workbenchBody({projectVisible:true,base:'/console',name:NAME,tab:'jobs',csrf:'t',viewer:'u3',project,episode:null,clips,jobs:{clips,places:new Map(),byId:new Map(clips.map(item=>[item.id,item]))},
+  assets:new Map(),thumbs:new Map(),me:null,why:null,nameOf:id=>id,now:Date.now()});
+ assert.deepEqual([...jobs.matchAll(/<dt>花费<\/dt><dd>([^<]*)<\/dd>/g)].map(match=>match[1]),cases.map(item=>item.label+' · 不占我们的额度'));
 });
 
 test('出视频 says which shot goes without an asset picture, and still offers 确认',()=>{
