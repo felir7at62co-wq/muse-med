@@ -52,10 +52,15 @@ function oneSecondPictureClock(fps: number) {
     clips: [{ shot: 1, start_frame: 0, end_frame: fps, start_us: 0, duration_us: 1_000_000 }] }
 }
 
-async function playbackFixture(f: Awaited<ReturnType<typeof fixture>>, native = false) {
-  const root = await realpath(f.root)
-  const video = join(root, 'shot.mp4'), audio = join(root, 'master.wav'), output = join(root, 'render.mp4')
-  const subtitle = join(root, 'dialogue.srt'), timeline = join(root, 'timeline.json')
+async function playbackFixture(f: Awaited<ReturnType<typeof fixture>>, native = false, location = f.root,
+  outputPath = 'exports/95.mp4') {
+  await mkdir(location, { recursive: true })
+  const root = await realpath(location)
+  const video = join(root, 'video', '95', 'shot_001.mp4'), audio = join(root, 'audio', '95.wav'), output = join(root, outputPath)
+  const subtitle = join(root, 'editing', '95.srt'), timeline = join(root, 'editing', '95-timeline.json')
+  const config = join(root, 'project_config.json')
+  for (const file of [video, audio, output, timeline]) await mkdir(dirname(file), { recursive: true })
+  await writeFile(config, JSON.stringify({ project_bible: { schema_version: 1 } }))
   const draftRoot = join(root, '视频', '第95集', '02_剪映草稿')
   await mkdir(draftRoot, { recursive: true })
   if (native) {
@@ -73,18 +78,21 @@ async function playbackFixture(f: Awaited<ReturnType<typeof fixture>>, native = 
   await writeFile(timeline, JSON.stringify({ body_end: 1, clips: [{ shot: 1, start_us: 0, duration_us: 1_000_000 }],
     delivery: { visual_medium: 'animation_3d', width: 160, height: 120, fps: 24 } }))
   const digest = async (path: string) => createHash('sha256').update(await readFile(path)).digest('hex')
-  const input_files = await Promise.all([video, audio, subtitle, timeline].map(async path => ({ path, sha256: await digest(path) })))
+  const input_files = await Promise.all(
+    [config, video, audio, subtitle, timeline].map(async path => ({ path, sha256: await digest(path) })),
+  )
   const workingSha = await digest(output)
   const receipt = { version: 1, episode: '95', request_sha256: 'd'.repeat(64), output: { path: output, sha256: workingSha },
     delivery_inputs: { timeline_sha256: await digest(timeline), subtitle_sha256: await digest(subtitle),
       master_audio_sha256: await digest(audio), videos: [{ shot: 1, sha256: await digest(video) }], music: { mode: 'none' },
       ...(native ? { picture_clock: oneSecondPictureClock(24) } : {}) },
-    input_files }
+    checks: ['duration', 'video_stream', 'frame_rate', 'audio_stream', 'bitrate_floor']
+      .map(id => ({ id, severity: 'failure', ok: true })), input_files }
   await writeFile(output + '.source-record.json', JSON.stringify(receipt))
   const request = { project: root, rendered_output: output, episode: 95, name_prefix: 'paired-',
     audio_mode: 'independent', audio, videos: [video], timeline, subtitle_srt: subtitle,
     music_decision: 'none', decision_reason: 'No added music for this test' }
-  const requestFile = await realpath(f.input.request_file)
+  const requestFile = join(root, 'request.json')
   await writeFile(requestFile, JSON.stringify(request))
   const input = { request_file: requestFile, drafts_dir: draftRoot, workspace: root }
   return { root, request, input, receipt, digest, workingSha }
@@ -103,6 +111,100 @@ it('checks the exact working MP4 receipt, canonical episode root and each select
   await expect(verify({ ...source.request, bgm: source.request.audio })).rejects.toThrow('配乐决定')
   await writeFile(source.request.subtitle_srt, 'Changed effective subtitles')
   await expect(verify()).rejects.toThrow('render_preview.subtitle.path')
+})
+
+it('keeps episode staging inside the project and gives native recovery steps without writing a receipt', async () => {
+  const f = await fixture()
+  const { root, input, request, receipt } = await playbackFixture(f)
+  const stage = join(root, 'Episodes')
+  const wrong = join(stage, '视频', '第95集', '02_剪映草稿')
+  await mkdir(wrong, { recursive: true })
+  const file = join(stage, 'request.json')
+  await writeFile(file, JSON.stringify(request))
+  const verify = (project = root, drafts = input.drafts_dir) =>
+    findPairedDraftRender({ ...request, project }, file, drafts, root, 65_536, f.signal)
+  await expect(verify(stage, wrong)).rejects.toThrow(/项目根.*02_剪映草稿.*prepare.*resume=true/u)
+  expect(await verify(stage)).toMatchObject({ project: root, drafts: input.drafts_dir })
+  await expect(findPairedDraftRender({ ...request, project: stage }, file, input.drafts_dir, stage, 65_536, f.signal))
+    .rejects.toMatchObject({ code: 'DRAFT_NATIVE_RENDER_REQUIRED' })
+  expect(await verify()).toMatchObject({ project: root })
+  const record = request.rendered_output + '.source-record.json'
+  await rm(record)
+  await expect(verify()).rejects.toThrow(/delivery_inputs.*drama_render.*prepare.*render.*resume=true/u)
+  await expect(verify(stage)).rejects.toThrow(/项目根.*delivery_inputs.*prepare.*resume=true/u)
+  await expect(access(record)).rejects.toMatchObject({ code: 'ENOENT' })
+  for (const local of [{ version: 1, output: receipt.output, inputs: [], encoder: 'local', checks: [] }, { inputs: [] }]) {
+    const before = JSON.stringify(local)
+    await writeFile(record, before)
+    await expect(verify()).rejects.toThrow(/delivery_inputs.*timeline.*subtitle_srt.*rendered_output/u)
+    expect(await readFile(record, 'utf8')).toBe(before)
+  }
+  expect(await readdir(wrong)).toEqual([])
+  expect(await readdir(input.drafts_dir)).toEqual([])
+})
+
+it.each(['episodes', 'archive/episodes/中文项目', 'Episodes/episodes', 'other-episodes'])(
+  'accepts a legitimate project at %s without guessing a different root', async (location) => {
+    const f = await fixture()
+    const { root, input, request } = await playbackFixture(f, false, join(f.root, location))
+    for (const owner of [root, f.root, undefined]) {
+      expect(await findPairedDraftRender(request, input.request_file, input.drafts_dir, owner, 65_536, f.signal))
+        .toMatchObject({ project: root, drafts: input.drafts_dir })
+    }
+  })
+
+it.each([
+  ['episodes', 'episodes/95.mp4'],
+  ['episodes/95', 'exports/95.resume-abcd12345678.mp4'],
+  ['Episodes/第95集/工作区', '视频/第95集/制作资料/95.mp4'],
+])('recovers the project for %s using the exact working output %s', async (staging, output) => {
+  const f = await fixture()
+  const { root, input, request } = await playbackFixture(f, false, join(f.root, '中文项目'), output)
+  const project = join(root, staging)
+  await mkdir(project, { recursive: true })
+  const file = join(project, '草稿请求.json')
+  const args = { ...request, project }
+  await writeFile(file, JSON.stringify(args))
+  const result = await findPairedDraftRender(args, file, input.drafts_dir, f.root, 65_536, f.signal)
+  expect(result).toMatchObject({ project: root, drafts: input.drafts_dir, output: { path: request.rendered_output } })
+  expect(result.files.map(row => row.path)).toContain(join(root, 'project_config.json'))
+  expect(await readFile(file, 'utf8')).toBe(JSON.stringify(args))
+})
+
+it('rejects conflicting project or output evidence without searching other receipts or redirecting writes', async () => {
+  const f = await fixture()
+  const { input, root, request, receipt } = await playbackFixture(f)
+  const stage = join(root, 'episodes', '95')
+  await mkdir(stage, { recursive: true })
+  const file = join(stage, 'request.json')
+  await writeFile(file, JSON.stringify({ ...request, project: stage }))
+  const record = request.rendered_output + '.source-record.json'
+  const verify = (owner?: string) => findPairedDraftRender({ ...request, project: stage }, file,
+    input.drafts_dir, owner, 65_536, f.signal)
+  await expect(verify()).rejects.toThrow('项目根')
+  const config = receipt.input_files[0]!
+  for (const changed of [
+    { version: 2 }, { episode: '94' }, { delivery_inputs: undefined },
+    { output: { ...receipt.output, path: join(root, '95.mp4') } },
+    { output: { ...receipt.output, sha256: 'f'.repeat(64) } },
+    { input_files: receipt.input_files.slice(1) },
+    { input_files: [...receipt.input_files, { ...config, path: join(stage, 'project_config.json') }] },
+    { input_files: [{ ...config, sha256: '0'.repeat(64) }, ...receipt.input_files.slice(1)] },
+    { input_files: [{ ...config, sha256: null }, ...receipt.input_files.slice(1)] },
+    { checks: [] }, { checks: [...receipt.checks, { id: 'extra', severity: 'failure', ok: false }] },
+  ]) {
+    await writeFile(record, JSON.stringify({ ...receipt, ...changed }))
+    await expect(verify(root)).rejects.toThrow(/项目根.*prepare.*resume=true/u)
+  }
+  await writeFile(record, JSON.stringify(receipt))
+  for (const folder of ['exports', 'editing', 'video/95', 'episodes']) {
+    const nested = join(root, folder, 'project_config.json')
+    await writeFile(nested, '{}')
+    await expect(verify(root)).rejects.toThrow('项目根')
+    await rm(nested)
+  }
+  expect(await verify(root)).toMatchObject({ project: root })
+  expect(await readdir(input.drafts_dir)).toEqual([])
 })
 
 it.runIf(Boolean(mediaPython && mediaFfmpeg))('keeps the verified picture clock and paired MP4 PCM in a saved native draft', async () => {

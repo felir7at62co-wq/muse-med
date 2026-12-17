@@ -348,7 +348,7 @@ export function subtitleBurnFilter(assPath: string, fontsDir: string, delivery: 
  */
 export function audioMixFilter(spec: AudioMixSpec): string {
   if (spec.profile !== undefined) return profiledAudioMixFilter(spec, spec.profile)
-  const body = spec.bodyEndSeconds.toFixed(6)
+  const musicTrim = musicWindow(spec, `atrim=0:${spec.bodyEndSeconds.toFixed(6)}`)
   const clock = spec.deliverySampleClock === undefined ? '' : DELIVERY_AUDIO_CLOCK_FILTER
   const trim = audioOutputTrim(spec)
   const ending = spec.endingSeconds > 0
@@ -356,7 +356,7 @@ export function audioMixFilter(spec: AudioMixSpec): string {
       + '[a0][a1][a2]amix=inputs=3:duration=longest:normalize=0,'
     : '[a0][a1]amix=inputs=2:duration=longest:normalize=0,'
   return `[1:a]${clock}apad,${trim},volume=${String(spec.masterVolume)}[a0];`
-    + `[2:a]${clock}atrim=0:${body},volume=${String(spec.bgmVolume)}[a1];`
+    + `[2:a]${clock}${musicTrim},volume=${String(spec.bgmVolume)}[a1];`
     + ending
     + `${trim},${AUDIO_OUTPUT_LIMITER}[a]`
 }
@@ -366,6 +366,10 @@ export const DELIVERY_AUDIO_SAMPLE_RATE = 48_000
 const DELIVERY_AUDIO_CLOCK_FILTER = `aresample=${String(DELIVERY_AUDIO_SAMPLE_RATE)},asetpts=N/SR/TB,`
 const AUDIO_OUTPUT_LIMITER = 'alimiter=limit=0.95:level=false:latency=1'
 const DUCKING_INPUT_FRAMES = 'asetnsamples=n=1024:p=0'
+
+function musicWindow(spec: AudioMixSpec, fallback: string): string {
+  return spec.musicEndSample === undefined ? fallback : `apad,atrim=end_sample=${String(spec.musicEndSample)}`
+}
 
 function audioOutputTrim(spec: AudioMixSpec): string {
   return spec.deliverySampleClock === undefined ? `atrim=0:${spec.totalSeconds.toFixed(6)}`
@@ -395,7 +399,8 @@ function profiledAudioMixFilter(spec: AudioMixSpec, profile: ResolvedAudioMixPro
     + (profile.mode === 'ducking' ? ',asplit=2[a0][sc0]' : '[a0]')]
   const labels = ['[a0]']
   if (profile.mode !== 'no_bgm') {
-    parts.push(`[${String(original + 1)}:a]${clock}atrim=start=${start}:duration=${body},`
+    const musicTrim = musicWindow(spec, `atrim=start=${start}:duration=${body}`)
+    parts.push(`[${String(original + 1)}:a]${clock}${musicTrim},`
       + `asetpts=PTS-STARTPTS,volume=${String(profile.music_gain)}`
       + (profile.mode === 'ducking' ? `,${DUCKING_INPUT_FRAMES}` : '') + '[music]')
     if (profile.mode === 'ducking') {

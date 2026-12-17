@@ -214,7 +214,9 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
   let playback: RenderedDraftMix | undefined
   try {
     if (pair !== undefined && requestCopy !== undefined && mixCopy !== undefined) {
-      await writeFile(requestCopy, requestBytes, { flag: 'wx', signal: combined })
+      const prepared = draftRequest.project === pair.project ? requestBytes
+        : JSON.stringify({ ...draftRequest, project: pair.project })
+      await writeFile(requestCopy, prepared, { flag: 'wx', signal: combined })
       playback = await preparePairedDraftMix(subprocess, pair, mixCopy, {
         ffmpeg: config.ffmpegPath ?? process.env.DSH_FFMPEG_PATH ?? 'ffmpeg',
         ffprobe: config.ffprobePath ?? process.env.DSH_FFPROBE_PATH ?? 'ffprobe',

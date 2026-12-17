@@ -68,6 +68,64 @@ it.skipIf(!available)('publishes measured absolute cuts when three 24fps picture
   expect(dominant).toEqual([0, 1, 1, 2, 2])
 }, testBudgetMs)
 
+it.skipIf(!available)('pads a paired PCM bed to the body sample without looping or replacing the master', async ({ task, signal }) => {
+  const runner = createRunner(task.timeout - cleanupReserveMs, signal)
+  const project = await mkdtemp(join(tmpdir(), 'dsh-music-tail-'))
+  cleanups.push(async () => { await runner.dispose(); await rm(project, { recursive: true, force: true }) })
+  const toolkit = { ffmpeg, ffprobe, channel: runner }
+  const paths = episodePaths(project, '01')
+  await Promise.all([mkdir(paths.videoDir, { recursive: true }), mkdir(dirname(paths.masterAudio), { recursive: true }),
+    mkdir(dirname(paths.timeline), { recursive: true })])
+  const bgm = join(project, 'bed.wav'), mixProfile = join(project, 'mix.json')
+  const source = async (filter: string, target: string) => {
+    await runFfmpeg(toolkit, ['-v', 'error', '-y', '-f', 'lavfi', '-i', filter, target])
+  }
+  await source('testsrc2=s=96x64:r=60:d=2', join(paths.videoDir, shotFileName(1)))
+  await source('sine=sample_rate=48000:duration=2', paths.masterAudio)
+  const master = await readFile(paths.masterAudio)
+  const writeTimeline = (durationUs: number) => writeFile(paths.timeline, JSON.stringify({ body_end: durationUs / 1_000_000, delivery: {
+    width: 96, height: 64, fps: 60, visual_medium: 'animation_3d', audio: { require_music_decision: true },
+  }, clips: [{ shot: 1, start_us: 0, duration_us: durationUs }] }))
+  await writeTimeline(2_000_000)
+  await writeFile(paths.subtitle, '1\n00:00:00,000 --> 00:00:00,200\nTest\n')
+  await writeFile(mixProfile, JSON.stringify({ schema_version: 1, mode: 'legacy', original_gain: 1,
+    music_gain: 0.3, analysis_window_ms: 100 }))
+  const render = () => renderEpisode({
+    toolkit, settings: { ffmpeg, ffprobe, preferNvenc: false, masterVolume: 1, bgmVolume: 0.24,
+      fontsDir: project, subtitleFontFamily: 'sans-serif', watermarkFontFamily: 'sans-serif' },
+    project, episode: '01', timelinePath: paths.timeline, subtitleSrt: paths.subtitle, lastShot: 1, mixProfile,
+    bgm, output: paths.output, force: false, resume: true,
+  })
+  await source('sine=frequency=1200:sample_rate=48000:duration=1.959', bgm)
+  await expect(render()).rejects.toMatchObject({ code: 'RENDER_MUSIC_INCOMPLETE' })
+  await source('sine=frequency=1200:sample_rate=48000:duration=1.960', bgm)
+  const result = await render()
+  expect(result.warnings.join(' ')).toContain('补静音')
+  const pcm = join(project, 'music.pcm')
+  await runFfmpeg(toolkit, ['-v', 'error', '-n', '-i', result.audio_mix?.music_stem ?? '', '-f', 's16le', pcm])
+  const bytes = await readFile(pcm)
+  expect(bytes.length).toBe(96_000 * 4)
+  expect(bytes.subarray(93_000 * 4, 94_080 * 4).some(value => value !== 0)).toBe(true)
+  expect(bytes.subarray(94_080 * 4).every(value => value === 0)).toBe(true)
+  expect((await readFile(paths.masterAudio)).equals(master)).toBe(true)
+
+  // A complete stereo bed should reach the rounded picture boundary without a silent gap.
+  await writeTimeline(1_999_000)
+  for (const codec of ['pcm_s16le', 'pcm_f32le']) {
+    await runFfmpeg(toolkit, ['-v', 'error', '-y', '-f', 'lavfi', '-i', 'sine=sample_rate=48000:duration=2',
+      '-ac', '2', '-c:a', codec, bgm])
+    const complete = await render()
+    expect(complete.warnings.join(' ')).not.toContain('补静音')
+    expect(complete.audio_mix?.music_stem).toBeTruthy()
+    if (codec === 'pcm_s16le') {
+      await runFfmpeg(toolkit, ['-v', 'error', '-y', '-i', complete.audio_mix?.music_stem ?? '', '-f', 's16le', pcm])
+      const full = await readFile(pcm)
+      expect(full.length).toBe(96_000 * 4)
+      expect(full.subarray(95_952 * 4).some(value => value !== 0)).toBe(true)
+    }
+  }
+}, testBudgetMs)
+
 interface InterruptionFacts {
   timedOut: boolean
   cancelled: boolean
