@@ -691,6 +691,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
   const proposedVideoTurns = new WeakMap<Agent['session'], string>()
+  const retakeTurns = new WeakMap<Agent['session'], string>()
   const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
   const operatorIntent = () => intentHandles.values().next().value
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
@@ -1659,6 +1660,24 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         }
         const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed, chooseProject)
+        if (assertVideoIntent && chooseProject && current?.messageId && questions && agent && intent) {
+          const message = current.messageId
+          Object.assign(assertVideoIntent, {
+            async reviewRetake(target: VideoPaymentTarget, previous: string[], amount: string) {
+              if (retakeTurns.get(agent.session) === message || intent.stateOf(agent.session).messageId !== message) return false
+              retakeTurns.set(agent.session, message)
+              const label = '仅本次重新生成此卡（计费）'
+              const expires = Date.now() + 300_000
+              const answer = await questions.ask({ agent, signal: exec.signal, questions: [{ id: 'jubian-review-retake',
+                question: '项目 ' + String(target.scriptId) + ' 分镜卡 ' + String(target.storyboardId) + ' 已有成功回片（原任务/结果：'
+                  + previous.join('、') + '）。新预览 ' + String(target.key).slice(0, 12) + ' 与原单不同，重新生成预计另付 '
+                  + amount + ' 元。确需这次返工吗？',
+                options: [{ label: '保留原结果，不重新付费' }, { label }] }] })
+              return !exec.signal.aborted && Date.now() < expires && intent.stateOf(agent.session).messageId === message
+                && answer.answers[0]?.selected.length === 1 && answer.answers[0].selected[0] === label
+            },
+          })
+        }
         const service = config.sessionVideoSelection ? ctx.get('jubianVideoSelection') : undefined
         const assertVideoModel = !config.sessionVideoSelection || !agent ? undefined : (model: Record<string, unknown>) => {
           if (service) service.assertCurrent(agent, model, warnings)
