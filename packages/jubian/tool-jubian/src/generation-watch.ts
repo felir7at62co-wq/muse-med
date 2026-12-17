@@ -6,7 +6,7 @@ import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/
 import { reconcileRecordedVideo } from './native.ts'
 import { observeWatchTask, type WatchConfig } from './watch.ts'
 import { createGenerationWatchNotice, type GenerationNoticeDelivery } from './generation-watch-delivery.ts'
-import { GenerationWatchOwnershipConflict, type GenerationWatchGroupOrigin, type GenerationWatchNotice,
+import { GenerationWatchOwnershipConflict, unsentSuccessorId, type GenerationWatchGroupOrigin, type GenerationWatchNotice,
   type GenerationWatchPack, type GenerationWatchRun, type GenerationWatchStore } from './generation-watch-store.ts'
 
 type PackIntent = Pick<GenerationWatchPack, 'key' | 'previewPath'>
@@ -63,6 +63,14 @@ export class GenerationWatchRuntime {
 
   /** @param options - Storage, existing read transport, timing, and durable session delivery. */
   constructor(private readonly options: GenerationWatchOptions) {}
+
+  /**
+   * Take the automatic repairs of a damaged ownership index that no tool result has reported yet.
+   * @returns User-facing text for each repair, oldest first.
+   */
+  takeRepairNotices(): string[] {
+    return this.options.store.takeRepairNotices()
+  }
 
   /** Arm polling for both newly submitted and restored runs. */
   start(): void {
@@ -122,7 +130,7 @@ export class GenerationWatchRuntime {
         // Keep the prior receipt and give the new tool invocation a new watch.
         predecessor = id
         this.dispatching.delete(id)
-        id = createHash('sha256').update(`${id}:unsent-successor`).digest('hex')
+        id = unsentSuccessorId(id)
         this.dispatching.set(id, keys)
         prior = await this.options.store.load(id)
       }

@@ -11,6 +11,8 @@ const state = vi.hoisted(() => ({
   afterClaim: undefined as ((claim: string) => Promise<void>) | undefined,
   claimFailure: undefined as string | undefined,
   claimRemovalFails: false,
+  events: undefined as string[] | undefined,
+  syncFailure: undefined as string | undefined,
   lockRemovalFails: false,
   lockPermissionFailures: 0,
   releaseLockBeforeProbe: false,
@@ -22,7 +24,22 @@ vi.mock('node:fs/promises', async (importOriginal) => {
   const actual = await importOriginal<typeof import('node:fs/promises')>()
   return {
     ...actual,
+    open: (async (...args: Parameters<typeof actual.open>) => {
+      const handle = await actual.open(...args)
+      const events = state.events
+      if (events === undefined) return handle
+      const path = String(args[0]), sync = handle.sync.bind(handle)
+      handle.sync = async () => {
+        if (state.syncFailure !== undefined && path.endsWith('.tmp')) {
+          throw Object.assign(new Error(`${state.syncFailure}: injected flush failure`), { code: state.syncFailure })
+        }
+        events.push(`sync ${path.endsWith('.tmp') ? 'temp' : path}`)
+        await sync()
+      }
+      return handle
+    }),
     rename: (async (...args: Parameters<typeof actual.rename>) => {
+      state.events?.push('rename')
       state.renameAttempts += 1
       const code = state.renameFailures.shift()
       if (code !== undefined) {
@@ -67,6 +84,8 @@ afterEach(async () => {
   state.afterClaim = undefined
   state.claimFailure = undefined
   state.claimRemovalFails = false
+  state.events = undefined
+  state.syncFailure = undefined
   state.lockRemovalFails = false
   state.lockPermissionFailures = 0
   state.releaseLockBeforeProbe = false
@@ -122,6 +141,37 @@ async function waitForLock(lockPath: string): Promise<void> {
 }
 
 describe('writeFileAtomic', () => {
+  it('flushes durable content before the rename commits it, then the directory', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'ownership.json')
+    const events: string[] = []
+    state.events = events
+    await writeFileAtomic(target, '{"version":2}\n', { mode: 0o600, durable: true })
+    expect(await readFile(target, 'utf8')).toBe('{"version":2}\n')
+    expect(events).toEqual(process.platform === 'win32' ? ['sync temp', 'rename'] : ['sync temp', 'rename', `sync ${dir}`])
+    if (process.platform !== 'win32') expect((await stat(target)).mode & 0o777).toBe(0o600)
+    expect(await readdir(dir)).toEqual(['ownership.json'])
+  })
+
+  it('keeps the previous content and no temp sibling when the durable flush fails', async () => {
+    const dir = await scratch()
+    const target = join(dir, 'ownership.json')
+    await writeFileAtomic(target, 'old\n', { mode: 0o600 })
+    state.events = []
+    state.syncFailure = 'EIO'
+    await expect(writeFileAtomic(target, 'new\n', { mode: 0o600, durable: true })).rejects.toThrow('injected flush failure')
+    expect(await readFile(target, 'utf8')).toBe('old\n')
+    expect(await readdir(dir)).toEqual(['ownership.json'])
+    expect(state.events).not.toContain('rename')
+  })
+
+  it('flushes nothing unless durability is requested', async () => {
+    const target = join(await scratch(), 'cache.json')
+    state.events = []
+    await writeFileAtomic(target, '{}\n', { mode: 0o600 })
+    expect(state.events).toEqual(['rename'])
+  })
+
   it('preserves non-UTF-8 binary content during atomic replacement', async () => {
     const path = join(await scratch(), 'native-helper')
     const bytes = new Uint8Array([0, 255, 128, 0xcf, 0xfa, 0xed, 0xfe])

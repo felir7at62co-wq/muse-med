@@ -1530,6 +1530,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const watch = generationWatch
         const sessionController = ctx.get('sessionController')
         if (!watch || !sessionController) throw new Error('Generation watch requires the Host Session controller and persistence')
+        // A damaged ownership index is rebuilt automatically; the user hears what was set aside in this result.
+        const repairField = (): { generation_watch_repair?: string } => {
+          const notices = watch.takeRepairNotices()
+          return notices.length > 0 ? { generation_watch_repair: notices.join('\n') } : {}
+        }
         const owner = await sessionController.resolveAgent(agent.session.id)
         if ('error' in owner) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
         exec.signal.throwIfAborted()
@@ -1584,7 +1589,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             }
           }
           if (error instanceof GenerationWatchOwnershipConflict) {
-            return ownershipConflictReceipt(error, packs.map(pack => pack.key))
+            return { ...ownershipConflictReceipt(error, packs.map(pack => pack.key)), ...repairField() }
           }
           // Keep the occupancy that stopped the dispatch as the reported failure and add why the
           // read-only reconcile could not answer, so a reconcile fault never hides the original cause.
@@ -1608,7 +1613,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
           captured.lease.assertCurrent()
           const result = { ...report, generation_watch_id: enrollment.id,
-            ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}) }
+            ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}), ...repairField() }
           if (enrollment.initial) {
             generationBindings.set(args, { binding: captured.binding,
               submission: method === 'submit_video_batch'

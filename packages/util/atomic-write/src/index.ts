@@ -12,7 +12,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto'
-import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 
@@ -65,6 +65,44 @@ export interface WriteFileAtomicOptions {
    * default — pass `0o700` when the tree holds user-private data.
    */
   dirMode?: number
+  /**
+   * Flush the new content to storage before the rename commits it, and the
+   * parent directory after it where the platform supports that. Without it an
+   * operating-system crash or power loss shortly after the call can leave the
+   * target empty or zero-filled even though the rename itself was atomic. Costs
+   * one or two `fsync` calls per write, so it is for small state files whose
+   * loss blocks later work, not for bulk output.
+   */
+  durable?: boolean
+}
+
+/** Write the staged sibling with exclusive create and flush it before anything can rename it. */
+async function writeDurableTemp(temp: string, content: string | Uint8Array, mode: number): Promise<void> {
+  const file = await open(temp, 'wx', mode)
+  try {
+    await file.writeFile(content)
+    await file.sync()
+  } finally {
+    await file.close()
+  }
+}
+
+/**
+ * Flush a directory entry change. Windows cannot open a directory for flushing, and some
+ * filesystems refuse it; there the renamed file's own flush is the most the platform offers.
+ */
+async function syncDirectory(directory: string): Promise<void> {
+  if (process.platform === 'win32') return
+  let handle
+  try {
+    handle = await open(directory, 'r')
+    await handle.sync()
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | null)?.code
+    if (code !== 'EINVAL' && code !== 'EISDIR' && code !== 'EPERM' && code !== 'EACCES' && code !== 'ENOTSUP') throw error
+  } finally {
+    await handle?.close()
+  }
 }
 
 /**
@@ -78,26 +116,31 @@ export interface WriteFileAtomicOptions {
  * one filesystem. Windows replacement retries transient `EACCES`, `EBUSY`,
  * and `EPERM` failures for a bounded interval while the complete temp file
  * remains the rename source. On any remaining failure the temp file is
- * removed and the failure rethrown. Crash durability (fsync) is out of scope.
+ * removed and the failure rethrown. Crash durability is opt-in: with
+ * `options.durable` the sibling is flushed before the rename and the parent
+ * directory after it; without it an operating-system crash can still surface
+ * an empty or zero-filled target.
  * @param filename - final path receiving the content.
  * @param content - complete next file content.
- * @param options - permission bits for the replacement inode.
+ * @param options - permission bits for the replacement inode, and whether to flush it.
  */
 export async function writeFileAtomic(filename: string, content: string | Uint8Array, options: WriteFileAtomicOptions): Promise<void> {
   await mkdir(dirname(filename), {
     recursive: true,
     ...options.dirMode === undefined ? {} : { mode: options.dirMode },
   })
-  // TODO(settings-atomic-durability): Use a replacement that fsyncs the file
-  // and parent directory and preserves owner-only permissions on Windows.
+  // TODO(settings-atomic-durability): Make durable the default and preserve
+  // owner-only permissions on Windows.
   const temp = `${filename}.${randomBytes(6).toString('hex')}.tmp`
   try {
-    await writeFile(temp, content, { mode: options.mode, flag: 'wx' })
+    if (options.durable === true) await writeDurableTemp(temp, content, options.mode)
+    else await writeFile(temp, content, { mode: options.mode, flag: 'wx' })
     await renameAtomicTemp(temp, filename)
   } catch (error) {
     await rm(temp, { force: true })
     throw error
   }
+  if (options.durable === true) await syncDirectory(dirname(filename))
 }
 
 /** Whether an exclusive create found an existing lock. */

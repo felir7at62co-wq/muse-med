@@ -1,5 +1,5 @@
 /** Durable ownership indexes reject conflicting identities before dispatch or recovery. */
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -21,10 +21,17 @@ async function fixture() {
     saveIndex: async () => { await writeFile(join(root, 'ownership.v2.json'), JSON.stringify(index)) } }
 }
 
-it.each(['v2', 'v1'] as const)('refuses unreadable %s ownership evidence', async (version) => {
+it.each(['v2', 'v1'] as const)('sets an unreadable %s ownership index aside and rebuilds it from the checkpoints', async (version) => {
   const f = await fixture()
+  await f.store.create(f.run)
+  if (version === 'v1') await rm(join(f.root, 'ownership.v2.json'))
   await writeFile(join(f.root, `ownership.${version}.json`), '{broken')
-  await expect(f.store.claimOwnership(f.run)).rejects.toBeInstanceOf(SyntaxError)
+  await f.store.claimOwnership(f.run)
+  expect(await f.store.mayObserve(f.run.id)).toBe(true)
+  const aside = (await readdir(f.root)).filter(name => name.startsWith(`ownership.${version}.json.damaged-`))
+  expect(aside).toHaveLength(1)
+  expect(await readFile(join(f.root, aside[0]!), 'utf8')).toBe('{broken')
+  expect(f.store.takeRepairNotices()).toEqual([expect.stringContaining(`ownership.${version}.json不是完整的 JSON`)])
 })
 
 it('reports a checkpoint removed after directory enumeration and rejects a directory checkpoint', async () => {
@@ -138,8 +145,8 @@ it('rejects paid dispatch and updates of a retired no-send invocation', async ()
 it('refuses relative ownership paths and propagates durable read failures', async () => {
   const f = await fixture()
   await expect(f.store.resolveVerifiedOwner(f.pack.key, 'relative', f.root, async () => true)).rejects.toThrow('absolute')
-  await writeFile(join(f.root, 'ownership.v2.json'), '{broken')
-  await expect(f.store.resolveVerifiedOwner(f.pack.key, f.pack.previewPath, f.root, async () => true)).rejects.toBeInstanceOf(SyntaxError)
+  await mkdir(join(f.root, 'ownership.v2.json'))
+  await expect(f.store.resolveVerifiedOwner(f.pack.key, f.pack.previewPath, f.root, async () => true)).rejects.toMatchObject({ code: 'EISDIR' })
 })
 
 it('refuses a checkpoint lost after successful creation and dispatch sealing', async () => {
