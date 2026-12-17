@@ -4,6 +4,7 @@ import { readProjectBudget, updateProjectBudget, JubianError } from '@deepseek-a
 import type { BudgetApproval, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import type { ProjectBudget } from '@deepseek-ai/dsh-jubian/types'
 import type { Message } from '@deepseek-ai/dsh-llm'
+import type { AskUserQuestionAnswer, AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import './types.ts'
 
@@ -27,20 +28,8 @@ export function budgetCents(value: string): number {
   return cents
 }
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined
-}
-
 function content(message: Message): string {
   return message.content.filter(block => block.type === 'text').map(block => block.text).join('\n')
-}
-
-function answerAmount(value: string): number | undefined {
-  const prefix = '(?:同意|批准|确认|确定|就设|设为|设置为|使用|可以|是|调整为|提高到|授权|approve\\s*)?'
-  const suffix = '(?:[（(](?:推荐|Recommended|确认|确定)[）)])?'
-  const match = new RegExp(`^${prefix}\\s*[¥￥]?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*(?:元|CNY|yuan)?\\s*${suffix}$`, 'i')
-    .exec(value.trim())
-  return match?.[1] === undefined ? undefined : budgetCents(match[1])
 }
 
 function ambiguousBudget(text: string): boolean {
@@ -60,19 +49,19 @@ function approvedAmounts(text: string): number[] {
 }
 
 /**
- * Find exact user budget approval in the current maintained conversation messages.
- * Assistant prose and self-reported authorization never count; a later budget answer supersedes earlier amounts.
- * @param messages - Current Session message projection, including genuine ask_user_question results.
+ * Find the user's own typed approval of this exact project ceiling in the current conversation.
+ * Only real user messages count: assistant prose, tool results and cards the model drafted never do.
+ * The latest budget message about this project decides; when it is ambiguous, names another amount or
+ * asks a question, there is no typed approval and the tool asks its own card instead.
+ * @param messages - Current Session message projection.
  * @param sessionId - Session identity included in saved evidence references.
  * @param scriptId - Exact project whose total ceiling changes.
- * @param cents - Amount to match against actual human text or a matching budget-question answer.
+ * @param cents - Amount the user's own text must state.
  * @param sessionProject - True only when the real Session cwd is exactly this bound project root.
- * @returns Recorded user evidence; absence requires a human question before the write.
+ * @returns Recorded user evidence, or undefined when the user has not typed a clear approval of this amount.
  */
-export function budgetApproval(messages: readonly Message[], sessionId: string, scriptId: number, cents: number,
-  sessionProject = false): BudgetApproval {
-  const refuse = (): never => { throw new JubianError('INVALID_ARGUMENT',
-    `No explicit user authorization for project ${scriptId} total budget ${(cents / 100).toFixed(2)} CNY. Use ask_user_question with id jubian-budget-${scriptId}; reuse an existing explicit answer without asking again.`) }
+export function typedBudgetApproval(messages: readonly Message[], sessionId: string, scriptId: number, cents: number,
+  sessionProject = false): BudgetApproval | undefined {
   let currentProject: number | undefined = sessionProject ? scriptId : undefined
   const scopes = messages.map((message) => {
     if (message.role === 'user' && message.source.kind === 'user') {
@@ -83,48 +72,102 @@ export function budgetApproval(messages: readonly Message[], sessionId: string, 
     return currentProject
   })
   for (const [index, message] of [...messages.entries()].reverse()) {
-    if (message.role === 'user' && message.source.kind === 'user') {
-      const text = content(message)
-      if (!/(预算|额度|budget|ceiling|limit)/i.test(text)) continue
-      const projects = [...new Set([...text.matchAll(/(?:项目|script[_ ]?id|project)\s*[#：:=]?\s*(\d+)/gi)]
-        .map(match => Number(match[1])))]
-      if (projects.length && !projects.includes(scriptId)) continue
-      if (projects.length > 1) return refuse()
-      if (scopes[index] !== scriptId) continue
-      if (ambiguousBudget(text)) return refuse()
-      const amounts = approvedAmounts(text)
-      if (/[?？]|是否|能否|可以吗/i.test(text)
-        || amounts.length !== 1 || amounts[0] !== cents) return refuse()
-      return { kind: 'user-message', reference: `${sessionId}/${message.id}`, text }
-    }
-    if (message.role !== 'tool' || message.isError) continue
-    const call = messages.slice(0, index).flatMap(item => item.role === 'assistant' ? item.content : [])
-      .filter(block => block.type === 'tool-call')
-      .find(block => block.id === message.toolCallId && block.name === 'ask_user_question')
-    if (!call) continue
-    let request: Record<string, unknown> | undefined, response: Record<string, unknown> | undefined
-    try { request = record(JSON.parse(call.arguments)); response = record(JSON.parse(content(message))) }
-    catch (_error) { continue }
-    if (!Array.isArray(request?.questions) || !Array.isArray(response?.answers)) continue
-    const questionId = `jubian-budget-${scriptId}`
-    const question = request.questions.map(record).find(item => item?.id === questionId)
-    const answer = response.answers.map(record).find(item => item?.id === questionId)
-    if (!question || !answer || !Array.isArray(answer.selected)) continue
-    const questionText = typeof question.question === 'string' ? question.question : ''
-    const questionProjects = [...new Set([...questionText.matchAll(/(?:项目|script[_ ]?id|project)\s*[#：:=]?\s*(\d+)/gi)]
+    if (message.role !== 'user' || message.source.kind !== 'user') continue
+    const text = content(message)
+    if (!/(预算|额度|budget|ceiling|limit)/i.test(text)) continue
+    const projects = [...new Set([...text.matchAll(/(?:项目|script[_ ]?id|project)\s*[#：:=]?\s*(\d+)/gi)]
       .map(match => Number(match[1])))]
-    if (questionProjects.length !== 1 || questionProjects[0] !== scriptId
-      || !/(总预算|总额度|预算上限|total\s+(?:budget|ceiling)|project\s+budget)/i.test(questionText)
-      || ambiguousBudget(questionText)) return refuse()
-    const labels = Array.isArray(question.options) ? question.options.map(record).map(option => option?.label) : []
-    if (answer.selected.some(selected => typeof selected !== 'string' || !labels.includes(selected))) return refuse()
-    const selected: unknown[] = answer.selected
-    const values = [...selected, ...(typeof answer.custom === 'string' ? [answer.custom] : [])]
-    if (values.length !== 1 || typeof values[0] !== 'string' || answerAmount(values[0]) !== cents) return refuse()
-    return { kind: 'user-answer', reference: `${sessionId}/${message.id}/${questionId}`,
-      text: `${String(question.question)}\n${values[0]}` }
+    if (projects.length && !projects.includes(scriptId)) continue
+    if (projects.length > 1) return undefined
+    if (scopes[index] !== scriptId) continue
+    if (ambiguousBudget(text)) return undefined
+    const amounts = approvedAmounts(text)
+    if (/[?？]|是否|能否|可以吗/i.test(text) || amounts.length !== 1 || amounts[0] !== cents) return undefined
+    return { kind: 'user-message', reference: `${sessionId}/${message.id}`, text }
   }
-  return refuse()
+  return undefined
+}
+
+/** Label of the only option that approves the tool's own budget card. */
+export const BUDGET_APPROVE = '同意'
+/** Label of the option that leaves the project budget unchanged. */
+export const BUDGET_DECLINE = '不同意'
+
+const yuan = (cents: number): string => (cents / 100).toFixed(2)
+
+/**
+ * The fixed card the tool itself puts to the user before saving a new project ceiling.
+ * Its wording comes from the live budget, never from the model, so what the user approves is exactly what is saved.
+ * @param scriptId - Exact project.
+ * @param cents - Proposed total ceiling.
+ * @param before - The project's budget, read just before asking.
+ * @returns One single-choice question.
+ */
+export function budgetQuestion(scriptId: number, cents: number, before: ProjectBudget): AskUserQuestionItem {
+  const current = before.limit_cents !== null ? `现在总预算 ¥${yuan(before.limit_cents)}`
+    : before.source === 'uncapped' ? '现在没有设总预算上限' : '现在还没有授权总预算'
+  return {
+    id: `jubian-budget-${scriptId}`,
+    header: '项目预算',
+    question: `把剧变项目 ${scriptId} 的总预算设为 ¥${yuan(cents)}？`,
+    detail: `${current}，已结算 ¥${yuan(before.settled_cents)}，在途 ¥${yuan(before.reserved_cents)}。`
+      + '同意后立即生效，和设置页「短剧 → 项目实际预算」是同一份记录。只改上限，不退款，也不清空已有花费。',
+    options: [
+      { label: BUDGET_APPROVE, description: `总预算改为 ¥${yuan(cents)}。` },
+      { label: BUDGET_DECLINE, description: '预算不变。' },
+    ],
+  }
+}
+
+/**
+ * Read the user's answer to the tool's own budget card.
+ * @param question - The card that was asked.
+ * @param answer - The answer the question service returned.
+ * @param reference - Where the evidence lives: Session, tool call and question.
+ * @returns Recorded user evidence for the write.
+ * @throws {Error} When the user did not choose exactly the approving option; the budget stays unchanged.
+ */
+export function budgetCardApproval(question: AskUserQuestionItem, answer: AskUserQuestionAnswer, reference: string): BudgetApproval {
+  const reply = answer.answers.find(item => item.id === question.id)
+  const custom = reply?.custom?.trim()
+  if (reply?.selected.length === 1 && reply.selected[0] === BUDGET_APPROVE && !custom) {
+    return { kind: 'user-answer', reference, text: `${question.question}\n${BUDGET_APPROVE}` }
+  }
+  throw new Error(`用户没有同意：${question.question.replace(/？$/u, '')}。预算没有改。`
+    + (custom ? `用户回复「${custom}」：按这句话办；要改成别的金额，就用那个金额再调一次 update，工具会再发一张确认卡。`
+      : '不要换个说法再问；在现有预算内继续，或等用户自己提出新的总额度。'))
+}
+
+/**
+ * Ask the tool's own card for one exact project ceiling, after checking it can be saved as asked.
+ * @param input - Ledger, project, proposed ceiling, the revision the caller read, the evidence reference and the card asker.
+ * @returns Recorded user evidence, or undefined when that exact ceiling is already saved and nothing needs asking.
+ * @throws {JubianError} When the budget changed since it was read, the ceiling is below spend, or no card can be shown.
+ * @throws {Error} When the user does not approve.
+ */
+export async function askBudgetCard(input: {
+  readonly ledger: JubianLedger
+  readonly scriptId: number
+  readonly cents: number
+  readonly expectedRevision: string
+  readonly reference: string
+  readonly ask: ((question: AskUserQuestionItem) => Promise<AskUserQuestionAnswer>) | undefined
+}): Promise<BudgetApproval | undefined> {
+  const before = await readProjectBudget(input.ledger, input.scriptId)
+  if (before.revision !== input.expectedRevision) {
+    throw new JubianError('INVALID_ARGUMENT', 'Budget revision changed; read it again before asking the user.')
+  }
+  if (before.source === 'project' && before.limit_cents === input.cents) return undefined
+  const spent = before.settled_cents + before.reserved_cents
+  if (input.cents < spent) {
+    throw new JubianError('INVALID_ARGUMENT', `¥${yuan(input.cents)} 低于项目 ${input.scriptId} 已结算加在途的 ¥${yuan(spent)}，不能这样保存，没有询问用户。`)
+  }
+  if (input.ask === undefined) {
+    throw new JubianError('INVALID_ARGUMENT', `这里发不了确认卡，项目 ${input.scriptId} 的总预算没有改。`
+      + `请用户在设置页「短剧 → 项目实际预算」里填写，或在对话里直接写「项目 ${input.scriptId} 总预算调整为 ${yuan(input.cents)} 元」。`)
+  }
+  const question = budgetQuestion(input.scriptId, input.cents, before)
+  return budgetCardApproval(question, await input.ask(question), `${input.reference}/${question.id}`)
 }
 
 /** Shared project-authorization service; Remote writes represent a user's explicit Settings submission. */

@@ -44,7 +44,7 @@ import { sessionLocalPath, uploadAudioReferenceMethod, uploadReferenceMethod } f
 import type { ReferenceUploadDeps } from './reference.ts'
 import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, withProviderBilling,
   writeUnderLedger, type WriteBudgetReceipt } from './write.ts'
-import { settleImageTask, settleTaskRows, type SettledCharge } from './billing.ts'
+import { settleImageTask, settleLinkedTask, settleTaskRows, type SettledCharge } from './billing.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
 import { storyboardCreateReadback } from './storyboard-create-readback.ts'
 import { defaultProjectInventoryLimits, productionRows } from './project-inventory.ts'
@@ -1408,11 +1408,14 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         && (SUCCESS_STATUSES as readonly string[]).includes((row.status ?? '').trim().toLowerCase())).length
       // Resolution comparison is a hint, not authorization for paid processing.
       const target = args.delivery_resolution
+      // Upscale and erasure submissions point here for progress, so this read also settles their actual charge.
+      const settled = await settleLinkedTask(client, ledger, taskId, deps.signal)
       return {
         subtasks: { ...page, ...videoPageEvidence(result.data, page.total, page.rows.length, num, size),
           rows: page.rows.map(row => ({ ...row,
             needs_upscale: target === undefined ? null : needsUpscale(row, target),
             delivery_resolution: target ?? null })) },
+        ...settledField(settled),
         guidance: `子结果数组位于 subtasks.rows，subtasks.total 是总数；本页有 ${downloadable} 项属于本任务、已成功且带 video_url 的结果。`
           + '逐项核对 parent_task_id、status 和 video_url 后，用 jubian_media download 下载成功项。'
           + '其他项以各自 status 为准：运行中继续读原任务，失败停止等待并报告；不要把分页对象当数组，也不要仅凭 URL 判成功。'

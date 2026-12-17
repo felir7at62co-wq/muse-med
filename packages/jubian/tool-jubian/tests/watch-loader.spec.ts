@@ -17,6 +17,7 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { actualCharge, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import Jobs from '@deepseek-ai/dsh-jobs-local'
 import * as ToolJobs from '@deepseek-ai/dsh-tool-jobs'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -65,11 +66,18 @@ it('returns immediately, reaches idle, then delivers the jobs notice in a second
     if (!path.startsWith('https://watch.invalid/')) throw new Error(`Unexpected URL ${path}`)
     calls.push(`${init!.method} ${path}`)
     await pending
-    const data = init?.method === 'GET' ? { id: 42, taskType: 20, taskStatus: 'succeeded' }
+    const data = init?.method === 'GET' ? { id: 42, taskType: 20, taskStatus: 'succeeded', realCost: '0.20' }
       : { total: 1, rows: [{ id: 51, aigcVideoTaskId: 42, taskStatus: 'succeeded', resolution: '1080p',
         resultList: [{ lastTaskType: 20, lastResultStatus: 'succeeded', lastTosVideoUrl: 'https://cdn.example/hd.mp4' }] }] }
     return new Response(JSON.stringify({ code: 200, data }))
   })
+  // The accepted upscale this watch follows, recorded at its 0.26 quote.
+  const ledgerRoot = join(root, 'ledger')
+  const ledger = new JubianLedger({ root: ledgerRoot })
+  await ledger.begin({ idempotencyKey: 'upscale-42', method: 'video_upscale', requestSha256: 'sha256:u', scriptId: 2708,
+    quotedAmount: '0.26', quoteUnit: 'CNY' })
+  await ledger.settle('upscale-42', { httpStatus: 200, applicationCode: 0, responseSha256: 'sha256:u', outcome: 'accepted' })
+  await ledger.linkTasks('upscale-42', [42])
   try {
     const modules = new Map<string, unknown>([
       ['prompt', SystemPrompt], ['tools', Tools], ['native-executor', NativeToolExecutor], ['credentials', MemoryCredentials], ['jubian', Jubian],
@@ -80,6 +88,7 @@ it('returns immediately, reaches idle, then delivers the jobs notice in a second
     await writeFile(config, [...modules.keys()].flatMap(name => [
       `- name: '${name}'`,
       ...(name === 'jubian' ? ['  config:', '    workspaceSecrets: false', '    baseUrl: https://watch.invalid',
+        `    ledgerRoot: ${JSON.stringify(ledgerRoot)}`,
         '    watchPollIntervalMs: 10', '    watchTimeoutMs: 60000'] : []),
       ...(name === 'credentials' ? ['  config:', '    JUBIANAI_ADMIN_TOKEN: test-token'] : []),
       ...(name === 'loop' ? ['  config:', '    agents: []'] : []),
@@ -138,6 +147,8 @@ it('returns immediately, reaches idle, then delivers the jobs notice in a second
     expect(JSON.parse(result)).toMatchSnapshot('verified operation output')
     expect(ctx.jobs.read(job.id, agent.session.id).result).toBeUndefined()
     expect(calls).toHaveLength(2)
+    // The watch read the operation row, so the upscale now counts at its real cost, not its quote.
+    expect(actualCharge((await ledger.find('upscale-42'))!)).toEqual({ amount: '0.20', unit: 'CNY', task_ids: [42] })
   } finally {
     release()
     await ctx.fiber.dispose()

@@ -3,7 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { JubianLedger, type JubianClient, type JubianResponse } from '@deepseek-ai/dsh-jubian'
+import { JubianLedger, readProjectBudget, type JubianClient, type JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { readTaskPage, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import { settleImageTask, settleTaskRows } from '../src/billing.ts'
 import { videoMethod } from '../src/methods.ts'
@@ -58,6 +58,62 @@ describe('task reads', () => {
     expect(await videoMethod(provider(finished), ledger,
       { method: 'tasks', script_id: 2708, task_type: 20, parent_result_id: 55 }))
       .toMatchObject({ budget_settled: [{ task_id: 7, amount: '3.50' }] })
+  })
+})
+
+describe('processing progress reads', () => {
+  const subtasks = { total: 1, rows: [{ id: 51, aigcVideoTaskId: 70, taskStatus: 'succeeded' }] }
+  const upscaleRow = { id: 70, taskType: 20, scriptId: 2708, taskStatus: 'succeeded', realCost: '0.20' }
+  function provider(row: () => unknown) {
+    const calls: string[] = []
+    const request = vi.fn(async ({ method, path }: { method: string; path: string }) => {
+      calls.push(`${method} ${path.split('?')[0]}`)
+      if (path.includes('/sub/list')) return { data: subtasks } as JubianResponse
+      const data = row()
+      if (data instanceof Error) throw data
+      return { data } as JubianResponse
+    })
+    return { client: { request } as Pick<JubianClient, 'request'> as JubianClient, calls }
+  }
+  const settledCents = async () => (await readProjectBudget(new JubianLedger({ root, unbudgetedProjects: () => 'uncapped' }), 2708)).settled_cents
+  beforeEach(async () => {
+    await ledger.begin({ idempotencyKey: 'upscale-1', method: 'video_upscale', requestSha256: 'sha256:u', scriptId: 2708,
+      quotedAmount: '0.26', quoteUnit: 'CNY' })
+    await ledger.settle('upscale-1', { httpStatus: 200, applicationCode: 0, responseSha256: 'sha256:u', outcome: 'accepted' })
+  })
+
+  it('settles an upscale at its row\'s real cost on the subtasks read its submission points to, then stops reading the row', async () => {
+    await ledger.linkTasks('upscale-1', [70])
+    // Until the row is read, the accepted upscale counts at its 0.26 quote beside the 0.41 image.
+    expect(await settledCents()).toBe(67)
+    const { client, calls } = provider(() => upscaleRow)
+    expect(await videoMethod(client, ledger, { method: 'subtasks', task_id: 70 })).toMatchObject({
+      subtasks: { total: 1 }, budget_settled: [{ idempotency_key: 'upscale-1', task_id: 70, amount: '0.20', unit: 'CNY' }] })
+    expect(await settledCents()).toBe(61)
+    expect(await videoMethod(client, ledger, { method: 'subtasks', task_id: 70 })).not.toHaveProperty('budget_settled')
+    expect(calls).toEqual(['POST /admin/aigc/video/task/sub/list', 'GET /admin/aigc/video/task/70',
+      'POST /admin/aigc/video/task/sub/list'])
+  })
+
+  it('reads no task row for a task no request owns and settles nothing before the row states a finished cost', async () => {
+    const unowned = provider(() => upscaleRow)
+    expect(await videoMethod(unowned.client, ledger, { method: 'subtasks', task_id: 70 })).not.toHaveProperty('budget_settled')
+    expect(unowned.calls).toEqual(['POST /admin/aigc/video/task/sub/list'])
+    await ledger.linkTasks('upscale-1', [70])
+    const running = provider(() => ({ ...upscaleRow, taskStatus: 'running', realCost: null }))
+    expect(await videoMethod(running.client, ledger, { method: 'subtasks', task_id: 70 })).not.toHaveProperty('budget_settled')
+    expect(await settledCents()).toBe(67)
+  })
+
+  it('keeps the progress read when the task row cannot be read and settles on a later read', async () => {
+    await ledger.linkTasks('upscale-1', [70])
+    let row: unknown = new Error('offline')
+    const { client } = provider(() => row)
+    expect(await videoMethod(client, ledger, { method: 'subtasks', task_id: 70 })).toMatchObject({ subtasks: { total: 1 } })
+    expect(await settledCents()).toBe(67)
+    row = upscaleRow
+    expect(await videoMethod(client, ledger, { method: 'subtasks', task_id: 70 }))
+      .toMatchObject({ budget_settled: [{ task_id: 70, amount: '0.20' }] })
   })
 })
 

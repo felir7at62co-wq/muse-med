@@ -344,7 +344,7 @@ export async function checkBudget(input: {
         + `本次${from}每笔 ${(chargeCents / 100).toFixed(2)} ${unit}、共 ${count} 笔，`
         + `本次合计 ${(aggregate / 100).toFixed(2)} ${unit}；`
         + `加上本次后的合计 ${(total / 100).toFixed(2)} ${unit}，已超过上限。`
-        + '额度不足时用 ask_user_question 确认新的项目总额度；用户已明确金额时，使用 jubian_budget 更新并回读，不修改配置文件或重复询问。' }
+        + '额度不足时用 jubian_budget update 提出新的项目总额度并回读：用户已明确金额就直接保存，否则工具会自己向用户发确认卡；不要自己起草预算卡，也不修改配置文件。' }
   }
   return { status: 'authorized', ...base, reason: '',
     chargedAmount: quoteCents === null ? (chargeCents / 100).toFixed(2) : input.quote?.amount,
