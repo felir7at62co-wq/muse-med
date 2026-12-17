@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {EventEmitter} from 'node:events';
 import {createHash,randomBytes} from 'node:crypto';
-import {chmod} from 'node:fs/promises';
+import {chmod,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import http from 'node:http';
@@ -18,7 +18,8 @@ import {consoleIdentity} from '../data-station/src/server/identity.ts';
 import {startNovelTestService} from '../muse-download/novel-testing.mjs';
 
 /** What a `data.read` connection lists once the console offers board reads. */
-const STATION_TOOLS=['data_station_search','data_station_board','data_station_adx_board','data_station_shortdramas'];
+const STATION_TOOLS=['data_station_search','data_station_board','data_station_adx_board','data_station_shortdramas',
+ 'data_station_adx_themes','data_station_adx_theme_works'];
 const socket=()=>join(tmpdir(),'s'+randomBytes(3).toString('hex'));
 const response=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
 function request(path,{method='GET',body,headers={}}={},socketPath){
@@ -48,11 +49,25 @@ async function setup(t,{auth='console',configured=true,bridge=true,downloadSocke
   try{
    const url=new URL(req.url,'http://fixture.invalid');
    if(url.pathname==='/api/health'){healths++;return response(res,200,{app:'muse-data-web',mode:'server',auth});}
-   if(url.pathname!=='/api/works'&&url.pathname!=='/api/adx/board')return response(res,404,{});
+   const topics=url.pathname==='/api/adx/themes',works=url.pathname==='/api/adx/themes/family/works';
+   if(url.pathname!=='/api/works'&&url.pathname!=='/api/adx/board'&&!topics&&!works)return response(res,404,{});
    const identity=consoleIdentity(new Request('http://fixture.invalid',{headers:req.headers}),listed);
    if(!identity)return response(res,401,{});
+   if(topics||works){
+    boardReads.push(identity.id);
+    const fixture=topics?'summary':'works';
+    const page=JSON.parse(await readFile(new URL('../muse-console/test/adx-themes-'+fixture+'.synthetic.json',import.meta.url),'utf8'));
+    page.limit=Number(url.searchParams.get('limit'));
+    page.internal='DO_NOT_EXPOSE';
+    if(topics)page.themes[0].series.at(-1).heat.internal='DO_NOT_EXPOSE';
+    else page.items[0].sourceMetrics.internal='DO_NOT_EXPOSE';
+    await beforeReply(identity);
+    return response(res,200,page);
+   }
    if(url.pathname==='/api/adx/board'){
     boardReads.push(identity.id);
+    const requestedDate=url.searchParams.get('date');
+    if(requestedDate)return response(res,200,{configured:true,lastAttempt:null,latest:null,requestedDate,previousDate:'2026-01-01'});
     return response(res,200,{configured:true,lastAttempt:null,latest:{boardDate:'2026-01-01',observedAt:'2026-01-01T00:00:00Z',coverage:{total:1,pagesRead:1},
      entries:[{rank:1,sourceId:'DO_NOT_EXPOSE',title:'合成榜单作品',tags:['合成'],sourceMetrics:{consumeNum:'1w',totalConsumeNum:'2w'}}]}});
    }
@@ -162,6 +177,33 @@ test('a board read goes through the same consented door under the viewer\'s own 
  assert.doesNotMatch(JSON.stringify(answer.value),/DO_NOT_EXPOSE|login-alpha/);
  assert.equal((await board(alpha,{limit:51})).value.result.structuredContent.code,'invalid_request');
  assert.deepEqual(f.boardReads(),['legacy-a']);
+});
+
+test('ADX date, topic and works reads use the private station path and preserve source units and unknowns',async t=>{
+ const f=await setup(t),token=await f.allow(f.alpha),old=f.grant(f.beta,'gen.read').access;
+ const send=(name,args,access=token)=>f.rpc(access,'tools/call',{name,arguments:args});
+ const read=async(name,args)=>{
+  const answer=await send(name,args);
+  assert.equal(answer.status,200);
+  assert.doesNotMatch(JSON.stringify(answer.value),/DO_NOT_EXPOSE|login-alpha/);
+  return answer.value.result.structuredContent;
+ };
+ const themes='data_station_adx_themes',works='data_station_adx_theme_works';
+ assert.equal((await send(themes,{},old)).status,403);
+ assert.equal((await send(works,{topicId:'family'},old)).status,403);
+ const empty=await read('data_station_adx_board',{date:'2026-01-02'});
+ assert.equal(empty.state,'not-synced');assert.equal(empty.requestedDate,'2026-01-02');assert.equal(empty.previousDate,'2026-01-01');
+ const page=await read(themes,{endDate:'2026-12-15'});
+ assert.equal(page.coverage.completeDays,1);assert.equal(page.coverage.missingDays,5);assert.equal(page.coverage.suspectDays,1);
+ assert.equal(page.themes[0].series[0].matchedWorks,null);
+ assert.deepEqual(page.themes[0].series.at(-1).heat.unitTotals,[{unit:'万',validSamples:1,value:'1.2'}]);
+ const result=await read(works,{topicId:page.themes[0].id,windowDays:page.windowDays,endDate:page.endDate});
+ assert.equal(result.items[0].sourceId,'9007199254740995');
+ assert.deepEqual(result.items[0].sourceMetrics,{consumeNum:'1.2万',totalConsumeNum:null});
+ assert.equal(result.items[0].appearances[0].evidence,'家庭');
+ assert.deepEqual(f.boardReads(),['legacy-a','legacy-a','legacy-a']);
+ f.setBeforeReply(async()=>{f.config.roles.admins.push(f.alpha.id);});
+ assert.equal((await read(themes,{})).code,'data_unavailable');
 });
 
 test('missing identity, disabled membership, role changes and in-flight revocation fail closed',async t=>{

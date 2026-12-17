@@ -6,8 +6,13 @@ export interface AdxSnapshot {
     materialCount: number | null; tags: string[] | null }[];
 }
 
-/** Last complete board and independent status of the latest attempt. */
+/** The latest complete board for the requested Beijing date, or the newest complete board when no date is requested. */
 export interface AdxBoardResponse {
   configured: boolean; latest: AdxSnapshot | null;
+  /** Echoed even when that day has no complete board. */
+  requestedDate?: string;
+  /** Closest earlier date with a complete board. Older servers omit this field. */
+  previousDate?: string | null;
+  /** Latest collection across all dates, independent of the requested day. */
   lastAttempt: { status: string; reason: string | null; finishedAt: string; detail?: { total: number; previousTotal: number; confirmedBy?: string } | null } | null;
 }

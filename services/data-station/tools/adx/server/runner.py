@@ -22,16 +22,21 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from collect import FAILURES, ensure_directory, parse_cookies, save, save_failure, save_run, saved_run, service_token, upload_result
 from extract import CaptureError, extract
+from firewall import TUNNEL, route_device, split_default
 from profile import ProfileError, parse_profile
 from status import write_status
 from prepare_seccomp import OUTPUT_SHA256 as SECCOMP_SHA256
+from vpn import dns_address
 
 PAUSE_REASONS = {'login-expired', 'access-denied', 'risk-control', 'rate-limited', 'vpn-auth'}
+ADX_HOST = 'adxray-app.dataeye.com'
+ISOLATED_DNS = '127.0.0.1'
 
 
-def docker(*arguments, timeout=20):
+def docker(*arguments, timeout=20, input_text=None):
     try:
-        result = subprocess.run(['docker', *map(str, arguments)], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        result = subprocess.run(['docker', *map(str, arguments)], input=input_text,
+                                stdin=subprocess.DEVNULL if input_text is None else None, stdout=subprocess.PIPE,
                                 stderr=subprocess.DEVNULL, text=True, timeout=timeout, check=True)
     except (OSError, subprocess.SubprocessError):
         raise CaptureError('隔离容器操作失败', 'vpn-down') from None
@@ -111,18 +116,32 @@ def verify_container(identifier):
     return host_net
 
 
-def check_tunnel(identifier, dns):
-    def require_tunnel(address):
-        route = docker('exec', identifier, 'ip', '-4', 'route', 'get', address)
-        if not re.search(r'(?:^|\s)dev tun0(?:\s|$)', route):
-            raise CaptureError('VPN 路由尚未准备好', 'vpn-down')
-    require_tunnel(dns)
+def device(identifier, address, *, browser=False):
+    """Check routing in the disposable network namespace for the actual caller."""
+    extra = ('uid', '10001') if browser else ()
+    route = docker('exec', identifier, 'ip', '-4', 'route', 'get', address, *extra)
+    try:
+        return route_device(route)
+    except ValueError:
+        raise CaptureError('VPN 路由尚未准备好', 'vpn-down') from None
+
+
+def require_tunnel(identifier, address, *, browser=False):
+    if device(identifier, address, browser=browser) != TUNNEL:
+        raise CaptureError('VPN 路由尚未准备好', 'vpn-down')
+
+
+def check_resolver(identifier, dns):
     resolver = docker('exec', identifier, 'cat', '/etc/resolv.conf')
-    nameservers = [line.split()[1] for line in resolver.splitlines()
-                   if line.strip().startswith('nameserver ') and len(line.split()) == 2]
-    if nameservers != [dns]:
+    entries = [line.split() for line in resolver.splitlines() if line.split()[:1] == ['nameserver']]
+    if entries != [['nameserver', dns]]:
         raise CaptureError('VPN DNS 不符合隔离要求', 'vpn-down')
-    resolved = docker('exec', identifier, 'getent', 'ahostsv4', 'adxray-app.dataeye.com')
+
+
+def check_tunnel(identifier, dns):
+    require_tunnel(identifier, dns)
+    check_resolver(identifier, dns)
+    resolved = docker('exec', identifier, 'getent', 'ahostsv4', ADX_HOST)
     try:
         addresses = {str(ipaddress.IPv4Address(line.split()[0])) for line in resolved.splitlines() if line.split()}
     except ValueError:
@@ -130,11 +149,79 @@ def check_tunnel(identifier, dns):
     if not addresses or len(addresses) > 32:
         raise CaptureError('ADX 地址无法核实', 'vpn-down')
     for address in addresses:
-        require_tunnel(address)
+        require_tunnel(identifier, address)
+    check_browser(identifier)
+
+
+def check_browser(identifier):
     status = docker('exec', '--user', '10001:10001', identifier, 'sh', '-c',
                     "awk '/^(CapEff|NoNewPrivs|Seccomp):/ {print $1 $2}' /proc/self/status")
     if sorted(status.split()) != ['CapEff:0000000000000000', 'NoNewPrivs:1', 'Seccomp:2']:
         raise CaptureError('浏览器运行身份不安全')
+
+
+def public_ipv4(value):
+    """Restrict host answers and the optional public resolver to public IPv4."""
+    if not isinstance(value, str):
+        raise ValueError('invalid address')
+    ip = ipaddress.IPv4Address(dns_address(value))
+    if not ip.is_global:
+        raise ValueError('invalid address')
+    return str(ip)
+
+
+def host_board_addresses():
+    """One bounded lookup of the fixed ADX name. Never fetch data on the host."""
+    try:
+        result = subprocess.run(['getent', 'ahostsv4', ADX_HOST + '.'], check=True, timeout=8,
+                                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True)
+        return [line.split()[0] for line in result.stdout.splitlines() if line.split()]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        raise CaptureError('ADX 地址无法核实', 'vpn-down') from None
+
+
+def auto_addresses(identifier, fallback):
+    """Use a tunnel DNS first. Only a verified split route permits the fixed host lookup."""
+    check_browser(identifier)
+    check_resolver(identifier, ISOLATED_DNS)
+    try:
+        pushed = json.loads(docker('exec', identifier, 'cat', '/run/adx-private/dns.json'))
+        if not isinstance(pushed, list) or len(pushed) > 8 or any(not isinstance(a, str) for a in pushed):
+            raise ValueError()
+        candidates = [dns_address(value) for value in pushed]
+        if fallback:
+            candidates.append(public_ipv4(fallback))
+        dns = next((a for a in dict.fromkeys(candidates) if device(identifier, a, browser=True) == TUNNEL), None)
+        if dns:
+            raw = docker('exec', '-i', '--user', '10001:10001', identifier, 'node',
+                         '/opt/adx/server/resolve.mjs', input_text=dns, timeout=10)
+            records = json.loads(raw)
+        else:
+            routes = docker('exec', identifier, 'ip', '-4', 'route', 'show')
+            if not split_default(routes):
+                raise CaptureError('VPN 没有可用的隧道 DNS', 'vpn-down')
+            records = host_board_addresses()
+        if not isinstance(records, list) or not 1 <= len(records) <= 96:
+            raise ValueError()
+        addresses = tuple(dict.fromkeys(public_ipv4(a) for a in records))
+        if len(addresses) > 32:
+            raise ValueError()
+    except ValueError:
+        raise CaptureError('ADX 地址无法核实', 'vpn-down') from None
+    for address in addresses:
+        require_tunnel(identifier, address, browser=True)
+    return dns, addresses
+
+
+def recheck_auto(identifier, dns, addresses):
+    """Recheck every pinned address without repeating a host lookup."""
+    check_browser(identifier)
+    check_resolver(identifier, ISOLATED_DNS)
+    if dns:
+        require_tunnel(identifier, dns, browser=True)
+    for address in addresses:
+        require_tunnel(identifier, address, browser=True)
 
 
 def wait_for_vpn(process, timeout):
@@ -156,7 +243,9 @@ def capture(args, address, port, credentials, revision, profile_files):
     captured = None
     try:
         lifetime = args.vpn_timeout + args.browser_timeout + 60
-        identifier = docker('create', '--rm', '--init', '--network', 'bridge', '--dns', args.vpn_dns, '--env', 'HOME=/tmp',
+        automatic = args.vpn_dns == 'auto'
+        resolver = ISOLATED_DNS if automatic else args.vpn_dns
+        identifier = docker('create', '--rm', '--init', '--network', 'bridge', '--dns', resolver, '--env', 'HOME=/tmp',
                             '--cap-drop=ALL', '--cap-add=NET_ADMIN', '--security-opt', 'no-new-privileges:true',
                             '--security-opt', 'seccomp=' + str(args.seccomp), '--device=/dev/net/tun', '--read-only',
                             '--memory', str(args.memory_mib) + 'm', '--cpus', str(args.cpus), '--pids-limit', str(args.pids_limit),
@@ -170,7 +259,8 @@ def capture(args, address, port, credentials, revision, profile_files):
         namespace = verify_container(identifier)
         if docker('exec', identifier, 'python3', '/opt/adx/server/firewall.py', namespace, address, port) != 'ready':
             raise CaptureError('隔离网络不可用', 'vpn-down')
-        vpn = subprocess.Popen(['docker', 'exec', '-i', identifier, 'python3', '/opt/adx/server/vpn.py'],
+        vpn = subprocess.Popen(['docker', 'exec', '-i', identifier, 'python3', '/opt/adx/server/vpn.py',
+                                *(['--auto-dns'] if automatic else [])],
                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
         assert vpn.stdin is not None and vpn.stdout is not None
         vpn.stdin.write(json.dumps({'username': credentials['vpnUsername'], 'password': credentials['vpnPassword'],
@@ -179,9 +269,15 @@ def capture(args, address, port, credentials, revision, profile_files):
         state = wait_for_vpn(vpn, args.vpn_timeout)
         if state != 'ready':
             raise CaptureError('VPN 未能连接', 'vpn-auth' if state == 'auth-failed' else 'vpn-down')
-        check_tunnel(identifier, args.vpn_dns)
         browser_input = {'cookies': credentials['cookies'], 'browser': '/usr/bin/chromium',
                          'profile': '/tmp/adx-profile', 'sandbox': True}
+        if automatic:
+            dns, addresses = auto_addresses(identifier, args.public_dns)
+            browser_input['adxIpv4'] = addresses[0]
+        else:
+            check_tunnel(identifier, args.vpn_dns)
+        if vpn.poll() is not None:
+            raise CaptureError('采集前 VPN 已断开', 'vpn-down')
         try:
             result = subprocess.run(['docker', 'exec', '-i', '--user', '10001:10001', identifier,
                                      'node', '/opt/adx/browser.mjs'], input=json.dumps(browser_input), stdout=subprocess.PIPE,
@@ -196,7 +292,10 @@ def capture(args, address, port, credentials, revision, profile_files):
             raise CaptureError('ADX 榜单读取失败', reason if isinstance(reason, str) and reason in FAILURES else 'unknown')
         if vpn.poll() is not None:
             raise CaptureError('采集期间 VPN 已断开', 'vpn-down')
-        check_tunnel(identifier, args.vpn_dns)
+        if automatic:
+            recheck_auto(identifier, dns, addresses)
+        else:
+            check_tunnel(identifier, args.vpn_dns)
         try:
             captured = json.loads(result.stdout)
         except ValueError:
@@ -258,7 +357,9 @@ def main():
     parser = argparse.ArgumentParser(description='服务器一次 ADX 采集；应由受控计时器调用。')
     parser.add_argument('--station-url', required=True)
     parser.add_argument('--service-token-file', required=True, type=Path)
-    parser.add_argument('--vpn-dns', required=True)
+    parser.add_argument('--vpn-dns', required=True, help='VPN DNS 的 IPv4 地址或 auto')
+    parser.add_argument('--public-dns', default=os.environ.get('MUSE_ADX_PUBLIC_DNS', ''),
+                        help='自动模式下可选的公共 DNS IPv4 地址，仅经隧道查询')
     parser.add_argument('--image', required=True)
     parser.add_argument('--seccomp', required=True, type=Path)
     parser.add_argument('--output-dir', required=True, type=Path)
@@ -270,7 +371,10 @@ def main():
     parser.add_argument('--resume', action='store_true', help='管理员更新凭证后解除风险暂停')
     args = parser.parse_args()
     try:
-        args.vpn_dns = str(ipaddress.IPv4Address(args.vpn_dns))
+        if args.vpn_dns != 'auto':
+            args.vpn_dns = dns_address(args.vpn_dns)
+        elif args.public_dns:
+            args.public_dns = public_ipv4(args.public_dns)
         if (not re.fullmatch(r'sha256:[0-9a-f]{64}', args.image)
                 or not 1 <= args.vpn_timeout <= 300 or not 1 <= args.browser_timeout <= 300
                 or not 512 <= args.memory_mib <= 8192 or not 1 <= args.cpus <= 4 or not 64 <= args.pids_limit <= 1024):

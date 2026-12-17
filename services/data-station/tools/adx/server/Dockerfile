@@ -12,5 +12,5 @@ RUN case "$APT_MIRROR_HOST" in *[!a-zA-Z0-9.-]*|'') exit 1;; esac \
 WORKDIR /opt/adx
 RUN npm install --omit=dev --ignore-scripts --no-audit --no-fund @playwright/test@1.65.0
 COPY browser.mjs ./browser.mjs
-COPY server/firewall.py server/vpn.py ./server/
+COPY server/firewall.py server/vpn.py server/resolve.mjs ./server/
 CMD ["sleep", "3600"]

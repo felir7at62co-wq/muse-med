@@ -1138,12 +1138,51 @@ test('data.adx reads the last complete ADX board, and an outside agent reading i
   assert.equal(viaAgent.status,200,JSON.stringify(viaAgent.value));
   assert.deepEqual(viaAgent.value.result,first);assert.equal(asked.at(-1),'u3');
   assert.equal((await post('/v1/station/board',{...envelope,tool:'adx',args:{limit:51}})).value.code,'invalid_request');
+  for(const [tool,args] of [['adx',{date:'2026-02-29'}],['adxThemes',{windowDays:14}],['adxThemes',{page:0}],
+   ['adxThemes',{account:'u0'}],['adxThemeWorks',{}],['adxThemeWorks',{topicId:'family',direction:'hit'}]]){
+   assert.equal((await post('/v1/station/board',{...envelope,tool,args})).value.code,'invalid_request');
+  }
   assert.equal((await post('/v1/station/board',{...envelope,tool:'shortdramas',args:{board:'other'}})).value.code,'invalid_request');
   assert.equal((await post('/v1/station/board',{...envelope,tool:'shortdramas',args:{date:'2026-12-1'}})).value.code,'invalid_request');
   assert.equal((await post('/v1/station/board',{...envelope,tool:'reserve',args:{}})).status,404);
   assert.equal((await post('/v1/station/board',{...envelope,account:'u4',tool:'adx',args:{}})).status,503);
   latest=null;
   assert.deepEqual((await adx.run(member,{})).works,[]);
+ }finally{fixture.close();}
+});
+
+test('ADX topics keep dates, evidence and raw units without showing held titles or private fields',async()=>{
+ const fixture=await readFixture();
+ try{
+  const summary=JSON.parse(readFileSync(new URL('./test/adx-themes-summary.synthetic.json',import.meta.url),'utf8'));
+  const works=JSON.parse(readFileSync(new URL('./test/adx-themes-works.synthetic.json',import.meta.url),'utf8'));
+  const seen=[];
+  const data={adxThemes:async(viewer,args)=>{seen.push([viewer.account,args]);return summary;},
+   adxThemeWorks:async(viewer,args)=>{seen.push([viewer.account,args]);return works;}};
+  const member=fixture.contextOfViewer('u3');
+  const abilities=abilitiesFor({role:'member',sources:{data}}),themes=abilities.get('data.adx.themes'),items=abilities.get('data.adx.works');
+  const last=summary.themes[0].series.at(-1);
+  last.heat.unitTotals=[{unit:'w',value:'9.20',validSamples:1,internal:'private'}];
+  last.leader.internal='private';works.items[0].sourceMetrics.internal='private';
+  summary.coverage.days[0].internal='private';works.items[0].appearances[0].internal='private';
+  summary.topic={id:'unknown-field'};
+  const page=await themes.run(member,{}),id=page.themes[0].id;
+  assert.deepEqual(page.themes[0].series.at(-1).heat.unitTotals,[{unit:'w',value:'9.20',validSamples:1}]);
+  assert.equal(page.themes[0].series[0].heat.validSamples,null);
+  const detail=await items.run(member,{topicId:id,endDate:page.endDate});
+  assert.equal(detail.items[0].sourceId,'9007199254740995');
+  assert.equal(detail.items[0].sourceMetrics.consumeNum,'1.2万');
+  assert.doesNotMatch(JSON.stringify([page,detail]),/private|unknown-field/);
+  assert.deepEqual(seen,[['u3',{windowDays:7,page:1,limit:5}],['u3',{topicId:'family',windowDays:7,page:1,limit:5,endDate:'2026-12-15'}]]);
+  await assert.rejects(themes.run(member,{windowDays:8}),{code:'invalid'});
+  await assert.rejects(items.run(member,{topicId:'../'}),{code:'invalid'});
+  assert.equal(seen.length,2);
+  addExam({...fixture.contextOfViewer('u0'),sources:{data}},{category:'exam',hide:'script',names:'合成示例甲',works:''});
+  const after=fixture.contextOfViewer('u3');
+  assert.equal((await themes.run(after,{})).themes[0].series.at(-1).leader,null);
+  assert.deepEqual((await items.run(after,{topicId:id})).items,[]);
+  data.adxThemes=async()=>null;
+  await assert.rejects(themes.run(after,{}),{code:'unavailable'});
  }finally{fixture.close();}
 });
 

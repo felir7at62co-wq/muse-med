@@ -18,6 +18,7 @@
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {manages} from './access.mjs';
 import {SourceError,dataViewer} from './sources.mjs';
+import {adxDay,adxTopicArgs,adxTopicPage} from './adx-reads.mjs';
 import {isShortdramasBoard} from './shortdramas.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
@@ -111,7 +112,7 @@ export const ROUTES={
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
  '/feedback/new':{never:'这是人在意见箱页底部写意见的输入框；Muse 提意见用桌面的 muse_feedback_submit，进的是同一个意见箱。'},
- '/data':{abilities:['data.boards','data.shortdramas','data.adx']},
+ '/data':{abilities:['data.boards','data.shortdramas','data.adx','data.adx.themes','data.adx.works']},
  '/data/settings':{ability:'data.settings'},
  '/reserve':{abilities:['data.reserve','data.reserve.add','data.reserve.remove']},
  '/reserve/add':{ability:'data.reserve.add'},
@@ -600,23 +601,25 @@ export function abilitiesFor(reach){
   }});
 
  if(sources.data)add({name:'data.adx',kind:'read',title:'ADX 短剧热力榜',asker:'account',
-  summary:'读数据站最后一版完整的 ADX 短剧热力日榜（市场数据，不含自营消耗），不发起采集。每部有名次 rank、剧名 title、标签 tags、热力值 heat、累计热力值 totalHeat；'
+  summary:'读指定日期或最新完整的 ADX 短剧热力日榜（市场数据，不含自营消耗），不发起采集。每部有名次 rank、剧名 title、标签 tags、热力值 heat、累计热力值 totalHeat。'
    +'热力值是 ADX 给的原文（如 2w），不是播放量也不是金额，不和别的平台的数换算。带榜单日期 date、采集时间 collectedAt、距今天数 daysOld、整张榜部数 covered；'
-   +'lastCollection 是最近一次采集的结果，失败时仍给最后一版完整的榜。',
-  args:{q:'在剧名和标签里找，最多 100 字；不填从第 1 名往下',page:'第几页，从 1 开始，默认 1',limit:'每页几部，1–50，默认 20'},
+   +'previousDate 是更早的完整榜日期。指定日期没有完整榜时返回 not-synced。lastCollection 独立显示全站最近一次 ADX 采集结果。',
+  args:{date:'北京日期 YYYY-MM-DD，省略时读最新完整榜',q:'在剧名和标签里找，最多 100 字；不填从第 1 名往下',page:'第几页，从 1 开始，默认 1',limit:'每页几部，1–50，默认 20'},
   run:async(ctx,args)=>{
-   const q=typeof args.q==='string'?args.q.trim():'',page=args.page??1,limit=args.limit??20;
+   const q=typeof args.q==='string'?args.q.trim():'',{date,page=1,limit=20}=args;
    if(args.q!==undefined&&typeof args.q!=='string'||q.length>ADX_QUERY_MAX||!Number.isSafeInteger(page)||page<1||page>100000
-     ||!Number.isSafeInteger(limit)||limit<1||limit>ADX_PAGE_MAX)throw fail('invalid');
+     ||!Number.isSafeInteger(limit)||limit<1||limit>ADX_PAGE_MAX||date!==undefined&&!adxDay(date))throw fail('invalid');
    if(typeof sources.data.adxBoard!=='function')throw fail('unavailable','数据站版本不兼容');
    let board;
-   try{board=await sources.data.adxBoard(dataViewer(ctx));}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+   try{board=await sources.data.adxBoard(dataViewer(ctx),{date});}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
    const attempt=board.lastAttempt,latest=board.latest;
+   if(date&&(board.requestedDate!==date||latest!==null&&latest.boardDate!==date))throw fail('unavailable','数据站没有返回指定日期');
    const lastCollection=attempt===null?undefined:attempt.status==='complete'?{state:'ok',at:attempt.finishedAt}
     :attempt.status==='suspect'?{state:'suspect',at:attempt.finishedAt,read:attempt.detail?.total??null,previousBoard:attempt.detail?.previousTotal??null}
     :{state:'failed',at:attempt.finishedAt,reason:ADX_FAILURES[attempt.reason??'']??'这次采集没有完成'};
-   const collected=lastCollection===undefined?{}:{lastCollection};
-   if(latest===null)return {board:'ADX 短剧热力榜',configured:board.configured,total:0,works:[],...collected};
+   const collected={...lastCollection===undefined?{}:{lastCollection},...date?{requestedDate:date}:{},
+    ...board.previousDate===undefined?{}:{previousDate:board.previousDate}};
+   if(latest===null)return {board:'ADX 短剧热力榜',configured:board.configured,state:'not-synced',total:0,works:[],...collected};
    const held=dramaHeldFor(ctx),words=q.toLowerCase();
    const found=latest.entries.filter(entry=>!held({title:entry.title})&&(words===''||entry.title.toLowerCase().includes(words)
     ||(entry.tags??[]).some(tag=>tag.toLowerCase().includes(words))));
@@ -629,6 +632,24 @@ export function abilitiesFor(reach){
      ...entry.sourceMetrics.consumeNum===null?{}:{heat:entry.sourceMetrics.consumeNum},
      ...entry.sourceMetrics.totalConsumeNum===null?{}:{totalHeat:entry.sourceMetrics.totalConsumeNum}})),...collected};
   }});
+
+ if(sources.data)for(const works of [false,true]){
+  const method=works?'adxThemeWorks':'adxThemes';
+  add({name:works?'data.adx.works':'data.adx.themes',kind:'read',title:works?'ADX 题材下的作品':'ADX 题材',asker:'account',
+   summary:works?'用 data.adx.themes 返回的题材 id 查同一时间段的作品、原始热力值、上榜日期和标签依据。作品编号为字符串。'
+    :'按 ADX 原标签查看题材、去重作品数、每日覆盖和方向依据。缺失或存疑日期不算零，单日热力按原单位分别列出。用 data.adx.works 查作品。',
+   args:{windowDays:'7 或 30，默认 7',endDate:'截止北京日期 YYYY-MM-DD，默认今天',page:'从 1 开始，默认 1',limit:'每页 1–10 条，默认 5',
+    ...works?{topicId:'必填，data.adx.themes 返回的 id'}:{direction:'填 hit 只看命中选题方向的题材，省略看全部'}},
+   run:async(ctx,args)=>{
+    if(!adxTopicArgs(args,works))throw fail('invalid');
+    if(typeof sources.data[method]!=='function')throw fail('unavailable','数据站版本不兼容');
+    let answer;
+    try{answer=await sources.data[method](dataViewer(ctx),{windowDays:7,page:1,limit:5,...args});}
+    catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+    if(!answer)throw fail('unavailable','未找到 ADX 题材或数据站未提供此读口');
+    return adxTopicPage(answer,dramaHeldFor(ctx),works);
+   }});
+ }
 
  if(sources.data)add({name:'data.reserve',kind:'read',title:'储备栏',asker:'account',
   summary:'储备栏：留着做剧本的剧，一部一条。来自数据站选出来的、管理员和组长放进来的，和有还没编辑过的转写稿或剧壳稿的。做转写、出稿从这里拿；编辑过的剧本才进剧本库。'
