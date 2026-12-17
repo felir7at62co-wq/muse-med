@@ -2,13 +2,14 @@ import { createHash } from 'node:crypto'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
-import Llm, { createMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import Llm, { createMessage, createToolResultMessage, createUserMessage, ToolCallId, type MessageId } from '@deepseek-ai/dsh-llm'
 import Sessions, { Session, SessionId } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { AttachmentId } from '@deepseek-ai/dsh-attachment'
 import Tools, { defineTool } from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../packages/core/agent-loop/tests/mock-adapter.ts'
@@ -52,6 +53,24 @@ function prune(session: Session) {
   ctx.provide('tokenMeter', { estimateMessage: () => 30 } as never)
   const pruner = new Pruner.ToolResultPruner(ctx, { thresholdChars: 70, headChars: 10, tailChars: 5 })
   pruner.pruneSession(session)
+}
+
+function compactUpload(session: Session, messageId: MessageId, provider: string, model: string) {
+  const original = events(session).find(event => event.type === 'user/message' && event.data.id === messageId)
+  if (original === undefined) throw new Error('Expected original human message')
+  const compactionId = CompactionId('compact-attachment')
+  const start = session.append('compaction/start', { compactionId, turn: null })
+  const shadowedRange = { start: original.seq, end: original.seq }
+  const summary = session.append('compaction/summary', {
+    compactionId, summary: [{ type: 'text', text: '省略了原件' }], shadowedRange,
+    shadowedSeqs: [original.seq], shadowedTokenCount: 100, provider, model,
+  })
+  session.append('user/message', createUserMessage({ source: { kind: 'compact-checkpoint', compactionId },
+    content: [{ type: 'text', text: '省略了原件' }] }), {
+    surfaceOp: { op: 'replace', startSeq: original.seq, endSeq: original.seq },
+    sourceEventSeqs: [start.seq, summary.seq, original.seq],
+  })
+  session.append('compaction/end', { compactionId, turn: null })
 }
 
 describe('source recovery', () => {
@@ -107,6 +126,19 @@ describe('source recovery', () => {
         lines: [{ number: 1, text: 'abc' }], ...extra })
       expect(recoverPage(events(session), seq, 0, 0, 3).read_file_scope).toBe(expected)
     }
+  })
+
+  it('preserves the exact original file cursor separately from the recorded text cursor', () => {
+    const { session, seq } = recorded('start of a long line' + 'x'.repeat(100), 'read', {
+      path: '/original.txt', offset: 1, totalLines: 9,
+      lines: [{ number: 1, text: 'start of a long line' }],
+      continuation: { offset: 1, column: 21 },
+    })
+    prune(session)
+    expect(indexSchema.parse(JSON.parse(recoveryIndex(events(session), config)!)).source_recovery.entries)
+      .toMatchObject([{ file_continuation: { offset: 1, column: 21 }, read_file_scope: 'truncated' }])
+    expect(recoverPage(events(session), seq, 0, 0, 7))
+      .toMatchObject({ next_offset: 7, file_continuation: { offset: 1, column: 21 } })
   })
 
   it('does not index without a committed replacement, and rejects unrelated event and invalid page', () => {
@@ -207,6 +239,109 @@ describe('source recovery', () => {
       expect(result?.type === 'tool/result' && result.data.message.isError).toBe(false)
       expect(JSON.stringify(result)).toContain('曾经读过的原句')
       expect(exactRead).toHaveBeenCalledTimes(expectedReads)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each(['gemini-4-hydrogen', 'deepseek-v4-flash'])('restores authorized manuscript sources only for the adapted route %s', async (model) => {
+    const ctx = new Context(), provider = 'muse-cloud-jubian'
+    try {
+      await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(SystemPrompt)
+      await ctx.plugin(Tools); await ctx.plugin(NativeToolExecutor); await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] }).await()
+      await ctx.plugin(ExactQuery); await ctx.plugin(Recovery, config)
+      const adapter = new MockAdapter([textResponse('第一轮'), textResponse('第二轮'), textResponse('第三轮')])
+      ctx.llm.registerAdapter([provider], adapter)
+      const agent = await ctx.agentLoop.create(SessionId('manuscript-sources'), { provider, model }, { cwd: '/tmp' })
+      const original = createUserMessage({ source: { kind: 'user' }, content: [
+        { type: 'text', text: '修改剧本并整理成一份 Word 文档' },
+        { type: 'file', attachment: { attachmentId: AttachmentId(`sha256:${'a'.repeat(64)}`), name: 'fixture.docx', bytes: 128 } },
+      ] })
+      agent.followup(original)
+      await agent.whenIdle()
+      compactUpload(agent.session, original.id, provider, model)
+      for (const text of ['继续第3集', '继续']) {
+        agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+        await agent.whenIdle()
+      }
+      expect(adapter.requests).toHaveLength(3)
+      const requests = adapter.requests.map(request => JSON.stringify(request.messages))
+      expect(requests[0]).toContain('fixture.docx')
+      const adapted = model === 'gemini-4-hydrogen'
+      expect(requests[0]?.includes('Word 交付以实际导出和 present 回执为准')).toBe(adapted)
+      expect(requests[1]?.includes('fixture.docx')).toBe(adapted)
+      expect(requests[2]?.includes('fixture.docx')).toBe(adapted)
+      const restored = agent.session.deriveMessages().flatMap(message => message.content.filter(block => block.type === 'file'))
+      expect(restored).toHaveLength(adapted ? 1 : 0)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it('does not restore a cached upload when the next admitted request provides a replacement path', async () => {
+    const ctx = new Context(), provider = 'muse-cloud-jubian', model = 'deepseek-v4-flash'
+    try {
+      await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(SystemPrompt)
+      await ctx.plugin(Tools); await ctx.plugin(NativeToolExecutor); await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] }).await()
+      await ctx.plugin(ExactQuery); await ctx.plugin(Recovery, config)
+      const query = vi.spyOn(ctx.sessionQuery, 'readSession')
+      const adapter = new MockAdapter([textResponse('第一轮'), textResponse('第二轮'), textResponse('第三轮')])
+      ctx.llm.registerAdapter([provider], adapter)
+      const agent = await ctx.agentLoop.create(SessionId('replacement-manuscript-source'), { provider, model }, { cwd: '/tmp' })
+      const original = createUserMessage({ source: { kind: 'user' }, content: [
+        { type: 'text', text: '修改剧本并整理成一份 Word 文档' },
+        { type: 'file', attachment: { attachmentId: AttachmentId(`sha256:${'c'.repeat(64)}`), name: 'old.docx', bytes: 66 } },
+      ] })
+      agent.followup(original)
+      await agent.whenIdle()
+      compactUpload(agent.session, original.id, provider, model)
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '继续' }] }))
+      await agent.whenIdle()
+      expect(query).toHaveBeenCalledTimes(2)
+      expect(JSON.stringify(adapter.requests[1]?.messages)).not.toContain('old.docx')
+      agent.model.select({ provider, model: 'gemini-4-hydrogen' })
+      const text = String.raw`继续，读 C:\QA\另一稿.docx`
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+      const messages = adapter.requests[2]?.messages ?? []
+      expect(messages.flatMap(message => message.content)).toContainEqual({ type: 'text', text })
+      expect(JSON.stringify(messages)).not.toContain('old.docx')
+      expect(agent.session.deriveMessages().flatMap(message => message.content).some(block => block.type === 'file')).toBe(false)
+    } finally { await ctx.fiber.dispose() }
+  })
+
+  it.each([
+    '帮我改写这个剧本 @"my source.docx"',
+    String.raw`根据 "C:\QA\剧本原稿.docx" 和 "D:\QA\对照表.docx" 改写这个剧本`,
+  ])('recognizes a local source or upload without a Word delivery instruction: %s', async (request) => {
+    const ctx = new Context(), provider = 'muse-cloud-jubian', model = 'gemini-4-hydrogen'
+    try {
+      await ctx.plugin(Llm); await ctx.plugin(Sessions); await ctx.plugin(SessionProjections); await ctx.plugin(SystemPrompt)
+      await ctx.plugin(Tools); await ctx.plugin(NativeToolExecutor); await ctx.plugin(AgentRegistry)
+      await ctx.plugin(AgentLoop, { agents: [] }).await()
+      await ctx.plugin(ExactQuery); await ctx.plugin(Recovery, config)
+      const adapter = new MockAdapter([textResponse('第一轮'), textResponse('第二轮'), textResponse('第三轮'), textResponse('第四轮')])
+      ctx.llm.registerAdapter([provider], adapter)
+      const agent = await ctx.agentLoop.create(SessionId('native-manuscript-source'), { provider, model }, { cwd: '/tmp' })
+      const followup = async (text: string) => {
+        agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+        await agent.whenIdle()
+      }
+      const notice = '判断是否缺文件，以工具返回的路径和错误为准。'
+      await followup('帮我改写这个剧本')
+      expect(JSON.stringify(adapter.requests[0]?.messages)).not.toContain(notice)
+      await followup(request)
+      const referenceRequest = adapter.requests[1]?.messages ?? []
+      expect(JSON.stringify(referenceRequest)).toContain(notice)
+      expect(JSON.stringify(referenceRequest)).toContain('Word 原稿可用 manuscript_revision 的 materials 读取。')
+      expect(referenceRequest.flatMap(message => message.content)).toContainEqual({ type: 'text', text: request })
+      expect(referenceRequest.flatMap(message => message.content).some(block => block.type === 'file')).toBe(false)
+      await followup('继续第3集')
+      expect(adapter.requests[2]?.messages.filter(message => message.content.some(block => block.type === 'text' && block.text.includes(notice))))
+        .toHaveLength(1)
+      const file = { type: 'file' as const, attachment: { attachmentId: AttachmentId(`sha256:${'b'.repeat(64)}`), name: 'new.docx', bytes: 50 } }
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '改写另外一份剧本' }, file] }))
+      await agent.whenIdle()
+      expect(JSON.stringify(adapter.requests[3]?.messages)).toContain(file.attachment.name)
+      expect(agent.session.deriveMessages().flatMap(message => message.content.filter(block => block.type === 'file'))).toEqual([file])
     } finally { await ctx.fiber.dispose() }
   })
 
