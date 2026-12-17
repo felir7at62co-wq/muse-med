@@ -47,6 +47,11 @@ it('checks provider episode identity against named packs before matching operato
     .toEqual({ modelId: 'demo', resolution: '480p' })
   expect(target({ storyboardName: 'EP08-P02', episodeCount: 7 })).toMatchObject({ episode: 8, pack: 2 })
   expect(target({ storyboardName: '院子', episodeCount: 8 })).toMatchObject({ episode: null })
+  const plain = { storyboardName: '分镜1', episodeId: 8888, episodeCount: 17, scriptName: '样例' }
+  expect(target(plain)).toMatchObject({ episode: 17, scriptName: '样例' })
+  expect(target(plain).pack).toBeUndefined()
+  expect(target({ ...plain, episodeId: null }).episode).toBeNull()
+  expect(target({ ...plain, episodeCount: null }).episode).toBeNull()
   expect(target({})).toMatchObject({ episode: null })
 })
 
@@ -2639,6 +2644,23 @@ describe('submit_video_batch', () => {
     expect(putCalls(provider).map(call => call.body?.id).sort()).toEqual([916953, 916954])
   })
 
+  it('separates default card names across episodes while retaining same-episode duplicate checks', async () => {
+    const { provider, directory } = await batch()
+    const client = clientFor(provider)
+    const review = { client, filter: { voice: false, sceneAndCast: false }, signal: new AbortController().signal, concurrency: 1 }
+    const cards = []
+    if (!provider.storyboards) throw new Error('Expected fixture inventory')
+    for (const [id, episodeCount] of [[916956, 17], [916957, 18], [916958, 17]] as const) {
+      provider.storyboards[String(id)] = { ...STORYBOARD, id, storyboardName: '分镜1', episodeId: episodeCount + 10000, episodeCount }
+      const preview = await prepareVideoMethod(client, ledger, { storyboard_id: id, project_dir: directory })
+      cards.push({ preview_path: String(preview.preview_path), idempotency_key: String(preview.idempotencyKey) })
+    }
+    const ready = await readVideoBatchPreviews(cards.slice(0, 2), 3, review)
+    expect(ready.map(item => paymentTarget(item.preview_path, item.preview).episode)).toEqual([17, 18])
+    await expect(readVideoBatchPreviews(cards, 3, review)).rejects.toThrow('多版候选')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
   it('defers a repeated role while independently submitting a different speaker and a silent shot', async () => {
     const { provider, items } = await batch(4, ['陆沉舟：「来了。」', '陆沉舟：「回家。」', '苏晚：「到了。」', '两人无声点头。'])
     const result = await submitVideoBatchMethod(clientFor(provider), ledger, { items })
@@ -3475,6 +3497,25 @@ describe('select_assets', () => {
       const records = await ledger.records()
       expect(records).toHaveLength(1)
       expect(records[0]).toMatchObject({ method: 'storyboard_select_assets', outcome: 'accepted', quoted_amount: null })
+    } finally { await local.close() }
+  })
+
+  it.each([false, true])('audits the last page of a large project before binding (duplicate: %s)', async (duplicate) => {
+    const tasks = Array.from({ length: 2014 }, (_, index) => ({ id: duplicate && index === 2013 ? 1 : index + 1,
+      scriptId: 2708, storyboardId: 999999, taskType: 1 }))
+    const pages: number[] = []
+    const provider: FakeProvider = { calls: [], storyboard: emptyStoryboard, tasks, subtasks: {},
+      taskPage: (page) => {
+        pages.push(page)
+        return { total: tasks.length, rows: tasks.slice((page - 1) * 100, page * 100) }
+      } }
+    const local = await localClientFor(provider)
+    try {
+      const attempt = selectAssetsMethod(local.client, ledger, { storyboard_id: 916953, selections, idempotency_key: 'long-audit' })
+      if (duplicate) await expect(attempt).rejects.toThrow(/Duplicate video task ID/u)
+      else await expect(attempt).resolves.toMatchObject({ status: 'applied', paid_requests: 0, verification: { matches: true } })
+      expect(putCalls(provider)).toHaveLength(duplicate ? 0 : 1)
+      expect(pages.filter(page => page === 21)).toHaveLength(duplicate ? 1 : 2)
     } finally { await local.close() }
   })
 

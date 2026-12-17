@@ -32,6 +32,7 @@ const archiveProof = z.object({ project: z.string().min(1), draft: z.string().mi
   sha256: z.string().regex(/^[a-f0-9]{64}$/u) })
 const stageRequest = z.object({ method: z.literal('stage_delivery'), project: z.string().min(1), episode: z.number().int().positive() })
 const batchFilter = z.object({ scriptId: z.number().int().positive().optional(), modelId: z.string().optional(),
+  title: z.string().optional(),
   voice: z.boolean(), sceneAndCast: z.boolean(), resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
   pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional(),
@@ -184,7 +185,7 @@ async function verifyChildProject(file: string, directory: string, target: Video
  * @param registered - Existing workspace roots known to the Host before the request.
  */
 export function captureEpisodeContext(root: string, sessionId: string, state: State, registered: readonly string[] = []): void {
-  if (!state.cwd || !state.grantId || state.retainBoundGrant
+  if (!state.cwd || !state.grantId || state.grantId !== state.messageId || state.retainBoundGrant
     || (!state.grant && !state.clarify && state.startEpisode === null && state.episodeCount === null)) return
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
   try {
@@ -240,7 +241,28 @@ function productionText(text: string): string {
   })
 }
 
+function assetCardProposal(text: string): z.infer<typeof proposalLimit> | undefined {
+  const order = text.replace(/\s+/gu, '').replace(/^【/u, '').replace(/[。!]+$/u, '')
+    .replace(/[,;]?】?,?(?:注意,?)?(?:这部剧)?(?:不用|无需|不要)转高清$/u, '').replace(/[,;]?】$/u, '')
+  const parts = order.split(/[,;]/u).filter(Boolean)
+  const tail = parts.at(-1)
+  if (tail && /^(?:随后|然后|再)?(?:把|将)?视频(?:片段)?下载(?:下来)?并剪辑成剪映草稿(?:[A-Za-z]:[\\/][^,;]+)?$/u.test(tail)) parts.pop()
+  const core = parts.join(',')
+  if (/[?？否不勿别]|暂停|取消|示例|引用|如果|等待|确认|预算|只做|先做|跳过|排除/u.test(core)) return
+  const prefix = /^(?:请|帮我)?(?:在剧变[-—]([\p{L}\d·_]{2,48})的)?(第?\d+集?(?:[-–—~至到]第?\d+集)?)(?:当中|中)?,?/u.exec(core)
+  if (!prefix) return
+  const cards = /^(?:把|将)?(?:有?所有|全部)?(?:已?放入|已绑定|已添加|有)(?:资产|素材)的(?:提示词卡片|分镜卡片?|卡片)(?:都|全部)?(?:提交)?生成视频$/u
+  if (!cards.test(core.slice(prefix[0].length))) return
+  const selection = episodeOrder(String(prefix[2]), 'limit')
+  if (!selection) return
+  return { ...selection, pack: null, filtered: { voice: false, sceneAndCast: false, ...(prefix[1] ? { title: prefix[1] } : {}) } }
+}
+
 function filteredProposal(text: string): z.infer<typeof proposalLimit> | undefined {
+  if (text.length <= 4096) {
+    const proposal = assetCardProposal(text)
+    if (proposal) return proposal
+  }
   if (text.length > 4096 || /[?？“”"'‘’]|不|勿|别|先|禁止|取消|暂停|等待|确认|假如|如果|报价|预览|示例|询价/u.test(text)) return
   const bound = /(?:已经?|都已)?绑(?:定好?|好)/u
   const unmade = /(?:尚未|未|还没|没有|没)生成/u
@@ -326,6 +348,13 @@ function command(text: string): Grant | null {
     ? { kind: 'episodes', first, last: first, pack } : null
 }
 
+function episodeBudget(clause: string): number | undefined {
+  const match = /^(?:每集|单集)(?:(?:基础)?视频)?预算(?:上限(?:为)?|不超过|最多)?\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
+  if (!match) return
+  const cents = Number(match[1]) * 100 + Number((match[2] ?? '').padEnd(2, '0'))
+  return Number.isSafeInteger(cents) && cents > 0 ? cents : undefined
+}
+
 function naturalEpisodeOrder(text: string): Grant | undefined {
   const clauses = text.split(/[。,;\n]/u).map(clause => clause.trim()).filter(Boolean)
   let action = clauses.shift()?.replace(/^(?:请|麻烦)(?:你)?\s*/u, '') ?? ''
@@ -359,11 +388,9 @@ function naturalEpisodeOrder(text: string): Grant | undefined {
     if (clause === modelClause || /^(?:交付成片(?:(?:和|与|及|、)(?:同版)?(?:剪映)?草稿)?|(?:不|无需)转高清)$/u.test(clause)) continue
     if (clause === '人工终审后正式交付') continue
     if (episodeBudgetCents !== undefined && /^(?:含(?:合理)?返工|(?:合理)?返工包含在内)$/u.test(clause)) continue
-    const budget = /^(?:每集|单集)(?:(?:基础)?视频)?预算(?:上限(?:为)?|不超过|最多)?\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
-    if (budget && episodeBudgetCents === undefined) {
-      const cents = Number(budget[1]) * 100 + Number((budget[2] ?? '').padEnd(2, '0'))
-      if (!Number.isSafeInteger(cents) || cents < 1) return
-      episodeBudgetCents = cents
+    const budget = episodeBudget(clause)
+    if (budget !== undefined && episodeBudgetCents === undefined) {
+      episodeBudgetCents = budget
       continue
     }
     if (serialDelivery === undefined) {
@@ -396,9 +423,11 @@ function countInstruction(text: string, state: State): Pick<State, 'grant' | 'st
   const requested = count.exec(rest) ?? (state.grant || state.startEpisode !== null || start
     ? /^(?:本次|这次|本轮)?(?:只要|最多|至多)(前?)(\d+)集$/u.exec(rest) : null)
   if ((!start || rest) && !requested) return
-  const plan = state.grant?.kind === 'episodes' && state.grant.pack === null
-    && (state.projectId !== null || state.grant.boundProjectRequired) ? state.grant : undefined
   const namedFirst = requested?.[1] === '前'
+  const plan = state.grant?.kind === 'episodes' && (namedFirst || start
+    || state.grant.pack === null && (state.projectId !== null || state.grant.boundProjectRequired)) ? state.grant : undefined
+  // A relative prefix cannot replace a card, retry or frozen series assignment with a fresh interval.
+  if (namedFirst && state.grant && !plan) return { grant: null, startEpisode: null, episodeCount: null, scopeSourceId: null }
   const first = start ? episodeNumber(String(start[1])) : state.startEpisode ?? plan?.first ?? (namedFirst ? 1 : null)
   const size = requested ? episodeNumber(String(requested[2])) : state.episodeCount
   if (first === undefined || size === undefined) return { grant: null, startEpisode: null, episodeCount: null, scopeSourceId: null }
@@ -442,7 +471,12 @@ function handoverOrder(raw: string): { projectId: number; grant: Grant } | undef
   if (submit) return { projectId, grant: { ...scope, directory: folder, model } }
 }
 
-function productionBrief(text: string): { projectId: number; grant: Grant } | undefined {
+function excludedEpisode(clause: string): number | undefined {
+  const match = /^(?:第(\d+)集(?:(?:我|我们)(?:自己|手动)(?:做|制作)|不做)|(?:跳过|暂停|取消)第(\d+)集)[。.!！]?$/u.exec(clause)
+  return match ? episodeNumber(String(match[1] ?? match[2])) : undefined
+}
+
+function productionBrief(text: string): { projectId: number; grant: Grant; excluded: number[] } | undefined {
   const t = text.normalize('NFKC')
   if (/^(?:请)?(?:分析|检查|看看|阅读|总结|复述|假设|如果|引用|示例)|```/u.test(t.trim())
     || !/(?:^|[。\n])实际付费生成已经授权[。\n]/u.test(t)
@@ -470,7 +504,27 @@ function productionBrief(text: string): { projectId: number; grant: Grant } | un
     .test(unquoted)
   const sequence = serialClause?.[1]?.split(/[、,]/u).map(Number)
   if (sequence && (sequence.length !== last - first + 1 || sequence.some((n, index) => n !== first + index))) return
-  return { projectId, grant: { kind: 'episodes', first: start, last: start + (length - 1), pack: null,
+  let lower = start, upper = start + (length - 1), episodeBudgetCents: number | undefined
+  const excluded = new Set<number>()
+  for (const part of unquoted.split(/[。,;\n]/u)) {
+    const clause = part.trim().replace(/^(?:本轮|本次|这次)\s*/u, '')
+    const skip = excludedEpisode(clause)
+    if (skip !== undefined) excluded.add(skip)
+    else if (/^(?:先[只仅]?|只|仅)(?:做|制作|生成)\s*第/u.test(clause)) {
+      const limit = command(clause)
+      if (limit?.kind !== 'episodes' || limit.only || limit.pack !== null
+        || limit.first < lower || limit.last > upper) return
+      lower = limit.first
+      upper = limit.last
+    } else if (/预算/u.test(clause)) {
+      if (episodeBudgetCents !== undefined) return
+      episodeBudgetCents = episodeBudget(clause)
+      if (episodeBudgetCents === undefined) return
+    } else if (/暂停|取消|跳过|暂缓|撤销|停止|不做|自己做|手动做|(?:只|仅|先)(?:做|制作|生成)\s*第|[?？]/u.test(clause)) return
+  }
+  if ((serialClause || serialHandoff || candidateHandoff) && lower !== start) return
+  return { projectId, excluded: [...excluded], grant: { kind: 'episodes', first: lower, last: upper, pack: null,
+    ...(episodeBudgetCents === undefined ? {} : { episodeBudgetCents }),
     ...(serialClause || serialHandoff ? { serialDelivery: true as const }
       : candidateHandoff ? { serialDelivery: 'candidate' as const } : {}) } }
 }
@@ -610,19 +664,28 @@ function continuationEpisode(text: string): number | undefined {
   if (Number.isSafeInteger(episode) && episode > 0) return episode
 }
 
-function preservesVideoIntent(text: string, active: boolean): boolean {
+function preservesVideoIntent(text: string, grant: Grant | null): boolean {
   if (/^(?:继续|继续制作|继续刚才的任务|continue)[。.!！]?$/iu.test(text)) return true
-  const clauses = text.replace(/^不打[断斷]你?[\s,]*/u, '').replace(/^(?:请问|請問|想?问1下)[\s,]*/u, '')
-    .split(/[\n,、。.!?~;…]+/u).map(value => value.trim()).filter(Boolean)
+  const active = grant !== null
+  const message = text.replace(/^不打[断斷]你?[\s,]*/u, '').replace(/^(?:请问|請問|想?问1下)[\s,]*/u, '')
+  const clauses = message.split(/[\n,、。.!?~;…]+/u).map(value => value.trim()).filter(Boolean)
   if (!clauses.length) return false
   const status = /^(?:现在|現在|目前|当前|當前)?(?:什么进度|進度|进度|到哪1?步|还有多久|還有多久|还要多久|還要多久|怎么样|怎麼樣)(?:呢|如何|怎么样|怎麼樣|到哪)?了?$/u
   const wording = /^(?:我)?(?:这样|这么|這樣|這麼)(?:说|說|写|寫|发|發)?(?:行不行|可不可以|行吗|行嗎|对吗|對嗎|可以了?[吗嗎]|能[识識][别別][吗嗎])$/u
   const feedback = /^(?:你?收到(?:了?[吗嗎]|没|沒)|能正常提交[吗嗎]|好[的哒]?|收到|明白了?|谢谢你?|謝謝你?|辛苦了)$/u
   const english = /^(?:how(?:'s| is) (?:it going|the progress)|any updates?|is (?:this|that) (?:ok|okay|fine)|thanks?|thank you)$/iu
   const japanese = /^(?:これで(?:いい|大丈夫)ですか|進捗はどうですか)$/u
-  const progress = /^(?:第\s*\d+\s*集\s*)?(?:现在|目前|当前)?(?:做到哪(?:里|1步)?了?|做得怎么样了?|还有几集没做完)(?:呢|啊)?$/u
-  return clauses.every(clause => status.test(clause)
-    || active && (progress.test(clause) || wording.test(clause) || feedback.test(clause) || english.test(clause) || japanese.test(clause)))
+  const progress = /^(?:做到哪(?:里|1步)?了?|做得怎么样了?|还有几集没做完|还需要多长时间|(?:预计)?什么时候能?(?:做完|交付)|(?:已经)?花了多少(?:钱)?|费用是?多少|费用和剩余时间分别是多少)(?:呢|啊)?$/u
+  // Delivery notes change no generation parameters and confer no separate payment permission.
+  const delivery = /^(?:(?:加上?|补上?)(?:字幕|配乐)|字幕用白色黑边|成片要高清|(?:不用|无需|不)转高清|配乐(?:轻1点|音量调低)|(?:字幕|高清|配乐)(?:[、和及](?:字幕|高清|配乐))*也?补上)$/u
+  const notes = message.replace(/^(?:继续原计划|补充1下),\s*/u, '').replace(/[。!]$/u, '').replace(/,\s*其他不变$/u, '')
+  if ((grant?.kind === 'episodes' || grant?.kind === 'project')
+    && notes.split(/[。,;!\n]+/u).every(note => delivery.test(note.trim()))) return true
+  return clauses.every((clause) => {
+    const query = active ? clause.replace(/^第\s*\d+\s*集\s*/u, '') : clause
+    return status.test(query) || active && (progress.test(query.replace(/^(?:现在|目前|当前)/u, ''))
+      || wording.test(clause) || feedback.test(clause) || english.test(clause) || japanese.test(clause))
+  })
 }
 
 function episodeBatch(text: string) {
@@ -641,7 +704,7 @@ function episodeBatch(text: string) {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 21,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 23,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -673,7 +736,7 @@ export const paidVideoIntent = {
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? productionText(part.text) : ''
-    if (blocks.length === 1 && preservesVideoIntent(text, state.grant !== null)) return state
+    if (blocks.length === 1 && preservesVideoIntent(text, state.grant)) return state
     const resume = blocks.length === 1 ? continuationEpisode(text) : undefined
     if (resume !== undefined && state.grant?.kind === 'episodes' && selectedEpisode(state.grant, resume)) {
       return { ...state, messageId: event.data.id, grant: { ...state.grant, only: [resume] } }
@@ -681,14 +744,17 @@ export const paidVideoIntent = {
     if (/^(?:那(?:就|你)|就)\s*提交(?:吧|啊|呀|了吧)?[。.!！]?$/u.test(text) && state.grant !== null) {
       return { ...state, messageId: event.data.id, retainBoundGrant: true }
     }
-    const exclusion = /^(?:第(\d+)集(?:我|我们)(?:自己|手动)(?:做|制作)|(?:跳过|暂停)第(\d+)集)[。.!！]?$/u.exec(text)
-    if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, Number(exclusion[1] ?? exclusion[2])])],
+    const question = text.lastIndexOf('?')
+    const exclusion = excludedEpisode(question >= 0 && preservesVideoIntent(text.slice(0, question), state.grant)
+      ? text.slice(question + 1).trim() : text)
+    if (exclusion) return { ...state, excluded: [...new Set([...state.excluded, exclusion])],
       human: true, messageId: event.data.id, clarify: false, startEpisode: null, episodeCount: null }
     const count = countInstruction(text, state)
     if (count && 'limited' in count) return { ...state, grant: count.limited, messageId: event.data.id }
     if (count) return { ...state, ...count, human: true, messageId: event.data.id, interrupted: false,
       grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
-    const brief = productionBrief(text) ?? (!extra && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
+    const production = productionBrief(text)
+    const brief = production ?? (!extra && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
     const outputClause = /^(?:跑完|完成|生成)(?:之后|以后|后)?你?(?:把|将)?(?:视频|成片)下载(?:下来)?(?:放进|放到|保存到)?.*$/u
@@ -702,8 +768,30 @@ export const paidVideoIntent = {
     const quantity = Number(counted?.[1])
     const countToReview = batch?.count ?? (quantity > 0 && Number.isSafeInteger(quantity) ? quantity : null)
     const scope = ready ?? brief?.grant ?? command(text) ?? naturalEpisodeOrder(text) ?? null
+    const prior = state.grant
+    // “先跑26p2” can start a distinct pack after a standalone episode. Keep all scoped continuations restricted.
+    const newPack = scope?.kind === 'episodes' && scope.pack !== null && prior?.kind === 'episodes'
+      && prior.first === prior.last && prior.pack === null && !prior.only && !prior.boundProjectRequired
+      && state.projectId === null && state.scopeSourceId === null && !state.excluded.length && !state.retainBoundGrant
+    if (!brief && prior?.kind === 'episodes' && scope?.kind === 'episodes' && !scope.projectName
+      && (/只|仅|继续|接着/u.test(text) || !newPack && /先/u.test(text) || scope.first >= prior.first && scope.last <= prior.last)) {
+      // A narrower selection keeps the original project, exclusions, model, ceiling and delivery gates.
+      const only = scope.only?.filter(episode => selectedEpisode(prior, episode)) ?? prior.only
+      if (scope.first >= prior.first && scope.last <= prior.last
+        && (prior.pack === null || scope.pack === null || prior.pack === scope.pack)
+        && (!prior.serialDelivery || scope.first === prior.first
+          && (!scope.serialDelivery || scope.serialDelivery === prior.serialDelivery))
+        && (!scope.model || !prior.model
+          || scope.model.modelId === prior.model.modelId && scope.model.resolution === prior.model.resolution)) {
+        const cap = Math.min(prior.episodeBudgetCents ?? Infinity, scope.episodeBudgetCents ?? Infinity)
+        return { ...state, messageId: event.data.id, grant: { ...prior, ...scope,
+          pack: scope.pack ?? prior.pack, ...(prior.model ? { model: prior.model } : {}),
+          ...(only ? { only } : {}), ...(Number.isFinite(cap) ? { episodeBudgetCents: cap } : {}) } }
+      }
+      return { ...state, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
+    }
     return { ...state, human: true, grant: scope, interrupted: !scope && state.grant !== null,
-      projectId: brief?.projectId ?? null, excluded: [], retainBoundGrant: false,
+      projectId: brief?.projectId ?? null, excluded: production?.excluded ?? [], retainBoundGrant: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       messageId: event.data.id, grantId: event.data.id, clarifyCount: countToReview,
       clarify: resume !== undefined && !scope
@@ -725,7 +813,10 @@ function selectedEpisode(scope: Pick<z.infer<typeof proposalLimit>, 'first' | 'l
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
   if (typeof state.clarify === 'object' && state.clarify.requestedModelId
     && target.model?.modelId !== state.clarify.requestedModelId) return false
-  const filter = typeof state.clarify === 'object' && state.clarify.filtered
+  const filter = typeof state.clarify === 'object' ? state.clarify.filtered : undefined
+  if (filter?.title && filter.title !== productionText(target.scriptName ?? basename(win32.basename(target.projectDir))).replace(/\s+/gu, '')) {
+    return false
+  }
   if (filter && (!target.model || filter.scriptId !== undefined && filter.scriptId !== target.scriptId
     || filter.modelId !== undefined
       && (target.model.modelId !== filter.modelId || target.model.resolution !== filter.resolution))) return false
@@ -739,6 +830,7 @@ export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<stri
 
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
+  scriptName?: string
   projectDir: string
   scriptId: number
   key?: string

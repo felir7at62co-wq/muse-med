@@ -353,8 +353,9 @@ export async function checkBudget(input: {
     const from = quoteCents === null ? '按授权文件里的估算' : '按报价'
     return { status: 'refused', ...base,
       reason: `本次${from}每笔 ${(chargeCents / 100).toFixed(2)} ${entry.unit}、共 ${count} 笔，`
-        + `而已结算 ${(summary.settled / 100).toFixed(2)}、在途 ${(summary.reserved / 100).toFixed(2)}，`
+        + `已受理报价占账 ${(summary.settled / 100).toFixed(2)}、在途预留 ${(summary.reserved / 100).toFixed(2)}，`
         + `合计将超过项目 ${String(scriptId)} 的授权上限 ${(limitCents / 100).toFixed(2)} ${entry.unit}。`
+        + '占账按报价或估算计算，实扣以供应商账单为准。'
         + '额度不足时用 ask_user_question 确认新的项目总额度；用户已明确金额时，使用 jubian_budget 更新并回读，不修改配置文件或重复询问。' }
   }
   return { status: 'authorized', ...base, reason: '',

@@ -291,12 +291,15 @@ describe('checkBudget', () => {
       .toMatchObject({ status: 'refused', reservedCents: 800 })
   })
 
-  it('refuses when the settled spend plus this quote passes the limit', async () => {
+  it('counts accepted quotes against the limit without presenting them as provider charges', async () => {
     const { ledger, authorizationPath } = await fixture(AUTHORIZED)
     await record(ledger, { key: 'a', scriptId: 2708, amount: '9.50', unit: 'CNY', settle: 'accepted' })
     const decision = await checkBudget({ ledger, method: 'image_generate', scriptId: 2708,
       quote: { amount: '1.00', unit: 'CNY' }, authorizationPath })
-    expect(decision.status).toBe('refused')
+    expect(decision).toMatchObject({ status: 'refused', settledCents: 950, reservedCents: 0 })
+    expect(decision.reason).toContain('已受理报价占账 9.50、在途预留 0.00')
+    expect(decision.reason).toContain('实扣以供应商账单为准')
+    expect(decision.reason).not.toContain('已结算')
     expect(decision.reason).toContain('授权上限')
   })
 

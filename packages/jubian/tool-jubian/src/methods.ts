@@ -1193,8 +1193,12 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         }
       }
       const { tasks, evidence } = await readPage(num)
-      return { tasks: { ...tasks, ...evidence, scope, project_complete: taskType === undefined && evidence.complete },
-        guidance: 'tasks.rows 仅是本页；scope.task_type=null 表示没有按任务类型筛选。'
+      const consistent = tasks.rows.length <= size && new Set(tasks.rows.map(row => row.task_id)).size === tasks.rows.length
+        && tasks.rows.every(row => row.script_id === scriptId && (taskType === undefined || row.task_type === taskType))
+      const complete = evidence.complete && consistent
+      return { tasks: { ...tasks, ...evidence, scope, complete, project_complete: taskType === undefined && complete },
+        guidance: (consistent ? '' : '本页任务清单可能不完整，请检查重复编号、项目归属、类型筛选和分页大小。')
+          + 'tasks.rows 仅是本页；scope.task_type=null 表示没有按任务类型筛选。'
           + 'total_verified 和 complete 仅说明 scope 范围内的提供方列表；按类型筛选时 project_complete 恒为 false，'
           + '该类型为空不能说明项目没有任务。未按类型筛选且本次完整，也仅覆盖提供方本次返回的项目列表，不保证保留全部历史；已知任务 ID 仍须单独回读。'
           + '未读完所有页前，不能把未找到某集或某卡当作从未生成。'
