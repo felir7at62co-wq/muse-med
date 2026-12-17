@@ -34,6 +34,7 @@ async function fixture(options: {
   reportTool?: 'video_inspect' | 'video_source_review'
   characterChecks?: CharacterChecks
   decodedTime?: number
+  delegated?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-source-qa-consumer-')), ctx = new Context()
   fixtures.push({ ctx, root })
@@ -43,7 +44,10 @@ async function fixture(options: {
   const readReviews = await installReviewState(ctx)
   const verifySourceQa = await createVideoSourceQaVerifier(ctx)
   const verifyObservations = await createVideoObservationVerifier(ctx)
-  const session = ctx.sessions.create(SessionId(randomUUID()))
+  const parent = options.delegated === true ? ctx.sessions.create(SessionId(randomUUID())) : undefined
+  const session = ctx.sessions.create(SessionId(randomUUID()), parent === undefined ? undefined : {
+    meta: { origin: 'subagent', parentSession: parent.id },
+  })
   const mediaPath = join(root, 'source.mp4'), ocrPath = join(root, 'ocr.json'), inspectionPath = join(root, 'review.json')
   await writeFile(mediaPath, 'consumer fixture source bytes')
   const source = await ctx.fs.resolve(mediaPath, { cwd: root })
@@ -57,10 +61,10 @@ async function fixture(options: {
       observation: { visible: '测试画面中的人物站在门口', change: '人物转头', uncertainty: '',
         ...options.characterChecks === undefined ? {} : { character_checks: options.characterChecks } } }] }
   saveReview(readReviews, session, review)
-  const issue = (name: string, value: Record<string, JsonValue>, isError = false) => {
+  const issue = (name: string, value: Record<string, JsonValue>, isError = false, owner = session) => {
     const callId = ToolCallId(randomUUID())
-    session.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{}' })
-    session.append('tool/result', { turn: 1, step: 1, meta: { [TOOL_BODY_META_KEY]: value }, message: createToolResultMessage({ callId,
+    owner.append('tool/call', { turn: 1, step: 1, callId, name, arguments: '{}' })
+    owner.append('tool/result', { turn: 1, step: 1, meta: { [TOOL_BODY_META_KEY]: value }, message: createToolResultMessage({ callId,
       content: [{ type: 'text', text: JSON.stringify(value) }], isError }) }, { surfaceOp: 'append' })
   }
   await writeFile(ocrPath, '{"scan_status":"complete"}')
@@ -77,7 +81,7 @@ async function fixture(options: {
   const observation: VideoObservationEvidenceBinding = { mediaPath, mediaSha256: binding.mediaSha256,
     inspectionPath, inspectionSha256: binding.inspectionSha256, sessionId: session.id, reviewId: review.id }
   const verifyObservation = (value = observation) => verifyObservations(session, value, new AbortController().signal)
-  return { ctx, root, session, review, binding, readReviews, verify, verifySourceQa, issue,
+  return { ctx, root, parent, session, review, binding, readReviews, verify, verifySourceQa, issue,
     observation, verifyObservation, verifyObservations }
 }
 
@@ -97,7 +101,7 @@ it('rechecks issued OCR and review files in another worker, retaining project an
   await expect(f.verifySourceQa(child, binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
   const other = f.ctx.sessions.create(SessionId('no-issuance'))
   await expect(f.verifySourceQa(worker, { ...binding, sessionId: other.id }, signal)).rejects.toThrow('SOURCE_QA_REVIEW')
-  await expect(f.verifySourceQa(worker, { ...binding, sessionId: child.id }, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  await expect(f.verifySourceQa(worker, { ...binding, sessionId: child.id }, signal)).rejects.toThrow('SOURCE_QA_REVIEW')
   const get = f.ctx.sessions.get.bind(f.ctx.sessions)
   vi.spyOn(f.ctx.sessions, 'get').mockImplementation(id => id === f.session.id ? undefined : get(id))
   await expect(f.verifySourceQa(worker, binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
@@ -107,6 +111,38 @@ it('rechecks issued OCR and review files in another worker, retaining project an
   expect(inspect).toHaveBeenCalled()
   await appendFile(binding.inspectionPath, 'changed')
   await expect(f.verifySourceQa(worker, binding, signal)).rejects.toThrow('SOURCE_QA_ARTIFACT')
+})
+
+it('accepts its own delegated reviewer after it detaches and still verifies its exact evidence', async () => {
+  const f = await fixture({ delegated: true }), signal = new AbortController().signal
+  if (f.parent === undefined) throw new Error('Missing parent fixture')
+  const binding = { ...f.binding, project: f.root }
+  await expect(f.verifySourceQa(f.parent, binding, signal)).resolves.toBeUndefined()
+  await expect(f.verifySourceQa(f.parent, f.binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+  const unrelated = f.ctx.sessions.create(SessionId('unrelated-production'))
+  await expect(f.verifySourceQa(unrelated, binding, signal)).rejects.toThrow('SOURCE_QA_SESSION')
+
+  const get = f.ctx.sessions.get.bind(f.ctx.sessions)
+  vi.spyOn(f.ctx.sessions, 'get').mockImplementation(id => id === f.session.id ? undefined : get(id))
+  f.ctx.provide('sessionQuery', {
+    inspectSession: async <T>(id: SessionId, read: (session: Session) => T) => id === f.session.id
+      ? read(Session.create(f.session.id, f.session.snapshotEvents(), f.session.header)) : undefined,
+  } as never)
+  await expect(f.verifySourceQa(f.parent, binding, signal)).resolves.toBeUndefined()
+  await appendFile(binding.inspectionPath, 'altered after the delegated review')
+  await expect(f.verifySourceQa(f.parent, binding, signal)).rejects.toThrow('SOURCE_QA_ARTIFACT')
+})
+
+it('binds OCR issued by the parent to its direct reviewer, without accepting third-party OCR', async () => {
+  const f = await fixture({ delegated: true, ocr: false }), signal = new AbortController().signal
+  if (f.parent === undefined) throw new Error('Missing parent fixture')
+  const binding = { ...f.binding, project: f.root }
+  const ocr = { path: binding.mediaPath, source_version: f.review.source_version,
+    raw_json_path: binding.ocrPath, raw_json_sha256: binding.ocrSha256 }
+  f.issue('video_ocr', ocr, false, f.ctx.sessions.create())
+  await expect(f.verifySourceQa(f.parent, binding, signal)).rejects.toThrow('SOURCE_QA_OCR')
+  f.issue('video_ocr', ocr, false, f.parent)
+  await expect(f.verifySourceQa(f.parent, binding, signal)).resolves.toBeUndefined()
 })
 
 it.each([
