@@ -9,6 +9,20 @@ const note='数据站只查已收录的作品。结果不代表可下载，也�
 const plain=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const boardNote='榜单工具读的是管理台和 Muse 看到的同一份数据，只读已采集的，不发起采集。';
 const pageField={type:'integer',minimum:1,maximum:100000,description:'从 1 起的页码，默认 1'};
+const adxDate={type:'string',pattern:'^20\\d{2}-\\d{2}-\\d{2}$'};
+const adxWindow={
+ windowDays:{type:'integer',enum:[7,30],description:'天数，7 或 30，默认 7'},
+ endDate:{...adxDate,description:'截止北京日期 YYYY-MM-DD，默认今天'},
+ page:pageField,limit:{type:'integer',minimum:1,maximum:10,description:'每页 1–10 条，默认 5'},
+};
+const ADX_TOPICS=[
+ {name:'data_station_adx_themes',tool:'adxThemes',title:'读 ADX 题材',
+  description:'看已采集的 ADX 题材、去重作品数、每日榜单覆盖和方向依据。缺失或存疑日期不计零，单日热力按原单位分列。用 themes 中的 id 查题材下作品。',
+  properties:{...adxWindow,direction:{type:'string',enum:['hit'],description:'填 hit 只看命中选题方向的题材，省略看全部'}}},
+ {name:'data_station_adx_theme_works',tool:'adxThemeWorks',title:'读 ADX 题材下的作品',
+  description:'按题材和相同日期范围查 ADX 作品、原标签依据和每次上榜的名次。作品编号保留字符串，热力值保留来源原文，不能推算播放量或收入。',
+  required:['topicId'],properties:{...adxWindow,topicId:{type:'string',pattern:'^[a-z0-9-]{1,120}$',description:'data_station_adx_themes 返回的题材 id'}}},
+];
 /** Board reads: each is the console's Muse read ability of the same data, so Muse, the console page and an agent see the same rows. */
 const BOARDS=[
  {name:'data_station_board',tool:'board',title:'读数据站平台榜单',
@@ -21,9 +35,10 @@ const BOARDS=[
    board:{type:'string',minLength:1,maxLength:200,description:'榜名；不填是该平台的默认榜'},
   }},
  {name:'data_station_adx_board',tool:'adx',title:'读 ADX 短剧热力榜',
-  description:'读数据站最后一版完整的 ADX 短剧热力日榜（市场数据，不含自营消耗），不发起采集。热力值是 ADX 给的原文（如 2w），不是播放量也不是金额，只在这张榜里比高低。'
-   +'带榜单日期 date、采集时间 collectedAt、距今天数 daysOld；lastCollection 是最近一次采集的结果，失败时仍给最后一版完整的榜。',
+  description:'读指定日期或最新完整的 ADX 短剧热力日榜，不发起采集。热力值保留 ADX 原文（如 2w），不能换算播放量或金额。'
+   +'previousDate 是更早的完整榜日期。指定日期没有完整榜时返回 not-synced。lastCollection 是全站最近一次 ADX 采集的结果。',
   properties:{
+   date:{...adxDate,description:'指定北京日期 YYYY-MM-DD，省略时读最新完整榜'},
    q:{type:'string',maxLength:100,description:'在剧名和标签里找；不填从第 1 名往下'},
    page:pageField,limit:{type:'integer',minimum:1,maximum:50,description:'每页几部，默认 20'},
   }},
@@ -37,11 +52,16 @@ const BOARDS=[
    date:{type:'string',pattern:'^20\\d{2}-\\d{2}-\\d{2}$',description:'哪一天的榜，北京日期 YYYY-MM-DD；不填是最新一次。往前翻用 previousPeriod'},
   }},
 ];
-function boardTools(search){
- return BOARDS.map(({name,tool,title,description,properties})=>({name,title,scope,description,
+function boardTools(search,definitions=BOARDS){
+ return definitions.map(({name,tool,title,description,properties,required})=>({name,title,scope,description,
   annotations:{readOnlyHint:true,openWorldHint:false},
-  inputSchema:{type:'object',additionalProperties:false,properties},
+  inputSchema:{type:'object',additionalProperties:false,properties,...required?{required}:{}},
   async run(args,{account,grantId,stationIdentity}){
+   if(tool==='adx'||tool==='adxThemes'||tool==='adxThemeWorks'){
+    const day=args.date??args.endDate;
+    if(day&&(!Number.isFinite(Date.parse(day))||!new Date(day).toISOString().startsWith(day)))throw refuse('invalid_request','请提供有效的北京日期。');
+    if(args.windowDays!==undefined&&![7,30].includes(args.windowDays))throw refuse('invalid_request','天数只能是 7 或 30。');
+   }
    try{
     const result=await search.board(account.id,{tool,args},{username:stationIdentity?.username,connection:grantId});
     if(!plain(result))throw Error();
@@ -83,6 +103,9 @@ function stationTools(search){
  // replaced after the gateway started (a deploy restarting the gateway first) adds them without restarting the gateway.
  if(typeof search.board==='function')groups.push({scope,note:boardNote,tools:boardTools(search),
   available:async context=>(typeof search.boards!=='function'||await search.boards())&&(!available||await available(context)),...offered});
+ if(typeof search.board==='function'&&typeof search.adxTopics==='function')groups.push({scope,
+  note:'先查 ADX 题材，再用返回的 id 和同一日期范围查作品。缺失或存疑的日期不计零。',tools:boardTools(search,ADX_TOPICS),
+  available:async context=>await search.adxTopics()&&(!available||await available(context)),...offered});
  return groups;
 }
 

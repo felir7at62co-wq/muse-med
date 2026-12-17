@@ -2,8 +2,30 @@
 
 import ipaddress
 import os
+import re
 import subprocess
 import sys
+
+TUNNEL = 'tun0'
+UPLINK = 'eth0'
+
+
+def route_device(route):
+    """Accept a single unicast route on a known container interface."""
+    devices = re.findall(r'(?:^|\s)dev\s+(\S+)', route)
+    if devices not in ([TUNNEL], [UPLINK]) or re.search(
+            r'(?:^|\s)(?:local|broadcast|blackhole|unreachable|prohibit|throw|multicast)(?:\s|$)', route):
+        raise ValueError('invalid route')
+    return devices[0]
+
+
+def split_default(routes):
+    """Require an uplink default and exclude OpenVPN's two half-defaults."""
+    rows = [line.split() for line in routes.splitlines() if line.strip()]
+    defaults = [row for row in rows if row[0] in ('default', '0.0.0.0/0')]
+    halves = {'0.0.0.0/1', '128.0.0.0/1'}
+    return (len(defaults) == 1 and route_device(' '.join(defaults[0])) == UPLINK
+            and not any(row[0] in halves for row in rows))
 
 
 def apply(host_namespace, address, port):
@@ -23,8 +45,8 @@ def apply(host_namespace, address, port):
         ['iptables', '-A', 'OUTPUT', '-o', 'lo', '-d', '127.0.0.1/32', '-j', 'ACCEPT'],
         ['iptables', '-A', 'INPUT', '-i', 'lo', '-s', '127.0.0.1/32', '-j', 'ACCEPT'],
         ['iptables', '-A', 'INPUT', '-m', 'conntrack', '--ctstate', 'ESTABLISHED,RELATED', '-j', 'ACCEPT'],
-        ['iptables', '-A', 'OUTPUT', '-o', 'tun0', '-j', 'ACCEPT'],
-        ['iptables', '-A', 'OUTPUT', '-o', 'eth0', '-p', 'tcp', '-d', address, '--dport', str(port),
+        ['iptables', '-A', 'OUTPUT', '-o', TUNNEL, '-j', 'ACCEPT'],
+        ['iptables', '-A', 'OUTPUT', '-o', UPLINK, '-p', 'tcp', '-d', address, '--dport', str(port),
          '-m', 'owner', '--uid-owner', '0', '-j', 'ACCEPT'],
     ]
     for command in commands:

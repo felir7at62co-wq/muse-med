@@ -1,6 +1,7 @@
 /** Isolated ADX ranking snapshots and collection outcomes. */
 import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
+import type { AdxBoardResponse } from '../../shared/adx.ts';
 import { adxSnapshotSchema, type AdxRun, type AdxSnapshot } from './contract.ts';
 
 /** A previously used run ID was submitted with different data. */
@@ -103,12 +104,20 @@ export class AdxStore {
       latestBoardDate: latest?.date ?? null, latestObservedAt: latest?.observed ?? null };
   }
 
-  /** Return the newest complete board and the latest attempt independently. */
-  async board(): Promise<{ configured: boolean; latest: AdxSnapshot | null; lastAttempt: { status: string; reason: string | null; finishedAt: string; detail: AdxRunDetail | null } | null }> {
-    const latest = (await this.database.query<{ snapshot: AdxSnapshot }>(`SELECT snapshot FROM adx_runs WHERE status='complete'
-      ORDER BY board_date DESC, observed_at DESC, run_id DESC LIMIT 1`)).rows[0]?.snapshot ?? null;
+  /**
+   * @param date Optional Beijing board date, matched exactly even when only suspect runs exist.
+   * @returns One complete snapshot, its earlier available date, and the latest attempt across all dates.
+   */
+  async board(date?: string): Promise<AdxBoardResponse> {
+    const row = (await this.database.query<{ snapshot: AdxSnapshot | null; previous_date: string | null }>(`
+      WITH target AS (SELECT COALESCE($1::date, (SELECT max(board_date) FROM adx_runs WHERE status='complete')) AS day)
+      SELECT (SELECT snapshot FROM adx_runs WHERE status='complete' AND board_date=target.day
+        ORDER BY observed_at DESC, run_id DESC LIMIT 1) AS snapshot,
+        (SELECT max(board_date)::text FROM adx_runs WHERE status='complete' AND board_date<target.day) AS previous_date
+      FROM target`, [date ?? null])).rows[0]!;
     const last = (await this.database.query<{ status: string; reason: string | null; finished_at: Date; detail: AdxRunDetail | null }>(
       'SELECT status,reason,finished_at,detail FROM adx_runs ORDER BY finished_at DESC,run_id DESC LIMIT 1')).rows[0];
-    return { configured: this.configured, latest, lastAttempt: last ? { status: last.status, reason: last.reason, finishedAt: last.finished_at.toISOString(), detail: last.detail } : null };
+    return { configured: this.configured, latest: row.snapshot, previousDate: row.previous_date, ...(date ? { requestedDate: date } : {}),
+      lastAttempt: last ? { status: last.status, reason: last.reason, finishedAt: last.finished_at.toISOString(), detail: last.detail } : null };
   }
 }

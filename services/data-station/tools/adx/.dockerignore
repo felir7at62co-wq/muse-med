@@ -4,4 +4,5 @@
 server/*
 !server/firewall.py
 !server/vpn.py
+!server/resolve.mjs
 !server/Dockerfile

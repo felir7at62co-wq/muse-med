@@ -3,7 +3,8 @@ import {createDataSource,dataViewer} from './sources.mjs';
 import {isAbsolute} from 'node:path';
 
 /** The board reads an outside agent may make, each answered by the Muse read ability of the same name. */
-export const STATION_BOARD_ABILITIES=Object.freeze({board:'data.boards',adx:'data.adx',shortdramas:'data.shortdramas'});
+export const STATION_BOARD_ABILITIES=Object.freeze({board:'data.boards',adx:'data.adx',shortdramas:'data.shortdramas',
+ adxThemes:'data.adx.themes',adxThemeWorks:'data.adx.works'});
 
 /**
  * Open the station in console authentication mode with a fresh context for each caller.
@@ -39,12 +40,15 @@ export async function createStationReader({socketPath,resolveAuthorizedContext,f
    ({id,sourceId,title,author,platform,origin,observedAt}))};
  };
  read.available=available;
- if(typeof readAbility==='function')read.board=async(id,{tool,args},identity)=>{
-  if(!Object.hasOwn(STATION_BOARD_ABILITIES,tool))throw Error('Unknown board');
-  const ctx=await context(id,identity),before=dataViewer(ctx);
-  const result=await readAbility(ctx,STATION_BOARD_ABILITIES[tool],args,source());
-  await checked(id,identity,before);
-  return result;
- };
+ if(typeof readAbility==='function'){
+  read.adxTopics=async()=>true;
+  read.board=async(id,{tool,args},identity)=>{
+   if(!Object.hasOwn(STATION_BOARD_ABILITIES,tool))throw Error('Unknown board');
+   const ctx=await context(id,identity),before=dataViewer(ctx);
+   const result=await readAbility(ctx,STATION_BOARD_ABILITIES[tool],args,source());
+   await checked(id,identity,before);
+   return result;
+  };
+ }
  return read;
 }

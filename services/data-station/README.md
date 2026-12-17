@@ -6,7 +6,7 @@ The data station (数据站) is Muse's work-data site at `/data/` on the Muse we
 
 Hongguo catalog topics report collected-work coverage separately from same-board heat samples; desktop Muse reads the same data with its member account token. See [the API](docs/api.md#红果全部收录题材).
 
-The ADX pilot adds a separate, source-preserving daily heat board and administrator-only credential storage. Its server collector and production integration require separate validation; see [ADX heat board](docs/adx.md).
+The ADX pilot adds a separate, source-preserving daily heat board and administrator-only credential storage. Members can read the latest complete board or a specific Beijing date and follow `previousDate` through earlier complete days. The server collector supports fixed DNS and opt-in automatic DNS for split tunnels. A live collection and production integration require separate validation. See [ADX heat board](docs/adx.md).
 
 The 短剧创作者中心 connector keeps one company login Cookie, encrypted, and reads the source's work rankings itself: one fixed GET at a time, at a measured pace and within a daily allowance, with an administrator pause switch. See [短剧创作者中心 connector](docs/shortdramas.md).
 

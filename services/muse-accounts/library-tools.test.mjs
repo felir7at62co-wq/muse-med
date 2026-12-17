@@ -350,7 +350,7 @@ test('one MCP door, account-bound selection, verified TXT, cancellation, station
  assert.equal((await a.call('novel_links',job)).status,401);
 });
 
-test('board reads: three read-only tools answered by the console ability, checked arguments, and a viewer change fails the read',async t=>{
+test('board reads use console abilities, check arguments, and fail on a viewer change',async t=>{
  let actor='alpha',during=()=>{};
  const asked=[];
  const stationSearch=await createStationReader({socketPath:'/offline/data.sock',
@@ -366,7 +366,8 @@ test('board reads: three read-only tools answered by the console ability, checke
  const groups=await openLibraryTools({stationSearch});
  assert.deepEqual(groups.scopes,['data.read']);
  const grant=door(t,groups),a=grant('alpha','data.read'),old=grant('gamma','gen.read');
- assert.deepEqual(await a.list(),['data_station_search','data_station_board','data_station_adx_board','data_station_shortdramas']);
+ assert.deepEqual(await a.list(),['data_station_search','data_station_board','data_station_adx_board','data_station_shortdramas',
+  'data_station_adx_themes','data_station_adx_theme_works']);
  assert.equal((await old.call('data_station_adx_board',{})).status,403);
  assert.deepEqual(await a.call('data_station_board',{platform:'fanqie',period:'week',date:'2026-12-16',board:'巅峰榜'}),
   {name:'data.boards',args:{platform:'fanqie',period:'week',date:'2026-12-16',board:'巅峰榜'},rows:[{rank:1,title:'合成剧'}]});
@@ -378,6 +379,16 @@ test('board reads: three read-only tools answered by the console ability, checke
   ['data_station_shortdramas',{board:'other'}],['data_station_shortdramas',{offset:100}],['data_station_shortdramas',{date:'2026-12-1'}],['data_station_board',{account:'beta'}]])
   assert.equal((await a.call(name,args)).code,'invalid_request',name+JSON.stringify(args));
  assert.equal(asked.length,3);
+ const themes='data_station_adx_themes',works='data_station_adx_theme_works';
+ for(const [name,args] of [['data_station_adx_board',{date:'2026-02-29'}],[themes,{windowDays:14}],[themes,{limit:11}],
+  [themes,{direction:'all'}],[themes,{endDate:'2026-15-01'}],[works,{}],[works,{topicId:'a/b'}],
+  [works,{topicId:'family',direction:'hit'}],[works,{topicId:'family',username:'beta'}]]){
+  assert.equal((await a.call(name,args)).code,'invalid_request',name);
+ }
+ assert.equal(asked.length,3);
+ assert.equal((await old.call(themes,{})).status,403);
+ assert.equal((await a.call(themes,{windowDays:30,direction:'hit'})).name,'data.adx.themes');
+ assert.equal((await a.call(works,{topicId:'family',windowDays:7})).name,'data.adx.works');
  during=()=>{actor=null;};
  assert.equal((await a.call('data_station_adx_board',{})).code,'data_unavailable');
  actor='alpha';during=()=>a.revoke();

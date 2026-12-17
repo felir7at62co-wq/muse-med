@@ -27,7 +27,10 @@ function queryOf(raw: Record<string, string>, now: number): AdxTopicQuery {
 
 /** Register routes behind the app's member and dedicated service authentication. */
 export function registerAdxRoutes(app: Hono, store: AdxStore, credentials: AdxCredentials, identity: (request: Request) => Promise<UserIdentity | null>, directionRules: () => SinkRules | undefined = () => undefined): void {
-  app.get('/api/adx/board', async c => c.json(await store.board()));
+  app.get('/api/adx/board', async c => {
+    const { date: days } = z.object({ date: z.tuple([date]).optional() }).strict().parse(c.req.queries());
+    return c.json(await store.board(days?.[0]));
+  });
   app.get('/api/adx/themes', async c => {
     const now = Date.now(), query = queryOf(c.req.query(), now), rules = directionRules();
     if (query.direction === 'hit' && !rules) return c.json({ error: '方向规则暂不可用' }, 503);

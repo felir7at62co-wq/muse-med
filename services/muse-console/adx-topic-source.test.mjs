@@ -7,6 +7,25 @@ const works=JSON.parse(readFileSync(new URL('./test/adx-themes-works.synthetic.j
 const viewer=account=>({session:'synthetic-'+account,account,name:account,role:'member'});
 const response=(url)=>{const u=new URL(url),body=structuredClone(u.pathname.endsWith('/works')?works:summary);body.page=Number(u.searchParams.get('page'));body.limit=Number(u.searchParams.get('limit'));return body;};
 
+test('ADX history requires an exact date even when the station is older or has no board',async()=>{
+ const day='2026-12-14',asked=[];
+ let body={configured:true,lastAttempt:null,latest:null};
+ const data=createDataSource({socketPath:'/synthetic',ttlMs:0,fetch:async url=>{
+  asked.push(new URL(url).search);return Response.json(body);
+ }});
+ assert.equal((await data.adxBoard(viewer('a'))).latest,null);
+ await assert.rejects(data.adxBoard(viewer('a'),{date:'2026-02-29'}),{code:'invalid'});
+ await assert.rejects(data.adxBoard(viewer('a'),{date:day}),{code:'bad_response'});
+ assert.deepEqual(asked,['','?date='+day]);
+ body={...body,requestedDate:day,previousDate:'2026-12-12'};
+ assert.deepEqual(await data.adxBoard(viewer('a'),{date:day}),body);
+ body.previousDate=day;
+ await assert.rejects(data.adxBoard(viewer('a'),{date:day}),{code:'bad_response'});
+ body.previousDate=null;
+ body.latest={boardDate:'2026-12-15',observedAt:'2026-12-15T12:00:00+08:00',coverage:{total:1,pagesRead:1},entries:[]};
+ await assert.rejects(data.adxBoard(viewer('a'),{date:day}),{code:'bad_response'});
+});
+
 test('ADX topic sources use the documented window, paging, evidence and exact decimal values',async()=>{
  const seen=[];const data=createDataSource({socketPath:'/synthetic',fetch:async(url,init)=>{
   seen.push({url:new URL(url),init});const body=response(url);

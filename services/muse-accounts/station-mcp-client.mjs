@@ -33,7 +33,7 @@ export const STATION_STATUS_TTL_MS=15000;
  * @param {{socket?:string,now?:()=>number}} options Private console socket path; `now` only for tests.
  * @returns {Promise<Function|undefined>} Reader requiring a verified connection identity, with `available`, `offered` (false once the
  *  console answers that it has no configured station), `boards` (whether the
- *  console currently offers the board reads) and the board read `board` (`{tool,args}` answered by the console's Muse read ability),
+ *  console currently offers the board reads), `adxTopics` (dated ADX and topic reads) and `board` (a Muse read ability),
  *  or undefined when the console answered without a station.
  */
 export async function openStationSearch({socket,now=Date.now}={}){
@@ -42,8 +42,9 @@ export async function openStationSearch({socket,now=Date.now}={}){
   try{
    const value=await post(socket,'status',{version:1}),enabled=value.version===1&&value.enabled===true;
    // A console that does not report `boards` predates the board route; its agents keep the search tool only.
-   return {answered:true,enabled,boards:enabled&&value.boards===true};
-  }catch{return {answered:false,enabled:false,boards:false};}
+   const boards=enabled&&value.boards===true;
+   return {answered:true,enabled,boards,adxTopics:boards&&value.adxTopics===true};
+  }catch{return {answered:false,enabled:false,boards:false,adxTopics:false};}
  };
  let offer=await ask(),askedAt=now(),asking,said=offer.answered?offer:undefined;
  if(offer.answered&&!offer.enabled)return undefined;
@@ -62,12 +63,15 @@ export async function openStationSearch({socket,now=Date.now}={}){
   return value.result;
  };
  search.boards=async()=>(await current()).boards;
+ search.adxTopics=async()=>(await current()).adxTopics;
  // `data.read` is offered before the console's first answer and afterwards by its last answer, so a console that is
  // restarting does not bring back a read it withdrew.
  search.offered=async()=>{await current();return !said||said.enabled;};
  search.board=async(account,{tool,args},identity)=>{
   if(!valid(identity))throw Error('Identity unavailable');
-  if(!await search.boards())throw Error('Private service unavailable');
+  const offer=await current();
+  if(!offer.boards||(['adxThemes','adxThemeWorks'].includes(tool)||tool==='adx'&&args?.date!==undefined)&&!offer.adxTopics)
+   throw Error('Private service unavailable');
   const value=await post(socket,'board',{...envelope(account,identity),tool,args});
   if(!matches(value,account,identity)||!plain(value.result))throw Error('Private service unavailable');
   return value.result;

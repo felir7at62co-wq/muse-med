@@ -8,6 +8,7 @@
  * `code` and `upstream` say what happened so the page can word it.
  */
 import http from 'node:http';
+import {adxDay,adxId} from './adx-reads.mjs';
 import {CATEGORIES} from './categories.mjs';
 import {SHORTDRAMAS_FAILURES,isShortdramasBoard} from './shortdramas.mjs';
 
@@ -119,9 +120,6 @@ function catalogThemesAnswer(body,windowDays){
 }
 
 // ADX topics use only complete daily snapshots; missing and suspect days never become zero.
-const adxDay=value=>typeof value==='string'&&DAY.test(value)&&Number.isFinite(Date.parse(value+'T00:00:00Z'))
- &&new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
-const adxId=value=>typeof value==='string'&&/^[a-z0-9-]{1,120}$/.test(value);
 const adxDirection=(value,withCount)=>value===null||value===undefined||Array.isArray(value)&&value.every(hit=>record(hit)
  &&typeof hit.direction==='string'&&hit.direction.length>0&&hit.direction.length<=100
  &&typeof hit.evidenceTag==='string'&&hit.evidenceTag.length>0&&hit.evidenceTag.length<=200&&(!withCount||count(hit.distinctWorks)));
@@ -374,12 +372,19 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    * @returns {Promise<object>} The station's health answer; throws `SourceError` when it does not answer.
    */
   health:()=>call('GET','/api/health'),
-  /** Read the latest ADX board under this viewer's station identity. */
-  async adxBoard(viewer){
-   const body=await call('GET','/api/adx/board',{headers:who(viewer)}),snapshot=body?.latest;
+  /**
+   * @param {object} viewer The resolved station viewer.
+   * @param {{date?:string}} query Exact Beijing board date, or the latest complete board when omitted.
+   * @returns {Promise<object>} The matching board and independent collection status.
+   */
+  async adxBoard(viewer,{date}={}){
+   if(date!==undefined&&!adxDay(date))throw new SourceError('invalid');
+   const body=await call('GET','/api/adx/board'+(date?'?date='+date:''),{headers:who(viewer)}),snapshot=body?.latest;
    const metric=value=>value===null||typeof value==='string';
    if(!record(body)||typeof body.configured!=='boolean'||!(body.lastAttempt===null||record(body.lastAttempt))
-    ||!(snapshot===null||record(snapshot)&&typeof snapshot.boardDate==='string'&&typeof snapshot.observedAt==='string'
+    ||body.requestedDate!==date||date&&snapshot!==null&&snapshot?.boardDate!==date
+    ||body.previousDate!=null&&!(adxDay(body.previousDate)&&body.previousDate<(date??snapshot?.boardDate))
+    ||!(snapshot===null||record(snapshot)&&adxDay(snapshot.boardDate)&&typeof snapshot.observedAt==='string'
       &&record(snapshot.coverage)&&Number.isSafeInteger(snapshot.coverage.total)&&Number.isSafeInteger(snapshot.coverage.pagesRead)
       &&Array.isArray(snapshot.entries)&&snapshot.entries.length<=1000&&snapshot.entries.every(item=>record(item)
        &&Number.isSafeInteger(item.rank)&&typeof item.sourceId==='string'&&typeof item.title==='string'&&record(item.sourceMetrics)

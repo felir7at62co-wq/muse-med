@@ -62,6 +62,25 @@ test('a console replaced after the gateway started adds the board reads within t
  assert.equal(await reader.boards(),false,'a console rolled back to one without boards closes them again');
 });
 
+test('the ADX extensions follow console upgrades and rollbacks independently from older board reads',async t=>{
+ const {socket,state}=await fakeConsole(t);
+ state.status={version:1,enabled:true,boards:true};await state.start();
+ let time=0;
+ const reader=await openStationSearch({socket,now:()=>time});
+ assert.equal(await reader.adxTopics(),false);
+ const dated={tool:'adx',args:{date:'2026-12-14'}},topics={tool:'adxThemes',args:{}};
+ for(const call of [dated,topics])await assert.rejects(reader.board('a',call,identity));
+ assert.equal(state.asked.board,0);
+ state.status={...state.status,adxTopics:true};time+=STATION_STATUS_TTL_MS;
+ assert.equal(await reader.adxTopics(),true);
+ for(const call of [dated,topics])assert.equal((await reader.board('a',call,identity)).tool,call.tool);
+ state.status={version:1,enabled:true,boards:true};time+=STATION_STATUS_TTL_MS;
+ assert.equal(await reader.adxTopics(),false);
+ await assert.rejects(reader.board('a',topics,identity));
+ assert.equal(await reader.boards(),true);
+ assert.equal(state.asked.board,2);
+});
+
 test('data.read is offered before the console first answers and afterwards by its last answer, also while it restarts',async t=>{
  const {socket,state}=await fakeConsole(t);
  let time=0;const now=()=>time;

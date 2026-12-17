@@ -1,6 +1,7 @@
 /** Read the configured station through the console's private MCP socket and its current organization roles. */
 import {abilitiesFor} from './muse-abilities.mjs';
 import {createStationReader} from './station-mcp-reader.mjs';
+import {adxDay,adxTopicArgs} from './adx-reads.mjs';
 
 const ACCOUNT=/^[A-Za-z0-9_-]{1,64}$/,CONNECTION=/^[0-9a-f]{12}$/;
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
@@ -16,7 +17,10 @@ const BOARD_ARGS={
  board:args=>exact(args,['platform','period','date','board'])&&(args.platform===undefined||PLATFORMS.includes(args.platform))
   &&(args.period===undefined||['day','week','month'].includes(args.period))&&(args.date===undefined||typeof args.date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(args.date))
   &&words(args.board,200)&&args.board!=='',
- adx:args=>exact(args,['q','page','limit'])&&words(args.q,100)&&whole(args.page,1,100000)&&whole(args.limit,1,50),
+ adx:args=>exact(args,['q','date','page','limit'])&&(args.date===undefined||adxDay(args.date))
+  &&words(args.q,100)&&whole(args.page,1,100000)&&whole(args.limit,1,50),
+ adxThemes:args=>adxTopicArgs(args,false),
+ adxThemeWorks:args=>adxTopicArgs(args,true),
  shortdramas:args=>exact(args,['board','offset','limit','date'])&&(args.board===undefined||SHORTDRAMAS_BOARDS.includes(args.board))
   &&whole(args.offset,0,99)&&whole(args.limit,1,25)&&(args.date===undefined||typeof args.date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(args.date)),
 };
@@ -58,7 +62,7 @@ export async function createStationMcpHandler({socketPath,resolveAuthorizedConte
    if(status){
     if(!exact(input,['version'])||input.version!==1)throw fail('invalid_request');
     const enabled=typeof search==='function'&&await search.available();
-    return send(200,{version:1,enabled,...enabled&&typeof search.board==='function'?{boards:true}:{}});
+    return send(200,{version:1,enabled,...enabled&&typeof search.board==='function'?{boards:true,adxTopics:true}:{}});
    }
    const fields=check?['version','account','connection','username']:board?['version','account','connection','username','tool','args']
     :['version','account','connection','username','args'];

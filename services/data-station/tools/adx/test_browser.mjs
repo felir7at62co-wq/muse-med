@@ -6,10 +6,33 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { chromium } from '@playwright/test';
-import { collect, prepareProfile } from './browser.mjs';
+import { boardAddressArgs, collect, prepareProfile } from './browser.mjs';
 
 const browserPath = process.env.ADX_TEST_BROWSER;
 if (!browserPath) throw new Error('ADX_TEST_BROWSER must name a local browser');
+
+test('a pinned host keeps its origin and unrelated names do not resolve', async () => {
+  assert.deepEqual(boardAddressArgs(undefined), []);
+  for (const bad of ['1.2.3.4, MAP * localhost', '::1', 'example.invalid', '127.1', 123, null]) {
+    assert.throws(() => boardAddressArgs(bad), /vpn-down/);
+  }
+  const browser = await chromium.launch({
+    executablePath: browserPath, headless: true,
+    args: [...boardAddressArgs('127.0.0.1'), '--no-proxy-server'],
+  });
+  const { server, url } = await fixture(null);
+  try {
+    const page = await browser.newPage();
+    const pinned = url.replace('127.0.0.1', 'adxray-app.dataeye.com');
+    assert.deepEqual((await collect(page, pinned)).map(row => row.pageId), [1, 2]);
+    assert.equal(new URL(page.url()).origin, new URL(pinned).origin);
+    await assert.rejects(page.goto('http://unrelated.invalid/'), /ERR_NAME_NOT_RESOLVED/);
+  } finally {
+    await browser.close();
+    server.close();
+    await once(server, 'close');
+  }
+});
 
 test('browser profile is private and a symlink is refused', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'adx-profile-test-'));

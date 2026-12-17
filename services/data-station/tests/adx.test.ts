@@ -82,6 +82,28 @@ describe('ADX ranking receiver', () => {
     expect(board.latest.entries[0].sourceMetrics).toEqual({ consumeNum: '1.2万', totalConsumeNum: null });
   });
 
+  it('selects a complete board by source day, then observation time and run ID, regardless of ingest order', async () => {
+    const view = async (query = '') => (await call('/api/adx/board' + query, { headers: { 'test-user': 'member' } })).json();
+    expect(await view()).toMatchObject({ latest: null, previousDate: null, lastAttempt: null });
+    const day = '2026-12-06', chosen = complete(uuid(12), day);
+    chosen.snapshot.entries[0]!.sourceMetrics.consumeNum = '4.30w';
+    const earlier = complete(uuid(13), day);
+    earlier.snapshot.observedAt = day + 'T11:00:00+08:00';
+    for (const run of [chosen, complete(uuid(11), day), earlier, complete(uuid(14), '2026-12-08'), complete(uuid(15), '2026-12-04')]) {
+      expect((await put(run)).status).toBe(200);
+    }
+    expect(await view()).toMatchObject({ latest: { boardDate: '2026-12-08' }, previousDate: day });
+    const dated = await view('?date=' + day);
+    expect(dated.latest).toEqual(chosen.snapshot);
+    expect(dated).toMatchObject({ requestedDate: day, previousDate: '2026-12-04', lastAttempt: { status: 'complete' } });
+    expect(await view('?date=2026-12-07')).toMatchObject({ requestedDate: '2026-12-07', latest: null, previousDate: day });
+    expect(await view('?date=2026-12-03')).toMatchObject({ latest: null, previousDate: null });
+    for (const query of ['date=2026-02-29', 'date=2026-1-2', 'date=', 'date=2026-12-04&date=2026-12-06', 'runId=1']) {
+      expect((await call('/api/adx/board?' + query, { headers: { 'test-user': 'member' } })).status).toBe(400);
+    }
+    expect((await call('/api/adx/board?date=' + day, { headers: service })).status).toBe(401);
+  });
+
   it('keeps the last complete board after a failed run and a late older upload', async () => {
     await put(complete());
     const failed = { schema: 1, runId: '00000000-0000-4000-8000-000000000002', finishedAt: '2026-12-07T12:00:00+08:00', status: 'failed', reason: 'vpn-down', snapshot: null };
@@ -105,6 +127,7 @@ describe('ADX ranking receiver', () => {
     expect(shown.latest.boardDate).toBe('2026-12-05');
     expect(shown.latest.coverage.total).toBe(10);
     expect(shown.lastAttempt).toMatchObject({ status: 'suspect', reason: 'shrunk', detail: { total: 4, previousTotal: 10 } });
+    expect(await store.board('2026-12-06')).toMatchObject({ latest: null, previousDate: '2026-12-05', lastAttempt: { status: 'suspect' } });
     expect(await (await put(board(12, '2026-12-06', 4))).json()).toEqual({ accepted: true, duplicate: true, stored: 'suspect' });
     expect(await (await put(board(13, '2026-12-07', 5))).json()).toMatchObject({ stored: 'complete' });
     expect((await view()).latest.coverage.total).toBe(5);
