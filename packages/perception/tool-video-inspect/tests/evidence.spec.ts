@@ -133,7 +133,7 @@ it('shows a contact sheet to the next actual model request without issuing detai
   expect(images).toHaveLength(1)
   expect(h.adapter.requests[1]!.messages.flatMap(message => message.content)
     .filter(block => block.type === 'text').map(block => block.text).join('\n'))
-    .toContain('first obtain successful video_inspect method=metadata')
+    .toContain('or legacy sample with timestamps_seconds inside start_seconds/end_seconds after any required metadata check')
   const value: unknown = JSON.parse(await readFile(join(h.root, 'overview.json'), 'utf8'))
   expect(value).toMatchObject({ columns: 3, rows: 2, pages: [{ frames: [
     { index: 1, cell: 1, timestamp_seconds: 1 }, { index: 2, cell: 2, timestamp_seconds: 3 },

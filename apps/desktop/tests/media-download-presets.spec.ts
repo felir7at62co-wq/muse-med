@@ -26,6 +26,11 @@ interface PresetRow {
   readonly config?: Record<string, unknown>
 }
 
+/** Plugin rows at the top level and inside `cordis:group` rows, whose `config` lists their members. */
+function pluginRows(rows: readonly PresetRow[]): PresetRow[] {
+  return rows.flatMap(row => row.name === 'cordis:group' && Array.isArray(row.config) ? pluginRows(row.config) : [row])
+}
+
 it('bundles one open-engine runtime configuration under the standalone patch config', () => {
   const patch = yaml.load(readFileSync(new URL('../../../third_party/plugins/muse-hongguo-download/cordis.patch.yml', import.meta.url), 'utf8'), { schema }) as { insert: PresetRow[] }[]
   expect(patch).toHaveLength(1)
@@ -48,7 +53,7 @@ it('registers local analysis and download tools in creative scopes, leaves Douyi
     await ctx.plugin(JobsLocal)
     await ctx.plugin(SubprocessLocal)
     for (const preset of ['standard', 'ptc', 'cordis', 'short-drama', 'creation', 'minimal']) {
-      const rows = yaml.load(readFileSync(new URL(`../../desktop-host/presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8'), { schema }) as PresetRow[]
+      const rows = pluginRows(yaml.load(readFileSync(new URL(`../../desktop-host/presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8'), { schema }) as PresetRow[])
       const hongguo = rows.find(row => row.id === 'muse-hongguo-download')
       const douyin = rows.find(row => row.id === 'muse-douyin-download')
       const reverse = rows.find(row => row.id === 'muse-reverse-tools')

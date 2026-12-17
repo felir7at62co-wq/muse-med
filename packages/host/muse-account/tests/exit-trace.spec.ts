@@ -99,20 +99,22 @@ it('removes the running file and restores the diagnostic report settings on disp
 it('turns the running file of a process that no longer runs into an exit trace naming its fatal report, and logs it', async () => {
   const folder = await temporary()
   const dead = deadPid(), gone = deadPid()
-  await writeFile(join(folder, `running-p${dead}.json`), runningFile(dead, '2026-11-29T09:00:00.000Z', { exitCode: 134 }))
+  // The last reading is a minute old whenever the test runs, so the 14-day age limit never removes the trace.
+  const lastSeen = new Date(Date.now() - 60_000).toISOString()
+  await writeFile(join(folder, `running-p${dead}.json`), runningFile(dead, lastSeen, { exitCode: 134 }))
   await writeFile(join(folder, `fatal-p${dead}.json`), '{}')
   await writeFile(join(folder, `running-p${gone}.json`), '{"cut sh')
-  await writeFile(join(folder, `running-p${process.ppid}.json`), runningFile(process.ppid, '2026-11-29T09:00:00.000Z'))
+  await writeFile(join(folder, `running-p${process.ppid}.json`), runningFile(process.ppid, lastSeen))
   const ctx = await host()
   const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
   await mountExitTrace(ctx, options(folder))
-  const exitName = `2026-11-29T09-00-00-000Z-exit-p${dead}.json`
+  const exitName = `${lastSeen.replace(/[:.]/gu, '-')}-exit-p${dead}.json`
   expect((await readdir(folder)).sort()).toEqual([exitName, `fatal-p${dead}.json`, `running-p${process.ppid}.json`, `running-p${process.pid}.json`].sort())
   const trace = JSON.parse(await readFile(join(folder, exitName), 'utf8')) as ExitTrace
-  expect(trace).toEqual({ version: 1, kind: 'exit', pid: dead, startedAt: '2026-11-29T08:00:00.000Z', lastSeenAt: '2026-11-29T09:00:00.000Z',
+  expect(trace).toEqual({ version: 1, kind: 'exit', pid: dead, startedAt: '2026-11-29T08:00:00.000Z', lastSeenAt: lastSeen,
     exitCode: 134, memory, fatalReport: `fatal-p${dead}.json`,
     running: [{ sessionId: 'bot-3', callId: 'c-7', name: 'video_review', arguments: 'method=next', calledAt: '2026-11-29T08:59:58.000Z' }] })
-  expect(warn).toHaveBeenCalledWith(`Muse's previous run (process ${dead}) ended without a clean shutdown after 2026-11-29T09:00:00.000Z `
+  expect(warn).toHaveBeenCalledWith(`Muse's previous run (process ${dead}) ended without a clean shutdown after ${lastSeen} `
     + 'with exit code 134; running tool calls: video_review; JavaScript memory 3.9 GB of 4.0 GB, buffers 2.5 GB, resident 7.0 GB of 16.0 GB; '
     + `fatal error report fatal-p${dead}.json. Trace: ${exitName}`)
 })
