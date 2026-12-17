@@ -639,10 +639,10 @@ it.each([
       : { ...request, state: 'reserved', lease_id: 'a'.repeat(43), owner_operation: true,
         ...(marker === undefined ? {} : { replaces_asset_id: marker }) }, request)
   } }
-  expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator))
-    .toMatchObject({ status: 'voice_reference_pending', submission_attempted: false,
-      reason_code: marker === undefined ? 'asset-deleted' : 'asset-identity-changed',
-      next: expect.stringContaining(marker === undefined ? '网关未授权' : '客户端未核实') })
+  const result = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator)
+  expect(result).toMatchObject({ status: 'voice_reference_pending', submission_attempted: false,
+    reason_code: marker === undefined ? 'asset-deleted' : 'asset-identity-changed' })
+  expect(result.next).toContain(marker === undefined ? '网关未授权' : '客户端未核实')
   expect(f.requests).toEqual(['GET /prod-api/aigc/asset/list', ...(marker === undefined ? [] : [`GET /prod-api/aigc/asset/${marker}`])])
   expect(actions).toEqual(['acquire', 'abandon'])
   expect(await f.ledger.records()).toEqual([])
@@ -734,8 +734,9 @@ it.each([
 
 it('does not infer an omitted retirement or create a replacement without gateway permission', async () => {
   const f = await omittedRetirement(() => retiredVoice, 'unauthorized')
-  expect(await f.run()).toMatchObject({ status: 'coordination_pending', submission_attempted: false,
-    next: expect.stringContaining('网关尚未允许') })
+  const result = await f.run()
+  expect(result).toMatchObject({ status: 'coordination_pending', submission_attempted: false })
+  expect(result.next).toContain('网关尚未允许')
   expect(f.actions).toEqual(['acquire'])
   expect(f.requests).toEqual(['GET /prod-api/aigc/asset/list'])
   expect(await f.ledger.records()).toEqual([])
