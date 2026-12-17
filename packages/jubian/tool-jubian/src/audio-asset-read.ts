@@ -92,10 +92,10 @@ export function readAudioAsset(data: unknown, scriptId: number, assetId?: number
   if (project !== scriptId || (assetId !== undefined && id !== assetId) || source.assetType !== 4) {
     fail('Audio asset identity, project or category mismatch')
   }
-  if (assetId !== undefined && (source.asset_id !== undefined && identity(source.asset_id) !== id
+  if (source.asset_id !== undefined && identity(source.asset_id) !== id
     || source.script_id !== undefined && identity(source.script_id) !== project
-    || source.asset_type !== undefined && source.asset_type !== 4)) {
-    fail('Contradictory audio detail identity, project or category')
+    || source.asset_type !== undefined && source.asset_type !== 4) {
+    fail('Contradictory audio asset identity, project or category')
   }
   const name = optionalText(source.assetName) ?? optionalText(source.name)
   return { asset_id: id, script_id: project, asset_type: 4, name,

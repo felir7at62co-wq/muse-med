@@ -136,6 +136,16 @@ it('adopts the exact replacement after confirmed retirement and verifies its rea
   expect(f.requests.at(-1)).toBe('GET /prod-api/aigc/asset/12')
 })
 
+it.each([{ asset_id: 15 }, { script_id: 95 }, { asset_type: 2 }])('rejects conflicting listed retirement identifiers %j', async (aliases) => {
+  const retired = { ...old, delFlag: 1, ...aliases }
+  const f = await fixture([retired], { retiredDetail: { ...old, delFlag: 1 },
+    replacement: { replaces_asset_id: old.id, replaces_registration_sha256: identity(old) } })
+  await expect(f.run()).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(f.requests).toEqual(['GET /prod-api/aigc/asset/list'])
+  expect(f.actions).toEqual([])
+  expect(await f.ledger.records()).toEqual([])
+})
+
 it('adopts a sample with a hidden tombstone and checks retirement again on a ready read', async () => {
   hold(old)
   const retiredDetail = { ...old, delFlag: 1 }
