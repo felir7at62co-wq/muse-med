@@ -2,7 +2,7 @@
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import type { JubianClient, JubianLedger, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { getAudioAsset, listAudioAssetMaterialUrls } from './audio-asset-read.ts'
 import type { AudioAsset } from './audio-asset-read.ts'
@@ -13,7 +13,7 @@ import { withAudioDeletionLock } from './audio-operation-lock.ts'
 
 type Row = Record<string, unknown>
 
-/** Resolved limits for complete remote card-reference inspection. */
+/** Maximum rows per page and total list requests, including oversized pages. */
 export interface AudioReferenceScanOptions { pageSize: number; pageLimit: number }
 
 /** Inputs for inspecting or applying one project-bound audio-library deletion. */
@@ -123,14 +123,29 @@ async function inspectReferences(client: JubianClient, root: string, asset: Audi
   }
   const storyboards: Row[] = [], seen = new Set<number>()
   let expectedTotal: number | undefined
-  for (let page = 1; page <= limits.pageLimit; page++) {
-    const data = row((await client.request({ method: 'GET', path:
-      `/aigc/storyboard/list?scriptId=${asset.script_id}&pageNum=${page}&pageSize=${limits.pageSize}` })).data)
+  let pageSize = limits.pageSize
+  for (let request = 0; request < limits.pageLimit; request++) {
+    const page = seen.size / pageSize + 1
+    let response: JubianResponse
+    try {
+      response = await client.request({ method: 'GET', path:
+        `/aigc/storyboard/list?scriptId=${asset.script_id}&pageNum=${page}&pageSize=${pageSize}` })
+    } catch (error) {
+      if (pageSize <= 1 || !(error instanceof JubianError) || error.code !== 'CONTRACT_CHANGED'
+        || !/^response body exceeded the \d+-byte cap$/u.test(error.detail ?? '')) throw error
+      // The provider accepts page numbers only. Resume at the exact first uninspected card.
+      pageSize = Math.floor(pageSize / 2)
+      while (seen.size % pageSize !== 0) pageSize--
+      continue
+    }
+    const data = row(response.data)
     if (!Array.isArray(data.rows) || typeof data.total !== 'number' || !Number.isSafeInteger(data.total) || data.total < 0) {
       fail('Incomplete card reference scan: rows and total are required')
     }
     expectedTotal ??= data.total
-    if (expectedTotal !== data.total || data.rows.length > limits.pageSize) fail('Incomplete or changing card reference scan')
+    if (expectedTotal !== data.total || data.rows.length !== Math.min(pageSize, expectedTotal - seen.size)) {
+      fail('Incomplete or changing card reference scan')
+    }
     for (const value of data.rows) {
       const board = row(value), id = positiveInteger(board.id)
       if (positiveInteger(board.scriptId) !== asset.script_id || seen.has(id)) fail('Incomplete or foreign card reference scan')
@@ -138,7 +153,6 @@ async function inspectReferences(client: JubianClient, root: string, asset: Audi
       if (cardUses(board, urls)) storyboards.push({ storyboard_id: id, name: board.storyboardName ?? null })
     }
     if (seen.size === expectedTotal) return { characters: bindings, storyboards, complete: true }
-    if (!data.rows.length || seen.size > expectedTotal) fail('Incomplete card reference scan')
   }
   return fail('Incomplete card reference scan: increase audioReferencePageLimit before deleting')
 }
@@ -174,7 +188,9 @@ export function audioDeletionInspectionReason(value: unknown): string | undefine
 }
 
 /**
- * Inspect or delete one unused audio asset; ambiguous responses are reconciled without another DELETE.
+ * Inspect or delete one unused audio asset. Preview and pre-delete checks reduce oversized
+ * storyboard GET pages within the same request budget. Incomplete scans stop both operations.
+ * Ambiguous deletion responses are reconciled without another DELETE.
  * @param client - Provider transport for audio assets and project card references.
  * @param ledger - Durable identity of the exact removal request.
  * @param args - Bound project, reviewed asset identity and deletion authorization.

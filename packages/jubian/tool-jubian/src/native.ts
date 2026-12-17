@@ -37,7 +37,7 @@ import {
   assertImageReferenceConsistency, buildNativeVideoPreview, buildSubjectSelection, childrenOf, classifyExistingNativeMatches,
   classifyNewNativeCandidates, isExplicitUnusedSubject, isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeResultUrls,
   responseRecords, stableJson, stableSha256, submissionSemantics, storyboardMaterials, taskIdOf, taskSemanticFields, taskStatusOf,
-  validateNativeVideoPreview, verifySubjectSelection, wireText,
+  terminalOutcome, validateNativeVideoPreview, verifySubjectSelection, wireText,
   referenceAudioUrls, normalizedPrompt, referenceVideoModeCorrection, resolveMaterialChannelIds, resolveVideoModel,
   subjectIdentitySignature,
 } from '@deepseek-ai/dsh-jubian-api'
@@ -1318,6 +1318,8 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
   // appeared asks which tasks the project did not have before the PUT. Diffing the
   // after-list against the related set reported every unrelated task as new.
   const beforeAllTaskIds = new Set(secondIds)
+  const voiceItems = [{ preview_path: canonicalPreview, idempotency_key: key, preview }]
+  const excluded = await unusableSamples(ledger, voiceItems, { client, signal, tasks: beforeRecords })
 
   const state = { putFailed: false, putError: null as { code: string; message: string } | null,
     reconciliationFailed: false, sent: false, appearedIds: [] as string[],
@@ -1368,7 +1370,7 @@ warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent): Promise<Record
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
       async beforeReserve(intent) {
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
-        const voicePlan = await voiceDispatchPlan(ledger, [{ preview_path: canonicalPreview, idempotency_key: key, preview }])
+        const voicePlan = await voiceDispatchPlan(ledger, voiceItems, excluded)
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
         requestedLimit = target ? await assertIntent?.(target) : undefined
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
@@ -1472,7 +1474,74 @@ class VoicePaused extends Error {
   constructor(readonly waits: Map<string, VoiceWait>) { super('Waiting for the original dialogue sample or its verified binding') }
 }
 
-async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem[]) {
+interface VoiceHistoryRead {
+  client: JubianClient
+  signal?: AbortSignal | undefined
+  tasks?: Record<string, unknown>[]
+}
+
+// Verify outside the ledger lock. An accepted PUT alone says nothing about a running
+// task, and a missing archive, a rejected clip or a missing approval cannot retire it.
+async function unusableSamples(ledger: JubianLedger, items: readonly VoiceItem[], read?: VoiceHistoryRead) {
+  const excluded = new Map<string, Set<string>>()
+  const first = items[0]
+  if (!read || !first || process.env.MUSE_GENERATED_VOICE_PROJECT_ID !== String(first.preview.scriptId)) return excluded
+  const project = await recoveryProject(projectRootOfPreview(first.preview_path), read.signal)
+  const characters = await readVoiceCharacters(project.directory)
+  const targets = new Map<string, string>()
+  for (const item of items) {
+    const speakers = speakingVoices(item.preview, characters)
+    const [speaker] = speakers
+    if (speakers.length !== 1 || !speaker || speaker.status !== 'missing' || !speaker.clear_dialogue
+      || speaker.slot.endsWith('/') || storyboardMaterials(item.preview.payload).materials.some(row => row.materialType === 'audio')) continue
+    targets.set(speaker.slot, speaker.slot.slice(0, speaker.slot.lastIndexOf('/') + 1))
+  }
+  if (!targets.size) return excluded
+  let tasks = read.tasks
+  for (const record of await ledger.records()) {
+    const slots = record.voice_sample_slots
+    if (record.script_id !== project.scriptId || record.method !== 'storyboard_native_submit'
+      || record.outcome !== 'accepted' || !record.before_task_ids || !slots?.length) continue
+    const requested = [...targets].filter(([slot, base]) => slots.includes(slot) || slots.includes(base))
+    if (!requested.length) continue
+    try {
+      const path = await recordedVideoPreview(record, project, read.signal)
+      if (!path) continue
+      const { preview } = await batchPreview({ preview_path: path, idempotency_key: record.idempotency_key })
+      assertRecordedVideo(record, preview)
+      const episode = nativeEpisodeScope(preview.payload)
+      if (record.video_episode_id !== undefined && episode.episodeId !== record.video_episode_id) continue
+      const speakers = speakingVoices(preview, characters)
+      if (speakers.length !== slots.length || speakers.some(({ slot }, i) =>
+        slots[i] !== slot && slots[i] !== slot.slice(0, slot.lastIndexOf('/') + 1))) continue
+      tasks ??= await listAllVideoTasks(read.client, project.scriptId, { signal: read.signal })
+      const related = await hydrateRelated(read.client, tasks, project.scriptId, preview.storyboardId, episode, read.signal)
+      const claim = classifyNewNativeCandidates(related, expectationOf(preview, record.before_task_ids))
+      if (claim.status !== 'matched' || claim.warnings?.length) continue
+      const state = taskStatusOf(claim.task)
+      if (state !== taskStatusOf(claim.child)) continue
+      const urls = nativeResultUrls([claim.task, claim.child])
+      const failed = terminalOutcome(state) === 'failed' && !urls.length
+      if (!failed && (terminalOutcome(state) !== 'succeeded' || !urls.length)) continue
+      const conditioned = storyboardMaterials(preview.payload).materials.some(row => row.materialType === 'audio')
+      for (const [slot, base] of requested) {
+        // A frozen multi-role order without the requested period cannot satisfy
+        // generatedVoice's exact slot contract, even after the bible is updated.
+        if (failed || conditioned || (slots.length > 1 && slots.includes(base))) {
+          const keys = excluded.get(slot) ?? new Set<string>()
+          keys.add(record.idempotency_key)
+          excluded.set(slot, keys)
+        }
+      }
+    } catch {
+      read.signal?.throwIfAborted()
+      // Unreadable or conflicting evidence retains this reservation only.
+    }
+  }
+  return excluded
+}
+
+async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem[], excluded = new Map<string, Set<string>>()) {
   const waits = new Map<string, VoiceWait>()
   const samples = new Map<string, string[]>()
   const first = items[0]
@@ -1486,7 +1555,7 @@ async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem
   const characters = await readVoiceCharacters(root)
   const shots = items.map(item => ({ item, speakers: speakingVoices(item.preview, characters) }))
   if (!shots.some(shot => shot.speakers.some(voice => voice.status !== 'bound'))) return { waits, samples }
-  const claims = new Map<string, string>()
+  const claims = new Map<string, string[]>()
   const records = (await ledger.records()).filter(record => record.script_id === first.preview.scriptId
     && record.method === 'storyboard_native_submit' && record.outcome !== 'not_sent')
   const alreadyRecorded = new Set(records.map(record => record.idempotency_key))
@@ -1503,13 +1572,20 @@ async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem
       if (historical.idempotencyKey !== record.idempotency_key || bodyHash(historical.payload) !== record.request_sha256) continue
       slots = speakingVoices(historical, characters).filter(voice => voice.status !== 'bound').map(voice => voice.slot)
     }
-    for (const slot of slots) if (!claims.has(slot)) claims.set(slot, record.idempotency_key)
+    for (const slot of slots) {
+      const keys = claims.get(slot) ?? []
+      keys.push(record.idempotency_key)
+      claims.set(slot, keys)
+    }
   }
   for (const { item, speakers } of shots) {
     if (alreadyRecorded.has(item.idempotency_key)) continue
     const unbound = speakers.filter(voice => voice.status !== 'bound')
     const waiting = unbound.flatMap((voice) => {
-      const original = claims.get(voice.slot) ?? claims.get(voice.slot.slice(0, voice.slot.lastIndexOf('/') + 1))
+      const retired = speakers.length === 1 && !storyboardMaterials(item.preview.payload).materials.some(row => row.materialType === 'audio')
+        ? excluded.get(voice.slot) : undefined
+      const keep = (key: string) => !retired?.has(key)
+      const original = claims.get(voice.slot)?.find(keep) ?? claims.get(voice.slot.slice(0, voice.slot.lastIndexOf('/') + 1))?.find(keep)
       if (voice.status === 'missing' && voice.clear_dialogue && !original) return []
       return [{ speaker: voice.name, slot: voice.slot, reason: voice.status === 'missing'
         ? original ? 'retrieve_existing_sample' : 'need_clear_dialogue' : voice.status,
@@ -1526,7 +1602,7 @@ async function voiceDispatchPlan(ledger: JubianLedger, items: readonly VoiceItem
     } else {
       const slots = unbound.map(voice => voice.slot)
       samples.set(item.idempotency_key, slots)
-      for (const slot of slots) claims.set(slot, item.idempotency_key)
+      for (const slot of slots) claims.set(slot, [item.idempotency_key])
     }
   }
   return { waits, samples }
@@ -1567,11 +1643,12 @@ async function batchPreview(item: VideoBatchItem): Promise<FrozenBatchItem> {
  * @param packs - Preview file paths and original idempotency keys from the tool call.
  * @param warnings - Notices for retried project-state reads.
  * @param assertIntent - Active operator permission for a fresh pack.
+ * @param history - Optional read-only provider access for terminal sample evidence.
  * @returns The voice-dependent fresh packs to defer before enrolling the other Host watches.
  */
 export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   packs: readonly { previewPath: string; key: string }[], warnings?: Set<string>,
-  assertIntent?: AssertVideoPaymentIntent): Promise<Map<string, VoiceWait>> {
+  assertIntent?: AssertVideoPaymentIntent, history?: VoiceHistoryRead): Promise<Map<string, VoiceWait>> {
   const fresh: FrozenBatchItem[] = []
   const targets: VideoPaymentTarget[] = []
   for (const { previewPath, key } of packs) {
@@ -1587,7 +1664,7 @@ export async function assertNewNativeDispatchAllowed(ledger: JubianLedger,
   }
   assertDistinctVideoSlots(fresh, false)
   if (assertIntent) for (const target of targets) await assertIntent(target)
-  return planFreshVideoVoices(ledger, fresh)
+  return (await voiceDispatchPlan(ledger, fresh, await unusableSamples(ledger, fresh, history))).waits
 }
 
 async function batchReadback(client: JubianClient, item: FrozenBatchItem, warnings?: Set<string>): Promise<NativeClaim | null> {
@@ -1877,8 +1954,9 @@ Promise<VideoBatchReport> {
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
   const requestedLimits = new Map<string, number | void>()
+  const excluded = await unusableSamples(ledger, items, { client, signal: args.signal, tasks: secondRecords })
   const reservation = await ledger.beginManyChecked(keys, async () => {
-    const voicePlan = await voiceDispatchPlan(ledger, items)
+    const voicePlan = await voiceDispatchPlan(ledger, items, excluded)
     if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
     const decisions = await Promise.all(items.map(item => checkBudget({ ledger,
       method: 'storyboard_native_submit', scriptId: item.preview.scriptId, quote: estimatedCostReservation(item) })))
