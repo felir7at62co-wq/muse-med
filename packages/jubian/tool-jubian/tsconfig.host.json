@@ -57,6 +57,7 @@
     "src/native.ts",
     "src/organize.ts",
     "src/reference.ts",
+    "src/generated-voice.ts",
     "src/token.ts",
     "src/types.ts",
     "src/write.ts",

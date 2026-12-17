@@ -93,6 +93,8 @@ import { createNativeGenerationDelivery } from './generation-watch-native-delive
 import { resolveVideoSourceOptions } from './video-sources.ts'
 import type { HistoricalVideoSourceEvidence } from './video-sources.ts'
 import { createHistoricalVideoSourceVerifier } from './prior-video-source.ts'
+import { generatedVoice } from './generated-voice.ts'
+import { registerAudioAsset } from './audio-asset-register.ts'
 export type { HistoricalVideoSourceIdentity } from './video-sources.ts'
 export type { HistoricalVideoSourceReceipt, HistoricalVideoSourceVerifier } from './prior-video-source.ts'
 import { mountVideoRecovery, resolveVideoRecovery, type VideoRecoveryConfig } from './video-recovery-config.ts'
@@ -681,6 +683,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     throw new TypeError('historicalVideoSourceVerification must be a boolean')
   }
   const historicalVideoSourceVerification = config.historicalVideoSourceVerification === true
+  const verifiedVoices = historicalVideoSourceVerification && /^[1-9]\d*$/u.test(process.env.MUSE_GENERATED_VOICE_PROJECT_ID ?? '')
   const historicalVideoSources = new WeakMap<object, readonly HistoricalVideoSourceEvidence[]>()
   if (historicalVideoSourceVerification) ctx.inject(['sessionProjections'], async (scope) => {
     const verify = await createHistoricalVideoSourceVerifier(scope)
@@ -1261,7 +1264,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     parameters: {
       method: { type: 'string', required: true,
         enum: ['get', 'list', 'materials', 'generated_image', 'confirm_casting', 'register', 'remove', 'upload_reference', 'upload_character_reference', 'upload_audio',
-          'create_folder', 'move', 'rename', 'audio_list', 'audio_get', 'audio_delete_preview', 'audio_delete_apply'],
+          'create_folder', 'move', 'rename', 'audio_list', 'audio_get', 'audio_delete_preview', 'audio_delete_apply',
+          ...verifiedVoices ? ['register_generated_voice'] : []],
         description: 'get=单个资产（含 is_local/status）；list=项目资产分页；materials=主体设定材质；'
           + 'generated_image=该资产的生成图 URL；confirm_casting=确认出演（有副作用）；'
           + 'register=按指定类别登记已有图片或音频（有副作用、不生成）；'
@@ -1275,6 +1279,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       image_path: ARGS.image_path,
       character_reference: ARGS.character_reference,
       audio_path: { type: 'string', description: 'upload_audio 必填：已裁剪的 PCM WAV 文件，最长15秒；默认用角色首次清晰独白的2秒样本。' },
+      ...verifiedVoices ? { generated_voice: { type: 'object' as const, additionalProperties: true,
+        description: 'register_generated_voice 只登记本项目新生成的单人清晰对白，免费。提供 script_id、project_dir、task_id、character_id、voice_period_id；'
+          + '此对象填 episode_id、storyboard_id、subtask_id、first_result_id、original_key（取样单）、source_path（原回片下载路径）、start_ms（起点，取两秒）。'
+          + '先核对 sources 和下载回执，不传音频、地址或自编编号。只暂停依赖该声线的镜头。' } } : {},
       folder_name: ARGS.folder_name, parent_id: ARGS.parent_id,
       asset_scope_type: ARGS.asset_scope_type, root_category_type: ARGS.root_category_type,
       material_ids: ARGS.material_ids, target_folder_id: ARGS.target_folder_id,
@@ -1290,6 +1298,19 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
     output: OUTPUT,
     execute: async (args, exec) => await guarded('jubian_asset', async (input) => {
+      if (input.method === 'register_generated_voice') {
+        const verify = ctx.get('jubianHistoricalVideoSource')
+        if (!verifiedVoices || !verify || !exec.agent) throw new Error('当前项目无可核验的新回片来源，未登记声线。')
+        const agent = exec.agent
+        const questions: UserQuestionService | undefined = ctx.get('userQuestions')
+        const review = questions && agent.session.header.origin !== 'subagent' && !client.isHistoryReadOnly()
+          && !unattendedMode(ctx) && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
+          ? { owner: async () => await projectPrivateOwnerIdentity(agent.session),
+            ask: async (items: Parameters<UserQuestionService['ask']>[0]['questions']) =>
+              await questions.ask({ questions: items, agent, signal: exec.signal }) } : undefined
+        const voice = await generatedVoice(input, { client, ledger, session: agent.session, signal: exec.signal, verify, review })
+        return await registerAudioAsset(client, ledger, voice, audioReferenceScan, voiceCoordinator)
+      }
       if (input.method === 'upload_character_reference') {
         if (!exec.agent) throw new Error('Managed character-reference upload requires the current Agent Session.')
         const bridge = await characterReferenceBridge(exec.agent)
@@ -1675,7 +1696,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
             onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
-            projectInventoryLimits: projectShare,
+            projectInventoryLimits: projectShare, historicalVideoSourceVerification,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
             ...(assertVideoModel ? { assertVideoModel } : {}),
@@ -1808,7 +1829,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           assertPreviewMembership(captured.binding)
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent)
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent,
+            { client, signal: dispatchSignal, historicalVideoSourceVerification })
           captured.lease.assertCurrent()
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')

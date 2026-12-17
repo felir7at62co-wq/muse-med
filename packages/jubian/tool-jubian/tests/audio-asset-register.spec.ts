@@ -23,6 +23,7 @@ async function fixture(options: {
   sendFailure?: boolean
   businessCode?: number
   getAsset?: unknown
+  getAssetById?: (id: number) => unknown
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'jubian-audio-register-'))
   roots.push(root)
@@ -37,8 +38,11 @@ async function fixture(options: {
       if (options.sendFailure) throw new Error('response disconnected')
       return new Response(JSON.stringify({ code: options.businessCode ?? 200, data: 7 }))
     }
-    if (!url.pathname.endsWith('/list')) return Response.json({ code: 200,
-      data: Object.hasOwn(options, 'getAsset') ? options.getAsset : listedAssets.get(Number(url.pathname.split('/').at(-1))) ?? asset })
+    if (!url.pathname.endsWith('/list')) {
+      const id = Number(url.pathname.split('/').at(-1))
+      return Response.json({ code: 200, data: options.getAssetById ? options.getAssetById(id)
+        : Object.hasOwn(options, 'getAsset') ? options.getAsset : listedAssets.get(id) ?? asset })
+    }
     if (++read === 1) await options.beforeRead?.(ledger)
     const data = options.pages?.(read, Number(url.searchParams.get('pageNum')))
       ?? { total: sent ? 1 : 0, rows: sent ? [asset] : [] }
@@ -635,11 +639,126 @@ it.each([
       : { ...request, state: 'reserved', lease_id: 'a'.repeat(43), owner_operation: true,
         ...(marker === undefined ? {} : { replaces_asset_id: marker }) }, request)
   } }
-  expect(await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator))
-    .toMatchObject({ status: 'voice_reference_pending', reason_code: 'asset-deleted', submission_attempted: false })
+  const result = await registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator)
+  expect(result).toMatchObject({ status: 'voice_reference_pending', submission_attempted: false,
+    reason_code: marker === undefined ? 'asset-deleted' : 'asset-identity-changed' })
+  expect(result.next).toContain(marker === undefined ? '网关未授权' : '客户端未核实')
+  expect(f.requests).toEqual(['GET /prod-api/aigc/asset/list', ...(marker === undefined ? [] : [`GET /prod-api/aigc/asset/${marker}`])])
   expect(actions).toEqual(['acquire', 'abandon'])
   expect(await f.ledger.records()).toEqual([])
   expect(f.requests.some(request => request.startsWith('POST'))).toBe(false)
+})
+
+const retiredVoice = { ...asset, id: 13, assetName: 'Previous sample', url: 'https://media.invalid/previous.wav', delFlag: '1' }
+const retiredGet = 'GET /prod-api/aigc/asset/13'
+const replacementPost = 'POST /prod-api/aigc/asset/batchAdd'
+
+async function omittedRetirement(detail: (read: number) => unknown, mode: 'digest' | 'tag' | 'unauthorized' = 'digest') {
+  let reads = 0, ready = false
+  // The complete list contains only live assets, including the new row after the first POST.
+  const f = await fixture({ getAssetById: id => id === retiredVoice.id ? detail(++reads) : id === asset.id ? asset : null })
+  const actions: string[] = []
+  const coordinator: VoiceCoordinator = { async request(request) {
+    actions.push(request.action)
+    if (request.action === 'abandon' || mode === 'unauthorized') {
+      return readVoiceCoordination({ ...request, state: 'available' }, request)
+    }
+    if (request.action === 'complete') ready = true
+    return readVoiceCoordination({ ...request, state: ready ? 'ready' : request.action === 'acquire' ? 'reserved' : 'submitted',
+      owner_operation: true, lease_id: 'a'.repeat(43), replaces_asset_id: retiredVoice.id,
+      ...(mode === 'tag' ? {} : { replaces_registration_sha256: bodyHash({ name: retiredVoice.assetName, url: retiredVoice.url }) }),
+      ...(request.action === 'start' ? { started_now: true } : {}),
+      ...(ready ? { asset: { asset_id: asset.id, script_id: args.script_id, asset_type: 4, name: asset.assetName, url: asset.url,
+        registration_sha256: bodyHash({ name: asset.assetName, url: asset.url }), character_id: sharedArgs.character_id,
+        voice_period_id: sharedArgs.voice_period_id, voice_slot_tag: slotTag() } } : {}) }, request)
+  } }
+  return { ...f, actions, run: () => registerAudioAsset(f.client, f.ledger, sharedArgs, limits, coordinator) }
+}
+
+it.each(['digest', 'tag'] as const)('rechecks an omitted retirement before and after registration and replays once: %s', async (mode) => {
+  const f = await omittedRetirement(() => mode === 'tag' ? { ...retiredVoice, assetName: 'Previous ' + slotTag() }
+    : { ...retiredVoice, asset_id: String(retiredVoice.id), script_id: args.script_id, asset_type: 4 }, mode)
+  expect(await f.run()).toMatchObject({ outcome: 'accepted', replayed: false, created_asset_id: asset.id,
+    canonical_voice_asset_id: asset.id, shared_slot_verified: true, exclusive_registration: true, paid_requests: 0 })
+  const post = f.requests.indexOf(replacementPost)
+  expect(f.requests.slice(0, post)).toContain(retiredGet)
+  expect(f.requests.slice(post + 1)).toContain(retiredGet)
+  expect(f.requests).toContain('GET /prod-api/aigc/asset/7')
+  expect(f.actions).toEqual(['acquire', 'start', 'complete'])
+  expect(await f.run()).toMatchObject({ replayed: true, created_asset_id: asset.id, canonical_voice_asset_id: asset.id,
+    shared_slot_verified: true, exclusive_registration: true, paid_requests: 0 })
+  expect(f.requests.filter(call => call === retiredGet)).toHaveLength(3)
+  expect(f.actions).toEqual(['acquire', 'start', 'complete', 'read'])
+  expect(f.requests.filter(call => !call.startsWith('GET'))).toEqual([replacementPost])
+  expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it('keeps a ready replay pending on a conflicting hidden identity without registering again', async () => {
+  const f = await omittedRetirement(read => read === 3 ? { ...retiredVoice, url: asset.url } : retiredVoice)
+  expect(await f.run()).toMatchObject({ outcome: 'accepted', shared_slot_verified: true })
+  expect(await f.run()).toMatchObject({ status: 'voice_reference_pending', reason_code: 'asset-identity-changed',
+    replayed: true, submission_attempted: false, shared_slot_verified: false, retry_registration: false })
+  expect(await f.run()).toMatchObject({ replayed: true, shared_slot_verified: true, canonical_voice_asset_id: asset.id })
+  expect(f.actions).toEqual(['acquire', 'start', 'complete', 'read', 'read'])
+  expect(f.requests.filter(call => !call.startsWith('GET'))).toEqual([replacementPost])
+  expect(await f.ledger.records()).toHaveLength(1)
+})
+
+it.each([
+  { label: 'active', detail: { ...retiredVoice, delFlag: '0' } },
+  { label: 'conflicting asset IDs', detail: { ...retiredVoice, asset_id: 12 } },
+  { label: 'conflicting project IDs', detail: { ...retiredVoice, script_id: 99 } },
+  { label: 'conflicting categories', detail: { ...retiredVoice, asset_type: 1 } },
+  { label: 'missing legacy URL', detail: { ...retiredVoice, url: null, assetName: 'Old ' + slotTag() }, tagged: true },
+  { label: 'conflicting deletion flags', detail: { ...retiredVoice, deleted: false } },
+  { label: 'missing', detail: null },
+  { label: 'wrong category', detail: { ...retiredVoice, assetType: 1 } },
+  { label: 'wrong project', detail: { ...retiredVoice, scriptId: 99 } },
+  { label: 'wrong ID', detail: { ...retiredVoice, id: 14 } },
+  { label: 'changed name', detail: { ...retiredVoice, assetName: 'Other' } },
+  { label: 'changed source digest', detail: { ...retiredVoice, url: asset.url } },
+  { label: 'wrong period', detail: { ...retiredVoice, assetName: 'Other ' + slotTag('child') }, tagged: true },
+  { label: 'wrong character', detail: { ...retiredVoice, assetName: 'X ' + encodeVoiceSlot(args.script_id, 'other', 'adult') }, tagged: true },
+  { label: 'network', detail: undefined },
+])('abandons an omitted retirement without posting on $label', async ({ detail, tagged }) => {
+  const f = await omittedRetirement(() => {
+    if (detail === undefined) throw new Error('Offline detail failure')
+    return detail
+  }, tagged ? 'tag' : 'digest')
+  expect(await f.run()).toMatchObject({ status: 'voice_reference_pending', pending_asset_id: retiredVoice.id,
+    submission_attempted: false, reuse_current: false, shared_slot_verified: false, retry_registration: false })
+  expect(f.requests).toEqual(['GET /prod-api/aigc/asset/list', retiredGet])
+  expect(f.actions).toEqual(['acquire', 'abandon'])
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it('does not infer an omitted retirement or create a replacement without gateway permission', async () => {
+  const f = await omittedRetirement(() => retiredVoice, 'unauthorized')
+  const result = await f.run()
+  expect(result).toMatchObject({ status: 'coordination_pending', submission_attempted: false })
+  expect(result.next).toContain('网关尚未允许')
+  expect(f.actions).toEqual(['acquire'])
+  expect(f.requests).toEqual(['GET /prod-api/aigc/asset/list'])
+  expect(await f.ledger.records()).toEqual([])
+})
+
+it.each(['restored', 'offline'])('reconciles the original key after an omitted retirement becomes %s after POST', async (mode) => {
+  const f = await omittedRetirement((read) => {
+    if (read !== 2) return retiredVoice
+    if (mode === 'offline') throw new Error('Lost second detail read')
+    return { ...retiredVoice, delFlag: '0' }
+  })
+  expect(await f.run()).toMatchObject({ status: 'voice_reference_pending', pending_asset_id: retiredVoice.id,
+    original_idempotency_key: args.idempotency_key, outcome: 'accepted', submission_attempted: true, created_asset_id: asset.id,
+    shared_slot_verified: false, reuse_current: false, retry_registration: false })
+  expect(f.actions).toEqual(['acquire', 'start'])
+  expect(f.requests.filter(call => call === retiredGet)).toHaveLength(2)
+  expect(await f.run()).toMatchObject({ replayed: true, canonical_voice_asset_id: asset.id,
+    exclusive_registration: true, shared_slot_verified: true, paid_requests: 0 })
+  expect(f.actions).toEqual(['acquire', 'start', 'read', 'complete'])
+  expect(f.requests.filter(call => call === retiredGet)).toHaveLength(3)
+  expect(f.requests.filter(call => !call.startsWith('GET'))).toEqual([replacementPost])
+  expect(await f.ledger.records()).toHaveLength(1)
 })
 
 it.each(['network', 'exception', 'not-available'])('reports a failed unused replacement abandonment without claiming or posting: %s', async (failure) => {

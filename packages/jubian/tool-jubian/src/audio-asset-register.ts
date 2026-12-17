@@ -47,10 +47,8 @@ async function sharedResult(client: JubianClient, assets: AudioAsset[], slot: st
   const removed = assets.filter(asset => asset.voice_slot_tag === slot && asset.liveness === 'deleted')
     .sort((left, right) => left.asset_id - right.asset_id)[0]
   if (candidate === undefined && removed !== undefined) throw new VoiceReferencePending('asset-deleted', removed.asset_id)
-  if (candidate !== undefined && assets.some(asset => asset.asset_id === candidate.asset_id && asset.liveness === 'deleted')) {
-    throw new VoiceReferencePending('asset-deleted', candidate.asset_id)
-  }
-  const canonical = candidate === undefined ? undefined : await verifyExistingAsset(client, candidate)
+  const canonical = candidate === undefined ? undefined : await verifyExistingAsset(client, candidate,
+    assets.find(asset => asset.asset_id === candidate.asset_id))
   const duplicates = assets.filter(asset => asset.voice_slot_tag === slot && asset.asset_id !== canonical?.asset_id)
     .sort((left, right) => left.asset_id - right.asset_id)
   const warnings = canonical && canonical.liveness === undefined
@@ -61,14 +59,18 @@ async function sharedResult(client: JubianClient, assets: AudioAsset[], slot: st
     shared_slot_verified: canonical !== undefined, speaker_verified: false, atomic_registration: false,
     next: canonical === undefined
       ? '尚未读到该角色、时期的共享音频条目；沿用原 key 对账，不重新登记。'
-      : '已对照到同角色、同人生时期的当前复用候选；必须 audio_get 回读、试听核对说话人和时期。'
-        + '若别人的资产成为当前条目，将本地候选归档。重复远端条目只列出，不自动删除。'
+      : '已对照到同角色、同人生时期的当前复用候选。先 audio_get 核对来源，试听确认说话人和时期。'
+        + '获授权后用原卡 audio_preview/audio_apply 绑定并回读，确认前保留本地候选。重复远端条目只列出，不自动删除。'
         + 'exclusive_registration=true 表示共享协调已确认该声线；新客户端首次登记受协调保护，供应商接口与旧客户端仍非原子登记。' }
 }
 
 async function verifyExistingAsset(client: JubianClient,
-  expected: Pick<AudioAsset, 'script_id' | 'asset_id' | 'name' | 'url' | 'voice_slot_tag' | 'character_id' | 'voice_period_id' | 'liveness' | 'registration_sha256'>): Promise<AudioAsset> {
-  if (expected.liveness === 'deleted') throw new VoiceReferencePending('asset-deleted', expected.asset_id)
+  expected: Pick<AudioAsset, 'script_id' | 'asset_id' | 'name' | 'url' | 'voice_slot_tag' | 'character_id' | 'voice_period_id' | 'liveness' | 'registration_sha256'>,
+  listed?: AudioAsset): Promise<AudioAsset> {
+  if (expected.liveness === 'deleted' || listed?.liveness === 'deleted') throw new VoiceReferencePending('asset-deleted', expected.asset_id)
+  if (listed && (listed.name !== expected.name || listed.url !== expected.url)) {
+    throw new VoiceReferencePending('asset-identity-changed', expected.asset_id)
+  }
   const actual = await getAudioAsset(client, expected.script_id, expected.asset_id)
   if (actual === null) throw new VoiceReferencePending('asset-missing', expected.asset_id)
   if (actual.name !== expected.name || actual.url !== expected.url
@@ -77,7 +79,8 @@ async function verifyExistingAsset(client: JubianClient,
       : actual.voice_slot_tag !== undefined || bodyHash({ name: actual.name, url: actual.url }) !== expected.registration_sha256)) {
     throw new VoiceReferencePending('asset-identity-changed', expected.asset_id)
   }
-  if (actual.liveness === 'deleted' || actual.liveness === 'unknown') {
+  if (actual.liveness === 'deleted' || actual.liveness === 'unknown'
+    || (expected.liveness === 'unknown' || listed?.liveness === 'unknown') && actual.liveness === undefined) {
     throw new VoiceReferencePending(actual.liveness === 'deleted' ? 'asset-deleted' : 'asset-liveness-unknown', expected.asset_id)
   }
   let url: URL
@@ -86,6 +89,11 @@ async function verifyExistingAsset(client: JubianClient,
   }
   if (url.protocol !== 'https:' || !url.hostname || url.username || url.password || url.hash || actual.url?.includes('\\')) {
     throw new JubianError('CONTRACT_CHANGED', 'Voice registration readback URL is not credential-free HTTPS')
+  }
+  try { assertAudioNotHeld(actual.url) }
+  catch (error) {
+    if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') throw new VoiceReferencePending('asset-held', actual.asset_id)
+    throw error
   }
   return expected.registration_sha256 === undefined ? actual : { ...actual,
     voice_slot_tag: need(expected.voice_slot_tag), character_id: need(expected.character_id),
@@ -102,7 +110,7 @@ const PENDING_REASONS: Record<VoiceCoordinationUnavailableCode | 'busy' | 'uncon
   network: '共享登记网络请求暂未确认；只查询原操作或已有共享音频，不补发登记。',
   unavailable: '共享登记暂不可用；保留候选，后续只核对原操作。',
   busy: '其他成员正在登记该角色、该人生时期的声线；回读已有音频，等待其结果，不竞争登记。',
-  unconfirmed: '共享登记尚未给出可提交许可；保留原操作与候选。',
+  unconfirmed: '网关尚未允许本次声线登记或替换，先回读原操作的共享槽状态。',
 }
 function coordinationPending(status: 'coordination_unavailable' | 'coordination_busy' | 'coordination_pending', key: string,
   reason: keyof typeof PENDING_REASONS, state?: VoiceCoordinationState): Record<string, unknown> {
@@ -115,9 +123,11 @@ function coordinationPending(status: 'coordination_unavailable' | 'coordination_
       + '继续无此参考音频的已授权初始视频或其他独立工作，不把此等待当成整集制作门禁。' }
 }
 
-type VoiceReferencePendingReason = 'asset-missing' | 'asset-deleted' | 'asset-liveness-unknown' | 'asset-identity-changed'
+type VoiceReferencePendingReason = 'asset-held' | 'asset-missing' | 'asset-deleted' | 'asset-liveness-unknown' | 'asset-identity-changed'
 class VoiceReferencePending extends Error {
-  constructor(readonly reason: VoiceReferencePendingReason, readonly assetId: number) { super('Voice reference requires read-only reconciliation') }
+  constructor(readonly reason: VoiceReferencePendingReason, readonly assetId: number, readonly guidance?: string) {
+    super('Voice reference requires read-only reconciliation')
+  }
 }
 interface RegistrationArgs {
   script_id: number
@@ -134,18 +144,52 @@ function referencePending(error: VoiceReferencePending, key: string, attempt: Re
     registration_created_asset_id: attempt.createdId, created_asset_id: attempt.createdId,
     replayed: attempt.replayed, submission_attempted: attempt.submitted, retry_registration: false,
     pending_asset_id: error.assetId, original_idempotency_key: key, paid_requests: 0,
-    work_can_continue: true, failure_scope: 'voice_registration',
-    next: '这次声线资产还不能确认为当前可用参考。保留本地候选和原 idempotency_key，按精确 audio_get 核对缺失、删除、状态或身份变化；'
-      + '不复用、不归档候选、不自动补发登记、不换 key。继续不依赖此声线的其他独立已授权工作。' }
+    work_can_continue: true, failure_scope: 'voice_registration', reference_check_required: true,
+    next: (error.guidance ?? (error.reason === 'asset-held' ? '音频来源未通过隔离清单核验。' : '共享声线状态或身份未确认。'))
+      + '保留本地候选及原 idempotency_key 对账，不复用、不换 key 补发、不重复购买。'
+      + '先按 pending_asset_id 用 audio_get 核对项目、来源、角色和时期，用 shared_usage_preview 查引用并核对本地角色绑定。'
+      + '引用不明时停止变更。删除须用户明确授权、audio_delete_preview 完整核对无引用并确认，禁止自动删除。'
+      + '替换须已确认删除、取得共享槽替换许可及独立授权。继续不依赖此声线的其他独立已授权工作。' }
+}
+
+async function retirementIssue(client: JubianClient, assets: AudioAsset[], slot: string, state: VoiceCoordinationState):
+Promise<VoiceReferencePending | undefined> {
+  const id = state.replaces_asset_id
+  if (id === undefined) {
+    const deleted = assets.find(asset => asset.voice_slot_tag === slot && asset.liveness === 'deleted')
+    return deleted && new VoiceReferencePending('asset-deleted', deleted.asset_id, '网关未授权替换这条已删除的声线，请核对共享槽状态。')
+  }
+  // Only the validated owner response identifies the retired asset. A complete list may
+  // omit deleted rows. Never override a conflicting listed row or infer deletion from absence.
+  const unverified = (reason: VoiceReferencePendingReason) => new VoiceReferencePending(reason, id,
+    '网关已允许替换，但客户端未核实旧声线的身份及删除状态。请按原 ID 回查详情。')
+  let retired = assets.find(asset => asset.asset_id === id)
+  if (retired === undefined) {
+    try {
+      const detail = await getAudioAsset(client, state.script_id, id)
+      if (detail === null) return unverified('asset-missing')
+      retired = detail
+    } catch (error) {
+      return unverified(error instanceof JubianError && error.code === 'CONTRACT_CHANGED'
+        ? 'asset-identity-changed' : 'asset-liveness-unknown')
+    }
+  }
+  if (retired.liveness !== 'deleted') return unverified('asset-liveness-unknown')
+  const digest = state.replaces_registration_sha256
+  const matches = digest === undefined ? retired.voice_slot_tag === slot && retired.url !== null
+    : retired.name !== null && !retired.name.includes(SLOT_TAG) && retired.url !== null
+      && digest === bodyHash({ name: retired.name, url: retired.url })
+  return matches ? undefined : unverified('asset-identity-changed')
 }
 
 /**
  * Register one uploaded voice and identify it by exact name, URL and project readback.
  * The local ledger retains the project-scoped identity; new provider rows carry the display
- * name alone. Legacy tagged rows stay reusable. The lowest legacy slot candidate must
- * independently GET back with unchanged identity, URL and explicit active deletion evidence before
- * reuse. Replacement requires the gateway to retire the exact deleted ready asset and the
- * complete local inventory to confirm the same deleted slot; ambiguous evidence never permits it.
+ * name alone. The lowest remaining legacy candidate needs an exact detail read with unchanged
+ * identity and URL. Missing flags alone produce a warning. Ambiguous flags require affirmative
+ * detail. Held references stay pending, including on replay. Replacing a retired slot, even by
+ * adopting a previously uploaded sample, requires gateway permission and deletion evidence
+ * from the complete inventory or, only for an omitted row, the original asset's exact detail.
  * Shared post-send and coordination-ready results perform the same exact active readback;
  * after POST it reports the lowest slot ID and duplicates separately from the submitted URL's
  * uniquely identified addition. New shared-slot POSTs require a durable server start permission;
@@ -233,6 +277,10 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
       }
     }
     if (coordination?.state === 'ready') {
+      if (prior === undefined && coordination.replaces_asset_id !== undefined) {
+        const issue = await retirementIssue(client, before, need(slot), coordination)
+        if (issue !== undefined) throw issue
+      }
       ready = await verifiedReady(client, coordination)
       if (prior === undefined) return { replayed: false, outcome: 'not_submitted', status: 'reuse_current',
         verified_readback: true, created_asset_id: null, new_asset_ids: [], matching_assets: [], paid_requests: 0,
@@ -257,6 +305,19 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     }
     return started
   }
+  if (prior === undefined && scope !== undefined && coordination?.state === 'reserved') {
+    const issue = await retirementIssue(client, before, need(slot), coordination)
+    if (issue !== undefined) {
+      try {
+        const abandoned = await need(coordinator).request({ ...scope, action: 'abandon', lease_id: need(coordination.lease_id) })
+        if (abandoned.state !== 'available') throw new VoiceCoordinationUnavailableError('unavailable')
+      } catch (error) {
+        return coordinationPending('coordination_unavailable', key,
+          error instanceof VoiceCoordinationUnavailableError ? error.code : 'unavailable')
+      }
+      throw issue
+    }
+  }
   if (existingAsset !== undefined && scope !== undefined && coordination?.state === 'reserved') {
     await verifyExistingAsset(client, existingAsset)
     try { coordination = await startRegistration(scope, coordination) }
@@ -267,21 +328,6 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     }
   }
   if (existingAsset === undefined && prior === undefined && (scope === undefined || coordination?.state === 'reserved')) {
-    if (scope !== undefined && (slotAssets.length > 0 || coordination?.replaces_asset_id !== undefined)) {
-      const replaced = before.find(asset => asset.asset_id === coordination?.replaces_asset_id && asset.liveness === 'deleted'
-        && (asset.voice_slot_tag === slot || (coordination.replaces_registration_sha256 !== undefined
-          && bodyHash({ name: asset.name, url: asset.url }) === coordination.replaces_registration_sha256)))
-      if (replaced === undefined) {
-        try {
-          const abandoned = await need(coordinator).request({ ...scope, action: 'abandon', lease_id: need(coordination?.lease_id) })
-          if (abandoned.state !== 'available') throw new VoiceCoordinationUnavailableError('unavailable')
-        } catch (error) {
-          return coordinationPending('coordination_unavailable', key,
-            error instanceof VoiceCoordinationUnavailableError ? error.code : 'unavailable')
-        }
-        throw new VoiceReferencePending('asset-deleted', coordination?.replaces_asset_id ?? need(slotAssets[0]).asset_id)
-      }
-    }
     const send = { started: false }
     try {
       const result = await writeUnderLedger(client, ledger, key, 'asset_register', () => body, async (payload) => {
@@ -319,11 +365,19 @@ async function registerAudioAssetAttempt(client: JubianClient, ledger: JubianLed
     : matched.find(asset => asset.asset_id === existingAsset.asset_id)
   const createdId = existingAsset === undefined ? createdAsset?.asset_id ?? null : null
   attempt.createdId = createdId
+  if (coordination?.state === 'ready' && coordination.replaces_asset_id !== undefined) {
+    const issue = await retirementIssue(client, after, need(slot), coordination)
+    if (issue !== undefined) throw issue
+  }
   if (scope !== undefined && createdAsset !== undefined && (ready === undefined || ready.asset_id === createdAsset.asset_id)) {
     await verifyExistingAsset(client, createdAsset)
   }
   if (createdAsset !== undefined && scope !== undefined && coordinator !== undefined && coordination?.state === 'submitted'
     && coordination.owner_operation === true && coordination.lease_id !== undefined) {
+    if (coordination.replaces_asset_id !== undefined) {
+      const issue = await retirementIssue(client, after, need(slot), coordination)
+      if (issue !== undefined) throw issue
+    }
     try {
       let complete: VoiceCoordinationState | undefined
       try {
