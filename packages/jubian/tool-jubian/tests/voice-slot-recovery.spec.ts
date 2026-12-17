@@ -31,6 +31,7 @@ afterEach(async () => {
 
 async function fixture(rows: (typeof old)[], options: {
   ready?: typeof old
+  retiredDetail?: typeof old
   detail?: Partial<typeof old>
   replacement?: { replaces_asset_id: number; replaces_registration_sha256?: string }
   onPost?: () => void
@@ -49,7 +50,8 @@ async function fixture(rows: (typeof old)[], options: {
     }
     if (init?.method !== 'GET') throw new Error('Unexpected write')
     const data = path.endsWith('/list') ? { total: rows.length, rows }
-      : options.detail ?? rows.find(row => path.endsWith(`/${row.id}`)) ?? null
+      : options.retiredDetail && path.endsWith(`/${options.retiredDetail.id}`) ? options.retiredDetail
+        : options.detail ?? rows.find(row => path.endsWith(`/${row.id}`)) ?? null
     return Response.json({ code: 200, data })
   } })
   const coordinator: VoiceCoordinator = { async request(request) {
@@ -132,6 +134,22 @@ it('adopts the exact replacement after confirmed retirement and verifies its rea
   expect(f.actions).toEqual(['acquire', 'start', 'complete'])
   expect(f.requests.every(row => row.startsWith('GET'))).toBe(true)
   expect(f.requests.at(-1)).toBe('GET /prod-api/aigc/asset/12')
+})
+
+it('adopts a sample with a hidden tombstone and checks retirement again on a ready read', async () => {
+  hold(old)
+  const retiredDetail = { ...old, delFlag: 1 }
+  const replacement = { replaces_asset_id: old.id, replaces_registration_sha256: identity(old) }
+  const f = await fixture([fresh], { retiredDetail, replacement })
+  expect(await f.run()).toMatchObject({ canonical_voice_asset_id: fresh.id, shared_slot_verified: true, paid_requests: 0 })
+  expect(f.requests.filter(path => path.endsWith('/11'))).toHaveLength(2)
+  expect(f.actions).toEqual(['acquire', 'start', 'complete'])
+  expect(f.requests.every(path => path.startsWith('GET'))).toBe(true)
+  const ready = await fixture([fresh], { retiredDetail, replacement, ready: fresh })
+  expect(await ready.run()).toMatchObject({ canonical_voice_asset_id: fresh.id, shared_slot_verified: true })
+  retiredDetail.delFlag = 0
+  expect(await ready.run()).toMatchObject({ ...pending, pending_asset_id: old.id, reason_code: 'asset-liveness-unknown' })
+  expect(ready.requests.every(path => path.startsWith('GET'))).toBe(true)
 })
 
 it('stops when an active coordination read contradicts the inventory source for that ID', async () => {
