@@ -1829,7 +1829,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           assertPreviewMembership(captured.binding)
           dispatchSignal = AbortSignal.any([exec.signal, captured.lease.signal])
           captured.lease.assertCurrent()
-          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent)
+          waiting = await assertNewNativeDispatchAllowed(ledger, packs, warnings, assertVideoIntent, { client, signal: dispatchSignal })
           captured.lease.assertCurrent()
           if (waiting.size && method === 'submit_video_batch') {
             const original = need(input.video_previews, 'video_previews')

@@ -13,7 +13,9 @@ import { uploadGeneratedSample, type ReferenceUploadDeps } from './reference.ts'
 import { readApprovedVideoSourceMetadata } from './video-recovery.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { readVoiceCharacters, speakingVoices, type SpeakingVoice } from './video-voice-continuity.ts'
-import { assertAudioNotHeld } from './audio-source.ts'
+import { getAudioAsset } from './audio-asset-read.ts'
+import { assertAudioNotHeld, sameAudioSource } from './audio-source.ts'
+import { encodeVoiceSlot } from './voice-slot.ts'
 import { bodyHash } from './write.ts'
 
 const id = z.number().int().positive()
@@ -37,6 +39,39 @@ interface VoiceReview {
 
 function words(value: string): string {
   return value.replace(/[^\p{L}\p{N}]/gu, '')
+}
+
+const registeredRole = z.object({
+  character_id: identity,
+  asset_id: z.union([id, identity]).nullish(),
+  voice_profiles: z.tuple([z.object({ voice_period_id: identity, reference_audio_asset_id: id, reference_audio: z.string() })]),
+})
+
+// The original card has no audio. A later registration can explain a peer's changed status,
+// but its audio never supplies the sample or replaces the original speaker in the listening review.
+async function verifyRegisteredPeer(client: JubianClient, ledger: JubianLedger, scriptId: number, peer: SpeakingVoice,
+  characters: Awaited<ReturnType<typeof readVoiceCharacters>>, signal: AbortSignal): Promise<void> {
+  const roles = characters.filter(row => row.name === peer.name || Array.isArray(row.aliases) && row.aliases.includes(peer.name))
+  const role = roles[0]
+  const parsed = registeredRole.safeParse(role)
+  if (roles.length !== 1 || !role || !parsed.success || peer.existing_material_keys?.length) return unavailable()
+  const { character_id, asset_id, voice_profiles: [profile] } = parsed.data
+  const actor = asset_id == null ? 'character:' + character_id : 'asset:' + String(asset_id)
+  if (actor + '/' + profile.voice_period_id !== peer.slot || characters.some(row => row !== role
+    && (row.character_id === character_id || asset_id != null && String(row.asset_id) === String(asset_id)))) return unavailable()
+  const asset = await getAudioAsset(client, scriptId, profile.reference_audio_asset_id, signal)
+  const url = asset?.url && URL.parse(asset.url)
+  if (asset?.liveness !== 'active' || !asset.name
+    || !url || url.protocol !== 'https:' || url.username || url.password || url.hash
+    || !sameAudioSource(asset.url, profile.reference_audio)) return unavailable()
+  assertAudioNotHeld(asset.url)
+  const tag = encodeVoiceSlot(scriptId, character_id, profile.voice_period_id)
+  if (asset.voice_slot_tag === tag) return
+  // batchAdd stores only the display name. Require the accepted request that bound this URL to the frozen role.
+  if (asset.voice_slot_tag !== undefined || asset.name !== peer.name) return unavailable()
+  const digest = bodyHash({ scriptId, assetName: asset.name + ' ' + tag, assetType: 4, isLocal: 1, url: asset.url })
+  if (!(await ledger.records()).some(record => record.method === 'asset_register' && record.script_id === scriptId
+    && record.outcome === 'accepted' && record.request_sha256 === digest)) return unavailable()
 }
 
 async function reviewWindow(review: VoiceReview, args: z.infer<typeof request>, speaker: SpeakingVoice,
@@ -128,8 +163,12 @@ export async function generatedVoice(input: unknown, options: {
   if (multi && (!review || !cwd || await realpath(cwd) !== project.directory
     || !process.env.MUSE_APPROVED_VOICE_SHA256?.trim() || episode === null
     || role.name !== speaker.name && !(Array.isArray(role.aliases) && role.aliases.includes(speaker.name))
-    || speakers.some(row => row.status !== 'missing' || !row.clear_dialogue || row.name === '拒绝')
+    || speakers.some(row => !row.clear_dialogue || row.name === '拒绝'
+      || row.status !== 'missing' && row.status !== 'bind_existing')
     || new Set(speakers.map(row => row.name)).size !== speakers.length)) return unavailable()
+  for (const peer of speakers) {
+    if (peer.status === 'bind_existing') await verifyRegisteredPeer(client, ledger, script_id, peer, characters, signal)
+  }
   const owner = await review?.owner()
   const result = await reconcileRecordedVideo(client, ledger, { idempotency_key: sample.original_key, preview_path: previewPath }, signal)
   if (result?.status !== 'submitted' || result.task_id !== String(args.task_id)
