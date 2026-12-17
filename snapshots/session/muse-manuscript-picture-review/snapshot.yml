@@ -1,0 +1,11 @@
+version: 1
+scenario: muse-manuscript-picture-review
+profile: headless
+composition: muse-manuscript-no-receipt
+recording: authored
+header:
+  class: muse-manuscript-no-receipt
+environment:
+  MUSE_NO_RECEIPT_CASE: picture-review
+workspace:
+  final: true

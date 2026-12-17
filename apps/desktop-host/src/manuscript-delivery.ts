@@ -312,7 +312,7 @@ function joinPresented(state: DeliveryState): DeliveryState {
  * @returns Host-only projection definition; no client or Session event vocabulary is added.
  */
 function manuscriptDeliveryProjection(maxDocuments: number): ProjectionDefinition<'muse.manuscript-delivery', DeliveryState> {
-  return { key: 'muse.manuscript-delivery', stateVersion: 11, stateSchema,
+  return { key: 'muse.manuscript-delivery', stateVersion: 12, stateSchema,
     init: header => ({ task_id: '', writing: false, file_request: false, cwd: header.cwd ?? '', turn: 0, corrections: 0,
       source_required: false, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [], packets: [],
       presented: [], coverage: [] }),

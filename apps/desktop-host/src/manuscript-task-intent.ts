@@ -19,7 +19,8 @@ export class ManuscriptTaskContextLimitError extends Error {
 }
 
 function positiveText(text: string): string {
-  return text.replace(/(?:不需要|不|勿|无需|不要|不必|不用)(?:再)?(?:进行|涉及|做)?(?:剧本|短剧|分集|分场|剧情|台词|对白)?(?:新增|改写|重写|修改|改稿|改变|续写|润色|创作|写作|修订|修正|修复|纠正|改)(?:\s*[\/、和或]\s*(?:新增|改写|重写|修改|改稿|改变|续写|润色|创作|修订|修正|修复|纠正|改))*(?:剧情|内容|稿件|剧本)?/gu, '')
+  return text.replace(/(?:不需要|不得|不|勿|无需|不要|不必|不用)(?:再)?(?:进行|涉及|做)?(?:剧本|短剧|分集|分场|剧情|台词|对白)?(?:新增|改写|重写|修改|改稿|改变|续写|润色|创作|写作|修订|修正|修复|纠正|改|写)(?:\s*[\/、和或]\s*(?:新增|改写|重写|修改|改稿|改变|续写|润色|创作|修订|修正|修复|纠正|改|写))*(?:剧情|内容|稿件|剧本)?/gu, '')
+    .replace(/(?:不需要|不要|不必|不用|无需|勿|别|不)(?:再)?\s*填写/gu, '')
     .replace(negatedBareRevision, '')
     .replace(/\b(?:do not|don't|without|no need to)\s+(?:revise|rewrite|fix|repair|edit)(?:\s+(?:the|this))?(?:\s+(?:screenplay|plot|dialogue))?/giu, '')
 }
@@ -71,23 +72,99 @@ const englishRevision = new RegExp(String.raw`\b(?:revise|rewrite|fix|repair|edi
 const englishFileRequest = String.raw`(?:give|send|export|save|provide|deliver|output|create|generate)\s+(?:(?:me|us)\s+)?(?:(?:a|an|the|this|that)\s+)?(?:word|docx|markdown|file|document)\b(?:\s+(?:file|document))?`
 const englishFile = new RegExp(String.raw`\b${englishFileRequest}`, 'iu')
 const negatedEnglishFile = new RegExp(String.raw`\b(?:do not|don't|without|no need to)\s+${englishFileRequest}`, 'giu')
+// A receipt request and a separate instruction to preserve files are different actions.
+const sentenceText = String.raw`(?:(?!\.(?:\s|$))[^\r\n。！？!?；;])`
+const chineseFile = new RegExp(String.raw`(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成)${sentenceText}{0,24}`
+  + String.raw`(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)`, 'iu')
+const chineseFileHandover = new RegExp(String.raw`(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子)${sentenceText}{0,12}`
+  + String.raw`(?:交付|导出|保存|给我|发我)`, 'iu')
 
-/** Classify actual user requests, preserving short continuations and excluding negated editing or screenplay creation.
+// A negative edit constraint can list existing outputs among the objects it protects.
+const protectedOutputs = new RegExp(
+  String.raw`(?:不需要|不要|不必|不用|无需|勿|别|不)(?:再)?\s*(?:更改|修改|改动|改|覆盖|动|碰)\s*`
+  + String.raw`(?:(?:原有|现有|已有|当前)?(?:成片|视频|时间[轴线]|字幕|音频|台词|剧情|分镜|剪映草稿|草稿|素材|文件)`
+  + String.raw`\s*(?:[、/]|或|和|与|以及|及)\s*)*`
+  + String.raw`(?:(?:原有|现有|已有|正式|最终|本地|任何)\s*)*(?:交付|输出|导出)(?:的)?\s*(?:文件|文档)`,
+  'gu',
+)
+const pictureReviewOnly = new RegExp(
+  String.raw`^\s*(?:继续|接着|然后继续)\s*[，,：:；;]\s*(?:(?:本轮|这轮|这次|现在|接下来)\s*)?(?:只|仅)\s*`
+  + String.raw`(?:复验|复查|审查|核验|检查|验收|看看|看)\s*(?:(?:一下|当前|本集|这版|这一集|这段|第[\d一二三四五六七八九十百零〇]+集)\s*)*`
+  + String.raw`(?:画面|成片|视频)(?=\s*(?:[，,。！!？?；;]|$))`,
+  'u',
+)
+
+const videoStageOnly = new RegExp(
+  String.raw`^\s*(?:继续|接着|然后继续)\s*[，,：:；;]\s*(?:只|仅)\s*(?:(?:直接|原生|调用|执行|用)\s*){0,3}`
+  + String.raw`\bdrama_render\s+stage_delivery\b`, 'iu',
+)
+
+function writingAction(text: string): boolean {
+  return /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写(?!入)|修改|修订|修正|修复|纠正/u.test(text)
+    || /写入(?:新的?|缺失的?)?(?:剧本|剧情|台词|对白)/u.test(text)
+    || /(?<![./\\-])\b(?:rewrite|write|revise|fix|repair)\b(?![-/\\]|\.[\p{L}\p{N}])/iu.test(text)
+    || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(text)
+}
+
+/** Split independent requests without detaching punctuation inside quoted card text or paths. */
+function requestClauses(text: string): string[] {
+  const quotes = new Map([['“', '”'], ['「', '」'], ['『', '』'], ['"', '"'], ['`', '`']])
+  const additions = ['另外', '另行', '同时', '并且', '另写', '并写', '再写', '再改写']
+  const clauses: string[] = []
+  let start = 0, quoteEnd: string | undefined
+  for (let index = 0; index < text.length; index++) {
+    const character = text.charAt(index)
+    if (quoteEnd !== undefined) {
+      if (character === quoteEnd && text[index - 1] !== '\\') quoteEnd = undefined
+      continue
+    }
+    quoteEnd = quotes.get(character)
+    if (quoteEnd !== undefined) continue
+    const punctuation = /[。！？!?；;，,]/u.test(character)
+    if (punctuation || additions.some(word => text.startsWith(word, index))) {
+      const boundary = punctuation ? index + 1 : index
+      if (boundary > start) clauses.push(text.slice(start, boundary))
+      start = boundary
+    }
+  }
+  clauses.push(text.slice(start))
+  return clauses
+}
+
+/** Card edits and their evidence are production work; independent manuscript requests retain their own clauses. */
+function manuscriptIntentText(text: string): string {
+  const card = /(?:分镜|原|该|当前)卡|卡面|写卡/u
+  if (!/\b(?:edit_preview|prepare_video)\b/iu.test(text) || !card.test(text)) return text
+  return requestClauses(text).map((clause) => {
+    const positive = positiveText(clause)
+    if (/剧本|正文|本子|稿子|\b(?:word|docx|markdown)\b/iu.test(positive)
+      || !card.test(positive) && screenplaySubject(positive) && writingAction(positive)) return clause
+    return /(?:分镜|原|该|当前)卡|卡面|写卡|预览|冻结|读回|报价|成本|差异|证据|\b(?:edit_preview|prepare_video)\b/iu.test(positive)
+      || /^\s*新文件[，,。；;]?\s*$/u.test(positive)
+      ? ' ' : clause
+  }).join('')
+}
+
+/** Classify human screenplay requests and short continuations while respecting negative edit, writing and delivery constraints.
  * @param text - Human-authored request, never manuscript contents or model prose.
  * @returns Writing, continuation and file requirement flags for this request.
  */
 export function manuscriptDeliveryIntent(text: string): { writing: boolean; continuation: boolean; file: boolean } {
-  const positive = positiveText(text)
-  const action = /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写|修改|修订|修正|修复|纠正|rewrite|write|revise|\bfix\b|\brepair\b/iu.test(positive)
-    || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(positive)
-  const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
+  const requested = manuscriptIntentText(text)
+  const positive = positiveText(requested)
+  const unprotected = requested.replace(protectedOutputs, '')
+  const fileRequest = unprotected.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
     .replace(negatedEnglishFile, '')
-  const file = /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
-    || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)
+  const file = chineseFile.test(fileRequest) || chineseFileHandover.test(fileRequest)
     || englishFile.test(fileRequest) || deliverableOnlyRequest(text)
   const tutorial = instructionOnly(text)
-  return { writing: manuscriptRevisionIntent(text) || (screenplaySubject(positive) && action && !tutorial),
-    continuation: continuation(text), file: file && !tutorial }
+  const writing = manuscriptRevisionIntent(text) || (screenplaySubject(positive) && writingAction(positive) && !tutorial)
+  const separatePreparation = requested !== text && !writing && !file
+  const separateReview = unprotected !== text && !writing && !file && pictureReviewOnly.test(text)
+  const separateStage = !writing && videoStageOnly.test(text)
+    && !(file && /文档|剧本文件|本子|稿子|终稿|\b(?:word|docx|markdown)\b/iu.test(fileRequest))
+  return { writing, continuation: continuation(text) && !separateReview && !separateStage && !separatePreparation,
+    file: file && !tutorial && !separateStage }
 }
 
 /** Identify an affirmative request to revise existing screenplay material.
@@ -95,7 +172,7 @@ export function manuscriptDeliveryIntent(text: string): { writing: boolean; cont
  * @returns Whether screenplay facts or dialogue are explicitly being repaired or rewritten.
  */
 export function manuscriptRevisionIntent(text: string): boolean {
-  const positive = positiveText(text)
+  const positive = positiveText(manuscriptIntentText(text))
   if (instructionOnly(text) || !screenplaySubject(positive)) return false
   return forwardRevision.test(positive) || reverseRevision.test(positive) || englishRevision.test(positive)
 }
@@ -116,7 +193,7 @@ export function manuscriptTaskRequest(messages: readonly Message[], maxChars: nu
     chars += text.length
     if (chars > maxChars) throw new ManuscriptTaskContextLimitError()
     const human = { message_id: message.id, text }
-    if (continuation(text)) continuations.unshift(human)
+    if (manuscriptDeliveryIntent(text).continuation) continuations.unshift(human)
     else { request = human; break }
   }
   const revision = request !== null && [request, ...continuations].some(human => manuscriptRevisionIntent(human.text))

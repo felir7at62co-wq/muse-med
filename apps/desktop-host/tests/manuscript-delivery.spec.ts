@@ -1,5 +1,5 @@
 /** Current-version screenplay declarations, actual dispatch receipts, recovery and owner teardown. */
-import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -18,6 +18,7 @@ import { createManuscriptDelivery, hasManuscriptDeliveryStructure, manuscriptDel
 import { readManuscriptMaterials } from '../src/manuscript-materials.ts'
 import * as Reader from '../src/manuscript-document.ts'
 import { ManuscriptNotes } from '../src/manuscript-notes.ts'
+import { storyboardPreparationRequests } from './storyboard-preparation-fixtures.ts'
 
 const cleanups: (() => Promise<unknown>)[] = []
 const signal = new AbortController().signal
@@ -257,6 +258,16 @@ it.each([['main-session', 0], ['short-drama', 1]] as const)(
     expect(f.injected).toHaveLength(notices)
   })
 
+it('does not carry a missing manuscript receipt into an explicit video-only stage continuation', async () => {
+  const f = await runtime()
+  human(f.session, '继续，只用 drama_render stage_delivery 归档第10集 MP4 文件。已写入本版观察。归档后给实际回执。保持原文件。')
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(0)
+  human(f.session, '请改写第10集对白，另把 Word 文件发给我，并用 drama_render stage_delivery 归档 MP4。')
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(1)
+})
+
 it('keeps the current writing task when a later continuation explicitly asks for its file', async () => {
   const f = await runtime()
   human(f.session, '重写剧本，不要文件，只给聊天正文。')
@@ -302,7 +313,23 @@ it('replays an older delivery checkpoint instead of retaining its report misclas
     val: { ...z.record(z.string(), z.unknown()).parse(current.val), writing: true, file_request: true } }
   const restored = f.ctx.sessionProjections.restore({ [key]: stale }, f.session.snapshotEvents(),
     SessionLogOffset(0), f.session.header, SessionLogOffset(0))
-  expect(restored.checkpoint[key]).toMatchObject({ ver: 11, val: { writing: false, file_request: false } })
+  expect(restored.checkpoint[key]).toMatchObject({ ver: 12, val: { writing: false, file_request: false } })
+})
+
+it.each(Object.entries(storyboardPreparationRequests))('does not revive a stale screenplay delivery for %s', async (_mode, request) => {
+  const f = await runtime()
+  human(f.session, request)
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(0)
+  expect(await readFile(join(f.root, 'final.md'), 'utf8')).toBe(body)
+  const key = 'muse.manuscript-delivery'
+  const current = f.ctx.sessionProjections.checkpoint(f.session)[key]!
+  expect(current).toMatchObject({ ver: 12, val: { writing: false, file_request: false } })
+  const stale = { ...current, ver: 11,
+    val: { ...z.record(z.string(), z.unknown()).parse(current.val), writing: true, file_request: true } }
+  const restored = f.ctx.sessionProjections.restore({ [key]: stale }, f.session.snapshotEvents(),
+    SessionLogOffset(0), f.session.header, SessionLogOffset(0))
+  expect(restored.checkpoint[key]).toMatchObject({ ver: 12, val: { writing: false, file_request: false } })
 })
 
 it('blocks unreviewed direct present, accepts explicit draft and rejects a stale same-path declaration', async () => {
@@ -398,7 +425,7 @@ it('ordinary affirmative intent refolds stale version-four false flags before th
   const result = await executeModelToolFixture(f.ctx, { callId: ToolCallId(`restored-present-${++serial}`), name: 'present',
     arguments: { files: [{ path: 'final.md' }] }, agent, signal })
   expect(result).toMatchObject({ isError: true, error: { info: { code: 'MANUSCRIPT_DELIVERY_REQUIRED' } } })
-  expect(f.ctx.sessionProjections.checkpoint(restored)[key]).toMatchObject({ ver: 11, val: { writing: true, file_request: true } })
+  expect(f.ctx.sessionProjections.checkpoint(restored)[key]).toMatchObject({ ver: 12, val: { writing: true, file_request: true } })
 })
 
 it('does not infer a new creation when only a continuation remains in restored human context', async () => {

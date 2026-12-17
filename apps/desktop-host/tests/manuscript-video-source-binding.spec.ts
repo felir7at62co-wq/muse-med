@@ -509,7 +509,7 @@ it('finds disappearing per-episode original and ASR files after presentation and
   const resumed = await runtime({ seed: f, videoDir: '原片' }), completeResumed = completeGoal(resumed)
   const events = resumed.session.snapshotEvents(), start = SessionLogOffset(0)
   const replay = resumed.ctx.sessionProjections.restore({ [deliveryKey]: versionTen }, events, start, resumed.session.header, start)
-  expect(replay.checkpoint[deliveryKey]).toMatchObject({ ver: 11, val: { coverage: [
+  expect(replay.checkpoint[deliveryKey]).toMatchObject({ ver: 12, val: { coverage: [
     { asr: [{ episode: 1 }, { episode: 2 }] }, { asr: [{ episode: 1 }] },
   ] } })
   resumed.ctx.sessionProjections.hydrate(resumed.session, replay.checkpoint, events, start)
