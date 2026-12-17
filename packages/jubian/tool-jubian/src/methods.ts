@@ -344,6 +344,8 @@ export interface MethodDeps {
   creationWorkspaceDir?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
   videoSources?: VideoSourceOptions
+  /** Host opt-in for checking terminal evidence before releasing historical voice reservations. */
+  historicalVideoSourceVerification?: boolean
   recordHistoricalVideoSources?: (rows: readonly HistoricalVideoSourceEvidence[]) => void
   /** Shared project inventory bounds for complete free-storyboard creation readback. */
   projectInventoryLimits?: { pageSize: number; pageLimit: number }
@@ -1885,7 +1887,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
         estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
-      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent),
+      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.historicalVideoSourceVerification),
       canonical_method: method }
     }
     case 'select_assets': {
@@ -1904,11 +1906,12 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
         estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
-      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent)
+      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.historicalVideoSourceVerification)
     }
     case 'submit_video_batch':
       return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews, signal: deps.signal },
-        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent) }
+        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent,
+        deps.historicalVideoSourceVerification) }
     case 'reconcile_video':
       return await recoverVideoSubmission(client, ledger, need(args.project_dir, 'project_dir'),
         requireKey(args.idempotency_key), deps.signal, deps.warnings) ?? { status: 'reconcile_required', task_id: null }

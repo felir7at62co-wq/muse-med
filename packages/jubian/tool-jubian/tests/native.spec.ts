@@ -2854,7 +2854,8 @@ describe('submit_video_batch', () => {
       }
     })
 
-  it.each(['single', 'batch', 'watch', 'pending', 'missing', 'ambiguous', 'disabled', 'valid', 'unphased',
+  it.each(['single', 'generate', 'batch', 'watch', 'pending', 'missing', 'ambiguous', 'disabled', 'valid', 'unphased',
+    'single-off', 'generate-off', 'batch-off', 'watch-off', 'default', 'foreign-project',
     'failed', 'contradiction', 'repeat', 'corrupt', 'unknown', 'multi-target', 'no-archive',
     'wrong-period', 'wrong-episode', 'wrong-speaker', 'mismatched-status'])(
     'recovers only a proven unusable sample for a clean dedicated card: %s', async (mode) => {
@@ -2872,7 +2873,7 @@ describe('submit_video_batch', () => {
       const status = mode === 'pending' ? 'running' : ['failed', 'contradiction'].includes(mode) ? 'failed' : 'succeeded'
       const wire = await localClientFor(provider)
       const { client } = wire
-      vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', mode === 'disabled' ? undefined : '2708')
+      vi.stubEnv('MUSE_GENERATED_VOICE_PROJECT_ID', mode === 'disabled' ? undefined : mode === 'foreign-project' ? '2709' : '2708')
       try {
         provider.onPut = (payload) => {
           provider.tasks = [{ id: 335343, scriptId: 2708, taskType: 1, taskStatus: status, storyboardId: 916953, episodeId: 123 }]
@@ -2901,27 +2902,40 @@ describe('submit_video_batch', () => {
         if (mode === 'no-archive') await rm(prior.preview_path)
         if (mode !== 'unphased') await periods()
         const count = putCalls(provider).length
-        if (mode === 'watch') {
+        const verification = mode === 'default' ? {} : { historicalVideoSourceVerification: !mode.endsWith('-off') }
+        if (mode === 'watch' || mode === 'watch-off') {
           const waits = await assertNewNativeDispatchAllowed(ledger,
-            [{ previewPath: next.preview_path, key: next.idempotency_key }], undefined, undefined, { client })
-          expect(waits.size).toBe(0)
+            [{ previewPath: next.preview_path, key: next.idempotency_key }], undefined, undefined, { client, ...verification })
+          if (mode === 'watch') expect(waits.size).toBe(0)
+          else expect(waits.get(next.idempotency_key)).toMatchObject({ put_sent: false,
+            waiting_speakers: [{ original_idempotency_key: prior.idempotency_key }] })
           expect(putCalls(provider)).toHaveLength(count)
           return
         }
-        const result = mode === 'batch'
-          ? (await submitVideoBatchMethod(client, ledger, { items: [next] })).results[0]
-          : await submitVideoMethod(client, ledger, next)
-        if (['single', 'batch', 'failed', 'repeat', 'wrong-period'].includes(mode)) {
-          expect(result).toMatchObject({ put_sent: true, voice_sample_slots: ['asset:81285/adult'] })
+        const dispatch = (store: JubianLedger, item: typeof next) => storyboardMethod(client, store,
+          { method: mode.startsWith('generate') ? 'generate' : 'submit_video', ...item }, verification)
+        const result = mode.startsWith('batch')
+          ? (await storyboardMethod(client, ledger, { method: 'submit_video_batch', video_previews: [next, later] },
+            verification)).results
+          : await dispatch(ledger, next)
+        if (mode.startsWith('batch')) {
+          expect(result).toMatchObject([{}, { put_sent: false, status: 'waiting_for_voice_reference',
+            waiting_speakers: [{ original_idempotency_key: mode === 'batch' ? next.idempotency_key : prior.idempotency_key }] }])
+          expect(await ledger.find(later.idempotency_key)).toBeUndefined()
+        }
+        const receipt: unknown = Array.isArray(result) ? result[0] : result
+        if (['single', 'generate', 'batch', 'failed', 'repeat', 'wrong-period'].includes(mode)) {
+          expect(receipt).toMatchObject({ put_sent: true, voice_sample_slots: ['asset:81285/adult'] })
           if (mode === 'repeat') {
             const restored = new JubianLedger({ root: join(root, 'ledger') })
-            expect(await submitVideoMethod(client, restored, next)).toMatchObject({ replayed: true })
-            expect(await submitVideoMethod(client, restored, later)).toMatchObject({ put_sent: false,
+            expect(await dispatch(restored, next)).toMatchObject({ replayed: true })
+            expect(await dispatch(restored, later)).toMatchObject({ put_sent: false,
               waiting_speakers: [{ original_idempotency_key: next.idempotency_key }] })
           }
           expect(putCalls(provider)).toHaveLength(count + 1)
         } else {
-          expect(result).toMatchObject({ put_sent: false, status: 'waiting_for_voice_reference' })
+          expect(receipt).toMatchObject({ put_sent: false, status: 'waiting_for_voice_reference' })
+          expect(await ledger.find(next.idempotency_key)).toBeUndefined()
           expect(putCalls(provider)).toHaveLength(count)
         }
       } finally {
