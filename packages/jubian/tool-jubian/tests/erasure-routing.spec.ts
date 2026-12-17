@@ -1,5 +1,5 @@
 /** Exercise the desktop erasure entry point with a changing catalogue, source receipts and provider status. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
@@ -11,13 +11,18 @@ import type { MediaPostprocessClient } from '../src/mediakit.ts'
 
 const yudian = { id: 26, modelId: 'quzimuToB', platformId: 'YU_DIAN', unitPrice: 1, unit: '元/分钟', videoStandards: [] }
 const volc = { id: 67, modelId: 'ark-erase-video-subtitle-pro', platformId: 'AI_MEDIA_KIT', unitPrice: 0, unit: '元/条', videoStandards: [] }
+const alternate = { id: 68, modelId: 'erase-video-subtitle-pro', platformId: 'AI_MEDIA_KIT', unitPrice: 1, unit: '元/条', videoStandards: [] }
+const missingPosition = { msg: '字幕位置信息不能为空', code: 500 }
+const alternateInput = { model_id: alternate.modelId, platform_id: alternate.platformId, erase_mode: 'automatic' as const,
+  estimated_cost_cny: '1.00', estimate_basis: 'Offline fixture for an explicitly quoted alternate route' }
 const args = { method: 'erase_subtitle', task_id: 42, video_width: 720, video_height: 1280 }
 const jobKey = brandString<MuseMediaPostprocessJobKey>('a'.repeat(64))
-async function fixture() {
+async function fixture(sourceTask = 42, firstErasureTask = 601, scriptId = 2708) {
   const root = await mkdtemp(join(tmpdir(), 'yudian-priority-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const ledger = new JubianLedger({ root, defaultLimitCents: () => 10000 })
-  const remote = { rows: [volc, yudian], job: 'running', catalogueDenied: false }
+  const remote = { rows: [volc, yudian], job: 'running', catalogueDenied: false,
+    refusal: undefined as (() => Response) | undefined }
   const gateway: MediaPostprocessClient = {
     previewMediaPostprocess: vi.fn(async () => ({ state: 'ready', jobKey, amount: '1.00', unit: 'CNY' } as const)),
     submitMediaPostprocess: vi.fn(async () => ({ state: 'accepted' } as const)),
@@ -30,25 +35,84 @@ async function fixture() {
       const { pathname } = new URL(input instanceof Request ? input.url : String(input))
       let data: unknown
       const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : {}
-      if (pathname.endsWith('/task/42')) data = { id: 42, scriptId: 2708, episodeId: 46744 }
+      if (pathname.endsWith(`/task/${sourceTask}`)) data = { id: sourceTask, scriptId, episodeId: 46744 }
       else if (pathname.endsWith('/sub/list')) {
         const id = body.aigcVideoTaskId
         data = { total: 1, rows: [{ id, aigcVideoTaskId: id, taskStatus: 'succeeded', duration: 18, firstResultId: 123,
-          resultList: [{ taskType: id === 42 ? 1 : 10, resultStatus: 'succeeded', tosVideoUrl: 'https://media.invalid/source.mp4' }] }] }
+          resultList: [{ taskType: id === sourceTask ? 1 : 10, resultStatus: 'succeeded', tosVideoUrl: 'https://media.invalid/source.mp4' }] }] }
       } else if (pathname.endsWith('/getSelectList')) {
         if (remote.catalogueDenied) return Response.json({ code: 403, msg: 'offline denial' })
         data = remote.rows
       } else if (pathname.endsWith('/subtitleEraser')) {
         writes.push(body)
-        data = { taskId: 600 + writes.length }
+        if (body.modelId === alternate.modelId && remote.refusal !== undefined) return remote.refusal()
+        data = { taskId: firstErasureTask + writes.length - 1 }
       } else if (pathname.includes('/task/')) data = { id: Number(pathname.split('/').at(-1)), taskType: 10, taskStatus: remote.job }
       else throw Error('Unexpected provider request ' + pathname)
       return Response.json({ code: 200, data })
     } })
   const run = (key: string, extra: Partial<MethodArgs> = {}, offline = false) => storyboardMethod(client, ledger,
-    { ...args, ...extra, idempotency_key: key }, { defaultErasureRouting: true, ...(offline ? {} : { postprocess: gateway }) })
+    { ...args, task_id: sourceTask, ...extra, idempotency_key: key },
+    { defaultErasureRouting: true, ...(offline ? {} : { postprocess: gateway }) })
   return { root, ledger, remote, writes, gateway, run }
 }
+
+it.each([false, true])('uses an unused route after the EP11 P4 rejection, including noncanonical JSON (%s)', async (formatted) => {
+  const f = await fixture(1134938, 1134941, 7241)
+  f.remote.rows.push(alternate)
+  await expect(f.run('free-ark', { model_id: volc.modelId, only_if_verified_free: true })).resolves
+    .toMatchObject({ accepted_task_id: '1134941', verified_free: true })
+  expect(await f.ledger.find('free-ark')).toMatchObject({ quote_standard_id: 67, quoted_amount: '0.00', outcome: 'accepted' })
+  f.remote.job = 'failed'
+  f.remote.refusal = () => formatted
+    ? new Response(JSON.stringify(missingPosition, null, 2), { status: 200 }) : Response.json(missingPosition)
+  await expect(f.run('refused-position', alternateInput)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  const refusal = await f.ledger.find('refused-position')
+  expect(refusal).toMatchObject({ outcome: 'unknown', http_status: 200, application_code: 500 })
+  if (!formatted) expect(refusal?.response_sha256)
+    .toBe('sha256:5cd4258e62775637c09b62795c4b19673378764163a2e763f9a69e716baad7d2')
+  await expect(f.run('refused-position', alternateInput)).resolves
+    .toMatchObject({ replayed: true, outcome: 'unknown', accepted_task_id: null })
+  await expect(f.run('repeat-alternate', alternateInput)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await expect(f.run('repeat-ark', { model_id: volc.modelId, only_if_verified_free: true }))
+    .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(f.writes).toHaveLength(2)
+  await expect(f.run('independent-route')).resolves.toMatchObject({ accepted_task_id: '1134943', erase_model_id: yudian.modelId })
+  expect(f.writes.map(write => write.modelId)).toEqual([volc.modelId, alternate.modelId, yudian.modelId])
+  const state: unknown = JSON.parse(await readFile(join(f.root, 'subtitle-erasure', '1134938.json'), 'utf8'))
+  expect(state).toMatchObject({ tried: [volc.modelId, alternate.modelId, yudian.modelId], jubianJob: 1134943 })
+  expect(f.gateway.submitMediaPostprocess).not.toHaveBeenCalled()
+})
+
+it.each([
+  { title: 'generic application failure', payload: { code: 500, msg: 'operation interrupted' }, status: 200 },
+  { title: 'response includes a task identity', payload: { ...missingPosition, data: { taskId: 999 } }, status: 200 },
+  { title: 'response includes an extra field', payload: { ...missingPosition, data: null }, status: 200 },
+  { title: 'response repeats the application code', payload: '{"code":200,"msg":"字幕位置信息不能为空","code":500}', status: 200 },
+  { title: 'transport server failure', payload: missingPosition, status: 500 },
+])('keeps $title unresolved instead of permitting another paid erasure', async ({ payload, status }) => {
+  const f = await fixture()
+  f.remote.rows.push(alternate)
+  f.remote.refusal = () => typeof payload === 'string' ? new Response(payload, { status }) : Response.json(payload, { status })
+  await expect(f.run('unresolved', alternateInput)).rejects.toMatchObject({ code: status === 200 ? 'CONTRACT_CHANGED' : 'NETWORK_ERROR' })
+  await expect(f.run('next')).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(f.writes).toHaveLength(1)
+  expect(f.gateway.submitMediaPostprocess).not.toHaveBeenCalled()
+})
+
+it('keeps a local ledger failure out of provider rejection and sends nothing before reservation', async () => {
+  const f = await fixture()
+  const failure = Object.assign(new Error('Cannot write the local reservation'), { code: 'EIO' })
+  vi.spyOn(f.ledger, 'beginChecked').mockRejectedValueOnce(failure)
+
+  await expect(f.run('local-error')).rejects.toBe(failure)
+  expect(await f.ledger.find('local-error')).toBeUndefined()
+  expect(f.writes).toHaveLength(0)
+  expect(f.gateway.submitMediaPostprocess).not.toHaveBeenCalled()
+
+  await expect(f.run('local-error')).resolves.toMatchObject({ accepted_task_id: '601', erase_model_id: yudian.modelId })
+  expect(f.writes.map(write => write.modelId)).toEqual([yudian.modelId])
+})
 
 it('dispatches an 18-second source in Yudian, Jubian Volcengine, gateway order without resending a pending operation', async () => {
   const f = await fixture()

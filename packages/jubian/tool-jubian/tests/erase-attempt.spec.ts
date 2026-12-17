@@ -21,8 +21,49 @@ async function fixture() {
   const run = (key: string, model: string, action: (save: RememberEraseAttempt, job: number | undefined) => Promise<unknown>,
     task = 1078535, signal?: AbortSignal, offline = false) =>
     withEraseAttempt(ledger, client, offline ? undefined : gateway, task, key, model, action, signal)
-  return { root, run, gateway, failJubian: () => { jobStatus = 'failed' } }
+  return { root, ledger, run, gateway, failJubian: () => { jobStatus = 'failed' } }
 }
+
+const missingRegionResponse = 'sha256:5cd4258e62775637c09b62795c4b19673378764163a2e763f9a69e716baad7d2'
+
+it('recovers an old no-job attempt only from the exact settled provider rejection', async () => {
+  const f = await fixture(), next = vi.fn(async () => 'eligible')
+  await f.run('older', 'ark', async (save) => { await save({ model: 'ark', jubianJob: 1079327 }) })
+  f.failJubian()
+  await f.run('legacy-key', 'erase-video-subtitle-pro', async (save) => { await save({ model: 'erase-video-subtitle-pro' }) })
+  await f.ledger.begin({ idempotencyKey: 'legacy-key', method: 'erase_subtitle', requestSha256: 'sha256:' + 'a'.repeat(64) })
+  await expect(f.run('next', 'yudian', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await f.ledger.settle('legacy-key', { outcome: 'unknown', httpStatus: 200, applicationCode: 500, responseSha256: missingRegionResponse })
+  await expect(f.run('next', 'ark', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await expect(f.run('next', 'erase-video-subtitle-pro', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  await expect(f.run('next', 'yudian', next)).resolves.toBe('eligible')
+  expect(next).toHaveBeenCalledTimes(1)
+})
+
+it.each([
+  { outcome: 'unknown' as const, httpStatus: 500, applicationCode: 500, responseSha256: missingRegionResponse },
+  { outcome: 'unknown' as const, httpStatus: 200, applicationCode: null, responseSha256: missingRegionResponse },
+  { outcome: 'unknown' as const, httpStatus: 200, applicationCode: 500, responseSha256: 'sha256:' + 'b'.repeat(64) },
+  { outcome: 'accepted' as const, httpStatus: 200, applicationCode: 500, responseSha256: missingRegionResponse },
+])('keeps a conflicting or ambiguous response unresolved (%j)', async (settlement) => {
+  const f = await fixture(), next = vi.fn(async () => 'should not send')
+  await f.run('legacy-key', 'ark', async (save) => { await save({ model: 'ark' }) })
+  await f.ledger.begin({ idempotencyKey: 'legacy-key', method: 'erase_subtitle', requestSha256: 'sha256:' + 'a'.repeat(64) })
+  await f.ledger.settle('legacy-key', settlement)
+  await expect(f.run('next', 'yudian', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  expect(next).not.toHaveBeenCalled()
+})
+
+it('does not trust a rejection receipt with a conflicting response digest or a gateway fallback binding', async () => {
+  const f = await fixture(), next = vi.fn(async () => 'should not send')
+  await f.ledger.begin({ idempotencyKey: 'legacy-key', method: 'erase_subtitle', requestSha256: 'sha256:' + 'a'.repeat(64) })
+  await f.ledger.settle('legacy-key', { outcome: 'unknown', httpStatus: 200, applicationCode: 500, responseSha256: missingRegionResponse })
+  for (const evidence of [{ rejectedResponseSha256: 'sha256:' + 'b'.repeat(64) }, { fallback: true }]) {
+    await f.run('legacy-key', 'ark', async (save) => { await save({ model: 'ark', ...evidence }) })
+    await expect(f.run('next', 'yudian', next)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  }
+  expect(next).not.toHaveBeenCalled()
+})
 
 it('holds only the affected package when two workers choose different keys before acceptance is known', async () => {
   const f = await fixture(), begun = Promise.withResolvers<boolean>(), finish = Promise.withResolvers<boolean>()
