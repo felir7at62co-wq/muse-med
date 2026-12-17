@@ -179,6 +179,19 @@ def write_episode_source_receipt(draft, stage, episode, retained, timeline, subt
             raise ValueError('成片混音须引用本集留存的 WAV。')
         verify_rendered_mix_wav(mix_path, rendered_mix)
         verify_rendered_mix_track(content, rendered_mix)
+    if rendered_picture_clock is not None:
+        bed = stage / '04_bgm/bed.wav'
+        if bed in materials:
+            music = [row for row in saved['audio'] if row[0] == 'BGM轨道']
+            if len(music) != 1 or music[0][3] != bed:
+                raise ValueError('同版草稿未引用留存的独立 BGM。')
+            segment = music[0][1]
+            with wave.open(str(bed), 'rb') as stream:
+                tolerance = (500_000 + stream.getframerate() - 1) // stream.getframerate()
+            duration = segment['target_timerange']['duration']
+            if (segment['target_timerange']['start'] != 0 or segment['source_timerange'] != segment['target_timerange']
+                    or segment['speed'] != 1 or abs(duration - rendered_picture_clock['body_end_us']) > tolerance):
+                raise ValueError('同版 BGM 须原速从零覆盖至正文终点。')
     if master_audio is not None:
         verify_independent_tracks(saved, tracks, groups, materials, local_file(master_audio, (stage,)),
                                   [local_file(path, (stage,)) for _, path in sorted(videos.items())], subtitle, mix_path)
@@ -387,6 +400,31 @@ def read_subtitle_overlay_report(request):
             'all_subtitles_editable': False if retained else None}
 
 
+def pad_music_tail(source, target, body_us):
+    """Copy PCM unchanged and fill only a small deficit in an independent music bed."""
+    with wave.open(str(source), 'rb') as stream:
+        rate, frames = stream.getframerate(), stream.getnframes()
+        width, channels = stream.getsampwidth(), stream.getnchannels()
+        expected = (body_us * rate + 500_000) // 1_000_000
+        missing = expected - frames
+        if missing <= 0:
+            return 0
+        if missing * 2 > rate or missing * 50 > expected:
+            raise ValueError(f'BGM 明显缺失（差 {missing / rate:.6f} 秒），未循环或补齐。请核对本集完整纯音乐轨后重新渲染。')
+        if channels not in (1, 2) or width not in (2, 3, 4) or rate > 384000:
+            raise ValueError('BGM 尾差仅支持采样率不超过 384 kHz 的单声道或双声道有符号 PCM WAV。')
+        with target.open('xb') as output, wave.open(output, 'wb') as padded:
+            padded.setparams(stream.getparams())
+            copied = 0
+            while chunk := stream.readframes(65536):
+                copied += len(chunk)
+                padded.writeframesraw(chunk)
+            if copied != frames * channels * width:
+                raise ValueError('BGM 实际采样不足，不能按尾差补齐。')
+            padded.writeframes(bytes(missing * channels * width))
+        return missing
+
+
 def generate_request(request, drafts_dir):
     """Stage only the explicitly selected episode; retain media referenced by its draft."""
     if not isinstance(request, dict):
@@ -488,10 +526,24 @@ def generate_request(request, drafts_dir):
     # Request videos are in shot order; timeline rows may be in any order.
     staged_videos = {shot: retain(path, f'02_media/{seq}/shot_{shot:03d}{path.suffix}')
                      for shot, path in zip(sorted(shots), video_paths)}
-    for field, relative in [('bgm', '04_bgm/bed'), ('ending_audio', '06_ending/ending_audio.mp3'),
-                            ('ending_effect', '06_ending/ending_effect.mp4')]:
+    if 'bgm' in paths:
+        bed = retain(paths['bgm'], '04_bgm/bed' + paths['bgm'].suffix.lower())
+        if (rendered_picture_clock is not None and request.get('bgm_role') == 'music_only'
+                and bed.suffix.lower() == '.wav'):
+            original = retained[-1]
+            if original['sha256'] == file_sha256(staged_audio):
+                raise ValueError('独立 BGM 不得复用整集原声。')
+            padded = bed.with_name('padded.wav')
+            if pad_music_tail(bed, padded, rendered_picture_clock['body_end_us']):
+                backup = bed.parent / 'original' / bed.name
+                backup.parent.mkdir()
+                bed.rename(backup)
+                original['retained'] = str(backup)
+                padded.rename(bed)
+                retained.append({'source': str(bed), 'retained': str(bed), 'sha256': file_sha256(bed)})
+    for field, relative in [('ending_audio', '06_ending/ending_audio.mp3'), ('ending_effect', '06_ending/ending_effect.mp4')]:
         if field in paths:
-            retain(paths[field], relative + paths[field].suffix if field == 'bgm' else relative)
+            retain(paths[field], relative)
     if rendered_mix is not None:
         retained_mix = retain(Path(rendered_mix['path']), RENDERED_MIX_FILE)
         verify_rendered_mix_wav(retained_mix, rendered_mix)

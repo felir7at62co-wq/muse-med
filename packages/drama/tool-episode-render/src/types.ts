@@ -702,6 +702,8 @@ export interface AudioMixSpec {
   readonly endingInput?: number
   /** Expose an independent, already-gained music output pad named musicstem. */
   readonly musicStem?: boolean
+  /** End a paired PCM music bed at this 48 kHz sample, filling only a verified short tail. */
+  readonly musicEndSample?: number
   /** Shared timeline offset for a bounded audio preview. */
   readonly startSeconds?: number
   /** Body cut and exact length of the rendered picture, expressed in 48 kHz audio samples. */

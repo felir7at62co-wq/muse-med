@@ -15,6 +15,8 @@ Windows 原声草稿按画幅选择片尾：只有 `9:16` 在整集末尾追加�
 
 **成片与草稿一起归档**：从第一次生成就写 `audio_mode: "independent"`，将本次 `drama_render prepare` 返回的 `render_preview.audio.master_path` 写入 `audio`。复用同一套选片、时间线、实际使用的字幕和适用的片尾；字幕取 `render_preview.subtitle.path`，有烧录字幕决定时传此次对应的 `resolved_srt` 和 `subtitle_overlay_report`。在项目内创建本集 `02_剪映草稿` 目录，使用它的绝对路径为 `drafts_dir`，保持编辑器设置不变。剪辑或选片变化时重新 `prepare`，同步成片和草稿后再调用 `drama_render stage_delivery`。归档后从交付位置在剪映重开并播放。
 
+同版配对时，`project` 使用原生制作项目根，`drafts_dir` 指向项目根下的 `视频/第NN集/02_剪映草稿`。项目或上级目录可名为 `episodes`。误填本项目的 `episodes` 暂存目录时，仅在工作区、草稿目的地、所选成片原生回执和输入摘要一致且能唯一确定项目时自动恢复。保留原请求和指定的草稿目的地。本地候选缺少原生 `delivery_inputs` 时保留文件，禁止补写或移植回执。优先复用本集已核验的时间线、素材和音轨，缺原生输入时才用原选片清单和字幕重新 `prepare`。在原项目按已有配乐决定、字幕和片尾完整 `render`，使用 `resume=true`，以实际返回的 `output` 重新配对。
+
 需要草稿默认播放与成片使用同一混音时，先以 `resume=true` 生成正式成片，再把本次实际返回的 MP4 绝对路径填入 `rendered_output`。独立原声、配乐及适用的片尾音仍可编辑，保存时由一条核对过的成片混音负责默认回放。修改内容后重新渲染和成对出稿，并重新审核。
 
 **仅生成草稿**：调用 `drama_draft_dir {}`，读取 Settings 的 `jianyingDraftDir`。返回 `ready` 时将返回的 `path` 原样作为 `drafts_dir`。返回 `unconfigured` 或路径失效时，用 `ask_user_question` 询问“请提供本机剪映专业版设置里的草稿保存根目录”，再传给 `drama_draft_dir {path: ...}`。工具验证已有绝对目录可读写、保存同一 Settings 字段并回读。这个步骤不阻塞写作、分镜或视频生成。

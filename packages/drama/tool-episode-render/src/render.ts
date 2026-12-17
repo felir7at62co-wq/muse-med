@@ -20,7 +20,7 @@
 import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
-import { dirname, resolve } from 'node:path'
+import { dirname, extname, resolve } from 'node:path'
 import { audioMixReport, loadAudioMixProfile, requireNewAudioOutput, requireProjectAudioFile } from './audio.ts'
 import { readBgmPlan } from './bgm.ts'
 import { fileSha256, readCacheIdentity } from './cache.ts'
@@ -57,7 +57,7 @@ import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
 import { subtitleReviewWarnings, subtitleTextWarnings, readSubtitleCues, buildAssDocument, formatSrtDocument, normalizeSubtitleDisplay, subtitleDisplayWarnings } from './subtitles.ts'
 import { bodyEndSecondsOf, readTimeline, selectBodyClips } from './timeline.ts'
-import type { DramaRenderReport, MediaFacts, MediaToolkit, RenderCheck, RenderSettings } from './types.ts'
+import type { AudioMixSpec, DramaRenderReport, MediaFacts, MediaToolkit, RenderCheck, RenderSettings } from './types.ts'
 import { deliveryChecks } from './verify.ts'
 import { assertVideoHashesAllowed, assertVideosAllowed } from './video.ts'
 import { resolveSubtitleOverlay } from './subtitle-plan.ts'
@@ -149,6 +149,21 @@ function concatLine(path: string): string {
 /** Read the delivered file's measurable facts. */
 async function measure(toolkit: MediaToolkit, output: string): Promise<MediaFacts> {
   return mediaFactsOf(await probeMedia(toolkit, output))
+}
+
+/** Measure only the signed PCM WAV beds supported by the paired draft writer. */
+async function pairedMusicDeficit(toolkit: MediaToolkit, path: string, bodyUs: number): Promise<number | undefined> {
+  const track = firstStreamOfType(await probeMedia(toolkit, path), 'audio')
+  if (track === undefined || !/^pcm_s(?:16|24|32)le$/u.test(track.codecName)
+    || track.durationSeconds === undefined || track.sampleRate === undefined || track.sampleRate <= 0
+    || track.sampleRate > 384_000 || (track.channels !== 1 && track.channels !== 2)) return undefined
+  const wanted = Math.round(bodyUs * track.sampleRate / MICROSECONDS_PER_SECOND)
+  const missing = wanted - Math.round(track.durationSeconds * track.sampleRate)
+  // Both limits apply to the original sample clock, as in the editable draft.
+  if (missing * 2 > track.sampleRate || missing * 50 > wanted) {
+    throw new HarnessError('BGM 明显缺失，未循环或补齐。请核对本集完整纯音乐轨后重新渲染。', 'RENDER_MUSIC_INCOMPLETE')
+  }
+  return missing
 }
 
 /** Render one line of the render log for a verdict. */
@@ -312,11 +327,11 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       ...(input.bgmGeneration === undefined ? {} : { generation_path: input.bgmGeneration }) }),
   }
   const emitsStem = profile !== undefined && bgm !== undefined
-  const mix = { bodyEndSeconds, totalSeconds, endingSeconds: policy.endingSeconds,
-    masterVolume: effectiveSettings.masterVolume, bgmVolume: effectiveSettings.bgmVolume,
-    ...(profile === undefined ? {} : { profile, musicStem: emitsStem, endingInput: bgm === undefined ? 2 : 3 }) }
   const bodyEndFrame = expectedPictureClock?.body_end_frame ?? Math.round(bodyEndSeconds * fps)
   const bodyEndSample = Math.round(bodyEndFrame * DELIVERY_AUDIO_SAMPLE_RATE / fps)
+  let mix: AudioMixSpec = { bodyEndSeconds, totalSeconds, endingSeconds: policy.endingSeconds,
+    masterVolume: effectiveSettings.masterVolume, bgmVolume: effectiveSettings.bgmVolume,
+    ...(profile === undefined ? {} : { profile, musicStem: emitsStem, endingInput: bgm === undefined ? 2 : 3 }) }
   const plannedFrames = expectedPictureClock?.total_frames ?? Math.round(totalSeconds * fps)
   const plannedAudioEndSample = Math.round(plannedFrames * DELIVERY_AUDIO_SAMPLE_RATE / fps)
   let output = input.output
@@ -337,6 +352,13 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       return files.find(saved => saved.path === path)?.sha256 !== file.sha256
     })) {
       throw new Error('源片复验后文件发生变化，请重新执行OCR与审看核验。')
+    }
+    if (strictMusic && expectedPictureClock !== undefined && bgm !== undefined && extname(bgm).toLowerCase() === '.wav') {
+      const missing = await pairedMusicDeficit(toolkit, bgm, expectedPictureClock.body_end_us)
+      if (missing !== undefined && (missing > 0 || Math.round(bodyEndSeconds * DELIVERY_AUDIO_SAMPLE_RATE) !== bodyEndSample)) {
+        if (missing > 0) subtitleWarnings.push('BGM 微小尾差已按正文帧终点补静音，请试听剪口。')
+        mix = { ...mix, musicEndSample: bodyEndSample }
+      }
     }
     const { channel: _channel, ...effective } = effectiveSettings
     resumeRequest = renderResumeRequest(files, [input.project, input.episode, input.lastShot, effective, policy.delivery,
@@ -635,7 +657,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   try {
     await runFfmpeg(toolkit, [
       '-y', '-v', 'error', '-i', subtitled, '-i', paths.masterAudio,
-      ...(bgm === undefined ? [] : ['-stream_loop', '-1', '-i', bgm]),
+      ...(bgm === undefined ? [] : mix.musicEndSample === undefined ? ['-stream_loop', '-1', '-i', bgm] : ['-i', bgm]),
       ...(endingAssets === undefined ? [] : ['-i', endingAssets.audio]),
       '-filter_complex', audioMixFilter({ ...mix, deliverySampleClock }),
       '-map', '0:v:0', '-map', '[a]', '-c:v', 'copy',
