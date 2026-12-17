@@ -11,6 +11,7 @@ import { loadCut, type CutState } from '../src/muse-cut-state.ts'
 import { linkedVideoProject } from '../src/muse-cut-video-project.ts'
 
 const FIXTURE_PROBE = 'muse-cut-fixture-ffprobe'
+const FIXTURE_PROBE_BAD_EXPORT = 'muse-cut-fixture-ffprobe-bad-export'
 const FIXTURE_PROBE_WITHOUT_DURATION = 'muse-cut-fixture-ffprobe-without-duration'
 const FIXTURE_CONCAT = 'muse-cut-fixture-concat'
 const joinedSourceTools = { ffmpegPath: FIXTURE_CONCAT, ffprobePath: FIXTURE_PROBE }
@@ -21,7 +22,13 @@ vi.mock(import('../src/muse-cut-run.ts'), async (importOriginal) => {
     ...actual,
     async runMedia(...args: Parameters<typeof actual.runMedia>) {
       const [program, argv] = args
-      if (program === FIXTURE_PROBE) {
+      if (program === FIXTURE_PROBE || program === FIXTURE_PROBE_BAD_EXPORT) {
+        if (argv.at(-1)?.endsWith('/cut.mp4') === true) {
+          const audio = program === FIXTURE_PROBE_BAD_EXPORT ? '3.5' : '4.0'
+          return Buffer.from(JSON.stringify({ format: { duration: '4.0' }, streams: [
+            { codec_type: 'video', width: 1080, height: 1920, duration: '4.0' }, { codec_type: 'audio', duration: audio },
+          ] }))
+        }
         return Buffer.from(JSON.stringify({ format: { duration: '10.0' }, streams: [{ codec_type: 'video', width: 1080, height: 1920 }] }))
       }
       if (program === FIXTURE_PROBE_WITHOUT_DURATION) {
@@ -365,7 +372,9 @@ async function fakeFfmpeg(filters: string, bot?: { workspace: string; victim: st
 /** A stand-in for ffprobe that reads every file as a video of `seconds`. */
 async function fakeProbe(seconds = '10.0'): Promise<string> {
   const path = join(await mkdtemp(join(tmpdir(), 'fake-ffprobe-')), 'ffprobe')
-  await writeFile(path, `#!/bin/sh\necho '{"format":{"duration":"${seconds}"},"streams":[{"codec_type":"video","width":1080,"height":1920}]}'\n`)
+  await writeFile(path, '#!/bin/sh\nfor last; do :; done\ncase "$last" in */cut.mp4)\n'
+    + 'echo \'{"format":{"duration":"4.0"},"streams":[{"codec_type":"video","width":1080,"height":1920,"duration":"4.0"},{"codec_type":"audio","duration":"4.0"}]}\' ;;\n'
+    + `*) echo '{"format":{"duration":"${seconds}"},"streams":[{"codec_type":"video","width":1080,"height":1920}]}' ;;\nesac\n`)
   await chmod(path, 0o755)
   return path
 }
@@ -519,6 +528,18 @@ it('exports on request only an episode that was cut in the card, and registers a
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'seg:s1', file: 'notes.txt' })).rejects.toThrow(/mp4（或 mov）/)
   // An id that the card never makes cannot become a key of the versions, not even one every object has.
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: '__proto__', file: 'new.mp4' })).rejects.toThrow(/片段编号/)
+})
+
+it.skipIf(process.platform === 'win32')('keeps the previous export when the new video and audio durations disagree', async () => {
+  const { root, project } = await workspace()
+  const real = await realpath(project)
+  const output = join(cutDirectory(real, 1), 'ep01-cut.mp4')
+  await mkdir(cutDirectory(real, 1), { recursive: true })
+  await writeFile(cutFilePath(real, 1), JSON.stringify(cutOf(1, join(real, 'e1.mp4'))))
+  await writeFile(output, 'previous export')
+  const exporting = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: FIXTURE_PROBE_BAD_EXPORT }, root)
+  await expect(exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).rejects.toThrow(/未覆盖上一版视频/)
+  expect(await readFile(output, 'utf8')).toBe('previous export')
 })
 
 it.skipIf(process.platform === 'win32')('serves the frame strip and the peaks of a video inside the project, and nothing outside it', async () => {

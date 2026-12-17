@@ -1,12 +1,20 @@
 /** Isolated ADX ranking snapshots and collection outcomes. */
 import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
-import type { AdxRun, AdxSnapshot } from './contract.ts';
+import { adxSnapshotSchema, type AdxRun, type AdxSnapshot } from './contract.ts';
 
 /** A previously used run ID was submitted with different data. */
 export class AdxRunConflict extends Error {
   constructor() { super('同一采集记录已有不同内容'); this.name = 'AdxRunConflict'; }
 }
+
+/** The selected ADX snapshots exceed the bounded size for one topic request. */
+export class AdxWindowTooLarge extends Error {
+  constructor() { super('ADX 题材窗口过大，请缩短时间范围'); this.name = 'AdxWindowTooLarge'; }
+}
+
+/** Maximum serialized bytes loaded from snapshots for one topic request. */
+const MAX_WINDOW_BYTES = 32 * 1024 * 1024;
 
 /** A board with fewer entries than this share of the last complete board is not trusted as complete. */
 export const SHRINK_FLOOR = 0.5;
@@ -64,6 +72,35 @@ export class AdxStore {
     const existing = (await this.database.query<{ digest: string; status: AdxStored }>('SELECT digest,status FROM adx_runs WHERE run_id=$1', [run.runId])).rows[0];
     if (!existing || existing.digest !== digest) throw new AdxRunConflict();
     return { duplicate: true, stored: existing.status };
+  }
+
+  /** Read at most one trusted snapshot per day, without materializing an oversized window in the application. */
+  async themeWindow(start: string, end: string): Promise<{ configured: boolean; snapshots: AdxSnapshot[]; suspectDates: string[];
+    latestBoardDate: string | null; latestObservedAt: string | null }> {
+    const selected = await this.database.query<{ snapshot: AdxSnapshot | null; bytes: number | string }>(`
+      WITH picked AS (
+        SELECT DISTINCT ON (board_date) board_date, snapshot FROM adx_runs
+        WHERE status='complete' AND board_date BETWEEN $1::date AND $2::date
+        ORDER BY board_date, observed_at DESC, run_id DESC
+      ), sized AS (
+        SELECT *, octet_length(snapshot::text) AS size FROM picked
+      ), total AS (
+        SELECT COALESCE(sum(size), 0) AS bytes FROM sized
+      )
+      SELECT CASE WHEN total.bytes <= $3 THEN sized.snapshot ELSE NULL END AS snapshot, total.bytes
+      FROM sized CROSS JOIN total ORDER BY sized.board_date`, [start, end, MAX_WINDOW_BYTES]);
+    if (Number(selected.rows[0]?.bytes ?? 0) > MAX_WINDOW_BYTES) throw new AdxWindowTooLarge();
+    const snapshots = selected.rows.map(row => {
+      const parsed = adxSnapshotSchema.safeParse(row.snapshot);
+      if (!parsed.success) throw new Error('Stored ADX snapshot failed validation');
+      return parsed.data;
+    });
+    const suspects = await this.database.query<{ date: string }>(`SELECT DISTINCT board_date::text AS date FROM adx_runs
+      WHERE status='suspect' AND board_date BETWEEN $1::date AND $2::date ORDER BY date`, [start, end]);
+    const latest = (await this.database.query<{ date: string; observed: string }>(`SELECT board_date::text AS date, snapshot->>'observedAt' AS observed
+      FROM adx_runs WHERE status='complete' ORDER BY board_date DESC, observed_at DESC, run_id DESC LIMIT 1`)).rows[0];
+    return { configured: this.configured, snapshots, suspectDates: suspects.rows.map(row => row.date),
+      latestBoardDate: latest?.date ?? null, latestObservedAt: latest?.observed ?? null };
   }
 
   /** Return the newest complete board and the latest attempt independently. */

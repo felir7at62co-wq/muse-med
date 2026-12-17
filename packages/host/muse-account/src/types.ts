@@ -474,6 +474,24 @@ export interface MuseImageSpec {
   readonly reason?: string | undefined
 }
 
+/** Video request limits supplied by the gateway; absent when an older gateway does not report them. */
+export interface MuseVideoCapabilities {
+  readonly prompt_max_chars: number
+  readonly reference_images: {
+    readonly max_count: number
+    readonly upload_mime_types: readonly string[]
+    readonly upload_max_bytes: number
+  }
+  readonly first_frame: boolean
+  readonly first_frame_excludes_refs: boolean
+  readonly last_frame: boolean
+  readonly reference_video: boolean
+  readonly reference_audio: boolean
+  readonly output_count: number
+  readonly audio: { readonly available: boolean; readonly can_disable: boolean; readonly default: boolean }
+  readonly defaults: { readonly duration_sec: number; readonly resolution: string; readonly ratio: string }
+}
+
 /** One video model the gateway offers, with its price, its status from the latest real call, and its choices. */
 export interface MuseVideoModelView {
   readonly id: string
@@ -485,6 +503,7 @@ export interface MuseVideoModelView {
   readonly counts?: readonly number[] | undefined
   readonly durations?: readonly number[] | undefined
   readonly resolutions?: readonly string[] | undefined
+  readonly capabilities?: MuseVideoCapabilities | undefined
   /** Image models: every size offered, each with whether it can be made now and why not, as the gateway lists them. */
   readonly specs?: readonly MuseImageSpec[] | undefined
   /** The gateway's note on how this model's results compare with the other models', for choosing a model; at most 400 characters. */
@@ -630,6 +649,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/file-too-large': { readonly reason?: string }
     'muse-gen/portrait-fallback-unconfirmed': { readonly reason?: string }
     'muse-gen/source-length-unknown': { readonly reason?: string }
+    'muse-gen/mediakit-shared-capacity': { readonly reason?: string }
     'muse-credit/sign-in-required': {}
     'muse-credit/not-configured': {}
     'muse-credit/rate-limited': {}

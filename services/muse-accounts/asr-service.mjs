@@ -141,6 +141,16 @@ export function createAsrService(options){
 
  const audioPath=(account,key)=>join(audio,digest(account+'\0'+key)+'.mp3');
  const path=(account,key)=>join(jobs,digest(account+'\0'+key)+'.json');
+ function flashConfirmed(job,rate){
+  if(!(rate>0)||!(job.duration>0)||job.serviceVersion!=='flash')return false;
+  try{
+   const key='asr:'+job.id,row=options.readAsrCharge?.(key);
+   return row?.key===key&&row.account===job.account&&row.kind==='asr'&&row.model_requested==='flash'&&
+    ['estimated','exact'].includes(row.state)&&row.held===0&&Number.isSafeInteger(row.settledAt)&&
+    row.units?.seconds===Math.round(job.duration*10)/10&&Number.isSafeInteger(row.micros)&&row.micros>0&&
+    row.micros===asrMicros(job.duration,rate);
+  }catch{return false;}
+ }
  function publicJob(job){
   const flash=job.providerKind==='flash',unresolved=['submitting','processing','uncertain'].includes(job.status),observedAt=now();
   const recovery={capability:flash&&unresolved?'no_query':!flash&&unresolved?'query_original_task':'none',next_action:['complete','silent'].includes(job.status)?'use_result':['preparing','failed'].includes(job.status)&&job.submittedAtMs===undefined&&!job.providerFailure&&!job.retentionExpired&&!busy(jobKey(job))?'resume_upload':job.status==='failed'||flash&&job.status==='uncertain'&&!workers.has(jobKey(job))?'inspect_receipt':!flash&&unresolved?'poll_original':'wait',automatic_resubmit:false};
@@ -148,10 +158,11 @@ export function createAsrService(options){
   if(!flash&&job.status==='uncertain'&&job.processingTimedOutAtMs!==undefined&&!busy(jobKey(job)))recovery.next_action='inspect_receipt';
   if(!flash&&unresolved&&job.queryRetry?.nextAttemptAtMs>observedAt)recovery.retry_after=Math.ceil((job.queryRetry.nextAttemptAtMs-observedAt)/1000);
   const diagnostic=providerDiagnostic(job.providerFailure);
-  // The verified length and what it costs at the ledger's list price: quoted until the job ends, charged when it finished with audio, nothing when it failed.
+  // The verified length and what it costs at the ledger's list price: quoted until the job ends, new flash receipts require a matching ledger entry, nothing when it failed.
   const rate=Number.isFinite(job.duration)?asrRate(job.serviceVersion??(flash?'flash':'standard-v1')):null;
   const fen=rate===null?null:job.status==='failed'?0:Math.ceil(asrMicros(job.duration,rate)/(MICROS_PER_YUAN/100));
-  const cost=fen===null?undefined:{yuan_per_hour:rate,fen,yuan:(fen/100).toFixed(2),state:['complete','silent'].includes(job.status)?'charged':job.status==='failed'?'not_charged':'quoted'};
+  const cost=fen===null?undefined:{yuan_per_hour:rate,fen,yuan:(fen/100).toFixed(2),state:['complete','silent'].includes(job.status)&&
+   (!flash||job.flashSettlement!==1||flashConfirmed(job,rate))?'charged':job.status==='failed'?'not_charged':'quoted'};
   // Who sent the job and when it reached the provider and ended, for the receipt the client writes. A time that has not happened is left out.
   const timeline={...Number.isFinite(job.submittedAtMs)?{submitted_at:new Date(job.submittedAtMs).toISOString()}:{},...Number.isFinite(job.finishedAtMs)?{finished_at:new Date(job.finishedAtMs).toISOString()}:{},submitted_by:{account_id:job.account,...job.session?{session:job.session}:{}}};
   return {id:job.id,status:job.status==='queued'?'processing':job.status,...timeline,...Number.isFinite(job.duration)?{duration_sec:job.duration}:{},...cost?{cost}:{},...job.status==='queued'&&waiting.some(entry=>jobKey(entry)===jobKey(job))?{queued:true}:job.status==='processing'&&typeof job.providerQueued==='boolean'?{queued:job.providerQueued}:{},...job.purpose?{purpose:job.purpose}:{},...job.serviceVersion?{service_version:job.serviceVersion}:{},recovery,...diagnostic?{provider_diagnostic:diagnostic}:{},...job.status==='complete'?{segments:job.segments}:{},...job.retentionExpired?{retentionExpired:true}:{},...['provider_rejected','provider_unavailable','storage_unavailable'].includes(job.failureCode)&&['uncertain','failed'].includes(job.status)?{error_code:job.failureCode}:{},account_inflight:inflight(job.account)};
@@ -360,11 +371,23 @@ export function createAsrService(options){
    const result=await resourceOf(job).provider.recognize({id:job.taskId,file,language:job.language});
    if(result.status!=='silent'&&(result.status!=='complete'||!Array.isArray(result.segments)||!result.segments.length))throw Error('Invalid ASR provider result');
    job.status=result.status;if(result.status==='complete')job.segments=result.segments;
-   await save(job.account,job.id,job);await cleanup(job,job.account,job.id);
+   await save(job.account,job.id,job);
   }catch(error){
    // Once submitting is durable, only the original response can resolve a flash charge.
-   job.status=job.status==='queued'?'failed':'uncertain';recordProviderFailure(job,error);await save(job.account,job.id,job);
+   job.status=job.status==='queued'?'failed':'uncertain';recordProviderFailure(job,error);await save(job.account,job.id,job);return;
   }
+  // Settlement and cleanup errors cannot turn a durable success into uncertain.
+  if(job.flashSettlement===1&&job.serviceVersion==='flash'){
+   try{
+    const rate=asrRate('flash');
+    if(rate!==null){
+     if(!(Number.isFinite(job.duration)&&job.duration>0&&Number.isFinite(rate)&&rate>0))throw Error('Invalid flash price');
+     await onSettled?.(job.account,{id:job.id,duration:job.duration,serviceVersion:'flash',status:job.status,flashSettlement:1});
+     if(!flashConfirmed(job,rate))throw Error('Missing flash charge');
+    }
+   }catch{console.error('MUSE ASR settlement unconfirmed',job.id);}
+  }
+  await cleanup(job,job.account,job.id);
  }
  // Measure the provider cadence after the durable receipt is ready.
  async function rateProvider(resource,operation,prepare){
@@ -575,6 +598,8 @@ export function createAsrService(options){
     if(kind==='flash'&&(await stat(file)).size>100_000_000)throw fail(413,'Audio exceeds the gateway limit');
     const taskHash=digest(account+'\0'+key),taskId=`${taskHash.slice(0,8)}-${taskHash.slice(8,12)}-4${taskHash.slice(13,16)}-8${taskHash.slice(17,20)}-${taskHash.slice(20,32)}`;
     const job={id,taskId,account,hash:expectedHash,language,...purpose?{purpose}:{},duration,audioFormat,day:new Date(now()).toISOString().slice(0,10),providerKind:kind,serviceVersion:version,...kind==='standard'?{storageKind}:{},...typeof session==='string'&&/^[A-Za-z0-9_.:-]{1,64}$/.test(session)?{session}:{},status:'preparing'};
+    // Only opt in at first admission. Do not upgrade legacy receipts on resume.
+    if(kind==='flash'&&(!existing||existing.flashSettlement===1))job.flashSettlement=1;
     const resource=await reserve(job,existing),activeJob=active.get(activeKey);activeJob.quotaGroup=resource.quotaGroup;
     retainAudio=true;return publicJob({...job,status:workers.has(jobKey(job))?'processing':'queued'});
    }finally{if(ownsAudio&&!retainAudio)await rm(file,{force:true});}

@@ -18,6 +18,7 @@
 import {feedbackPeople,withPeople} from './feedback-people.mjs';
 import {manages} from './access.mjs';
 import {SourceError,dataViewer} from './sources.mjs';
+import {isShortdramasBoard} from './shortdramas.mjs';
 import {characterImageUrl} from './characters.mjs';
 import {answers} from './answers.mjs';
 import {listProjects,projectDetail} from './projects.mjs';
@@ -28,7 +29,7 @@ import {getScript,getEpisodes,scriptStats,finalLocks} from './scripts.mjs';
 import {FIELDS,TAG_SETS,TAG_COLORS,todayOf} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate,examSkip} from './candidates.mjs';
-import {listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
+import {companyPages,listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
 import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
 import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
@@ -107,17 +108,22 @@ export const ROUTES={
  '/feedback':{ability:'feedback.list'},
  '/feedback/update':{ability:'feedback.handle'},
  '/feedback/new':{never:'这是人在意见箱页底部写意见的输入框；Muse 提意见用桌面的 muse_feedback_submit，进的是同一个意见箱。'},
- '/data':{ability:'data.boards'},
+ '/data':{abilities:['data.boards','data.shortdramas','data.adx']},
  '/data/settings':{ability:'data.settings'},
  '/reserve':{abilities:['data.reserve','data.reserve.add','data.reserve.remove']},
  '/reserve/add':{ability:'data.reserve.add'},
  '/reserve/remove':{ability:'data.reserve.remove'},
  '/data/collect':{ability:'data.collect'},
  '/data/douyin':{never:'抖音账号要贴浏览器 cookie，只在网页上由管理员登记和管，不经过模型。'},
- '/connectors/adx':{never:'ADX Cookie 和 VPN 凭证只由管理员在网页连接器页填写，不经过模型；Muse 给出网页链接。'},
- '/connectors/shortdramas':{never:'短剧创作者中心的 Cookie 只由管理员在网页连接器页粘贴，不经过模型，不进聊天；Muse 给出网页链接。'},
- '/connectors/shortdramas/settings':{never:'暂停或恢复短剧创作者中心的读取只由管理员在网页连接器页点；Muse 给出网页链接。'},
- '/connectors/shortdramas/probe':{never:'试读一次短剧创作者中心要有人看着结果，只由管理员在网页连接器页点；Muse 读榜走数据站的工具。'},
+ '/data/adx':{never:'ADX Cookie 和 VPN 凭证只由管理员在网页「数据 → 设置」填写，不经过模型；Muse 给出网页链接。'},
+ '/connectors/adx':{never:'ADX Cookie 和 VPN 凭证只由管理员在网页「数据 → 设置」填写，不经过模型；Muse 给出网页链接。'},
+ '/connectors/shortdramas':{never:'短剧创作者中心的 Cookie 只由管理员在网页「数据 → 设置」粘贴，不经过模型，不进聊天；Muse 给出网页链接。'},
+ '/connectors/shortdramas/settings':{never:'暂停或恢复短剧创作者中心的读取只由管理员在网页「数据 → 设置」点；Muse 给出网页链接。'},
+ '/connectors/shortdramas/probe':{never:'试读一次短剧创作者中心只由管理员在网页上点。'},
+ '/data/shortdramas':{never:'短剧创作者中心凭证只由管理员在网页上填写。'},
+ '/data/shortdramas/settings':{never:'暂停或恢复只由管理员在网页上点。'},
+ '/data/shortdramas/probe':{never:'试读只由管理员在网页上点。'},
+ '/data/shortdramas/sync':{never:'同步单榜只由管理员在网页上点，Muse 只读已有快照。'},
  '/data/lvpaopao/login':{never:'发起登录后要有人在旁边用手机扫码，只在网页上点。'},
  '/data/lvpaopao/screen':{never:'这是绿泡泡采集端微信登录窗口的截图，给扫码的人看，不给模型。'},
  '/admin':{ability:'people.list'},
@@ -194,6 +200,13 @@ export const VIA_HEADER='x-muse-via';
 /** Every amount in an answer is in fen: 100 fen make ¥1. */
 export const MONEY_UNIT='fen';
 
+/** Longest `q` and largest page of `data.adx`, the same as the desktop `data_station_adx_board`. */
+const ADX_QUERY_MAX=100,ADX_PAGE_MAX=50;
+/** What a failed ADX collection means, by the station's reason code (the desktop tool's wording). */
+const ADX_FAILURES={'login-expired':'ADX 登录已过期，要管理员在管理台「数据 → 设置」里重新保存 ADX 的 Cookie',network:'服务器连不上 ADX','vpn-down':'ADX 的 VPN 没连上',
+ 'vpn-auth':'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「数据 → 设置」里核对','access-denied':'ADX 拒绝了这次访问','risk-control':'ADX 要求检查账号安全，要管理员处理',
+ 'rate-limited':'ADX 限制了访问频率','site-changed':'ADX 页面变了，采集读不出榜单，要开发处理',incomplete:'这次榜单没有读完整'};
+
 /** What Muse is told with a page fewer people than everyone may read (owner 12-04: 主人的页也上服务器，防转给别人). */
 const narrowNotice=readers=>'这一页'+readers+'：内容不要转述、引用或抄给看不了它的人，也不要写进全员能看的笔记、群消息或交稿。';
 /** Points or neighbours knowledge.links answers by default, and at most. */
@@ -215,7 +228,7 @@ const COMPANY_READER='audience:company';
 function reachOf(ctx,args){
  if(args.audience===undefined)return ctx;
  if(args.audience!=='company')throw fail('invalid');
- return {...ctx,scope:{...ctx.scope,role:'member',id:COMPANY_READER,all:false,sees:new Set()},readsScripts:false};
+ return {...ctx,knowledgePages:companyPages(ctx),scope:{...ctx.scope,role:'member',id:COMPANY_READER,all:false,sees:new Set()},readsScripts:false};
 }
 /**
  * The audience an answer was narrowed to, echoed so Muse can refuse an answer from a console that did not narrow it.
@@ -286,6 +299,7 @@ export function abilitiesFor(reach){
    const {id,title,body,revision,href,links,related,ruleLinks,references,sourceHref,doc}=page;
    const exam=knowledgeHeldFor(ctx)(page);
    recordKnowledgeRead(ctx,{page:id,via:'muse',version:doc?doc.sha256:String(revision),outcome:exam===null?'ok':'held'});
+   if(doc&&exam!==null&&args.audience==='company')return {id,body:null,readOnly:true,exam,...echoOf(args)};
    const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks,...echoOf(args)};
    if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
    const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
@@ -556,6 +570,61 @@ export function abilitiesFor(reach){
    const dramaHeld=dramaHeldFor(ctx);
    const view=answer.view&&{...answer.view,items:answer.view.items.filter(item=>!dramaHeld({title:item.work?.title,workId:item.work?.id}))};
    return {...answer,view,platform,period,items:view?view.items.slice(0,100):null};
+  }});
+
+ if(sources.data)add({name:'data.shortdramas',kind:'read',title:'短剧创作者中心作品榜',asker:'account',
+  summary:'只读数据站已保存的短剧创作者中心平台榜，不发起同步；not-synced 表示尚无快照（或那一天没有采集），stale 表示快照已过期。与红果全量、ADX 和自营作品分开。'
+   +'每天留当天最后一次读数：period 是这份榜的北京日期，previousPeriod 是更早一天有读数的日期（没有就是 null），用它当 date 可以往前翻。'
+   +'每部的 previousRank 是它在 previousPeriod 那天的名次，null 表示那天不在榜上；changeType、changeAmount 是来源自己给的变化。',
+  args:{board:'hongguo_hot、hongguo_rating、hongguo_upcoming、douyin_hot，默认 hongguo_hot',offset:'从第几条开始，0–99，默认 0',limit:'每页 1–25，默认 10',
+   date:'哪一天的榜，北京日期 YYYY-MM-DD；不填是最新一次'},
+  run:async(ctx,args)=>{
+   const board=args.board??'hongguo_hot',offset=args.offset??0,limit=args.limit??10,date=args.date;
+   if(!isShortdramasBoard(board)||!Number.isInteger(offset)||offset<0||offset>99||!Number.isInteger(limit)||limit<1||limit>25
+    ||!(date===undefined||typeof date==='string'&&/^20\d{2}-\d{2}-\d{2}$/.test(date)))throw fail('invalid');
+   if(typeof sources.data.shortdramasSnapshot!=='function')throw fail('unavailable','数据站版本不兼容');
+   let answer;
+   try{answer=await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset,limit,...date===undefined?{}:{date}});}
+   catch(error){if(error?.name==='SourceError'&&error.code==='incompatible')throw fail('unavailable','数据站版本不兼容');throw error;}
+   if(answer.state!=='ok')return answer;
+   const held=dramaHeldFor(ctx);
+   return {state:answer.state,source:answer.source,sourceUrl:answer.sourceUrl,board:answer.board,
+    ...answer.period===undefined?{}:{period:answer.period,previousPeriod:answer.previousPeriod},observedAt:answer.observedAt,cachedAt:answer.cachedAt,
+    fromCache:answer.fromCache,stale:answer.stale,returned:answer.returned,requested:answer.requested,offset:answer.offset,
+    items:answer.items.filter(item=>!held({title:item.title})).map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,
+     metricType:item.metricType,metricValue:item.metricValue,changeType:item.changeType,changeAmount:item.changeAmount,
+     ...item.previousRank===undefined?{}:{previousRank:item.previousRank}}))};
+  }});
+
+ if(sources.data)add({name:'data.adx',kind:'read',title:'ADX 短剧热力榜',asker:'account',
+  summary:'读数据站最后一版完整的 ADX 短剧热力日榜（市场数据，不含自营消耗），不发起采集。每部有名次 rank、剧名 title、标签 tags、热力值 heat、累计热力值 totalHeat；'
+   +'热力值是 ADX 给的原文（如 2w），不是播放量也不是金额，不和别的平台的数换算。带榜单日期 date、采集时间 collectedAt、距今天数 daysOld、整张榜部数 covered；'
+   +'lastCollection 是最近一次采集的结果，失败时仍给最后一版完整的榜。',
+  args:{q:'在剧名和标签里找，最多 100 字；不填从第 1 名往下',page:'第几页，从 1 开始，默认 1',limit:'每页几部，1–50，默认 20'},
+  run:async(ctx,args)=>{
+   const q=typeof args.q==='string'?args.q.trim():'',page=args.page??1,limit=args.limit??20;
+   if(args.q!==undefined&&typeof args.q!=='string'||q.length>ADX_QUERY_MAX||!Number.isSafeInteger(page)||page<1||page>100000
+     ||!Number.isSafeInteger(limit)||limit<1||limit>ADX_PAGE_MAX)throw fail('invalid');
+   if(typeof sources.data.adxBoard!=='function')throw fail('unavailable','数据站版本不兼容');
+   let board;
+   try{board=await sources.data.adxBoard(dataViewer(ctx));}catch(error){if(error?.name==='SourceError')throw fail('unavailable');throw error;}
+   const attempt=board.lastAttempt,latest=board.latest;
+   const lastCollection=attempt===null?undefined:attempt.status==='complete'?{state:'ok',at:attempt.finishedAt}
+    :attempt.status==='suspect'?{state:'suspect',at:attempt.finishedAt,read:attempt.detail?.total??null,previousBoard:attempt.detail?.previousTotal??null}
+    :{state:'failed',at:attempt.finishedAt,reason:ADX_FAILURES[attempt.reason??'']??'这次采集没有完成'};
+   const collected=lastCollection===undefined?{}:{lastCollection};
+   if(latest===null)return {board:'ADX 短剧热力榜',configured:board.configured,total:0,works:[],...collected};
+   const held=dramaHeldFor(ctx),words=q.toLowerCase();
+   const found=latest.entries.filter(entry=>!held({title:entry.title})&&(words===''||entry.title.toLowerCase().includes(words)
+    ||(entry.tags??[]).some(tag=>tag.toLowerCase().includes(words))));
+   const today=Date.parse(new Date(ctx.now+8*3_600_000).toISOString().slice(0,10)+'T00:00:00Z'),made=Date.parse(latest.boardDate+'T00:00:00Z');
+   return {board:'ADX 短剧热力榜',configured:board.configured,date:latest.boardDate,collectedAt:latest.observedAt,
+    ...Number.isFinite(today)&&Number.isFinite(made)?{daysOld:Math.max(0,Math.round((today-made)/86_400_000))}:{},
+    covered:latest.coverage.total,total:found.length,page,pages:Math.max(1,Math.ceil(found.length/limit)),
+    works:found.slice((page-1)*limit,page*limit).map(entry=>({rank:entry.rank,title:entry.title,
+     ...entry.tags?.length?{tags:entry.tags.slice(0,8)}:{},
+     ...entry.sourceMetrics.consumeNum===null?{}:{heat:entry.sourceMetrics.consumeNum},
+     ...entry.sourceMetrics.totalConsumeNum===null?{}:{totalHeat:entry.sourceMetrics.totalConsumeNum}})),...collected};
   }});
 
  if(sources.data)add({name:'data.reserve',kind:'read',title:'储备栏',asker:'account',

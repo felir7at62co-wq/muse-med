@@ -346,12 +346,22 @@ function durationOptions(models,model){
  return {durations,limit:durations.length===max-min+1?`${min}–${max} 秒，整数`:`${durations.join('、')} 秒（整数）`};
 }
 
+// Older gateways do not publish this limit; malformed published values cannot be used for a quote.
+function referenceLimit(models,model){
+ const entry=models?.video?.models?.find(item=>item?.id===model);
+ if(entry?.capabilities===undefined)return undefined;
+ const limit=entry.capabilities?.reference_images?.max_count;
+ if(!Number.isSafeInteger(limit)||limit<0||limit>9)
+  throw Object.assign(new SourceError('invalid'),{reason:'模型支持的参考图数量暂不可核实，请重新读取后报价'});
+ return limit;
+}
+
 /**
  * Fields of the video job that (re)makes one shot, from its prompt, the asset pictures it names, and its parameters over the project's
- * defaults; distinct references are forwarded whole for the gateway's configured capacity check before pricing.
+ * defaults; distinct references are checked against a published capacity and forwarded for the gateway to check again.
  * Its clip is recorded as asked for in the console.
  * @param {{project:object,episode:object,shot:object,models:object,seconds?:number,refs:string[],selection?:object[],replaces?:string|null}} input Project, episode, shot, current capabilities, optional explicit generation seconds, picture references and replaced clip. Omitted seconds use the shot's generation parameters, then the project's default, never source timing. `selection` preserves resolved card identities and pictures; absent selections supply no historical picture evidence.
- * @returns {object} Body for quote and submit, preserving the explicit duration; refuses a duration absent from the model table or unknown capabilities before either call.
+ * @returns {object} Body for quote and submit, preserving the explicit duration; refuses unsupported choices and a malformed published reference limit before either call.
  */
 export function videoJob({project,episode,shot,models,seconds:chosenSeconds,refs,selection,replaces=null}){
  const params={...project.defaults??{},...shot.params??{}};
@@ -360,7 +370,15 @@ export function videoJob({project,episode,shot,models,seconds:chosenSeconds,refs
  if(!durations.includes(seconds))
   throw Object.assign(new SourceError('invalid'),{reason:`生成时长 ${seconds} 秒不可用；这个模型支持 ${limit}，请修改后重新报价`});
  const pictures=[...new Set(refs)];
- return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio:params.ratio??project.ratio??'9:16',
+ const model=models.video.models.find(item=>item?.id===params.model),max=referenceLimit(models,params.model);
+ if(max!==undefined&&pictures.length>max)
+  throw Object.assign(new SourceError('invalid'),{reason:`这个模型最多参考 ${max} 张图片，请减少参考图后重新报价`});
+ const ratio=params.ratio??project.ratio??'9:16';
+ if(Array.isArray(model?.ratios)&&!model.ratios.includes(ratio))
+  throw Object.assign(new SourceError('invalid'),{reason:'这个模型不支持这个比例，请修改后重新报价'});
+ if(params.resolution&&Array.isArray(model?.resolutions)&&!model.resolutions.includes(params.resolution))
+  throw Object.assign(new SourceError('invalid'),{reason:'这个模型不支持这个清晰度，请修改后重新报价'});
+ return {model:params.model,prompt:shot.prompt,duration_sec:seconds,...params.resolution?{resolution:params.resolution}:{},ratio,
   ...pictures.length?{refs:pictures}:{},project:project.name.slice(0,40),episode:episode.number,carded:true,
   clip:{project_id:project.id,episode_id:episode.id,shot_ids:[shot.id],...replaces?{replaces}:{},via:'console',
    ...selection===undefined?{}:{assets:selection.map(item=>({asset:item.asset,version:item.version,...item.category?{kind:item.category}:{},
@@ -689,15 +707,18 @@ export async function workbenchData({source,cookie,viewer,name,tab,projectId=nul
  const shot=confirm&&out.episode.shots.find(item=>item.id===confirm);
  if(shot&&(full.owner===viewer||(full.members??[]).includes(viewer))){
   const params={...full.defaults??{},...shot.params??{}};
-  out.confirm={shot:shot.id,requestedSeconds:seconds===undefined?params.seconds:seconds,seconds:null,job:params};
+  out.confirm={shot:shot.id,requestedSeconds:seconds===undefined?params.seconds:seconds,seconds:null,job:params,
+   selectedAssets:(shot.assets??[]).length,referenceCount:shotRefs(shot,out.assets).length};
   try{
    const selection=shotSelection(shot,out.assets);
+   out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const models=await source.models(cookie);
    const options=durationOptions(models,params.model);
    Object.assign(out.confirm,{durationLimit:options.limit,durations:options.durations});
+   const max=referenceLimit(models,params.model);
+   if(max!==undefined)out.confirm.referenceLimit=max;
    const job=videoJob({project:full,episode:out.episode,shot,models,seconds,selection,refs:selection.map(item=>item.ref).filter(Boolean),replaces:shot.chosen_clip??shot.latest?.id??null});
    Object.assign(out.confirm,{seconds:job.duration_sec,job});
-   out.confirm.assets=selection.map(({asset,version})=>({asset,version}));
    const quote=checkedVideoQuote(await source.quote(cookie,job,{origin}),job.model);
    out.confirm.quote=quote;
    out.confirm.requestId=saveConfirmation({name,episode:out.episode.number,shot:shot.id,rev:shot.rev,latestClip:shot.latest?.id??null,

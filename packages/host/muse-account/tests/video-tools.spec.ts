@@ -555,20 +555,23 @@ it('tells the idle conversation at once, in a turn of its own, when a shot fails
 
 it('says plainly that an uncertain shot may already have been charged and is read back on resume, never resubmitted', async () => {
   const f = await fixture({ saved })
-  f.gateway.client.submit.mockRejectedValueOnce(new MuseGenerationError('uncertain'))
+  const accept = f.gateway.client.submit.getMockImplementation()
+  if (accept === undefined) throw new Error('fixture has no submit implementation')
+  f.gateway.client.submit.mockImplementationOnce(async (...args) => { await accept(...args); throw new MuseGenerationError('uncertain') })
   const started = await f.call('video_generate', { episodes: [shots('1', 2, 5)] })
   expect(await done(f, started.batch_id)).toMatchObject({ state: 'stopped', totals: { uncertain: 1, possibly_charged: 1 } })
   const read = await f.call('video_batch', { action: 'get', batch_id: started.batch_id, episode: '1' })
   expect(read.view).toMatchObject({ shots: [{ shot: '1', state: 'uncertain', possibly_charged: true }, { shot: '2', state: 'queued' }] })
   expect(String(read.guidance)).toMatch(/^1 uncertain shot\(s\) may already have been charged.*only read back, never resubmitted/u)
   await vi.waitFor(() => { expect(notices(f.agent)).toHaveLength(1) })
-  expect(notices(f.agent)[0]?.text).toContain('1 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。')
+  expect(notices(f.agent)[0]?.text).toContain('1 镜结果不确定，可能已扣费；只用原编号和输入查网关收据，找不到不会新发。')
   expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'resumed' })
-  // The resume's money card names the shot read back and what it costs if the first request never arrived.
-  expect(f.spend.ask).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('另有 1 镜上次结果不确定') as string }))
+  // The card describes a receipt-only lookup and the original estimate.
+  expect(f.spend.ask).toHaveBeenLastCalledWith(expect.objectContaining({ reason: expect.stringContaining('查不到仍不确定，不会因此新建任务') as string }))
   expect(await done(f, started.batch_id)).toMatchObject({ state: 'done', totals: { done: 2, possibly_charged: 0 } })
   expect((await f.call('video_batch', { action: 'get', batch_id: started.batch_id }))).not.toHaveProperty('guidance')
-  expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-1', '-2'])
+  expect(f.gateway.client.submit.mock.calls.map(call => call[1].slice(String(started.batch_id).length))).toEqual(['-1', '-2'])
+  expect(f.gateway.client.videoReceipt).toHaveBeenCalledTimes(1)
 })
 
 it('never switches a refused model by itself, and leaves another one to the agent\'s choice by quality and price', async () => {

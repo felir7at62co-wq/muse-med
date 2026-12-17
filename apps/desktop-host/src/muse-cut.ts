@@ -167,29 +167,40 @@ export interface ExportResult {
  * @param cut - The edit state of the episode.
  * @param settings - ffmpeg, ffprobe, fonts, the host's folder and the time limits.
  * @param signal - Stops the export; nothing is moved into the project after it fires.
- * @returns The file and what to tell the person.
+ * @returns The file, its probed container duration and what to tell the person.
  * @throws When a source is not a video of the project, a segment starts after the end of its video, or ffmpeg fails, is stopped or
- *   runs too long.
+ *   runs too long, or the exported audio and video durations cannot be reconciled with the cut.
  */
 export async function exportCut(project: string, cut: CutState, settings: Settings, signal?: AbortSignal): Promise<ExportResult> {
   const output = join(cutDirectory(project, cut.episode), `ep${String(cut.episode).padStart(2, '0')}-cut.mp4`)
   const checked = await withProjectSources(project, cut)
   const short = { signal, timeoutMs: settings.previewTimeoutMs }
   const sourceMs = new Map<string, number>()
+  const silentSources = new Set<string>()
   for (const source of new Set(checked.segments.map(segment => segment.src))) {
-    sourceMs.set(source, (await probeVideo(source, settings.ffprobe, short)).durationMs)
+    const probe = await probeVideo(source, settings.ffprobe, short)
+    sourceMs.set(source, probe.durationMs)
+    if (!probe.hasAudio) silentSources.add(source)
   }
   const burn = await canBurn(settings.ffmpeg, short)
   const delivery = await deliveryOf(project, cut.episode)
   return await inPrivateFolder(settings.stagingDirectory, async (folder) => {
     const plan = buildExportPlan(checked, {
-      output: join(folder, 'cut.mp4'), assPath: join(folder, 'cut.ass'), burn, ffmpeg: settings.ffmpeg, delivery, sourceMs,
+      output: join(folder, 'cut.mp4'), assPath: join(folder, 'cut.ass'), burn, ffmpeg: settings.ffmpeg, delivery, sourceMs, silentSources,
       fonts: { subtitle: settings.subtitleFontFamily, watermark: settings.watermarkFontFamily, dir: settings.fontsDir },
     })
     await runExport(plan, { ffmpeg: settings.ffmpeg, signal, timeoutMs: settings.exportTimeoutMs })
+    const actual = await probeVideo(plan.output, settings.ffprobe, short)
+    const { videoDurationMs, audioDurationMs } = actual
+    const tolerance = Math.ceil(1000 / delivery.fps) + 2
+    if (videoDurationMs === undefined || audioDurationMs === undefined
+      || Math.abs(videoDurationMs - plan.expectedMs) > tolerance || Math.abs(audioDurationMs - plan.expectedMs) > tolerance
+      || Math.abs(videoDurationMs - audioDurationMs) > tolerance) {
+      throw new Error('导出后画面或声音的时长与剪辑不符，未覆盖上一版视频')
+    }
     signal?.throwIfAborted()
     await moveIntoProject(project, plan.output, output)
-    return { output, durationMs: plan.expectedMs, notes: [...plan.notes, ...(burn ? [] : ['字幕和水印没有烧进去：这台电脑的 ffmpeg 没有 libass'])] }
+    return { output, durationMs: actual.durationMs, notes: [...plan.notes, ...(burn ? [] : ['字幕和水印没有烧进去：这台电脑的 ffmpeg 没有 libass'])] }
   })
 }
 

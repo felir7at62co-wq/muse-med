@@ -17,6 +17,8 @@ import {openExport} from '../muse-console/export.mjs';
 import {consoleIdentity} from '../data-station/src/server/identity.ts';
 import {startNovelTestService} from '../muse-download/novel-testing.mjs';
 
+/** What a `data.read` connection lists once the console offers board reads. */
+const STATION_TOOLS=['data_station_search','data_station_board','data_station_adx_board','data_station_shortdramas'];
 const socket=()=>join(tmpdir(),'s'+randomBytes(3).toString('hex'));
 const response=(res,status,value)=>{res.writeHead(status,{'content-type':'application/json'});res.end(JSON.stringify(value));};
 function request(path,{method='GET',body,headers={}}={},socketPath){
@@ -39,16 +41,21 @@ async function setup(t,{auth='console',configured=true,bridge=true,downloadSocke
  const alpha=person('aaaaaaaaaaaaaaaa','login-alpha'),beta=person('bbbbbbbbbbbbbbbb','login-beta'),lead=person('cccccccccccccccc','login-lead'),owner=person('dddddddddddddddd','login-owner'),unnamed=person('eeeeeeeeeeeeeeee',undefined);
  const all=[alpha,beta,lead,owner,unnamed];
  class Accounts extends EventEmitter{get(id){return all.find(item=>item.id===id);}list(){return all;}}
- const accounts=new Accounts(),seen=[];let healths=0;
+ const accounts=new Accounts(),seen=[],boardReads=[];let healths=0;
  const listed=new Map([['login-alpha','legacy-a'],['login-beta','legacy-b']]);
  let beforeReply=async()=>{};
  const station=http.createServer(async(req,res)=>{
   try{
    const url=new URL(req.url,'http://fixture.invalid');
    if(url.pathname==='/api/health'){healths++;return response(res,200,{app:'muse-data-web',mode:'server',auth});}
-   if(url.pathname!=='/api/works')return response(res,404,{});
+   if(url.pathname!=='/api/works'&&url.pathname!=='/api/adx/board')return response(res,404,{});
    const identity=consoleIdentity(new Request('http://fixture.invalid',{headers:req.headers}),listed);
    if(!identity)return response(res,401,{});
+   if(url.pathname==='/api/adx/board'){
+    boardReads.push(identity.id);
+    return response(res,200,{configured:true,lastAttempt:null,latest:{boardDate:'2026-01-01',observedAt:'2026-01-01T00:00:00Z',coverage:{total:1,pagesRead:1},
+     entries:[{rank:1,sourceId:'DO_NOT_EXPOSE',title:'合成榜单作品',tags:['合成'],sourceMetrics:{consumeNum:'1w',totalConsumeNum:'2w'}}]}});
+   }
    seen.push({identity,query:Object.fromEntries(url.searchParams)});
    await beforeReply(identity);
    return response(res,200,{total:1,items:[{id:'synthetic-'+identity.id,sourceId:'fixture-id',platform:'fanqie',origin:'live',
@@ -99,7 +106,7 @@ async function setup(t,{auth='console',configured=true,bridge=true,downloadSocke
   const token=await send('/oauth/token',{method:'POST',headers:{'content-type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'authorization_code',client_id:clientId,code,code_verifier:verifier,redirect_uri:redirect,resource}).toString()});
   assert.equal(token.status,200);assert.deepEqual(token.value.scope.split(' ').sort(),scopes.split(' ').sort());return token.value.access_token;
  };
- return {alpha,beta,lead,owner,unnamed,members,config,seen,access,accounts,consoleSocket,grant,allow,list,call,send,rpc,modern,healths:()=>healths,closeStation:()=>close(station),setBeforeReply:fn=>{beforeReply=fn;}};
+ return {alpha,beta,lead,owner,unnamed,members,config,seen,access,accounts,consoleSocket,grant,allow,list,call,send,rpc,modern,healths:()=>healths,boardReads:()=>boardReads,closeStation:()=>close(station),setBeforeReply:fn=>{beforeReply=fn;}};
 }
 
 test('default startup uses a separately consented station scope and the real account mapping without a cross-user cache',async t=>{
@@ -112,7 +119,7 @@ test('default startup uses a separately consented station scope and the real acc
  const mixed=f.grant(f.alpha,'gen.read data.read').access,beforeHealth=f.healths();
  assert.equal((await f.rpc(mixed,'tools/call',{name:'gen_jobs',arguments:{}})).status,200);
  assert.equal(f.healths(),beforeHealth,'unrelated calls do not wait for the station');
- assert.deepEqual(await f.list(alpha),['data_station_search']);
+ assert.deepEqual(await f.list(alpha),STATION_TOOLS);
  const a=await f.call(alpha),b=await f.call(beta);
  assert.equal(a.status,200);assert.equal(b.status,200);
  assert.equal(a.value.result.structuredContent.items[0].id,'synthetic-legacy-a');
@@ -136,9 +143,25 @@ test('default startup uses a separately consented station scope and the real acc
  await f.call(lead);await f.call(owner);
  assert.deepEqual(f.seen.slice(-2).map(item=>[item.identity.role,item.identity.console.role]),[['member','lead'],['admin','owner']]);
  const discovered=await f.modern(alpha,'server/discover');assert.equal(discovered.value.result.resultType,'complete');
- const modernList=await f.modern(alpha,'tools/list');assert.deepEqual(modernList.value.result.tools.map(item=>item.name),['data_station_search']);
+ const modernList=await f.modern(alpha,'tools/list');assert.deepEqual(modernList.value.result.tools.map(item=>item.name),STATION_TOOLS);
  const modernRead=await f.modern(alpha,'tools/call',{name:'data_station_search',arguments:query});
  assert.equal(modernRead.value.result.structuredContent.items[0].id,'synthetic-legacy-a');
+});
+
+test('a board read goes through the same consented door under the viewer\'s own station identity',async t=>{
+ const f=await setup(t);
+ const old=f.grant(f.alpha,'gen.read').access,alpha=await f.allow(f.alpha);
+ const board=(token,args)=>f.rpc(token,'tools/call',{name:'data_station_adx_board',arguments:args});
+ assert.equal((await board(old,{})).status,403);
+ const answer=await board(alpha,{q:'合成',limit:5});
+ assert.equal(answer.status,200);
+ const result=answer.value.result.structuredContent;
+ assert.equal(result.date,'2026-01-01');assert.equal(result.covered,1);
+ assert.deepEqual(result.works,[{rank:1,title:'合成榜单作品',tags:['合成'],heat:'1w',totalHeat:'2w'}]);
+ assert.deepEqual(f.boardReads(),['legacy-a']);
+ assert.doesNotMatch(JSON.stringify(answer.value),/DO_NOT_EXPOSE|login-alpha/);
+ assert.equal((await board(alpha,{limit:51})).value.result.structuredContent.code,'invalid_request');
+ assert.deepEqual(f.boardReads(),['legacy-a']);
 });
 
 test('missing identity, disabled membership, role changes and in-flight revocation fail closed',async t=>{
@@ -199,7 +222,7 @@ test('one explicitly scoped connection discovers and calls station and novel too
  t.after(()=>download.close());
  const f=await setup(t,{downloadSocket:download.socket});
  const token=await f.allow(f.alpha,'data.read novel.use'),names=await f.list(token);
- assert.equal(names.length,7);assert.equal(new Set(names).size,7);
+ assert.equal(names.length,10);assert.equal(new Set(names).size,10);
  for(const name of ['data_station_search','novel_search'])assert.ok(names.includes(name));
  assert.ok(!names.some(name=>name.startsWith('dl_')));
  assert.equal((await f.call(token)).value.result.structuredContent.items[0].id,'synthetic-legacy-a');
@@ -217,7 +240,7 @@ test('invalid novel timeout keeps the same default data-station path available',
  finally{console.error=previous;}
  assert.ok(lines.some(line=>line.includes('MUSE_NOVEL_MCP_TIMEOUT_MS')));
  const token=await f.allow(f.alpha,'data.read'),names=await f.list(token);
- assert.deepEqual(names,['data_station_search']);
+ assert.deepEqual(names,STATION_TOOLS);
  assert.ok(!names.some(name=>name.startsWith('novel_')));
  assert.equal((await f.call(token)).value.result.structuredContent.items[0].id,'synthetic-legacy-a');
 });

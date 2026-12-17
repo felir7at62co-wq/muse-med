@@ -1,0 +1,135 @@
+{
+  "notice": "合成演示数据，仅用于页面联调；不是历史样本或真实库存",
+  "summary": {
+    "platform": "hongguo",
+    "origin": "live",
+    "population": "collected",
+    "catalogCount": 3,
+    "catalogHeatSampleCount": 2,
+    "untagged": 1,
+    "latestCatalogObservationAt": "2026-11-08T13:00:00.000Z",
+    "board": "综合热播榜",
+    "boardUpdatedAt": "2026-11-08T13:00:00.000Z",
+    "metric": {
+      "key": "heat",
+      "label": "热度"
+    },
+    "windowDays": 8,
+    "days": [
+      "2026-11-08"
+    ],
+    "themes": [
+      {
+        "id": "urban",
+        "label": "现代都市",
+        "group": "era",
+        "catalogCount": 2,
+        "catalogHeatSampleCount": 2,
+        "onBoardCount": 1,
+        "heatSampleCount": 1,
+        "heat": 100,
+        "change": null,
+        "since": null,
+        "series": [
+          {
+            "date": "2026-11-08",
+            "onBoardCount": 1,
+            "heatSampleCount": 1,
+            "heat": 100
+          }
+        ],
+        "catalogHeatSources": [
+          {
+            "board": null,
+            "sampleCount": 1,
+            "oldestObservedAt": "2026-11-02T04:00:00.000Z",
+            "latestObservedAt": "2026-11-02T04:00:00.000Z"
+          },
+          {
+            "board": "综合热播榜",
+            "sampleCount": 1,
+            "oldestObservedAt": "2026-11-08T13:00:00.000Z",
+            "latestObservedAt": "2026-11-08T13:00:00.000Z"
+          }
+        ]
+      }
+    ],
+    "generatedAt": "2026-11-08T13:05:00.000Z",
+    "catalogHeatSources": [
+      {
+        "board": null,
+        "sampleCount": 1,
+        "oldestObservedAt": "2026-11-02T04:00:00.000Z",
+        "latestObservedAt": "2026-11-02T04:00:00.000Z"
+      },
+      {
+        "board": "综合热播榜",
+        "sampleCount": 1,
+        "oldestObservedAt": "2026-11-08T13:00:00.000Z",
+        "latestObservedAt": "2026-11-08T13:00:00.000Z"
+      }
+    ]
+  },
+  "works": {
+    "topicId": "urban",
+    "total": 2,
+    "page": 1,
+    "limit": 50,
+    "items": [
+      {
+        "id": "hongguo:01",
+        "sourceId": "01",
+        "title": "合成作品甲",
+        "firstCollectedAt": "2026-11-01T04:00:00.000Z",
+        "observedAt": "2026-11-08T13:00:00.000Z",
+        "catalogHeat": 100,
+        "catalogHeatObservedAt": "2026-11-08T13:00:00.000Z",
+        "catalogHeatSourceBoard": "综合热播榜",
+        "inBoard": true,
+        "rank": 1,
+        "heat": 100,
+        "heatObservedAt": "2026-11-08T13:00:00.000Z"
+      },
+      {
+        "id": "hongguo:02",
+        "sourceId": "02",
+        "title": "合成作品乙",
+        "firstCollectedAt": "2026-11-01T04:00:00.000Z",
+        "observedAt": "2026-11-02T04:00:00.000Z",
+        "catalogHeat": 55,
+        "catalogHeatObservedAt": "2026-11-02T04:00:00.000Z",
+        "catalogHeatSourceBoard": null,
+        "inBoard": false,
+        "rank": null,
+        "heat": null,
+        "heatObservedAt": null
+      }
+    ],
+    "boardUpdatedAt": "2026-11-08T13:00:00.000Z",
+    "latestCatalogObservationAt": "2026-11-08T13:00:00.000Z"
+  },
+  "unclassifiedWorks": {
+    "topicId": "unclassified",
+    "total": 1,
+    "page": 1,
+    "limit": 50,
+    "items": [
+      {
+        "id": "hongguo:03",
+        "sourceId": "03",
+        "title": "合成作品丙",
+        "firstCollectedAt": "2026-11-01T04:00:00.000Z",
+        "observedAt": "2026-11-02T04:00:00.000Z",
+        "catalogHeat": null,
+        "catalogHeatObservedAt": null,
+        "catalogHeatSourceBoard": null,
+        "inBoard": false,
+        "rank": null,
+        "heat": null,
+        "heatObservedAt": null
+      }
+    ],
+    "boardUpdatedAt": "2026-11-08T13:00:00.000Z",
+    "latestCatalogObservationAt": "2026-11-08T13:00:00.000Z"
+  }
+}

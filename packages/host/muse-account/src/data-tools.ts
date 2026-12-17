@@ -222,8 +222,8 @@ const ADX_TOOL = 'data_station_adx_board'
 const ADX_PAGE_DEFAULT = 20
 /** What a failed ADX collection means for the model and the person it answers. */
 const ADX_FAILURES: Record<string, string> = {
-  'login-expired': 'ADX 登录已过期，要管理员在管理台「连接器」里重新保存 ADX 的 Cookie',
-  network: '服务器连不上 ADX', 'vpn-down': 'ADX 的 VPN 没连上', 'vpn-auth': 'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「连接器」里核对',
+  'login-expired': 'ADX 登录已过期，要管理员在管理台「数据 → 设置」里重新保存 ADX 的 Cookie',
+  network: '服务器连不上 ADX', 'vpn-down': 'ADX 的 VPN 没连上', 'vpn-auth': 'ADX 的 VPN 账号、密码或配置没通过，要管理员在管理台「数据 → 设置」里核对',
   'access-denied': 'ADX 拒绝了这次访问', 'risk-control': 'ADX 要求检查账号安全，要管理员处理', 'rate-limited': 'ADX 限制了访问频率',
   'site-changed': 'ADX 页面变了，采集读不出榜单，要开发处理', incomplete: '这次榜单没有读完整',
 }
@@ -263,7 +263,7 @@ function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adx
         if (latest === null) {
           return { state: 'ok' as const, board: 'ADX 短剧热力榜', total: 0, works: [], ...lastCollection === undefined ? {} : { lastCollection },
             guidance: board.configured ? 'ADX 还没有采到完整的一版榜单；lastCollection 是最近一次采集的结果。稍后再试。'
-              : 'ADX 采集还没有开通，没有榜单。请用户联系管理员在管理台「连接器」里配置 ADX。' }
+              : 'ADX 采集还没有开通，没有榜单。请用户联系管理员在管理台「数据 → 设置」里配置 ADX。' }
         }
         const words = query.toLowerCase()
         const found = latest.entries.filter(entry => words === '' || entry.title.toLowerCase().includes(words)

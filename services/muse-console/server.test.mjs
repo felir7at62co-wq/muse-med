@@ -24,7 +24,7 @@ import {writeViewers,quotaTick} from './cycle.mjs';
 import {setQuota,setDepartmentQuota,setGroupQuota} from './quota.mjs';
 import {loadConfig} from './config.mjs';
 import {callsSchema} from './connectors.mjs';
-import {SourceError,createAgentConnectionsSource} from './sources.mjs';
+import {SourceError,createAgentConnectionsSource,createDataSource} from './sources.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
 import {handIn,addVersion,claimOfScript,getScript,getEpisodes,lineageReader} from './scripts.mjs';
 import {backfillOrigins,guessAll,setTags,fillCategory,choicesOf,markOf} from './script-origins.mjs';
@@ -136,7 +136,7 @@ test('ADX board is readable by members with search and pagination',async()=>{
  }finally{await app.close();}
 });
 
-test('ADX credential form lives on 连接器, is admin-only and never reflects submitted values',async()=>{
+test('ADX credential form lives on 数据 → 设置 beside 抖音 and 绿泡泡, is admin-only and never reflects submitted values',async()=>{
  const calls=[];let configured=false;
  const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,
   lvpaopao:async()=>null,adxCredentials:async()=>({manageable:true,saved:configured,updatedAt:null}),adxBoard:async()=>({configured:true,latest:null,lastAttempt:null}),
@@ -144,48 +144,71 @@ test('ADX credential form lives on 连接器, is admin-only and never reflects s
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  const secret='synthetic-vpn-password',cookie='synthetic-cookie-json';
  try{
-  const owner=await app.get('own','/console/connectors');assert.equal(owner.status,200);
-  const form=await owner.text();assert.match(form,/ADX 短剧热力榜/);assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
+  const owner=await app.get('own','/console/data?view=settings');assert.equal(owner.status,200);
+  const form=await owner.text();assert.match(form,/<h2 class="st2" id="adx">ADX 短剧热力榜<\/h2>/);assert.match(form,/<form class="adxcred" method="post" action="\/console\/data\/adx">/);
+  assert.match(form,/name="cookieJson"/);assert.match(form,/name="vpnPassword"/);
   for(const name of ['vpnConfig','vpnCa','vpnCert','vpnKey'])assert.match(form,new RegExp('<textarea name="'+name+'"[^>]*required'));
-  // The data board's settings page no longer carries a second copy of the form, and the old route is gone.
-  const settings=await (await app.get('own','/console/data?view=settings')).text();assert.doesNotMatch(settings,/name="cookieJson"/);assert.doesNotMatch(settings,/ADX 连接/);
-  assert.equal((await app.get('d','/console/connectors').then(response=>response.text())).includes('name="cookieJson"'),false);
-  assert.notEqual((await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,303);
+  assert.ok(form.indexOf('id="lvpaopao"')<form.indexOf('id="adx"')&&form.indexOf('id="adx"')<form.indexOf('id="shortdramas"'),'ADX follows 绿泡泡 and comes before 短剧创作者中心');
+  // 连接器 shows nothing of ADX or 短剧创作者中心 to anyone (owner 12-17: 「连接器里的ui就不用留了」).
+  for(const who of ['own','d']){
+   const connectors=await (await app.get(who,'/console/connectors')).text();
+   assert.doesNotMatch(connectors,/cookieJson|ADX|短剧创作者中心|data\?view=settings/,who);
+  }
+  assert.equal((await app.get('d','/console/data?view=settings')).status,403);
+  assert.equal((await app.post('d','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
   assert.equal((await app.post('d','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret})).status,403);
   assert.equal(calls.length,0);
-  const saved=await app.post('own','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret});
-  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/connectors\?c=adx&n=adx-saved#adx/);
+  const saved=await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret});
+  assert.equal(saved.status,303);assert.equal(saved.headers.get('location'),'/console/data?view=settings&c=adx&n=adx-saved#adx');
   assert.doesNotMatch(saved.headers.get('location'),/synthetic/);assert.equal(calls.length,1);
   assert.equal(calls[0].value.vpnPassword,secret);assert.equal(calls[0].value.cookieJson,cookie);
+  const done=await (await app.get('own','/console/data?view=settings&c=adx&n=adx-saved')).text();
+  assert.match(done,/<div class="card cc on">[^]*?ADX 凭证已加密保存/);assert.doesNotMatch(done,/<p class="notice/,'the ADX card says it, not the top of the page');
   const profile={vpnConfig:'synthetic-config',vpnCa:'synthetic-ca',vpnCert:'synthetic-cert',vpnKey:'synthetic-private-key'};
-  assert.equal((await app.post('own','/console/connectors/adx',{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile})).status,303);
+  // A page opened before the move still posts to the old address; it saves the same way and lands on 设置.
+  const old=await app.post('own','/console/connectors/adx',{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
+  assert.equal(old.status,303);assert.equal(old.headers.get('location'),'/console/data?view=settings&c=adx&n=adx-saved#adx');
   assert.deepEqual(calls[1].value,{cookieJson:'',vpnUsername:'',vpnPassword:'',...profile});
   const keyLeak=JSON.stringify(changes(app.state,{kinds:['connector']}));assert.match(keyLeak,/adx/);assert.doesNotMatch(keyLeak,/synthetic/);
-  const bigForm=await app.post('own','/console/connectors/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret,vpnConfig:'x'.repeat(9*16_384)});
+  const bigForm=await app.post('own','/console/data/adx',{cookieJson:cookie,vpnUsername:'test',vpnPassword:secret,vpnConfig:'x'.repeat(9*16_384)});
   assert.notEqual(bigForm.status,303);assert.equal(calls.length,2);
   const audit=JSON.stringify(changes(app.state,{kinds:['connector']}));assert.doesNotMatch(audit,/synthetic/);
-  const update=await (await app.get('own','/console/connectors')).text();
+  const update=await (await app.get('own','/console/data?view=settings')).text();
   assert.doesNotMatch(update,/synthetic/);assert.match(update,/只更新 Cookie 时可留空 VPN/);assert.match(update,/配置、CA、客户端证书、私钥四项一起填/);
   assert.doesNotMatch(update,/name="vpnPassword"[^>]*required/);assert.doesNotMatch(update,/<textarea name="vpnKey"[^>]*required/);
-  assert.equal((await app.post('own','/console/connectors/adx',{cookieJson:cookie})).status,303);
+  assert.equal((await app.post('own','/console/data/adx',{cookieJson:cookie})).status,303);
   assert.deepEqual(calls[2].value,{cookieJson:cookie,vpnUsername:'',vpnPassword:'',vpnConfig:'',vpnCa:'',vpnCert:'',vpnKey:''});
  }finally{await app.close();}
 });
 
-test('the ADX card on 连接器 says what the last collections did, and a refused save says why',async()=>{
+test('the ADX card on 数据 → 设置 says what the last collections did, a refused save says why, and the old 连接器 link lands on it',async()=>{
  const board={configured:true,latest:{boardDate:'2026-12-06',observedAt:'2026-12-07T01:00:00Z',coverage:{total:99,pagesRead:2},entries:[]},
   lastAttempt:{status:'failed',reason:'login-expired',finishedAt:'2026-12-07T03:00:00Z',detail:null}};
- const data={health:async()=>({ok:true}),adxCredentials:async()=>({manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z'}),adxBoard:async()=>board,
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  adxCredentials:async()=>({manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z'}),adxBoard:async()=>board,
   saveAdxCredentials:async()=>{throw new SourceError('rejected',422);}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  try{
-  const owner=await (await app.get('own','/console/connectors')).text();
+  const owner=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(owner,/已过期/);assert.match(owner,/ADX 登录已过期/);assert.match(owner,/共 99 部/);assert.match(owner,/重新导出 Cookie/);
-  assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/ADX 短剧热力榜/);
-  const refused=await app.post('own','/console/connectors/adx',{cookieJson:'x'});
-  assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=adx&e=422#adx/);
-  const shown=await (await app.get('own','/console/connectors?c=adx&e=422')).text();
+  const refused=await app.post('own','/console/data/adx',{cookieJson:'x'});
+  assert.equal(refused.status,303);assert.equal(refused.headers.get('location'),'/console/data?view=settings&c=adx&e=422#adx');
+  const shown=await (await app.get('own','/console/data?view=settings&c=adx&e=422')).text();
   assert.match(shown,/VPN 配置或证书没有通过检查/);assert.match(shown,/<details class="adxform" open>/);
+  assert.doesNotMatch(shown,/<p class="notice/,'the station\'s refusal is not read again as a 设置 notice');
+  const legacy=await app.get('own','/console/connectors?c=adx&e=422');
+  assert.equal(legacy.status,303);assert.equal(legacy.headers.get('location'),'/console/data?c=adx&e=422&view=settings#adx');
+  assert.equal((await app.get('d','/console/connectors?c=adx')).status,403);
+ }finally{await app.close();}
+});
+
+test('the ADX card on 数据 → 设置: a station that cannot answer for ADX leaves the rest of the page',async()=>{
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  adxCredentials:async()=>{throw new SourceError('unavailable',503);},adxBoard:async()=>{throw new SourceError('unavailable',503);}};
+ const app=await serve({data});
+ try{
+  const page=await (await app.get('own','/console/data?view=settings')).text();
+  assert.match(page,/id="adx"/);assert.match(page,/数据站没给出 ADX 连接状态，稍后刷新/);assert.match(page,/采集间隔/);assert.doesNotMatch(page,/name="cookieJson"/);
  }finally{await app.close();}
 });
 
@@ -2031,7 +2054,7 @@ test('a collector status timeout still leaves the data board settings available'
 test('a data station that does not answer turns the 数据榜 pages into one notice, and leaves every other page as it is',async()=>{
  const {SourceError}=await import('./sources.mjs');
  const down=async()=>{throw new SourceError('unreachable');};
- const data={rankOptions:down,period:down,collected:down,boards:down,days:down,day:down,work:down,themes:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
+ const data={rankOptions:down,period:down,collected:down,boards:down,days:down,day:down,work:down,themes:down,catalogThemes:down,catalogThemeWorks:down,adxThemes:down,adxThemeWorks:down,fanqieTopicWorks:down,hits:down,settings:down,collectors:down,saveSettings:down,collect:down,douyinAccounts:down,lvpaopao:down,lvpaopaoScreen:down};
  const app=await serve({data});
  try{
   const kept=await app.get('c','/console/reserve');
@@ -2110,8 +2133,8 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
  const app=await serve({data});
  try{
   addVersion(app.state,{scriptKey:'folder:盛夏',meta:{title:'<盛夏芬德拉>',workId:'hongguo:1',status:'final',kind:'transcribe'},episodes:[{order:1,title:'',content:'x'}],submittedAt:1,source:'folder'});
-  const page=await (await app.get('c','/console/data?view=topics')).text();
-  assert.deepEqual(asked,[['c','hongguo',8]],'7 天 asks the station for eight calendar days');
+  const page=await (await app.get('c','/console/data?view=topics&platform=douyin')).text();
+  assert.deepEqual(asked,[['c','douyin',8]],'7 天 asks the station for eight calendar days');
   assert.match(page,/<a href="\/console\/data\?view=topics" aria-current="page">题材<\/a>/,'题材 is one of the views');
   assert.match(page,/<span class="l1"><b>复仇<\/b><span class="n">2 部<\/span>/,'the hottest topic first');
   assert.match(page,/▲ 20%/);assert.match(page,/▼ 10%/);
@@ -2120,14 +2143,14 @@ test('题材 sums the station\'s topics and shows them as the mockup does: the e
   assert.match(page,/1 部<\/span><\/div>/,'one of the topic\'s works has a finished script');
   assert.match(page,/6 部没有题材/,'works without a topic are said apart');
   assert.match(page,/热度是每部剧的.*?热度加总/);
-  const opened=await (await app.get('c','/console/data?view=topics&open=revenge')).text();
+  const opened=await (await app.get('c','/console/data?view=topics&platform=douyin&open=revenge')).text();
   assert.match(opened,/aria-expanded="true">复仇<\/a>/);assert.match(opened,/aria-label="热度走势"/);
   assert.match(opened,/<i>1<\/i><b>&lt;盛夏芬德拉&gt;<\/b><a class="t" href="\/console\/scripts\/\d+">/,'the opened topic lists its works with our script');
-  const byChange=await (await app.get('c','/console/data?view=topics&sort=change')).text();
+  const byChange=await (await app.get('c','/console/data?view=topics&platform=douyin&sort=change')).text();
   assert.ok(byChange.indexOf('<b>复仇</b>')<byChange.indexOf('<b>重生</b>')&&byChange.indexOf('<b>重生</b>')<byChange.indexOf('<b>现代都市</b>'));
-  const month=await (await app.get('c','/console/data?view=topics&win=30')).text();
+  const month=await (await app.get('c','/console/data?view=topics&platform=douyin&win=30')).text();
   assert.match(month,/数据榜 · 题材|30 天走势/);
-  assert.ok(asked.some(([,platform,days])=>platform==='hongguo'&&days===31),'30 天 asks for thirty-one days');
+  assert.ok(asked.some(([,platform,days])=>platform==='douyin'&&days===31),'30 天 asks for thirty-one days');
  }finally{await app.close();}
 });
 
@@ -2494,9 +2517,9 @@ test('the data board links 「我们」 to the library for everyone, and never c
   const inside=await (await app.get('c','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text(),outside=await (await app.get('d','/console/data?list=%E7%83%AD%E6%92%AD%E6%A6%9C')).text();
   assert.match(inside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/);
   assert.match(outside,/<a class="t" href="\/console\/scripts\/\d+"><span class="sd have"><i><\/i>有剧本<\/span><\/a>/,'the library is open to everyone (owner 11-29)');
-  const topicInside=await (await app.get('c','/console/data?view=topics')).text();
+  const topicInside=await (await app.get('c','/console/data?view=topics&platform=douyin')).text();
   assert.match(topicInside,/1 部<\/span><\/div>/,'题材: our finished scripts are counted');
-  await app.get('d','/console/data?view=topics');
+  await app.get('d','/console/data?view=topics&platform=douyin');
   assert.equal(JSON.stringify(shared),frozen,'the cached station answer is never changed by a viewer\'s page');
  }finally{await app.close();}
 });
@@ -3767,37 +3790,37 @@ test('a disabled account keeps its name on old work, marked 已停用 in the scr
  }finally{await app.close();}
 });
 
-test('the 短剧创作者中心 card on 连接器 is for administrators, sends the Cookie to the station once and never shows it back',async()=>{
+test('the 短剧创作者中心 card in 数据设置 is for administrators, sends the Cookie to the station once and never shows it back',async()=>{
  const calls=[];let state={manageable:true,saved:false,updatedAt:null,cookieExpiresAt:null,paused:false,lastRead:null,budget:{usedToday:0,limit:500}};
- const data={health:async()=>({ok:true}),shortdramasStatus:async()=>state,
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,shortdramasStatus:async()=>state,
   saveShortdramasCredentials:async(viewer,value,origin)=>{calls.push({what:'save',viewer,value,origin});state={...state,saved:true,updatedAt:'2026-12-08T10:00:00Z'};return state;},
   setShortdramasPaused:async(viewer,paused)=>{calls.push({what:'pause',paused});state={...state,paused};return state;},
   probeShortdramas:async()=>{calls.push({what:'probe'});return {ok:true,reason:null,finishedAt:'2026-12-08T11:00:00Z',returned:100,sample:[{rank:1,title:'试读剧<一>'},{rank:2,title:'试读剧二'},{rank:3,title:'试读剧三'}]};}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  const secret='synthetic-shortdramas-cookie';
  try{
-  const owner=await (await app.get('own','/console/connectors')).text();
+  const owner=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(owner,/id="shortdramas"/);assert.match(owner,/<textarea name="cookie"/);assert.match(owner,/没填/);
   assert.doesNotMatch(await (await app.get('d','/console/connectors')).text(),/短剧创作者中心/,'a member does not see the card');
   assert.equal((await app.post('d','/console/connectors/shortdramas',{cookie:secret})).status,403);
   for(const path of ['/settings','/probe'])assert.equal((await app.post('d','/console/connectors/shortdramas'+path,{paused:'1'})).status,403);
   assert.equal(calls.length,0);
   const blank=await app.post('own','/console/connectors/shortdramas',{cookie:'  '});
-  assert.equal(blank.status,303);assert.match(blank.headers.get('location'),/\/connectors\?c=shortdramas&n=shortdramas-nochange#shortdramas/);assert.equal(calls.length,0,'a blank Cookie is no update');
+  assert.equal(blank.status,303);assert.match(blank.headers.get('location'),/\/data\?view=settings&c=shortdramas&n=shortdramas-nochange#shortdramas/);assert.equal(calls.length,0,'a blank Cookie is no update');
   const saved=await app.post('own','/console/connectors/shortdramas',{cookie:secret});
-  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/connectors\?c=shortdramas&n=shortdramas-saved#shortdramas/);
+  assert.equal(saved.status,303);assert.match(saved.headers.get('location'),/\/data\?view=settings&c=shortdramas&n=shortdramas-saved#shortdramas/);
   assert.doesNotMatch(saved.headers.get('location'),/synthetic/);
   assert.equal(calls.length,1);assert.equal(calls[0].value.cookie,secret);assert.equal(calls[0].viewer.role,'owner');
-  const after=await (await app.get('own','/console/connectors?c=shortdramas&n=shortdramas-saved')).text();
+  const after=await (await app.get('own','/console/data?view=settings&c=shortdramas&n=shortdramas-saved')).text();
   assert.doesNotMatch(after,/synthetic/);assert.match(after,/短剧创作者中心凭证已加密保存/);assert.match(after,/已保存，还没读过/);assert.match(after,/更新凭证/);
   const pause=await app.post('own','/console/connectors/shortdramas/settings',{paused:'1'});
   assert.match(pause.headers.get('location'),/n=shortdramas-paused#shortdramas/);assert.deepEqual(calls.at(-1),{what:'pause',paused:true});
-  assert.match(await (await app.get('own','/console/connectors')).text(),/已暂停[^]*恢复读取/);
+  assert.match(await (await app.get('own','/console/data?view=settings')).text(),/已暂停[^]*恢复读取/);
   const resume=await app.post('own','/console/connectors/shortdramas/settings',{paused:'0'});
   assert.match(resume.headers.get('location'),/n=shortdramas-resumed#shortdramas/);assert.deepEqual(calls.at(-1),{what:'pause',paused:false});
   const probe=await app.post('own','/console/connectors/shortdramas/probe',{});
   assert.match(probe.headers.get('location'),/n=shortdramas-probed#shortdramas/);
-  const shown=await (await app.get('own','/console/connectors?c=shortdramas&n=shortdramas-probed')).text();
+  const shown=await (await app.get('own','/console/data?view=settings&c=shortdramas&n=shortdramas-probed')).text();
   assert.match(shown,/试读成功：读到 100 条/);assert.match(shown,/第 1 名 试读剧&lt;一&gt;/);assert.doesNotMatch(shown,/试读剧<一>/);
   const audit=JSON.stringify(changes(app.state,{kinds:['connector']}));
   assert.match(audit,/shortdramas/);assert.match(audit,/"action":"save"/);assert.match(audit,/"action":"probe"/);assert.doesNotMatch(audit,/synthetic/);
@@ -3810,29 +3833,153 @@ test('the 短剧创作者中心 card says what the last read did, and a refused 
  const status={manageable:true,saved:true,updatedAt:'2026-12-01T00:00:00Z',cookieExpiresAt:null,paused:false,
   lastRead:{status:'failed',reason:'login-expired',finishedAt:'2026-12-08T03:00:00Z'},budget:{usedToday:12,limit:500}};
  let mode='status';
- const data={health:async()=>({ok:true}),shortdramasStatus:async()=>mode==='down'?Promise.reject(Object.assign(new Error('down'),{name:'SourceError',code:'unreachable',status:502})):status,
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,shortdramasStatus:async()=>mode==='down'?Promise.reject(Object.assign(new Error('down'),{name:'SourceError',code:'unreachable',status:502})):status,
   saveShortdramasCredentials:async()=>{
    if(mode==='station-400')throw Object.assign(new Error('rejected'),{name:'SourceError',code:'rejected',status:502,upstream:400,reason:'Cookie 太长'});
    if(mode==='station-503')throw Object.assign(new Error('unavailable'),{name:'SourceError',code:'unavailable',status:502,upstream:503});
    throw Object.assign(new Error('refused'),{name:'SourceError',code:'invalid',status:400});}};
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  try{
-  const owner=await (await app.get('own','/console/connectors')).text();
+  const owner=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(owner,/已过期/);assert.match(owner,/短剧创作者中心登录已过期/);assert.match(owner,/重新复制 Cookie/);assert.match(owner,/今天已读取 12 次，上限 500 次/);
   const refused=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
   assert.equal(refused.status,303);assert.match(refused.headers.get('location'),/c=shortdramas&e=invalid#shortdramas/,'a Cookie the console itself refuses never reaches the station');
-  const shown=await (await app.get('own','/console/connectors?c=shortdramas&e=400')).text();
+  const shown=await (await app.get('own','/console/data?view=settings&c=shortdramas&e=400')).text();
   assert.match(shown,/Cookie 格式不对/);assert.match(shown,/<details class="sdform" open>/);
   mode='station-400';
   const station=await app.post('own','/console/connectors/shortdramas',{cookie:'x'});
   assert.match(station.headers.get('location'),/c=shortdramas&e=400&w=Cookie\+%E5%A4%AA%E9%95%BF#shortdramas/);
-  assert.match(await (await app.get('own','/console/connectors?c=shortdramas&e=400&w=Cookie+%E5%A4%AA%E9%95%BF')).text(),/Cookie 没有保存：Cookie 太长/);
+  assert.match(await (await app.get('own','/console/data?view=settings&c=shortdramas&e=400&w=Cookie+%E5%A4%AA%E9%95%BF')).text(),/Cookie 没有保存：Cookie 太长/);
   mode='station-503';
   assert.match((await app.post('own','/console/connectors/shortdramas',{cookie:'x'})).headers.get('location'),/c=shortdramas&e=503#shortdramas/);
   mode='down';
-  const down=await (await app.get('own','/console/connectors')).text();
+  const down=await (await app.get('own','/console/data?view=settings')).text();
   assert.match(down,/暂不可用/);assert.match(down,/id="shortdramas"/,'a station that does not answer leaves the rest of the page');
  }finally{await app.close();}
+});
+
+
+test('shortdramas stored board is member-readable and only an administrator can explicitly sync one board',async()=>{
+ const calls=[],stored=new Map(),at='2026-12-13T06:00:00.000Z';let readMode='ok',syncMode='ok',stale=false;
+ const row=rank=>({id:String(rank),rank,title:'合成作品<'+rank+'>',genreType:1,metricType:'热度',metricValue:rank,
+  changeType:null,changeAmount:null,directors:[],writers:[],actors:[],heatTrend:[],companies:[],description:null});
+ const data=createDataSource({socketPath:'/synthetic',cookieName:'test',fetch:async(url,init)=>{
+  const u=new URL(url),board=u.searchParams.get('board'),offset=Number(u.searchParams.get('offset')),limit=Number(u.searchParams.get('limit'));
+  calls.push({path:u.pathname,method:init.method,role:init.headers['x-muse-console-role'],body:init.body?JSON.parse(init.body):null,board,offset,limit});
+  if(u.pathname==='/api/shortdramas/snapshot'){
+   if(readMode==='old')return Response.json({error:'not found'},{status:404});
+   if(!stored.has(board))return Response.json({reason:'not-synced'},{status:404});
+   const items=stored.get(board),answer={source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board,observedAt:at,cachedAt:at,
+    fromCache:true,stale,returned:items.length,requested:100,offset,items:items.slice(offset,offset+limit)};
+   if(readMode==='missing')delete answer.stale;
+   return Response.json(answer);
+  }
+  if(u.pathname==='/api/shortdramas/periods'){
+   if(readMode==='old')return Response.json({error:'not found'},{status:404});
+   return Response.json({board,periods:stored.has(board)?[{period:'2026-12-13',observedAt:at,returned:stored.get(board).length}]:[]});
+  }
+  if(u.pathname==='/api/admin/shortdramas/sync'){
+   const selected=JSON.parse(init.body).board;
+   if(syncMode==='risk')return Response.json({reason:'risk-control',error:'private details'},{status:502});
+   if(syncMode==='uncertain')return Response.json({ok:true,board:'wrong',observedAt:at,returned:26});
+   stored.set(selected,Array.from({length:26},(_,i)=>row(i+1)));
+   return Response.json({ok:true,board:selected,observedAt:at,returned:26});
+  }
+  throw Error('unexpected route '+u.pathname);
+ }});
+ Object.assign(data,{health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  shortdramasStatus:async()=>({manageable:true,saved:true,updatedAt:at,cookieExpiresAt:null,paused:false,lastRead:null,budget:{usedToday:0,limit:500}})});
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ try{
+  const empty=await app.get('d','/console/data?view=shortdramas&board=douyin_hot');
+  assert.equal(empty.status,200);assert.match(await empty.text(),/该榜尚未同步/);
+  assert.equal((await app.get('d','/console/data?view=settings')).status,403);
+  assert.equal((await app.post('d','/console/data/shortdramas/sync',{board:'douyin_hot'})).status,403);
+  assert.equal((await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'},{token:''})).status,403);
+  assert.equal((await app.post('own','/console/data/shortdramas/sync',{board:'other'})).status,400);
+  assert.equal(calls.filter(call=>call.method==='POST').length,0);
+  const synced=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
+  assert.equal(synced.status,303);
+  const result=await (await app.get('own',synced.headers.get('location'))).text();
+  assert.match(result,/抖音热榜同步完成 · 26 条/);
+  const forwarded=calls.filter(call=>call.method==='POST');
+  assert.deepEqual(forwarded.map(call=>({path:call.path,body:call.body,role:call.role})),[{path:'/api/admin/shortdramas/sync',body:{board:'douyin_hot'},role:'owner'}]);
+  const first=await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text();
+  assert.match(first,/合成作品&lt;1&gt;/);assert.doesNotMatch(first,/合成作品<1>/);assert.match(first,/同步于 2026-12-13 14:00:00/);
+  assert.doesNotMatch(first,/同步一次|填写凭证|name="cookie"/);
+  const second=await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot&page=2')).text();
+  assert.match(second,/合成作品&lt;26&gt;/);
+  const read=calls.filter(call=>call.path==='/api/shortdramas/snapshot').at(-1);assert.equal(read.offset,25);assert.equal(read.limit,25);
+  stale=true;assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/快照已过期/);
+  syncMode='risk';const refused=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
+  const failure=await (await app.get('own',refused.headers.get('location'))).text();
+  assert.match(failure,/创作者中心要求检查账号安全/);assert.doesNotMatch(failure,/private details/);
+  assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/合成作品&lt;1&gt;/,'failure keeps the last success');
+  syncMode='uncertain';const unknown=await app.post('own','/console/data/shortdramas/sync',{board:'douyin_hot'});
+  assert.match(await (await app.get('own',unknown.headers.get('location'))).text(),/同步结果未确认/);
+  assert.equal(changes(app.state,{kinds:['data-shortdramas']}).length,1,'only confirmed successes are recorded');
+  readMode='old';assert.match(await (await app.get('d','/console/data?view=shortdramas')).text(),/数据站版本不兼容/);
+  readMode='missing';assert.match(await (await app.get('d','/console/data?view=shortdramas&board=douyin_hot')).text(),/数据站版本不兼容/);
+  assert(calls.every(call=>!call.path.endsWith('/ranking')));
+  const legacy=await app.get('own','/console/connectors?c=shortdramas');
+  assert.equal(legacy.status,303);assert.match(legacy.headers.get('location'),/\/data\?c=shortdramas&view=settings#shortdramas/);
+ }finally{await app.close();}
+});
+
+
+test('创作者中心 picks a 采集日 from the station\'s history and shows how each work moved since the one before',async()=>{
+ const asked=[],at='2026-12-17T04:00:00.000Z';let kept=true;
+ const row=(rank,previousRank)=>({id:String(rank),rank,title:'合成作品'+rank,genreType:1,metricType:'热度',metricValue:rank,changeType:2,changeAmount:'源站给的',
+  directors:[],writers:[],actors:[],heatTrend:[],companies:[],description:null,...kept?{previousRank}:{}});
+ const moves=[[1,3],[2,2],[3,1],[4,null]];
+ const data=createDataSource({socketPath:'/synthetic',cookieName:'test',fetch:async url=>{throw Error('unexpected route '+new URL(url).pathname);}});
+ Object.assign(data,{health:async()=>({ok:true}),
+  shortdramasSnapshot:async(viewer,query)=>{
+   asked.push(query);
+   if(query.date==='2026-12-01')return {state:'not-synced',board:query.board,offset:query.offset,limit:query.limit};
+   const first=query.date==='2026-12-15';
+   return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,observedAt:at,cachedAt:at,fromCache:true,stale:false,
+    returned:4,requested:100,offset:0,...kept?{period:query.date??'2026-12-17',previousPeriod:first?null:'2026-12-16'}:{},items:moves.map(([rank,before])=>row(rank,first?null:before))};
+  },
+  shortdramasPeriods:async(viewer,{board})=>({board,periods:['2026-12-17','2026-12-16','2026-12-15'].map(period=>({period,observedAt:at,returned:4}))})});
+ const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
+ const work=(page,rank,cell)=>assert.match(page,new RegExp(`合成作品${rank}</b>(?:(?!合成作品)[^])*?${cell}`));
+ try{
+  const newest=await (await app.get('d','/console/data?view=shortdramas')).text();
+  assert.equal('date' in asked.at(-1),false,'the newest read is asked for without a date');
+  assert.match(newest,/<span class="note">采集日<\/span><select name="date" aria-label="采集日"><option value="" selected>12-17<\/option><option value="2026-12-16">12-16<\/option><option value="2026-12-15">12-15<\/option><\/select>/);
+  assert.match(newest,/<span>变化 <small class="note">比 12-16<\/small><\/span>/);
+  work(newest,1,'<span class="up">↑ 2</span>');work(newest,2,'<span class="note">—</span>');work(newest,3,'<span class="down">↓ 2</span>');work(newest,4,'<span class="fresh">新上榜</span>');
+  assert.doesNotMatch(newest,/源站给的/,'变化 is our own count, not the source\'s');
+  const first=await (await app.get('d','/console/data?view=shortdramas&date=2026-12-15')).text();
+  assert.equal(asked.at(-1).date,'2026-12-15');
+  assert.match(first,/<option value="2026-12-15" selected>12-15<\/option>/);
+  assert.doesNotMatch(first,/新上榜|比 12-|↑|↓/,'the first 采集日 has nothing to compare with');
+  assert.match(first,/href="\/console\/data\?view=shortdramas&amp;board=douyin_hot"/,'another board opens on its own newest read');
+  const missing=await (await app.get('d','/console/data?view=shortdramas&date=2026-12-01')).text();
+  assert.match(missing,/这个采集日没有这张榜/);assert.match(missing,/<select name="date" aria-label="采集日">/);
+  assert.equal((await app.get('d','/console/data?view=shortdramas&date=12-01')).status,400);
+  kept=false;delete data.shortdramasPeriods;
+  const old=await (await app.get('d','/console/data?view=shortdramas')).text();
+  assert.doesNotMatch(old,/采集日/);work(old,1,'<span>源站给的</span>');
+ }finally{await app.close();}
+});
+
+test('shortdramas concurrent clicks for the same board start only one sync',async()=>{
+ let release,entered;const started=new Promise(resolve=>{entered=resolve;}),calls=[];
+ const data={health:async()=>({ok:true}),settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  shortdramasStatus:async()=>({manageable:true,saved:true,updatedAt:'2026-12-13T06:00:00.000Z',cookieExpiresAt:null,paused:false,lastRead:null}),
+  syncShortdramas:async(_viewer,board)=>{calls.push(board);entered();await new Promise(resolve=>{release=resolve;});
+   return {ok:true,board,observedAt:'2026-12-13T06:00:00.000Z',returned:1};}};
+ const app=await serve({data});
+ try{
+  const first=app.post('own','/console/data/shortdramas/sync',{board:'hongguo_hot'});await started;
+  const second=await app.post('adm','/console/data/shortdramas/sync',{board:'hongguo_hot'});
+  assert.equal(second.status,303);assert.deepEqual(calls,['hongguo_hot']);
+  assert.match(await (await app.get('adm',second.headers.get('location'))).text(),/该榜正在同步/);
+  release();const completed=await first;
+  assert.match(await (await app.get('own',completed.headers.get('location'))).text(),/红果热榜同步完成 · 1 条/);
+ }finally{if(release)release();await app.close();}
 });
 
 const pageText=async(app,who,path)=>(await app.get(who,path)).text();

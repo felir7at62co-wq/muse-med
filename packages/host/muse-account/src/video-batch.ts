@@ -10,11 +10,12 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import type { MuseCallBot, MuseCallLabels } from './call-labels.ts'
-import { MuseGenerationError, PORTRAIT_ID, portraitId, type MuseGenerationClient } from './generation.ts'
+import { MuseGenerationError, PORTRAIT_ID, portraitId, videoFailureDiagnosticSchema, type MuseGenerationClient } from './generation.ts'
 import type {
   MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationModelFamily, MuseGenerationReceipt, MuseGenerationRef,
   MuseGenerationRequestId,
   MusePortraitFallback, MusePortraitId, MuseVideoBatchCounts, MuseVideoBatchEdits, MuseVideoBatchEpisode, MuseVideoBatchId,
+  MuseVideoProjectId, MuseVideoEpisodeId, MuseVideoShotId,
   MuseVideoBatchParams, MuseVideoBatchShot, MuseVideoBatchStop, MuseVideoBatchView, MuseVideoEstimateItem,
 } from './generation-types.ts'
 import type { MuseVideoBatchActivities, MuseVideoBatchActivity } from './types.ts'
@@ -75,6 +76,8 @@ const shotRecord = z.object({
   /** Earlier failed attempts; the request key carries `-r<retries>` from the first retry on. */
   retries: z.number().int().nonnegative(),
   job_id: jobId.optional(),
+  failure: z.object({ kind: z.string().max(64), text: z.string().max(320),
+    diagnostic: videoFailureDiagnosticSchema.optional().catch(undefined) }).optional(),
   /**
    * The request last sent under the shot's current key, written to the file before it is sent. A loaded shot still `queued`
    * with it got no answer before the Host stopped and becomes uncertain; an uncertain shot without a job is read back by
@@ -185,8 +188,8 @@ export interface MuseVideoBatchPending {
   /** Their estimate for this new attempt in fen; null when any of them is unpriced. */
   readonly retried_fen: number | null
   /**
-   * Uncertain shots without a job that a resume sends once more exactly as before, under their original keys. If the gateway
-   * never received the first request this becomes that shot's one submission, so it is part of what the person confirms.
+   * Uncertain shots without a job that a resume looks up by their original keys and inputs. If the gateway
+   * has no receipt the shot stays uncertain; the lookup cannot submit it.
    */
   readonly read_back: number
   /** Their earlier estimate in fen; null when any of them was unpriced. */
@@ -245,7 +248,7 @@ export type MuseVideoBatchSummary = Omit<MuseVideoBatchView, 'episodes' | 'shots
 
 /** Gateway calls, uploads, Session notices, limits and background ownership of the runner. */
 export interface MuseVideoBatchOptions {
-  readonly client: Pick<MuseGenerationClient, 'videoEstimate' | 'submit' | 'job' | 'models' | 'videoProject'>
+  readonly client: Pick<MuseGenerationClient, 'videoEstimate' | 'submit' | 'videoReceipt' | 'job' | 'models' | 'videoProject'>
   /** Folder holding one `<batch_id>.json` per batch. */
   readonly folder: string
   /** Most episodes in one batch. */
@@ -406,6 +409,11 @@ function episodeRow(episode: EpisodeRecord): MuseVideoBatchEpisode {
 
 function shotRow(shot: ShotRecord): MuseVideoBatchShot {
   return { shot: shot.shot, seq: shot.seq, state: shot.state, ...(shot.job_id === undefined ? {} : { job_id: shot.job_id }),
+    ...(shot.sent === undefined ? {} : { request_id: shot.sent.key }),
+    ...(shot.clip === undefined ? {} : { clip_target: { project_id: brandString<MuseVideoProjectId>(shot.clip.project_id),
+      episode_id: brandString<MuseVideoEpisodeId>(shot.clip.episode_id),
+      shot_ids: shot.clip.shot_ids.map(id => brandString<MuseVideoShotId>(id)) } }),
+    ...(shot.failure === undefined ? {} : { failure: shot.failure }),
     seconds: shot.duration_sec,
     ...(shot.outputs === undefined ? {} : { outputs: shot.outputs.map(output => ({ ref: output.ref,
       ...(output.sec === undefined ? {} : { sec: output.sec }) })) }),
@@ -591,6 +599,24 @@ function failureText(error: unknown): string {
   return texts[error.code] ?? `没有完成（${error.code}）。`
 }
 
+/** Facts available before a gateway receipt; unknown dispatches are never described as refusals. */
+function localFailure(error: unknown, stage: 'host_upload' | 'gateway_submit', uncertain: boolean): NonNullable<ShotRecord['failure']> {
+  const gateway = error instanceof MuseGenerationError ? error : undefined
+  const codes: Partial<Record<MuseGenerationError['code'], string>> = {
+    'quota-exhausted': 'VIDEO_GATEWAY_BALANCE_OR_QUOTA', 'rate-limited': 'VIDEO_GATEWAY_RATE_LIMIT',
+    'invalid-input': 'VIDEO_GATEWAY_INVALID_PARAMETER', 'sign-in-required': 'VIDEO_GATEWAY_ACCESS',
+    forbidden: 'VIDEO_GATEWAY_ACCESS', 'upload-failed': 'VIDEO_INPUT_UNAVAILABLE', 'file-too-large': 'VIDEO_INPUT_UNAVAILABLE',
+  }
+  const after = gateway?.retryAfter
+  return { kind: gateway?.code ?? 'unknown', text: failureText(error), diagnostic: {
+    code: gateway === undefined ? 'VIDEO_UNKNOWN' : codes[gateway.code] ?? 'VIDEO_UNKNOWN', stage,
+    admission: uncertain ? 'unknown' : 'not_sent', evidence: uncertain ? 'transport' : stage === 'host_upload' ? 'host' : 'gateway_refusal',
+    http_status: null, provider_code: null, parameter: null, retryable: null,
+    retry_after_seconds: Number.isSafeInteger(after) && after !== undefined && after >= 0 && after <= 86400 ? after : null,
+    supplier_usage_tokens: null, supplier_charge: uncertain ? 'unknown' : 'not_applicable',
+  } }
+}
+
 /** Why a batch stopped, in the words of the notice the confirming conversation receives. */
 const STOP_WORDS: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['reason'], string>> = {
   failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了卡上的花费上限', 'stopped-by-person': '被叫停',
@@ -664,16 +690,12 @@ function otherModels(halted: MuseVideoBatchRecord['stop']): string {
 const CONTENT_REJECTED = 'content_rejected'
 
 /**
- * The two ways on after the supplier's content review refused a shot: a rewritten prompt in a new batch, or another model for
- * the rest of this batch. The agent chooses; both are confirmed on the money card again.
+ * Guidance after the supplier's content review refused a shot; further generation requires the existing confirmation.
  * @param when - When the batch can go on, as a clause ending in a comma, or an empty string when it can go on now.
  * @returns The guidance.
  */
 function reviewChoices(when: string): string {
-  return '按审核结果定下一步：同一句话在不同模型上审核松紧不同，可以改提示词，也可以换模型，由你判断，在回复里一句话说清做了哪样、为什么。'
-    + `改提示词：改好这一镜的提示词或参考图，${when}用 video_generate 把它和还没出的镜头另出一批，原来这一批不再 resume。`
-    + '换模型：用 video_settings get 看这一批以外能用的模型的效果说明、每秒价钱和说明，说明写着审核较严的放后面；'
-    + `${when}把选中的 model 给 video_batch resume。两样都会在卡片上再确认一次；不出了就停在这里。`
+  return `核对原单与审核原因，${when}按已有授权、预算和适用审核规则决定是否继续；不要以改词或换模型绕过审核。再次生成仍走原有确认。`
 }
 
 /**
@@ -710,11 +732,12 @@ function noticeOf(record: MuseVideoBatchRecord, fallbackPercent: number): { text
   const head = record.state === 'done' ? `${name}出完了：${all.length} 镜全部完成。`
     : `${name}${record.state === 'interrupted' ? '中断了' : '停了'}：出完 ${totals.done}/${all.length} 镜。${why}`
   const priced = spent.state === 'partly-unpriced' ? '，有镜头未定价，没算进去' : ''
-  const money = `已花 ¥${spent.yuan}${priced}（报价 ${estimate.yuan === null ? '未定价' : `¥${estimate.yuan}`}）。`
+  const supplierUnknown = all.some(shot => shot.failure !== undefined && (shot.failure.diagnostic?.supplier_charge ?? 'unknown') === 'unknown')
+  const money = `已花 ¥${spent.yuan}${priced}（报价 ${estimate.yuan === null ? '未定价' : `¥${estimate.yuan}`}）。${supplierUnknown ? '供应商实扣尚未核实。' : ''}`
   const flying = record.state === 'interrupted' && totals.running > 0
     ? `中断时有 ${totals.running} 镜已提交、还没拿到结果，没人在跟；video_batch resume 或 stop 都会接着跟到底，stop 不再提交新的镜头。` : ''
   const unsure = totals.possibly_charged === 0 ? ''
-    : `${totals.possibly_charged} 镜结果不确定，可能已扣费；它们只会用原编号原样再发去找回，不会重出。`
+    : `${totals.possibly_charged} 镜结果不确定，可能已扣费；只用原编号和输入查网关收据，找不到不会新发。`
   const next = record.state === 'done'
     ? '下一步：现在就把视频交给对方，不等对方来问：video_batch get 加 episode 拿每镜的 job_id，generation_job save 存到本机，回复里给出存好的视频；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'
     : halted?.kind === CONTENT_REJECTED
@@ -971,12 +994,17 @@ export class MuseVideoBatches {
     record.params = this.edited(record.params, edits)
     for (const { shot } of shotsOf(record)) {
       if (shot.state !== 'failed') continue
+      if ((shot.job_id !== undefined || shot.sent !== undefined) && (shot.failure?.diagnostic === undefined || shot.failure.diagnostic.admission === 'unknown'
+        || shot.failure.diagnostic.stage === 'output_storage')) {
+        throw new MuseGenerationError('uncertain', `镜头「${shot.shot}」的原单 ${shot.job_id ?? shot.sent?.key ?? '编号未知'} 需要先核对，不能自动重出。`)
+      }
       shot.earlier_fen = spentOf(shot)
       shot.retries += 1
       shot.state = 'queued'
       delete shot.job_id
       delete shot.sent
       delete shot.cost
+      delete shot.failure
       delete shot.outputs
       delete shot.progress
       delete shot.timing
@@ -1110,9 +1138,25 @@ export class MuseVideoBatches {
     const problem = videoParamsProblem(models, record.params)
     if (problem !== undefined) throw new MuseGenerationError('invalid-input', problem)
     const { model } = record.params
-    const offered = models.find(entry => entry.id === model)?.durations
+    const selected = models.find(entry => entry.id === model)
+    const offered = selected?.durations
     for (const { episode, shot } of shotsOf(record)) {
-      if (shot.state === 'queued') checkVideoSeconds(model, offered, shot.duration_sec, `「${episode.episode}」的「${shot.shot}」`)
+      if (shot.state !== 'queued') continue
+      const where = `「${episode.episode}」的「${shot.shot}」`
+      checkVideoSeconds(model, offered, shot.duration_sec, where)
+      const caps = selected?.capabilities
+      const knownRefs = [...shot.refs, ...(shot.uploaded?.refs ?? [])]
+      const referenceCount = shot.refs.length + (shot.uploaded?.refs.length ?? shot.files.length)
+      if (new Set(knownRefs).size !== knownRefs.length) {
+        throw new MuseGenerationError('invalid-input', `${where}的参考图不能重复。`)
+      }
+      if (caps !== undefined && referenceCount > caps.reference_images.max_count) {
+        throw new MuseGenerationError('invalid-input', `${where}的参考图最多 ${caps.reference_images.max_count} 张。`)
+      }
+      if (caps?.first_frame_excludes_refs === true && referenceCount > 0
+        && (shot.first_frame !== undefined || shot.first_frame_file !== undefined || shot.uploaded?.first_frame !== undefined)) {
+        throw new MuseGenerationError('invalid-input', `${where}不能同时使用首帧和参考图。`)
+      }
     }
   }
 
@@ -1230,8 +1274,7 @@ export class MuseVideoBatches {
   /**
    * Read each uncertain shot without a job under its original key and generation inputs, adding the saved confirmation price
    * to legacy requests before dispatch. The gateway answers an
-   * accepted request with its original receipt and charges nothing again, and accepts a request it never received as that
-   * shot's one submission; the shot is then followed like any running shot. A conflict, any other refusal or another unclear
+   * accepted request with its original receipt without admitting a missing job. A conflict, any other refusal or another unclear
    * answer leaves it uncertain until the batch runs again.
    */
   private async readBack(record: MuseVideoBatchRecord, signal: AbortSignal): Promise<void> {
@@ -1243,7 +1286,7 @@ export class MuseVideoBatches {
         await this.flush(record)
       }
       let receipt: MuseGenerationReceipt
-      try { receipt = await this.options.client.submit('video', sent.key, sent.body, sent.carded, signal, this.labels(record)) }
+      try { receipt = await this.options.client.videoReceipt(sent.key, sent.body, sent.carded, signal, this.labels(record)) }
       catch (_error) {
         // The shot stays uncertain and may have been charged; it is never sent under another key or with another request.
         signal.throwIfAborted()
@@ -1274,6 +1317,7 @@ export class MuseVideoBatches {
         } catch (error) {
           signal.throwIfAborted()
           shot.state = 'failed'
+          shot.failure = localFailure(error, 'host_upload', false)
           this.halt(record, { reason: 'failed', episode: episode.episode, shot: shot.shot, text: failureText(error) })
         }
       }
@@ -1327,16 +1371,9 @@ export class MuseVideoBatches {
       shot.timing.accepted_at = now()
     } catch (error) {
       signal.throwIfAborted()
-      // A refusal the gateway names was not accepted, so the same key is sent again after the wait it asked for.
-      if (error instanceof MuseGenerationError && error.code === 'rate-limited') {
-        delete shot.sent
-        delete shot.timing
-        await this.flush(record)
-        await sleep(error.retryAfter === undefined ? this.options.pollMs : error.retryAfter * 1000, undefined, { signal })
-        return
-      }
-      const uncertain = error instanceof MuseGenerationError && error.code === 'uncertain'
+      const uncertain = !(error instanceof MuseGenerationError) || error.code === 'uncertain'
       shot.state = uncertain ? 'uncertain' : 'failed'
+      shot.failure = localFailure(error, 'gateway_submit', uncertain)
       const gateway = error instanceof MuseGenerationError ? error : undefined
       this.halt(record, { reason: uncertain ? 'uncertain' : 'failed', episode: episode.episode, shot: shot.shot, text: failureText(error),
         ...(gateway?.hint === undefined ? {} : { hint: gateway.hint }),
@@ -1384,14 +1421,20 @@ export class MuseVideoBatches {
         case 'failed': case 'canceled':
           shot.state = 'failed'
           shot.cost = jobCost(job)
+          shot.failure = { kind: job.error?.kind ?? 'unknown', text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
+            ...(job.error?.diagnostic === undefined ? {} : { diagnostic: job.error.diagnostic }) }
           // Only an exact cost is told as charged; an estimate is held for a possible charge and stays unknown here.
-          this.halt(record, { reason: 'failed', ...where, cost_fen: shot.cost.state === 'exact' ? shot.cost.fen : null,
-            ...(job.error === undefined ? {} : { kind: job.error.kind }), text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
-            ...(job.error?.hint === undefined ? {} : { hint: job.error.hint }),
-            ...(job.error?.alternatives === undefined ? {} : { alternatives: job.error.alternatives }) })
+          this.halt(record, { reason: 'failed', ...where, cost_fen: shot.cost.state === 'exact' && job.error?.diagnostic?.supplier_charge !== 'unknown'
+            && job.error?.diagnostic !== undefined ? shot.cost.fen : null,
+          ...(job.error === undefined ? {} : { kind: job.error.kind }), text: unlinked(job.error?.text ?? (job.state === 'canceled' ? '任务被取消了。' : '任务失败了。')),
+          ...(job.error?.hint === undefined ? {} : { hint: job.error.hint }),
+          ...(job.error?.alternatives === undefined ? {} : { alternatives: job.error.alternatives }) })
           break
         case 'uncertain':
           shot.state = 'uncertain'
+          shot.cost = jobCost(job)
+          shot.failure = { kind: job.error?.kind ?? 'unknown', text: unlinked(job.error?.text ?? '原单结果未知。'),
+            ...(job.error?.diagnostic === undefined ? {} : { diagnostic: job.error.diagnostic }) }
           this.halt(record, { reason: 'uncertain', ...where, text: unlinked(job.error?.text ?? '网关不确定供应商是否受理了这个镜头。') })
           break
       }

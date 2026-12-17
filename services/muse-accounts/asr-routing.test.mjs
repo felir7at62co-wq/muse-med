@@ -57,8 +57,14 @@ test('purpose routes pin service and application; changing purpose under the sam
 });
 
 test('a client may pick any configured service; the answer carries the verified length and its list-price cost',async t=>{
+ let row;
  const RATES={flash:4.5,'standard-v1':2.3,'standard-v2':0.8};
- const env=await fixture(t,()=>({recognize:async()=>({status:'silent'}),submit:async()=>{},query:async()=>({status:'silent'})}),{asrRate:version=>RATES[version]??null});
+ const env=await fixture(t,()=>({recognize:async()=>({status:'silent'}),submit:async()=>{},query:async()=>({status:'silent'})}),{
+  asrRate:version=>RATES[version]??null,
+  onSettled:(account,job)=>{if(job.serviceVersion==='flash')row={key:'asr:'+job.id,account,kind:'asr',model_requested:'flash',
+   units:{seconds:10},micros:12500,state:'estimated',held:0,settledAt:1};},
+  readAsrCharge:key=>row?.key===key?row:null
+ });
  assert.deepEqual(env.service.services(),{services:[{service_version:'flash',yuan_per_hour:4.5},{service_version:'standard-v1',yuan_per_hour:2.3},{service_version:'standard-v2',yuan_per_hour:0.8}],
   default:'flash',routes:{subtitles:'flash',screenplay:'standard-v2'}});
  const picked=await env.submit('screenplay','alice',randomUUID(),'standard-v1');

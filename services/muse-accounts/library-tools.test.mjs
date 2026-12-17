@@ -349,3 +349,40 @@ test('one MCP door, account-bound selection, verified TXT, cancellation, station
  assert.equal((await a.call('data_station_search',query)).status,401);
  assert.equal((await a.call('novel_links',job)).status,401);
 });
+
+test('board reads: three read-only tools answered by the console ability, checked arguments, and a viewer change fails the read',async t=>{
+ let actor='alpha',during=()=>{};
+ const asked=[];
+ const stationSearch=await createStationReader({socketPath:'/offline/data.sock',
+  resolveAuthorizedContext:async id=>actor?{me:{id:actor},scope:{role:'member'},viewer:{state:'signed-in',account:{id,name:'fixture'}}}:null,
+  fetch:async url=>{
+   if(new URL(url).pathname==='/api/health')return {status:200,json:async()=>({app:'muse-data-web',mode:'server',auth:'console'})};
+   throw Error('the ability, not the reader, reads the station');
+  },
+  async readAbility(ctx,name,args,data){
+   asked.push({account:ctx.me.id,name,args,data:typeof data.adxBoard});during();
+   return {name,args,rows:[{rank:1,title:'合成剧'}]};
+  }});
+ const groups=await openLibraryTools({stationSearch});
+ assert.deepEqual(groups.scopes,['data.read']);
+ const grant=door(t,groups),a=grant('alpha','data.read'),old=grant('gamma','gen.read');
+ assert.deepEqual(await a.list(),['data_station_search','data_station_board','data_station_adx_board','data_station_shortdramas']);
+ assert.equal((await old.call('data_station_adx_board',{})).status,403);
+ assert.deepEqual(await a.call('data_station_board',{platform:'fanqie',period:'week',date:'2026-12-16',board:'巅峰榜'}),
+  {name:'data.boards',args:{platform:'fanqie',period:'week',date:'2026-12-16',board:'巅峰榜'},rows:[{rank:1,title:'合成剧'}]});
+ assert.equal((await a.call('data_station_adx_board',{q:'都市',page:2,limit:50})).name,'data.adx');
+ assert.deepEqual(await a.call('data_station_shortdramas',{board:'douyin_hot',offset:25,limit:25,date:'2026-12-16'}),
+  {name:'data.shortdramas',args:{board:'douyin_hot',offset:25,limit:25,date:'2026-12-16'},rows:[{rank:1,title:'合成剧'}]});
+ assert.deepEqual(asked.map(row=>[row.account,row.name,row.data]),[['alpha','data.boards','function'],['alpha','data.adx','function'],['alpha','data.shortdramas','function']]);
+ for(const [name,args] of [['data_station_board',{platform:'adx'}],['data_station_board',{date:'2026-1-1'}],['data_station_adx_board',{limit:51}],
+  ['data_station_shortdramas',{board:'other'}],['data_station_shortdramas',{offset:100}],['data_station_shortdramas',{date:'2026-12-1'}],['data_station_board',{account:'beta'}]])
+  assert.equal((await a.call(name,args)).code,'invalid_request',name+JSON.stringify(args));
+ assert.equal(asked.length,3);
+ during=()=>{actor=null;};
+ assert.equal((await a.call('data_station_adx_board',{})).code,'data_unavailable');
+ actor='alpha';during=()=>a.revoke();
+ assert.equal((await a.call('data_station_board',{})).status,401);
+ const noBoards=await createStationReader({socketPath:'/offline/data.sock',resolveAuthorizedContext:async()=>null,
+  fetch:async()=>({status:200,json:async()=>({app:'muse-data-web',mode:'server',auth:'console'})})});
+ assert.deepEqual(await door(t,await openLibraryTools({stationSearch:noBoards}))('epsilon','data.read').list(),['data_station_search']);
+});
