@@ -528,6 +528,7 @@ describe('desktop main startup', () => {
   ] as const)('uses the existing packaged AppID for Windows native notifications (platform=%s, packaged=%s)', async (platform, packaged) => {
     vi.stubGlobal('process', { ...process, platform })
     harness.app.isPackaged = packaged
+    if (!packaged) vi.stubEnv('MUSE_HOME', join(harness.appRoot, 'dev-home'))
     await import('../src/main.ts')
     await reachWorkspace()
     expect(harness.hosts[0]!.environment).toMatchObject({
@@ -1113,6 +1114,7 @@ describe('desktop main startup', () => {
 
   it.each([true, false])('awaits the local Hongguo environment before spawning the Host (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
+    if (!packaged) vi.stubEnv('MUSE_HOME', join(harness.appRoot, 'dev-home'))
     const entered = Promise.withResolvers<undefined>(), prepared = Promise.withResolvers<NodeJS.ProcessEnv>()
     const environment = {
       MUSE_FANQIE_PYTHON_PATH: join(harness.appRoot, 'primary-runtime', 'python'),

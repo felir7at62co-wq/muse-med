@@ -112,7 +112,8 @@ it('defaults ordinary sessions to short-drama-v2 and offers no Main Session', as
     const prompt = persona + '\n' + SHORT_DRAMA_GUIDANCE
     expect(prompt).toContain('你是 muse-med 短剧编导 Agent。')
     expect(prompt).not.toContain('deepseek-flash')
-    expect(prompt).toContain('在收到请求的这一轮调用 create_goal')
+    expect(prompt).toContain('多集任务按用户指定的集数、来源和交付范围推进，在该范围完成后停止')
+    expect(prompt).not.toContain('在收到请求的这一轮调用 create_goal')
     expect(prompt).not.toContain('根据作品的媒介、题材与情绪体验，自主设计适合短剧的形象')
     expect(prompt).not.toContain('仿真人允许真人摄影质感与电影级玄幻生物、法术和虚构场景融合')
     expect(prompt).toContain('不套用人类胸像与遮脸三视图版式')

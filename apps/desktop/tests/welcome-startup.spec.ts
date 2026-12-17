@@ -63,7 +63,7 @@ vi.mock('electron', () => ({
     getVersion: () => '1.0.0',
     setName: vi.fn(),
     setPath: vi.fn(),
-    commandLine: { hasSwitch: () => true },
+    commandLine: { hasSwitch: () => true, getSwitchValue: () => '/desktop-user-data' },
     setAboutPanelOptions: vi.fn(),
     getAppPath: () => fileURLToPath(new URL('../', import.meta.url)),
     getPath: (name: string) => name === 'userData' ? '/desktop-user-data' : `/development-${name}`,
@@ -237,6 +237,8 @@ it.each([false, true])('opens the Muse workspace after Host startup without show
   vi.stubEnv('DSH_DESKTOP_OPEN_DEVTOOLS', '0')
   vi.stubEnv('DSH_DESKTOP_MANDATORY_UPDATE_CONFIG', undefined)
   vi.stubEnv('DSH_DESKTOP_UPDATE_JOURNAL_DIR', undefined)
+  // The unpackaged app refuses installed Muse data, so this run uses its own development home.
+  vi.stubEnv('MUSE_HOME', '/development-muse-home')
   const reading = Promise.withResolvers<undefined>()
   state.beforeRead.mockReturnValueOnce(reading.promise)
   const activate = () => {
