@@ -93,6 +93,8 @@ Muse reads the episode and pack from the saved card title, not the canvas number
 
 A trial such as “先生成第11集看下效果，后面先别动” covers episode 11 only. A restriction on a different episode never grants that episode. For unfamiliar wording, Muse can ask once about the specific previews within the identified scope. Conflicting or unresolved restrictions leave the previews unpaid.
 
+Within episodes 8–10, “只做前两集” selects episodes 8 and 9. Narrowing keeps existing exclusions, model settings, episode ceilings and delivery requirements. A pause or cancellation for one episode leaves the others in scope. Recognized progress, cost and timing questions and delivery notes about subtitles, HD or music preserve the current scope. They cannot restart stopped work or authorize additional charges.
+
 For requests limited to bound, ungenerated cards, gather one batch of frozen previews for the requested episodes. An explicit project, model, resolution or estimated total limits the proposal; it never authorizes payment by itself. Check media references and existing jobs before offering the list. Do not guess which duplicate is newer. The user reviews the exact card IDs, model and estimates together, including whether the references are the right characters, scenes and voices. Reuse only the confirmed preview keys and estimates in that project. An estimate is not a provider billing guarantee.
 
 To authorize specific cards across episodes in the same project, send “提交分镜卡101、204、309” in one message. You can separate IDs with commas or put one “提交分镜卡” command and its ID on each line. Only the listed cards are authorized for paid generation. To select entire episodes, “生成第4集、第7集” authorizes only episodes 4 and 7 in the current project.

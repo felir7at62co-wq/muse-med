@@ -792,6 +792,112 @@ it('keeps progress checks neutral across replay and never revives stopped work',
   }
 })
 
+it('keeps status questions and delivery notes within an existing grant and honors a mixed stop', () => {
+  const current = state('暂停第9集', state('生成第8至10集'))
+  for (const text of ['第8集进度怎么样了？', '目前费用是多少？', '花了多少钱？', '预计什么时候做完？',
+    '进度、费用和剩余时间分别是多少？', '继续原计划，字幕用白色黑边。', '补充一下，配乐音量调低，其他不变',
+    '加上字幕', '成片要高清', '不用转高清', '字幕、高清和配乐也补上']) {
+    expect(state(text, current), text).toBe(current)
+    expect(state(text).grant).toBeNull()
+    expect(state(text, state('取消', current)).grant).toBeNull()
+  }
+  for (const text of ['加上字幕，暂停', '目前费用是多少？取消', '预计什么时候做完？先不要提交',
+    '成片要高清，改成1080p重新生成', '加上字幕，等我确认', '配乐轻一点，另付20元', '暂停？取消第8集']) {
+    expect(state('继续', state(text, current)).grant, text).toBeNull()
+  }
+  expect(state('还要多久？取消第8集', current).excluded).toEqual([9, 8])
+  expect(state('加上字幕', state('重试任务123')).grant).toBeNull()
+})
+
+it('applies exclusions and ordinal limits inside the original paid brief', async () => {
+  const root = await ledger()
+  const brief = (limit: string) => state('按顺序完成《测试剧》第8至10集，剧变项目900000123。'
+    + limit + '。实际付费生成已经授权。现在开始。')
+  for (const text of ['暂停第9集', '取消第9集', '第9集不做', '第9集我自己做', '跳过第9集']) {
+    const current = brief(text)
+    const check = (episode: number) => assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode }, root)
+    await expect(check(8)).resolves.toBeUndefined()
+    await expect(check(9)).rejects.toThrow('排除')
+    await expect(check(10)).resolves.toBeUndefined()
+  }
+  expect(brief('只做第8集，后面的先不要动。每集预算30元').grant)
+    .toMatchObject({ first: 8, last: 8, episodeBudgetCents: 3000 })
+  expect(brief('本轮仅制作第8至9集').grant).toMatchObject({ first: 8, last: 9 })
+  for (const text of ['只做第7集', '只做第8集。只做第9集', '只做第8集第2镜', '暂停', '取消第9至10集',
+    '只做第9集。逐集交付', '每集预算0元', '每集预算20元。每集预算30元', '只做第8集？']) {
+    expect(brief(text).grant, text).toBeNull()
+  }
+})
+
+it('intersects relative and explicit selections with the original limits on replay', async () => {
+  const project = await ledger(), root = await ledger()
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const original = state('用 HappyWan 480p 无人值守生成第8至10集，每集预算30元', blank(project))
+  captureEpisodeContext(root, operator.id, original)
+  const prior = state('暂停第9集', original)
+  for (const text of ['只做第8集', '只做前两集', '只做第8至9集', '只做第8、9集', '只做第8集，每集预算50元']) {
+    const current = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(state(text, prior))))
+    expect(current.grantId).toBe(original.grantId)
+    const check = (episode: number, resolution = '480p') => assertPaidVideoIntent(ctx, projection(current), operator,
+      { ...board, projectDir: project, episode, model: { modelId: 'happywan', resolution } }, root)
+    await expect(check(8)).resolves.toBe(3000)
+    await expect(check(8, '1080p')).rejects.toThrow('画质')
+    for (const n of [1, 2, 9, 10, 11]) await expect(check(n)).rejects.toThrow()
+  }
+  expect(state('只做第8集，每集预算10元', prior).grant).toMatchObject({ episodeBudgetCents: 1000 })
+  expect(state('只做前两集', state('连续生成第8至10集')).grant).toMatchObject({ first: 8, last: 9 })
+  expect(state('只做前两集', state('提交分镜卡123')).grant).toBeNull()
+  expect(state('只做第8集', state('生成第8集P2')).grant).toMatchObject({ pack: 2 })
+  expect(state('只做第8集P1', state('生成第8集P2')).grant).toBeNull()
+  expect(state('只做第8、9集', state('生成第8、10集')).grant).toMatchObject({ only: [8] })
+  expect(state('只做第7至9集', prior).grant).toBeNull()
+  expect(state('只做第9集', state('生成第8至10集，逐集交付')).grant).toBeNull()
+  const unbound = state('只做第8集', state('生成第8至10集，每集预算30元', blank(project)))
+  captureEpisodeContext(root, operator.id, unbound)
+  await expect(assertPaidVideoIntent(ctx, projection(unbound), operator, { ...board, projectDir: project }, root))
+    .rejects.toThrow('无法核实')
+})
+
+it('starts a different explicit pack after an ordinary episode without carrying over the old episode', async () => {
+  const root = await ledger(), episode = state('做第五集')
+  const current = state('先跑26p2', episode)
+  expect(current.grantId).not.toBe(episode.grantId)
+  expect(current.grant).toEqual({ kind: 'episodes', first: 26, last: 26, pack: 2 })
+  const pay = (episode: number | null, pack: number) =>
+    assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode, pack }, root)
+  await expect(pay(26, 2)).resolves.toBeUndefined()
+  await expect(pay(26, 1)).rejects.toThrow()
+  await expect(pay(5, 2)).rejects.toThrow()
+  await expect(pay(null, 2)).rejects.toThrow()
+  for (const prior of [state('生成第5至6集'), state('生成第5集P1'), state('暂停第26集', episode),
+    state('生成第5集，每集预算30元'), state('做完第5集，逐集交付'), state('那你提交啊', episode),
+    state('只做第5集', state('生成第5、7集')), state('先做一集', state('从第5集开始')),
+    state('按顺序完成《测试剧》第5至5集，剧变项目900000123。实际付费生成已经授权。现在开始。')]) {
+    expect(prior.grant?.kind).toBe('episodes')
+    expect(state('先跑26p2', prior).grant).toBeNull()
+  }
+  expect(state('先只跑26p2', episode).grant).toBeNull()
+  expect(state('先跑5p2', episode).grantId).toBe(episode.grantId)
+})
+
+it('keeps serial delivery and model restrictions when an episode order repeats or adds constraints', () => {
+  const model = '用 HappyWan 480p '
+  const serial = state(model + '生成第8至10集，每集预算30元，逐集交付')
+  const narrowed = state(model + '只做第8至9集，逐集交付', serial)
+  expect(narrowed.grantId).toBe(serial.grantId)
+  expect(narrowed.grant).toMatchObject({ first: 8, last: 9, serialDelivery: true,
+    model: { modelId: 'happywan', resolution: '480p' }, episodeBudgetCents: 3000 })
+  expect(state('只做第8集', narrowed).grant).toMatchObject({ serialDelivery: true, episodeBudgetCents: 3000 })
+  expect(state('只做第8集，每集候选成片归档后再做下一集', narrowed).grant).toBeNull()
+  expect(state(model + '只做第8集', state('生成第8至10集')).grant)
+    .toMatchObject({ model: { modelId: 'happywan', resolution: '480p' } })
+  const grant = narrowed.grant
+  if (grant?.kind !== 'episodes') throw new Error('Missing scoped episode order')
+  for (const previous of [{ modelId: 'other', resolution: '480p' }, { modelId: 'happywan', resolution: '720p' }]) {
+    expect(state(model + '只做第8集', { ...narrowed, grant: { ...grant, model: previous } }).grant).toBeNull()
+  }
+})
+
 it('accepts explicit packs and card lists without broadening the order', async () => {
   const root = await ledger()
   const pay = (current: State, pack: number, storyboardId: number) => assertPaidVideoIntent(ctx, projection(current),

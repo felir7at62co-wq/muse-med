@@ -13,7 +13,7 @@ import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import { JubianLedger } from '@deepseek-ai/dsh-jubian'
 import Llm, { ReasoningEffortId, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
-import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
@@ -385,6 +385,31 @@ it('reads live scope on old exact previews, still honours a later pause and neve
   expect(await f.store.listAll()).toHaveLength(0)
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
   expect(ask).not.toHaveBeenCalled()
+})
+
+it('restores a narrowed episode ceiling across status and delivery follow-ups without submitting', async () => {
+  const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第8到10集，每集预算30元' })
+  const projections = f.ctx.sessionProjections, session = f.agent.session
+  const initial = projections.checkpoint(session)
+  for (const text of ['目前费用是多少？', '配乐轻一点', '只做第9集']) {
+    f.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await f.agent.whenIdle()
+  }
+  const events = session.snapshotEvents(), zero = SessionLogOffset(0)
+  const row = projections.checkpoint(session).jubianPaidVideoIntent!
+  expect(row.val).toMatchObject({ grant: { first: 9, last: 9, episodeBudgetCents: 3000 } })
+  const floor = projections.restoreFloor(initial)!
+  expect(projections.restore(initial, events.slice(floor), floor, session.header, zero).checkpoint.jubianPaidVideoIntent).toEqual(row)
+  const obsolete = { jubianPaidVideoIntent: { ...row, ver: 21, val: null } }
+  for (const saved of [{}, obsolete]) {
+    expect(projections.restore(saved, events, zero, session.header, zero).checkpoint.jubianPaidVideoIntent).toEqual(row)
+  }
+  const check = await f.invoke({ method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
+  expect(check.value).toMatchObject({ put_sent: false, items: [
+    { episode: 9, status: 'covered', requested_episode_video_ceiling_cny: '30.00' },
+  ] })
+  expect(await f.ledger.records()).toHaveLength(0)
+  expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
 })
 
 it('shows the requested episode budget when inspecting an authorized preview without submitting it', async () => {
