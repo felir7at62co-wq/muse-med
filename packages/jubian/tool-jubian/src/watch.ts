@@ -3,7 +3,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { readTaskPage, readSubtaskPage, readVideoFailure, terminalOutcome, VIDEO_TASK_TYPES } from '@deepseek-ai/dsh-jubian-api'
-import type { GenerationFailureCode, VideoSubtask } from '@deepseek-ai/dsh-jubian-api'
+import type { GenerationFailureCode, VideoSubtask, VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import type { JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
 
 declare module '@deepseek-ai/dsh-jobs' {
@@ -184,12 +184,22 @@ async function failedChildReason(client: JubianClient, taskId: number, signal: A
  * @param client - Credential-aware provider transport.
  * @param args - The accepted task and expected operation stage.
  * @param signal - Cancellation for provider reads.
+ * @param onTask - Optional local bookkeeping for the verified task row, such as settling its actual charge;
+ *   its failure never fails the watch.
  * @returns Verified terminal evidence, or undefined while the result is unresolved.
  */
-export async function observeWatchTask(client: JubianClient, args: WatchArgs, signal: AbortSignal): Promise<WatchObservation | undefined> {
+export async function observeWatchTask(client: JubianClient, args: WatchArgs, signal: AbortSignal,
+  onTask?: (task: VideoTask) => Promise<unknown>): Promise<WatchObservation | undefined> {
   const response = await client.request({ method: 'GET', path: `/admin/aigc/video/task/${args.task_id}`, signal })
   const task = readTaskPage(response.data)
   if (task.task_id !== args.task_id || task.task_type === null || VIDEO_TASK_TYPES[task.task_type] !== args.stage) return
+  if (onTask !== undefined) {
+    try { await onTask(task) } catch (error) {
+      signal.throwIfAborted()
+      // Bookkeeping is retried on the next poll; the provider observation stays authoritative.
+      void error
+    }
+  }
   const status = terminalOutcome(task.status ?? '')
   if (status === 'failed') {
     const reason = await failedChildReason(client, args.task_id, signal)
@@ -243,10 +253,12 @@ function watchOutcome(args: WatchArgs, observation: WatchObservation): JobOutcom
  * @param client - Credential-aware provider read transport.
  * @param args - Existing operation identity and expected processing stage.
  * @param signal - Cancellation forwarded to every provider read.
+ * @param onTask - Optional local bookkeeping for the verified task row.
  * @returns Verified completion, terminal failure, or undefined while results remain unverified.
  */
-export async function observe(client: JubianClient, args: WatchArgs, signal: AbortSignal): Promise<JobOutcome | undefined> {
-  const observation = await observeWatchTask(client, args, signal)
+export async function observe(client: JubianClient, args: WatchArgs, signal: AbortSignal,
+  onTask?: (task: VideoTask) => Promise<unknown>): Promise<JobOutcome | undefined> {
+  const observation = await observeWatchTask(client, args, signal, onTask)
   return observation === undefined ? undefined : watchOutcome(args, observation)
 }
 
@@ -255,9 +267,11 @@ export async function observe(client: JubianClient, args: WatchArgs, signal: Abo
  * @param client - Existing credential-aware read transport.
  * @param args - Validated accepted operation identity.
  * @param config - Resolved polling budgets.
+ * @param onTask - Optional local bookkeeping for each verified task row read, such as settling its actual charge.
  * @returns Synchronous idempotent cancellation and settlement after timer/request cleanup.
  */
-export function watchJob(client: JubianClient, args: WatchArgs, config: WatchConfig): JobHooks {
+export function watchJob(client: JubianClient, args: WatchArgs, config: WatchConfig,
+  onTask?: (task: VideoTask) => Promise<unknown>): JobHooks {
   const controller = new AbortController()
   const timeout = new Error('timeout: operation completion unverified')
   const timer = setTimeout(() => { controller.abort(timeout) }, config.watchTimeoutMs)
@@ -266,7 +280,7 @@ export function watchJob(client: JubianClient, args: WatchArgs, config: WatchCon
       for (;;) {
         controller.signal.throwIfAborted()
         try {
-          const observation = await observeWatchTask(client, args, controller.signal)
+          const observation = await observeWatchTask(client, args, controller.signal, onTask)
           controller.signal.throwIfAborted()
           if (observation) return watchOutcome(args, observation)
         } catch (error) {

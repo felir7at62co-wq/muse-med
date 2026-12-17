@@ -32,6 +32,34 @@ export async function settleTaskRows(ledger: JubianLedger, rows: readonly VideoT
 }
 
 /**
+ * Record the actual charge of one processing task, such as an upscale or a subtitle erasure, from its own row.
+ * Progress reads of such a task list its child results, which state no charge, so this reads the task row
+ * itself — but only while exactly one recorded request owns the task and has no charge for it yet. An
+ * unrelated or already settled task costs no extra provider read.
+ * @param client - Provider transport.
+ * @param ledger - The write-path ledger.
+ * @param taskId - Accepted operation task ID, never its source task ID.
+ * @param signal - Optional cancellation for the read.
+ * @returns The charges written; empty when nothing was due, the task has not finished with a stated cost, or the row could not be read.
+ */
+export async function settleLinkedTask(client: Pick<JubianClient, 'request'>, ledger: JubianLedger, taskId: number,
+  signal?: AbortSignal): Promise<SettledCharge[]> {
+  const owners = (await ledger.records()).filter(record => record.task_ids?.includes(taskId))
+  if (owners.length !== 1 || owners[0]?.task_charges?.some(charge => charge.task_id === taskId)) return []
+  let task: VideoTask
+  try {
+    task = readTaskPage((await client.request({ method: 'GET', path: `/admin/aigc/video/task/${taskId}`,
+      ...(signal === undefined ? {} : { signal }) })).data)
+  } catch (error) {
+    signal?.throwIfAborted()
+    // The caller's own read already succeeded; the charge is read again on the next progress read.
+    void error
+    return []
+  }
+  return task.task_id === taskId ? await settleTaskRows(ledger, [task]) : []
+}
+
+/**
  * Link an image request to the task its generated-image row named, and record that task's actual charge
  * when the row states one. The task row is read once; a row that is not an image task of the request's
  * project links nothing.

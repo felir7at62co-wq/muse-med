@@ -24,6 +24,7 @@ import { checkBudget } from '@deepseek-ai/dsh-jubian'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
+import UserQuestions, { type AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
@@ -162,6 +163,57 @@ it.each(['current', 'windows', 'posix'])('logs the approved project budget updat
     await fiber.dispose()
     expect(ctx.tools.get('jubian_budget')).toBeUndefined()
     expect(ctx.get('jubianBudget')).toBeUndefined()
+  } finally { noNetwork.mockRestore() }
+})
+
+it.each([
+  { choice: '同意', limit: 500000, source: 'project' },
+  { choice: '不同意', limit: null, source: 'uncapped' },
+])('asks the tool\'s own budget card when the user typed no amount and saves only on 同意: $choice', async ({ choice, limit, source }) => {
+  const { ctx, home } = await configurationFixture({ hmr: false, rows: [
+    { id: 'tool-executor-native', name: 'cordis:native-executor' },
+    { id: 'config-editor', name: 'cordis:editor' }, { id: 'settings', name: 'cordis:settings' },
+    { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+    { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'test-token' } },
+    { id: 'drama-settings', name: 'cordis:drama' },
+  ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools, credentials: MemoryCredentials, drama: DramaSettings } })
+  const ledgerRoot = join(home, 'ledger')
+  await writeFile(join(home, 'project_config.json'), JSON.stringify({ jubian_script_id: 2708 }))
+  const fiber = ctx.plugin(Jubian, { ledgerRoot, workspaceSecrets: false })
+  await fiber
+  await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
+  await ctx.plugin(AgentRegistry); await ctx.plugin(UserQuestions)
+  const question = vi.fn(async (request: { questions: AskUserQuestionItem[] }) =>
+    ({ answers: [{ id: request.questions[0]!.id, selected: [choice] }] }))
+  ctx.on('user-questions/request', question)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  const noNetwork = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('No provider requests in budget control'))
+  try {
+    const adapter = new MockAdapter([
+      toolCallResponse('budget-read', 'jubian_budget', { action: 'read', script_id: 2708 }),
+      (options) => {
+        const result = options.messages.findLast(message => message.role === 'tool')
+        const block = result?.content[0]
+        if (block?.type !== 'text') throw new Error('Missing logged budget read')
+        const value = JSON.parse(block.text) as { revision: string }
+        return toolCallResponse('budget-update', 'jubian_budget', { action: 'update', script_id: 2708,
+          project_dir: home, limit_cny: '5000', expected_revision: value.revision })
+      },
+      textResponse('已按确认卡的结果处理项目预算。'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('budget-card'), { provider: 'mock', model: 'mock' }, { cwd: home })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '项目2708额度不够了，继续制作' }] }))
+    await agent.whenIdle()
+    expect(question).toHaveBeenCalledTimes(1)
+    expect(question.mock.calls[0]?.[0].questions).toMatchObject([{ id: 'jubian-budget-2708',
+      question: '把剧变项目 2708 的总预算设为 ¥5000.00？', options: [{ label: '同意' }, { label: '不同意' }] }])
+    const update = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+      .map(event => event.data.message).find(message => message.toolCallId === ToolCallId('budget-update'))
+    expect(update?.isError).toBe(choice === '不同意')
+    expect(await ctx.jubianBudget.read(2708)).toMatchObject({ limit_cents: limit, source })
+    expect(noNetwork).not.toHaveBeenCalled()
+    await fiber.dispose()
   } finally { noNetwork.mockRestore() }
 })
 

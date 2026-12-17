@@ -48,6 +48,21 @@ describe('jubian watcher', () => {
     ])
   })
 
+  it('hands each verified operation row to local bookkeeping and keeps watching when the bookkeeping fails', async () => {
+    const { client } = provider(path => path.includes('/sub/list')
+      ? { total: 1, rows: [child()] } : { ...task(), realCost: '0.20' })
+    const seen: (string | null)[] = []
+    expect(await observe(client, args, new AbortController().signal, async (row) => { seen.push(row.real_cost) }))
+      .toMatchObject({ status: 'completed' })
+    expect(seen).toEqual(['0.20'])
+    expect(await observe(client, args, new AbortController().signal, async () => { throw new Error('ledger busy') }))
+      .toMatchObject({ status: 'completed' })
+    const other = provider(() => ({ ...task(), id: 43 }))
+    const unrelated = vi.fn(async () => {})
+    expect(await observe(other.client, args, new AbortController().signal, unrelated)).toBeUndefined()
+    expect(unrelated).not.toHaveBeenCalled()
+  })
+
   it('accepts a parsed watch identity and refuses a nonobject child page', async () => {
     expect(watchArgs(args)).toBe(args)
     vi.useFakeTimers()

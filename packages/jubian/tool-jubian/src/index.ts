@@ -37,7 +37,7 @@ import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-releas
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { JUBIAN_TOKEN_REF, JubianError, configuredJubianClient, JubianLedger, readProjectBudget, updateProjectBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
-import { budgetApproval, budgetCents, JubianBudgets } from './budget.ts'
+import { askBudgetCard, budgetCents, JubianBudgets, typedBudgetApproval } from './budget.ts'
 import { assertNewNativeDispatchAllowed, reconcileRecordedVideo, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, STORED_GENERATION_FLAG_NOTE, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
@@ -74,12 +74,13 @@ import {
 } from './character-reference-qa-authorization.ts'
 import { createCharacterReferenceQaBridge } from './character-reference-qa-bridge.ts'
 import { authorizeProjectPrivateCharacterReference } from './character-reference-private-authorize.ts'
-import type { UserQuestionService } from '@deepseek-ai/dsh-user-questions'
+import type { AskUserQuestionItem, UserQuestionService } from '@deepseek-ai/dsh-user-questions'
 import type {
   CharacterReferenceQaGenerationRequest,
   CharacterReferenceQaUploadRequest,
 } from './character-reference-qa-bridge.ts'
 import { resolveLeaseWait, resolveWatchConfig, watchArgs, watchJob, withLeaseWait } from './watch.ts'
+import { settleTaskRows } from './billing.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
 import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
@@ -888,7 +889,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.effect(() => registerJubianTool(defineTool({
     name: 'jubian_budget',
     description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
-      + 'update=仅在用户明确给出金额后保存新的项目总预算。额度不足时用 ask_user_question（id=jubian-budget-<script_id>）确认新总额度，然后复用该回答。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
+      + 'update=保存新的项目总预算：用户已在对话里写明该项目的新总额度就直接保存；否则工具自己向用户发一张固定确认卡（项目、新总额度、已结算、在途），用户点「同意」才保存，不同意就不改。不要自己用 ask_user_question 起草预算卡，那不算授权。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
       + 'funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。'
       + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有剧变报价：estimated_cost_cny 按 prepare_video 回包的 price_estimate 填，那是公司网关按剧变价目算的估计，实际扣费可能不同；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
     parameters: {
@@ -917,8 +918,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const cwd = exec.agent.session.header.cwd
       const sessionProject = cwd !== undefined && (process.platform === 'win32'
         ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
-      const authorization = budgetApproval(exec.agent.session.deriveMessages(), exec.agent.session.id,
+      const agent = exec.agent
+      let authorization = typedBudgetApproval(agent.session.deriveMessages(), agent.session.id,
         args.script_id, cents, sessionProject)
+      if (authorization === undefined) {
+        // The tool owns the card: fixed wording from the live budget, so a model-drafted card never stands in for consent.
+        const questions: UserQuestionService | undefined = ctx.get('userQuestions')
+        const ask = questions === undefined || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
+          ? undefined : async (question: AskUserQuestionItem) => await questions.ask({ questions: [question], agent, signal: exec.signal })
+        authorization = await askBudgetCard({ ledger, scriptId: args.script_id, cents, expectedRevision: args.expected_revision,
+          reference: `${agent.session.id}/${exec.callId}`, ask })
+        if (authorization === undefined) return { ...await readProjectBudget(ledger, args.script_id) }
+        exec.signal.throwIfAborted()
+        await validateProjectBinding(args.project_dir, args.script_id)
+      }
       exec.signal.throwIfAborted()
       return { ...await updateProjectBudget(ledger, { script_id: args.script_id, limit_cents: cents,
         expected_revision: args.expected_revision, authorization }) }
@@ -1769,7 +1782,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       if (!exec.agent) throw new Error('jubian_watch requires an owning Agent for completion delivery')
       const job_id = jobs.start({ kind: 'jubian', owner: exec.agent.id,
         label: `Jubian ${input.stage} operation ${input.task_id}`,
-        run: () => watchJob(client, input, watchConfig) })
+        // The watch reads the operation's own row each poll, so it also settles that task's actual charge.
+        run: () => watchJob(client, input, watchConfig, async task => await settleTaskRows(ledger, [task])) })
       return Promise.resolve({ job_id, ...input, status: 'running' as const })
     },
   }))
