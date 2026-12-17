@@ -28,7 +28,7 @@ Requests are `POST` with a JSON object as the body, so an account never appears 
 | `GET /v1/status` | | What the service is doing now |
 | `GET /healthz` | | Liveness |
 
-`account` is `{id, name}`; `name` is optional. `episodes` is a list of episode numbers and means all when omitted. `quality` is `auto`, `720p` or `1080p`. `client` is `cloud`, `mcp`, `desktop`, `cli` or `test` and decides who starts first. `pages` is how many search result pages a name may read, 1 to 3, default 1. `agent` is the calling program's own name, kept as a remark in usage.
+`account` is `{id, name}`; `name` is optional. `episodes` is a list of episode numbers and means all when omitted. `quality` is `auto`, `720p` or `1080p`. `client` is `cloud`, `mcp`, `console`, `desktop`, `cli` or `test` and decides who starts first. `pages` is how many search result pages a name may read, 1 to 3, default 1. `agent` is the calling program's own name, kept as a remark in usage.
 
 A job carries `job_id`, `state` with `state_text`, `series`, `found` (how the drama was found), `requested_episodes`, `done_episodes`, `reused` and `fetched` (episodes taken from storage and episodes downloaded for this job), `failed` (episode, code and reason, with `expected_seconds` and `seconds` when the episode came out shorter than Hongguo states), `preview_suspected_episodes` with `preview_notice`, and `episodes` with each stored episode's real `seconds`, the `expected_seconds` Hongguo states, `bytes`, size and `expires_at`. A queued job says what it waits for in `waiting_for`; a job that ended early says why in `code` and `reason`.
 
@@ -95,7 +95,7 @@ A missing or malformed value stops the start with a message that names the varia
 
 ## Running
 
-`node server.mjs` starts the service. For combined mode, the runtime needs Node 22.19 or later, a built checkout that provides `@deepseek-ai/dsh-subprocess-local` and the packages the plugin imports, and ffmpeg with ffprobe. Run it as its own user: the watch for other downloads ignores processes of the service's user. Whoever can open the socket file can act for any account, so give the socket's group only to the gateway and the console. A restart marks open jobs `interrupted` and requests nothing from Hongguo for them.
+`node server.mjs` starts the service. For combined mode, the runtime needs Node 22.19 or later, a built checkout that provides `@deepseek-ai/dsh-subprocess-local` and the packages the plugin imports, and ffmpeg with ffprobe. Run it as its own user: the watch for other downloads ignores processes of the service's user. Whoever can open the socket file can act for any account, so give the socket's group only to the gateway and the console. A restart marks open jobs `interrupted` and requests nothing from Hongguo for them. The [dev deployment](../../deploy/dev/README.md#optional-hongguo-drama-service) runs it from a runtime pack as a unit that reaches loopback only.
 
 ## Updating the engine
 

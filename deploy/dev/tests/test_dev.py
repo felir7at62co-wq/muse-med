@@ -307,6 +307,20 @@ class Peripherals(unittest.TestCase):
             self.assertEqual(texts, {})
             self.assertEqual(dev.classify_peripherals(texts, registry)['unknown'], [])
 
+    def test_dev_hongguo_unit_and_gateway_drop_in_need_no_production_registration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = dev.Layout(tmp)
+            name = 'muse-dev-hongguo.service'
+            write(layout.systemd / name, (DEV / 'hongguo' / name).read_text())
+            write(layout.systemd / 'muse-dev-gateway.service', '[Service]\nExecStart=fixture')
+            write(layout.systemd / 'muse-dev-gateway.service.d/hongguo.conf',
+                  (DEV / 'hongguo/gateway.conf.example').read_text())
+            registry = dev.load_peripherals()
+            self.assertNotIn(name, registry['units'])
+            texts = dev.unit_texts(layout)
+            self.assertEqual(texts, {})
+            self.assertEqual(dev.classify_peripherals(texts, registry)['unknown'], [])
+
     def test_units_that_touch_gateway_or_console_are_classified(self):
         registry = json.loads((DEV / 'config' / 'peripherals.json').read_text())
         texts = {

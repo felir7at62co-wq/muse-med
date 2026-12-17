@@ -28,7 +28,7 @@ kind: "package-reference"
 | `GET /v1/status` | | 服务现在在做什么 |
 | `GET /healthz` | | 是否活着 |
 
-`account` 是 `{id, name}`，`name` 可以不给。`episodes` 是集号列表，不给就是全部。`quality` 是 `auto`、`720p` 或 `1080p`。`client` 是 `cloud`、`mcp`、`desktop`、`cli` 或 `test`，决定谁先开始。`pages` 是按剧名搜索最多读几页结果，1 到 3，默认 1。`agent` 是调用程序自己报的名字，只在用量里当备注。
+`account` 是 `{id, name}`，`name` 可以不给。`episodes` 是集号列表，不给就是全部。`quality` 是 `auto`、`720p` 或 `1080p`。`client` 是 `cloud`、`mcp`、`console`、`desktop`、`cli` 或 `test`，决定谁先开始。`pages` 是按剧名搜索最多读几页结果，1 到 3，默认 1。`agent` 是调用程序自己报的名字，只在用量里当备注。
 
 任务里有 `job_id`、`state` 和 `state_text`、`series`、`found`（这部剧是怎么找到的）、`requested_episodes`、`done_episodes`、`reused` 和 `fetched`（从已存的里拿到的集数、为这条任务新下的集数）、`failed`（哪一集、代码和原因；比红果标的时长短而没交付的集，还带 `expected_seconds` 和 `seconds`）、`preview_suspected_episodes` 和 `preview_notice`，以及 `episodes`：每一集存下来的实际 `seconds`、红果标的 `expected_seconds`、`bytes`、宽高和 `expires_at`。排队中的任务在 `waiting_for` 里说它在等什么；提前结束的任务在 `code` 和 `reason` 里说为什么。
 
@@ -95,7 +95,7 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 
 ## Running
 
-`node server.mjs` 启动服务。合并模式需要 Node 22.19 或更新的版本，一份构建好的检出（提供 `@deepseek-ai/dsh-subprocess-local` 和插件要导入的包），还有 ffmpeg 和 ffprobe。请用它自己的用户运行：看别的下载时会忽略本服务用户的进程。谁能打开 socket 文件，谁就能替任何账号操作，所以 socket 的组只给网关和控制台。重启会把没结束的任务标成 `interrupted`，不会为它们向红果发请求。
+`node server.mjs` 启动服务。合并模式需要 Node 22.19 或更新的版本，一份构建好的检出（提供 `@deepseek-ai/dsh-subprocess-local` 和插件要导入的包），还有 ffmpeg 和 ffprobe。请用它自己的用户运行：看别的下载时会忽略本服务用户的进程。谁能打开 socket 文件，谁就能替任何账号操作，所以 socket 的组只给网关和控制台。重启会把没结束的任务标成 `interrupted`，不会为它们向红果发请求。[开发站部署](../../deploy/dev/README.zh.md#optional-hongguo-drama-service)用运行时包把它跑成一个只能连回环的单元。
 
 ## Updating the engine
 
