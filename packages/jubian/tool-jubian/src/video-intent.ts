@@ -12,15 +12,30 @@ import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { episodeNumber } from '@deepseek-ai/dsh-jubian-api'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { z } from 'zod'
-import { canProposeVideoBatch, episodeOrder } from './episode-order.ts'
+import { canProposeVideoBatch, episodeOrder, packIntervalOrder } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
+const packBounds = z.object({ first: z.number().int().positive(), last: z.number().int().positive() })
+const packSelection = z.union([z.number().int().positive(), packBounds]).nullable()
+
+function includesPack(selection: z.infer<typeof packSelection>, pack: number | undefined): boolean {
+  if (selection === null) return true
+  if (typeof selection === 'number') return pack === selection
+  return pack !== undefined && Number.isSafeInteger(pack) && pack >= selection.first && pack <= selection.last
+}
+
+function includesSelection(previous: z.infer<typeof packSelection>, next: z.infer<typeof packSelection>): boolean {
+  if (next === null) return true
+  if (typeof next === 'number') return includesPack(previous, next)
+  return includesPack(previous, next.first) && includesPack(previous, next.last)
+}
 const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('project'), first: z.number().optional(), last: z.number().optional() }),
   z.object({ kind: z.literal('prepared'), round: z.string() }),
-  z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: z.number().nullable(),
+  z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: packSelection,
+    packOrderId: z.string().min(1).optional(),
     only: z.array(z.number().int().positive()).optional(), directory: z.string().optional(), serialDelivery: z.union([z.literal(true), z.literal('candidate')]).optional(),
     boundProjectRequired: z.literal(true).optional(), projectName: z.string().optional(),
     model: requestedVideoModel.optional(), episodeBudgetCents: z.number().int().positive().optional() }),
@@ -35,7 +50,8 @@ const batchFilter = z.object({ scriptId: z.number().int().positive().optional(),
   title: z.string().optional(),
   voice: z.boolean(), sceneAndCast: z.boolean(), resolution: z.string().optional(), maxCents: z.number().int().positive().optional() })
 const proposalLimit = z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(),
-  pack: z.null(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(), filtered: batchFilter.optional(),
+  pack: packBounds.nullable(), only: z.array(z.number()).optional(), continuation: z.literal(true).optional(),
+  filtered: batchFilter.optional(),
   requestedModelId: z.string().optional() })
 const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number(), human: z.boolean(), grant: grant.nullable(),
   projectId: z.number().nullable(), excluded: z.array(z.number()), messageId: z.string().nullable(),
@@ -185,6 +201,15 @@ async function verifyChildProject(file: string, directory: string, target: Video
  * @param registered - Existing workspace roots known to the Host before the request.
  */
 export function captureEpisodeContext(root: string, sessionId: string, state: State, registered: readonly string[] = []): void {
+  if (state.grant?.kind === 'episodes' && state.grant.packOrderId && state.grant.packOrderId === state.messageId) {
+    try {
+      mkdirSync(contextDirectory(root), { recursive: true })
+      writeFileSync(contextPath(root, sessionId, state.grant.packOrderId) + '.pack', JSON.stringify(state.grantId),
+        { flag: 'wx', mode: 0o600 })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return
+    }
+  }
   if (!state.cwd || !state.grantId || state.grantId !== state.messageId || state.retainBoundGrant
     || (!state.grant && !state.clarify && state.startEpisode === null && state.episodeCount === null)) return
   // Capture the file identity now; looking up the project during a later request could bind it to a different series.
@@ -704,7 +729,7 @@ function episodeBatch(text: string) {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 23,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 24,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -767,8 +792,20 @@ export const paidVideoIntent = {
     const batch = episodeBatch(text)
     const quantity = Number(counted?.[1])
     const countToReview = batch?.count ?? (quantity > 0 && Number.isSafeInteger(quantity) ? quantity : null)
-    const scope = ready ?? brief?.grant ?? command(text) ?? naturalEpisodeOrder(text) ?? null
+    const interval = blocks.length === 1 ? packIntervalOrder(text) : undefined
+    const whole = blocks.length === 1 && /^(?:请|帮我)?(?:直接)?(?:生成|提交|制作)\s*第\s*(\d+)\s*集(?:的)?(?:整集|全部分包|所有分包|全部视频包)[。.!]?$/u.exec(text)
+    const wholeOrder = whole ? episodeOrder('生成第' + String(whole[1]) + '集') : undefined
+    const scope: Grant | null = ready ?? brief?.grant ?? interval ?? wholeOrder ?? command(text) ?? naturalEpisodeOrder(text) ?? null
     const prior = state.grant
+    const quoted = blocks.length === 1 && /^「([^「」]+)」$/u.exec(text)
+    const proposal = quoted && packIntervalOrder(String(quoted[1]))
+    if (proposal && state.projectId === null && !state.excluded.length && !state.scopeSourceId && !state.retainBoundGrant
+      && (!prior || prior.kind === 'episodes' && prior.first === proposal.first && prior.last === proposal.last
+        && !prior.model && !prior.episodeBudgetCents && !prior.serialDelivery && !prior.boundProjectRequired
+        && !prior.directory && !prior.only)) {
+      return { ...state, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, interrupted: false,
+        clarify: proposal, clarifyCount: proposal.pack.last - proposal.pack.first + 1, startEpisode: null, episodeCount: null }
+    }
     // “先跑26p2” can start a distinct pack after a standalone episode. Keep all scoped continuations restricted.
     const newPack = scope?.kind === 'episodes' && scope.pack !== null && prior?.kind === 'episodes'
       && prior.first === prior.last && prior.pack === null && !prior.only && !prior.boundProjectRequired
@@ -777,20 +814,26 @@ export const paidVideoIntent = {
       && (/只|仅|继续|接着/u.test(text) || !newPack && /先/u.test(text) || scope.first >= prior.first && scope.last <= prior.last)) {
       // A narrower selection keeps the original project, exclusions, model, ceiling and delivery gates.
       const only = scope.only?.filter(episode => selectedEpisode(prior, episode)) ?? prior.only
+      const contained = includesSelection(prior.pack, scope.pack)
+      const replacePack = !contained && prior.first === prior.last && scope.first === prior.first && scope.last === prior.last
+        && blocks.length === 1 && !/只|仅|先|继续|接着|\b(?:continue|only|just)\b/iu.test(text)
       if (scope.first >= prior.first && scope.last <= prior.last
-        && (prior.pack === null || scope.pack === null || prior.pack === scope.pack)
+        && (contained || replacePack)
         && (!prior.serialDelivery || scope.first === prior.first
           && (!scope.serialDelivery || scope.serialDelivery === prior.serialDelivery))
         && (!scope.model || !prior.model
           || scope.model.modelId === prior.model.modelId && scope.model.resolution === prior.model.resolution)) {
         const cap = Math.min(prior.episodeBudgetCents ?? Infinity, scope.episodeBudgetCents ?? Infinity)
         return { ...state, messageId: event.data.id, grant: { ...prior, ...scope,
-          pack: scope.pack ?? prior.pack, ...(prior.model ? { model: prior.model } : {}),
+          ...(interval || wholeOrder || replacePack || prior.packOrderId && scope.pack !== null ? { packOrderId: event.data.id } : {}),
+          pack: wholeOrder ? null : scope.pack ?? prior.pack, ...(prior.model ? { model: prior.model } : {}),
           ...(only ? { only } : {}), ...(Number.isFinite(cap) ? { episodeBudgetCents: cap } : {}) } }
       }
       return { ...state, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
     }
-    return { ...state, human: true, grant: scope, interrupted: !scope && state.grant !== null,
+    const packOrder = interval ?? wholeOrder
+    return { ...state, human: true, grant: packOrder ? { ...packOrder, packOrderId: event.data.id } : scope,
+      interrupted: !scope && state.grant !== null,
       projectId: brief?.projectId ?? null, excluded: production?.excluded ?? [], retainBoundGrant: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       messageId: event.data.id, grantId: event.data.id, clarifyCount: countToReview,
@@ -822,7 +865,7 @@ export function canOfferPreview(state: State, target: VideoPaymentTarget): boole
       && (target.model.modelId !== filter.modelId || target.model.resolution !== filter.resolution))) return false
   return !!state.clarify && !!state.cwd && target.retryId === undefined && (sameVideoProjectDirectory(state.cwd, target.projectDir)
     || state.clarify !== true && (state.clarify.continuation === true || !!state.clarify.filtered?.scriptId))
-    && (state.clarify === true || selectedEpisode(state.clarify, target.episode))
+    && (state.clarify === true || selectedEpisode(state.clarify, target.episode) && includesPack(state.clarify.pack, target.pack))
 }
 
 /** One user-confirmed frozen batch, valid while its requesting human message is current. */
@@ -892,7 +935,7 @@ export function compoundRepairScopeFeedback(ctx: Context, projection: IntentRead
     if (end < 0) continue
     const requested = command(text.slice(0, end))
     const body = text.slice(end + 1).replace(/```[\s\S]*?(?:```|$)|"[^"]*(?:"|$)|'[^']*(?:'|$)|“[^”]*(?:”|$)|‘[^’]*(?:’|$)|「[^」]*(?:」|$)|『[^』]*(?:』|$)|\x60[^\x60]*(?:\x60|$)/gu, ' ')
-    if (requested?.kind !== 'episodes' || requested.first !== requested.last || requested.pack === null
+    if (requested?.kind !== 'episodes' || requested.first !== requested.last || typeof requested.pack !== 'number'
       || /[?？]|示例|举例|引用|假设|如果|取消|撤销|撤回|暂停|暂缓|等我确认|只预览|仅预览/u.test(body)
       || /(?:不要|不得|禁止|先别|先不)[^。\n]{0,8}(?:提交|生成|下单|付款|付费)/u.test(body)
       || /(?:生成|制作|提交)第/u.test(body)) continue
@@ -1105,7 +1148,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       case 'episodes': return (scope.directory === undefined || sameVideoProjectDirectory(scope.directory, target.projectDir))
         && (scope.only === undefined || target.retryId === undefined)
         && selectedEpisode(scope, target.episode)
-        && (scope.pack === null || scope.pack === target.pack)
+        && includesPack(scope.pack, target.pack)
+        && (!scope.packOrderId || target.retryId === undefined)
         && (scope.model === undefined || scope.model.modelId === target.model?.modelId
           && scope.model.resolution === target.model.resolution
           && (!scope.model.platformId || scope.model.platformId === target.model.platformId))
@@ -1114,6 +1158,11 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   const pin = async (identity: string, state: State) => {
     if (!state.grantId) throw new Error('制作授权缺少原始用户消息。')
     const original = contextPath(ledgerRoot, identity, state.grantId)
+    if (state.grant?.kind === 'episodes' && state.grant.packOrderId) {
+      const live = await readFile(contextPath(ledgerRoot, identity, state.grant.packOrderId) + '.pack', 'utf8').catch(() => null)
+      if (live !== JSON.stringify(state.grantId)) throw new JubianError('INVALID_ARGUMENT',
+        '无法核实本次分包指令的原始记录。保留原预览并核对已有订单，不能将升级前未通过的指令自动转为付费提交。')
+    }
     if (state.cwd && !sameVideoProjectDirectory(state.cwd, target.projectDir)) {
       await verifyChildProject(original, state.cwd, target, persist ? chooseProject : undefined, signal,
         confirmed?.messageId === state.messageId && confirmed.projectDir === target.projectDir && confirmed.scriptId === target.scriptId)
@@ -1217,7 +1266,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     if (lineage.some(pendingOperator)) {
       throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这次付费提交：还有未处理的用户消息。先处理新指令，再核对原范围，不要重复询问或提交。')
     }
-    const restricted = lineage.map(actor => projection.stateOf(actor.session)).find(state =>
+    const states = lineage.map(actor => projection.stateOf(actor.session))
+    const restricted = states.find(state =>
       state.grant?.kind === 'episodes' && (!selectedEpisode(state.grant, target.episode)
         || target.episode !== null && state.excluded.includes(target.episode)))
     if (restricted) {
@@ -1225,6 +1275,9 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务：无法从卡名核实集号。保留预览，先核对分镜卡及所属集数。这不是付费通道故障，不要反复重试或扩大范围。')
       }
       throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的集数，或用户已排除该集。保留预览，仅继续原范围内的工作，不要扩大范围或切换为无人值守。')
+    }
+    if (states.some(state => state.grant?.kind === 'episodes' && !includesPack(state.grant.pack, target.pack))) {
+      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖该分包，或无法核实卡名中的包号。保留预览，先核对集号、包号和原订单。可一次指定同集连续分包，无需逐包发送或改为整集。')
     }
   }
   const missingStart = currentIntent?.episodeCount
@@ -1328,6 +1381,9 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
     }
     if (filtered && new Set(targets.map(item => item.episode)).size !== filtered.last - filtered.first + 1) {
       throw new JubianError('INVALID_ARGUMENT', '请先收齐指令范围内各集待选的原预览，整批核对一次；不要逐张发送或加入重复卡。')
+    }
+    if (typeof current.clarify === 'object' && current.clarify.pack && new Set(targets.map(item => item.pack)).size !== count) {
+      throw new JubianError('INVALID_ARGUMENT', '请按指定范围每包选择一张核实过的分镜卡，再一次确认整批预览。')
     }
     if (keys.size !== count || targets.length !== count || new Set(targets.map(item => item.storyboardId)).size !== count) {
       throw new JubianError('INVALID_ARGUMENT', countedBatchHint(count))

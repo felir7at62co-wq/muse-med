@@ -722,6 +722,54 @@ it('submits a scoped human production request once and only reads it after a lat
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(1)
 })
 
+it.each([true, false])('reviews a quoted pack interval once, only with a complete frozen set (approve: %s)', async (approved) => {
+  const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
+    videoBatchMaxItems: 4, humanRequest: '生成第39集P1', canvasTitles: {
+      201: 'EP39-P1', 202: 'EP39-P2', 203: 'EP39-P3', 204: 'EP39-P2-v2' } })
+  const ask = vi.fn(async () => ({ answers: [{ selected: [approved ? '提交以上分镜生成视频（计费）' : '仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const [outside, second, third, revised] = await Promise.all([201, 202, 203, 204].map(id => freezeForSubmit(fixture, id)))
+  fixture.agent.followup(createUserMessage({ content: [{ type: 'text', text: '「生成第39集P2到P3」' }], source: { kind: 'user' } }))
+  await fixture.agent.whenIdle()
+  const check = await fixture.invoke({ method: 'check_video_scope', video_previews: [outside, second, third] })
+  expect(check.value).toMatchObject({ put_sent: false, items: [
+    { status: 'not_covered' }, { status: 'needs_confirmation' }, { status: 'needs_confirmation' }] })
+  const batch = (...items: (typeof second)[]) => fixture.invoke({ method: 'submit_video_batch', video_previews: items })
+  await batch(second)
+  await batch(outside, third)
+  await batch(second, revised)
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  await batch(second, third)
+  await batch(second, third)
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(fixture.paidWrites.slice().sort()).toEqual(approved ? [202, 203] : [])
+})
+
+it('moves between packs on the first message and restricts frozen batch writes to the new interval', async () => {
+  const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
+    videoBatchMaxItems: 4, humanRequest: '生成第39集P1', canvasTitles: {
+      201: 'EP39-P1', 202: 'EP39-P2', 203: 'EP39-P8-v2', 204: 'EP40-P2' } })
+  const [first, second, eighth, foreign] = await Promise.all([201, 202, 203, 204].map(id => freezeForSubmit(fixture, id)))
+  const check = async (text: string, allowed: number[]) => {
+    fixture.agent.followup(createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }))
+    await fixture.agent.whenIdle()
+    const result = await fixture.invoke({ method: 'check_video_scope', video_previews: [first, second, eighth, foreign] })
+    expect(result.value).toMatchObject({ put_sent: false, items: [201, 202, 203, 204].map(id =>
+      ({ storyboard_id: id, status: allowed.includes(id) ? 'covered' : 'not_covered' })) })
+  }
+  await check('生成第39集P2', [202])
+  await check('生成第39集P2到P8', [202, 203])
+  await check('进度怎么样了？', [202, 203])
+  const batch = (...items: (typeof first)[]) => fixture.invoke({ method: 'submit_video_batch', video_previews: items })
+  expect((await batch(second, foreign)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  await batch(second, eighth)
+  await batch(second, eighth)
+  expect(fixture.paidWrites.slice().sort()).toEqual([202, 203])
+  await check('暂停', [])
+})
+
 it('submits revised packs once within the requested interval, never by the shared canvas number', async () => {
   const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
     videoBatchMaxItems: 4, humanRequest: '生成第 51–56 集', canvasTitles: { 201: 'EP51-P07-v4', 202: 'EP52-r2-P1', 203: 'EP57-P01-v2' } })

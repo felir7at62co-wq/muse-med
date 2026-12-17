@@ -858,6 +858,77 @@ it('intersects relative and explicit selections with the original limits on repl
     .rejects.toThrow('无法核实')
 })
 
+it('bounds continuous pack requests and does not turn examples, edits or mixed selections into charges', async () => {
+  const root = await ledger()
+  for (const text of ['生成第8集P2到P8', '帮我把第八集的第二包至第八包生成视频吧', '请生成 EP08-P02～08',
+    '第8集P2—P8直接提交', 'Generate episode 8 P2 through P8', '生成第8集第2到第8包']) {
+    const request = state(text)
+    expect(request.grant, text).toMatchObject({ first: 8, last: 8, pack: { first: 2, last: 8 } })
+    const check = (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, projection(request), operator, target, root)
+    await expect(check(board)).rejects.toThrow('原始记录')
+    const unavailable = join(root, 'not-a-directory')
+    await writeFile(unavailable, 'unavailable')
+    captureEpisodeContext(unavailable, operator.id, request)
+    await expect(assertPaidVideoIntent(ctx, projection(request), operator, board, unavailable)).rejects.toThrow('原始记录')
+    captureEpisodeContext(root, operator.id, request)
+    captureEpisodeContext(root, operator.id, request)
+    for (const pack of [2, 4, 8]) await expect(check({ ...board, pack })).resolves.toBeUndefined()
+    const missingPack = { ...board }
+    delete missingPack.pack
+    await expect(check(missingPack)).rejects.toThrow('分包')
+    for (const pack of [1, 9]) await expect(check({ ...board, pack })).rejects.toThrow('分包')
+    await expect(check({ ...board, retryId: 42 })).rejects.toThrow()
+    await expect(check({ ...board, episode: 9 })).rejects.toThrow()
+    await expect(check({ ...board, scriptId: 9 })).rejects.toThrow()
+  }
+  for (const text of ['生成第8集P8到P2', '生成第8集P0到P2', '先预览第8集P2到P8', '生成第8集P2到第9集P3',
+    '生成第8集P2到P8吗？', '示例：「生成第8集P2到P8」', '不要生成第8集P2到P8', '第8集P2到P8只改提示词',
+    '生成第8集P2到P8，先别付费', '生成第8集P2到P8和P10', '生成第8集P2到P99999999999999999999']) {
+    expect(state(text, permanent), text).toMatchObject({ grant: null, clarify: false })
+  }
+  const old = state('生成第8集P2到P8')
+  expect(state('继续生成第8集P3到P7', old).grant).toMatchObject({ pack: { first: 3, last: 7 } })
+  expect(state('继续生成第8集P3到P9', old).grant).toBeNull()
+  expect(state('只生成第8集P4', old).grant).toMatchObject({ pack: 4 })
+  expect(state('生成第8集', old).grant).toMatchObject({ pack: { first: 2, last: 8 } })
+  const whole = state('生成第8集全部分包', old)
+  captureEpisodeContext(root, operator.id, whole)
+  await expect(assertPaidVideoIntent(ctx, projection(whole), operator, { ...board, pack: 1 }, root)).resolves.toBeUndefined()
+  await expect(assertPaidVideoIntent(ctx, projection(whole), operator, { ...board, episode: 9 }, root)).rejects.toThrow()
+  expect(state('生成第8集整集').grant).toMatchObject({ first: 8, last: 8, pack: null })
+  expect(state('生成第8集整集吗？', old).grant).toBeNull()
+  expect(state('只做预览', old).grant).toBeNull()
+  expect(state('「生成第8集P2到P8」', state('生成第8集，每集预算20元')).clarify).toBe(false)
+})
+
+it('replaces rather than accumulates packs while retaining the original project, ceiling and exclusions', async () => {
+  const root = await ledger(), project = await ledger()
+  await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const initial = state('用 HappyWan 480p 生成第8至10集，每集预算30元', blank(project))
+  captureEpisodeContext(root, operator.id, initial)
+  const prior = state('生成第8集P1', state('暂停第9集', initial))
+  const next = state('生成第8集P2', prior)
+  captureEpisodeContext(root, operator.id, next)
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(state('进度怎么样了？', next))))
+  expect(restored).toMatchObject({ grantId: initial.grantId, excluded: [9], grant: { pack: 2, episodeBudgetCents: 3000 } })
+  const check = (pack: number, resolution = '480p') => assertPaidVideoIntent(ctx, projection(restored), operator,
+    { ...board, projectDir: project, pack, model: { modelId: 'happywan', resolution } }, root)
+  await expect(check(2)).resolves.toEqual(3000)
+  await expect(check(2, '720p')).rejects.toThrow()
+  await expect(check(1)).rejects.toThrow()
+  for (const episode of [1, 8, 39, 83, 111]) {
+    const request = (pack: number) => '生成第' + String(episode) + '集P' + String(pack)
+    for (let first = 1; first <= 8; first++) {
+      const start = state(request(first))
+      for (let last = 1; last <= 8; last++) {
+        expect(state(request(last), start).grant).toMatchObject({ first: episode, last: episode, pack: last })
+        if (first < last) expect(state(request(first) + '到P' + String(last), start).grant)
+          .toMatchObject({ first: episode, last: episode, pack: { first, last } })
+      }
+    }
+  }
+})
+
 it('starts a different explicit pack after an ordinary episode without carrying over the old episode', async () => {
   const root = await ledger(), episode = state('做第五集')
   const current = state('先跑26p2', episode)

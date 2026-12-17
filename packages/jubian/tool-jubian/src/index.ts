@@ -1611,6 +1611,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 if (chooseProject && error instanceof ProjectSelectionRequired) {
                   return { ...identity, status: 'needs_confirmation', reason: error.detail }
                 }
+                if (propose && typeof current.clarify === 'object' && current.clarify.pack && canOfferPreview(current, target)) {
+                  return { ...identity, status: 'needs_confirmation', reason: error.detail }
+                }
                 if (propose && !current.clarifyCount && canOfferPreview(current, target)) {
                   if (typeof current.clarify === 'object' && current.clarify.filtered) {
                     return { ...identity, status: 'needs_confirmation',
