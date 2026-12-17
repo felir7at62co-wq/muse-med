@@ -242,7 +242,7 @@ test('decide charges only a clear success and releases only a failure that used 
  assert.deepEqual(decide(row,{state:'failed',tokens:5},pricing),{outcome:'kept',why:'failed_with_tokens'});
 });
 
-test('the generation relay owns one checker while the ledger and 剧变 are on, and none after closing',async t=>{
+test('the generation relay owns one checker while the ledger is on, asking 剧变 only when it is configured, and none after closing',async t=>{
  const root=await mkdtemp(join(realpathSync(tmpdir()),'muse-hold-relay-'));
  t.after(()=>rm(root,{recursive:true,force:true}));
  const store=await openGenStore(join(root,'jobs.sqlite')),ledger=await openCreditStore(join(root,'credit','credit.sqlite'),{migrate:true});
@@ -256,6 +256,11 @@ test('the generation relay owns one checker while the ledger and 剧变 are on, 
  await relay.close();
  assert.equal(relay.holds(),undefined);
  const plain=createGenRelay({store:await openGenStore(join(root,'other.sqlite')),pricing,jubian:{configured:()=>true},limits:{tickMs:60000,closeWaitMs:100}});
- assert.equal(plain.holds(),undefined);
+ assert.equal(plain.holds(),undefined,'no ledger, nothing to settle');
  await plain.close();
+ const noJubian=createGenRelay({store:await openGenStore(join(root,'third.sqlite')),credit,pricing,jubian:{configured:()=>false,async videoStatus(){throw Error('unexpected');}},limits:{tickMs:60000,closeWaitMs:100}});
+ const manual=noJubian.holds();
+ await assert.rejects(manual.check('gj_'+'0'.repeat(24),'owner'),{code:'not_found'});
+ assert.deepEqual(manual.list().frozen,[]);
+ await noJubian.close();
 });

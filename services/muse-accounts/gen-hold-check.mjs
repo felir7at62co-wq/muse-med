@@ -80,6 +80,9 @@ export function decide(row,state,pricing){
 export function createHoldCheck({store,credit,jubian,pricing,taskOfRequest=()=>undefined,onSettled=()=>{},now=Date.now,limits={},signal,
  setTimeout:later=setTimeout,clearTimeout:cancel=clearTimeout}){
  const opts={...HOLD_CHECK_LIMITS,...limits},busy=new Set();
+ // Without 剧变 nothing is asked; the administrators' buttons still settle.
+ const asks=typeof jubian?.videoStatus==='function'&&jubian.configured?.()!==false;
+ const askableHere=row=>asks&&askable(row);
  let timer,quietUntil=0,running=null;
  const stopped=(row,at)=>at-row.created_at>=opts.stopAfterMs;
  const latest=jobId=>store.holdChecks(jobId,1)[0];
@@ -146,7 +149,7 @@ export function createHoldCheck({store,credit,jubian,pricing,taskOfRequest=()=>u
    for(const {row} of held()){
     if(asked>=opts.perPass||now()<quietUntil||signal?.aborted)break;
     const at=now(),last=latest(row.id);
-    if(!askable(row)||stopped(row,at)||busy.has(row.id)||last&&at-last.at<opts.againMs)continue;
+    if(!askableHere(row)||stopped(row,at)||busy.has(row.id)||last&&at-last.at<opts.againMs)continue;
     busy.add(row.id);asked++;
     try{await look(row,{source:'auto'});}
     catch(error){if(signal?.aborted)break;console.error(`[muse-gen] hold check of job ${row.id} failed: ${String(error?.code??error?.message??'error').slice(0,80)}`);}
@@ -167,7 +170,7 @@ export function createHoldCheck({store,credit,jubian,pricing,taskOfRequest=()=>u
  // A held job, as an administrator sees it before settling it.
  function jobView({row,charge},at){
   const checks=store.holdChecks(row.id,5).map(checkView),last=checks[0];
-  const auto=!askable(row)?'manual_only':stopped(row,at)?'stopped':opts.auto?'on':'off';
+  const auto=!askableHere(row)?'manual_only':stopped(row,at)?'stopped':opts.auto?'on':'off';
   return {job:row.id,account:row.account_id,kind:row.kind,provider:row.provider,model:row.model,quote_fen:row.quote_fen??null,held_fen:charge.held_fen,
    created_at:row.created_at,finished_at:row.finished_at??null,request_id:row.request_id,upstream_request_id:upstreamRequestIdOf(row)??null,
    task_id:row.upstream_task_id??null,error_text:row.error_text??null,cost_basis:row.cost_basis??null,auto,
@@ -186,7 +189,7 @@ export function createHoldCheck({store,credit,jubian,pricing,taskOfRequest=()=>u
 
  return {
   /** Start the passes, the first `firstMs` after start; nothing when `auto` is off (MUSE_GEN_HOLD_CHECK=off). @returns {void} */
-  start(){if(!timer&&opts.auto)schedule(opts.firstMs);},
+  start(){if(!timer&&opts.auto&&asks)schedule(opts.firstMs);},
   /** Stop the passes. @returns {void} */
   stop(){if(timer){cancel(timer);timer=undefined;}},
   /** One pass now (or the one running): asks about due jobs. @returns {Promise<number>} How many were asked about. */
@@ -212,7 +215,7 @@ export function createHoldCheck({store,credit,jubian,pricing,taskOfRequest=()=>u
    */
   async check(jobId,actor){
    const {row}=target(jobId),at=now(),last=latest(row.id);
-   if(!askable(row))throw new HoldCheckError('manual_only',409,'这条不是剧变的视频，不能去剧变查，只能手工结清');
+   if(!askableHere(row))throw new HoldCheckError('manual_only',409,asks?'这条不是剧变的视频，不能去剧变查，只能手工结清':'剧变没配，现在不能去剧变查，只能手工结清');
    if(last&&at-last.at<opts.manualAgainMs)throw new HoldCheckError('too_soon',429,'这条刚查过，过一分钟再查');
    if(at<quietUntil)throw new HoldCheckError('supplier_busy',429,'剧变让稍后再查，请过几分钟再试');
    busy.add(row.id);

@@ -441,8 +441,9 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
   portraitMaxBytes:10*1048576,portraitCheckMs:30000,portraitCheckTries:20,portraitSubmitMs:180000,mediakitMaxSeconds:600,mediakitRetryMs:MEDIAKIT_RETRY_MS,mediakitVerifyTotal:2,mediaKit:{total:DEFAULT_MEDIAKIT_CONCURRENCY,erase:DEFAULT_MEDIAKIT_CONCURRENCY,upscale:DEFAULT_MEDIAKIT_CONCURRENCY,perAccount:3},...overrides};
  const imageQueue=[],submitQueue=[],mediaQueue=[],activeMediaSubmit=new Map(),activeImage=new Map(),activeSubmit=new Map(),pending=new Map(),polls=new Map(),inflight=new Set(),rates=new Map(),health=new Map(),portraitWatches=new Map(),measured=new Map();
  const controller=new AbortController();
- // Holds of jobs whose outcome is unknown, settled from 剧变's answer or by an administrator (gen-hold-check.mjs). Without the ledger or 剧变 there is nothing to settle.
- const holdCheck=credit?.genResolve&&jubian?.configured?.()?createHoldCheck({store,credit,jubian,pricing,taskOfRequest,now,limits:holdCheckLimits,signal:controller.signal,
+ // Holds of jobs whose outcome is unknown, settled from 剧变's answer or by an administrator (gen-hold-check.mjs). Without the ledger there is nothing to
+ // settle; without 剧变 only the administrators' buttons remain.
+ const holdCheck=credit?.genResolve?createHoldCheck({store,credit,jubian,pricing,taskOfRequest,now,limits:holdCheckLimits,signal:controller.signal,
   onSettled:(jobId,cost)=>clipUpdate(jobId,cost)}):undefined;
  let imageRunning=0,submitRunning=0,pollRunning=0,closed=false,admitting=true,timer,catalog={ids:null,at:-Infinity,task:undefined};
  const mediaActive=new Map(),mediaConfirmed=new Set();
@@ -1850,7 +1851,7 @@ export function createGenRelay({store,jubian,tos,mediakit,pricing,stopList,credi
    await Promise.race([Promise.allSettled([...inflight,holdCheck?.idle()]),delay(limits.closeWaitMs)]);
    store.close();
   },
-  /** The checker of holds whose outcome is unknown (gen-hold-check.mjs), for the ledger's administrator routes; undefined without the ledger or 剧变. @returns {object|undefined} The checker. */
+  /** The checker of holds whose outcome is unknown (gen-hold-check.mjs), for the ledger's administrator routes; undefined without the ledger. @returns {object|undefined} The checker. */
   holds(){return closed?undefined:holdCheck;},
   /** Health view without ids, prompts or URLs. @returns {object} Queue sizes and part states. */
   status(){return {images:{queued:imageQueue.length,running:imageRunning},submits:{queued:submitQueue.length+mediaQueue.length,running:submitRunning+mediaSubmitting},polls:{tracked:polls.size,running:pollRunning},
