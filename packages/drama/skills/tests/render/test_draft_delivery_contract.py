@@ -191,6 +191,34 @@ class DraftDeliveryContractTests(unittest.TestCase):
         self.assertEqual([segment['target_timerange'] for segment in self.segments(content, 'video')],
                          [{'start': 0, 'duration': 2_050_000}, {'start': 2_050_000, 'duration': 2_000_000},
                           {'start': 4_050_000, 'duration': 2_000_000}])
+        bed = root / 'music.wav'
+        for gap in (3_888, 3_889, 0, -4_800):
+            with self.subTest(gap=gap), patch.dict(os.environ, pair_env):
+                pcm = b'\x28\x00' * (194_400 - gap)
+                with wave.open(str(bed), 'wb') as stream:
+                    stream.setparams((1, 2, 48_000, 0, 'NONE', 'not compressed'))
+                    stream.writeframes(pcm)
+                digest = request_module.file_sha256(bed)
+                selected = {**request, 'bgm': str(bed), 'bgm_role': 'music_only', 'name_prefix': f'音乐{gap}-'}
+                if gap > 3_888:
+                    with self.assertRaisesRegex(ValueError, 'BGM 明显缺失'):
+                        request_module.generate_request(selected, str(drafts))
+                    self.assertFalse((drafts / f'音乐{gap}-25').exists())
+                    continue
+                paired = request_module.generate_request(selected, str(drafts))
+                self.assertTrue(paired['success'], paired)
+                path = Path(paired['drafts'][0]['path'])
+                saved = json.loads((path / 'draft_content.json').read_text(encoding='utf-8'))
+                track = next(row for row in saved['tracks'] if row['name'] == 'BGM轨道')
+                self.assertEqual(track['segments'][0]['target_timerange'], {'start': 0, 'duration': 4_050_000})
+                self.assertEqual(track['segments'][0]['volume'], 0)
+                receipt = json.loads((path / 'muse-episode-source.json').read_text(encoding='utf-8'))
+                self.assertEqual(receipt['master_audio_sha256'], claim['master_audio_sha256'])
+                self.assertEqual(receipt['rendered_mix']['pcm_sha256'], plan['pcm_sha256'])
+                self.assertEqual(request_module.file_sha256(bed), digest)
+                self.assertIn(digest, [item['sha256'] for item in receipt['materials']])
+                with wave.open(str(Path(paired['materials_dir']) / '04_bgm/bed.wav'), 'rb') as stream:
+                    self.assertEqual(stream.readframes(stream.getnframes()), pcm + bytes(max(gap, 0) * 2))
         wrong_clock = {**clock, 'clips': [{**clock['clips'][0], 'end_frame': 122}, clock['clips'][1]]}
         with patch.dict(os.environ, {**pair_env, 'MUSE_PREPARED_DRAFT_PICTURE_CLOCK': json.dumps(wrong_clock)}):
             rejected = request_module.generate_request({**request, 'name_prefix': '错切点-'}, str(drafts))

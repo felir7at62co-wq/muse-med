@@ -41,6 +41,8 @@ Desktop 启用已有的[打开方式控件](../../packages/client/ui-open-in-app
 
 Desktop 默认组合包在用户配置补丁之前注册[短剧设置](../../packages/drama/drama-settings/README.zh.md)。剪映专业版草稿根目录保存在用户配置中，并在重启后恢复；显式 home 和命令行覆盖仍保持优先级。保存此设置不授予草稿导出的文件系统访问权限。
 
+同版草稿允许项目名为 `episodes`。若 `project` 误指剧集暂存目录，仅当指定的本集草稿目录、工作区边界、原生 MP4 回执、项目配置及所选输入共同指向唯一项目时，Host 才会修正内部请求副本。缺少 `delivery_inputs` 时复用已准备的输入执行原生续跑渲染，必要时先重新 `prepare`。
+
 桌面账号组合通过 [`excludedProviderIds`](../../packages/host/muse-account/README.zh.md#minimal-configuration) 排除独立 Gemini 提供方 `aa`，将 `yunying` 加入 `hiddenProviderIds`，并通过 `visibleModels` 允许精确组合 `yunying/gemini-3.1-pro` 和 `yunying/gpt-6.1-sol`：网关提供这些模型时可在新模型选择器中选择，其他云映模型仍隐藏，已注册路由仍供保存的 Session 使用。个人提供方及其他已注册提供方保持不变。已有对话若选用了独立 Gemini，须在下次请求前选择可用模型；操作见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-gemini-provider/guide.zh.md)。
 
 桌面版账号模型步骤等待首个或下一个流式片段的上限为 120 秒，不限制整次回复的时长。超时（`TIMEOUT`）或额度不足（`QUOTA`）时不再原地重试。有兼容的备用供应商就尝试切换，否则报告失败。

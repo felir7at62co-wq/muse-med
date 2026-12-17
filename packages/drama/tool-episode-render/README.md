@@ -116,6 +116,8 @@ The project owns one `video-bans.json`: `{version:1,videos:[{sha256,labels,reaso
 
 With `resume: true`, render binds the selected videos, master audio, timeline, source SRT, supplied mix and subtitle plans, active music and ending files, and effective settings to a request SHA-256. Reuse requires a matching source record for the same episode and path and an independent `verify` pass. Current-file checks also cover derived display subtitles and glyph reports before reuse or publication. An occupied path without matching evidence is preserved and a new candidate is allocated. Repeat the call with the same requested `output`, and use the returned `output` for downstream work. An explicit subtitle overlay is resolved again for the draft handoff.
 
+With `require_music_decision` and a verified picture clock, a resumable render fills a short mono or stereo signed PCM WAV music bed with silence up to the body cut. A deficit above 500 ms or 2% of the body stops the render. The master and source files stay intact.
+
 Stage the exact returned render and saved draft together. The upload folder contains only `第<集>集.mp4`, with its receipt beside the folder. Staging preserves existing files if the episode, input bytes or an existing package conflict. The returned candidate is ready for content and editor review.
 
 Staging rechecks source and draft receipts before publication and removes temporary copies after failure. If interruption leaves a matching receipt and an empty upload folder, the same request resumes without replacing the receipt.

@@ -7,6 +7,7 @@ import sys
 import subprocess
 import hashlib
 import math
+import wave
 import importlib.util
 from bisect import bisect_right
 from uuid import uuid4
@@ -57,6 +58,19 @@ RENDERED_MIX_SAMPLE_ROUNDING_US = math.ceil(500_000 / 48_000)
 
 class DraftInputError(ValueError):
     """Invalid or incomplete material input for draft generation."""
+
+
+def paired_audio_material(path, picture_clock):
+    """Use all PCM samples when the SDK rounds a paired WAV to whole milliseconds."""
+    material = draft.AudioMaterial(str(path))
+    if picture_clock is not None and path.suffix.lower() == '.wav':
+        with wave.open(str(path), 'rb') as stream:
+            frames, rate = stream.getnframes(), stream.getframerate()
+            stream.setpos(frames - 1)
+            if len(stream.readframes(1)) != stream.getnchannels() * stream.getsampwidth():
+                raise DraftInputError('独立音轨 WAV 采样不完整。')
+            material.duration = (frames * 1_000_000 + rate // 2) // rate
+    return material
 
 
 def verify_rendered_mix_track(content: dict, plan: dict) -> None:
@@ -1848,8 +1862,7 @@ def main_with_args(args, results=None):
             logger.info(f"[{draft_name}] Adding main audio...")
             try:
                 # 保留主音频的停顿和字幕时钟，不做去静音处理。
-                processed_audio_path = str(a)
-                voice_new = draft.AudioMaterial(processed_audio_path)
+                voice_new = paired_audio_material(a, rendered_picture_clock)
 
                 # 添加音频轨道
                 from pyJianYingDraft.track import TrackSpec
@@ -1870,12 +1883,16 @@ def main_with_args(args, results=None):
             if bgm_path is not None:
                 logger.info(f"[{draft_name}] Adding BGM...")
                 try:
-                    bgm_new = draft.AudioMaterial(str(bgm_path))
+                    bgm_new = paired_audio_material(bgm_path, rendered_picture_clock)
                     from pyJianYingDraft.track import TrackSpec
                     bgm_track = script.append_track(TrackSpec(draft.TrackType.audio, "BGM轨道"))
 
                     bgm_duration = bgm_new.duration
                     total_audio_duration = audio_duration
+                    if rendered_picture_clock is not None:
+                        total_audio_duration = rendered_picture_clock['body_end_us']
+                        if (bgm_path.parent / 'original/bed.wav').is_file():
+                            warn('独立 BGM 微小尾差已补静音至正文终点，保留原轨。请试听成片混音，旧版若有循环请用 resume=true 重渲染。')
 
                     logger.info(f"[{draft_name}] Main audio duration: {total_audio_duration} us")
                     logger.info(f"[{draft_name}] BGM duration: {bgm_duration} us")
