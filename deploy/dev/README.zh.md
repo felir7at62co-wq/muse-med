@@ -104,6 +104,18 @@
 6. 回环验收不创建标记、不执行 `nginx-apply`。获准后由部署负责人在 `/etc/muse-dev/novel-files.enabled` 放一个属于 root、模式为 `0600` 的普通空文件，再按开发站流程生成并核验 nginx 配置。[站点模板](nginx/muse-dev.conf.in)在每次生成时读取此开关，只在开发站 TLS 主机把 `/novel-files/f/` 转给 `127.0.0.1:29864/f/`。不要再单独插入[路由示例](novels/files.nginx.example)。确认路由后将 `MUSE_DL_PUBLIC_BASE` 改成 `https://dev.muse.aigc-pipeline.cn/novel-files`，重启小说单元后重新取链接。回退时先恢复回环地址，再撤下标记并重新生成配置。
 7. 另获首次官网访问同意后，仅按批准的范围同步调整单元出站限制和联网开关。允许 DNS 与直连 HTTPS，域名限 `fanqienovel.com`、`novel.snssdk.com`（仅番茄关键词搜索）、`www.qimao.com`。只有代理可用时保持关闭。每个获准来源先试小范围，被拒即停。停用服务时先关闭联网、回退取件路由，再移除网关补充配置、重载相关服务并停止小说单元，保留私库。
 
+## 可选红果下载服务
+
+常规 `dev.sh` 发布不含[红果下载服务](../../services/muse-download/README.zh.md)。[开发单元](hongguo/muse-dev-hongguo.service)装上后只能连回环：服务能启动、能回答网关，但任何请求都出不了这台机器，所以这时下载不会成功。开发站和正式站共用 nginx 进程与出站地址，云上 Muse 也从这个地址下红果。**首次从服务器向红果发请求和启用 HTTPS 取件，分别需要主人明确同意。**
+
+1. 在发布提交的已构建检出里执行 `node deploy/dev/hongguo/pack-runtime.mjs <检出之外的新目录>`。它复制插件目录和服务要加载的已构建包，再检查这份副本能独立加载。在主机上解到 `/opt/muse/dev/hongguo/runtime/`，属于 root，服务所在组可读。
+2. 把同一提交的 `services/muse-download` 和 `deploy/dev/hongguo` 放到 `/opt/muse/dev/hongguo/current/` 下，保留两个路径。使用现有 Node 运行时、`/usr/bin/ffmpeg`、`/usr/bin/ffprobe`，以及专用的 `muse-dev-hongguo` 用户和组。服务不能和别的服务共用用户：它靠别的用户有没有红果下载进程来给云上 Muse 让路，自己用户的进程不算。确认回环端口 29865 空闲。
+3. 按[示例](hongguo/hongguo.env.example)创建 `/etc/muse-dev/hongguo.env`，仅 root 可读；文件里没有密钥。安装并启动单元。私有 socket 上的 `GET /v1/status` 报告带红果引擎时，就绪检查通过。
+4. 把[网关配置片段](hongguo/gateway.conf.example)装为 `muse-dev-gateway.service.d/hongguo.conf`，确认 `MUSE_MCP_DOOR=on` 并重启网关，网关只在启动时发现 socket。小说仍用 `MUSE_DOWNLOAD_SOCKET`。管理台不加入 socket 所在组。
+5. 请一位同意参与的测试成员用 `dl.use` 连接一个智能体。确认它能列出 `dl_start`、`dl_job`、`dl_jobs`、`dl_links`、`dl_stop`，`dl_jobs` 返回空列表，「我的电脑」显示这项权限。单元只能连回环期间，按剧名调用 `dl_start` 返回 `search_failed`，按 `series_id` 调用 `dl_start` 会开出一条无法完成的任务，用 `dl_stop` 停掉。
+6. 另获首次请求的同意后，才按批准的范围调整单元出站限制，并避开云上 Muse 正在下红果的时候。先试两集，再试一整部，第一次被拒就停。撤回时恢复回环限制并重启单元，或停掉单元并移除网关配置片段。
+7. HTTPS 取件另行批准。没有站点引用[参考 location](hongguo/files.nginx.example)。
+
 ## 测试
 
 `python3 -m unittest discover -s deploy/dev/tests` 和 `node --test deploy/dev/tests/*.test.mjs` 不连服务器，检查渲染、单元文件、周边单元、用真 git 归档的构建、校验清单、每天的定时、复制模型 key、花费记录和注册送额度程序。

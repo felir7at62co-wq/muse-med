@@ -15,7 +15,7 @@ import {interfaceWords} from './titles.mjs';
 import {OPEN_STATES} from './store.mjs';
 
 /** Who starts first when several dramas wait: cloud production, then members, then tests. */
-export const TIERS = {cloud: 0, mcp: 1, desktop: 1, cli: 1, test: 2};
+export const TIERS = {cloud: 0, mcp: 1, console: 1, desktop: 1, cli: 1, test: 2};
 export const QUALITIES = ['auto', '720p', '1080p'];
 const JOB_ID = /^dl-[a-f0-9]{24}$/u;
 

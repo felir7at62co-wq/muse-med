@@ -1,6 +1,7 @@
 /** Optional contributions for the existing OAuth and MCP registries. No listener, client-selected identity or default grant. */
 import {refuse} from './gen-mcp.mjs';
 import {openNovelDownloadTools} from './novel-download-tools.mjs';
+import {openDownloadTools} from './download-tools.mjs';
 
 const scope='data.read';
 const platforms=['hongguo','lvpaopao','douyin','fanqie','qimao'];
@@ -85,11 +86,16 @@ function stationTools(search){
  return groups;
 }
 
-/** Pass only a trusted station reader. A null novel configuration disables novels without disabling the download service. */
-export async function openLibraryTools({download,novelDownload=download,stationSearch}={}){
- const novel=await openNovelDownloadTools({...novelDownload,stationSearch});
+/**
+ * Pass only a trusted station reader. A null novel configuration disables novels without disabling the download service.
+ * Hongguo dramas and novels are discovered separately, so one being absent or misconfigured leaves the other's tools.
+ * `dramaDownload` names the service that carries dramas when it is not the shared `download` one.
+ */
+export async function openLibraryTools({download,dramaDownload=download,novelDownload=download,stationSearch}={}){
+ const [novel,drama]=await Promise.all([openNovelDownloadTools({...novelDownload,stationSearch}),openDownloadTools(dramaDownload??{})]);
  const contributions=[];
+ if(drama.status==='enabled')contributions.push(drama);
  if(novel.status==='enabled')contributions.push(novel);
  if(typeof stationSearch==='function')contributions.push(...stationTools(stationSearch));
- return {contributions,scopes:[...new Set(contributions.map(group=>group.scope))],novelStatus:novel.status,...novel.controls?{novelControls:novel.controls}:{}};
+ return {contributions,scopes:[...new Set(contributions.map(group=>group.scope))],novelStatus:novel.status,dramaStatus:drama.status,...novel.controls?{novelControls:novel.controls}:{}};
 }

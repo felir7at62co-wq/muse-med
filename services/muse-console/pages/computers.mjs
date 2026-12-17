@@ -48,6 +48,7 @@ function grantedAccess(scope){
  const names=new Map([
   ['knowledge.read','读取公司知识'],
   ['gen.read','查看模型与价格、我的生成任务与成品、余额与额度'],
+  ['dl.use','提交、查看和停止本人的红果下载并领取链接'],
   ['novel.use','搜索授权小说、提交和管理本人的下载并领取 TXT'],
   ['data.read','查询本人可见的数据站书目'],
  ]);

@@ -1,0 +1,9 @@
+# Drop-in for muse-dev-gateway.service only. The gateway discovers the socket once, during startup.
+# Novels keep MUSE_DOWNLOAD_SOCKET; this setting moves dramas alone to their own service.
+[Unit]
+Wants=muse-dev-hongguo.service
+After=muse-dev-hongguo.service
+
+[Service]
+SupplementaryGroups=muse-dev-hongguo
+Environment=MUSE_HONGGUO_DOWNLOAD_SOCKET=/run/muse-dev-hongguo/download.sock

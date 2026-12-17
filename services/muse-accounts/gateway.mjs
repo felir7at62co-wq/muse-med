@@ -46,6 +46,7 @@ import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
 import {openLibraryTools} from './library-tools.mjs';
 import {openStationSearch} from './station-mcp-client.mjs';
 import {resolveNovelMcpOptions} from './novel-download-tools.mjs';
+import {resolveDownloadMcpOptions} from './download-tools.mjs';
 import {createAgentOAuth} from './agent-oauth.mjs';
 import {CONNECTIONS_PATH,createAgentConnections} from './agent-connections.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
@@ -136,7 +137,7 @@ export function configureAgentDoor({accountServer,env,library}){
  */
 export async function prepareAgentDoor({accountServer,env,stationSearch}){
  stationSearch??=await openStationSearch({socket:env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim()});
- let download,novelDownload=null,library;
+ let download,novelDownload=null,dramaDownload,library;
  if(env.MUSE_DOWNLOAD_SOCKET){
   try{download=resolveNovelMcpOptions({MUSE_DOWNLOAD_SOCKET:env.MUSE_DOWNLOAD_SOCKET});}
   catch{console.error('[muse-mcp] download discovery unavailable: invalid MUSE_DOWNLOAD_SOCKET');}
@@ -145,11 +146,20 @@ export async function prepareAgentDoor({accountServer,env,stationSearch}){
    if(download)novelDownload={socket:download.socket,timeoutMs};
   }catch{console.error('[muse-mcp] novel discovery unavailable: MUSE_NOVEL_MCP_TIMEOUT_MS must be 100 to 120000');}
  }
- try{library=await openLibraryTools({download,novelDownload,stationSearch});}
+ // Dramas come from their own service when the deployment names one, otherwise from the shared download service.
+ dramaDownload=download?{socket:download.socket}:null;
+ if(env.MUSE_HONGGUO_DOWNLOAD_SOCKET){
+  try{dramaDownload=resolveDownloadMcpOptions({MUSE_HONGGUO_DOWNLOAD_SOCKET:env.MUSE_HONGGUO_DOWNLOAD_SOCKET});}
+  catch{dramaDownload=null;console.error('[muse-mcp] Hongguo download discovery unavailable: invalid MUSE_HONGGUO_DOWNLOAD_SOCKET');}
+ }
+ try{library=await openLibraryTools({download,dramaDownload,novelDownload,stationSearch});}
  catch{
   console.error('[muse-mcp] novel discovery unavailable');
-  library=await openLibraryTools({stationSearch});
+  library=await openLibraryTools({dramaDownload,novelDownload:null,stationSearch});
  }
+ // A service the deployment named for dramas is expected to answer; the shared one may run novels only.
+ if(env.MUSE_HONGGUO_DOWNLOAD_SOCKET&&dramaDownload&&library.dramaStatus!=='enabled')
+  console.error('[muse-mcp] Hongguo download tools are off: the service at MUSE_HONGGUO_DOWNLOAD_SOCKET did not answer with a drama engine');
  return configureAgentDoor({accountServer,env,library});
 }
 

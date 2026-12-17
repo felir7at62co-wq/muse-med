@@ -217,30 +217,41 @@ test('a station that stops after discovery is hidden and cannot supply cached wo
  assert.doesNotMatch(JSON.stringify(answer.value),/synthetic-legacy-a/);
 });
 
-test('one explicitly scoped connection discovers and calls station and novel tools on the default door',async t=>{
+test('one explicitly scoped connection discovers and calls station, drama and novel tools on the default door',async t=>{
+ const download=await startNovelTestService({listenFiles:false,socketPath:socket()});
+ t.after(()=>download.close());
+ const f=await setup(t,{downloadSocket:download.socket});
+ const token=await f.allow(f.alpha,'data.read dl.use novel.use'),names=await f.list(token);
+ assert.equal(names.length,15);assert.equal(new Set(names).size,15);
+ for(const name of ['data_station_search','dl_jobs','novel_search'])assert.ok(names.includes(name));
+ assert.equal((await f.call(token)).value.result.structuredContent.items[0].id,'synthetic-legacy-a');
+ assert.deepEqual((await f.rpc(token,'tools/call',{name:'dl_jobs',arguments:{}})).value.result.structuredContent.items,[]);
+ const books=await f.rpc(token,'tools/call',{name:'novel_search',arguments:{query:'离线虚构'}});
+ assert.equal(books.value.result.structuredContent.items.length,1);
+ f.access.revokeCredential(token);
+ for(const name of ['data_station_search','dl_jobs','novel_search'])
+  assert.equal((await f.rpc(token,'tools/call',{name,arguments:{}})).status,401);
+});
+
+test('a connection that was not allowed dramas sees and calls none of the drama tools',async t=>{
  const download=await startNovelTestService({listenFiles:false,socketPath:socket()});
  t.after(()=>download.close());
  const f=await setup(t,{downloadSocket:download.socket});
  const token=await f.allow(f.alpha,'data.read novel.use'),names=await f.list(token);
- assert.equal(names.length,10);assert.equal(new Set(names).size,10);
- for(const name of ['data_station_search','novel_search'])assert.ok(names.includes(name));
- assert.ok(!names.some(name=>name.startsWith('dl_')));
- assert.equal((await f.call(token)).value.result.structuredContent.items[0].id,'synthetic-legacy-a');
- const books=await f.rpc(token,'tools/call',{name:'novel_search',arguments:{query:'离线虚构'}});
- assert.equal(books.value.result.structuredContent.items.length,1);
- f.access.revokeCredential(token);
- for(const name of ['data_station_search','novel_search'])
-  assert.equal((await f.rpc(token,'tools/call',{name,arguments:{}})).status,401);
+ assert.equal(names.length,10);assert.ok(!names.some(name=>name.startsWith('dl_')));
+ assert.equal((await f.rpc(token,'tools/call',{name:'dl_jobs',arguments:{}})).status,403);
 });
 
-test('invalid novel timeout keeps the same default data-station path available',async t=>{
+test('invalid novel timeout keeps the same default data-station and drama paths available',async t=>{
  const download=await startNovelTestService({listenFiles:false,socketPath:socket()});t.after(()=>download.close());
  const previous=console.error,lines=[];let f;
  try{console.error=(...parts)=>lines.push(parts.join(' '));f=await setup(t,{downloadSocket:download.socket,novelTimeout:'invalid'});}
  finally{console.error=previous;}
  assert.ok(lines.some(line=>line.includes('MUSE_NOVEL_MCP_TIMEOUT_MS')));
- const token=await f.allow(f.alpha,'data.read'),names=await f.list(token);
- assert.deepEqual(names,STATION_TOOLS);
+ const token=await f.allow(f.alpha,'data.read dl.use'),names=await f.list(token);
+ assert.deepEqual(names.filter(name=>!name.startsWith('dl_')),STATION_TOOLS);
+ assert.equal(names.filter(name=>name.startsWith('dl_')).length,5);
  assert.ok(!names.some(name=>name.startsWith('novel_')));
  assert.equal((await f.call(token)).value.result.structuredContent.items[0].id,'synthetic-legacy-a');
+ assert.deepEqual((await f.rpc(token,'tools/call',{name:'dl_jobs',arguments:{}})).value.result.structuredContent.items,[]);
 });

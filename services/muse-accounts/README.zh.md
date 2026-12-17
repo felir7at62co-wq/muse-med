@@ -286,7 +286,9 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 **连接**（`agent-access.mjs`）：一条连接只保留本人同意的权限。未指定或只指定不认识的权限时，默认请求 `gen.read`，该项不可用时拒绝。读取公司文档须明确请求 `knowledge.read` 并经本人同意。要同时申请两项，用空格分开。续期不会增加权限。通行凭据（`maa_…`）一小时有效；续期凭据（`mar_…`）用来换下一对，每换一次自己也换掉。被换掉的续期凭据在一分钟内还能再换一次，照顾同一个智能体的两个进程同时续期；过后再拿出来用，整条连接就结束。网关只存 SHA-256 摘要，放在账号文件旁边的 `agent-access/agent-access.sqlite`（`MUSE_AGENT_ACCESS_DB` 可以另指地方；目录 0700，文件 0600）；凭据不进日志，也不进报错。连接绑着允许时账号的 revision，所以账号被停用、退出所有设备、改密码或重置密码都会让它结束。智能体自己退出，或者 30 天没有续期，连接也结束。每个账号最多 50 条，满了以后最久没用的那条让位。等人回答的请求和没用掉的授权码只在内存里，网关重启只会让登录到一半的智能体重来一次。在管理台「我的电脑」里可断开智能体。对方可能保留已经读到的文字。
 
-小说下载须单独请求并由本人同意 `novel.use`；既有连接不会自动增加此权限。贡献工具在调用 `refuse` 前校验可公开的错误字段；整数数组按工具声明的元素范围和 `uniqueItems` 校验。
+红果短剧下载须单独请求并由本人同意 `dl.use`；小说下载须同意 `novel.use`。既有连接不会自动增加任一权限。贡献工具在调用 `refuse` 前校验可公开的错误字段；整数数组按工具声明的元素范围和 `uniqueItems` 校验。
+
+[下载服务](../muse-download/README.zh.md)报告带红果引擎时，网关提供 `dl_start`、`dl_job`、`dl_jobs`、`dl_links`、`dl_stop`。`dl_start` 在 `title`、`series_id`、`url` 中只给一样，可带 `episodes`、`quality`、`pages`，不等下载完就返回任务。剧名对不上恰好一部剧时返回 `candidates`，不下载。每次调用是向服务同名的 `/v1` 路由发一个请求，带这条连接的账号和 `client: "mcp"`。网关不采用调用方自报的账号。拒绝只转交 `code`、`reason`、`retry_after_sec` 和 `candidates`。服务连不上或答非所问时，读取类工具返回 `download_unavailable`，`dl_start` 返回 `download_outcome_unknown`，`dl_stop` 返回 `download_stop_unconfirmed`；调用方先查自己的任务再决定是否重发。
 
 当[小说服务](../muse-download/README.zh.md#novel-downloads)声明支持章节范围和成员核查时，网关提供 `novel_search`、`novel_info`、`novel_download`、`novel_job`、`novel_links`、`novel_stop`。搜索、目录与下载可指定 `source` 为 `fanqie` 或 `qimao`。用 `query` 或字符串 `hongguo_series_id` 搜索。只有核对通过的剧书关联才会返回候选书。若本地书目缺失或按书名无结果，只有另获 `data.read` 授权并核对过数据站身份的调用方才能查已收录书目。此搜索不读原文，来源拒绝后也不换源。
 
@@ -294,7 +296,7 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 下载时提供 `book_id` 或 `url` 和固定的 `request_id`。用 `from_chapter` 和 `to_chapter` 指定含两端的章节范围，默认取上限内的前 20 条。只有任务完成并通过核验后才签发短时 TXT 链接。失败任务作为工具错误返回安全详情。网关不采用调用方自报的账号。管理接口 `POST /api/admin/accounts/access` 核对当前登录管理员和目标成员后执行 `novel_off` 或 `novel_on`。`novel_summary` 返回当天成员统计和收回名单。这些操作不向 MCP 提供。
 
-设置 `MUSE_DOWNLOAD_SOCKET` 时，`MUSE_NOVEL_MCP_TIMEOUT_MS` 是 100 到 120000 的整数毫秒，默认 60000，用于小说客户端。数值无效时关闭小说发现，在日志写设置名和允许范围，不写设置值。socket 配置无效时同样关闭小说发现，日志写明设置名。
+`MUSE_DOWNLOAD_SOCKET` 指向下载服务。网关启动时在它上面分别发现红果和小说，只发现一次：`GET /v1/status` 报告带红果引擎时提供红果工具，服务声明支持章节范围和成员核查时提供小说工具。小说单独一个进程部署时，用 `MUSE_HONGGUO_DOWNLOAD_SOCKET` 指向另一个红果服务；此时红果用这个 socket，小说仍用共用的。`MUSE_NOVEL_MCP_TIMEOUT_MS` 是 100 到 120000 的整数毫秒，默认 60000。此设置只用于小说客户端，红果客户端使用 60000 毫秒。数值无效时只关闭小说发现，在日志写设置名和允许范围，不写设置值。共用 socket 配置无效时两项都关闭，日志写明设置名。红果 socket 配置无效，或那里的服务没有报告红果引擎时，红果工具关闭，日志写明设置名，不会改用共用服务。
 
 `gen_job` 签发成品链接之前，以及返回 `gen.read` 结果之前，网关都会复查原凭据、账号、连接和授权范围。权限已失效时返回 401 `unauthorized`，不返回结果。已经开始的签发可能完成，但不会交付结果；此检查不会收回已经交付的链接。 `createGenMcp` 的其他 HTTP 载体必须在写回前同步调用可选的 `beforeReply`，并发送它返回的响应。
 
