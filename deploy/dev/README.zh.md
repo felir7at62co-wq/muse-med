@@ -88,12 +88,21 @@
 
 ## 可选小说服务
 
-常规 `dev.sh` 发布不含下载服务。部署负责人可单独准备[私有小说服务](../../services/muse-download/README.zh.md#novel-downloads)。开发与正式环境共用出口。服务器首次访问官网前须取得明确同意。不要在本次准备中安装新包或改正式环境。
+常规 `dev.sh` 发布不含[小说服务](../../services/muse-download/README.zh.md#novel-downloads)。先在开发机上断网验收，取件只走回环。开发站和正式站共用 nginx 进程与出站地址。**启用 HTTPS 取件和首次从服务器访问小说官网，分别需要主人明确同意。**
 
-1. 从同一版本提取 `services/muse-download` 和 `deploy/dev/novels` 放到 `/opt/muse/dev/novels/current` 下。使用开发环境现有的 Node、带系统 CA 的 Python 3.9 及以上版本、独立的 `muse-dev-novels` 系统用户和同名组。检查本机回环端口 29864 空闲。[服务单元](novels/muse-dev-novels.service)创建私有数据目录和同组可进入的 socket 目录。[环境文件](novels/novels.env.example)放在 `/etc/muse-dev/novels.env`，仅系统管理器可读，不引入网关凭据。
-2. 保持 `MUSE_DL_NOVEL_NETWORK=off` 和仅回环的单元限制，先启动小说服务。本地就绪检查核对仅启用小说下载。给 `muse-dev-gateway.service` 安装[网关补充配置](novels/gateway.conf.example)，确认网关环境文件没有覆盖目标 socket。网关需要 `MUSE_MCP_DOOR=on`，启动时发现服务。网关和管理台使用配套改动，不把管理台加入 socket 组。
-3. 只在开发站 TLS 主机内加入[取件路由](novels/files.nginx.example)。核对域名、路径前缀和端口与私有服务一致。每一层都不记录、监测、跳转或缓存完整地址。重新生成 nginx 时在开发站模板保留此路由。先用自编授权书样本验证成员同意、收回、过期和短剧接口未开放。
-4. 取得同意后，按批准的出站策略仅允许 DNS 解析和到 `fanqienovel.com`、`novel.snssdk.com`（只用于番茄关键词检索）、`www.qimao.com` 的 HTTPS。读取器要求直接 TLS，不使用代理环境变量。若只允许代理，继续关闭联网。按批准的策略同步调整单元的回环限制和服务联网开关。每个获准的来源只试小范围，拒绝即停。回退时移除开发站路由和网关补充配置，重载相应服务后停止小说服务，保留私有库。
+1. 将同一提交的 `services/muse-download` 和 `deploy/dev/novels` 按原目录放到 `/opt/muse/dev/novels/current/`。使用现有 Node、带系统 CA 的 Python 3.9 及以上版本和独立的 `muse-dev-novels` 用户及同名组。确认回环端口 29864 空闲。[开发单元](novels/muse-dev-novels.service)创建私有数据目录和同组可进入的 socket 目录。`dev.py unit_texts()` 排除本开发环境的 `muse-dev-*` 单元，小说单元不用登记进[正式周边单元清单](config/peripherals.json)。
+2. **备份仅限升级，首次安装跳过。** 私库是 `$MUSE_DL_DATA_DIR/novels.sqlite`，按[环境样例](novels/novels.env.example)即 `/var/lib/muse-dev-novels/novels.sqlite`。首次启动自动建库并设置 `PRAGMA user_version=2`。已有库先停小说单元并一致备份整个私有数据目录，包含存在的 WAL、SHM 和文件对象，再启动新版。无需手改版本号或复制正式库。
+3. 在 `/opt/muse/dev/novels/current` 执行下列步骤安装[自编两章样书《纸桥》](novels/approved.example.json)。样书使用虚构书号 `7555555555555555551`。只安装有权分发完整 TXT 的书。授权文件必须是普通文件，禁止符号链接和组或其他人写入。
+
+   ```sh
+   install -d -o root -g muse-dev-novels -m 0750 /opt/muse/dev/novels/metadata
+   install -o root -g muse-dev-novels -m 0640 deploy/dev/novels/approved.example.json /opt/muse/dev/novels/metadata/approved.json
+   ```
+
+4. 首次用样例建立仅 root 可读的 `/etc/muse-dev/novels.env`。取消 `MUSE_DL_NOVEL_APPROVED_CATALOG=/opt/muse/dev/novels/metadata/approved.json` 的注释。`MUSE_DL_NOVEL_INDEX` 只放书目元数据，样书无需设置。保留 `MUSE_DL_MODE=novels`、`MUSE_DL_NOVEL_NETWORK=off`、`MUSE_DL_PUBLIC_BASE=http://127.0.0.1:29864` 和单元的回环限制。装入单元并启动，变更书目后重启小说单元。
+5. 先确认启动检查通过，再给 `muse-dev-gateway.service` 安装[补充配置](novels/gateway.conf.example)。确认 `MUSE_MCP_DOOR=on`，网关环境文件未覆盖 socket 路径。网关在启动时发现工具，管理台与网关使用配套版本，管理台无需加入 socket 组。以已授权测试成员依次调用 `novel_info`、`novel_download`（仅第 2 章）、`novel_job` 和 `novel_links`。在同一开发机上直接取回短链，核对 TXT 只有《纸桥》的「风停了」一章和对应 SHA-256。验证撤权及过期后不能取件，红果下载未开放。不要记录完整链接。
+6. 回环验收不创建标记、不执行 `nginx-apply`。获准后由部署负责人在 `/etc/muse-dev/novel-files.enabled` 放一个属于 root、模式为 `0600` 的普通空文件，再按开发站流程生成并核验 nginx 配置。[站点模板](nginx/muse-dev.conf.in)在每次生成时读取此开关，只在开发站 TLS 主机把 `/novel-files/f/` 转给 `127.0.0.1:29864/f/`。不要再单独插入[路由示例](novels/files.nginx.example)。确认路由后将 `MUSE_DL_PUBLIC_BASE` 改成 `https://dev.muse.aigc-pipeline.cn/novel-files`，重启小说单元后重新取链接。回退时先恢复回环地址，再撤下标记并重新生成配置。
+7. 另获首次官网访问同意后，仅按批准的范围同步调整单元出站限制和联网开关。允许 DNS 与直连 HTTPS，域名限 `fanqienovel.com`、`novel.snssdk.com`（仅番茄关键词搜索）、`www.qimao.com`。只有代理可用时保持关闭。每个获准来源先试小范围，被拒即停。停用服务时先关闭联网、回退取件路由，再移除网关补充配置、重载相关服务并停止小说单元，保留私库。
 
 ## 测试
 

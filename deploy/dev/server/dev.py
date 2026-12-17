@@ -52,6 +52,7 @@ import re
 import secrets
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tarfile
@@ -259,7 +260,7 @@ def render(template: str, host: str) -> str:
 DOORS = ('basic', 'ip', 'open')
 
 
-def nginx_site(host: str, door: str, allow=(), with_tls: bool = True) -> str:
+def nginx_site(host: str, door: str, allow=(), with_tls: bool = True, *, novel_files: bool = False) -> str:
     """The dev site. `door` "basic" asks for a door password; "ip" lets only `allow` in; "open" leaves only the gateway's own
     sign-in. Without TLS it only answers ACME."""
     template = (TOOLS / 'nginx' / 'muse-dev.conf.in').read_text()
@@ -278,6 +279,10 @@ def nginx_site(host: str, door: str, allow=(), with_tls: bool = True) -> str:
     else:
         raise ValueError('door must be basic, ip or open')
     text = text.replace('    # @DOOR@\n', rule)
+    # A later application for another dev route must not publish the private listener.
+    before, optional = text.split('    # @NOVEL_FILES_BEGIN@\n')
+    location, after = optional.split('    # @NOVEL_FILES_END@\n')
+    text = before + (location if novel_files else '') + after
     if not with_tls:
         text = text.split('# @TLS@\n', 1)[0].rstrip() + '\n'
     return text.replace('# @TLS@\n', '')
@@ -1446,6 +1451,16 @@ def nginx_test_or_restore(previous: str | None) -> bool:
     return False
 
 
+def novel_files_enabled(marker: Path) -> bool:
+    """Only an empty regular file under the deployment owner's control enables the reader."""
+    try:
+        info = marker.lstat()
+    except FileNotFoundError:
+        return False
+    return (stat.S_ISREG(info.st_mode) and info.st_size == 0
+            and info.st_uid == os.geteuid() and not info.st_mode & 0o022)
+
+
 def nginx_apply():
     s = settings()
     host = s['host']
@@ -1465,7 +1480,8 @@ def nginx_apply():
             say('certbot: ' + clean((r.stderr or r.stdout).strip().splitlines()[-1] if (r.stderr or r.stdout).strip() else 'no output'))
             stop(f'no certificate for {host}; does its DNS record point at this server? The ACME-only site stays (it answers only ACME)')
         say(f'certificate for {host} issued')
-    write_text(L.nginx_site, nginx_site(host, s['door'], s.get('allow', ())))
+    write_text(L.nginx_site, nginx_site(host, s['door'], s.get('allow', ()),
+                                      novel_files=novel_files_enabled(L.etc / 'novel-files.enabled')))
     if not nginx_test_or_restore(previous):
         stop('nginx refused the dev site')
     say(f'dev site live on https://{host}/ (door {s["door"]}); previous file saved as {backup.name if previous is not None else "none"}')
