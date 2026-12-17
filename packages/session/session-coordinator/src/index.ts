@@ -30,6 +30,8 @@ import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { coordinationDomain, latest, reportTask, reservesWorker, revise, routingTask } from './ledger.ts'
 import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-authorization-wait.ts'
 import { continuesUnattendedProduction, requestsUnattendedProduction } from './unattended-production.ts'
+import { equivalentStep, fileVersion, invalidInput, productionOrder, stageProgress, waitingFor, workClock } from './production-queue.ts'
+import { stepSchema } from './production-step.ts'
 import { shortDramaProjectDirectory } from './project-directory.ts'
 import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
@@ -681,6 +683,7 @@ export class SessionCoordinator extends TypertRemoteService {
       if ((request.taskId === undefined) !== (request.expectedRevision === undefined)) throw new Error('Continuations require both task id and expected revision')
       const requestHash = createHash('sha256').update(JSON.stringify({
         key: request.key, title: request.title, instructions: request.instructions, reason: request.reason,
+        ...request.production ? { production: stepSchema.parse(request.production) } : {},
         sessionId: request.sessionId ?? null, cwd: request.cwd ?? null, taskId: request.taskId ?? null,
         expectedRevision: request.expectedRevision ?? null,
       })).digest('hex')
@@ -743,6 +746,14 @@ export class SessionCoordinator extends TypertRemoteService {
         ? await this.retainedVideoKey(previousAssignment) ?? mainVideoKey : mainVideoKey
       const unattendedProduction = requestsUnattendedProduction(source.data)
         || (sameProject && previousAssignment.unattendedProduction === true && continuesUnattendedProduction(source.data))
+      if (request.production && (process.env.MUSE_UNATTENDED_QUEUE !== '1' || !unattendedProduction || this.config.taskRoot)) {
+        throw new ToolArgsError(['工序排队只用于已启用调度的明确无人值守制作，且必须共用项目目录。普通任务请按原方式派发。'])
+      }
+      const priorStep = previousAssignment?.production
+      if (priorStep && request.production && (priorStep.episode !== request.production.episode
+        || priorStep.unit !== request.production.unit || priorStep.stage !== request.production.stage || !sameProject)) {
+        throw new ToolArgsError(['续办时保留原项目、集号和工序，其他任务应单独派发。'])
+      }
       const messageId = createUserMessage({ content: [], source: { kind: 'user' } }).id
       let task: CoordinationTask = {
         id, owner: main.id,
@@ -751,13 +762,18 @@ export class SessionCoordinator extends TypertRemoteService {
           revision: (previous === undefined ? 0 : latest(previous).revision) + 1,
           key: request.key, requestHash, instructions: request.instructions, reason: request.reason, sourceSeq: source.seq,
           ...(unattendedProduction ? { unattendedProduction: true as const } : {}),
+          ...request.production ? { production: { ...stepSchema.parse(request.production), queued: Date.now() } } : {},
           messageId, forwardedIds: [], briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
           sessionId: target, createSession, cwd, sourceCwd, videoKey,
-          ...(this.config.unattended && !createSession ? { queuedForWorker: true } : {}),
+          ...((this.config.unattended || request.production) && !createSession ? { queuedForWorker: true } : {}),
           ...(archived ? { warnings: ['指定的执行会话已归档，已在该任务原目录创建替代会话。'] } : {}),
           status: 'dispatching', report: null, issue: null, notifiedStatus: null,
         }],
+      }
+      if (request.production) {
+        const same = await equivalentStep(this.list(main.id).filter(item => item.id !== task.id), latest(task))
+        if (same) return same
       }
       task = revise(task, { forwardedIds: await this.forwardedIdentities(task, messageId) })
       await this.save(task)
@@ -889,10 +905,13 @@ export class SessionCoordinator extends TypertRemoteService {
   async tasks(main: Agent): Promise<RoutingTaskList> {
     await this.requireMain(main)
     const selected = this.routingOrder(main.id)
+    const byId = new Map(selected.map(task => [task.id, task]))
     let list: RoutingTaskList = { tasks: [], total: selected.length, truncated: selected.length > this.config.searchLimit }
     if (JSON.stringify(list).length > this.config.readChars) throw new ToolArgsError(['The empty task list exceeds the configured readChars budget'])
     for (const task of selected.slice(0, this.config.searchLimit)) {
-      const next = { ...list, tasks: [...list.tasks, routingTask(task)] }
+      const attempt = latest(task)
+      const pending = attempt.production && (attempt.status === 'dispatching' || attempt.status === 'completed') && waitingFor(attempt, byId)
+      const next = { ...list, tasks: [...list.tasks, { ...routingTask(task), ...pending ? { waitingFor: pending.id } : {} }] }
       list = JSON.stringify(next).length <= this.config.readChars ? next : { ...list, truncated: true }
     }
     return list
@@ -1039,9 +1058,16 @@ export class SessionCoordinator extends TypertRemoteService {
       const files = events.flatMap(event => event.seq > input.seq && event.type === 'deliverables/presented' ? event.data.files : [])
       await this.ctx.sessions.flush(worker.session)
       assertWatchReport()
+      const watch = attempt.production && outcome === 'blocked' && this.unattendedWatch.stateOf(worker.session)
       return this.save(revise(task, { status: 'finishing', issue: null, report: {
         outcome, summary, files, throughSeq: events.reduce((_seq, event) => event.seq, input.seq),
-      } }))
+      }, ...attempt.production ? { production: { ...attempt.production,
+        ...workClock(events.filter(event => event.seq > brief.seq)),
+        watchPending: !!watch && watch.brief?.id === attempt.briefId && watch.submissions.length > 0,
+        ...watchReport && attempt.production.ended !== undefined ? {
+          cloudWaitMs: Math.max(0, Date.now() - attempt.production.ended),
+        } : {},
+      } } : {} }))
     })
   }
 
@@ -1397,6 +1423,22 @@ export class SessionCoordinator extends TypertRemoteService {
 
   private async deliver(task: CoordinationTask): Promise<CoordinationTask> {
     let attempt = latest(task)
+    if (attempt.production) {
+      const blocked = async (issue: string) => {
+        await this.publish(revise(task, { status: 'blocked', issue, queuedForWorker: false }))
+        return this.owned(task.owner, task.id)
+      }
+      if (process.env.MUSE_UNATTENDED_QUEUE !== '1') return blocked('无人值守调度未启用。')
+      const tasks = new Map(this.list(task.owner).map(item => [item.id, item]))
+      const invalid = await invalidInput(attempt, tasks)
+      if (invalid) return blocked('前置任务或文件不可用，仅暂停依赖工序：' + invalid)
+      const history = await this.ctx.sessionQuery.readSession(task.owner)
+      if (history.events.findLast(event => this.dispatchSource(event))?.seq !== attempt.sourceSeq) {
+        return blocked('主会话指令已变更，保留已有进度，不执行旧队列。')
+      }
+      task = await this.save(revise(task, { production: { ...attempt.production, started: attempt.production.started ?? Date.now() } }))
+      attempt = latest(task)
+    }
     if (attempt.queuedForWorker) {
       const header = await this.requireReusable(attempt.sessionId, task.owner, 'Worker has become busy', true)
       const predecessor = task.attempts.at(-2)
@@ -1486,6 +1528,10 @@ export class SessionCoordinator extends TypertRemoteService {
         : 'If you need a decision from the user, call coordinator_report with outcome needs-input and put one concrete question in summary instead of asking here; use ask_user_question here only when a tool requires the answer in this Session.'
     const productionRules = attempt.unattendedProduction === true
       ? [
+        ...attempt.production ? ['仅执行当前工序，不扩大授权：' + JSON.stringify(stepSchema.parse({
+          episode: attempt.production.episode, stage: attempt.production.stage,
+          unit: attempt.production.unit, after: attempt.production.after,
+        }))] : [],
         ' 最新真人原话已明确要求无人值守。不要弹确认卡或要求重发短指令，旧回执的猜测和操作提示不代表本轮授权状态。',
         '如已有冻结预览，先用 jubian_storyboard 的 check_video_scope 回读当前 Host 结果，传原 preview_path 和 idempotency_key，可用 video_previews 批量检查。',
         '若最新原话明确要求登记本次制作范围，首次付费提交前必须加载 tweet-drama-core，从技能目录运行 python -B scripts/episode_coverage.py "<已核对的项目目录>" register-scope <本次明确分配的规范集号> --project-id <已核对的剧变项目号>。',
@@ -1650,6 +1696,16 @@ export class SessionCoordinator extends TypertRemoteService {
 
   /** Persist a receipt, record an unattended attention mark before Main hears of it, and notify Main. */
   private async publish(task: CoordinationTask, signal?: AbortSignal): Promise<void> {
+    const step = latest(task).production
+    if (step) {
+      if (latest(task).status === 'completed' && step.after.length) {
+        const upstream = await invalidInput(latest(task), new Map(this.list(task.owner).map(item => [item.id, item])))
+        if (upstream) task = revise(task, { status: 'blocked', report: null,
+          issue: '执行期间前置任务或文件已变化，保留当前产物，仅复核依赖工序：' + upstream })
+      }
+      const evidence = await fileVersion(latest(task))
+      task = revise(task, { production: { ...step, ended: Date.now(), evidence } })
+    }
     const checked = this.invalidatedReport(task, signal)
     await this.save(checked)
     let current = this.invalidatedReport(checked, signal)
@@ -1672,6 +1728,7 @@ export class SessionCoordinator extends TypertRemoteService {
     const attempt = latest(task)
     if (!this.awaitsFollowUp(attempt)) return { kind: 'none' }
     const reason = (detail: string): string => `${attempt.status}: ${detail}`.slice(0, this.config.summaryChars)
+    if (attempt.production) return { kind: 'attention', reason: reason(String(attempt.issue ?? attempt.report?.summary)) }
     if (attempt.status === 'needs-input' && attempt.issue === videoAuthorizationWaitIssue) {
       return { kind: 'attention', reason: reason(videoAuthorizationWaitIssue) }
     }
@@ -1689,6 +1746,7 @@ export class SessionCoordinator extends TypertRemoteService {
 
   private awaitsFollowUp(attempt: Assignment): boolean {
     return this.config.unattended && attempt.attention === undefined && unresolvedStatuses.has(attempt.status)
+      && !(attempt.status === 'blocked' && attempt.production?.watchPending)
   }
 
   /** Re-decide from stored state, so repeated scheduling for one receipt acts once. */
@@ -1797,11 +1855,15 @@ export class SessionCoordinator extends TypertRemoteService {
         content: [{ type: 'text', text: JSON.stringify({ taskId: task.id, title: task.title, revision: attempt.revision, workerSessionId: attempt.sessionId, status: attempt.status, report: attempt.report, issue: attempt.issue,
           ...(attempt.attention === undefined ? {} : { attention: attempt.attention }),
           ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
-          instruction: this.config.unattended
-            ? 'Unattended run: nobody answers questions. Record the outcome, files or attention reason in brief text and ask nothing. The coordinator re-dispatches unresolved tasks itself and marks the rest for attention; do not dispatch, reconcile or stop this task for that. Worker completion is not human acceptance.'
-            : attempt.unattendedProduction === true
-              ? '转达有回执的结果和文件。确需人工处理时报告具体原因与已有进度。不要替用户确认、不弹确认卡，只在收到新的真人指令后续派原任务。'
-              : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
+          ...(attempt.production ? { stage: attempt.production.stage, episode: attempt.production.episode, unit: attempt.production.unit,
+            progress: stageProgress(this.list(task.owner), attempt) } : {}),
+          instruction: attempt.production
+            ? '这是工序回执，不代表人工验收。已排队的依赖项由程序推进，不要重新派发或轮询；遇到异常只处理受影响的工序，不扩大范围或重下订单。'
+            : this.config.unattended
+              ? 'Unattended run: nobody answers questions. Record the outcome, files or attention reason in brief text and ask nothing. The coordinator re-dispatches unresolved tasks itself and marks the rest for attention; do not dispatch, reconcile or stop this task for that. Worker completion is not human acceptance.'
+              : attempt.unattendedProduction === true
+                ? '转达有回执的结果和文件。确需人工处理时报告具体原因与已有进度。不要替用户确认、不弹确认卡，只在收到新的真人指令后续派原任务。'
+                : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
       }), id: noticeId })
       const checkpoint = await this.optional(this.ctx.sessions.flush(owner.session))
       durable = checkpoint.kind === 'value' && checkpoint.value
@@ -1829,8 +1891,14 @@ export class SessionCoordinator extends TypertRemoteService {
 
   private async nextRunnable(): Promise<CoordinationTask | undefined> {
     if (this.occupied() >= this.config.maxWorkers) return undefined
-    for (const task of this.waiting()) {
+    const scopes = new Map<SessionId, Map<string, CoordinationTask>>()
+    for (const task of productionOrder(this.waiting(), Date.now())) {
       const attempt = latest(task)
+      if (attempt.production) {
+        const tasks = scopes.get(task.owner) ?? new Map(this.list(task.owner).map(item => [item.id, item]))
+        scopes.set(task.owner, tasks)
+        if (waitingFor(attempt, tasks)?.waiting) continue
+      }
       if (attempt.createSession) return task
       if (!this.workerReserved(attempt.sessionId, task.id) && await this.quiescent(attempt.sessionId)) return task
     }
@@ -1925,6 +1993,7 @@ export class SessionCoordinator extends TypertRemoteService {
     if (before !== undefined && !this.unloading() && this.waiting().length > 0) {
       const prior = latest(before), current = latest(task)
       if ((slotStatuses.has(prior.status) && !slotStatuses.has(current.status))
+        || (current.production && current.status === 'completed' && prior.status !== 'completed')
         || (reservesWorker(prior) && !reservesWorker(current))) this.background(() => this.startNext())
     }
     if (this.awaitsFollowUp(latest(task)) && !this.unloading()) this.background(() => this.followUp(task.owner, task.id))

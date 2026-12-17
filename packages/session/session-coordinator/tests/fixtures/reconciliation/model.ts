@@ -112,10 +112,16 @@ class FixtureAdapter extends LlmAdapter {
       const denied = options.messages.findLast(message => message.role === 'tool')
       assert.ok(denied?.role === 'tool' && denied.isError)
       return call('coordinator_dispatch', { request_key: 'initial-assignment', title: '第二集精修',
+        ...process.env.MUSE_UNATTENDED_QUEUE === '1' ? { production: { episode: 2, stage: 'edit', unit: 'P1', after: [] } } : {},
         instructions: '保留原稿与候选稿。只处理第二集，第三集不要动。完成后汇报。', reason: '由普通执行会话完成精修' }, step)
     }
     if (step === 2) {
       this.task = await this.waitTask('needs-report')
+      const scheduled = latest(this.task).production
+      if (process.env.MUSE_UNATTENDED_QUEUE === '1') {
+        assert.equal(scheduled?.stage, 'edit')
+        assert.ok(scheduled.ended && scheduled.started && scheduled.ended >= scheduled.started)
+      } else assert.equal(scheduled, undefined)
       const worker = this.ctx.agents.get(latest(this.task).sessionId)
       assert.ok(worker)
       this.originalModel = worker.model.current()
