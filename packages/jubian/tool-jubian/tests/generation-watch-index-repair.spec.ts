@@ -115,13 +115,18 @@ it('leaves the damaged index in place when the repair stops before saving, and r
   const original = f.run('a', 'producer', ['b'], 1)
   await f.store.create(original)
   await writeFile(join(f.root, 'ownership.v2.json'), '')
-  const save = vi.spyOn(f.store as unknown as { saveIndex: () => Promise<void> }, 'saveIndex')
-    .mockRejectedValueOnce(new Error('power lost'))
+  // saveIndex is private: bracket access reaches it without an assertion, and an own property shadows it until deleted.
+  const realSave = f.store['saveIndex'].bind(f.store)
+  let failNext = true
+  Object.defineProperty(f.store, 'saveIndex', { configurable: true, value: async (...args: Parameters<typeof realSave>) => {
+    if (failNext) { failNext = false; throw new Error('power lost') }
+    await realSave(...args)
+  } })
   await expect(f.store.claimOwnership(original)).rejects.toThrow('power lost')
   expect(await readFile(join(f.root, 'ownership.v2.json'), 'utf8')).toBe('')
   expect(await readFile(join(f.root, `${original.id}.json`), 'utf8')).toContain(original.id)
   expect(f.store.takeRepairNotices()).toEqual([])
-  save.mockRestore()
+  Reflect.deleteProperty(f.store, 'saveIndex')
   await f.store.claimOwnership(original)
   expect(f.store.takeRepairNotices()).toHaveLength(1)
   expect(await f.store.mayObserve(original.id)).toBe(true)
