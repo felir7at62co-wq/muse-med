@@ -169,6 +169,24 @@ it('returns a no-send reconciliation receipt when another Session owns the origi
   expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
 })
 
+it('rebuilds an empty ownership index left by a crash and tells the user in the submission result', async () => {
+  const f = await host({ recorded: false })
+  const root = join(f.root, 'jubian', 'generation-watches')
+  await mkdir(root, { recursive: true })
+  await writeFile(join(root, 'ownership.v2.json'), '')
+  const args = { method: 'submit_video_batch',
+    video_previews: [{ preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }] }
+  const result = await f.invoke(args)
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ generation_watch_id: expect.any(String) as string,
+    generation_watch_repair: expect.stringContaining('ownership.v2.json是 0 字节的空文件') as string })
+  expect((await readdir(root)).filter(name => name.startsWith('ownership.v2.json.damaged-'))).toHaveLength(1)
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+  const replay = await f.invoke(args)
+  expect(replay.value).not.toHaveProperty('generation_watch_repair')
+  expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
+})
+
 it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrolling a watch', async (count) => {
   const f = await host()
   const video_previews = Array.from({ length: count }, () => ({

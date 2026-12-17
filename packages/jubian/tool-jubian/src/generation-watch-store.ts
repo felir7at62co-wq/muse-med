@@ -1,7 +1,9 @@
 /** Private Host records for observing a submitted batch across process restarts. */
+import { createHash, randomBytes } from 'node:crypto'
+import type { Dirent } from 'node:fs'
 import { mkdir, readFile, readdir, stat } from 'node:fs/promises'
 import { isAbsolute, join, relative, sep } from 'node:path'
-import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { renameAtomicTemp, withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { GENERATION_FAILURE_CODES } from '@deepseek-ai/dsh-jubian-api'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
@@ -115,6 +117,149 @@ function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: Gener
     && indexed.packs.every(pack => run.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
 }
 
+/** Index files under the writer lock; the legacy name also names the lock every index writer takes. */
+const INDEX_FILE = 'ownership.v2.json'
+const LEGACY_INDEX_FILE = 'ownership.v1.json'
+/** Owner-only, flushed before the rename commits it: a crash must not leave an empty or zero-filled record. */
+const DURABLE_PRIVATE = { mode: 0o600, dirMode: 0o700, durable: true } as const
+
+/**
+ * Identifier of the run that retries an unsent run with the same keys after a corrected preflight.
+ * @param id - The unsent run.
+ * @returns Its successor's identifier.
+ */
+export function unsentSuccessorId(id: string): string {
+  return createHash('sha256').update(`${id}:unsent-successor`).digest('hex')
+}
+
+/** A stored record as read: its parsed value, why it cannot be used, or undefined when absent. */
+type StoredRecord<T> = { value: T } | { damaged: string } | undefined
+
+/**
+ * Read one stored JSON record, telling damage apart from absence and from a failed read.
+ * Damage is what an interrupted or crashed write leaves: no bytes, only zero bytes, or text that is
+ * not the record. A read failure such as a permission error is not damage and is rethrown.
+ */
+async function readStoredRecord<T>(path: string, parse: (value: unknown) => T): Promise<StoredRecord<T>> {
+  let bytes: Buffer
+  try { bytes = await readFile(path) }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+  if (bytes.length === 0) return { damaged: '是 0 字节的空文件' }
+  if (bytes.every(byte => byte === 0)) return { damaged: '内容全是零字节' }
+  try { return { value: parse(JSON.parse(bytes.toString('utf8'))) } }
+  catch (error) {
+    if (error instanceof SyntaxError) return { damaged: '不是完整的 JSON' }
+    if (error instanceof z.ZodError) return { damaged: '内容不是这类记录的格式' }
+    throw error
+  }
+}
+
+/** One stored file the repair moved aside, unchanged, under a new name in the same directory. */
+export interface GenerationWatchSetAside {
+  /** Original file name. */
+  readonly from: string
+  /** Name it now has. */
+  readonly file: string
+  /** Why it could not be used. */
+  readonly reason: string
+  /** Original keys of a set-aside checkpoint, when it could be read. */
+  readonly keys?: readonly string[]
+  /** Provider tasks of a set-aside checkpoint, when it recorded any. */
+  readonly taskIds?: readonly number[]
+}
+
+/** What one automatic repair of a damaged ownership index did. */
+export interface GenerationWatchRepair {
+  /** When the repair ran, in milliseconds since the epoch. */
+  readonly at: number
+  /** Damaged index files and checkpoints, and runs that could not be placed, moved aside unchanged. */
+  readonly setAside: readonly GenerationWatchSetAside[]
+  /** Checkpoints the rebuilt index was made from. */
+  readonly rebuiltRuns: number
+  /** Keys the surviving legacy index named whose original checkpoint is gone. */
+  readonly unplacedKeys: readonly string[]
+  /** Copy of that legacy index taken before the rebuilt one replaced it, relative to the watch root. */
+  readonly keptLegacy?: string
+  /** Repair report file, relative to the watch root. */
+  readonly report: string
+}
+
+function shortKey(key: string): string { return key.slice(0, 12) }
+
+/**
+ * The user-facing account of one repair: what was damaged, that new work proceeds, and what to check first.
+ * @param repair - The repair as recorded.
+ * @param root - Watch root, so the report can be found.
+ * @returns Text for the next tool result.
+ */
+export function repairNotice(repair: GenerationWatchRepair, root: string): string {
+  const index = repair.setAside.filter(item => item.from === INDEX_FILE || item.from === LEGACY_INDEX_FILE)
+  const runs = repair.setAside.filter(item => item.from !== INDEX_FILE && item.from !== LEGACY_INDEX_FILE)
+  const parts = [
+    `生成任务记录的归属索引损坏（${index.map(item => `${item.from}${item.reason}`).join('；') || '索引缺失'}，`
+      + '多半是上次异常关机或断电留下的），已自动修复：坏文件改名留在原处，没有删除；'
+      + `按 ${String(repair.rebuiltRuns)} 份提交记录重建了索引，新的生成照常提交。`,
+  ]
+  if (runs.length > 0) {
+    const named = runs.map((item) => {
+      const tasks = item.taskIds?.length ? `，剧变任务 ${item.taskIds.join('、')}` : ''
+      const keys = item.keys?.length ? `，key ${item.keys.map(shortKey).join('、')}` : ''
+      return `${item.from}（${item.reason}${keys}${tasks}）`
+    })
+    parts.push(`有 ${String(runs.length)} 份提交记录无法核对，已改名留存：${named.join('；')}。`
+      + '这些提交的完成通知不会再自动送达。')
+  }
+  if (repair.unplacedKeys.length > 0) {
+    parts.push(`旧索引记着、但找不到原提交记录的 key：${repair.unplacedKeys.map(shortKey).join('、')}`
+      + `${repair.keptLegacy === undefined ? '' : `（旧索引另存为 ${repair.keptLegacy}）`}。`)
+  }
+  if (runs.length > 0 || repair.unplacedKeys.length > 0) {
+    parts.push('重新生成这些对应的集之前，先用 jubian_storyboard reconcile_video（传项目目录和原 key）或剧变任务列表核对，'
+      + '确认原任务没有在跑或已出片，免得重复扣费。')
+  }
+  parts.push(`详情：${join(root, repair.report)}`)
+  return parts.join('')
+}
+
+/** The ownership writer lock has a holder that never released it; nothing was sent. */
+export class GenerationWatchLockStuck extends Error {
+  /**
+   * @param lockPath - The lock file left in place.
+   * @param why - What its record shows.
+   * @param options - The timed-out acquisition.
+   */
+  constructor(readonly lockPath: string, why: string, options?: ErrorOptions) {
+    super(`生成任务记录的写锁一直没有释放：${lockPath}。${why}本次没有发出任何付费请求。`
+      + '处理办法：完全退出 Muse（托盘里也退出），在任务管理器里确认没有 Muse 进程后，'
+      + '把这个 .lock 文件改名保留（不要删除），再打开 Muse 重试。', options)
+    this.name = 'GenerationWatchLockStuck'
+  }
+}
+
+/**
+ * Explain a timed-out acquisition of one of this store's locks; any other failure passes through.
+ * @param lockPath - The lock file the acquisition waited for.
+ * @param error - What the acquisition threw.
+ * @returns The error to throw.
+ */
+async function explainStuckLock(lockPath: string, error: unknown): Promise<unknown> {
+  if (!(error instanceof Error) || error.message !== `atomic-write: timed out waiting for the writer lock at ${lockPath}`) return error
+  let record: string | undefined
+  try { record = await readFile(lockPath, 'utf8') }
+  catch (readError) {
+    // The holder released it after the deadline; the caller can simply try again.
+    void readError
+    return error
+  }
+  const why = /^\d+\n$/u.test(record)
+    ? `锁里记的进程号 ${record.trim()} 还在运行：可能是另一个 Muse 窗口正在用，也可能是 Windows 把这个进程号给了别的程序。`
+    : '锁文件是空的或没写完，多半是上次异常关机或断电留下的，不会再有人释放它。'
+  return new GenerationWatchLockStuck(lockPath, why, { cause: error })
+}
+
 /** Checkpoint that already owns a requested generation key. */
 export interface GenerationWatchConflictOwner {
   /** Identifier of the recorded run. */
@@ -211,6 +356,7 @@ export type GenerationWatchOwnerAttestor = (owner: Readonly<GenerationWatchVerif
 /** Atomic local checkpoints. The owning Host serializes worker updates for each run. */
 export class GenerationWatchStore {
   private readonly reservedHere = new Set<string>()
+  private readonly repairs: GenerationWatchRepair[] = []
   /** @param root - Host-private directory for generation watch records. */
   constructor(private readonly root: string) {}
 
@@ -327,19 +473,35 @@ export class GenerationWatchStore {
     return await this.assignOwnership(run, true, signal, undefined, false, true)
   }
 
+  /**
+   * Take the automatic repairs of a damaged ownership index that no tool result has reported yet.
+   * @returns User-facing text for each, oldest first; the next call returns only later repairs.
+   */
+  takeRepairNotices(): string[] {
+    return this.repairs.splice(0).map(repair => repairNotice(repair, this.root))
+  }
+
+  /** Hold the ownership writer lock, explaining a lock that a crashed or foreign holder never released. */
+  private async underIndexLock<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const path = join(this.root, LEGACY_INDEX_FILE)
+    try { return await withFileLock(path, operation, signal === undefined ? undefined : { signal }) }
+    catch (error) { throw await explainStuckLock(`${path}.lock`, error) }
+  }
+
+  // Called under the ownership writer lock.
   private async readIndex(): Promise<OwnershipIndex> {
-    let index: OwnershipIndex
-    try { index = ownershipV2Schema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v2.json'), 'utf8'))) }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      let legacy: z.infer<typeof ownershipSchema>
-      try { legacy = ownershipSchema.parse(JSON.parse(await readFile(join(this.root, 'ownership.v1.json'), 'utf8'))) }
-      catch (legacyError) {
-        if ((legacyError as NodeJS.ErrnoException).code !== 'ENOENT') throw legacyError
-        legacy = { version: 1, keys: {} }
-      }
-      index = { version: 2, keys: legacy.keys, runs: {} }
+    const current = await readStoredRecord(join(this.root, INDEX_FILE), value => ownershipV2Schema.parse(value))
+    if (current !== undefined && 'value' in current) return await this.withHistory(current.value)
+    const legacy = await readStoredRecord(join(this.root, LEGACY_INDEX_FILE), value => ownershipSchema.parse(value))
+    if (current === undefined && (legacy === undefined || 'value' in legacy)) {
+      return await this.withHistory({ version: 2, keys: legacy?.value.keys ?? {}, runs: {} })
     }
+    // A crash or interrupted write damaged an index; failing every later claim would block all new work.
+    return await this.repairIndex(current, legacy)
+  }
+
+  /** Add readable checkpoints the index does not know yet, refusing any that disagree with it. */
+  private async withHistory(index: OwnershipIndex): Promise<OwnershipIndex> {
     const unreadable: string[] = []
     const history = await this.listAll((id) => { unreadable.push(id) })
     for (const id of unreadable) {
@@ -375,6 +537,90 @@ export class GenerationWatchStore {
       }
     }
     this.validateIndex(index)
+    return index
+  }
+
+  /**
+   * Rebuild a damaged ownership index from the original checkpoints, setting every unusable file aside unchanged.
+   * Ownership only ever moves forward: an unsent run hands its keys to a later run of the same Session and
+   * preview, as an explicit retry (its unsent successor) or an adoption. So checkpoints are replayed oldest
+   * first, a key seen again under the same Session and preview passes to the later run, and the earlier run
+   * is recorded as the no-send run it must have been. A run whose key an earlier run holds for another
+   * Session or preview cannot be placed; it is set aside and reported rather than chosen. Every key of every
+   * placed checkpoint stays owned, so no new run can claim it again.
+   */
+  private async repairIndex(current: StoredRecord<OwnershipIndex>,
+    legacy: StoredRecord<z.infer<typeof ownershipSchema>>): Promise<OwnershipIndex> {
+    const stamp = `${new Date().toISOString().replace(/[-:.]/gu, '')}-${randomBytes(3).toString('hex')}`
+    // Nothing moves until the rebuilt index validates. A damaged index is copied rather than moved, so a crash
+    // before the rebuilt index replaces it leaves it in place to start this repair again.
+    const setAside: GenerationWatchSetAside[] = []
+    const aside = (from: string, reason: string, extra: Partial<GenerationWatchSetAside> = {}): void => {
+      setAside.push({ from, file: `${from}.damaged-${stamp}`, reason, ...extra })
+    }
+    if (current !== undefined && 'damaged' in current) aside(INDEX_FILE, current.damaged)
+    if (legacy !== undefined && 'damaged' in legacy) aside(LEGACY_INDEX_FILE, legacy.damaged)
+    const history: GenerationWatchRun[] = []
+    let entries: Dirent[] = []
+    try { entries = await readdir(this.root, { withFileTypes: true }) }
+    catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
+    for (const entry of entries.filter(item => /^[a-f0-9]{64}\.json$/u.test(item.name))) {
+      const id = entry.name.slice(0, -'.json'.length)
+      const stored: StoredRecord<GenerationWatchRun> = entry.isFile()
+        ? await readStoredRecord(this.path(id), value => runSchema.parse(value)) : { damaged: '不是普通文件' }
+      if (stored === undefined) continue
+      if ('damaged' in stored) aside(entry.name, stored.damaged)
+      else if (stored.value.id !== id) aside(entry.name, '记录里的编号和文件名不一致')
+      else history.push(stored.value)
+    }
+    history.sort((a, b) => a.createdAt - b.createdAt || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
+    const index: OwnershipIndex = { version: 2, keys: {}, runs: {} }
+    for (const run of history) {
+      if (run.packs.some((pack) => {
+        const owner = index.keys[pack.key]
+        return owner !== undefined && (owner.sessionId !== run.sessionId || owner.previewPath !== pack.previewPath)
+      })) {
+        const taskIds = run.packs.flatMap(pack => pack.taskId === undefined ? [] : [pack.taskId])
+        aside(`${run.id}.json`, '它的 key 已被更早的另一会话或另一预览的提交占用',
+          { keys: run.packs.map(pack => pack.key), ...(taskIds.length ? { taskIds } : {}) })
+        continue
+      }
+      index.runs[run.id] = indexedRun(run, true)
+      for (const pack of run.packs) {
+        const owner = index.keys[pack.key]
+        if (owner !== undefined && owner.runId !== run.id) {
+          const giver = index.runs[owner.runId] as OwnershipIndex['runs'][string]
+          giver.noSend = true
+          if (giver.adopted === undefined && run.id === unsentSuccessorId(owner.runId) && sameIndexedInputs(giver, run)) {
+            giver.successor = run.id
+          } else if (giver.successor === undefined) {
+            giver.adopted = { ...giver.adopted, [pack.key]: run.id }
+          }
+        }
+        index.keys[pack.key] = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
+      }
+    }
+    const unplacedKeys = legacy !== undefined && 'value' in legacy
+      ? Object.keys(legacy.value.keys).filter(key => index.keys[key] === undefined) : []
+    this.validateIndex(index)
+    for (const item of setAside) {
+      const from = join(this.root, item.from), to = join(this.root, item.file)
+      if (item.from === INDEX_FILE || item.from === LEGACY_INDEX_FILE) {
+        await writeFileAtomic(to, await readFile(from), DURABLE_PRIVATE)
+      } else {
+        await renameAtomicTemp(from, to)
+      }
+    }
+    // The intact legacy index is rewritten below; keep the evidence for keys no checkpoint explains.
+    const keptLegacy = unplacedKeys.length > 0 ? `${LEGACY_INDEX_FILE}.before-repair-${stamp}` : undefined
+    if (keptLegacy !== undefined) {
+      await writeFileAtomic(join(this.root, keptLegacy), await readFile(join(this.root, LEGACY_INDEX_FILE)), DURABLE_PRIVATE)
+    }
+    await this.saveIndex(index)
+    const repair: GenerationWatchRepair = { at: Date.now(), setAside, rebuiltRuns: Object.keys(index.runs).length,
+      unplacedKeys, ...(keptLegacy === undefined ? {} : { keptLegacy }), report: `repair-${stamp}.json` }
+    await writeFileAtomic(join(this.root, repair.report), `${JSON.stringify(repair, null, 2)}\n`, DURABLE_PRIVATE)
+    this.repairs.push(repair)
     return index
   }
 
@@ -426,16 +672,16 @@ export class GenerationWatchStore {
 
   private async saveIndex(index: OwnershipIndex): Promise<void> {
     this.validateIndex(index)
-    await writeFileAtomic(join(this.root, 'ownership.v2.json'), `${JSON.stringify(index)}\n`, { mode: 0o600, dirMode: 0o700 })
-    await writeFileAtomic(join(this.root, 'ownership.v1.json'), `${JSON.stringify({ version: 1, keys: index.keys })}\n`,
-      { mode: 0o600, dirMode: 0o700 })
+    await writeFileAtomic(join(this.root, INDEX_FILE), `${JSON.stringify(index)}\n`, DURABLE_PRIVATE)
+    await writeFileAtomic(join(this.root, LEGACY_INDEX_FILE), `${JSON.stringify({ version: 1, keys: index.keys })}\n`,
+      DURABLE_PRIVATE)
   }
 
   private async assignOwnership(run: GenerationWatchRun, create: boolean, signal?: AbortSignal,
     predecessor?: string, allowReserved = false, adopt = false): Promise<boolean> {
     const candidate = runSchema.parse(run)
     await mkdir(this.root, { recursive: true, mode: 0o700 })
-    return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+    return await this.underIndexLock(async () => {
       const index = await this.readIndex()
       const known = index.runs[candidate.id]
       if (known !== undefined && !sameIndexedInputs(known, candidate)) throw new Error('Generation watch run inputs changed')
@@ -484,7 +730,7 @@ export class GenerationWatchStore {
       if (!create || existing !== undefined) return false
       await this.write(this.path(candidate.id), candidate)
       return true
-    }, signal === undefined ? undefined : { signal })
+    }, signal)
   }
 
   /**
@@ -513,7 +759,7 @@ export class GenerationWatchStore {
   }
 
   private async updateDispatch(id: string, update: (entry: z.infer<typeof indexedRunSchema>) => void): Promise<void> {
-    await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+    await this.underIndexLock(async () => {
       const index = await this.readIndex()
       const entry = index.runs[runId.parse(id)]
       if (entry === undefined || entry.packs.some(pack => index.keys[pack.key]?.runId !== id && entry.adopted?.[pack.key] === undefined)) {
@@ -538,7 +784,7 @@ export class GenerationWatchStore {
    * @returns True for completed initial work or a fenced request needing read-only crash recovery.
    */
   async mayObserve(id: string): Promise<boolean> {
-    return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+    return await this.underIndexLock(async () => {
       const index = await this.readIndex(), entry = index.runs[runId.parse(id)]
       return entry !== undefined && entry.successor === undefined && (entry.dispatchFinished || entry.startedKeys.length > 0)
     })
@@ -550,7 +796,7 @@ export class GenerationWatchStore {
    * @returns Whether a successor now owns its original keys.
    */
   async isRetired(id: string): Promise<boolean> {
-    return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+    return await this.underIndexLock(async () => {
       const index = await this.readIndex()
       return index.runs[runId.parse(id)]?.successor !== undefined
     })
@@ -562,7 +808,7 @@ export class GenerationWatchStore {
    * @returns Whether the original keys can be assigned to a corrected invocation.
    */
   async hasNoSend(id: string): Promise<boolean> {
-    return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+    return await this.underIndexLock(async () => {
       const index = await this.readIndex(), entry = index.runs[runId.parse(id)]
       return entry?.noSend === true && entry.startedKeys.length === 0
     })
@@ -594,8 +840,7 @@ export class GenerationWatchStore {
     runId.parse(key)
     if (!isAbsolute(previewPath) || !isAbsolute(projectDir)) throw new Error('Expected absolute project and preview paths')
     const snapshot = async (): Promise<GenerationWatchVerifiedOwner | undefined> => {
-      const path = join(this.root, 'ownership.v1.json')
-      return await withFileLock(path, async () => {
+      return await this.underIndexLock(async () => {
         const index = await this.readIndex()
         const owner = index.keys[key]
         if (owner === undefined || owner.previewPath !== previewPath) return undefined
@@ -627,7 +872,9 @@ export class GenerationWatchStore {
    */
   async withRecoveryLease<T>(id: string, signal: AbortSignal, waitMs: number, operation: () => Promise<T>): Promise<T> {
     await mkdir(this.root, { recursive: true, mode: 0o700 })
-    return await withFileLock(join(this.root, `${runId.parse(id)}.recovery`), operation, { signal, waitMs })
+    const path = join(this.root, `${runId.parse(id)}.recovery`)
+    try { return await withFileLock(path, operation, { signal, waitMs }) }
+    catch (error) { throw await explainStuckLock(`${path}.lock`, error) }
   }
 
   /**
@@ -652,7 +899,7 @@ export class GenerationWatchStore {
     const candidate = runSchema.parse(run)
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     const path = this.path(candidate.id)
-    await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
+    await this.underIndexLock(async () => {
       const index = await this.readIndex()
       const indexed = index.runs[candidate.id]
       if (indexed === undefined || !sameIndexedInputs(indexed, candidate)) {
@@ -686,6 +933,6 @@ export class GenerationWatchStore {
   private checkpointFile(id: string): string { return relative(this.root, this.path(id)).split(sep).join('/') }
 
   private async write(path: string, run: GenerationWatchRun): Promise<void> {
-    await writeFileAtomic(path, `${JSON.stringify(run)}\n`, { mode: 0o600, dirMode: 0o700 })
+    await writeFileAtomic(path, `${JSON.stringify(run)}\n`, DURABLE_PRIVATE)
   }
 }
