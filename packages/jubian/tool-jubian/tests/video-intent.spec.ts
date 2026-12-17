@@ -858,6 +858,46 @@ it('intersects relative and explicit selections with the original limits on repl
     .rejects.toThrow('无法核实')
 })
 
+it('starts a different explicit pack after an ordinary episode without carrying over the old episode', async () => {
+  const root = await ledger(), episode = state('做第五集')
+  const current = state('先跑26p2', episode)
+  expect(current.grantId).not.toBe(episode.grantId)
+  expect(current.grant).toEqual({ kind: 'episodes', first: 26, last: 26, pack: 2 })
+  const pay = (episode: number | null, pack: number) =>
+    assertPaidVideoIntent(ctx, projection(current), operator, { ...board, episode, pack }, root)
+  await expect(pay(26, 2)).resolves.toBeUndefined()
+  await expect(pay(26, 1)).rejects.toThrow()
+  await expect(pay(5, 2)).rejects.toThrow()
+  await expect(pay(null, 2)).rejects.toThrow()
+  for (const prior of [state('生成第5至6集'), state('生成第5集P1'), state('暂停第26集', episode),
+    state('生成第5集，每集预算30元'), state('做完第5集，逐集交付'), state('那你提交啊', episode),
+    state('只做第5集', state('生成第5、7集')), state('先做一集', state('从第5集开始')),
+    state('按顺序完成《测试剧》第5至5集，剧变项目900000123。实际付费生成已经授权。现在开始。')]) {
+    expect(prior.grant?.kind).toBe('episodes')
+    expect(state('先跑26p2', prior).grant).toBeNull()
+  }
+  expect(state('先只跑26p2', episode).grant).toBeNull()
+  expect(state('先跑5p2', episode).grantId).toBe(episode.grantId)
+})
+
+it('keeps serial delivery and model restrictions when an episode order repeats or adds constraints', () => {
+  const model = '用 HappyWan 480p '
+  const serial = state(model + '生成第8至10集，每集预算30元，逐集交付')
+  const narrowed = state(model + '只做第8至9集，逐集交付', serial)
+  expect(narrowed.grantId).toBe(serial.grantId)
+  expect(narrowed.grant).toMatchObject({ first: 8, last: 9, serialDelivery: true,
+    model: { modelId: 'happywan', resolution: '480p' }, episodeBudgetCents: 3000 })
+  expect(state('只做第8集', narrowed).grant).toMatchObject({ serialDelivery: true, episodeBudgetCents: 3000 })
+  expect(state('只做第8集，每集候选成片归档后再做下一集', narrowed).grant).toBeNull()
+  expect(state(model + '只做第8集', state('生成第8至10集')).grant)
+    .toMatchObject({ model: { modelId: 'happywan', resolution: '480p' } })
+  const grant = narrowed.grant
+  if (grant?.kind !== 'episodes') throw new Error('Missing scoped episode order')
+  for (const previous of [{ modelId: 'other', resolution: '480p' }, { modelId: 'happywan', resolution: '720p' }]) {
+    expect(state(model + '只做第8集', { ...narrowed, grant: { ...grant, model: previous } }).grant).toBeNull()
+  }
+})
+
 it('accepts explicit packs and card lists without broadening the order', async () => {
   const root = await ledger()
   const pay = (current: State, pack: number, storyboardId: number) => assertPaidVideoIntent(ctx, projection(current),

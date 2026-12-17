@@ -704,7 +704,7 @@ function episodeBatch(text: string) {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 22,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 23,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -769,8 +769,12 @@ export const paidVideoIntent = {
     const countToReview = batch?.count ?? (quantity > 0 && Number.isSafeInteger(quantity) ? quantity : null)
     const scope = ready ?? brief?.grant ?? command(text) ?? naturalEpisodeOrder(text) ?? null
     const prior = state.grant
+    // “先跑26p2” can start a distinct pack after a standalone episode. Keep all scoped continuations restricted.
+    const newPack = scope?.kind === 'episodes' && scope.pack !== null && prior?.kind === 'episodes'
+      && prior.first === prior.last && prior.pack === null && !prior.only && !prior.boundProjectRequired
+      && state.projectId === null && state.scopeSourceId === null && !state.excluded.length && !state.retainBoundGrant
     if (!brief && prior?.kind === 'episodes' && scope?.kind === 'episodes' && !scope.projectName
-      && (/只|仅|先|继续|接着/u.test(text) || scope.first >= prior.first && scope.last <= prior.last)) {
+      && (/只|仅|继续|接着/u.test(text) || !newPack && /先/u.test(text) || scope.first >= prior.first && scope.last <= prior.last)) {
       // A narrower selection keeps the original project, exclusions, model, ceiling and delivery gates.
       const only = scope.only?.filter(episode => selectedEpisode(prior, episode)) ?? prior.only
       if (scope.first >= prior.first && scope.last <= prior.last
