@@ -31,7 +31,7 @@ import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { ProjectSelectionRequired, assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback,
-  confirmImplicitVideoTargets, paidVideoIntent,
+  confirmImplicitVideoTargets, paidVideoIntent, recordVideoInstruction,
   canOfferPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -698,9 +698,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const handle = await scope.sessionProjections.register(paidVideoIntent)
     scope.fiber.assertActive()
     scope.on('session/event', (session, event) => {
+      if (event.type === 'working-directory/change') {
+        recordVideoInstruction(ledger.root, session.id, handle.stateOf(session))
+        return
+      }
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       const current = handle.stateOf(session)
-      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current,
+      if (current.messageId !== event.data.id) return
+      recordVideoInstruction(ledger.root, session.id, current)
+      captureEpisodeContext(ledger.root, session.id, current,
         scope.get('workspaceRegistry')?.list().map(workspace => workspace.path))
     })
     scope.effect(() => {

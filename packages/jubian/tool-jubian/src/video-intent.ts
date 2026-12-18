@@ -71,6 +71,30 @@ const contextDirectory = (root: string) => join(root, 'video-episode-contexts')
 const contextPath = (root: string, sessionId: string, messageId: string) =>
   join(contextDirectory(root), createHash('sha256').update(JSON.stringify([sessionId, messageId])).digest('hex') + '.json')
 
+const instructionFile = (root: string, sessionId: string) => contextPath(root, sessionId, '') + '.latest'
+const instructionDigest = (messageId: string) => createHash('sha256').update(messageId).digest('hex')
+
+/**
+ * Keep a denial witness outside the replayable conversation. Only a live operator event advances it.
+ * @param root - Private ledger directory.
+ * @param sessionId - Session that received the event.
+ * @param state - Projection immediately after the operator message.
+ */
+export function recordVideoInstruction(root: string, sessionId: string, state: State): void {
+  const file = instructionFile(root, sessionId)
+  if (!state.grant && !state.clarify && !state.interrupted && !lstatSync(file, { throwIfNoEntry: false })) return
+  mkdirSync(contextDirectory(root), { recursive: true })
+  writeFileSync(file, state.messageId ? instructionDigest(state.messageId) : '', { mode: 0o600, flush: true })
+}
+
+function assertLatestInstruction(root: string, sessionId: string, messageId: string | null): void {
+  const file = instructionFile(root, sessionId)
+  if (!lstatSync(file, { throwIfNoEntry: false })) return
+  if (!messageId || readFileSync(file, 'utf8') !== instructionDigest(messageId)) {
+    throw new JubianError('INVALID_ARGUMENT', '本机记录了更新的制作指令或无法核实最新记录。请先核对当前任务和已有订单，不得按旧记录补发。')
+  }
+}
+
 /** Native archive or presentation the Host must independently verify before advancing a paid series. */
 export interface SerialDeliveryEvidence {
   readonly session: Agent['session']
@@ -704,6 +728,7 @@ function episodeBatch(text: string) {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
+  onHistoryLoss: (state, initial): State => ({ ...initial, cwd: state.cwd, human: true, interrupted: true }),
   key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 23,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
@@ -1175,7 +1200,11 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     const scopes = () => {
       const actors = operatorScopes(ctx, agent)
       if (actors.some(pendingOperator)) return []
-      const active = actors.map(actor => ({ actor, state: projection.stateOf(actor.session) }))
+      const active = actors.map((actor) => {
+        const state = projection.stateOf(actor.session)
+        if (state.grant || state.clarify || !state.human) assertLatestInstruction(ledgerRoot, actor.session.id, state.messageId)
+        return { actor, state }
+      })
         .filter(({ state }, index) => index === 0 || state.human)
       return active.every(({ state }) => permits(state)) ? active : []
     }
@@ -1263,6 +1292,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
   if (!current?.clarify || current.grant || !current.messageId || !cwd || !first || agent.session.header.origin === 'subagent'
     || pendingOperator(agent)) return
   const messageId = current.messageId
+  if (ledgerRoot) assertLatestInstruction(ledgerRoot, agent.session.id, messageId)
   const keys = new Set<string>()
   const estimates = new Map<string, number | null>()
   for (const item of targets) {

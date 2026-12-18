@@ -240,6 +240,24 @@ async function host(options: {
     plan, invoke, workspace, directoryFiber, ownedFiber, board, model, coordinator }
 }
 
+it('invalidates the durable paid instruction when the session changes directory and returns', async () => {
+  const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集', loopback: true })
+  const directory = join(fixture.ledger.root, 'video-episode-contexts')
+  const witnesses = (await readdir(directory)).filter(name => name.endsWith('.latest'))
+  expect(witnesses).toHaveLength(1)
+  const witness = join(directory, witnesses[0]!)
+  expect(await readFile(witness, 'utf8')).toMatch(/^[a-f0-9]{64}$/u)
+  const other = await mkdtemp(join(fixture.root, 'other-'))
+  await fixture.ctx.workingDirectory.set(fixture.agent, other)
+  expect(await readFile(witness, 'utf8')).toBe('')
+  await fixture.ctx.workingDirectory.set(fixture.agent, fixture.root)
+  await fixture.invoke({ method: 'submit_video', preview_path: fixture.plan.preview_path,
+    idempotency_key: fixture.plan.idempotencyKey, estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })
+  expect(await readFile(witness, 'utf8')).toBe('')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
 it.each(['approve', 'decline', 'stop', 'unattended'])('reviews a changed same-card order once: %s', async (mode) => {
   const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集', loopback: true })
   if (mode === 'unattended') fixture.ctx.provide('sessionCoordinator', fixture.coordinator)

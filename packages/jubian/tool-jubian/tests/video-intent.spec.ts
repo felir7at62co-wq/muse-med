@@ -9,7 +9,7 @@ import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, ty
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
 import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
-  paidVideoIntent, preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
+  paidVideoIntent, preparedVideoRecorder, recordVideoInstruction, type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const directory = mkdtempSync(join(tmpdir(), 'muse-paid-intent-project-'))
@@ -92,6 +92,39 @@ it('pins one project under concurrent requests and refuses a later rebind', asyn
   const pay = (target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, current, operator, target, root)
   await Promise.all(Array.from({ length: 8 }, () => pay(board)))
   await expect(pay({ ...board, scriptId: 123 })).rejects.toThrow('项目绑定已改变')
+})
+
+it('stops paid work after history loss until a fresh user order, preserving the working directory', async () => {
+  const held = paidVideoIntent.onHistoryLoss(state('生成第8集'), blank())
+  expect(held).toMatchObject({ human: true, interrupted: true, grant: null, grantId: null, clarify: false })
+  for (const current of [held, state('继续', held)]) {
+    await expect(assertPaidVideoIntent(ctx, projection(current), operator, board, directory)).rejects.toThrow('已停止沿用')
+  }
+  const next = state('生成第9集', held)
+  expect(next.grant).toMatchObject({ first: 9, last: 9 })
+  expect(next.cwd).toBe(held.cwd)
+})
+
+it('refuses an older coherent log and cache after a live stop or narrowing even on a fresh reader', async () => {
+  const root = await ledger()
+  const first = state('生成第8集')
+  const replay = () => projection(paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(first))))
+  const old = () => assertPaidVideoIntent(ctx, replay(), operator, board, root)
+  recordVideoInstruction(root, operator.id, first)
+  await expect(old()).resolves.toBeUndefined()
+  const narrower = state('只生成第8集P1', first)
+  recordVideoInstruction(root, operator.id, narrower)
+  await expect(old()).rejects.toThrow('更新的制作指令')
+  const pause = state('暂停', narrower)
+  recordVideoInstruction(root, operator.id, pause)
+  await expect(old()).rejects.toThrow('更新的制作指令')
+  const renewed = state('生成第8集P2', pause)
+  recordVideoInstruction(root, operator.id, renewed)
+  await expect(assertPaidVideoIntent(ctx, projection(renewed), operator, board, root)).resolves.toBeUndefined()
+  await expect(old()).rejects.toThrow('更新的制作指令')
+  recordVideoInstruction(root, operator.id, blank(directory))
+  await expect(assertPaidVideoIntent(ctx, projection(renewed), operator, board, root)).rejects.toThrow('更新的制作指令')
+  await expect(assertPaidVideoIntent(ctx, projection(blank(directory)), operator, board, root)).rejects.toThrow('更新的制作指令')
 })
 
 it('explains an interrupted order without allowing a generic continuation to revive it', async () => {

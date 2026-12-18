@@ -876,6 +876,25 @@ describe('SessionProjectionRegistry drive', () => {
     expect(currentCheckpoint['test/count']).toEqual({ ver: 1, seq: 4, val: 5 })
   })
 
+  it('invalidates only sensitive units when a newer lifecycle checkpoint proves events are missing', async () => {
+    const { ctx } = await harness()
+    const sensitive = await ctx.sessionProjections.register({ ...countUnit(), onHistoryLoss: () => 0,
+      apply: (value, event) => event.type === 'test/mark' ? value + 1 : value })
+    await ctx.sessionProjections.register(marksUnit())
+    const events: SessionEvent[] = [{ type: 'test/mark', seq: SessionSeq(0), time: 0, data: { marks: ['kept'] } }]
+    const session = ctx.sessions.prepare(RESTORE_HEADER.id, { seed: events })
+    const registry = ctx.sessionProjections
+    const rows = { 'test/count': { ver: 29, seq: SessionSeq(3), val: 999 } }
+    registry.hydrate(session, {}, events, SessionLogOffset(0))
+    expect(registry.hydrate(session, rows, events, SessionLogOffset(0)).values['test/marks']).toEqual({ marks: ['kept'] })
+    const saved = registry.restore(rows, events, SessionLogOffset(0), RESTORE_HEADER, SessionLogOffset(0)).checkpoint
+    expect(sensitive.stateOf(session)).toBe(0)
+    expect(registry.restore(saved, events, SessionLogOffset(0), RESTORE_HEADER, SessionLogOffset(0))
+      .checkpoint['test/count']?.val).toBe(0)
+    expect(registry.restore({}, events, SessionLogOffset(0), RESTORE_HEADER, SessionLogOffset(0))
+      .checkpoint['test/count']?.val).toBe(1)
+  })
+
   it('viewCheckpoint serves version-matching rows without any log and skips mismatched keys', async () => {
     const { ctx } = await harness()
     await ctx.sessionProjections.register(marksUnit())
