@@ -54,6 +54,13 @@ it('accepts an explicit immediate action, not a held, malformed or contradictory
   const scoped = state('生成第8集P2，费用上限2.10元')
   const exact = '生成项目900000123的EP8-P2（分镜卡123），按原预览与指纹提交'
   expect(state(exact, state(exact)).grant).toMatchObject({ frozen: { storyboardId: 123 } })
+  expect(state('生成第8集P2', state(exact)).grant).toMatchObject({ frozen: { storyboardId: 123 } })
+  for (const phrase of ['换成P3生成', '生成第8集P3']) {
+    const switched = state(phrase, state(exact))
+    expect(switched).toMatchObject({ projectId: 900000123, grant: { first: 8, last: 8, pack: 3 } })
+    expect(switched.grant).not.toHaveProperty('frozen')
+    expect(switched).toStrictEqual(JSON.parse(JSON.stringify(switched)))
+  }
   expect(state(exact.replace('900000123', '900000124'), state(exact)).grant).toBeNull()
   expect(state('生成第8集P3', scoped).grant).toMatchObject({ first: 8, pack: 3, maxCents: 210 })
   expect(state('生成第8集P2，费用上限10元', scoped).grant).toMatchObject({ maxCents: 210 })
@@ -111,6 +118,7 @@ it('carries one live pack across a switch but not a pause, other episode or ambi
   for (const phrase of ['换 EP08-P02', '换成P2生成', '改成 P02']) {
     const changed = state(phrase, plain)
     expect(changed.grant).toMatchObject({ first: 8, last: 8, pack: 2, packOrderId: changed.messageId })
+    expect(changed).toStrictEqual(JSON.parse(JSON.stringify(changed)))
     expect(changed.grantId).toBe(plain.grantId)
     for (const previous of [state('暂停', plain), state('生成第8集'), state('生成第7到第8集')]) {
       expect(state(phrase, previous).grant).toBeNull()

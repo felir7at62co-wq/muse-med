@@ -871,8 +871,9 @@ export const paidVideoIntent = {
         || prior.first !== request.selection.first || prior.serialDelivery || prior.only || prior.boundProjectRequired) {
         return { ...state, human: true, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
       }
-      return { ...state, messageId: event.data.id, projectId: prior.frozen?.scriptId ?? state.projectId,
-        grant: { ...prior, frozen: undefined, pack: request.selection.pack, packOrderId: event.data.id } }
+      const { frozen, ...selection } = prior
+      return { ...state, messageId: event.data.id, projectId: frozen?.scriptId ?? state.projectId,
+        grant: { ...selection, pack: request.selection.pack, packOrderId: event.data.id } }
     }
     const structured = request && { ...request.selection, packOrderId: event.data.id,
       ...(request.model ? { model: request.model } : {}),
@@ -908,8 +909,9 @@ export const paidVideoIntent = {
           || scope.model.modelId === prior.model.modelId && scope.model.resolution === prior.model.resolution)) {
         const cap = Math.min(prior.episodeBudgetCents ?? Infinity, scope.episodeBudgetCents ?? Infinity)
         const total = Math.min(prior.maxCents ?? Infinity, scope.maxCents ?? Infinity)
+        const { frozen, ...selection } = prior
         return { ...state, messageId: event.data.id, projectId: scope.frozen?.scriptId ?? state.projectId,
-          grant: { ...prior, ...scope, ...(replacePack && !scope.frozen ? { frozen: undefined } : {}),
+          grant: { ...selection, ...(!replacePack && frozen ? { frozen } : {}), ...scope,
             ...(interval || wholeOrder || replacePack || prior.packOrderId && scope.pack !== null ? { packOrderId: event.data.id } : {}),
             pack: wholeOrder ? null : scope.pack ?? prior.pack, ...(prior.model ? { model: prior.model } : {}),
             ...(Number.isFinite(total) ? { maxCents: total } : {}),
