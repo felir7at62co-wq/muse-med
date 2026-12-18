@@ -44,6 +44,7 @@ const grant = z.discriminatedUnion('kind', [
     packOrderId: z.string().min(1).optional(),
     ordinal: z.boolean().optional(),
     maxCents: z.number().int().positive().optional(),
+    currentEpisodeCap: z.literal(true).optional(),
     frozen: z.object({ scriptId: z.number().int().positive(), storyboardId: z.number().int().positive(),
       requestId: z.string().min(1) }).optional(),
     only: z.array(z.number().int().positive()).optional(), directory: z.string().optional(), serialDelivery: z.union([z.literal(true), z.literal('candidate')]).optional(),
@@ -805,7 +806,7 @@ function episodeBatch(text: string) {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 28,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 29,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -896,6 +897,7 @@ export const paidVideoIntent = {
       ...(/第\s*\d+\s*(?:个\s*分镜|分镜卡)/u.test(text) ? { ordinal: true } : {}),
       ...(request.model ? { model: request.model } : {}),
       ...(request.maxCents ? { maxCents: request.maxCents } : {}),
+      ...(request.episodeBudgetCents ? { currentEpisodeCap: true as const, episodeBudgetCents: request.episodeBudgetCents } : {}),
       ...(request.frozen ? { frozen: { ...request.frozen, requestId: event.data.id } } : {}) }
     const scope: Grant | null = known ?? structured ?? null
     const shots = scope?.kind === 'episodes' && !scope.ordinal
@@ -970,6 +972,7 @@ function selectedEpisode(scope: Pick<z.infer<typeof proposalLimit>, 'first' | 'l
  * @returns Whether project and any independently read episodes agree.
  */
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
+  if (state.grant?.kind === 'episodes' && state.grant.currentEpisodeCap) return false
   if (state.projectId !== null && state.projectId !== target.scriptId
     || state.excluded.length && (target.episode === null || state.excluded.includes(target.episode))) return false
   if (typeof state.clarify === 'object' && state.clarify.shot) {
@@ -1002,6 +1005,7 @@ export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<stri
 
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
+  providerEpisodeId?: number | null
   shotLabel?: number
   shotMarkers?: readonly number[]
   singleShot?: boolean
@@ -1022,6 +1026,19 @@ export interface VideoPaymentTarget {
   pack?: number
   retryId?: number
   model?: z.infer<typeof requestedVideoModel>
+}
+
+/**
+ * Require one complete provider episode when a whole-episode ceiling applies.
+ * @param target - Preview with the validated provider inventory.
+ * @param cards - Card IDs proposed or reserved together.
+ */
+export function assertCompleteEpisode(target: VideoPaymentTarget, cards: readonly (number | undefined)[]): void {
+  const ids = new Set(cards)
+  if (!target.orderedCards?.length || target.orderedCards.length !== ids.size
+    || target.orderedCards.some(id => !ids.has(id))) {
+    throw new JubianError('INVALID_ARGUMENT', '整集有总额上限，需核对完整卡清单并一次预留，保留预览，不要拆单试投。')
+  }
 }
 
 /** Return the operator's per-episode ceiling in CNY cents when it is stricter than the ordinary submit policy. */
@@ -1306,6 +1323,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       case 'storyboard': return scope.id === target.storyboardId
       case 'storyboards': return target.retryId === undefined && target.storyboardId !== undefined && scope.ids.includes(target.storyboardId)
       case 'episodes': return (scope.directory === undefined || sameVideoProjectDirectory(scope.directory, target.projectDir))
+        && (!scope.currentEpisodeCap || !!scope.episodeBudgetCents && !!target.providerEpisodeId
+          && !!target.storyboardId && target.orderedCards?.includes(target.storyboardId) === true)
         && (!scope.frozen || scope.frozen.scriptId === target.scriptId && scope.frozen.storyboardId === target.storyboardId)
         && (scope.only === undefined || target.retryId === undefined)
         && selectedEpisode(scope, target.episode)
@@ -1331,15 +1350,10 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
     const limit = state.grant?.kind === 'episodes' ? state.grant.maxCents
       : typeof state.clarify === 'object' && state.clarify.filtered?.maxCents
-    if (limit && target.reservation) {
-      assertRequestReservation(limit, target.reservation)
-      if (state.grant?.kind === 'episodes' && state.grant.pack === null && state.grant.first === state.grant.last) {
-        const ids = new Set(target.reservedCards ?? [target.storyboardId])
-        if (!target.orderedCards?.length || target.orderedCards.length !== ids.size
-          || target.orderedCards.some(id => !ids.has(id))) {
-          throw new JubianError('INVALID_ARGUMENT', '整集有总额上限，需核对完整卡清单并一次预留，保留预览，不要拆单试投。')
-        }
-      }
+    if (limit && target.reservation) assertRequestReservation(limit, target.reservation)
+    if (state.grant?.kind === 'episodes' && (limit || state.grant.currentEpisodeCap)
+      && target.reservation && state.grant.pack === null && state.grant.first === state.grant.last) {
+      assertCompleteEpisode(target, target.reservedCards ?? [target.storyboardId])
     }
     const original = contextPath(ledgerRoot, identity, state.grantId)
     const manifest = typeof state.clarify === 'object' && state.clarify.filtered?.manifest
@@ -1558,6 +1572,7 @@ export async function confirmImplicitVideoTargets(ctx: Context, projection: Inte
     }
     const cost = (cents: number) => `¥${(cents / 100).toFixed(2)}`
     const list = targets.map(item => `分镜卡 ${item.storyboardId}（${item.episode ? `第${item.episode}集` : '集号未登记'}，`
+      + (shot && item.shotMarkers ? `卡内镜号 ${item.shotMarkers.join('、')}，` : '')
       + (item.pack ? `P${item.pack}，` : '') + (item.model ? `${item.model.modelId}/${item.model.resolution}，` : '')
       + (item.estimatedCents === undefined ? '费用待定' : `预估 ${cost(item.estimatedCents)}`) + '）').join('、')
     const total = targets.reduce((sum, item) => sum + (item.estimatedCents ?? NaN), 0)

@@ -80,12 +80,14 @@ function restrictUnit(selection: DispatchOrder['selection'], clause: string) {
 
 const holdRemainder = /^(?:剩下|余下|剩余|其他|其它|其余)的?(?:分包|包|分镜|镜头)?(?:都)?(?:先|暂时)?(?:等我?(?:通知|确认)|(?:别|不要|不)(?:动|做|提交|生成))$/u
 const spendingLimit = /^(?:授权额度|(?:总)?(?:费用|预算)上限|总费用不超过|最多(?:花|用)?|(?:总)?预算(?:不超过|最多)?)\s*(\d+)(?:\.(\d{1,2}))?\s*(?:元|块钱?)$/u
+const currentEpisodeLimit = /^[本这]集\s*(?:预算|(?:费用|预算|总额)?\s*(?:最多(?:花|用)?|上限(?:为|是)?|不超过|封顶))\s*(\d+)(?:\.(\d{1,2}))?\s*(?:元|块钱?)$/u
 
 interface DispatchOrder {
   selection: Selection | NonNullable<ReturnType<typeof singleTarget>> | NonNullable<ReturnType<typeof packIntervalOrder>>
     | (Omit<Selection, 'pack'> & { pack: { first: number; last: number; only: number[] } })
   model?: { modelId: string; resolution: string }
   maxCents?: number
+  episodeBudgetCents?: number
   frozen?: { scriptId: number; storyboardId: number }
   review?: Selection
   switchPack?: true
@@ -222,11 +224,15 @@ export function dispatchOrder(text: string, currentEpisode?: number): DispatchOr
       result.model = { modelId: String(model[1]), resolution: String(model[2]).toLowerCase() }
       continue
     }
-    const ceiling = spendingLimit.exec(clause)
-    if (!ceiling || result.maxCents !== undefined) return
+    const local = currentEpisodeLimit.exec(clause)
+    const ceiling = local ?? spendingLimit.exec(clause)
+    if (!ceiling || result.maxCents !== undefined || result.episodeBudgetCents !== undefined) return
     const cents = Number(ceiling[1]) * 100 + Number((ceiling[2] ?? '').padEnd(2, '0'))
     if (!Number.isSafeInteger(cents) || cents < 1) return
-    result.maxCents = cents
+    if (local) {
+      if (selection.first !== selection.last || 'only' in selection || /镜/u.test(order)) return
+      result.episodeBudgetCents = cents
+    } else result.maxCents = cents
   }
   if (title && result.selection.pack === null
     || result.review && (result.model || result.maxCents || result.selection.pack !== null)) return

@@ -201,12 +201,15 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   const markers = typeof config.prompt === 'string'
     ? Array.from(config.prompt.matchAll(/(?:第\s*(\d+)\s*镜(?:头)?|(?:镜头|shot)\s*#?\s*(\d+))/giu),
       marker => Number(marker[1] ?? marker[2])) : []
+  const episode = previewEpisode(preview.payload)
+  const provider = nativeEpisodeScope(preview.payload)
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+    providerEpisodeId: provider.episodeCount === episode.episode ? provider.episodeId : null,
     ...(label ? { shotLabel: label, singleShot: markers.length === 1 && markers[0] === label } : {}),
     ...(markers.length ? { shotMarkers: markers } : {}),
     ...(replacementTitle.test(String(preview.payload.storyboardName)) ? { replacement: true } : {}),
     ...(typeof preview.payload.scriptName === 'string' ? { scriptName: preview.payload.scriptName } : {}),
-    storyboardId: preview.storyboardId, ...previewEpisode(preview.payload), ...(model ? { model } : {}) }
+    storyboardId: preview.storyboardId, ...episode, ...(model ? { model } : {}) }
 }
 
 /** Read one paged envelope, refusing a page whose rows cannot be listed. */
@@ -1254,8 +1257,16 @@ function assertUnchangedEpisodeCeiling(reserved: number | void, current: number 
   }
 }
 
-// Inside the shared ledger writer lock for both native submission paths.
-async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
+/**
+ * Check proposed base videos and repeat under the ledger writer lock before claiming new keys.
+ * @param ledger - Shared project ledger including outstanding reservations.
+ * @param scriptId - Verified project ID.
+ * @param directory - Bound project for recovering untagged original previews.
+ * @param claims - Fresh costs grouped by provider episode, with any operator ceiling.
+ * @param signal - Cancellation for historical preview reads.
+ * @returns Provider episode IDs whose reservations need an episode tag.
+ */
+export async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
   claims: readonly EpisodeVideoClaim[], signal?: AbortSignal): Promise<ReadonlySet<number>> {
   const limits = (await readEpisodeVideoLimits(ledger))?.[String(scriptId)]
   const budgeted = new Map<number, number>()

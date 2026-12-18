@@ -621,6 +621,10 @@ The receipt echoes the resolved request style. Inspect the resulting image to ve
 
 ### Original-key video recovery
 
+In ordinary production, `check_video_scope` separates the permitted targets from the session that can submit them. A child with `handoff_required` can return the verified preview paths and original keys through the submit tool. `returned_to_parent` means no order was placed. The parent checks its current instruction, existing orders, workspace, versions and prices before submitting. `workspace_required` means a matching directory alone cannot establish ownership.
+
+For a shot request, compare `shot_scope.requested` with `preview_markers` and the live card. `selection.shot` is not a pack number. Reconcile the original key before preparing another preview. An explicit single-episode ceiling uses the provider episode ID and includes earlier charges and reservations for that episode. It cannot raise the project ceiling.
+
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` reads only the original recorded submission. It verifies the project, frozen preview and request fingerprint, then distinguishes tasks that already existed before dispatch. Missing legacy metadata remains unknown; recovery neither invents a key nor sends a generation PUT or new reservation.
 
 For a zero-filled v2 ownership index, Muse verifies the original successful tasks, accepted billing records, owners, and the full index sizes or surviving v1 keys under the writer lock. It archives the damaged bytes before restoring a proven history. A missing v2 next to a zero-filled v1, invalid JSON, or an incomplete history holds new paid submissions for reconciliation. If both indexes are missing but checkpoints survive, the original runs remain available for observation until their ownership history can be verified. When migrating older checkpoints, each possibly dispatched key with a missing reservation holds its billing project until reconciled. If the project is still unknown, the hold applies across projects.

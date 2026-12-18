@@ -11,8 +11,10 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import Subagents from '@deepseek-ai/dsh-subagent'
+import * as Spawn from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import Llm, { ReasoningEffortId, ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
+import Llm, { ReasoningEffortId, ToolCallId, createUserMessage, type GenerateOptions, type ToolResultMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -23,7 +25,7 @@ import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { COVERAGE_TEST_TIMEOUT_ENV, parseCoverageTestTimeout } from '../../../../scripts/coverage-partitions.ts'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
-import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import * as JsonlSessionPersistence from '../../../session/session-persistence-jsonl/src/index.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
@@ -69,11 +71,13 @@ async function host(options: {
   requireVideoIntent?: boolean
   videoBatchMaxItems?: number
   humanRequest?: string
+  responses?: ConstructorParameters<typeof MockAdapter>[0]
   sharedLedger?: string
   numberedBoards?: boolean
   loopback?: boolean
   sharedCanvas?: boolean
   canvasTitles?: Record<number, string>
+  canvasEpisode?: { episodeId: number; episodeCount: number }
   canvasPrompt?: string
   canvasPrompts?: Record<number, string>
   sourceEpisodes?: number
@@ -115,14 +119,14 @@ async function host(options: {
     else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
     else if (path === '/aigc/storyboard/list' && options.canvasTitles) {
       const rows = Object.entries(options.canvasTitles).map(([key, name], index) =>
-        ({ ...board, id: Number(key), storyboardName: name, episodeCount: 11, sortOrder: [2, 1, 3][index] }))
+        ({ ...board, id: Number(key), storyboardName: name, episodeCount: 11, ...options.canvasEpisode, sortOrder: [2, 1, 3][index] }))
       data = { total: rows.length, rows }
     }
     else if (options.sharedCanvas && /^\/aigc\/storyboard\/20[1-4]$/u.test(path)) {
       const id = Number(path.split('/').at(-1))
       const titles: Record<number, string> = { 201: 'EP26-P1', 202: 'EP26-P2', 203: 'EP27-P1', 204: '庭院' }
       const prompt = options.canvasPrompts?.[id] ?? options.canvasPrompt
-      data = { ...board, id, episodeCount: 5, storyboardName: options.canvasTitles?.[id] ?? titles[id],
+      data = { ...board, id, episodeCount: 5, ...options.canvasEpisode, storyboardName: options.canvasTitles?.[id] ?? titles[id],
         ...(prompt ? { modelConfig: JSON.stringify({ ...model, prompt }) } : {}) }
     }
     else if (options.numberedBoards && /^\/aigc\/storyboard\/1\d\d$/u.test(path)) {
@@ -204,7 +208,7 @@ async function host(options: {
   resources.ctx = configured.ctx
   const current = configured.ctx
   for (const entry of current.loader.entries()) await entry.fiber?.await()
-  current.llm.registerAdapter(['mock'], new MockAdapter(Array.from({ length: 4 }, () => textResponse('Keep the original operation.')),
+  current.llm.registerAdapter(['mock'], new MockAdapter(options.responses ?? Array.from({ length: 4 }, () => textResponse('Keep the original operation.')),
     options.reasoningEffort === undefined ? undefined : { efforts: [{ id: options.reasoningEffort, name: 'High' }] }))
   await current.plugin(LocalFileSystem, { cwd: root })
   const directoryFiber = current.plugin(WorkingDirectory); await directoryFiber
@@ -1016,6 +1020,7 @@ it.each([true, false])('checks the latest same-card receipt and asks once about 
   const scope = await fixture.invoke({ method: 'check_video_scope', video_previews: items })
   expect(scope.value).toMatchObject({ items: [{ status: 'not_covered' }, { status: 'needs_confirmation' },
     { status: 'not_covered' }], put_sent: false })
+  expect(scope.value).toHaveProperty('items.1.shot_scope', { requested: [2], pack: 2, preview_markers: [1, 2] })
   expect(ask).not.toHaveBeenCalled()
   await fixture.invoke({ method: 'submit_video_batch', video_previews: items })
   expect(ask).toHaveBeenCalledOnce()
@@ -1023,6 +1028,7 @@ it.each([true, false])('checks the latest same-card receipt and asks once about 
   for (const item of [items[0], items[1], items[1], items[2]]) await fixture.invoke({ method: 'submit_video', ...item })
   expect(ask).toHaveBeenCalledOnce()
   expect(ask.mock.calls[0]?.[0].questions[0]?.question).toContain('整张')
+  expect(ask.mock.calls[0]?.[0].questions[0]?.question).toContain('卡内镜号 1、2')
   expect(fixture.paidWrites).toEqual(consent ? [202] : [])
 })
 
@@ -1038,6 +1044,9 @@ it('refuses the same numbered P card with contradictory shot markers even when t
   expect(fixture.paidWrites).toEqual([])
   expect(ask).not.toHaveBeenCalled()
   expect(scope.value).toMatchObject({ items: [{ status: 'covered' }, { status: 'not_covered' }, { status: 'not_covered' }] })
+  expect(scope.value).toHaveProperty('selection', { episode: 11, shot: 2, idempotency_keys: [items[0]?.idempotency_key] })
+  expect(scope.value).toHaveProperty('items.1.shot_scope', { requested: [2], pack: 2, preview_markers: [8, 9] })
+  expect(scope.value).toHaveProperty('items.1.reason', expect.stringContaining('先按原键查单'))
   const receipt = vi.spyOn(scopeEvidence, 'hasCurrentPreview').mockResolvedValueOnce(false)
   try {
     const missing = await fixture.invoke({ method: 'check_video_scope', ...items[0] })
@@ -1175,6 +1184,141 @@ it('selects the first storyboard by current provider order even when it is P2, n
   expect(fixture.paidWrites).toEqual([202])
   for (const item of items) await fixture.invoke({ method: 'submit_video', ...item })
   expect(fixture.paidWrites).toEqual([202])
+})
+
+async function episodeFixture(humanRequest: string, projectLimit = '500', configuredLimit?: number) {
+  const fixture = await host({ ...scopeCanvas, loopback: false, generationWatch: false, humanRequest,
+    canvasEpisode: { episodeId: 711, episodeCount: 11 } })
+  const { ledger, board } = fixture
+  const path = join(ledger.root, 'authorization.json')
+  const authorization = JSON.stringify({ version: 1, projects: { [board.scriptId]: { limit: projectLimit, unit: 'CNY' } },
+    episode_video_limits: { [board.scriptId]: { 711: configuredLimit } } })
+  await writeFile(path, authorization)
+  const items = await Promise.all([201, 202, 203].map(async id => ({ ...await freezeForSubmit(fixture, id),
+    estimated_cost_cny: '2.00', estimate_basis: 'fixture price' })))
+  const record = async (episodeId: number | undefined, amount: string, outcome: 'accepted' | 'unknown') => {
+    const key = randomUUID()
+    await ledger.begin({ method: 'storyboard_native_submit', scriptId: board.scriptId, idempotencyKey: key,
+      requestSha256: bodyHash({ key }), ...(episodeId === undefined ? {} : { videoEpisodeId: episodeId }),
+      quotedAmount: amount, quoteUnit: 'CNY' })
+    await ledger.settle(key, { outcome, httpStatus: null, applicationCode: null, responseSha256: null })
+  }
+  const check = (selected = items) => fixture.invoke({ method: 'check_video_scope', video_previews: selected })
+  const send = (selected = items) => fixture.invoke({ method: 'submit_video_batch', video_previews: selected })
+  const writes = () => fixture.requests.filter(call => call.method === 'PUT')
+  return { ...fixture, path, authorization, items, record, check, send, writes }
+}
+
+it('accepts the full current episode at its own ceiling without spending the other episode twice', async () => {
+  const fixture = await episodeFixture('生成第11集，本集最多6元')
+  await fixture.record(710, '4.00', 'accepted')
+  const checked = await fixture.check()
+  expect(checked.value).toMatchObject({ put_sent: false,
+    items: fixture.items.map(() => ({ status: 'covered', requested_episode_video_ceiling_cny: '6.00' })) })
+  expect(fixture.writes()).toHaveLength(0)
+  const result = await fixture.send()
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(fixture.writes()).toHaveLength(3)
+  const rows = await new JubianLedger({ root: fixture.ledger.root }).records()
+  expect(rows.filter(row => row.video_episode_id === 711 && row.outcome === 'accepted')).toHaveLength(3)
+  await fixture.send()
+  expect(fixture.writes()).toHaveLength(3)
+  expect(await readFile(fixture.path, 'utf8')).toBe(fixture.authorization)
+})
+
+it.each([
+  { episode: 711, outcome: 'accepted', project: '500' },
+  { episode: 711, outcome: 'unknown', project: '500' },
+  { episode: undefined, outcome: 'unknown', project: '500' },
+  { episode: 710, outcome: 'accepted', project: '6' },
+  { episode: 710, outcome: 'unknown', project: '500', limit: 599 },
+] as const)('preserves prior reservations and stricter ceilings for this episode: %j', async (prior) => {
+  const fixture = await episodeFixture('生成第11集，这集最多6元', prior.project, 'limit' in prior ? prior.limit : undefined)
+  await fixture.record(prior.episode, '0.01', prior.outcome)
+  expect((await fixture.check()).value).toMatchObject({ put_sent: false, items: fixture.items.map(() => ({ status: 'unavailable' })) })
+  expect((await fixture.send()).isError).toBe(true)
+  expect(fixture.writes()).toHaveLength(0)
+  expect(await fixture.ledger.records()).toHaveLength(1)
+})
+
+it('checks every card for a whole current episode and rechecks a concurrent hold inside the writer lock', async () => {
+  const fixture = await episodeFixture('生成第11集，这集最多6元')
+  const partial = fixture.items.slice(0, 2)
+  expect((await fixture.check(partial)).value).toMatchObject({ items: partial.map(() => ({ status: 'unavailable' })) })
+  expect((await fixture.send(partial)).isError).toBe(true)
+  expect((await fixture.invoke({ method: 'submit_video', ...fixture.items[0] })).isError).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect((await fixture.check()).value).toMatchObject({ items: fixture.items.map(() => ({ status: 'covered' })) })
+  await fixture.record(711, '0.01', 'unknown')
+  const refused = await fixture.send()
+  expect(refused.isError).toBe(true)
+  expect(JSON.stringify(refused.content)).toContain('本集已占账')
+  expect(fixture.writes()).toHaveLength(0)
+  expect(await fixture.ledger.records()).toHaveLength(1)
+})
+
+it('carries accepted and unknown spend across a switch within one provider episode', async () => {
+  const fixture = await episodeFixture('生成第11集P2，本集最多6元')
+  await fixture.record(710, '4.00', 'unknown')
+  await fixture.record(711, '2.00', 'accepted')
+  await fixture.record(711, '2.00', 'unknown')
+  expect((await fixture.check()).value).toMatchObject({ items: [
+    { status: 'not_covered' }, { status: 'covered' }, { status: 'not_covered' },
+  ] })
+  const sent = await fixture.invoke({ method: 'submit_video', ...fixture.items[1] })
+  expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '改成P3' }] }))
+  await fixture.agent.whenIdle()
+  expect((await fixture.check()).value).toMatchObject({ items: [
+    { status: 'not_covered' }, { status: 'not_covered' }, { status: 'unavailable' },
+  ] })
+  expect((await fixture.invoke({ method: 'submit_video', ...fixture.items[2] })).isError).toBe(true)
+  expect(fixture.writes()).toHaveLength(1)
+  expect(await fixture.ledger.records()).toHaveLength(4)
+})
+
+it.each(['生成第11集，最多6元', '生成第11集，本批最多6元'])('never resets a cumulative or unprovable batch limit: %s', async (text) => {
+  const fixture = await episodeFixture(text)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  await fixture.record(710, '4.00', 'accepted')
+  expect((await fixture.check()).value).toMatchObject({ items: fixture.items.map(() => ({
+    status: text.includes('本批') ? 'not_covered' : 'unavailable',
+  })) })
+  expect((await fixture.send()).isError).toBe(true)
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.writes()).toHaveLength(0)
+  expect(await fixture.ledger.records()).toHaveLength(1)
+})
+
+it('never attributes a shared canvas to an episode just from pack titles', async () => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, generationWatch: false, humanRequest: '生成第11集，这集最多6元' })
+  const items = await Promise.all([201, 202, 203].map(id => freezeForSubmit(fixture, id)))
+  const checked = await fixture.invoke({ method: 'check_video_scope', video_previews: items })
+  expect(checked.value).toMatchObject({ items: items.map(() => ({ status: 'not_covered' })) })
+  expect((await fixture.invoke({ method: 'submit_video_batch', video_previews: items })).isError).toBe(true)
+  expect(fixture.requests.some(call => call.method === 'PUT')).toBe(false)
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('does not convert a narrowed current-episode ceiling into an implicit paid shot proposal', async () => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, generationWatch: false, humanRequest: '先准备，不生成',
+    canvasEpisode: { episodeId: 711, episodeCount: 11 },
+    canvasPrompt: '镜头1：@[Lead](lead) enters.\n镜头2：@[Lead](lead) stops.' })
+  const item = await freezeForSubmit(fixture, 202)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const request = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+    return (await fixture.invoke({ method: 'check_video_scope', ...item })).value
+  }
+  expect(await request('生成第11集第2镜')).toMatchObject({ items: [{ status: 'needs_confirmation' }] })
+  expect(await request('生成第11集P2，本集最多6元')).toMatchObject({ items: [{ status: 'covered' }] })
+  expect(await request('生成第11集第2镜')).toMatchObject({ items: [{ status: 'not_covered' }] })
+  expect((await fixture.invoke({ method: 'submit_video', ...item })).isError).toBe(true)
+  expect(ask).not.toHaveBeenCalled()
+  expect(await fixture.ledger.records()).toEqual([])
 })
 
 it('refuses a batch over a spoken ceiling and rechecks the same exposure inside a split submission', async () => {
@@ -2144,6 +2288,331 @@ it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrol
   expect(result.isError).toBe(true)
   expect(await f.store.listActive()).toEqual([])
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
+})
+
+async function ordinaryFamily(generationWatch = true, humanRequest = '生成第9集P1') {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('准备原分镜')]
+  const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest, responses, generationWatch })
+  const { ctx, agent, plan } = fixture
+  await ctx.plugin(Subagents)
+  await ctx.plugin(Spawn, { providerName: 'spawn' })
+  expect(ctx.get('sessionCoordinator')).toBeUndefined()
+  const pointer = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+  const call = (label: string, method: string, args: object) => toolCallResponse(label, 'jubian_storyboard', { method, ...args })
+  const runChild = async (actions: typeof responses, prompt = '生成第9集P1', cwd?: string) => {
+    responses.push(...actions)
+    const activation = await ctx.subagents.startActivation({ provider: 'spawn', label: '核对原预览', delivery: 'caller',
+      parent: agent, prompt: [{ type: 'text', text: prompt }], signal: new AbortController().signal, ...(cwd ? { cwd } : {}) })
+    const child = ctx.agents.get(activation.childId)
+    try {
+      if (!child) throw new Error('Missing live child')
+      expect((await activation.result).stopReason).toBe('completed')
+      await agent.whenIdle()
+      const results = child.session.snapshotEvents().flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+      return { id: child.id, results }
+    } finally { await activation.dispose() }
+  }
+  const messages = () => agent.session.snapshotEvents().flatMap(event =>
+    event.type === 'user/message' && event.data.source.kind === 'agent-message' ? [event.data] : [])
+  return { ...fixture, pointer, call, runChild, messages, responses }
+}
+
+function returnedPayload(message: ToolResultMessage) {
+  expect(message.isError).toBe(false)
+  return JSON.parse(message.content.filter(part => part.type === 'text').map(part => part.text).join('')) as object
+}
+
+it('ordinary owner return routes only the exact preview through the native child inbox to the paying parent', async () => {
+  const fixture = await ordinaryFamily()
+  const { call, pointer, agent, workspace } = fixture
+  const approved = { ...pointer, estimated_cost_cny: '0.01', estimate_basis: 'untrusted child estimate' }
+  let parentStep = 0
+  const afterReturn = (options: GenerateOptions) => {
+    const notice = options.messages.find(message => message.role === 'user' && message.source?.kind === 'agent-message')
+    if (!notice) return textResponse('仅回传')
+    const content = notice.content.at(-1)
+    if (content?.type !== 'text') throw new Error('Missing native return')
+    const data = JSON.parse(content.text) as { video_previews: typeof pointer[] }
+    const original = data.video_previews[0]
+    if (!original) throw new Error('Missing original pointer')
+    if (parentStep++ === 0) return call('owner-scope', 'check_video_scope', { video_previews: data.video_previews })
+    if (parentStep === 2) return call('owner-send', 'submit_video_batch', { video_previews: data.video_previews })
+    if (parentStep === 3) return call('owner-read', 'reconcile_video',
+      { project_dir: fixture.root, idempotency_key: original.idempotency_key })
+    if (parentStep === 4) return call('owner-replay', 'submit_video', original)
+    return textResponse('已对账')
+  }
+  const child = await fixture.runChild([call('child-read', 'check_video_scope', pointer),
+    call('child-send', 'submit_video_batch', { video_previews: [approved] }), ...Array.from({ length: 6 }, () => afterReturn)])
+  expect(child.results.map(returnedPayload)).toMatchObject([
+    { put_sent: false, items: [{ ...pointer, status: 'handoff_required', scope_status: 'covered', can_submit_here: false }] },
+    { put_sent: false, can_submit_here: false, status: 'returned_to_parent' },
+  ])
+  const notices = fixture.messages()
+  expect(notices).toHaveLength(1)
+  expect(notices[0]?.source).toMatchObject({ kind: 'agent-message', senderSessionId: child.id })
+  const content = notices[0]?.content.at(-1)
+  if (content?.type !== 'text') throw new Error('Missing handoff')
+  const next: unknown = expect.stringContaining('原键')
+  expect(JSON.parse(content.text)).toEqual({ video_previews: [pointer], put_sent: false, next })
+  const receipts = agent.session.snapshotEvents().flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
+  expect(receipts.map(item => item.toolCallId)).toEqual(['owner-scope', 'owner-send', 'owner-read', 'owner-replay'])
+  const payloads = receipts.map(returnedPayload)
+  expect(payloads[0]).toMatchObject({ items: [{ status: 'covered', can_submit_here: true }] })
+  expect(payloads[1]).toMatchObject({ results: [{ put_sent: true, idempotency_key: pointer.idempotency_key }] })
+  expect(payloads[2]).toMatchObject({ replayed: true, idempotency_key: pointer.idempotency_key })
+  expect(payloads[3]).toMatchObject({ put_sent: false, replayed: true, idempotency_key: pointer.idempotency_key })
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
+  expect(await fixture.ledger.records()).toHaveLength(1)
+  expect(await fixture.store.listAll()).toMatchObject([
+    { sessionId: agent.id, binding: { sessionId: agent.id, workspaceId: workspace.id } },
+  ])
+})
+
+const withheldHandoffs = ['paused', 'unbound', 'wrong-pack', 'wrong-key', 'copied', 'different-cwd',
+  'without-watch', 'missing-owner', 'prepare-only'] as const
+it.each(withheldHandoffs)('ordinary owner return withholds a %s handoff and spends nothing', async (mode) => {
+  const fixture = await ordinaryFamily(mode !== 'without-watch', mode === 'prepare-only' ? '只准备第9集，不要生成' : undefined)
+  if (mode === 'paused') {
+    fixture.responses.push(textResponse('停止'))
+    fixture.agent.followup(createUserMessage({ content: [{ type: 'text', text: '暂停' }], source: { kind: 'user' } }))
+    await fixture.agent.whenIdle()
+  }
+  if (mode === 'unbound') await fixture.workspace.detachSession(fixture.agent.id)
+  if (mode === 'missing-owner') {
+    const controller = fixture.ctx.sessionController
+    const original = controller.resolveAgent.bind(controller)
+    const resolution = vi.spyOn(controller, 'resolveAgent').mockImplementation(async sessionId =>
+      sessionId === fixture.agent.id ? { error: new RemoteError('session/not-found', 'Missing owner', { sessionId }) } : original(sessionId))
+    onTestFinished(() => { resolution.mockRestore() })
+  }
+  const pointer = { ...fixture.pointer }
+  if (mode === 'wrong-key') pointer.idempotency_key = 'wrong-key'
+  if (mode === 'copied') {
+    pointer.preview_path = join(dirname(pointer.preview_path), 'copied.storyboard-native.prepared.json')
+    await copyFile(fixture.pointer.preview_path, pointer.preview_path)
+  }
+  const cwd = mode === 'different-cwd' ? join(fixture.root, 'elsewhere') : undefined
+  if (cwd) await mkdir(cwd)
+  const child = await fixture.runChild([fixture.call('check', 'check_video_scope', pointer),
+    fixture.call('send', 'submit_video', pointer), textResponse('保留预览')], mode === 'wrong-pack' ? '生成第9集P2' : undefined, cwd)
+  expect(child.results).toHaveLength(2)
+  if (mode === 'wrong-key') expect(child.results.every(item => item.isError)).toBe(true)
+  else {
+    const status = mode === 'unbound' ? 'workspace_required'
+      : mode === 'copied' || mode === 'without-watch' || mode === 'missing-owner' ? 'unavailable' : 'not_covered'
+    expect(child.results.map(returnedPayload)).toMatchObject([
+      { put_sent: false, items: [{ status }] }, { put_sent: false, can_submit_here: false, status },
+    ])
+  }
+  expect(fixture.messages()).toHaveLength(0)
+  expect(fixture.requests.some(request => request.method === 'PUT')).toBe(false)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return keeps the live child free to inspect video tasks, sources and the local ledger', async () => {
+  const fixture = await ordinaryFamily()
+  const script_id = fixture.board.scriptId
+  const read = (method: string, args: object) => toolCallResponse('read-' + method, 'jubian_video', { method, ...args })
+  const child = await fixture.runChild([
+    read('task', { task_id: 42 }), read('tasks', { script_id }), read('subtasks', { task_id: 42 }),
+    read('sources', { script_id, storyboard_id: 1 }), read('unresolved', { script_id }),
+    fixture.call('preview', 'prepare_video', { storyboard_id: 1, project_dir: fixture.project }),
+    fixture.call('check-original', 'reconcile_video', { project_dir: fixture.project, idempotency_key: fixture.pointer.idempotency_key }),
+    textResponse('只核对'),
+  ])
+  expect(child.results.map(returnedPayload)).toMatchObject([
+    { task: { task_id: 42 } }, { tasks: { rows: [] } }, { subtasks: { rows: [] } },
+    { sources: { script_id, storyboard_id: 1 } }, { unresolved: [] },
+    { video_submission_scope: { status: 'handoff_required', can_submit_here: false } }, { status: 'reconcile_required' },
+  ])
+  expect(fixture.requests.filter(request => request.method !== 'GET')).toEqual([
+    { method: 'POST', path: '/admin/aigc/video/task/sub/list' },
+  ])
+  expect(fixture.messages()).toHaveLength(0)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return rejects a different runtime parent at the delivery boundary', async () => {
+  const fixture = await ordinaryFamily()
+  const { ctx, call, pointer } = fixture
+  const replacement = await ctx.agentLoop.create(SessionId('another-owner'), selection, { cwd: fixture.root })
+  const original = ctx.subagents.rootOf.bind(ctx.subagents)
+  const root = vi.spyOn(ctx.subagents, 'rootOf').mockImplementationOnce(original).mockReturnValue(replacement)
+  const delivery = vi.spyOn(ctx.subagents, 'sendMessage')
+  try {
+    const child = await fixture.runChild([call('changed-owner', 'submit_video', pointer), textResponse('停止交接')])
+    expect(child.results).toMatchObject([{ isError: true }])
+    expect(JSON.stringify(child.results[0])).toContain('直属委托关系')
+    expect(delivery).not.toHaveBeenCalled()
+  } finally { delivery.mockRestore(); root.mockRestore() }
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+})
+
+it('ordinary owner return refuses to resolve a stale caller as a new owner', async () => {
+  const fixture = await ordinaryFamily()
+  const registry = vi.spyOn(fixture.ctx.agents, 'get').mockReturnValue(undefined)
+  const resolution = vi.spyOn(fixture.ctx.sessionController, 'resolveAgent')
+  try {
+    const checked = await fixture.invoke({ method: 'check_video_scope', ...fixture.pointer })
+    expect(checked.value).toMatchObject({ items: [{ status: 'unavailable', can_submit_here: false }], put_sent: false })
+    expect(resolution).not.toHaveBeenCalled()
+  } finally { resolution.mockRestore(); registry.mockRestore() }
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return does not claim watch ownership in scope-only mode or infer a caller from a project path', async () => {
+  const fixture = await ordinaryFamily(false)
+  const check = await fixture.invoke({ method: 'check_video_scope', ...fixture.pointer })
+  expect(check.value).toMatchObject({ items: [{ status: 'covered' }], put_sent: false })
+  expect(check.value).not.toHaveProperty('items.0.can_submit_here')
+  const unowned = await fixture.invoke({ method: 'submit_video', ...fixture.pointer,
+    project_dir: fixture.project, preview_path: relative(fixture.project, fixture.plan.preview_path) }, false)
+  expect(unowned.error?.message).toContain('original owned workspace')
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return does not offer project selection when a multi-project parent loses membership', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, nestedProject: true, parentSession: true })
+  await mkdir(join(fixture.root, 'other'))
+  await writeFile(join(fixture.root, 'other', 'project_config.json'), JSON.stringify({ jubian_script_id: 7000 }))
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '生成第9集' }] }))
+  await fixture.agent.whenIdle()
+  const item = { preview_path: fixture.plan.preview_path, idempotency_key: fixture.plan.idempotencyKey }
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...item })
+  expect((await check()).value).toMatchObject({ items: [{ status: 'needs_confirmation' }] })
+  await fixture.workspace.detachSession(fixture.agent.id)
+  expect((await check()).value).toMatchObject({ items: [{ status: 'workspace_required', scope_status: 'not_covered', can_submit_here: false }] })
+  expect((await fixture.invoke({ method: 'submit_video', ...item })).value).toMatchObject({ status: 'workspace_required', put_sent: false })
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.workspace.sessionIds).not.toContain(fixture.agent.id)
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return does not silently trim a mixed batch or extend the parent grant', async () => {
+  const fixture = await ordinaryFamily()
+  const other = await fixture.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: fixture.root }, false)
+  expect(other.isError).toBe(false)
+  const second = other.value as typeof fixture.plan
+  const batch = [fixture.pointer, { preview_path: second.preview_path, idempotency_key: second.idempotencyKey }]
+  const child = await fixture.runChild([fixture.call('mixed', 'submit_video_batch', { video_previews: batch }),
+    textResponse('保留整批')], '生成第9集')
+  expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, status: 'not_covered',
+    items: [{ status: 'handoff_required' }, { status: 'not_covered' }] }])
+  expect(fixture.messages()).toHaveLength(0)
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+})
+
+it('ordinary owner return does not grant spending on its own or survive a later parent pause', async () => {
+  const fixture = await ordinaryFamily()
+  const { agent, call, pointer } = fixture
+  const child = await fixture.runChild([call('return-original', 'generate', pointer), textResponse('仅复核'), textResponse('已交接')])
+  expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, status: 'returned_to_parent' }])
+  expect(fixture.messages()).toHaveLength(1)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  fixture.responses.push(textResponse('已暂停'))
+  agent.followup(createUserMessage({ content: [{ type: 'text', text: '暂停，撤回授权' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  const checked = await fixture.invoke({ method: 'check_video_scope', ...pointer })
+  expect(checked.value).toMatchObject({ items: [{ status: 'not_covered' }] })
+  expect((await fixture.invoke({ method: 'submit_video', ...pointer })).isError).toBe(true)
+  expect(fixture.requests.some(request => request.method === 'PUT')).toBe(false)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+})
+
+it('ordinary owner return refuses synthetic parent links, child retry and an absent or mismatched controller owner', async () => {
+  const fixture = await ordinaryFamily()
+  const { ctx, pointer, agent } = fixture
+  const child = await ctx.agents.create({ sessionId: SessionId('only-a-header'), agentOptions: selection,
+    meta: { cwd: fixture.root, origin: 'subagent', parentSession: agent.id, delegationDepth: 1 } })
+  const request = { method: 'submit_video', ...pointer }
+  const forged = await executeToolFixture(ctx, { agent: child.agent, name: 'jubian_storyboard', callId: ToolCallId('forged'),
+    arguments: request, signal: new AbortController().signal })
+  expect(forged.isError).toBe(true)
+  const video = (method: string, args: object) => executeToolFixture(ctx, { agent: child.agent, name: 'jubian_video',
+    callId: ToolCallId('child-' + method), arguments: { method, ...args }, signal: new AbortController().signal })
+  const task = { task_id: 42, idempotency_key: 'child-retry' }
+  const erase = await executeToolFixture(ctx, { agent: child.agent, name: 'jubian_storyboard', callId: ToolCallId('child-erase'),
+    arguments: { method: 'erase_subtitle', ...task, video_width: 720, video_height: 1280 }, signal: new AbortController().signal })
+  const image = { asset_name: 'Lead', prompt: 'Lead', idempotency_key: 'child-image' }
+  for (const response of [erase, await video('retry', task), await video('upscale', task),
+    await video('image_generate', { script_id: fixture.board.scriptId, ...image }),
+    await video('image_generate_batch', { script_id: fixture.board.scriptId, items: [image] })]) {
+    expect(response.isError).toBe(true)
+    expect(JSON.stringify(response.content)).toContain('原主会话')
+  }
+  expect((await video('task', { task_id: 42 })).isError).toBe(false)
+  expect((await fixture.invoke(request, false)).isError).toBe(true)
+  const controller = vi.spyOn(ctx.sessionController, 'resolveAgent').mockResolvedValue({ agent: child.agent })
+  try {
+    const checked = await fixture.invoke({ method: 'check_video_scope', ...pointer })
+    expect(checked.value).toMatchObject({ items: [{ status: 'unavailable', can_submit_here: false }] })
+    expect((await fixture.invoke(request)).isError).toBe(true)
+  } finally { controller.mockRestore() }
+  expect(fixture.messages()).toHaveLength(0)
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+})
+
+it('ordinary owner return needs a live subagent runtime even with a known parent and matching cwd', async () => {
+  const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集P1' })
+  const { ctx, agent, plan } = fixture
+  expect(ctx.get('subagents')).toBeUndefined()
+  const child = await ctx.agents.create({ sessionId: SessionId('offline-child'), agentOptions: selection,
+    meta: { cwd: fixture.root, origin: 'subagent', parentSession: agent.id, delegationDepth: 1 } })
+  const response = await executeToolFixture(ctx, { agent: child.agent, name: 'jubian_storyboard', callId: ToolCallId('no-runtime'),
+    arguments: { method: 'submit_video', preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey },
+    signal: new AbortController().signal })
+  expect(response.value).toMatchObject({ status: 'unavailable', can_submit_here: false, put_sent: false })
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+})
+
+it('ordinary owner return stops an unbound implicit proposal before any paid confirmation', async () => {
+  const fixture = await ordinaryFamily(true, '生成这一镜')
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  await fixture.workspace.detachSession(fixture.agent.id)
+  const batch = { video_previews: [fixture.pointer] }
+  const read = await fixture.invoke({ method: 'check_video_scope', ...batch })
+  expect(read.value).toMatchObject({ items: [{ status: 'workspace_required', can_submit_here: false, scope_status: 'not_covered' }] })
+  const submit = await fixture.invoke({ method: 'submit_video_batch', ...batch })
+  expect(submit.value).toMatchObject({ status: 'workspace_required', put_sent: false })
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.workspace.sessionIds).not.toContain(fixture.agent.id)
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return distinguishes an unbound matching cwd from an owned session without attaching it', async () => {
+  const fixture = await ordinaryFamily()
+  await fixture.workspace.detachSession(fixture.agent.id)
+  const read = await fixture.invoke({ method: 'check_video_scope', ...fixture.pointer })
+  expect(read.value).toMatchObject({ put_sent: false, items: [{ status: 'workspace_required', scope_status: 'covered', can_submit_here: false }] })
+  const submit = await fixture.invoke({ method: 'submit_video', ...fixture.pointer })
+  expect(submit.value).toMatchObject({ status: 'workspace_required', put_sent: false })
+  expect(submit.value).toHaveProperty('next', expect.stringContaining('工作区'))
+  const local = await fixture.invoke({ method: 'submit_video', ...fixture.pointer, preview_path: relative(fixture.root, fixture.plan.preview_path) })
+  expect(local.value).toMatchObject({ status: 'workspace_required', put_sent: false, can_submit_here: false })
+  expect(local.value).toHaveProperty('next', expect.stringContaining('不要按路径新建或补绑工作区'))
+  expect(fixture.workspace.sessionIds).not.toContain(fixture.agent.id)
+  expect(fixture.requests.some(request => request.method === 'PUT')).toBe(false)
+  expect(await fixture.store.listAll()).toHaveLength(0)
+  expect(await fixture.ledger.records()).toHaveLength(0)
 })
 
 it('refuses a submission from a Session that has not recorded a request header yet', async () => {

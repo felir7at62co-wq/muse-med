@@ -875,6 +875,34 @@ it('keeps a spoken project ceiling through status checks, restart and a narrower
   expect(state('生成第11集，预算上限2.05元').grant).toMatchObject({ maxCents: 205 })
 })
 
+it('keeps a current-episode ceiling separate from project exposure through restart and narrowing', () => {
+  const original = state('生成第11集，本集最多6元')
+  expect(original.grant).toMatchObject({ first: 11, last: 11, pack: null, episodeBudgetCents: 600 })
+  expect(original.grant).not.toHaveProperty('maxCents')
+  expect(canOfferPreview(original, { ...board, episode: 11 })).toBe(false)
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(original)))
+  const next = state('生成第11集P2，这集预算上限8元', restored)
+  expect(next.grant).toMatchObject({ pack: 2, episodeBudgetCents: 600 })
+  expect(state('生成第11集P2，这集最多2.05元', next).grant).toMatchObject({ episodeBudgetCents: 205 })
+  expect(state('生成第11集，本集最多6元', state('生成第11集，最多3元')).grant)
+    .toMatchObject({ maxCents: 300, episodeBudgetCents: 600 })
+  expect(state('生成第11集，使用 demo-video / 720p 设置，这集最多6元').grant)
+    .toMatchObject({ episodeBudgetCents: 600, model: { modelId: 'demo-video', resolution: '720p' } })
+  expect(state('生成第11集，这集预算6元').grant).toMatchObject({ episodeBudgetCents: 600 })
+  expect(state('生成第11集，本批最多6元', restored).grant).toBeNull()
+})
+
+it('does not guess a batch, project or episode from a conflicting scoped ceiling', () => {
+  for (const text of ['生成第11集，本批最多6元', '生成第11至12集，这集最多6元', '生成第11集，本集最多0元',
+    '生成第11集，本集最多6元，这集最多8元', '生成第11集，本集最多6元，最多8元', '生成第11集，最多6元，这集最多8元',
+    '生成第11集，本集最多6美元', '生成第11集，这集最多6元可以吗？', '这集最多6元', '生成第11集第2镜，本集最多6元',
+    '生成第11、11集，本集最多6元']) {
+    const current = state(text)
+    expect(current.grant, text).toBeNull()
+    expect(canOfferPreview(current, { ...board, episode: 11, pack: 1 }), text).toBe(false)
+  }
+})
+
 it('never drops unresolved quantity, cost, conflicting targets or conditions into a whole-episode proposal', () => {
   for (const text of ['生成第11集，只做第2个分包和第3个分包', '生成第11集，最多3块半', '生成第11集，最多0块',
     '生成第11集，最多3块，最多5块', '生成第11集，只做第0个分包', '生成第11集P2，只做第1个分包',

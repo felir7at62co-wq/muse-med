@@ -35,6 +35,13 @@ describe('orderedCards', () => {
     }
   })
 
+  it('checks the frozen provider episode independently of the pack name and other episodes', () => {
+    expect(orderedCards([other, second, first], 7, 11, 410)).toEqual([91, 24])
+    expect(orderedCards([other, second, first], 7, 11, 411)).toBeUndefined()
+    expect(orderedCards([first], 7, 11, null)).toBeUndefined()
+    expect(orderedCards([first, { ...other, episodeId: 410 }], 7, 11, 410)).toBeUndefined()
+  })
+
   it.each([
     { id: 91 }, { id: '91' }, { id: 0 }, { id: true }, { scriptId: 8 }, { scriptId: undefined },
     { episodeId: undefined }, { episodeCount: null }, { episodeId: 411 }, { episodeCount: -1 },

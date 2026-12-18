@@ -624,6 +624,10 @@ submit -> receive the accepted task id -> do other work -> re-read subtasks
 <a id="original-key-video-recovery"></a>
 ### 原 key 视频恢复
 
+普通制作中，`check_video_scope` 分别核对制作范围与提交主体。子会话收到 `handoff_required` 时可用提交工具回传已核实的预览路径与原键。`returned_to_parent` 表示已回传、未下单。父会话提交前还要核对最新指令、已有订单、工作区、版本和价格。`workspace_required` 表示仅凭目录相符不能确认归属。
+
+按镜头制作时，将 `shot_scope.requested` 与 `preview_markers`、当前卡核对。`selection.shot` 是镜号，不是包号。重新准备预览前先按原键对账。明确指定的单集上限按平台分集 ID 核算，计入该集已有实扣与预留，不能提高项目上限。
+
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` 只读取原始已记录提交。它核对项目、冻结预览与请求指纹，并排除提交前已经存在的任务。旧记录缺少恢复元数据时保持未知；恢复不会发明 key、发送生成 PUT 或新增预算预留。
 
 v2 归属索引全零时，Muse 在写锁内核对原任务成功回执、已受理的付费记录和归属，并对照索引完整长度或仍可读的 v1 键清单。核对通过后先备份损坏字节，再恢复索引。v2 缺失且 v1 全零、JSON 损坏或历史不全时，暂停新付费提交并保留记录供核对。两份索引都丢失但仍有检查点时，原任务可继续只读回查，待核清归属后再恢复新付款。迁移旧检查点时，可能已发送但缺少预留记录的键会暂停所属项目的新付款。项目仍未知时，暂停各项目的新付款，直到核清归属。

@@ -21,9 +21,11 @@ function logicalSlot(title: string, named: ReturnType<typeof namedVideoPack>): s
  * @param rows - Complete project storyboard inventory from productionRows, never just the proposed previews.
  * @param scriptId - Positive provider project ID.
  * @param episode - Positive displayed episode number, not the provider episode ID.
+ * @param providerEpisodeId - For a scoped ceiling, the matching frozen provider ID, or null if unverified.
  * @returns All target card IDs in contiguous zero- or one-based order, or undefined for absent or ambiguous evidence.
  */
-export function orderedCards(rows: readonly Record<string, unknown>[], scriptId: number, episode: number): number[] | undefined {
+export function orderedCards(rows: readonly Record<string, unknown>[], scriptId: number, episode: number,
+  providerEpisodeId?: number | null): number[] | undefined {
   if (!Number.isSafeInteger(scriptId) || scriptId < 1 || !Number.isSafeInteger(episode) || episode < 1) return
   const cardIds = new Set<number>()
   const episodeIds = new Map<number, number>()
@@ -44,6 +46,7 @@ export function orderedCards(rows: readonly Record<string, unknown>[], scriptId:
     const title = typeof row.storyboardName === 'string' ? row.storyboardName.trim() : ''
     const named = namedVideoPack(title)
     if (episodeCount !== episode && named.episode !== episode) continue
+    if (providerEpisodeId !== undefined && providerEpisodeId !== episodeId) return
     if (named.episode !== null && named.episode !== episodeCount) return
     const slot = logicalSlot(title, named)
     const order = inventoryInteger(row.sortOrder, 0)
