@@ -43,6 +43,13 @@ async function ledger() {
 }
 const ctx = new Context()
 
+it('rejects a damaged project authorization directory during read-only validation', async () => {
+  const root = await ledger()
+  await writeFile(join(root, 'video-intent-projects'), 'damaged ledger')
+  await expect(assertPaidVideoIntent(ctx, projection(permanent), operator, board, root, undefined, false))
+    .rejects.toThrow('无法读取项目制作授权目录')
+})
+
 it('accepts an explicit immediate action, not a held, malformed or contradictory one', () => {
   expect(state('不要只准备，直接生成第8集第2包').grant).toMatchObject({ first: 8, last: 8, pack: 2 })
   for (const phrase of ['不要仅准备', '仅准备，等我确认再生成第8集', '生成第8集第2给我看看',
