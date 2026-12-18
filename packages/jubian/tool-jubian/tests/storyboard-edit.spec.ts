@@ -508,6 +508,23 @@ describe('storyboard editing in place', () => {
     expect(writes()).toEqual([])
   })
 
+  it.each(['first', 'second'])('accepts the explicitly chosen %s preview and keeps the other without writing it after a save',
+    async (choice) => {
+      const marker = await preview({ prompt: '@[角色甲-居家西装-深色](lead)停在门口' })
+      const dialogue = await preview({ prompt: '@[阿舟](lead)说：“请换上浅色居家西装。”' })
+      expect(marker.status).toBe('needs_reselect')
+      expect(dialogue.status).toBe('ready')
+      const approved = choice === 'first' ? marker : dialogue
+      const stale = choice === 'first' ? dialogue : marker
+      expect(await apply(approved)).toMatchObject({
+        status: choice === 'first' ? 'needs_reselect' : 'applied', paid_requests: 0,
+      })
+      await expect(apply(stale)).rejects.toThrow(/Stale/)
+      expect(JSON.parse(await readFile(String(stale.preview_path), 'utf8'))).toMatchObject({ fingerprint: stale.fingerprint })
+      expect(await apply(approved)).toMatchObject({ status: 'replayed', items: [{ verified_readback: true }] })
+      expect(writes()).toHaveLength(1)
+    })
+
   it('never sends a claimed edit again after unknown transport result', async () => {
     const plan = await preview({ name: 'edited' })
     onPut = () => { throw new Error('timeout') }

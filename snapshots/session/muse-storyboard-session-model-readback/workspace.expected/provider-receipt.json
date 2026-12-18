@@ -1,8 +1,8 @@
 {
   "catalogue_reads": 2,
-  "storyboard_reads": 1,
-  "subject_reads": 1,
-  "parent_reads": 1,
+  "storyboard_reads": 2,
+  "subject_reads": 2,
+  "parent_reads": 2,
   "mutation_requests": 0,
   "generation_requests": 0
 }

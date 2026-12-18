@@ -359,6 +359,45 @@ it.each(['formal', 'candidate'] as const)('sends only the current %s serial epis
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
+  it('keeps a renamed look blocked until both saved image lists bind its registered parent', async () => {
+    const rows = SUBJECT_ROWS.map((row, index) => ({ ...row, assetType: 1,
+      assetName: index ? '角色甲-居家西装-浅色' : '角色甲-居家西装-深色' }))
+    const original = [{ ...MATERIALS[0]!, fileName: rows[0]!.assetName }]
+    const prompt = '@[角色甲-居家西装-浅色](lead) 坐在窗前。'
+    const saved = { ...MODEL_CONFIG, prompt: prompt.replace('浅色', '深色'), materialList: original }
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {},
+      storyboard: { ...STORYBOARD, storyboardMaterialList: original,
+        modelConfig: JSON.stringify(saved) },
+      subjectPage: () => ({ total: rows.length, rows }) }
+    const client = clientFor(provider)
+    const args = { storyboard_id: 916953, project_dir: await project() }
+    const limits = { concurrency: 1, maxItems: 1 }
+    const edit = await storyboardEditMethod(client, ledger, { method: 'edit_preview',
+      ...args, script_id: 2708, changes: { prompt } }, limits)
+    expect(edit.status).toBe('needs_reselect')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await storyboardEditMethod(client, ledger, { method: 'edit_apply', project_dir: args.project_dir,
+      script_id: 2708, preview_path: String(edit.preview_path), idempotency_key: String(edit.fingerprint) }, limits))
+      .toMatchObject({ status: 'needs_reselect', items: [{ verified_readback: true }] })
+    const select = (asset_id: number) => selectAssetsMethod(client, ledger, {
+      storyboard_id: args.storyboard_id, selections: [{ material_key: 'lead', asset_id }],
+    })
+    await expect(prepareVideoMethod(client, ledger, args)).rejects.toThrow('服装标记')
+    await expect(select(81285)).rejects.toThrow('服装标记')
+    expect(putCalls(provider)).toHaveLength(1)
+    provider.subjectPage = () => ({ total: 1, rows: [rows[0]] })
+    await expect(prepareVideoMethod(client, ledger, args)).rejects.toThrow('素材标记已修改')
+    provider.subjectPage = () => ({ total: rows.length, rows })
+    expect(await select(83670)).toMatchObject({ status: 'applied', paid_requests: 0,
+      verification: { source_matches: { storyboardMaterialList: true, 'modelConfig.materialList': true } },
+      verified_readback: [{ materialKey: 'lead', materialAssetId: '83670' }] })
+    expect(await select(83670)).toMatchObject({ status: 'already_applied' })
+    expect(await prepareVideoMethod(client, ledger, args)).toMatchObject({
+      assetSummary: { orderedAssets: [{ materialKey: 'lead', materialAssetId: 83670 }] },
+    })
+    expect(putCalls(provider).map(call => call.body?.isGenerate)).toEqual([0, 0])
+  })
+
   it('keeps a first-match choice off the card until its look is corroborated and preserves the saved choice on retry', async () => {
     const rows = SUBJECT_ROWS.map((row, index) => ({ ...row, assetName: index ? '全剧｜角色｜角色甲·家居版' : '全剧｜角色｜角色甲·晚装版' }))
     const card = { ...STORYBOARD, storyboardMaterialList: [], modelConfig: { ...MODEL_CONFIG, prompt: '@[角色甲](lead)' } }

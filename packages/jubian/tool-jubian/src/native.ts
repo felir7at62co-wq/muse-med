@@ -28,7 +28,7 @@ import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
-import { reviewCostumeSelection } from './costume-selection.ts'
+import { checkCostumeMarkers, reviewCostumeSelection } from './costume-selection.ts'
 import { basename, join, resolve, sep } from 'node:path'
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianResponse } from '@deepseek-ai/dsh-jubian'
 import { centsOf, checkBudget, JubianError, readEpisodeVideoLimits, readEpisodeVideoReservations } from '@deepseek-ai/dsh-jubian'
@@ -425,10 +425,10 @@ async function storyboardSnapshot(client: JubianClient, storyboardId: number): P
  * remains a file reference and has no character-image parent to resolve.
  * @param client - Jubian transport.
  * @param storyboardId - The storyboard to prepare.
- * @returns The live storyboard and its uniquely keyed, enriched parent assets.
+ * @returns The live storyboard, its verified parents and the project picker used to check named looks.
  */
 async function loadLiveInputs(client: JubianClient, storyboardId: number):
-Promise<{ storyboard: Record<string, unknown>; assets: Record<string, unknown>[] }> {
+Promise<{ storyboard: Record<string, unknown>; assets: Record<string, unknown>[]; rows: Record<string, unknown>[] }> {
   const storyboard = await preflightRead('storyboard_read', () => storyboardSnapshot(client, storyboardId))
   assertImageReferenceConsistency(storyboard)
   const scriptId = positiveInteger(storyboard.scriptId)
@@ -507,7 +507,7 @@ Promise<{ storyboard: Record<string, unknown>; assets: Record<string, unknown>[]
     Object.assign(asset, resolveMaterialChannelIds(row, asset))
   }
   return { storyboard: resolved ? { ...storyboard, storyboardMaterialList: orderedMaterials } : storyboard,
-    assets: [...byId.values()] }
+    assets: [...byId.values()], rows }
 }
 
 /**
@@ -581,6 +581,8 @@ Promise<NativeVideoPreview> {
   try {
     const preview = buildNativeVideoPreview({ storyboard, assets, models, createdAt })
     const saved = object(typeof storyboard.modelConfig === 'string' ? JSON.parse(storyboard.modelConfig) : storyboard.modelConfig)
+    checkCostumeMarkers(preview.scriptId, inputs.rows, String(saved.prompt), preview.assetSummary.orderedAssets
+      .map(asset => ({ material_key: asset.materialKey, asset_id: asset.materialAssetId })))
     if (isHappyWan480p(saved)) {
       const model = resolveVideoModel(models, saved)
       assertStoryboardBindings(storyboard, model)
