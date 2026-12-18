@@ -39,6 +39,24 @@ function isOrder(prefix: string, suffix: string): boolean {
   return actions === 1
 }
 
+/**
+ * Parse an inclusive pack interval attached to one explicit episode, never a count or a list.
+ * @param text - Normalized operator message without outer quotation marks.
+ * @returns A bounded selection only when the entire instruction is accounted for.
+ */
+export function packIntervalOrder(text: string): (Omit<Selection, 'pack'> & { pack: { first: number; last: number } }) | undefined {
+  if (text.length > 4096) return
+  const order = text.trim().replace(/[。.!！]$/u, '').replace(/\s+/gu, ' ')
+  const episodeLabel = /(?:第? *(\d+) *集|(?:EP|episode) *(\d+)) *(?:[-_] *)?(?:的 *)?(?:从 *)?/u
+  const numbered = /P *(\d+) *(?:到|至|[-–—~]|through|to) *P? *(\d+)/u
+  const chinesePacks = /第 *(\d+) *(?:包 *)?(?:到|至|[-–—~]) *第? *(\d+) *包/u
+  const match = new RegExp(episodeLabel.source + '(?:' + numbered.source + '|' + chinesePacks.source + ')', 'iu').exec(order)
+  if (!match || !isOrder(order.slice(0, match.index), order.slice(match.index + match[0].length))) return
+  const episode = Number(match[1] ?? match[2]), first = Number(match[3] ?? match[5]), last = Number(match[4] ?? match[6])
+  if (![episode, first, last].every(value => Number.isSafeInteger(value) && value > 0) || last < first) return
+  return { kind: 'episodes' as const, first: episode, last: episode, pack: { first, last } }
+}
+
 const trialResult = /(?:[,;。]\s*)?(?:给我|让我|我先?)?(?:看看|瞧瞧|[看瞧]1?[下眼]|看(?=效果))(?:实际|最终)?(?:效果|成片|成效)?(?:吧|哈|再说)?$/u
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
 const hold = /^(?:都)?(?:先|暂时|暂且)?(?:(?:别|不|不要|不用|勿)(?:动|做|生成|提交|开工|制作|跑)|暂缓|放着|等我(?:说|确认|通知)|只(?:更新|改|修改)(?:视频包|分镜))$/u
