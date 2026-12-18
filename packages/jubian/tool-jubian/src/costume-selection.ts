@@ -18,7 +18,8 @@ const compact = (name: string) => name.normalize('NFKC').replace(/\s+/gu, '')
  * @returns Confirmed explicit keys and roles from qualified character names.
  * @throws {JubianError} If a registered look on a key contradicts the bound parent.
  */
-export function checkCostumeMarkers(scriptId: number, rows: Row[], prompt: string, selections: SubjectSelectionRequest[]) {
+export function checkCostumeMarkers(scriptId: number, rows: Row[], prompt: string,
+  selections: SubjectSelectionRequest[]): { roles: Map<number, string>; explicit: Set<string> } {
   const roles = new Map<number, string>()
   const parents = new Map<string, Set<number>>()
   for (const row of rows) {

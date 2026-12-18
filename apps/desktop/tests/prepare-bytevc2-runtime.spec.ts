@@ -9,6 +9,7 @@ import { zipSync } from 'fflate'
 import { afterEach, expect, it, vi } from 'vitest'
 import { bytevc2RuntimeFilename, prepareBytevc2Runtime, smokeBytevc2Runtime, validateBytevc2RuntimeLock,
   verifyPreparedBytevc2Runtime, type Bytevc2Target } from '../scripts/prepare-bytevc2-runtime.ts'
+import * as mediaResources from '../scripts/media-resources.ts'
 
 const { smoke } = vi.hoisted(() => ({ smoke: vi.fn(() => ({
   status: 0, signal: null, error: undefined, stdout: ' V....D bvc2 decoder\n V....D libx264 encoder\n', stderr: '',
@@ -105,6 +106,24 @@ it.each([403, 503])('keeps original failure for HTTP %i and never substitutes an
   await expect(prepareBytevc2Runtime(options)).rejects.toThrow(`HTTP ${status}`)
   expect(request).toHaveBeenCalledTimes(1)
   expect(smoke).not.toHaveBeenCalled()
+})
+
+it.each([404, 410, 403, 503, undefined])('uses the replacement Mac carrier only when the old one is removed (%s)', async (status) => {
+  const options = await fixture()
+  const removed = Object.assign(new Error('original release removed'), { mediaHttpStatus: 404 })
+  const carrierError = status === undefined ? new Error('cached carrier checksum mismatch')
+    : Object.assign(new Error(`carrier HTTP ${status}`), { mediaHttpStatus: status })
+  const obtain = vi.spyOn(mediaResources, 'obtain').mockRejectedValueOnce(removed)
+    .mockResolvedValueOnce('/verified/windows-carrier').mockRejectedValueOnce(carrierError)
+    .mockRejectedValueOnce(new Error('replacement carrier rejected'))
+  try {
+    const fallback = status === 404 || status === 410
+    await expect(prepareBytevc2Runtime(options)).rejects.toThrow(fallback ? 'replacement carrier rejected' : carrierError.message)
+    expect(obtain.mock.calls.map(([resource]) => resource.filename)).toEqual([
+      options.lock.targets[options.target].archive.filename, 'muse-med-1.3.8-win-x64.exe',
+      'hongguo-downloader-9.9.2-mac-arm64.zip', ...(fallback ? ['hongguo-downloader-10.0-mac-arm64.zip'] : []),
+    ])
+  } finally { obtain.mockRestore() }
 })
 
 it('does not hide a changed cached source behind a recovery payload', async () => {
