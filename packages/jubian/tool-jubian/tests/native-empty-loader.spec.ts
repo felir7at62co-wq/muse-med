@@ -41,6 +41,44 @@ async function mountedNativeTools(options: { baseUrl?: string } = {}) {
   return { ctx, home, ledgerRoot }
 }
 
+it('keeps login reads separate from a NUL journal and refuses free card writes without reaching HTTP', async () => {
+  const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+    new Response(JSON.stringify({ code: 200, rows: [], total: 0 })))
+  onTestFinished(() => { transport.mockRestore() })
+  const { ctx, home, ledgerRoot } = await mountedNativeTools({ baseUrl: 'https://ledger-check.invalid/prod-api' })
+  try {
+    const journal = join(ledgerRoot, '2026-09-01.ndjson')
+    await mkdir(ledgerRoot, { recursive: true })
+    await writeFile(journal, Buffer.alloc(32))
+    const adapter = new MockAdapter([
+      toolCallResponse('login-check', 'jubian_catalog', { method: 'auth' }),
+      toolCallResponse('read-orders', 'jubian_video', { method: 'unresolved' }),
+      toolCallResponse('save-card', 'jubian_storyboard', { method: 'save', storyboard_id: 10, idempotency_key: 'save-card' }),
+      toolCallResponse('create-card', 'jubian_storyboard', { method: 'create', script_id: 7,
+        body: { scriptId: 7, episodeId: 3, storyboardName: 'Scene 1', sortOrder: 0 }, idempotency_key: 'create-card' }),
+      textResponse('Stop and reconcile the original records.'),
+    ])
+    ctx.llm.registerAdapter(['mock'], adapter)
+    const agent = await ctx.agentLoop.create(SessionId('ledger-check'), { provider: 'mock', model: 'mock' }, { cwd: home })
+    agent.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Check the connection and the failed storyboard writes.' }] }))
+    await agent.whenIdle()
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    expect(results).toHaveLength(4)
+    expect(JSON.stringify(results[0]?.data.message.content)).toContain('read_access_confirmed')
+    for (const result of results.slice(1)) {
+      expect(result.data.message.isError).toBe(true)
+      expect(result.data.error).toMatchObject({ name: 'HarnessError', code: 'JUBIAN_LEDGER_INTEGRITY' })
+      const content = JSON.stringify(result.data.message.content)
+      expect(content).toContain('daily/2026-09-01.ndjson')
+      expect(content).toContain('NUL; line=1; line_start_byte=0; byte_offset=0; bytes=32; sha256_prefix=66687aadf862bd77')
+      expect(content).not.toMatch(/unexpected token|\\u0000|mock-token|no outstanding|没有未完成/iu)
+    }
+    expect(transport.mock.calls.map(([, request]) => request?.method)).toEqual(['GET'])
+    expect(await readFile(journal)).toEqual(Buffer.alloc(32))
+  } finally { await ctx.fiber.dispose() }
+})
+
 it('records the empty-subject diagnostic without ledger or HTTP side effects', async () => {
   const { ctx, home, ledgerRoot } = await mountedNativeTools()
   const noNetwork = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected provider request'))

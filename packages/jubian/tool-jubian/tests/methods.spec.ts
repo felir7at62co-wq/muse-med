@@ -2391,6 +2391,24 @@ describe('jubian_storyboard', () => {
     expect(calls).toEqual([])
   })
 
+  it.each(['create', 'create_batch'] as const)('separates a damaged local %s body from ledger and HTTP failures', async (method) => {
+    const bodyPath = join(root, 'private-body.json')
+    const { client, calls } = stubClient(() => 1)
+    const item = { idempotency_key: 'test', body_path: bodyPath }
+    const args = method === 'create' ? { method, ...item } : { method, script_id: 2708, storyboards: [item] }
+    await expect(storyboardMethod(client, ledger, args)).rejects.toThrow('Cannot read storyboard body: local')
+    for (const data of [Buffer.from('{"private":"\0'), Buffer.from([255])]) {
+      await writeFile(bodyPath, data)
+      const error = await storyboardMethod(client, ledger, args).catch((failure: unknown) => failure)
+      expect(error).toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(String(error)).toContain('body_path')
+      expect(String(error)).toContain(data.length === 1 ? 'strict UTF-8' : 'NUL; byte_offset=12')
+      expect(String(error)).not.toMatch(/private|JUBIAN_LEDGER|Jubian HTTP/)
+    }
+    expect(calls).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
   it('refuses a direct creation with conflicting sources and unsupported methods', async () => {
     const { client, calls } = stubClient(() => null)
     await expect(storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'both', body: createBody,

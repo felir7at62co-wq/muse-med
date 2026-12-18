@@ -337,7 +337,12 @@ export class JubianClient {
         body: parsed === undefined ? describeUnparsed(text, bytes) : redactForDump(parsed) })
     }
     const responseEvidence = { httpStatus: response.status, applicationCode: reading.code, responseSha256: response_sha256 }
-    if (reading.problem !== null) throw new JubianError('CONTRACT_CHANGED', reading.problem, responseEvidence)
+    if (reading.problem !== null) {
+      const route = admitted.path.split('?')[0]?.replace(/\/\d+$/u, '/:id')
+      const known = route && /^\/aigc\/(?:storyboard(?:\/(?:list|:id))?|(?:material|script|episode)\/list|asset\/:id)$/u.test(route)
+      const source = parsed === undefined ? `Jubian HTTP ${response.status} ${admitted.method}${known ? ' ' + route : ''}: ` : ''
+      throw new JubianError('CONTRACT_CHANGED', source + reading.problem, responseEvidence)
+    }
     if (reading.code !== null) {
       const failure = failureForEnvelopeCode(reading.code)
       if (failure !== null) {

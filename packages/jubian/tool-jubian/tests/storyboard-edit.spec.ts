@@ -405,10 +405,35 @@ it.each(['content', 'member-order', 'ledger-io'] as const)('stops before PUT whe
       await appendFile(join(root, 'ledger', files.find(file => file.endsWith('.ndjson'))!), 'invalid ledger JSON\n')
     }
   }
-  expect(await apply(plan)).toMatchObject({ status: 'partial', items: [{ status: 'stale', verified_readback: false,
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'partial', items: [{ status: 'stale', verified_readback: false,
     ...(change === 'content' ? {} : { error: change === 'member-order' ? 'CONTRACT_CHANGED' : 'REQUEST_OR_READBACK_FAILED' }),
+    ...(change === 'ledger-io' ? { ledger_error: { code: 'JUBIAN_LEDGER_INTEGRITY', write_started: false } } : {}),
   }] })
+  if (change === 'ledger-io') expect(JSON.stringify(result)).toContain('line=2')
   expect(writes()).toEqual([])
+})
+
+it('does not treat an interrupted receipt as a failed PUT or resend after restoring the complete intent', async () => {
+  const plan = await preview({ name: 'edited' })
+  let journal = ''
+  let backup = ''
+  onPut = async () => {
+    journal = (await ledger.files())[0]!
+    backup = await readFile(journal, 'utf8')
+    await appendFile(journal, Buffer.alloc(14))
+  }
+  const settle = vi.spyOn(ledger, 'settle')
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'partial', items: [{ status: 'unknown',
+    ledger_error: { code: 'JUBIAN_LEDGER_INTEGRITY', write_started: true } }] })
+  expect(JSON.stringify(result)).toMatch(/stage=settle.*NUL.*line=3/)
+  expect(settle).toHaveBeenCalledTimes(1)
+  expect(await readFile(journal)).toEqual(Buffer.concat([Buffer.from(backup), Buffer.alloc(14)]))
+  await expect(apply(plan)).rejects.toThrow('NUL')
+  await writeFile(journal, backup)
+  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [{ status: 'applied', verified_readback: true }] })
+  expect(writes()).toHaveLength(1)
 })
 
 it('keeps an accepted write unknown when its replacement provider fails during readback', async () => {

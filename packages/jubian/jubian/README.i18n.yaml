@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/jubian/jubian/README.md
 /:
-  en: be63514c5c9acb81
-  zh: cd04426fca84b8ab
+  en: 08b8ce42673aafd1
+  zh: 0866311081903db3
 /deepseek-ai-dsh-jubian:
   en: 6f6257920e815846
   zh: 2eab397b3fee58f3
 /deepseek-ai-dsh-jubian/summary:
-  en: f8a0e774aaf23708
-  zh: b31d9c48a3374b83
+  en: d58abba63086cdad
+  zh: 12d3afc4e506026d
 /deepseek-ai-dsh-jubian/table-of-contents:
   en: d152484eb41ac6b4
   zh: 725b47765ee8f30b
@@ -29,21 +29,21 @@
 /deepseek-ai-dsh-jubian/use-this-package/repairing-a-stored-token:
   en: f3596a59e7e87931
   zh: 1746fedabd12a6ef
-/deepseek-ai-dsh-jubian/use-this-package/the-six-stable-failure-codes:
-  en: d961b01aaa0dfcac
-  zh: 3d2f5c03f4ff1363
+/deepseek-ai-dsh-jubian/use-this-package/stable-failure-codes:
+  en: 54cb714146d0bf94
+  zh: 824236021760260f
 /deepseek-ai-dsh-jubian/use-this-package/capping-what-a-project-may-spend:
   en: 1b60889f7b96c760
   zh: c1c2f9b3e68eb444
 /deepseek-ai-dsh-jubian/use-this-package/recording-a-write-in-two-phases:
-  en: f2273b99a5efe220
-  zh: 93767bd10f06c827
+  en: 6edbef351d467c1d
+  zh: 29413138a960bdd5
 /deepseek-ai-dsh-jubian/understand-the-implementation:
   en: 21577aacda9008aa
   zh: 62e3e64818d63e5b
 /deepseek-ai-dsh-jubian/understand-the-implementation/source-map:
-  en: 3c72adb481d2f442
-  zh: fa02c18603bf293d
+  en: af250380248ffe6f
+  zh: 014497908b4694b0
 /deepseek-ai-dsh-jubian/understand-the-implementation/one-attempt-a-fixed-origin-and-a-byte-bound:
   en: b88b5a66695c9738
   zh: 0214fb9836179c46
@@ -51,8 +51,8 @@
   en: 81386e909ce22cbb
   zh: 2cb226ddad9a930c
 /deepseek-ai-dsh-jubian/understand-the-implementation/safe-failure-diagnostics:
-  en: 74402a949688b35a
-  zh: 30ad086a401dd198
+  en: 4ec6f808c95f76c9
+  zh: b234d8d4fa5053ad
 /deepseek-ai-dsh-jubian/understand-the-implementation/dumping-responses-on-purpose:
   en: 3d00da827436a946
   zh: 8231c1cefbc41b49
@@ -69,8 +69,8 @@
   en: 9d373f3085328ff7
   zh: ac7c7c2e7fffb8c0
 /deepseek-ai-dsh-jubian/known-limitations-and-deferred-work:
-  en: 89e2ea46ce1f7326
-  zh: d8d7a89bf59c6a5a
+  en: 540e02cc34e0978d
+  zh: 88cf9aaadb5b2f9a
 /deepseek-ai-dsh-jubian/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: e88aeb617ffb74ea

@@ -5,7 +5,7 @@ import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { normalizedPrompt, resolveVideoModel, stableJson, stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import type { ImageBatchOptions, MethodArgs } from './methods.ts'
-import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, need, requireKey, storyboardWriteFailure, writeUnderLedger } from './write.ts'
 import { markReselection } from './reselection.ts'
 import { readPreparedJson } from './prepared-file.ts'
 import { promptRiskReview } from './prompt-risk.ts'
@@ -291,7 +291,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
         item.status = item.verified_readback ? (target.selection_status === 'needs_reselect' ? 'needs_reselect' : 'applied') : 'readback_mismatch'
       } catch (error) {
         item.status = send.started ? 'unknown' : 'stale'; state.stopped = true
-        item.error = error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED'
+        Object.assign(item, storyboardWriteFailure(error, send.started))
       }
     }
   }

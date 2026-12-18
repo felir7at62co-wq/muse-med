@@ -3775,6 +3775,25 @@ describe('select_assets', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
   const emptyStoryboard = { ...STORYBOARD, storyboardMaterialList: [] }
 
+  it.each(['storyboard_read', 'subject_list_read', 'parent_asset_read', 'selection_validation', 'storyboard_readback'])
+  ('locates an unreadable %s without assuming a selection was saved', async (stage) => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...emptyStoryboard } }
+    if (stage === 'storyboard_read') provider.storyboard.scriptId = null
+    if (stage === 'subject_list_read') provider.subjectPage = () => ({ rows: 'private-rows' })
+    if (stage === 'parent_asset_read') provider.assets = {}
+    if (stage === 'selection_validation') provider.storyboard.modelConfig = 'private-model\0'
+    if (stage === 'storyboard_readback') provider.onPut = () => { provider.storyboard.id = null }
+    const failure = await selectAssetsMethod(clientFor(provider), ledger,
+      { storyboard_id: 916953, selections, idempotency_key: 'check' }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(String(failure)).toContain('select_assets stage=' + stage)
+    expect(String(failure)).not.toMatch(/private-|ledger|Unexpected token/)
+    const saved = stage === 'storyboard_readback'
+    expect(String(failure)).toContain(saved ? 'Keep the original key' : 'No selection PUT')
+    expect(putCalls(provider)).toHaveLength(saved ? 1 : 0)
+    expect(await ledger.records()).toHaveLength(saved ? 1 : 0)
+  })
+
   it.each(['object', 'JSON string'])('reports a %s saved model when a free selection differs from the session choice', async (encoding) => {
     const expected = { modelId: 'doubao-seedance-2.5-flash', platformId: 'YU_DIAN', standardId: 101, resolution: '720p' }
     const legacyConfig = { ...MODEL_CONFIG, modelId: 'doubao-seedance-2.5', standardId: 93 }

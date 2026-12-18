@@ -548,6 +548,10 @@ Paid submissions and explicit library writes require a non-empty `idempotency_ke
 
 Repeating a key never repeats a write. Ordinary writers return the recorded outcome with `replayed: true` without compiling a body or reading the provider. Batch images verify the current request against the recorded body hash before returning a replay; a mismatch is refused. `submit_video` and `jubian_model apply` instead perform read-only reconciliation; model configuration plans never resume their remaining targets.
 
+`JUBIAN_LEDGER_INTEGRITY` means the shared local journal cannot establish write history. For malformed rows, `source` distinguishes the daily file from video reservations, `line` counts physical lines from one and byte offsets count from zero. The byte length and SHA-256 prefix identify the file without exposing its path or contents. A failed edit or delete item can carry `ledger_error.write_started`; entering the write callback does not prove acceptance. Stop dependent writes and follow the [journal recovery rules](../jubian/README.md#known-limitations-and-deferred-work). A successful `auth` check only verifies a project-list read.
+
+Local creation bodies and prepared previews report their input field or operation. Unparseable HTTP replies report status, method and a recognized route without query values. A `select_assets` failure identifies the failed read, validation or save stage. After a save or uncertain settlement, read back the card and task history under the original key before proceeding.
+
 The ledger lives at `<ledgerRoot>/YYYY-MM-DD.ndjson` and appends in two phases:
 
 - before the request leaves, one `intent` line with the key, the method, an `sha256` of the request body and any quote snapshot;
