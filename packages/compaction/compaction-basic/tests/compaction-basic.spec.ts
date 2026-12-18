@@ -971,6 +971,52 @@ describe('pressure compaction progress', () => {
     expect(selectPressureRange(largeTail, ctx.tokenMeter.measure(largeTail), spec, ctx.tokenMeter)).toBeNull()
   })
 
+  it('uses the routed output and headroom to move whole older tool pairs, but not the newest pair or protected inputs', () => {
+    const meter = createContext(10_000).tokenMeter
+    const session = toolConversation()
+    const policy = resolveTargetPolicy(resolveConfig({
+      adaptiveBudget: true, workingTokenLimit: 5_000, thresholdRatio: 0.5,
+      headroomTokens: 1_000, maxTokens: 1_000, retainTokens: 1_300,
+    }), { provider: MODEL, model: MODEL })
+    const tight = resolveCompactSpec(policy, 10_000, 6_000)
+    const roomy = resolveCompactSpec(policy, 10_000, 1_000)
+    expect(tight.thresholdTokens).toBe(3_000)
+    expect(roomy.thresholdTokens).toBe(5_000)
+    const before = meter.measureWorkingContext(session)
+    const original = selectCompactableRange(session, before, tight.retainTokens)
+    expect(original?.end).toBe(session.surface.nodes.at(-3))
+    expect(selectPressureRange(session, before, tight, meter)).toEqual(original)
+    const result = session.surface.nodes.at(-1)!
+    appendText(session, 'Pause and revoke all earlier authorization to submit. Read receipts only.')
+    const current = meter.measureWorkingContext(session)
+    expect(selectPressureRange(session, current, tight, meter)?.end).toBe(result)
+    expect(selectPressureRange(session, current, roomy, meter)).toEqual(original)
+    expect(selectPressureRange(session, current, tight, meter, new Set([result]))).toEqual(original)
+    expect(selectPressureRange(session, current, { ...tight, adaptiveBudget: false }, meter)).toEqual(original)
+    const uncapped = resolveCompactSpec(resolveTargetPolicy(resolveConfig({
+      adaptiveBudget: true, thresholdRatio: 0.5, headroomTokens: 1_000, maxTokens: 1_000, retainTokens: 1_300,
+    }), { provider: MODEL, model: MODEL }), 10_000, 6_000)
+    expect(selectPressureRange(session, current, uncapped, meter)).toEqual(original)
+  })
+
+  it('keeps steering inside the requested tail and declines extra trimming if a surface node has no message', () => {
+    const meter = createContext(10_000).tokenMeter
+    const session = toolConversation()
+    const spec = resolveCompactSpec(resolveTargetPolicy(resolveConfig({
+      adaptiveBudget: true, workingTokenLimit: 3_000, thresholdRatio: 0.5,
+      headroomTokens: 1_000, maxTokens: 1_000, retainTokens: 1_900,
+    }), { provider: MODEL, model: MODEL }), 10_000, 0)
+    appendText(session, 'Pause, cancel the pending request and do not retry.')
+    const measured = meter.measureWorkingContext(session)
+    const range = selectPressureRange(session, measured, spec, meter)
+    expect(range?.end).toBe(session.surface.nodes.at(-5))
+    session.append('system/message', { turn: 4, step: 1, message: createSystemMessage('') }, { surfaceOp: 'append' })
+    const sparse = meter.measureWorkingContext(session)
+    expect(session.deriveMessages()).toHaveLength(sparse.nodes.length - 1)
+    expect(selectPressureRange(session, sparse, { ...spec, retainTokens: 1_300 }, meter)?.end)
+      .toBe(session.surface.nodes.at(-5))
+  })
+
   it('makes a 128K request fit despite fixed tools exceeding the configured tail budget', async () => {
     const ctx = createContext(128_000)
     const compact = new TestCompactionEngine(ctx, { auto: false })

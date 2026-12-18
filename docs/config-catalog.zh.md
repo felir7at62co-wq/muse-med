@@ -1012,9 +1012,9 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
 
 /** Policy fields shared by the default policy and exact model overrides. */
 export interface CompactionPolicyConfig {
-  /** Adapt headroom, retained tail and summary output to smaller model windows; defaults to false. */
+  /** Adapt headroom, retention and summary output to smaller windows; also budget tool history under a working limit. Defaults to false. */
   adaptiveBudget?: boolean
-  /** Window fraction for pressure; capped at context window minus reserved output and `headroomTokens`. Defaults to `0.8`. */
+  /** Pressure fraction subject to output and headroom limits; also the adaptive tool-tail share of free space. Defaults to `0.8`. */
   thresholdRatio?: number
   /**
    * Optional positive estimated compaction target; also caps the pressure
@@ -1026,11 +1026,11 @@ export interface CompactionPolicyConfig {
   headroomTokens?: number
   /**
    * Requested recent context as a fraction of context window minus reserved
-   * output tokens. Pressure may reduce it to fit fixed content and a checkpoint.
+   * output tokens. Pressure may reduce it to fit fixed content, a checkpoint and new tool exchanges.
    * Defaults to `0.16`.
    */
   retainRatio?: number
-  /** Requested absolute recent-context budget; pressure may reduce it to fit a checkpoint. Mutually exclusive with `retainRatio`. */
+  /** Requested absolute recent-context budget. Subject to the same reductions as `retainRatio` and mutually exclusive with it. */
   retainTokens?: number
   /** Summary provider; set together with `summarizationModel`, or inherit the conversation target. */
   summarizationProvider?: string

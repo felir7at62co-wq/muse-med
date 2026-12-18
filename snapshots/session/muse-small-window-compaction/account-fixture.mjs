@@ -124,6 +124,15 @@ export async function apply(ctx) {
           if (requests.length === 0) assert.ok(measurement.totalTokens > 35000 && measurement.totalTokens < 41000)
           if (!summary && summaries.length === 0) assert.ok(measurement.totalTokens > 29696 && measurement.totalTokens < pressureThreshold)
           if (summary) assert.ok(measurement.totalTokens >= pressureThreshold)
+          if (!summary && requests.at(-1)?.summary) {
+            const history = active.session.deriveMessages()
+            assert.equal(history.filter(message => message.source.kind === 'compact-checkpoint').length, 1)
+            const calls = payload.messages.flatMap(message => message.tool_calls ?? []).map(call => call.id)
+            const replies = payload.messages.filter(message => message.role === 'tool').map(message => message.tool_call_id)
+            assert.equal(new Set(calls).size, 5)
+            assert.equal(calls.length, 5)
+            assert.deepEqual(replies, calls)
+          }
           requests.push({ summary, tokens: measurement.totalTokens })
           response.writeHead(200, { 'content-type': 'text/event-stream' }); response.end(completion(step.content)); return
         }
