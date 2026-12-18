@@ -11,7 +11,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { foldConsumedWork } from '@deepseek-ai/dsh-agent'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import type { SubagentResult, SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
+import type { SubagentAssignmentInfo, SubagentResult, SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
 
 /**
  * Publish one notification with per-listener exception containment. Run edges
@@ -24,6 +24,7 @@ import type { SubagentResult, SubagentRunEndInfo, SubagentRunInfo } from './type
  */
 export type LifecycleEmitter = {
   (name: 'subagent/start', info: SubagentRunInfo, parent: Agent): void
+  (name: 'subagent/assigned', info: SubagentAssignmentInfo, parent: Agent): void
   (name: 'subagent/end', info: SubagentRunEndInfo, parent: Agent): void
   (name: 'subagent/provider-removed', info: string): void
 }
@@ -42,7 +43,7 @@ export function createLifecycleEmitter(
   carrier: (parent: Agent) => object,
 ): LifecycleEmitter {
   return (
-    name: 'subagent/start' | 'subagent/end' | 'subagent/provider-removed',
+    name: 'subagent/start' | 'subagent/assigned' | 'subagent/end' | 'subagent/provider-removed',
     info: SubagentRunInfo | SubagentRunEndInfo | string,
     parent?: Agent,
   ): void => {

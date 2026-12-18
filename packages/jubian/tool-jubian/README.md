@@ -83,6 +83,8 @@ To find an existing upscale or subtitle-removal task, pass the original video re
 
 ### Conversation video selection
 
+The Host compares frozen previews with the operator’s request before presenting a charge and again when reserving it. Explicit pack lists omit excluded packs; a storyboard ordinal uses the current project inventory, not the pack number. A shot is not automatically a whole pack. When the current receipt identifies a plausible multi-shot card, the operator can confirm that exact card once. A stated spending ceiling includes settled costs, pending reservations and the new batch. Missing prices require evidence, not a zero estimate. Reuse the original keys to reconcile work already sent.
+
 Choose the current conversation's video model and resolution from its composer menu.
 
 Muse Desktop enables `requireVideoIntent`. Free storyboard edits, asset binding and preparation stay available. New paid videos and generation retries require operator scope in the owning project conversation. If the workspace is the parent of project directories, an explicit episode, series or storyboard order captures its immediate projects. Muse checks a single project automatically and asks once at submission when several are available. Read-only checks never prompt. Unattended runs keep the previews when the project is ambiguous. Start a session in the folder containing `project_config.json` and repeat the order if needed. Earlier orders do not acquire new permissions. Approval settings need no changes.
@@ -618,6 +620,12 @@ The receipt echoes the resolved request style. Inspect the resulting image to ve
 -----
 
 ### Original-key video recovery
+
+In ordinary production, `check_video_scope` separates the permitted targets from the session that can submit them. A child with `handoff_required` can return the verified preview paths and original keys through the submit tool. `returned_to_parent` means no order was placed. The parent checks its current instruction, existing orders, workspace, versions and prices before submitting. `workspace_required` means a matching directory alone cannot establish ownership.
+
+The user only needs to instruct the parent. When the parent assigns work to a new direct child without specifying a narrower target, Muse matches the original assignment receipt to the live parent instruction before returning preview pointers. A child cannot approve spending. Later messages, resumed tasks and copied text cannot recreate the receipt. If the parent pauses or changes scope, check the new instruction and existing orders first.
+
+For a shot request, compare `shot_scope.requested` with `preview_markers` and the live card. `selection.shot` is not a pack number. Reconcile the original key before preparing another preview. An explicit single-episode ceiling uses the provider episode ID and includes earlier charges and reservations for that episode. It cannot raise the project ceiling.
 
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` reads only the original recorded submission. It verifies the project, frozen preview and request fingerprint, then distinguishes tasks that already existed before dispatch. Missing legacy metadata remains unknown; recovery neither invents a key nor sends a generation PUT or new reservation.
 

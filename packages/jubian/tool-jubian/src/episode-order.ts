@@ -58,7 +58,9 @@ export function packIntervalOrder(text: string): (Omit<Selection, 'pack'> & { pa
 }
 
 const trialResult = /(?:[,;。]\s*)?(?:给我|让我|我先?)?(?:看看|瞧瞧|[看瞧]1?[下眼]|看(?=效果))(?:实际|最终)?(?:效果|成片|成效)?(?:吧|哈|再说)?$/u
-const packTarget = /(?:(?:第\s*)?(\d+)\s*集|(?:EP|episode)\s*(\d+))\s*[-_]?\s*(?:P\s*(\d+)|第\s*(\d+)\s*(?:包|镜))/iu
+const episodeLabel = /(?:(?:第\s*)?(\d+)\s*集|(?:EP|episode)\s*(\d+))/iu
+const unitTarget = /(?:P\s*(\d+)|第\s*(\d+)\s*(?:个\s*)?(?:视频包|分包|包|分镜卡?|镜头?))/iu
+const packTarget = new RegExp(episodeLabel.source + '\\s*[-_的]?\\s*' + unitTarget.source, 'iu')
 
 function singleTarget(order: string) {
   const target = packTarget.exec(order)
@@ -68,12 +70,103 @@ function singleTarget(order: string) {
   return { kind: 'episodes' as const, first: episode, last: episode, pack }
 }
 
+function restrictUnit(selection: DispatchOrder['selection'], clause: string) {
+  if (selection.first !== selection.last || selection.pack !== null) return
+  const target = unitTarget.exec(clause)
+  if (!target || !isOrder(clause.slice(0, target.index), clause.slice(target.index + target[0].length))) return
+  const pack = Number(target[1] ?? target[2])
+  if (Number.isSafeInteger(pack) && pack > 0) return { ...selection, pack }
+}
+
+const holdRemainder = /^(?:剩下|余下|剩余|其他|其它|其余)的?(?:分包|包|分镜|镜头)?(?:都)?(?:先|暂时)?(?:等我?(?:通知|确认)|(?:别|不要|不)(?:动|做|提交|生成))$/u
+const spendingLimit = /^(?:授权额度|(?:总)?(?:费用|预算)上限|总费用不超过|最多(?:花|用)?|(?:总)?预算(?:不超过|最多)?)\s*(\d+)(?:\.(\d{1,2}))?\s*(?:元|块钱?)$/u
+const currentEpisodeLimit = /^[本这]集\s*(?:预算|(?:费用|预算|总额)?\s*(?:最多(?:花|用)?|上限(?:为|是)?|不超过|封顶))\s*(\d+)(?:\.(\d{1,2}))?\s*(?:元|块钱?)$/u
+
 interface DispatchOrder {
   selection: Selection | NonNullable<ReturnType<typeof singleTarget>> | NonNullable<ReturnType<typeof packIntervalOrder>>
+    | (Omit<Selection, 'pack'> & { pack: { first: number; last: number; only: number[] } })
   model?: { modelId: string; resolution: string }
   maxCents?: number
+  episodeBudgetCents?: number
   frozen?: { scriptId: number; storyboardId: number }
+  review?: Selection
   switchPack?: true
+}
+
+const amountClause = /^(?:总共|累计(?:花费)?|总费用|总额|合计|预算|费用)?(?:上限(?:为|是)?|(?:不能|不准|不|别)超过?|最多(?:花|用)?|封顶)(\d+)(?:\.(\d{1,2}))?(元|块钱?|分)$/u
+const omission = /^(?:请)?(?:排除|跳过|略过|先不做|不要生成)|(?:都)?(?:先)?(?:别动|不要做|不做|不要生成|跳过)$/u
+const packItem = /^(?:P(\d+)|第(\d+)(?:个|段)?(?:视频包|分包|包)|(?:首|头1)(包|个包))$/iu
+const ordinalItem = /^第(\d+)(?:个分镜|分镜卡)$/u
+const shotItem = /^第(\d+)(?:个)?镜头?$/u
+
+function packNumbers(value: string, unit: RegExp) {
+  const parts = value.split(/(?:、|和|及|与|跟)/u)
+  const range = parts.length === 1 && value.split(/(?:到|至|[-–—~])/u)
+  const sequence = range && range.length === 2 ? range : parts
+  const ids: number[] = []
+  for (const part of sequence) {
+    const item = unit.exec(part)
+    if (!item) return
+    const id = Number(item[1] ?? item[2] ?? 1)
+    if (id < 1 || !Number.isSafeInteger(id) || ids.includes(id)) return
+    ids.push(id)
+  }
+  if (!range || range.length !== 2) return ids
+  const first = Number(ids[0]), last = Number(ids[1])
+  if (last <= first || last - first >= 100) return
+  return Array.from({ length: last - first + 1 }, (_, index) => first + index)
+}
+
+/** Bind a structured pack proposal to one unambiguous episode, removing explicit exclusions before any candidate exists.
+ * @param instruction - Normalized human message; never tool output or model text.
+ * @returns A finite positive target set, or no authority when any clause is unaccounted for.
+ */
+export function boundedPackOrder(instruction: string): DispatchOrder | undefined {
+  if (instruction.length > 4096 || /#|\d\s+\d/u.test(instruction)) return
+  const text = instruction.replace(/\s+/gu, '').replace(/[。.!]$/u, '')
+  const subjects = [...text.matchAll(/(?:第?(\d+)集|EP(\d+))/giu)]
+  const subject = subjects[0]
+  if (subjects.length !== 1 || !subject) return
+  const episode = Number(subject[1] ?? subject[2])
+  if (!Number.isSafeInteger(episode) || episode < 1) return
+  const parts = text.replace(subject[0], '#').split(/[,;。:!]/u)
+  const unit = /分镜/u.test(text) ? ordinalItem : /镜/u.test(text) ? shotItem : packItem
+  const exclusions = new Set<number>()
+  let selected: number[] | undefined
+  let maxCents: number | undefined
+  let actions = 0
+  for (const raw of parts) {
+    const clause = raw.replace(/#的?/u, ' ').trim()
+      .replace(/^(?:请|劳驾|麻烦你?|帮我|辛苦了?|现在|马上|立刻|直接|这就|给|为|把|将|只|就|仅|先)+/u, '').trim()
+    if (!clause || /^(?:我)?(?:同意付费|授权付费|批准扣款|允许扣费|可以花钱|费用我(?:同意|确认))$/u.test(clause)) continue
+    const money = amountClause.exec(clause)
+    if (money) {
+      if (maxCents !== undefined || money[3] === '分' && money[2]) return
+      maxCents = money[3] === '分' ? Number(money[1]) : Number(money[1]) * 100 + Number((money[2] ?? '').padEnd(2, '0'))
+      if (!Number.isSafeInteger(maxCents) || maxCents < 1) return
+      continue
+    }
+    if (omission.test(clause)) {
+      const omitted = packNumbers(clause.replace(omission, '').trim(), unit)
+      if (!omitted) return
+      for (const id of omitted) exclusions.add(id)
+      continue
+    }
+    const action = /(?:现在|马上|立刻|直接|这就|只|仅|先)*(?:下单|付费|提交)?(?:生成(?:视频(?:片段)?)?|出视频|做成视频)/u.exec(clause)
+    if (action && action.index !== 0 && action.index + action[0].length !== clause.length) return
+    if (action) actions++
+    const remainder = action ? clause.replace(action[0], '').trim() : clause
+    if (!remainder) continue
+    if (selected) return
+    selected = packNumbers(remainder, unit)
+    if (!selected) return
+  }
+  if (!selected || selected.length > 100 || actions < 1 || actions > 2 || actions > 1 && !exclusions.size) return
+  const only = selected.filter(id => !exclusions.has(id)).sort((left, right) => left - right)
+  const first = only[0], last = only.at(-1)
+  if (!first || !last) return
+  const pack = first === last ? first : { first, last, only }
+  return { selection: { kind: 'episodes', first: episode, last: episode, pack }, ...(maxCents ? { maxCents } : {}) }
 }
 
 /**
@@ -105,21 +198,44 @@ export function dispatchOrder(text: string, currentEpisode?: number): DispatchOr
   const instruction = subject.replace(/^不要(?:仅|只)(?:做)?准备$/u, '').replace(trialResult, '').trim()
   const immediate = !instruction && /^不要(?:仅|只)(?:做)?准备$/u.test(subject) && /^直接生成/u.test(clauses[0] ?? '')
   const action = immediate ? String(clauses.shift()) : instruction
-  const selection = singleTarget(action) ?? packIntervalOrder(action) ?? episodeOrder(action)
-  if (!selection || !immediate && subject === action && !clauses.length) return
+  const unit = singleTarget(action)
+  const title = /^第\s*(\d+)\s*集$/u.exec(action)
+  const selection = unit ?? packIntervalOrder(action) ?? episodeOrder(action)
+    ?? (title && episodeOrder('生成' + title[0]))
+  if (!selection || !immediate && subject === action && !clauses.length && !unit) return
   const result: DispatchOrder = { selection }
   for (const clause of clauses) {
+    const skip = /^(?:排除|跳过|略过)第?(\d+)集$/u.exec(clause)
+    if (skip && result.selection.pack === null && result.selection.only) {
+      const only = result.selection.only.filter(value => value !== Number(skip[1]))
+      if (!only.length) return
+      result.review = { ...result.selection, first: Number(only[0]), last: Number(only.at(-1)), only }
+      result.selection = result.review
+      continue
+    }
+    const restriction = restrictUnit(result.selection, clause)
+    if (restriction) {
+      result.selection = restriction
+      continue
+    }
+    if (holdRemainder.test(clause) && result.selection.pack !== null) continue
     const model = /^(?:沿用(?:当前|原有)?|使用|用)\s*([a-z][a-z\d._-]{0,79})\s*\/\s*(\d{3,4}p)(?:\s*设置)?$/iu.exec(clause)
     if (model && !result.model) {
       result.model = { modelId: String(model[1]), resolution: String(model[2]).toLowerCase() }
       continue
     }
-    const ceiling = /^(?:授权额度|费用上限|总费用不超过)\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
-    if (!ceiling || result.maxCents !== undefined) return
+    const local = currentEpisodeLimit.exec(clause)
+    const ceiling = local ?? spendingLimit.exec(clause)
+    if (!ceiling || result.maxCents !== undefined || result.episodeBudgetCents !== undefined) return
     const cents = Number(ceiling[1]) * 100 + Number((ceiling[2] ?? '').padEnd(2, '0'))
     if (!Number.isSafeInteger(cents) || cents < 1) return
-    result.maxCents = cents
+    if (local) {
+      if (selection.first !== selection.last || 'only' in selection || /镜/u.test(order)) return
+      result.episodeBudgetCents = cents
+    } else result.maxCents = cents
   }
+  if (title && result.selection.pack === null
+    || result.review && (result.model || result.maxCents || result.selection.pack !== null)) return
   return result
 }
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
@@ -201,6 +317,17 @@ export function canProposeVideoBatch(instruction: string): boolean {
   if (instruction.length > 4096) return false
   const order = instruction.trim().replace(/[。.!！]$/u, '')
   const text = trialRequest(order)
+  if (!allowsVideoProposal(text)) return false
+  if ((text !== order || /(?:\d+\s*集|\bepisodes?\s*\d+|\d+話)/iu.test(text)) && !episodeOrder(instruction, 'limit')) return false
+  return /生成|制作|出片|提交视频|重试|做成成片|第\d+(?:集|[、,到至-]\d+)|\d+[-至到]\d+集/u.test(text)
+    || (!/\p{Script=Han}/u.test(text) && /\p{L}/u.test(text) && /\d/u.test(text))
+}
+
+function allowsVideoProposal(text: string): boolean {
+  if (chinese.test(text) && /包|镜|卡|段/u.test(text)) return false
+  if (/排除|跳过|略过|除开|除了|除外|扣掉|去掉|跳掉|避开|余下|其余|剩下|首包|末包|最后|头\d|中间|暂缓|不含|仅限|之外/iu.test(text)) return false
+  if (/以内|封顶|扣款|花费|付款|付费|总额|\d+分(?:$|[^\p{L}])/iu.test(text)) return false
+  if (/块|钱|最多|限额|上限|不超|分包|视频包|镜头|第\s*\d+\s*个|(?:pack|shot)\s*#?\d+|\b(?:maximum|limit|only up to)\b/iu.test(text)) return false
   if (/\d+\s*(?:张|个?\s*(?:视频)?包)|(?:^|[^a-z])p\s*\d+|\d+\s*-\s*\d+(?!\d)(?!\s*集)/iu.test(text)) return false
   if (!text || /[?？“”"'‘’「」<>《》￥¥$`]|示例|引用|假如|假设|如果|等我|预算|报价|费用|元|预览|暂停|取消|停止|等确认/u.test(text)) return false
   if (/不|别|勿|禁止|手动|自己|改卡|绑定|更新|只读|查单|分镜卡|第\d+\s*(?:镜|包)|[零〇一二两三四五六七八九十百千]+集/u.test(text)) return false
@@ -208,7 +335,16 @@ export function canProposeVideoBatch(instruction: string): boolean {
   if (/\b(?:not|never|stop|cancel|wait|preview|edit|update|quote|example|if|budget|skip|except)\b/iu.test(text)
     || /\b(?:after|before|no|without|unless|cost|price)\b|しない|ないで/iu.test(text)) return false
   if (/查看|查1下|修改|编辑|调整|预估|修正|翻译|下载|保存|更新|分镜|字幕|配音|看看进度|核对|检查|分析|状态|素材|脚本|吗|能否|是否|仅改|只改|等.{0,4}确认/u.test(text)) return false
-  if ((text !== order || /(?:\d+\s*集|\bepisodes?\s*\d+|\d+話)/iu.test(text)) && !episodeOrder(instruction, 'limit')) return false
-  return /生成|制作|出片|提交视频|重试|做成成片|第\d+(?:集|[、,到至-]\d+)|\d+[-至到]\d+集/u.test(text)
-    || (!/\p{Script=Han}/u.test(text) && /\p{L}/u.test(text) && /\d/u.test(text))
+  return true
+}
+
+/**
+ * Screen a native task envelope for a narrower target or a stop. This is never an operator grant.
+ * @param prompt - Original task text before the runtime adds delivery instructions.
+ * @returns Whether the task can carry pointers back without its own production order.
+ */
+export function neutralVideoAssignment(prompt: string): boolean {
+  const text = prompt.normalize('NFKC').trim()
+  return text.length <= 4096 && !/[\p{N}零〇一二两三四五六七八九十百千]|准备|撤回|撤销|暂缓|\b(?:prepare|pause|hold|revoke)\b/iu.test(text)
+    && allowsVideoProposal(text)
 }
