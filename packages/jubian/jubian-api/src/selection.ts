@@ -18,7 +18,7 @@ import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
 import { readPayload } from './reading.ts'
 import { referenceAudioUrls } from './audio.ts'
-import { normalizedPrompt, stableJson, stableSha256, wireText } from './native.ts'
+import { isHappyWan480p, normalizedPrompt, stableJson, stableSha256, wireText, withSavedAudioMetadata } from './native.ts'
 import { materialChannelValues, readMaterialChannelIds, resolveMaterialChannelIds } from './material-channel.ts'
 
 function invalid(): never { throw new JubianError('CONTRACT_CHANGED') }
@@ -149,9 +149,11 @@ function rejectAudioSelection(key: string): never {
  * Reduce one keyed material list to the state that must survive the PUT.
  * @param materials - The storyboard's ordered materials.
  * @param prompt - The already normalized prompt.
+ * @param config - The saved route when its corroborated audio metadata must survive readback.
  * @returns The ordered identity, a hash of the server-independent material content, and the prompt hash.
  */
-export function selectionState(materials: Record<string, unknown>[], prompt: string): SelectionState {
+export function selectionState(materials: Record<string, unknown>[], prompt: string, config: Record<string, unknown> = {}): SelectionState {
+  const includeAudioMetadata = isHappyWan480p(config)
   const canonical = promptOrderedMaterials(materials, prompt).map(material => ({
     assetId: wireText(material.assetId), materialKey: wireText(material.materialKey),
     assetName: material.assetName ?? material.fileName ?? material.materialName ?? null,
@@ -159,7 +161,10 @@ export function selectionState(materials: Record<string, unknown>[], prompt: str
     materialUrl: material.materialUrl ?? material.imageUrl ?? null,
     materialType: material.materialType ?? null,
     sortOrder: material.sortOrder === undefined || material.sortOrder === null ? null : Number(material.sortOrder),
-    ...(material.materialType !== 'audio' ? materialChannelValues(material) : undefined),
+    ...(material.materialType !== 'audio' ? materialChannelValues(material) : includeAudioMetadata && {
+      ...(material.audioDuration === undefined || material.audioDuration === null ? {} : { audioDuration: material.audioDuration }),
+      ...(material.materialName === undefined || material.materialName === null ? {} : { materialName: material.materialName }),
+    }),
   }))
   return {
     orderedMaterials: canonical.map(material => ({ assetId: material.assetId, materialKey: material.materialKey,
@@ -205,12 +210,12 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
   const materialsField = parseField(storyboard.storyboardMaterialList)
   const configField = parseField(storyboard.modelConfig)
   if (!Array.isArray(materialsField.value)) invalid()
-  const materials = materialsField.value.map(object)
   const config = object(configField.value)
   const configValue = config.materialList === undefined || config.materialList === null
     ? [] : parseField(config.materialList).value
   if (!Array.isArray(configValue)) invalid()
   const configMaterials = configValue.map(object)
+  const materials = withSavedAudioMetadata(config, materialsField.value.map(object), configMaterials)
   if (typeof config.prompt !== 'string') invalid()
   const prompt = normalizedPrompt(config.prompt)
   const markers = promptMarkers(prompt)
@@ -330,8 +335,8 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
   const selectedByKey = new Map([...selected, ...preserved].map(material => [String(material.materialKey), material]))
   const orderedMaterials = markers.map(marker => ({ ...selectedByKey.get(marker.key) as Record<string, unknown> }))
 
-  const before = selectionState(materials, prompt)
-  const after = selectionState(orderedMaterials, prompt)
+  const before = selectionState(materials, prompt, config)
+  const after = selectionState(orderedMaterials, prompt, config)
   const payload: Record<string, unknown> = { ...storyboard }
   payload.isGenerate = 0
   payload.storyboardMaterialList = materialsField.serialized
@@ -344,7 +349,7 @@ export function buildSubjectSelection(input: SubjectSelectionInput): SubjectSele
   // would make `already_applied` unreachable and turn every call into a PUT.
   const alreadyApplied = stableJson(before) === stableJson(after)
     && config.materialList !== undefined && config.materialList !== null
-    && stableJson(selectionState(configMaterials, prompt)) === stableJson(after)
+    && stableJson(selectionState(configMaterials, prompt, config)) === stableJson(after)
   return {
     operation: 'select_storyboard_assets',
     status: alreadyApplied ? 'already_applied' : 'ready',
@@ -378,12 +383,14 @@ export function verifySubjectSelection(storyboard: Record<string, unknown>, expe
     if (!Array.isArray(materials)) invalid()
     const config = object(parseField(storyboard.modelConfig).value)
     if (typeof config.prompt !== 'string') invalid()
-    const state = selectionState(materials.map(object), normalizedPrompt(config.prompt))
     const configMaterials = config.materialList === undefined || config.materialList === null
       ? null : parseField(config.materialList).value
     if (configMaterials !== null && !Array.isArray(configMaterials)) invalid()
-    const configMatches = Array.isArray(configMaterials)
-      && stableJson(selectionState(configMaterials.map(object), normalizedPrompt(config.prompt))) === stableJson(expected)
+    const modelRows = configMaterials?.map(object) ?? []
+    const prompt = normalizedPrompt(config.prompt)
+    const state = selectionState(withSavedAudioMetadata(config, materials.map(object), modelRows), prompt, config)
+    const configMatches = configMaterials !== null
+      && stableJson(selectionState(modelRows, prompt, config)) === stableJson(expected)
     const storyboardMatches = stableJson(state) === stableJson(expected)
     return { state, matches: storyboardMatches && configMatches,
       source_matches: { storyboardMaterialList: storyboardMatches, 'modelConfig.materialList': configMatches },

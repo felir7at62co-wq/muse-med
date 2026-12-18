@@ -85,6 +85,43 @@ describe('subject selection planning', () => {
     expect(verifySubjectSelection({ ...plan.payload }, plan.after).matches).toBe(true)
   })
 
+  it('keeps audio metadata corroborated only in the saved config across image reselection and readback', () => {
+    const voice = { materialType: 'audio', materialKey: 'speech', materialUrl: 'https://x/voice.wav',
+      fileName: 'sample.wav', sortOrder: 1 }
+    const full = { ...voice, materialName: 'sample', audioDuration: 1.85 }
+    const modelConfig = { modelId: 'happywan', platformId: 'JI_MENG', resolution: '480p',
+      prompt: `${PROMPT} @[sample](speech)`, materialList: [full] }
+    const storyboard = { ...STORYBOARD, modelConfig, storyboardMaterialList: [voice] }
+    const input = { storyboard, selections: SELECTIONS, subjectRows: ROWS, parentAssets: PARENTS }
+    const plan = buildSubjectSelection(input)
+    const images = (plan.payload.storyboardMaterialList as Record<string, unknown>[]).slice(0, 2)
+    expect(plan.payload.modelConfig).toMatchObject({ materialList: [...images, full] })
+    const readback = { ...plan.payload, storyboardMaterialList: [...images, voice] }
+    expect(verifySubjectSelection(readback, plan.after).matches).toBe(true)
+    expect(buildSubjectSelection({ ...input, storyboard: readback }).status).toBe('already_applied')
+    expect(verifySubjectSelection({ ...readback, modelConfig: { ...modelConfig, materialList: readback.storyboardMaterialList } },
+      plan.after).matches).toBe(false)
+    expect(verifySubjectSelection(plan.payload, plan.after).matches).toBe(true)
+    const withoutMetadata = { ...storyboard, modelConfig: { ...modelConfig, materialList: [voice] } }
+    expect(buildSubjectSelection({ ...input, storyboard: withoutMetadata }).payload.storyboardMaterialList)
+      .toEqual([...images, voice])
+    for (const other of [{ platformId: 'HH' }, { resolution: '720p' }, { modelId: 'other' }]) {
+      const otherBoard = { ...storyboard, modelConfig: { ...modelConfig, ...other } }
+      const unchanged = buildSubjectSelection({ ...input, storyboard: otherBoard })
+      expect(unchanged.payload.storyboardMaterialList).toEqual([...images, voice])
+      expect(unchanged.after).toEqual(selectionState([...images, voice], modelConfig.prompt))
+    }
+    for (const conflicting of [{ ...voice, audioDuration: 2 }, { ...voice, materialName: 'other' }]) {
+      expect(() => buildSubjectSelection({ ...input, storyboard: { ...storyboard, storyboardMaterialList: [conflicting] } }))
+        .toThrow('AUDIO_REFERENCE_CONFLICT')
+    }
+    for (const conflict of [[full, full], [{ ...full, materialUrl: 'https://x/another.wav' }], [{ ...full, materialKey: 'other' }]]) {
+      const inconsistent = { ...storyboard, modelConfig: { ...modelConfig, materialList: conflict } }
+      expect(() => buildSubjectSelection({ ...input, storyboard: inconsistent }))
+        .toThrow('AUDIO_REFERENCE_CONFLICT')
+    }
+  })
+
   it('binds the trusted hsAssetId, the official URL and one-based order', () => {
     const plan = buildSubjectSelection({ storyboard: STORYBOARD, selections: SELECTIONS,
       subjectRows: ROWS, parentAssets: PARENTS })

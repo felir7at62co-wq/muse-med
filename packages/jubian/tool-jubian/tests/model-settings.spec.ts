@@ -63,6 +63,39 @@ const apply = (plan: Record<string, unknown>, extra = {}) => modelMethod(client,
 const puts = () => calls.filter(call => call.method === 'PUT')
 
 describe('scoped model settings', () => {
+  it('allows an empty replacement card to receive an explicit HappyWan route before any asset binding', async () => {
+    boards[0]!.modelConfig = null
+    delete boards[0]!.storyboardMaterialList
+    const changes = { modelId: 'happywan', platformId: 'JI_MENG', ratio: '9:16', duration: 8, genNum: 1, resolution: '480p', genType: 3 }
+    models = [{ ...changes, id: 17, genTypes: [{ type: 3, id: 53 }],
+      videoStandards: [{ ratio: '9:16', resolution: '480p', id: 78 }] }]
+    const plan = await preview({ scope: 'storyboards', storyboard_ids: [1], changes })
+    expect(await apply(plan)).toMatchObject({ status: 'applied', paid_requests: 0 })
+    expect(puts()[0]?.body).toMatchObject({ isGenerate: 0, modelConfig: { ...changes, modelGenerationTypeId: 53, videoStandardId: 78 } })
+  })
+
+  it('refuses a HappyWan switch when the saved model has lost the bound image, and verifies both sources after repair', async () => {
+    const changes = { modelId: 'happywan', platformId: 'JI_MENG', resolution: '480p', genType: 3 }
+    models = [{ ...changes, id: 17, genTypes: [{ type: 3, id: 53 }],
+      videoStandards: [{ ratio: '9:16', resolution: '480p', id: 78 }] }]
+    const image = { assetId: 'official-a', materialAssetId: 42, materialType: 'image', materialKey: 'lead',
+      materialUrl: 'https://example.test/a.jpg', fileName: 'A', sortOrder: 1 }
+    const board = boards[0]!
+    board.storyboardMaterialList = [image]
+    const args = { scope: 'storyboards', storyboard_ids: [1], changes }
+    const saved = { ...config, prompt: '@[A](lead)' }
+    for (const materialList of [[], [{ ...image, assetId: 'another' }]]) {
+      board.modelConfig = JSON.stringify({ ...saved, materialList })
+      await expect(preview(args)).rejects.toThrow('select_assets')
+    }
+    board.modelConfig = JSON.stringify({ ...saved, materialList: [image] })
+    const plan = await preview(args)
+    expect(plan.targets).toEqual([partial({ after: partial({ ...changes, modelGenerationTypeId: 53, videoStandardId: 78 }) })])
+    onPut = (body) => { body.storyboardMaterialList = [] }
+    expect(await apply(plan)).toMatchObject({ items: [{ status: 'readback_mismatch' }] })
+    expect(puts()).toHaveLength(1)
+  })
+
   it('preserves an invalid saved duration in the repair preview instead of accepting its numeric coercion', async () => {
     boards[0]!.modelConfig = JSON.stringify({ ...config, duration: '1e1' })
     await expect(preview({ scope: 'storyboards', storyboard_ids: [1] })).rejects.toThrow()

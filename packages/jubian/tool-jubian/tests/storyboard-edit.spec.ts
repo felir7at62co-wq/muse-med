@@ -44,7 +44,8 @@ beforeEach(async () => {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
     calls.push({ method, path, ...(body ? { body } : {}) })
     const answer = (data: unknown) => new Response(JSON.stringify({ code: 200, data }))
-    if (path.startsWith('/model/charge/')) return answer(catalogue)
+    if (path.startsWith('/model/charge/')) return answer([...catalogue, { modelId: 'happywan', platformId: 'JI_MENG', id: 17,
+      genTypes: [{ type: 3, id: 53 }], videoStandards: [{ ratio: '9:16', resolution: '480p', id: 78 }] }])
     if (path.startsWith('/aigc/episode/list?')) return answer(episodes === undefined ? { rows: [
       { id: 11, scriptId: 2708, episodeCount: 1 }, { id: 12, scriptId: 2708, episodeCount: 2 },
     ], total: 2 } : episodes(Number(new URL(path, 'https://test.invalid').searchParams.get('pageNum'))))
@@ -70,6 +71,21 @@ const apply = (plan: Record<string, unknown>, extra = {}) => storyboardMethod(cl
 })
 const writes = () => calls.filter(call => call.method !== 'GET')
 
+it('checks both existing binding lists before switching an edited card to HappyWan', async () => {
+  const changes = { modelId: 'happywan', platformId: 'JI_MENG', resolution: '480p', genType: 3 }
+  const image = { assetId: 'official-a', materialAssetId: 77, materialType: 'image', materialKey: 'lead',
+    materialUrl: 'https://example.test/a.jpg', fileName: 'A', sortOrder: 1 }
+  const board = boards[0]!
+  board.storyboardMaterialList = [image]
+  await expect(preview(changes)).rejects.toThrow('select_assets')
+  board.modelConfig = JSON.stringify({ ...config, materialList: [image] })
+  const plan = await preview(changes)
+  expect(await apply(plan)).toMatchObject({ status: 'applied' })
+  const sent = writes()[0]?.body
+  expect(sent).toMatchObject({ isGenerate: 0, storyboardMaterialList: [image] })
+  expect(JSON.parse(String(sent?.modelConfig))).toMatchObject({ ...changes, modelGenerationTypeId: 53,
+    videoStandardId: 78, materialList: [image] })
+})
 it('reports prompt findings for an unnamed legacy card without inventing a card name', async () => {
   delete boards[0]!.storyboardName
   const plan = await storyboardEditMethod(client, ledger, {

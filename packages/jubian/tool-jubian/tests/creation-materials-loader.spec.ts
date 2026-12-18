@@ -24,8 +24,11 @@ it('records the refusal and recovers through official subject selection without 
     { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'mock-token' } },
   ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools, credentials: MemoryCredentials, jubian: Jubian } })
   const url = 'https://example.test/official-character.jpg'
+  const room = 'https://example.test/official-room.jpg'
+  const option = { modelId: 'happywan', platformId: 'JI_MENG', resolution: '480p', ratio: '9:16', duration: 12,
+    standardId: 17, genType: 1, genNum: 1, videoStandardId: 17 }
   const emptyBody = { scriptId: 2708, episodeId: 1, storyboardName: 'EP01-P1', sortOrder: 0,
-    modelConfig: JSON.stringify({ prompt: '@[林子明](lead) 走进茶社', materialList: [] }), storyboardMaterialList: [] }
+    modelConfig: JSON.stringify({ ...option, prompt: '@[林子明](lead) 走进@[茶社](room)', materialList: [] }), storyboardMaterialList: [] }
   let board: Record<string, unknown> = { ...emptyBody, id: 916953 }
   const writes: { method: string; body: Record<string, unknown> }[] = []
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -42,13 +45,22 @@ it('records the refusal and recovers through official subject selection without 
       if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body')
       const body = JSON.parse(init.body) as Record<string, unknown>
       writes.push({ method, body }); board = body; data = null
+    } else if (method === 'GET' && path.endsWith('/model/charge/getSelectList')) {
+      expect(requestUrl.search).toBe('?taskType=1')
+      data = [{ id: 17, modelId: 'happywan', platformId: 'JI_MENG', genTypes: [{ type: 1, id: 52 }, { type: 3, id: 53 }],
+        videoStandards: [{ resolution: '480p', ratio: '9:16', id: 78 }] }]
     } else if (method === 'GET' && path.endsWith('/aigc/storyboard/916953')) data = board
-    else if (method === 'GET' && path.endsWith('/aigc/material/list')) data = { total: 1, rows: [
+    else if (method === 'GET' && path.endsWith('/aigc/material/list')) data = { total: 2, rows: [
       { id: 1, scriptId: 2708, assetId: 81285, hsAssetId: 'official-lead', assetUrl: url,
         assetName: '林子明', assetType: 1, hsAssetStatus: 'Active', isUsed: 1 },
+      { id: 2, scriptId: 2708, assetId: 81286, hsAssetId: 'official-room', assetUrl: room,
+        assetName: '茶社', assetType: 2, hsAssetStatus: 'Active', isUsed: 1 },
     ] }
     else if (method === 'GET' && path.endsWith('/aigc/asset/81285')) data = {
       id: 81285, scriptId: 2708, assetType: 1, assetName: '林子明', assetUrl: url, delFlag: 0,
+    }
+    else if (method === 'GET' && path.endsWith('/aigc/asset/81286')) data = {
+      id: 81286, scriptId: 2708, assetType: 2, assetName: '茶社', assetUrl: room, delFlag: 0,
     }
     else if (method === 'GET' && path.endsWith('/video/task/list')) data = { total: 0, rows: [] }
     else throw new Error('Unexpected material identity request: ' + method + ' ' + path)
@@ -72,7 +84,7 @@ it('records the refusal and recovers through official subject selection without 
         storyboards: [{ idempotency_key: 'stale-project', body: { ...emptyBody, scriptId: 2709 } }] }),
       toolCallResponse('empty-create', 'jubian_storyboard', { method: 'create', idempotency_key: 'empty', body: emptyBody }),
       toolCallResponse('official-select', 'jubian_storyboard', { method: 'select_assets', idempotency_key: 'official',
-        storyboard_id: 916953, selections: [{ material_key: 'lead', asset_id: 81285 }] }),
+        storyboard_id: 916953, selections: [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'room', asset_id: 81286 }] }),
       textResponse('The unchecked reference was not written. The card now uses the verified project character; no video was generated.'),
     ])
     ctx.llm.registerAdapter(['mock'], adapter)
@@ -90,10 +102,15 @@ it('records the refusal and recovers through official subject selection without 
     expect(writes.map(write => write.method)).toEqual(['POST', 'PUT'])
     expect(writes.every(write => write.body.isGenerate === 0)).toBe(true)
     expect(writes[0]!.body.storyboardMaterialList).toEqual([])
+    expect(JSON.parse(String(writes[0]!.body.modelConfig))).toMatchObject({ genType: 1, modelGenerationTypeId: 52, videoStandardId: 78 })
     expect(writes[1]!.body.storyboardMaterialList).toEqual([
       { assetId: 'official-lead', materialAssetId: 81285, fileName: '林子明', materialKey: 'lead',
         materialType: 'image', materialUrl: url, sortOrder: 1 },
+      { assetId: 'official-room', materialAssetId: 81286, fileName: '茶社', materialKey: 'room',
+        materialType: 'image', materialUrl: room, sortOrder: 2 },
     ])
+    expect(JSON.parse(String(writes[1]!.body.modelConfig))).toMatchObject({ genType: 3, modelGenerationTypeId: 53,
+      videoStandardId: 78, materialList: writes[1]!.body.storyboardMaterialList })
   } finally {
     try { await ctx.fiber.dispose() }
     finally { transport.mockRestore() }
