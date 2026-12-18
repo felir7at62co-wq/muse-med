@@ -83,6 +83,8 @@ To find an existing upscale or subtitle-removal task, pass the original video re
 
 ### Conversation video selection
 
+The Host compares frozen previews with the operator’s request before presenting a charge and again when reserving it. Explicit pack lists omit excluded packs; a storyboard ordinal uses the current project inventory, not the pack number. A shot is not automatically a whole pack. When the current receipt identifies a plausible multi-shot card, the operator can confirm that exact card once. A stated spending ceiling includes settled costs, pending reservations and the new batch. Missing prices require evidence, not a zero estimate. Reuse the original keys to reconcile work already sent.
+
 Choose the current conversation's video model and resolution from its composer menu.
 
 Muse Desktop enables `requireVideoIntent`. Free storyboard edits, asset binding and preparation stay available. New paid videos and generation retries require operator scope in the owning project conversation. If the workspace is the parent of project directories, an explicit episode, series or storyboard order captures its immediate projects. Muse checks a single project automatically and asks once at submission when several are available. Read-only checks never prompt. Unattended runs keep the previews when the project is ambiguous. Start a session in the folder containing `project_config.json` and repeat the order if needed. Earlier orders do not acquire new permissions. Approval settings need no changes.

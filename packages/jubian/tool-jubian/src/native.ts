@@ -196,7 +196,14 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   const model = typeof config.modelId === 'string' && typeof config.resolution === 'string'
     ? { modelId: config.modelId, resolution: config.resolution,
       ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
+  const shot = /^(?:第\d+集[-_ ]?第(\d+)镜|分镜\s*(\d+))$/u.exec(String(preview.payload.storyboardName))
+  const label = shot && Number(shot[1] ?? shot[2])
+  const markers = typeof config.prompt === 'string'
+    ? Array.from(config.prompt.matchAll(/(?:第\s*(\d+)\s*镜(?:头)?|(?:镜头|shot)\s*#?\s*(\d+))/giu),
+      marker => Number(marker[1] ?? marker[2])) : []
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+    ...(label ? { shotLabel: label, singleShot: markers.length === 1 && markers[0] === label } : {}),
+    ...(markers.length ? { shotMarkers: markers } : {}),
     ...(replacementTitle.test(String(preview.payload.storyboardName)) ? { replacement: true } : {}),
     ...(typeof preview.payload.scriptName === 'string' ? { scriptName: preview.payload.scriptName } : {}),
     storyboardId: preview.storyboardId, ...previewEpisode(preview.payload), ...(model ? { model } : {}) }
@@ -516,6 +523,17 @@ async function videoCatalogue(client: JubianClient): Promise<unknown> {
   if (response.envelope_layout !== 'array-single') return response.data
   const record = object(response.data)
   return Object.hasOwn(record, 'rows') || Object.hasOwn(record, 'list') ? record : [record]
+}
+
+/** Compare a proposed shot with a fresh native read, without changing the board.
+ * @param client - Project client.
+ * @param target - Validated frozen target.
+ * @returns Whether the live preview has the same identity, project and full version.
+ */
+export async function currentShotVersion(client: JubianClient, target: VideoPaymentTarget): Promise<boolean> {
+  if (!target.storyboardId || !target.key) return false
+  const live = await livePreview(client, target.storyboardId, new Date().toISOString())
+  return live.scriptId === target.scriptId && live.storyboardId === target.storyboardId && live.idempotencyKey === target.key
 }
 
 /** Build a read-only preview, retaining the pure builder's package-authored validation details. */
@@ -2068,9 +2086,11 @@ Promise<VideoBatchReport> {
       scriptId: first.preview.scriptId, quote: { amount: (total / 100).toFixed(2), unit: firstBudget.unit } })
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
     await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
+    const reservedCards = items.map(item => item.preview.storyboardId)
+    const reservedPacks = items.map(item => previewEpisode(item.preview.payload).pack)
     for (const item of items) {
       requestedLimits.set(item.idempotency_key, await assertIntent?.({
-        ...paymentTarget(item.preview_path, item.preview), reservation: aggregate,
+        ...paymentTarget(item.preview_path, item.preview), reservation: aggregate, reservedCards, reservedPacks,
       }))
       assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
     }
