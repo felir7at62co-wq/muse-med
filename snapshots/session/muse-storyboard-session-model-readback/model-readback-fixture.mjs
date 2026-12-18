@@ -42,12 +42,16 @@ export function apply(ctx) {
       let data
       if (url.pathname.endsWith('/model/charge/getSelectList') && url.search === '?taskType=1') {
         receipt.catalogue_reads++; data = catalogue
-      } else if (url.pathname.endsWith('/aigc/storyboard/916953')) {
-        receipt.storyboard_reads++; data = storyboard
+      } else if (url.pathname.endsWith('/aigc/storyboard/916953') || url.pathname.endsWith('/aigc/storyboard/916954')) {
+        receipt.storyboard_reads++
+        data = url.pathname.endsWith('/916953') ? storyboard : { ...storyboard, id: 916954, storyboardName: 'EP09-P2',
+          modelConfig: storyboard.modelConfig.replace('@[Approved actor](lead)', '@[Approved actor-Indoor](lead)') }
       } else if (url.pathname.endsWith('/aigc/material/list')) {
-        receipt.subject_reads++; data = { total: 1, rows: [{ id: 111, scriptId: 2708, assetId: 11,
+        receipt.subject_reads++; data = { total: 2, rows: [{ id: 111, scriptId: 2708, assetId: 11,
           hsAssetId: 'approved-actor', hsAssetStatus: 'Active', isUsed: 1, assetType: 1,
-          assetName: 'Approved actor', assetUrl: image }] }
+          assetName: 'Approved actor', assetUrl: image }, { id: 112, scriptId: 2708, assetId: 12,
+          hsAssetId: 'approved-indoor', hsAssetStatus: 'Active', isUsed: 1, assetType: 1,
+          assetName: 'Approved actor-Indoor', assetUrl: image.replace('approved.png', 'indoor.png') }] }
       } else if (url.pathname.endsWith('/aigc/asset/11')) {
         receipt.parent_reads++; data = { id: 11, scriptId: 2708, assetType: 1,
           assetName: 'Approved actor', assetUrl: image, delFlag: 0 }

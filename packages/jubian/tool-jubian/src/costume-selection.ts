@@ -1,14 +1,58 @@
 /** Check registered character looks against the live cards the caller is continuing. */
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import { assertImageReferenceConsistency, storyboardMaterials } from '@deepseek-ai/dsh-jubian-api'
+import { assertImageReferenceConsistency, storyboardMaterials, wireText } from '@deepseek-ai/dsh-jubian-api'
 import type { SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
 
 type Row = Record<string, unknown>
 
-function costumeName(name: unknown): { role: string; look: string } | undefined {
-  if (typeof name !== 'string') return undefined
-  const match = /^(?:全剧\|)?角色\|([^·|]+)·(.+)$/u.exec(name.normalize('NFKC').replace(/\s+/gu, ''))
-  return match ? { role: String(match[1]), look: String(match[2]) } : undefined
+const rolePrefix = /^(?:全剧\|)?角色\|/u
+const compact = (name: string) => name.normalize('NFKC').replace(/\s+/gu, '')
+
+/**
+ * Compare explicit image markers with current picker identities before selection or preparation.
+ * Hyphenated names can match in full but do not establish a role for continuity.
+ * @param scriptId - Project of the live card.
+ * @param rows - Complete subject picker for the project.
+ * @param prompt - Saved card prompt, including repeated markers.
+ * @param selections - Proposed or persisted image bindings by marker key.
+ * @returns Confirmed explicit keys and roles from qualified character names.
+ * @throws {JubianError} If a registered look on a key contradicts the bound parent.
+ */
+export function checkCostumeMarkers(scriptId: number, rows: Row[], prompt: string, selections: SubjectSelectionRequest[]) {
+  const roles = new Map<number, string>()
+  const parents = new Map<string, Set<number>>()
+  for (const row of rows) {
+    if (wireText(row.scriptId)?.trim() !== String(scriptId) || wireText(row.isUsed)?.trim() !== '1'
+      || wireText(row.hsAssetStatus)?.trim().toLowerCase() !== 'active'
+      || (row.assetType !== undefined && wireText(row.assetType)?.trim() !== '1')
+      || typeof row.assetName !== 'string') continue
+    const rawId = wireText(row.assetId)?.trim()
+    const id = Number(rawId)
+    if (!rawId || !/^\d+$/u.test(rawId) || !Number.isSafeInteger(id) || id < 1) continue
+    const name = compact(row.assetName)
+    const label = name.replace(rolePrefix, '')
+    const role = /^(?:全剧\|)?角色\|([^·|]+)·.+$/u.exec(name)
+    if (role) roles.set(id, String(role[1]))
+    else if (!/^[^|]+[-·][^|]+$/u.test(label)) continue
+    const ids = parents.get(label) ?? new Set<number>()
+    ids.add(id)
+    parents.set(label, ids)
+  }
+  const explicit = new Set<string>()
+  const bindings = new Map(selections.map(choice => [choice.material_key.trim(), choice.asset_id]))
+  for (const match of prompt.matchAll(/@\[([^\]]+)\]\(([^()\s]+)\)/gu)) {
+    const key = String(match[2])
+    const chosen = bindings.get(key)
+    if (chosen === undefined) continue
+    const label = compact(String(match[1])).replace(/^图片\d*/u, '').replace(rolePrefix, '')
+    const ids = parents.get(label)
+    if (!ids) continue
+    if (ids.size !== 1 || !ids.has(chosen)) {
+      throw new JubianError('INVALID_ARGUMENT', '服装标记与所选父资产不一致。请核对本镜的完整造型名与父资产 ID，再用 select_assets 重新绑定。')
+    }
+    explicit.add(key)
+  }
+  return { roles, explicit }
 }
 
 /**
@@ -29,38 +73,25 @@ export function reviewCostumeSelection(card: Row, selections: SubjectSelectionRe
     }
     assertImageReferenceConsistency(previous)
   }
-  const looks = new Map<number, { role: string; look: string }>()
-  for (const row of rows) {
-    const name = costumeName(row.assetName)
-    if (name && Number(row.scriptId) === Number(card.scriptId) && Number(row.isUsed) === 1
-      && String(row.hsAssetStatus).toLowerCase() === 'active') looks.set(Number(row.assetId), name)
-  }
+  const { roles, explicit } = checkCostumeMarkers(Number(card.scriptId), rows, prompt, selections)
   const existing = storyboardMaterials(card).materials
   const anchor = previous ? storyboardMaterials(previous).materials : []
-  const markers = [...prompt.matchAll(/@\[([^\]]+)\]\(([^()\s]+)\)/gu)]
   const pending: { role: string; asset_ids: number[] }[] = []
   for (const choice of selections) {
     const chosenId = choice.asset_id
-    const chosen = looks.get(chosenId)
-    if (!chosen) continue
-    const versions = [...looks].filter(([, value]) => value.role === chosen.role)
+    const role = roles.get(chosenId)
+    if (!role || explicit.has(choice.material_key.trim())) continue
+    const versions = [...roles].filter(([, name]) => name === role)
     if (versions.length <= 1) continue
-    const labels = markers.filter(m => m[2] === choice.material_key)
-      .map(m => String(m[1]).normalize('NFKC').replace(/^图片\d*\s*/u, '').replace(/\s+/gu, '').replace(/^(?:全剧\|)?角色\|/u, ''))
-    const specified = versions.filter(([, value]) => labels.includes(value.role + '·' + value.look))
-    if (specified.length) {
-      if (specified.every(([id]) => id === chosenId)) continue
-      throw new JubianError('INVALID_ARGUMENT', `服装标记与所选父资产不一致：${chosen.role}。请核对这个镜头的资产 ID。`)
-    }
     const idsIn = (materials: Row[]) => materials.filter(m => m.materialType === 'image')
-      .map(m => Number(m.materialAssetId)).filter(id => looks.get(id)?.role === chosen.role)
+      .map(m => Number(m.materialAssetId)).filter(id => roles.get(id) === role)
     const savedSets = [idsIn(existing), idsIn(anchor)]
     for (const saved of savedSets) {
       if (saved.length && !saved.includes(chosenId)) {
-        throw new JubianError('INVALID_ARGUMENT', `服装连续性待核：${chosen.role} 当前卡或同场参考卡已选 ${saved.join('、')}，本次通名选了 ${choice.asset_id}。沿用已确认 ID；如原文明确换装，写明本镜的具体造型后再绑定。`)
+        throw new JubianError('INVALID_ARGUMENT', `服装连续性待核：${role} 当前卡或同场参考卡已选 ${saved.join('、')}，本次通名选了 ${choice.asset_id}。沿用已确认 ID；如原文明确换装，写明本镜的具体造型后再绑定。`)
       }
     }
-    if (!savedSets.some(ids => ids.includes(chosenId))) pending.push({ role: chosen.role, asset_ids: versions.map(([id]) => id) })
+    if (!savedSets.some(ids => ids.includes(chosenId))) pending.push({ role, asset_ids: versions.map(([id]) => id) })
   }
   return pending.length ? { costume_review: { status: 'needs_review', candidates: pending } } : {}
 }
