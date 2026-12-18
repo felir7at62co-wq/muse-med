@@ -35,13 +35,15 @@ import { centsOf, checkBudget, JubianError, readEpisodeVideoLimits, readEpisodeV
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import {
   assertImageReferenceConsistency, buildNativeVideoPreview, buildSubjectSelection, childrenOf, classifyExistingNativeMatches,
-  classifyNewNativeCandidates, isExplicitUnusedSubject, isRelatedTaskCandidate, matchesNativeEpisode, nativeEpisodeScope, nativeResultUrls,
-  responseRecords, stableJson, stableSha256, submissionSemantics, storyboardMaterials, taskIdOf, taskSemanticFields, taskStatusOf,
+  classifyNewNativeCandidates, isExplicitUnusedSubject, isHappyWan480p, isRelatedTaskCandidate, matchesNativeEpisode,
+  nativeEpisodeScope, nativeResultUrls,
+  responseRecords, selectionState, stableJson, stableSha256, submissionSemantics, storyboardMaterials,
+  taskIdOf, taskSemanticFields, taskStatusOf,
   terminalOutcome, validateNativeVideoPreview, verifySubjectSelection, wireText,
   referenceAudioUrls, normalizedPrompt, referenceVideoModeCorrection, resolveMaterialChannelIds, resolveVideoModel,
   subjectIdentitySignature,
 } from '@deepseek-ai/dsh-jubian-api'
-import type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeVideoPreview,
+import type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeVideoPreview, SeedanceVideoModel,
   SubjectIdentityItem, SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
 import { acceptedWriteResponse, bodyHash, checkedWriteBudget, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
 import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
@@ -114,6 +116,8 @@ function selectedModelReadback(storyboard: Record<string, unknown>, selection: S
     standardId: wireText(modelConfig.standardId),
     resolution: wireText(modelConfig.resolution),
     videoStandardId: wireText(modelConfig.videoStandardId) || wireText(modelConfig.modelVideoStandardId),
+    genType: wireText(modelConfig.genType),
+    modelGenerationTypeId: wireText(modelConfig.modelGenerationTypeId),
   }
   const fields = ['modelId', 'platformId', 'standardId', 'resolution'] as const
   const differingFields = fields.filter(field => expected[field] !== actual[field])
@@ -506,12 +510,59 @@ Promise<{ storyboard: Record<string, unknown>; assets: Record<string, unknown>[]
     assets: [...byId.values()] }
 }
 
-/** The live catalogue of video-generation models. */
-async function videoCatalogue(client: JubianClient): Promise<unknown> {
+/**
+ * Read the live video catalogue without treating a single model as a list envelope.
+ * @param client - Provider transport for the current account.
+ * @returns The task-type 1 catalogue for exact selector resolution.
+ */
+export async function videoCatalogue(client: JubianClient): Promise<unknown> {
   const response = await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })
   if (response.envelope_layout !== 'array-single') return response.data
   const record = object(response.data)
   return Object.hasOwn(record, 'rows') || Object.hasOwn(record, 'list') ? record : [record]
+}
+
+function selectionModel(catalogue: unknown, config: Record<string, unknown>, imageCount: number, emptyCard: boolean): SeedanceVideoModel {
+  const current = resolveVideoModel(catalogue, config)
+  if (imageCount < 2 || current.ratio !== '9:16' || current.genType !== 1) return current
+  const missingSelector = !wireText(config.modelGenerationTypeId)?.trim()
+    && wireText(config.videoStandardId)?.trim() === String(current.standardId)
+  if (!emptyCard && !missingSelector) return current
+  const reference = resolveVideoModel(catalogue, { ...config, genType: 3 })
+  const options = responseRecords(catalogue).filter(row => row.platformId === current.platformId
+    && row.modelId === current.modelId && Number(row.id ?? row.standardId) === current.standardId)
+  if (options.length !== 1 || reference.standardId !== current.standardId || reference.videoStandardId !== current.videoStandardId
+    || reference.modelGenerationTypeId === current.modelGenerationTypeId) {
+    throw new JubianError('CONTRACT_CHANGED', '目录中的生成方式与视频规格无法唯一对应，未改动卡片。')
+  }
+  return reference
+}
+
+function matchesVideoSettings(saved: Record<string, unknown>, expected: Partial<SeedanceVideoModel>): boolean {
+  return Object.entries(expected).every(([field, value]) => {
+    const actual = wireText(saved[field])?.trim()
+    return typeof value === 'number' ? actual !== undefined && /^\d+$/.test(actual) && Number(actual) === value
+      : actual === value
+  })
+}
+
+/**
+ * Require both saved binding lists before changing or preparing a HappyWan subject card.
+ * @param storyboard - The card before any write, including both material sources.
+ * @param model - Exact target model resolved from the current catalogue.
+ */
+export function assertStoryboardBindings(storyboard: Record<string, unknown>, model: SeedanceVideoModel): void {
+  if (!isHappyWan480p(model)) return
+  const raw = storyboard.modelConfig
+  const saved = raw === undefined || raw === null || raw === '' ? {} : object(typeof raw === 'string' ? JSON.parse(raw) : raw)
+  const configRows = storyboardMaterials({ storyboardMaterialList: saved.materialList ?? [] }).materials
+  const rows = storyboardMaterials({ storyboardMaterialList: storyboard.storyboardMaterialList ?? [] }).materials
+  if (!rows.length && !configRows.length) return
+  if (!rows.length || !configRows.length || typeof saved.prompt !== 'string'
+    || !verifySubjectSelection(storyboard, selectionState(configRows, normalizedPrompt(saved.prompt), saved)).matches) {
+    throw new JubianError('CONTRACT_CHANGED',
+      'REFERENCE_BINDINGS_UNVERIFIED: 卡片与模型的已绑定素材不一致。先 get 核对图片和声音，用 select_assets 重新绑定图片并回读。')
+  }
 }
 
 /** Build a read-only preview, retaining the pure builder's package-authored validation details. */
@@ -527,7 +578,17 @@ Promise<NativeVideoPreview> {
   }
   const { storyboard, assets } = inputs
   const models = await preflightRead('model_catalogue_read', () => videoCatalogue(client))
-  try { return buildNativeVideoPreview({ storyboard, assets, models, createdAt }) }
+  try {
+    const preview = buildNativeVideoPreview({ storyboard, assets, models, createdAt })
+    const saved = object(typeof storyboard.modelConfig === 'string' ? JSON.parse(storyboard.modelConfig) : storyboard.modelConfig)
+    if (isHappyWan480p(saved)) {
+      const model = resolveVideoModel(models, saved)
+      assertStoryboardBindings(storyboard, model)
+      if (!matchesVideoSettings(saved, model)) throw new JubianError('CONTRACT_CHANGED',
+        'VIDEO_SELECTORS_UNVERIFIED: 卡片生成方式或规格与当前目录不符。先 select_assets 核对并回读，不要沿用旧预览。')
+    }
+    return preview
+  }
   catch (error) {
     if (!(error instanceof JubianError) || error.code === 'INVALID_ARGUMENT'
       || error.detail?.startsWith('IMAGE_REFERENCE_CONFLICT:')) throw error
@@ -966,19 +1027,39 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     applied: false, paid_requests: 0, scriptId, storyboardId,
     next: '本卡通名对应多套造型，尚未写入。请用 list/get 免费回读同段剧情已核卡，传 continuity_storyboard_id 并沿用父资产 ID；独立新场可依剧本或已确认的造型设定写全素材标记后重试。其他镜头继续。' }
   const referenceType = selections.length === 0 ? undefined : referenceVideoModeCorrection(config)
+  const resolveReference = (select: (catalogue: unknown) => SeedanceVideoModel) => selectionStage('reference_mode_catalogue',
+    'No selection PUT was sent. Read the current catalogue and use a supported reference type.',
+    async () => select(await videoCatalogue(client)))
+  const subjectModel = selections.length > 0 && isHappyWan480p(config)
+    ? await resolveReference(catalogue => selectionModel(catalogue, config, selections.length, plan.before.orderedMaterials.length === 0))
+    : undefined
+  const repairSelectors = subjectModel !== undefined && !matchesVideoSettings(config, subjectModel)
+  if (repairSelectors && expectedModel !== undefined && (subjectModel.modelId !== expectedModel.modelId
+    || subjectModel.platformId !== expectedModel.platformId || subjectModel.standardId !== expectedModel.standardId
+    || subjectModel.resolution !== expectedModel.resolution)) {
+    throw new JubianError('CONTRACT_CHANGED',
+      'REFERENCE_MODEL_MISMATCH: 当前目录与会话选择不同，未改动卡片。先核对模型、通道和分辨率。')
+  }
   const auditBeforeSave = () => selectionStage('before_save_task_audit', 'No selection PUT was sent by this call.',
     () => listAllVideoTasks(client, scriptId, { selectionAudit: true }))
   // A mode change makes a new generation fingerprint. Keep cards with earlier tasks
   // on their original mode until the user explicitly reviews the existing results.
-  const correctionAudit = referenceType !== undefined && await ledger.find(key) === undefined
+  const correctionAudit = (referenceType !== undefined || repairSelectors) && await ledger.find(key) === undefined
     ? await auditBeforeSave() : undefined
-  let referenceMode: { genType: number; modelGenerationTypeId: number } | undefined
-  if (referenceType !== undefined
-    && correctionAudit?.every(record => !isRelatedTaskCandidate(record, scriptId, storyboardId)) === true) {
-    const { genType, modelGenerationTypeId } = await selectionStage('reference_mode_catalogue',
-      'No selection PUT was sent. Read the current catalogue and use a supported reference type.',
-      async () => resolveVideoModel(await videoCatalogue(client), { ...config, genType: referenceType }))
+  const canCorrect = correctionAudit?.every(record => !isRelatedTaskCandidate(record, scriptId, storyboardId)) === true
+  if (repairSelectors && !canCorrect) throw new JubianError('CONTRACT_CHANGED',
+    'REFERENCE_MODE_REVIEW_REQUIRED: 已有任务或已记录原键，未改动卡片。先核对任务和原键，再预览模型设置与素材。')
+  let referenceMode: Partial<SeedanceVideoModel> | undefined
+  if (repairSelectors) {
+    await checkCardReservations(ledger, scriptId, new Set([storyboardId]))
+    referenceMode = subjectModel
+  }
+  if (referenceType !== undefined && canCorrect) {
+    const { genType, modelGenerationTypeId } = await resolveReference(catalogue =>
+      resolveVideoModel(catalogue, { ...config, genType: referenceType }))
     referenceMode = { genType, modelGenerationTypeId }
+  }
+  if (referenceMode !== undefined) {
     const corrected = { ...config, ...referenceMode }
     plan.payload.modelConfig = typeof rawConfig === 'string' ? JSON.stringify(corrected) : corrected
   }
@@ -1024,9 +1105,10 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   if (!verification.matches) throw new JubianError('CONTRACT_CHANGED',
     `POST_PUT_VERIFY_MISMATCH: selection PUT accepted; expected=${JSON.stringify(plan.after.orderedMaterials)}, actual=${JSON.stringify(verification.verified_readback)}; referenceSources=${JSON.stringify(verification.source_matches)}; materialHashChanged=${plan.after.orderedMaterialsSha256 !== verification.state.orderedMaterialsSha256}; promptChanged=${plan.after.promptSha256 !== verification.state.promptSha256}. Read the storyboard to reconcile; do not submit video or assume the write failed.`)
   const savedConfig = object(typeof verified.modelConfig === 'string' ? JSON.parse(verified.modelConfig) : verified.modelConfig)
-  if (newRelated.length === 0 && referenceMode !== undefined
-    && (wireText(savedConfig.genType)?.trim() !== String(referenceMode.genType)
-      || wireText(savedConfig.modelGenerationTypeId)?.trim() !== String(referenceMode.modelGenerationTypeId))) {
+  const expectedSettings = subjectModel ?? referenceMode
+  if (newRelated.length === 0 && expectedSettings !== undefined
+    && ((subjectModel !== undefined && positiveInteger(verified.scriptId) !== scriptId)
+      || !matchesVideoSettings(savedConfig, expectedSettings))) {
     throw new JubianError('CONTRACT_CHANGED',
       'POST_PUT_REFERENCE_MODE_MISMATCH: 剧变回读的参考图模式与提交值不一致。保留原键对账，暂停生成。')
   }

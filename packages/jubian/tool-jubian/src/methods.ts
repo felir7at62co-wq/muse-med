@@ -22,10 +22,10 @@ import { JubianError, readEpisodeVideoLimits, reconcileUpscaleBatchCharges } fro
 import { authenticationMethod } from './auth.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
-  buildVideoUpscaleRequest, downloadMedia, readAssetList, readAssetPage, readEpisodes, readGeneratedImage,
+  buildVideoUpscaleRequest, downloadMedia, isHappyWan480p, readAssetList, readAssetPage, readEpisodes, readGeneratedImage,
   readImageDisplayPrice, readImageGeneration, readMaterialList, readModels, readScript, readStoryboard, readStoryboardPage, readSubtaskPage,
   readTaskList, readTaskPage, readSubtitleTaskId, readUpscaleTaskId, needsUpscale, requestedImageStyle, resolveImageModel,
-  resolveProjectImageStyle,
+  resolveProjectImageStyle, resolveVideoModel,
   validateImageRequestInput, responseRecords, wireText,
   withGenerationDisabled,
 } from '@deepseek-ai/dsh-jubian-api'
@@ -33,7 +33,8 @@ import { AUTOMATIC_ERASE_MODEL, defaultSubtitleBox, MEDIAKIT_UPSCALE_MODEL, reso
   SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageAspectRatio, ImageModelSelection, ImageModelSelectors, ImageStyle, MediaKind,
   SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
-import { namedVideoPack, positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
+import { namedVideoPack, positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod,
+  selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding, videoCatalogue } from './native.ts'
 import type { VideoBatchItem, VideoBatchOptions } from './native.ts'
 import { createFolderMethod, moveMethod, renameMethod } from './folders.ts'
 import { composedAssetName, resolveNaming, taskPrefix } from './naming.ts'
@@ -1661,7 +1662,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
 }
 
 /** Reject existing card IDs and unverified material bindings before creation. */
-function assertNewStoryboard(body: Record<string, unknown>): void {
+function assertNewStoryboard(body: Record<string, unknown>): Record<string, unknown> | undefined {
   for (const field of ['id', 'storyboardId']) {
     if (body[field] !== undefined && body[field] !== null && body[field] !== '' && body[field] !== 0) {
       throw new JubianError('INVALID_ARGUMENT', 'Existing card IDs cannot be created again; use edit_preview → edit_apply')
@@ -1672,9 +1673,9 @@ function assertNewStoryboard(body: Record<string, unknown>): void {
     try { config = JSON.parse(config) }
     catch { throw new JubianError('INVALID_ARGUMENT', 'Invalid modelConfig JSON') }
   }
-  const modelMaterials = config && typeof config === 'object' && !Array.isArray(config)
-    ? (config as Record<string, unknown>).materialList : undefined
-  for (const raw of [body.storyboardMaterialList, modelMaterials]) {
+  const model = config && typeof config === 'object' && !Array.isArray(config)
+    ? config as Record<string, unknown> : undefined
+  for (const raw of [body.storyboardMaterialList, model?.materialList]) {
     let materials: unknown = raw
     if (typeof materials === 'string') {
       try { materials = JSON.parse(materials) }
@@ -1687,6 +1688,12 @@ function assertNewStoryboard(body: Record<string, unknown>): void {
         + 'then use select_assets with official project asset IDs; bind audio with audio_preview → audio_apply; no POST sent')
     }
   }
+  return model
+}
+
+function creationBody(body: Record<string, unknown>, model: Record<string, unknown>, catalogue: unknown): Record<string, unknown> {
+  const resolved = { ...model, ...resolveVideoModel(catalogue, model) }
+  return { ...body, modelConfig: typeof body.modelConfig === 'string' ? JSON.stringify(resolved) : resolved }
 }
 
 /** Prefer an explicit target. A generic session directory may have no project binding. */
@@ -1742,6 +1749,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         throw new JubianError('INVALID_ARGUMENT', `storyboards must contain 1..${limits.maxItems} items`)
       }
       const prepared: { key: string; body: Record<string, unknown> }[] = []
+      let catalogue: Promise<unknown> | undefined
       const keys = new Set<string>()
       const targets = new Set<string>()
       for (const [index, item] of items.entries()) {
@@ -1755,7 +1763,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           : JSON.parse(await readFile(resolve(item.body_path), 'utf8'))
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new JubianError('INVALID_ARGUMENT', 'Invalid storyboard body')
         const body = raw as Record<string, unknown>
-        assertNewStoryboard(body)
+        const model = assertNewStoryboard(body)
         if (positiveInteger(body.scriptId) !== scriptId) throw new JubianError('INVALID_ARGUMENT', 'Storyboard belongs to another project')
         const episode = positiveInteger(body.episodeId)
         if (typeof body.storyboardName !== 'string' || !body.storyboardName.trim()
@@ -1765,13 +1773,13 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         const target = `${episode}:${body.storyboardName}`
         if (targets.has(target)) throw new JubianError('INVALID_ARGUMENT', 'Duplicate storyboard name within episode')
         targets.add(target)
-        const model: unknown = typeof body.modelConfig === 'string' ? JSON.parse(body.modelConfig) : body.modelConfig
-        if (!model || typeof model !== 'object' || Array.isArray(model)
-          || typeof (model as Record<string, unknown>).prompt !== 'string'
-          || !String((model as Record<string, unknown>).prompt).trim()) {
+        if (typeof model?.prompt !== 'string' || !model.prompt.trim()) {
           throw new JubianError('INVALID_ARGUMENT', `storyboards[${index}] requires modelConfig.prompt; a top-level prompt is not saved`)
         }
-        prepared.push({ key, body: { ...body, isGenerate: 0 } })
+        const request = { ...body, isGenerate: 0 }
+        const resolveSelectors = isHappyWan480p(model) && (await ledger.find(key))?.request_sha256 !== bodyHash(request)
+        prepared.push({ key, body: resolveSelectors
+          ? creationBody(request, model, await (catalogue ??= videoCatalogue(client))) : request })
       }
       const results: Record<string, unknown>[] = Array.from({ length: prepared.length }, () => ({}))
       const runBatch = async (operation: (item: (typeof prepared)[number], index: number) => Promise<void>) => {
@@ -1843,7 +1851,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         body = parsed as Record<string, unknown>
       }
       const request = need(body)
-      assertNewStoryboard(request)
+      const model = assertNewStoryboard(request)
       const projectDir = await storyboardCreationDirectory(args.project_dir, deps.creationWorkspaceDir)
       if (args.script_id !== undefined || projectDir !== undefined) {
         const scriptId = positiveInteger(need(request.scriptId, 'body.scriptId'))
@@ -1852,8 +1860,10 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         }
         if (projectDir !== undefined) await validateProjectBinding(projectDir, scriptId)
       }
-      const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'storyboard_create', () => ({ ...request, isGenerate: 0 }),
-        sent => client.request({ method: 'POST', path: '/aigc/storyboard', body: need(sent) }))
+      const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'storyboard_create', async () => {
+        const body = { ...request, isGenerate: 0 }
+        return model && isHappyWan480p(model) ? creationBody(body, model, await videoCatalogue(client)) : body
+      }, sent => client.request({ method: 'POST', path: '/aigc/storyboard', body: need(sent) }))
       return { ...result }
     }
     case 'save': {

@@ -48,7 +48,7 @@ export { assetCoversEpisode, buildSubjectSelection, isExplicitUnusedSubject, sel
 export type { SelectionState, SubjectSelectionInput, SubjectSelectionPlan,
   SubjectSelectionRequest } from './selection.ts'
 export { FAILED_STATUSES, NATIVE_MODEL_FIELDS, SUCCESS_STATUSES, assertImageReferenceConsistency, buildNativeVideoPreview,
-  childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates, isRelatedTaskCandidate,
+  childrenOf, classifyExistingNativeMatches, classifyNewNativeCandidates, isHappyWan480p, isRelatedTaskCandidate,
   matchesNativeEpisode, nativeEpisodeScope, nativeModelSignature, nativeObservablePrompt, nativeResultUrls,
   normalizedPrompt, readBackIdentity, referenceVideoModeCorrection,
   responseRecords, resolveVideoModel, seedanceVideoVersion, validateVideoDuration, stableJson, stableSha256, storyboardMaterials,
