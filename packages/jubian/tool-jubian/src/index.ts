@@ -709,9 +709,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     })
   })
   const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews,
-    chooseProject?: (labels: string[]) => Promise<string | undefined>) => config.requireVideoIntent
-    ? async (target: VideoPaymentTarget) => {
+    chooseProject?: (labels: string[]) => Promise<string | undefined>) => {
+    if (!config.requireVideoIntent) return
+    const message = agent && operatorIntent()?.stateOf(agent.session).messageId
+    return async (target: VideoPaymentTarget) => {
       try {
+        if (agent && operatorIntent()?.stateOf(agent.session).messageId !== message) {
+          throw new JubianError('INVALID_ARGUMENT', '制作指令已更新，请按最新范围重新核对原单和原预览。')
+        }
         return await assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal, chooseProject)
       } catch (error) {
         if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
@@ -720,7 +725,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         throw error
       }
     }
-    : undefined
+  }
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -1611,7 +1616,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 if (chooseProject && error instanceof ProjectSelectionRequired) {
                   return { ...identity, status: 'needs_confirmation', reason: error.detail }
                 }
-                if (propose && typeof current.clarify === 'object' && current.clarify.pack && canOfferPreview(current, target)) {
+                if (propose && typeof current.clarify === 'object' && (current.clarify.pack || current.clarify.filtered?.manifest)
+                  && canOfferPreview(current, target)) {
                   return { ...identity, status: 'needs_confirmation', reason: error.detail }
                 }
                 if (propose && !current.clarifyCount && canOfferPreview(current, target)) {

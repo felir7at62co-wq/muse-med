@@ -10,7 +10,7 @@ import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
 import { assertAudioNotHeld, sameAudioSource } from './audio-source.ts'
 import { getAudioAsset } from './audio-asset-read.ts'
 import { assertNoAudioDeletion } from './audio-operation-lock.ts'
-import { corroborateAudioMetadata } from './audio-readback.ts'
+import { corroborateAudioMetadata, referenceAudioWarnings } from './audio-readback.ts'
 
 type Row = Record<string, unknown>
 const BOARD_FIELDS = ['id', 'scriptId', 'episodeId', 'episodeCount', 'scriptName', 'storyboardName', 'sortOrder'] as const
@@ -356,7 +356,9 @@ function parsePlan(value: unknown): AudioPlan {
   if (raw.fingerprint !== result.fingerprint || stableJson(raw) !== stableJson(result)) refuse('Audio preview fingerprint mismatch')
   return result
 }
-async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean, outcome: string): Promise<Row> {
+async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean, outcome: string,
+  warnings?: Set<string>): Promise<Row> {
+  const notices = warnings?.size ? { warnings: [...warnings] } : {}
   try {
     const live = await readBoard(client, plan.script_id, plan.storyboard_id)
     const saved = readbackSnapshot(live, plan.after_snapshot)
@@ -365,10 +367,11 @@ async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean
     const verified = mismatched.length === 0
     return { status: verified ? 'applied' : 'readback_mismatch', replayed, outcome,
       storyboard_id: plan.storyboard_id, verified_readback: verified, mismatched_fields: mismatched, paid_requests: 0,
+      ...(verified ? referenceAudioWarnings(object(saved.modelConfig), plan.audio_references, warnings) : notices),
       next: verified ? 'Saved audio references are verified; generated character voices still require listening review.'
         : 'Audio binding is not verified. Read the mismatched fields on the current card and reconcile with the original preview and key. Do not claim completion or resend with a new key.' }
   } catch (error) {
-    return { status: 'unknown', replayed, outcome, storyboard_id: plan.storyboard_id,
+    return { status: 'unknown', replayed, outcome, storyboard_id: plan.storyboard_id, ...notices,
       verified_readback: false, paid_requests: 0, error: error instanceof JubianError ? error.code : 'READBACK_FAILED',
       next: 'Audio binding is not verified. Reconcile with the original preview and key; do not claim completion or resend with a new key.' }
   }
@@ -419,7 +422,8 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
     const plan = planOf(board, audio, bindings, prompt)
     const path = join(binding.project_root, 'video_tasks', `${plan.fingerprint}.storyboard-audio.prepared.json`)
     await atomicWriteJson(path, plan)
-    return { ...plan, ...(warnings.size ? { warnings: [...warnings] } : {}), status: 'ready', before: storyboardMaterials(board).materials.filter(row => row.materialType === 'audio'),
+    return { ...plan, ...referenceAudioWarnings(config, audio, warnings), status: 'ready',
+      before: storyboardMaterials(board).materials.filter(row => row.materialType === 'audio'),
       after: audio, changed_fields: ['storyboardMaterialList.audio', 'modelConfig.materialList.audio', 'modelConfig.prompt'],
       preserved_fields: ['image_materials', 'model_selectors', 'duration', 'episode_binding', 'storyboard_identity'],
       preview_path: path, paid_requests: 0 }
@@ -466,7 +470,7 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
     } catch (error) {
       if (!send.started) throw error
     }
-    return { ...await readback(client, plan, replayed, outcome), ...(warnings.size ? { warnings: [...warnings] } : {}) }
+    return await readback(client, plan, replayed, outcome, warnings)
   } finally {
     try { await lock.close() } finally { await unlink(lockPath) }
   }

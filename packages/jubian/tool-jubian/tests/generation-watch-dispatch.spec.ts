@@ -576,6 +576,113 @@ it('submits each of the fifty explicitly requested source episodes once and leav
   }
 }, fullSeriesTimeout)
 
+it('executes a trial, recovers its original receipt and switches only one pack without asking for a password', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true,
+    humanRequest: '先生成ep9-p1给我看看', sharedCanvas: true, videoBatchMaxItems: 3 })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const one = await freezeForSubmit(fixture, 1)
+  const two = await freezeForSubmit(fixture, 2)
+  const next = await freezeForSubmit(fixture, 201)
+  const submit = (item: typeof one) => fixture.invoke({ method: 'submit_video', ...item })
+  const scopes = async () => (await fixture.invoke({ method: 'check_video_scope', video_previews: [one, two, next] })).value
+  await say('进度怎么样？')
+  expect(await scopes()).toMatchObject({ items: [{ status: 'covered' }, { status: 'not_covered' }, { status: 'not_covered' }] })
+  expect((await submit(two)).isError).toBe(true)
+  await say('生成剧变项目 2708 的 EP09-P01（storyboard 1），按现有预览与指纹提交，只做这一条')
+  expect((await submit(one)).isError).toBe(false)
+  await say('再重试一次')
+  await submit(one)
+  expect(fixture.paidWrites).toEqual([1])
+  await say('换 EP09-P02')
+  expect(await scopes()).toMatchObject({ items: [{ status: 'not_covered' }, { status: 'covered' }, { status: 'not_covered' }] })
+  expect((await submit(two)).isError).toBe(false)
+  await say('先暂停')
+  await say('继续')
+  expect(await scopes()).toMatchObject({ items: [{ status: 'not_covered' }, { status: 'not_covered' }, { status: 'not_covered' }] })
+  expect(fixture.paidWrites).toEqual([1, 2])
+}, 60_000)
+
+it('bounds a compound order under the ledger lock without changing the project budget', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true, numberedBoards: true,
+    humanRequest: '生成第 6 集到第 8 集的视频，沿用当前 doubao-seedance-2-0-260128 / 720p 设置，授权额度 2 元。', videoBatchMaxItems: 4 })
+  const items: Awaited<ReturnType<typeof freezeForSubmit>>[] = []
+  for (const id of [106, 107, 108, 109]) items.push(await freezeForSubmit(fixture, id))
+  const batch = (from: number, to: number) => fixture.invoke({ method: 'submit_video_batch', video_previews: items.slice(from, to) })
+  expect((await batch(0, 3)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  const sent = await batch(0, 2)
+  expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+  await batch(0, 2)
+  expect((await batch(2, 3)).isError).toBe(true)
+  expect((await batch(3, 4)).isError).toBe(true)
+  expect(fixture.paidWrites.toSorted()).toEqual([106, 107])
+  expect(await readFile(join(fixture.ledger.root, 'authorization.json'), 'utf8')).toContain('"limit":"10"')
+}, 60_000)
+
+type PricedPreview = Awaited<ReturnType<typeof freezeForSubmit>> & { estimated_cost_cny: string; estimate_basis: string }
+
+it('freezes the named file at request time, rejects substitutions and confirms one complete manifest once', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true, numberedBoards: true,
+    humanRequest: '先只准备', videoBatchMaxItems: 40 })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const plans: PricedPreview[] = []
+  for (let id = 101; id <= 137; id++) {
+    plans.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '1.00', estimate_basis: 'One per board' })
+  }
+  const path = join(fixture.root, '_frozen_37.json')
+  const contents = JSON.stringify({ video_previews: plans })
+  const say = async (limit: number) => {
+    const text = '「在 2708 按 _frozen_37.json 提交这 37 张，模型 doubao-seedance-2-0-260128/720p，上限 ' + String(limit) + '」'
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const submit = (items: typeof plans) => fixture.invoke({ method: 'submit_video_batch', video_previews: items })
+  await say(39)
+  await writeFile(path, contents)
+  expect((await submit(plans)).isError).toBe(true)
+  await say(39)
+  await writeFile(path, contents + ' ')
+  expect((await submit(plans)).isError).toBe(true)
+  await writeFile(path, contents)
+  await say(36)
+  expect((await submit(plans)).isError).toBe(true)
+  await say(39)
+  expect((await submit(plans.slice(1))).isError).toBe(true)
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  await writeFile(join(fixture.ledger.root, 'authorization.json'), JSON.stringify({ version: 1,
+    projects: { [fixture.board.scriptId]: { limit: '40', unit: 'CNY', estimates: { storyboard_native_submit: '1' } } } }))
+  const sent = await submit(plans)
+  expect(sent.isError, JSON.stringify(sent.content).slice(0, 500)).toBe(false)
+  await submit(plans)
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(fixture.paidWrites.toSorted()).toEqual(plans.map((_, index) => index + 101))
+}, 120_000)
+
+it('proposes only the missing cards on the named non-contiguous episodes', async () => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true, numberedBoards: true,
+    humanRequest: '生成第2、5、8集的缺包', videoBatchMaxItems: 4 })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const plans: PricedPreview[] = []
+  for (const id of [102, 105, 108, 103]) {
+    plans.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '1.00', estimate_basis: 'One per board' })
+  }
+  const submit = (count: number) => fixture.invoke({ method: 'submit_video_batch', video_previews: plans.slice(0, count) })
+  expect((await submit(4)).isError).toBe(true)
+  expect((await submit(2)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+  const sent = await submit(3)
+  expect(sent.isError, JSON.stringify(sent.content).slice(0, 500)).toBe(false)
+  expect(fixture.paidWrites.toSorted()).toEqual([102, 105, 108])
+  expect(ask).toHaveBeenCalledTimes(1)
+}, 60_000)
+
 async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId: number) {
   const reply = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
   expect(reply.isError, JSON.stringify(reply.content)).toBe(false)
@@ -788,7 +895,23 @@ it('submits revised packs once within the requested interval, never by the share
   expect(fixture.paidWrites.sort((left, right) => left - right)).toEqual([201, 202])
 })
 
-it.each([['EP01-P1', 'EP01-v2-P1'], ['EP01-P01-r2', 'ep1_p1_V3'], ['EP01-v2-P1', '第1集第1镜']])(
+it('keeps the first submitted revision pinned across independent calls and rejects changed card identities', async () => {
+  const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
+    videoBatchMaxItems: 4, humanRequest: '生成第4集P1到P2', canvasTitles: {
+      201: 'EP04-P1R', 202: 'EP04-P02-FIX', 203: 'EP04-P1', 204: 'EP04-P1R-other' } })
+  const plans = await Promise.all([201, 202, 203, 204].map(id => freezeForSubmit(fixture, id)))
+  const batch = await fixture.invoke({ method: 'submit_video_batch', video_previews: plans.slice(0, 2) })
+  expect(batch.isError, JSON.stringify(batch.content).slice(0, 500)).toBe(false)
+  const scopes = await fixture.invoke({ method: 'check_video_scope', video_previews: plans })
+  expect(scopes.value).toMatchObject({ items: [
+    { status: 'covered' }, { status: 'covered' }, { status: 'not_covered' }, { status: 'not_covered' },
+  ] })
+  expect((await fixture.invoke({ method: 'submit_video', ...plans[2] })).isError).toBe(true)
+  expect(fixture.paidWrites.toSorted()).toEqual([201, 202])
+})
+
+it.each([['EP01-P1', 'EP01-v2-P1'], ['EP01-P01-r2', 'ep1_p1_V3'], ['EP01-v2-P1', '第1集第1镜'],
+  ['EP01-P1R', 'EP01-P01-FIX']])(
   'rejects sibling versions %s and %s before sending any part of the batch', async (original, revised) => {
     const fixture = await host({ loopback: true, recorded: false, requireVideoIntent: true, sharedCanvas: true,
       videoBatchMaxItems: 3, humanRequest: '生成第1集', canvasTitles: { 201: original, 202: revised, 203: 'EP01-v2-P2' } })
@@ -975,6 +1098,23 @@ it('discards a proposal if the operator switches to edits while reading the prev
     expect(f.paidWrites).toEqual([])
     expect(await f.ledger.records()).toHaveLength(0)
   } finally { read.mockRestore() }
+})
+
+it('rechecks the operator turn if a card edit replaces the paid request during owner resolution', async () => {
+  const fixture = await host({ recorded: false, requireVideoIntent: true, loopback: true, humanRequest: '生成第9集P1' })
+  const owner = vi.spyOn(fixture.ctx.sessionController, 'resolveAgent').mockImplementationOnce(async () => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '先别生成，改第2集衣服' }] }))
+    await fixture.agent.whenIdle()
+    return { agent: fixture.agent }
+  })
+  try {
+    const reply = await fixture.invoke({ method: 'submit_video', preview_path: fixture.plan.preview_path,
+      idempotency_key: fixture.plan.idempotencyKey })
+    expect(owner).toHaveBeenCalled()
+    expect(reply.isError).toBe(true)
+    expect(JSON.stringify(reply.content)).toContain('制作指令已更新')
+    expect(fixture.paidWrites).toEqual([])
+  } finally { owner.mockRestore() }
 })
 
 it('confirms the entire named episode once from the parent and never orders the next episode', async () => {
