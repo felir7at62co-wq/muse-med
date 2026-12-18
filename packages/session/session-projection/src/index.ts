@@ -92,6 +92,7 @@ export interface ProjectionDefinition<K extends string, S> {
    * @returns the initial state.
    */
   init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>
+  onHistoryLoss?(replayed: NoInfer<S>, initial: NoInfer<S>): NoInfer<S>
   /**
    * Pure transition: previous state + one committed event → next state. A
    * unit uninterested in an event MUST return the same state reference — an
@@ -215,6 +216,7 @@ interface ErasedDefinition {
   key: string
   stateSchema: { parse(value: unknown): unknown }
   init(header: SessionHeader, inheritedEventCount: SessionLogOffset): unknown
+  onHistoryLoss: ((replayed: unknown, initial: unknown) => unknown) | undefined
   apply(state: unknown, event: SessionEvent): unknown
   wire: {
     viewSchema: { parse(value: unknown): unknown }
@@ -385,8 +387,10 @@ export class SessionProjectionRegistry extends Service {
       view(state: S): unknown
       summary?: boolean
     } | undefined
+    const onHistoryLoss = definition.onHistoryLoss
     const erased: ErasedDefinition = {
       key: definition.key,
+      onHistoryLoss: onHistoryLoss && ((replayed, initial) => onHistoryLoss(replayed as S, initial as S)),
       stateSchema: definition.stateSchema,
       init: (header, inheritedEventCount) => definition.init(header, inheritedEventCount),
       apply: (state, event) => definition.apply(state as S, event),
@@ -718,13 +722,14 @@ export class SessionProjectionRegistry extends Service {
   { snapshot: ProjectionSnapshot; checkpoint: ProjectionCheckpoint } {
     const endSeq: SessionSeqCursor = events.at(-1)?.seq ?? cursorBefore(baseSeq)
     const beforeBase = cursorBefore(baseSeq)
+    const historyLost = Object.values(checkpoint).some(row => row.seq > endSeq)
     const values: Record<string, unknown> = {}
     const refreshed: ProjectionCheckpoint = {}
     for (const registration of this.registrations.values()) {
       if (registration.refs === 0) continue
       const def = registration.def
       const row = checkpoint[def.key]
-      const usable = row !== undefined
+      const usable = !historyLost && row !== undefined
         && row.ver === def.stateVersion
         && row.seq >= beforeBase
         && row.seq <= endSeq
@@ -747,6 +752,7 @@ export class SessionProjectionRegistry extends Service {
         }
         state = def.apply(state, event)
       }
+      if (historyLost && def.onHistoryLoss) state = def.onHistoryLoss(state, def.init(header, inheritedEventCount))
       if (def.wire !== undefined) values[def.key] = def.wire.viewSchema.parse(def.wire.view(state))
       refreshed[def.key] = { ver: def.stateVersion, seq: endSeq, val: state }
     }
@@ -773,7 +779,7 @@ export class SessionProjectionRegistry extends Service {
     baseSeq: SessionLogOffset,
   ): ProjectionSnapshot {
     const endSeq: SessionSeqCursor = events.at(-1)?.seq ?? cursorBefore(baseSeq)
-    let complete = true
+    let complete = !Object.values(checkpoint).some(row => row.seq > endSeq)
     for (const registration of this.registrations.values()) {
       if (registration.refs === 0) continue
       const current = registration.cells.get(session)

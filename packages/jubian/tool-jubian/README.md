@@ -125,6 +125,8 @@ If a package exceeds a known model limit, the model uses `jubian_video_model dur
 
 When a character has multiple registered looks, a generic marker on a new card returns `costume_review_required` before saving. The result lists the candidate parent IDs. For the same ongoing scene, read the confirmed card and pass its `continuity_storyboard_id` with the matching parent IDs. A previously saved look on the current card is reused. Use the exact registered look in a marker for a scripted costume change. Independent packages continue while one shot awaits evidence.
 
+If the conversation log trails a checkpoint or conflicts with the latest operator message recorded in the private ledger, an instruction to continue no longer authorizes a paid video submission. The ledger stores a digest of the message ID, not its text. Review existing jobs and issue a fresh production request for the intended scope. Reading results and preparing previews remain available.
+
 ### Minimal configuration
 
 ```yaml
