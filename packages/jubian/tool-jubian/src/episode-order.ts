@@ -44,7 +44,7 @@ function isOrder(prefix: string, suffix: string): boolean {
  * @param text - Normalized operator message without outer quotation marks.
  * @returns A bounded selection only when the entire instruction is accounted for.
  */
-export function packIntervalOrder(text: string) {
+export function packIntervalOrder(text: string): (Omit<Selection, 'pack'> & { pack: { first: number; last: number } }) | undefined {
   if (text.length > 4096) return
   const order = text.trim().replace(/[。.!！]$/u, '').replace(/\s+/gu, ' ')
   const episodeLabel = /(?:第? *(\d+) *集|(?:EP|episode) *(\d+)) *(?:[-_] *)?(?:的 *)?(?:从 *)?/u
