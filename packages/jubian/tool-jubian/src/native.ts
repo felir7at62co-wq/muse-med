@@ -23,6 +23,7 @@ import { sameVideoProjectDirectory, type AssertVideoPaymentIntent, type VideoPay
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { assertAudioNotHeld } from './audio-source.ts'
+import { referenceAudioWarnings } from './audio-readback.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
@@ -149,8 +150,10 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
   return 'submit_video'
 }
 
+const replacementTitle = /^EP(\d+)[-_]P(\d+)(?:R|[-_]FIX)$/iu
+
 function revisedVideoPack(name: string) {
-  return /^EP(\d+)[-_]P(\d+)[-_][vr][1-9]\d*$/iu.exec(name)
+  return replacementTitle.exec(name) ?? /^EP(\d+)[-_]P(\d+)[-_][vr][1-9]\d*$/iu.exec(name)
     ?? /^EP(\d+)[-_][vr][1-9]\d*[-_]P(\d+)$/iu.exec(name)
 }
 
@@ -194,6 +197,7 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
     ? { modelId: config.modelId, resolution: config.resolution,
       ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+    ...(replacementTitle.test(String(preview.payload.storyboardName)) ? { replacement: true } : {}),
     ...(typeof preview.payload.scriptName === 'string' ? { scriptName: preview.payload.scriptName } : {}),
     storyboardId: preview.storyboardId, ...previewEpisode(preview.payload), ...(model ? { model } : {}) }
 }
@@ -896,6 +900,7 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
     ...promptRiskReview([{ storyboard_id: storyboardId,
       card_name: typeof preview.payload.storyboardName === 'string' ? preview.payload.storyboardName : null,
       prompt: String(modelConfig.prompt) }], review),
+    ...referenceAudioWarnings(modelConfig, audio, preview.warnings),
     audio_references: audio.map(material => ({ material_key: material.materialKey, material_url: material.materialUrl,
       duration_seconds: material.audioDuration ?? null,
       duration_basis: material.audioDuration === undefined || material.audioDuration === null
@@ -1448,12 +1453,12 @@ historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
       return response
     }, () => quote, { scriptId: preview.scriptId,
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview, videoStoryboardId: preview.storyboardId },
-      async beforeReserve(intent) {
+      async beforeReserve(intent, budget) {
         await checkCardReservations(ledger, preview.scriptId, new Set([preview.storyboardId]), reviewed)
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
         const voicePlan = await voiceDispatchPlan(ledger, voiceItems, excluded)
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
-        requestedLimit = target ? await assertIntent?.(target) : undefined
+        requestedLimit = target ? await assertIntent?.({ ...target, reservation: budget }) : undefined
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
         const episodeId = nativeEpisodeScope(live.payload).episodeId
         const budgeted = await checkNativeEpisodeBudget(ledger, live.scriptId, projectRootOfPreview(canonicalPreview),
@@ -2064,7 +2069,9 @@ Promise<VideoBatchReport> {
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
     await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
     for (const item of items) {
-      requestedLimits.set(item.idempotency_key, await assertIntent?.(paymentTarget(item.preview_path, item.preview)))
+      requestedLimits.set(item.idempotency_key, await assertIntent?.({
+        ...paymentTarget(item.preview_path, item.preview), reservation: aggregate,
+      }))
       assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
     }
     const episodeClaims = liveEpisodeIds.map((episodeId, index) => ({

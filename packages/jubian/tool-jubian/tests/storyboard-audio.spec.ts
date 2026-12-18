@@ -93,6 +93,73 @@ const apply = (plan: Row, extra = {}) => storyboardAudioMethod(client, ledger, {
 })
 const writes = () => calls.filter(call => call.method !== 'GET')
 
+const happyWan = { ...model, modelId: 'happywan', platformId: 'HH', standardId: 121,
+  modelGenerationTypeId: 182, videoStandardId: 630, duration: 21 }
+
+it('warns about short HappyWan audio without changing the fingerprint, the free save or its replay', async () => {
+  board.modelConfig = JSON.stringify(happyWan)
+  const short = { ...voice, audioDuration: 1.85, materialUrl: 'https://media.example/private.wav?Signature=private' }
+  const plan = await preview([short])
+  expect(plan).toMatchObject({ status: 'ready', paid_requests: 0,
+    warnings: [expect.stringContaining('REFERENCE_AUDIO_DURATION_RISK')] })
+  const warning = String(plan.warnings)
+  for (const detail of ['HappyWan', '480p', '第1条', '1.85秒', '未实测', '同角色', '静音', '回读', '对账']) {
+    expect(warning).toContain(detail)
+  }
+  for (const sensitive of ['private', voice.materialKey, voice.fileName, 'https://']) expect(warning).not.toContain(sensitive)
+  const frozen = JSON.parse(await readFile(String(plan.preview_path), 'utf8')) as Row
+  expect(frozen).not.toHaveProperty('warnings')
+  const { fingerprint, ...reviewed } = frozen
+  expect(fingerprint).toEqual(stableSha256(reviewed))
+  expect(writes()).toEqual([])
+  for (const replayed of [false, true]) {
+    expect(await apply(plan)).toMatchObject({ status: 'applied', verified_readback: true, replayed,
+      paid_requests: 0, warnings: plan.warnings })
+  }
+  expect(writes()).toHaveLength(1)
+  expect(writes()[0]?.body).toMatchObject({ isGenerate: 0, storyboardMaterialList: [image, short] })
+  expect(writes()[0]?.body).not.toHaveProperty('warnings')
+})
+
+it('distinguishes unknown duration from a short reference and retains independent asset warnings', async () => {
+  board.modelConfig = happyWan
+  assets.set(77, { id: 77, scriptId: 2708, assetType: 4, assetUrl: voice.materialUrl })
+  const second = { ...voice, materialKey: 'second', sortOrder: 2, audioDuration: null }
+  const third = { ...voice, materialKey: 'third', sortOrder: 3, audioDuration: 1.999 }
+  const plan = await preview([{ ...voice, audio_asset_id: 77 }, second, third],
+    audioPrompt + '、@[第二条](second)、@[第三条](third)')
+  const warnings = plan.warnings as string[]
+  expect(warnings).toContainEqual(expect.stringContaining('删除标记'))
+  expect(warnings).toContainEqual(expect.stringMatching(/第2条时长未知.*第3条.*1\.999秒/))
+  expect(String(warnings)).not.toContain('第1条')
+  expect(await apply(plan)).toMatchObject({ verified_readback: true, warnings })
+  expect(writes()).toHaveLength(1)
+})
+
+it.each([2, 3.5, 15])('does not flag %s seconds on the observed HappyWan audio route', async (audioDuration) => {
+  board.modelConfig = happyWan
+  expect(await preview([{ ...voice, audioDuration }])).not.toHaveProperty('warnings')
+})
+
+it.each([model, { ...happyWan, platformId: 'other' }, { ...happyWan, resolution: '720p' },
+  { ...happyWan, modelId: 'happywan-other' }])('keeps other routes unchanged for short audio: $modelId $platformId $resolution', async (config) => {
+  board.modelConfig = config
+  expect(await preview([{ ...voice, audioDuration: 1.85 }])).not.toHaveProperty('warnings')
+})
+
+it('reports omitted HappyWan duration without guessing from video length or overriding a readback mismatch', async () => {
+  board.modelConfig = happyWan
+  const reference: Row = { ...voice }
+  delete reference.audioDuration
+  const plan = await preview([reference])
+  expect(plan.warnings).toEqual([expect.stringContaining('第1条时长未知')])
+  expect(String(plan.warnings)).not.toContain('21秒')
+  onPut = (body) => { body.storyboardMaterialList = [image] }
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'readback_mismatch', verified_readback: false, paid_requests: 0 })
+  expect(result).not.toHaveProperty('warnings')
+})
+
 it('freezes a materialName-only voice with a persistent fileName before saving', async () => {
   const named: Row = { ...voice, materialName: '周海生声线' }
   delete named.fileName

@@ -58,6 +58,70 @@ export function packIntervalOrder(text: string): (Omit<Selection, 'pack'> & { pa
 }
 
 const trialResult = /(?:[,;。]\s*)?(?:给我|让我|我先?)?(?:看看|瞧瞧|[看瞧]1?[下眼]|看(?=效果))(?:实际|最终)?(?:效果|成片|成效)?(?:吧|哈|再说)?$/u
+const packTarget = /(?:(?:第\s*)?(\d+)\s*集|(?:EP|episode)\s*(\d+))\s*[-_]?\s*(?:P\s*(\d+)|第\s*(\d+)\s*(?:包|镜))/iu
+
+function singleTarget(order: string) {
+  const target = packTarget.exec(order)
+  if (!target || !isOrder(order.slice(0, target.index), order.slice(target.index + target[0].length))) return
+  const episode = Number(target[1] ?? target[2]), pack = Number(target[3] ?? target[4])
+  if (![episode, pack].every(value => Number.isSafeInteger(value) && value > 0)) return
+  return { kind: 'episodes' as const, first: episode, last: episode, pack }
+}
+
+interface DispatchOrder {
+  selection: Selection | NonNullable<ReturnType<typeof singleTarget>> | NonNullable<ReturnType<typeof packIntervalOrder>>
+  model?: { modelId: string; resolution: string }
+  maxCents?: number
+  frozen?: { scriptId: number; storyboardId: number }
+  switchPack?: true
+}
+
+/**
+ * Resolve one complete user request with independent scope, identity and price constraints.
+ * @param text - Normalized text of one direct operator message.
+ * @param currentEpisode - Episode of the operator's last unambiguous single pack, for relative switches.
+ * @returns A scoped request, never an approval to increase a project budget.
+ */
+export function dispatchOrder(text: string, currentEpisode?: number): DispatchOrder | undefined {
+  if (text.length > 4096) return
+  const order = text.replace(/[。.!]$/u, '').trim()
+  const change = /^(?:换成?|改成?)\s*(?:EP\s*(\d+)[-_ ]?)?(P\s*\d+)(?:生成)?$/iu.exec(order)
+  if (change) {
+    const selection = singleTarget('生成EP' + String(change[1] ?? currentEpisode) + '-' + String(change[2]))
+    return selection && { selection, switchPack: true }
+  }
+  const identified = new RegExp(
+    /^(?:请)?(?:只|仅)?(?:生成|提交)(?:剧变)?项目\s*(\d+)\s*的\s*([^(),]+)\s*/.source
+    + /\(\s*(?:storyboard|分镜卡?)\s*#?(\d+)\s*\),\s*按(?:现有|原)预览(?:与|和)指纹提交(?:,\s*只做这1条)?$/.source, 'iu',
+  ).exec(order)
+  if (identified) {
+    const scriptId = Number(identified[1]), storyboardId = Number(identified[3])
+    const selection = singleTarget('生成' + String(identified[2]))
+    if (!selection || ![scriptId, storyboardId].every(value => Number.isSafeInteger(value) && value > 0)) return
+    return { selection, frozen: { scriptId, storyboardId } }
+  }
+  const clauses = order.split(/[,;。]\s*(?!\d+\s*(?:集|、|,))/u)
+  const subject = String(clauses.shift())
+  const instruction = subject.replace(/^不要(?:仅|只)(?:做)?准备$/u, '').replace(trialResult, '').trim()
+  const immediate = !instruction && /^不要(?:仅|只)(?:做)?准备$/u.test(subject) && /^直接生成/u.test(clauses[0] ?? '')
+  const action = immediate ? String(clauses.shift()) : instruction
+  const selection = singleTarget(action) ?? packIntervalOrder(action) ?? episodeOrder(action)
+  if (!selection || !immediate && subject === action && !clauses.length) return
+  const result: DispatchOrder = { selection }
+  for (const clause of clauses) {
+    const model = /^(?:沿用(?:当前|原有)?|使用|用)\s*([a-z][a-z\d._-]{0,79})\s*\/\s*(\d{3,4}p)(?:\s*设置)?$/iu.exec(clause)
+    if (model && !result.model) {
+      result.model = { modelId: String(model[1]), resolution: String(model[2]).toLowerCase() }
+      continue
+    }
+    const ceiling = /^(?:授权额度|费用上限|总费用不超过)\s*(\d+)(?:\.(\d{1,2}))?\s*元$/u.exec(clause)
+    if (!ceiling || result.maxCents !== undefined) return
+    const cents = Number(ceiling[1]) * 100 + Number((ceiling[2] ?? '').padEnd(2, '0'))
+    if (!Number.isSafeInteger(cents) || cents < 1) return
+    result.maxCents = cents
+  }
+  return result
+}
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
 const hold = /^(?:都)?(?:先|暂时|暂且)?(?:(?:别|不|不要|不用|勿)(?:动|做|生成|提交|开工|制作|跑)|暂缓|放着|等我(?:说|确认|通知)|只(?:更新|改|修改)(?:视频包|分镜))$/u
 const namedHold = /^(?:(?:先|暂时)?(?:别|不要|不用)(?:做|生成|提交|制作)第(\d+)集|第?(\d+)集(?:以后|之后)(.+))$/u

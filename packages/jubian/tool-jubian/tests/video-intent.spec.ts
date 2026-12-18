@@ -43,6 +43,84 @@ async function ledger() {
 }
 const ctx = new Context()
 
+it('accepts an explicit immediate action, not a held, malformed or contradictory one', () => {
+  expect(state('不要只准备，直接生成第8集第2包').grant).toMatchObject({ first: 8, last: 8, pack: 2 })
+  for (const phrase of ['不要仅准备', '仅准备，等我确认再生成第8集', '生成第8集第2给我看看',
+    '生成第8集P2，授权额度0元', '生成第8集P2，授权额度5元，授权额度10元',
+    '生成项目0的EP8-P2（分镜卡123），按原预览与指纹提交',
+    '生成项目900000123的EP8-P2到P4（分镜卡123），按原预览与指纹提交']) {
+    expect(state(phrase).grant, phrase).toBeNull()
+  }
+  const scoped = state('生成第8集P2，费用上限2.10元')
+  const exact = '生成项目900000123的EP8-P2（分镜卡123），按原预览与指纹提交'
+  expect(state(exact, state(exact)).grant).toMatchObject({ frozen: { storyboardId: 123 } })
+  expect(state(exact.replace('900000123', '900000124'), state(exact)).grant).toBeNull()
+  expect(state('生成第8集P3', scoped).grant).toMatchObject({ first: 8, pack: 3, maxCents: 210 })
+  expect(state('生成第8集P2，费用上限10元', scoped).grant).toMatchObject({ maxCents: 210 })
+})
+
+it('does not turn a missing pre-upgrade marker, wrong fingerprint or unknown charge into payment', async () => {
+  const root = await ledger()
+  const original = state('生成项目900000123的EP8-P2（分镜卡123），按原预览与指纹提交')
+  const check = (order: State, target: VideoPaymentTarget) => assertPaidVideoIntent(ctx, projection(order), operator, target, root)
+  captureEpisodeContext(root, operator.id, original)
+  await expect(check(original, board)).rejects.toThrow('原预览')
+  const preparing = state('仅准备')
+  preparedVideoRecorder(ctx, projection(preparing), operator, root, new Set())?.(board)
+  await expect(check(original, board)).rejects.toThrow('原预览')
+  const fresh = state('生成项目900000123的EP8-P2（分镜卡123），按原预览与指纹提交')
+  captureEpisodeContext(root, operator.id, fresh)
+  await expect(check(fresh, { ...board, key: 'other' })).rejects.toThrow('指纹已变')
+  await expect(check(fresh, board)).resolves.toBeUndefined()
+  await expect(check(state('生成第8集'), { ...board, replacement: true })).rejects.toThrow('替代卡缺少')
+  const capped = state('生成第8集P2，费用上限2元')
+  await expect(check(capped, { ...board, reservation: { reason: '', status: 'authorized', reservedCents: 0,
+    settledCents: 0, chargedUnit: 'CNY' } })).rejects.toThrow('无法核实')
+})
+
+it('keeps a file reference a proposal only; the immutable file must precede its operator message', async () => {
+  const root = await ledger(), folder = await ledger()
+  const request = (name = 'cards.json', count = 2) => state('在项目 900000123 按 ' + name + ' 提交这'
+    + String(count) + '张，模型2.5/480p，上限19.90元', blank(folder))
+  const initial = request()
+  expect(initial.grant).toBeNull()
+  expect(initial.clarify).toMatchObject({ filtered: { manifest: 'cards.json', modelId: 'doubao-seedance-2.5', maxCents: 1990 } })
+  for (const invalid of [request('../cards.json'), request('cards.json', 0), request('file.json', 101)]) {
+    expect(invalid.clarify).toBe(false)
+  }
+  const questions = new Context()
+  const ask = vi.fn()
+  questions.provide('userQuestions', { ask })
+  const proposed = [1, 2].map(card => ({ ...board, storyboardId: card, projectDir: folder, key: String(card), estimatedCents: 100,
+    model: { modelId: 'doubao-seedance-2.5', resolution: '480p' } }))
+  for (const keys of [['1'], ['1', '1'], ['1', '3']]) {
+    await writeFile(join(folder, 'cards.json'), JSON.stringify({ video_previews: keys.map(key => ({ idempotency_key: key })) }))
+    const current = request()
+    captureEpisodeContext(root, operator.id, current)
+    await expect(confirmImplicitVideoTargets(questions, projection(current), operator, proposed,
+      new AbortController().signal, root)).rejects.toThrow('清单')
+  }
+  const invalid = request('directory.json')
+  await mkdir(join(folder, 'directory.json'))
+  captureEpisodeContext(root, operator.id, invalid)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('carries one live pack across a switch but not a pause, other episode or ambiguous target', () => {
+  const plain = state('生成第8集P1')
+  for (const phrase of ['换 EP08-P02', '换成P2生成', '改成 P02']) {
+    const changed = state(phrase, plain)
+    expect(changed.grant).toMatchObject({ first: 8, last: 8, pack: 2, packOrderId: changed.messageId })
+    expect(changed.grantId).toBe(plain.grantId)
+    for (const previous of [state('暂停', plain), state('生成第8集'), state('生成第7到第8集')]) {
+      expect(state(phrase, previous).grant).toBeNull()
+    }
+  }
+  for (const phrase of ['换 EP9-P2', '改成P2和P3', '换成P2吗？', '换成P0', '改成P2先别生成']) {
+    expect(state(phrase, plain).grant).toBeNull()
+  }
+})
+
 const repair = '生成第8集第2镜。用已冻结的修音预览，仅提交分镜卡123这一笔约¥13的返工，核对第8集总额在¥100内。'
   + '受理后复验「指定对白」原声。其他镜头和第9–15集只读，复用原单。'
 function repairOperator(parts: string[]) {
