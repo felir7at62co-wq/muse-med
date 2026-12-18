@@ -2326,6 +2326,7 @@ const delegatedPrompts = ['生成第9集P1', '按主任务要求执行', 'Please
 it.each(delegatedPrompts)('ordinary owner return routes the exact preview through the child inbox to the paying parent: %s', async (prompt) => {
   const fixture = await ordinaryFamily()
   const { call, pointer, agent, workspace } = fixture
+  const physical = { ...pointer, preview_path: await realpath(pointer.preview_path) }
   const approved = { ...pointer, estimated_cost_cny: '0.01', estimate_basis: 'untrusted child estimate' }
   let parentStep = 0
   const afterReturn = (options: GenerateOptions) => {
@@ -2346,7 +2347,7 @@ it.each(delegatedPrompts)('ordinary owner return routes the exact preview throug
   const child = await fixture.runChild([call('child-read', 'check_video_scope', pointer),
     call('child-send', 'submit_video_batch', { video_previews: [approved] }), ...Array.from({ length: 6 }, () => afterReturn)], prompt)
   expect(child.results.map(returnedPayload)).toMatchObject([
-    { put_sent: false, items: [{ ...pointer, status: 'handoff_required', scope_status: 'covered', can_submit_here: false }] },
+    { put_sent: false, items: [{ ...physical, status: 'handoff_required', scope_status: 'covered', can_submit_here: false }] },
     { put_sent: false, can_submit_here: false, status: 'returned_to_parent' },
   ])
   const notices = fixture.messages()
@@ -2355,7 +2356,7 @@ it.each(delegatedPrompts)('ordinary owner return routes the exact preview throug
   const content = notices[0]?.content.at(-1)
   if (content?.type !== 'text') throw new Error('Missing handoff')
   const next: unknown = expect.stringContaining('原键')
-  expect(JSON.parse(content.text)).toEqual({ video_previews: [pointer], put_sent: false, next })
+  expect(JSON.parse(content.text)).toEqual({ video_previews: [physical], put_sent: false, next })
   const receipts = agent.session.snapshotEvents().flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
   expect(receipts.map(item => item.toolCallId)).toEqual(['owner-scope', 'owner-send', 'owner-read', 'owner-replay'])
   const payloads = receipts.map(returnedPayload)
@@ -2368,6 +2369,26 @@ it.each(delegatedPrompts)('ordinary owner return routes the exact preview throug
   expect(await fixture.store.listAll()).toMatchObject([
     { sessionId: agent.id, binding: { sessionId: agent.id, workspaceId: workspace.id } },
   ])
+})
+
+it('ordinary owner return verifies the same physical working directory through an alias', async () => {
+  const fixture = await ordinaryFamily()
+  const { ctx, call, pointer } = fixture
+  const folder = await mkdtemp(join(tmpdir(), 'muse-owner-directory-alias-'))
+  onTestFinished(() => rm(folder, { recursive: true, force: true }))
+  const alias = join(folder, 'original-project')
+  await symlink(await realpath(fixture.root), alias, 'junction')
+  const current = ctx.workingDirectory.get.bind(ctx.workingDirectory)
+  const directory = vi.spyOn(ctx.workingDirectory, 'get').mockImplementation(session =>
+    session.header.origin === 'subagent' ? alias : current(session))
+  try {
+    const child = await fixture.runChild([call('alias-scope', 'check_video_scope', pointer), textResponse('只核对')])
+    expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, items: [{
+      status: 'handoff_required', scope_status: 'covered', can_submit_here: false,
+    }] }])
+    expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+    expect(await fixture.ledger.records()).toHaveLength(0)
+  } finally { directory.mockRestore() }
 })
 
 const withheldHandoffs = ['paused', 'unbound', 'wrong-pack', 'wrong-key', 'copied', 'different-cwd',
@@ -2526,7 +2547,8 @@ it.each(['caller', 'parent'] as const)('ordinary owner return scopes a delegated
     fixture.call('handoff', 'submit_video_batch', { video_previews: batch }),
     textResponse('仅复核'), textResponse('已交接'), textResponse('已接收结果'),
   ], '按主任务要求执行', undefined, delivery)
-  const items = batch.map(pointer => ({ ...pointer, status: 'handoff_required', can_submit_here: false }))
+  const physical = await Promise.all(batch.map(async pointer => ({ ...pointer, preview_path: await realpath(pointer.preview_path) })))
+  const items = physical.map(pointer => ({ ...pointer, status: 'handoff_required', can_submit_here: false }))
   expect(child.results.map(returnedPayload)).toMatchObject([
     { put_sent: false, items }, { put_sent: false, status: 'returned_to_parent', items },
   ])
@@ -2534,7 +2556,7 @@ it.each(['caller', 'parent'] as const)('ordinary owner return scopes a delegated
   expect(notices).toHaveLength(1)
   const content = notices[0]?.content.at(-1)
   if (content?.type !== 'text') throw new Error('Missing batch handoff')
-  expect(JSON.parse(content.text)).toMatchObject({ video_previews: batch, put_sent: false })
+  expect(JSON.parse(content.text)).toMatchObject({ video_previews: physical, put_sent: false })
   expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
   expect(await fixture.ledger.records()).toHaveLength(0)
 })

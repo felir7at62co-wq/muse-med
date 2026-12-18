@@ -36,7 +36,7 @@ import { orderedCards } from './ordered-cards.ts'
 import { neutralVideoAssignment } from './episode-order.ts'
 import { productionRows } from './project-inventory.ts'
 import { ProjectSelectionRequired, assertCompleteEpisode, assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback,
-  confirmImplicitVideoTargets, paidVideoIntent, pendingOperator,
+  confirmImplicitVideoTargets, paidVideoIntent, pendingOperator, sameVideoProjectDirectory,
   canOfferPreview, hasCurrentPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -602,7 +602,7 @@ async function ordinarySubmissionRoute(ctx: Context, agent: Agent, paths: string
   const binding = await captureGenerationBinding(ctx, owner, signal)
   if (!binding || binding.sessionId !== owner.id) return workspaceRequired
   if (!child) return
-  if (ctx.get('workingDirectory')?.get(agent.session) !== binding.workingDirectory
+  if (!sameVideoProjectDirectory(ctx.get('workingDirectory')?.get(agent.session) ?? '', binding.workingDirectory)
     || !await containsGenerationPath(binding.workspacePath, binding.workingDirectory)
     || !(await Promise.all(paths.map(path => containsGenerationPath(binding.workingDirectory, path)))).every(Boolean)) {
     return ownerUnavailable
