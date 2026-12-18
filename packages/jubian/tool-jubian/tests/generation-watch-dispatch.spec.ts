@@ -622,12 +622,14 @@ it('bounds a compound order under the ledger lock without changing the project b
   expect(await readFile(join(fixture.ledger.root, 'authorization.json'), 'utf8')).toContain('"limit":"10"')
 }, 60_000)
 
+type PricedPreview = Awaited<ReturnType<typeof freezeForSubmit>> & { estimated_cost_cny: string; estimate_basis: string }
+
 it('freezes the named file at request time, rejects substitutions and confirms one complete manifest once', async () => {
   const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true, numberedBoards: true,
     humanRequest: '先只准备', videoBatchMaxItems: 40 })
   const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
   fixture.ctx.provide('userQuestions', { ask })
-  const plans = []
+  const plans: PricedPreview[] = []
   for (let id = 101; id <= 137; id++) {
     plans.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '1.00', estimate_basis: 'One per board' })
   }
@@ -666,7 +668,7 @@ it('proposes only the missing cards on the named non-contiguous episodes', async
     humanRequest: '生成第2、5、8集的缺包', videoBatchMaxItems: 4 })
   const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
   fixture.ctx.provide('userQuestions', { ask })
-  const plans = []
+  const plans: PricedPreview[] = []
   for (const id of [102, 105, 108, 103]) {
     plans.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '1.00', estimate_basis: 'One per board' })
   }
