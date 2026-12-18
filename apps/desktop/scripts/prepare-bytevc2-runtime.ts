@@ -41,12 +41,22 @@ const macCarrier = {
   sha256: 'a98746d4d08bf6c968db3578fff58ac8e65596f1c8df7e6026dbb001113a9f3a',
   url: `${releaseBase}v9.9.2/hongguo-downloader-9.9.2-mac-arm64.zip`,
 }
+const macReplacementCarrier = {
+  filename: 'hongguo-downloader-10.0-mac-arm64.zip', bytes: 190698020,
+  sha256: 'b6951496a5e94b0fb3aa8f608594daf1324a254f5f7711381571f8b4e9a0605a',
+  url: `${releaseBase}v10.0/hongguo-downloader-10.0-mac-arm64.zip`,
+}
 
 // Windows retained the original lock, license files and cross-platform source. Mac signing changes
 // the helper, so take only the unchanged decoder and notices from a separately pinned Mac carrier.
 async function extractRetainedPayload(stage: string, cache: string, target: keyof typeof recoveryPins): Promise<void> {
   const windows = await obtain(previousWindows, cache)
-  const mac = target === 'mac-arm64' ? await obtain(macCarrier, cache) : undefined
+  const mac = target === 'mac-arm64' ? await obtain(macCarrier, cache).catch((error: unknown) => {
+    // v10.0 contains the same locked decoder and notices; the retained inventory must still match.
+    if (!(error instanceof Error) || !('mediaHttpStatus' in error)
+      || (error.mediaHttpStatus !== 404 && error.mediaHttpStatus !== 410)) throw error
+    return obtain(macReplacementCarrier, cache)
+  }) : undefined
   const { path7za } = createRequire(import.meta.url)('7zip-bin') as { path7za: string }
   const extractor = join(stage, process.platform === 'win32' ? 'extractor.exe' : 'extractor')
   await copyFile(path7za, extractor)
