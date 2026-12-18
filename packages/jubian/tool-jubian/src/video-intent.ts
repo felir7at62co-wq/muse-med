@@ -1147,7 +1147,12 @@ function compoundRepairExplanation(feedback: NonNullable<ReturnType<typeof compo
     + '仍需核对卡、集镜、原预览及适用预算，并取得与这一预览绑定的原生选项答复。当前未请求、未签发该确认，保持未授权；不要重建预览或换键重发。'
 }
 
-const pendingOperator = (agent: Agent) =>
+/**
+ * Detect operator input that has yet to enter the active session projection.
+ * @param agent - Current owner or delegated worker about to return a preview.
+ * @returns Whether unprocessed operator input must be handled before using the current scope.
+ */
+export const pendingOperator = (agent: Agent): boolean =>
   [...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(input => input.source.kind === 'user')
 
 // Reuse successful native verification within one live session. On restart the recorded

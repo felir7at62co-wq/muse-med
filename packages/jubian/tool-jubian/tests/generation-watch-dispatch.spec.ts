@@ -2299,10 +2299,10 @@ async function ordinaryFamily(generationWatch = true, humanRequest = '生成第9
   expect(ctx.get('sessionCoordinator')).toBeUndefined()
   const pointer = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
   const call = (label: string, method: string, args: object) => toolCallResponse(label, 'jubian_storyboard', { method, ...args })
-  const runChild = async (actions: typeof responses, prompt = '生成第9集P1', cwd?: string) => {
+  const runChild = async (actions: typeof responses, prompt: string | string[] = '生成第9集P1', cwd?: string, delivery: 'caller' | 'parent' = 'caller') => {
     responses.push(...actions)
-    const activation = await ctx.subagents.startActivation({ provider: 'spawn', label: '核对原预览', delivery: 'caller',
-      parent: agent, prompt: [{ type: 'text', text: prompt }], signal: new AbortController().signal, ...(cwd ? { cwd } : {}) })
+    const activation = await ctx.subagents.startActivation({ provider: 'spawn', label: '核对原预览', delivery,
+      parent: agent, prompt: [prompt].flat().map(text => ({ type: 'text', text })), signal: new AbortController().signal, ...(cwd ? { cwd } : {}) })
     const child = ctx.agents.get(activation.childId)
     try {
       if (!child) throw new Error('Missing live child')
@@ -2322,7 +2322,8 @@ function returnedPayload(message: ToolResultMessage) {
   return JSON.parse(message.content.filter(part => part.type === 'text').map(part => part.text).join('')) as object
 }
 
-it('ordinary owner return routes only the exact preview through the native child inbox to the paying parent', async () => {
+const delegatedPrompts = ['生成第9集P1', '按主任务要求执行', 'Please handle the assigned work.']
+it.each(delegatedPrompts)('ordinary owner return routes the exact preview through the child inbox to the paying parent: %s', async (prompt) => {
   const fixture = await ordinaryFamily()
   const { call, pointer, agent, workspace } = fixture
   const approved = { ...pointer, estimated_cost_cny: '0.01', estimate_basis: 'untrusted child estimate' }
@@ -2343,7 +2344,7 @@ it('ordinary owner return routes only the exact preview through the native child
     return textResponse('已对账')
   }
   const child = await fixture.runChild([call('child-read', 'check_video_scope', pointer),
-    call('child-send', 'submit_video_batch', { video_previews: [approved] }), ...Array.from({ length: 6 }, () => afterReturn)])
+    call('child-send', 'submit_video_batch', { video_previews: [approved] }), ...Array.from({ length: 6 }, () => afterReturn)], prompt)
   expect(child.results.map(returnedPayload)).toMatchObject([
     { put_sent: false, items: [{ ...pointer, status: 'handoff_required', scope_status: 'covered', can_submit_here: false }] },
     { put_sent: false, can_submit_here: false, status: 'returned_to_parent' },
@@ -2498,20 +2499,99 @@ it('ordinary owner return does not offer project selection when a multi-project 
   expect(await fixture.ledger.records()).toHaveLength(0)
 })
 
-it('ordinary owner return does not silently trim a mixed batch or extend the parent grant', async () => {
+it.each(['生成第9集', '按主任务要求执行'])('ordinary owner return does not silently trim a mixed batch or extend the parent grant: %s', async (prompt) => {
   const fixture = await ordinaryFamily()
   const other = await fixture.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: fixture.root }, false)
   expect(other.isError).toBe(false)
   const second = other.value as typeof fixture.plan
   const batch = [fixture.pointer, { preview_path: second.preview_path, idempotency_key: second.idempotencyKey }]
   const child = await fixture.runChild([fixture.call('mixed', 'submit_video_batch', { video_previews: batch }),
-    textResponse('保留整批')], '生成第9集')
+    textResponse('保留整批')], prompt)
   expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, status: 'not_covered',
     items: [{ status: 'handoff_required' }, { status: 'not_covered' }] }])
   expect(fixture.messages()).toHaveLength(0)
   expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
   expect(await fixture.ledger.records()).toHaveLength(0)
   expect(await fixture.store.listAll()).toHaveLength(0)
+})
+
+it.each(['caller', 'parent'] as const)('ordinary owner return scopes a delegated batch without copying the instruction: %s', async (delivery) => {
+  const fixture = await ordinaryFamily(true, '生成第9集')
+  const other = await fixture.invoke({ method: 'prepare_video', storyboard_id: 2, project_dir: fixture.root })
+  expect(other.isError).toBe(false)
+  const second = other.value as typeof fixture.plan
+  const batch = [fixture.pointer, { preview_path: second.preview_path, idempotency_key: second.idempotencyKey }]
+  const child = await fixture.runChild([
+    fixture.call('scope', 'check_video_scope', { video_previews: batch }),
+    fixture.call('handoff', 'submit_video_batch', { video_previews: batch }),
+    textResponse('仅复核'), textResponse('已交接'), textResponse('已接收结果'),
+  ], '按主任务要求执行', undefined, delivery)
+  const items = batch.map(pointer => ({ ...pointer, status: 'handoff_required', can_submit_here: false }))
+  expect(child.results.map(returnedPayload)).toMatchObject([
+    { put_sent: false, items }, { put_sent: false, status: 'returned_to_parent', items },
+  ])
+  const notices = fixture.messages()
+  expect(notices).toHaveLength(1)
+  const content = notices[0]?.content.at(-1)
+  if (content?.type !== 'text') throw new Error('Missing batch handoff')
+  expect(JSON.parse(content.text)).toMatchObject({ video_previews: batch, put_sent: false })
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it.each([
+  { instruction: '只准备，不要生成', assignment: '按主任务要求执行' },
+  { instruction: '暂停', assignment: '按主任务要求执行' },
+  { instruction: '生成第9集', assignment: '暂停' },
+  { instruction: '生成第9集', assignment: '仅准备' },
+  { instruction: '生成第9集', assignment: '第2包，别动其他' },
+  { instruction: '生成第9集', assignment: '按原计划，最多5块' },
+  { instruction: '生成第9集', assignment: ['照主任务执行', '不要提交'] },
+  { instruction: '生成第9集', assignment: 'Please wait for approval' },
+])('ordinary owner return refuses a constrained or ambiguous delegation: %j', async ({ instruction, assignment }) => {
+  const fixture = await ordinaryFamily(true, instruction)
+  const child = await fixture.runChild([fixture.call('stop', 'submit_video', fixture.pointer), textResponse('保留预览')], assignment)
+  expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, status: 'not_covered' }])
+  expect(fixture.messages()).toHaveLength(0)
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it('ordinary owner return never treats later child input as the original assignment', async () => {
+  const fixture = await ordinaryFamily()
+  const remove = fixture.ctx.on('subagent/assigned', ({ id }) => {
+    fixture.ctx.agents.get(id)?.followup(createUserMessage({
+      source: { kind: 'user' }, content: [{ type: 'text', text: '按主任务要求执行' }],
+    }))
+  })
+  try {
+    const child = await fixture.runChild([fixture.call('forged', 'submit_video', fixture.pointer),
+      textResponse('停止'), textResponse('保留预览')], '按主任务要求执行')
+    expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, status: 'not_covered' }])
+    expect(fixture.messages()).toHaveLength(0)
+    expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+    expect(await fixture.ledger.records()).toHaveLength(0)
+  } finally { remove() }
+})
+
+it.each(['暂停', '只生成第9集P2'])('ordinary owner return rechecks the current instruction immediately before delivery: %s', async (text) => {
+  const fixture = await ordinaryFamily(true, '生成第9集')
+  const original = scopeEvidence.assertPaidVideoIntent
+  const witness = vi.spyOn(scopeEvidence, 'assertPaidVideoIntent').mockImplementationOnce(async (...args) => {
+    const result = await original(...args)
+    expect(args[2]).toBe(fixture.agent)
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+    return result
+  })
+  try {
+    const child = await fixture.runChild([fixture.call('race', 'submit_video', fixture.pointer),
+      textResponse('停止原任务'), textResponse('保留预览')], '按主任务要求执行')
+    expect(child.results.map(returnedPayload)).toMatchObject([{ put_sent: false, status: 'unavailable' }])
+    expect(fixture.messages()).toHaveLength(0)
+    expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+    expect(await fixture.ledger.records()).toHaveLength(0)
+  } finally { witness.mockRestore() }
 })
 
 it('ordinary owner return does not grant spending on its own or survive a later parent pause', async () => {

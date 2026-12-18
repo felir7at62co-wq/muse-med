@@ -6601,6 +6601,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [],
   },
   {
+    name: 'subagent/assigned',
+    mode: 'emit',
+    signature: '\'subagent/assigned\'(this: Scoped<SubagentRuntime>, info: SubagentAssignmentInfo): void',
+    summary: 'A new local child accepted its creator\'s initial prompt and joined the catalog.',
+    description: 'A new local child accepted its creator\'s initial prompt and joined the catalog.',
+    parameters: [{ name: 'info', description: 'Inbox identity and original block count before delivery guidance.' }],
+  },
+  {
     name: 'subagent/end',
     mode: 'emit',
     signature: '\'subagent/end\'(this: Scoped<SubagentRuntime>, info: SubagentRunEndInfo): void',
@@ -11439,6 +11447,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'SubagentActivationSpec',
     declaration: 'export interface SubagentActivationSpec extends Omit<SubagentStartRequest, \'label\' | \'signal\'> {\n    readonly provider: string;\n    readonly label: string;\n    readonly name?: string;\n    readonly childId?: SessionId;\n    readonly signal: AbortSignal;\n    readonly delivery: \'parent\' | \'caller\';\n}',
+  },
+  {
+    name: 'SubagentAssignmentInfo',
+    declaration: 'export interface SubagentAssignmentInfo extends SubagentRunInfo {\n    readonly messageId: MessageId;\n    readonly promptParts: number;\n}',
   },
   {
     name: 'SubagentCapabilities',

@@ -626,6 +626,8 @@ submit -> receive the accepted task id -> do other work -> re-read subtasks
 
 普通制作中，`check_video_scope` 分别核对制作范围与提交主体。子会话收到 `handoff_required` 时可用提交工具回传已核实的预览路径与原键。`returned_to_parent` 表示已回传、未下单。父会话提交前还要核对最新指令、已有订单、工作区、版本和价格。`workspace_required` 表示仅凭目录相符不能确认归属。
 
+用户只需在父会话指定制作范围。父会话新建直属子任务、未另行指定更窄范围时，Muse 核对首次委托回执和父会话当前指令后才回传预览指针。子会话不能批准付费。后续消息、重新载入的任务和复制的文字都不能重建这份回执。父会话暂停或改了范围时，先核对最新指令和已有订单。
+
 按镜头制作时，将 `shot_scope.requested` 与 `preview_markers`、当前卡核对。`selection.shot` 是镜号，不是包号。重新准备预览前先按原键对账。明确指定的单集上限按平台分集 ID 核算，计入该集已有实扣与预留，不能提高项目上限。
 
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` 只读取原始已记录提交。它核对项目、冻结预览与请求指纹，并排除提交前已经存在的任务。旧记录缺少恢复元数据时保持未知；恢复不会发明 key、发送生成 PUT 或新增预算预留。

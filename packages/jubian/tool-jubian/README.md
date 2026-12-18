@@ -623,6 +623,8 @@ The receipt echoes the resolved request style. Inspect the resulting image to ve
 
 In ordinary production, `check_video_scope` separates the permitted targets from the session that can submit them. A child with `handoff_required` can return the verified preview paths and original keys through the submit tool. `returned_to_parent` means no order was placed. The parent checks its current instruction, existing orders, workspace, versions and prices before submitting. `workspace_required` means a matching directory alone cannot establish ownership.
 
+The user only needs to instruct the parent. When the parent assigns work to a new direct child without specifying a narrower target, Muse matches the original assignment receipt to the live parent instruction before returning preview pointers. A child cannot approve spending. Later messages, resumed tasks and copied text cannot recreate the receipt. If the parent pauses or changes scope, check the new instruction and existing orders first.
+
 For a shot request, compare `shot_scope.requested` with `preview_markers` and the live card. `selection.shot` is not a pack number. Reconcile the original key before preparing another preview. An explicit single-episode ceiling uses the provider episode ID and includes earlier charges and reservations for that episode. It cannot raise the project ceiling.
 
 `jubian_storyboard(method="reconcile_video", project_dir, idempotency_key)` reads only the original recorded submission. It verifies the project, frozen preview and request fingerprint, then distinguishes tasks that already existed before dispatch. Missing legacy metadata remains unknown; recovery neither invents a key nor sends a generation PUT or new reservation.

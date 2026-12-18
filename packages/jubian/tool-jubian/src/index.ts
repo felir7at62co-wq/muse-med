@@ -26,15 +26,17 @@ import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-subagent'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { assertProposalExposure } from './request-exposure.ts'
 import { orderedCards } from './ordered-cards.ts'
+import { neutralVideoAssignment } from './episode-order.ts'
 import { productionRows } from './project-inventory.ts'
 import { ProjectSelectionRequired, assertCompleteEpisode, assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback,
-  confirmImplicitVideoTargets, paidVideoIntent,
+  confirmImplicitVideoTargets, paidVideoIntent, pendingOperator,
   canOfferPreview, hasCurrentPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -730,12 +732,28 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const retakeTurns = new WeakMap<Agent['session'], string>()
   const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
   const operatorIntent = () => intentHandles.values().next().value
+  const assignments = new WeakMap<Agent['session'], { owner: Agent; instruction: string; task: string; neutral: boolean }>()
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register(paidVideoIntent)
     scope.fiber.assertActive()
+    scope.on('subagent/assigned', (info) => {
+      const child = scope.get('agents')?.get(info.id)
+      const owner = scope.get('agents')?.get(info.parentSessionId)
+      if (!child || !owner || info.promptParts !== 1 || owner.session.header.origin === 'subagent') return
+      const state = handle.stateOf(owner.session)
+      if (state.grant?.kind !== 'episodes' || state.grant.serialDelivery || !state.messageId || pendingOperator(owner)) return
+      assignments.set(child.session, { owner, instruction: state.messageId, task: info.messageId, neutral: false })
+    })
     scope.on('session/event', (session, event) => {
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
       const current = handle.stateOf(session)
+      const assignment = assignments.get(session)
+      if (assignment) {
+        const prompt = event.data.content[0]
+        if (event.data.id === assignment.task && prompt?.type === 'text' && neutralVideoAssignment(prompt.text)) {
+          assignment.neutral = true
+        } else assignments.delete(session)
+      }
       if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current,
         scope.get('workspaceRegistry')?.list().map(workspace => workspace.path))
     })
@@ -1699,12 +1717,21 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           && agent.session.header.origin !== 'subagent' && proposedVideoTurns.get(agent.session) !== current.messageId
           && !!ctx.get('userQuestions') && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
         const checkedTargets = new Map<string, VideoPaymentTarget>()
+        const relayOwner = () => {
+          if (!ordinaryChild || !intent || !current || current.grant || current.clarify || current.interrupted) return
+          const assignment = assignments.get(agent.session)
+          if (!assignment?.neutral || assignment.task !== current.messageId || pendingOperator(agent)) return
+          const { owner, instruction } = assignment
+          if (ctx.get('agents')?.get(owner.id) === owner && owner.id === agent.session.header.parentSession
+            && intent.stateOf(owner.session).messageId === instruction && !pendingOperator(owner)) return owner
+        }
         const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
           const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems, returnOnly ? 'dispatch' : undefined)
           const inspectOwner = ordinary && (config.generationWatch || ordinaryChild)
           const route = !agent || !inspectOwner ? undefined : !generationWatch || historyReadOnly ? ownerUnavailable
             : await ordinarySubmissionRoute(ctx, agent, frozen.map(pack => pack.preview_path), exec.signal)
-          const resolve = resolveTargets(agent, exec.signal)
+          const relay = route?.status === 'handoff_required' ? relayOwner() : undefined
+          const resolve = resolveTargets(relay ?? agent, exec.signal)
           return await Promise.all(frozen.map(async (pack, index) => {
             let target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
             const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
@@ -1715,9 +1742,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
               target = await resolve(target)
-              const ceiling = await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
+              const ceiling = await assertPaidVideoIntent(ctx, intent, relay ?? agent, target, ledger.root, undefined, false, exec.signal)
               checkedTargets.set(pack.idempotency_key, target)
               if (route?.status === 'handoff_required') {
+                if (relay && relay !== relayOwner()) return { ...identity, ...ownerUnavailable, scope_status: 'not_covered' }
                 const filename = `storyboard-${pack.preview.storyboardId}-${pack.idempotency_key.slice(0, 12)}.storyboard-native.prepared.json`
                 if (pack.preview_path !== join(target.projectDir, 'video_tasks', filename)) {
                   return { ...identity, ...ownerUnavailable, scope_status: 'covered' }

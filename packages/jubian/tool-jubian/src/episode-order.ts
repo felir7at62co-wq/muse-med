@@ -317,6 +317,13 @@ export function canProposeVideoBatch(instruction: string): boolean {
   if (instruction.length > 4096) return false
   const order = instruction.trim().replace(/[。.!！]$/u, '')
   const text = trialRequest(order)
+  if (!allowsVideoProposal(text)) return false
+  if ((text !== order || /(?:\d+\s*集|\bepisodes?\s*\d+|\d+話)/iu.test(text)) && !episodeOrder(instruction, 'limit')) return false
+  return /生成|制作|出片|提交视频|重试|做成成片|第\d+(?:集|[、,到至-]\d+)|\d+[-至到]\d+集/u.test(text)
+    || (!/\p{Script=Han}/u.test(text) && /\p{L}/u.test(text) && /\d/u.test(text))
+}
+
+function allowsVideoProposal(text: string): boolean {
   if (chinese.test(text) && /包|镜|卡|段/u.test(text)) return false
   if (/排除|跳过|略过|除开|除了|除外|扣掉|去掉|跳掉|避开|余下|其余|剩下|首包|末包|最后|头\d|中间|暂缓|不含|仅限|之外/iu.test(text)) return false
   if (/以内|封顶|扣款|花费|付款|付费|总额|\d+分(?:$|[^\p{L}])/iu.test(text)) return false
@@ -328,7 +335,16 @@ export function canProposeVideoBatch(instruction: string): boolean {
   if (/\b(?:not|never|stop|cancel|wait|preview|edit|update|quote|example|if|budget|skip|except)\b/iu.test(text)
     || /\b(?:after|before|no|without|unless|cost|price)\b|しない|ないで/iu.test(text)) return false
   if (/查看|查1下|修改|编辑|调整|预估|修正|翻译|下载|保存|更新|分镜|字幕|配音|看看进度|核对|检查|分析|状态|素材|脚本|吗|能否|是否|仅改|只改|等.{0,4}确认/u.test(text)) return false
-  if ((text !== order || /(?:\d+\s*集|\bepisodes?\s*\d+|\d+話)/iu.test(text)) && !episodeOrder(instruction, 'limit')) return false
-  return /生成|制作|出片|提交视频|重试|做成成片|第\d+(?:集|[、,到至-]\d+)|\d+[-至到]\d+集/u.test(text)
-    || (!/\p{Script=Han}/u.test(text) && /\p{L}/u.test(text) && /\d/u.test(text))
+  return true
+}
+
+/**
+ * Screen a native task envelope for a narrower target or a stop. This is never an operator grant.
+ * @param prompt - Original task text before the runtime adds delivery instructions.
+ * @returns Whether the task can carry pointers back without its own production order.
+ */
+export function neutralVideoAssignment(prompt: string): boolean {
+  const text = prompt.normalize('NFKC').trim()
+  return text.length <= 4096 && !/[\p{N}零〇一二两三四五六七八九十百千]|准备|撤回|撤销|暂缓|\b(?:prepare|pause|hold|revoke)\b/iu.test(text)
+    && allowsVideoProposal(text)
 }

@@ -97,6 +97,7 @@
   ],
   "references": [
     { "path": "../../core/agent-loop" },
+    { "path": "../../subagent/subagent" },
     { "path": "../../workspace/workspace" },
     {
       "path": "../../host/webserver"
