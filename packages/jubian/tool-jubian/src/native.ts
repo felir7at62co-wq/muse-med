@@ -915,11 +915,11 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
       + `并把它自己的 idempotency_key（${preview.idempotencyKey}）原样传入。预算和预览指纹不代表提交授权。` }
 }
 
-async function selectionStage<T>(stage: string, recovery: string, run: () => Promise<T>): Promise<T> {
+async function selectionStage<T>(stage: string, recovery: string, run: () => Promise<T> | T): Promise<T> {
   try {
     return await run()
   } catch (error) {
-    if (!(error instanceof JubianError)) throw error
+    if (!(error instanceof JubianError) || error.code === 'INVALID_ARGUMENT') throw error
     const detail = [`select_assets stage=${stage}.`, recovery]
     if (error.responseEvidence !== undefined) detail.push(`HTTP ${String(error.responseEvidence.httpStatus)}.`)
     if (error.detail !== undefined) detail.push(error.detail)
@@ -946,16 +946,20 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
   const explicitKey = args.idempotency_key === undefined && Array.isArray(args.selections) && args.selections.length > 0
     ? undefined : requireKey(args.idempotency_key)
   const storyboardId = positiveInteger(need(args.storyboard_id))
-  const storyboard = await storyboardSnapshot(client, storyboardId)
-  const scriptId = positiveInteger(storyboard.scriptId)
+  const beforeSave = 'No selection PUT was sent by this call.'
+  const { storyboard, scriptId } = await selectionStage('storyboard_read', beforeSave, async () => {
+    const board = await storyboardSnapshot(client, storyboardId)
+    return { storyboard: board, scriptId: positiveInteger(board.scriptId) }
+  })
   const selections = need(args.selections)
   if (!Array.isArray(selections)) throw new JubianError('CONTRACT_CHANGED')
-  const subjectRows = await listAllSubjectMaterials(client, scriptId)
+  const subjectRows = await selectionStage('subject_list_read', beforeSave, () => listAllSubjectMaterials(client, scriptId))
   const parents: Record<string, unknown>[] = []
   for (const assetId of [...new Set(selections.map(selection => String(selection.asset_id)))]) {
-    parents.push(await parentAsset(client, assetId))
+    parents.push(await selectionStage('parent_asset_read', beforeSave, () => parentAsset(client, assetId)))
   }
-  const plan = buildSubjectSelection({ storyboard, selections, subjectRows, parentAssets: parents })
+  const plan = await selectionStage('selection_validation', beforeSave,
+    () => buildSubjectSelection({ storyboard, selections, subjectRows, parentAssets: parents }))
   const key = explicitKey ?? stableSha256({ operation: 'storyboard_select_assets', scriptId, storyboardId, payload: plan.payload })
   const rawConfig = plan.payload.modelConfig
   const config = object(typeof rawConfig === 'string' ? JSON.parse(rawConfig) : rawConfig)
@@ -1017,7 +1021,8 @@ export async function selectAssetsMethod(client: JubianClient, ledger: JubianLed
     const taskId = taskIdOf(record) as string
     if (!beforeIds.has(taskId)) newRelated.push(taskId)
   }
-  const verified = await storyboardSnapshot(client, storyboardId)
+  const verified = await selectionStage('storyboard_readback',
+    'Keep the original key. A recorded selection needs readback, not another PUT.', () => storyboardSnapshot(client, storyboardId))
   // No `is_generate` check here: the provider stores 1 on every storyboard, so it proves nothing. The
   // billing-safe signal is `newRelated` above — a selection-only save must not create a task.
   const verification = verifySubjectSelection(verified, plan.after)

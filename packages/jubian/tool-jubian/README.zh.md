@@ -550,6 +550,10 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 同一个 key 再调一次不会重复写入。普通写方法不编译请求体、不读取提供方，直接返回已记录结果并带 `replayed: true`。批量图片会先把当前请求与旧账本的请求体哈希核对；不一致就拒绝重放。`submit_video` 与 `jubian_model apply` 则执行只读对账；模型配置计划不会续写剩余目标。
 
+`JUBIAN_LEDGER_INTEGRITY` 表示无法从共享的本地账本确认写入历史。记录损坏时，`source` 区分日账和视频预留文件，`line` 是从 1 开始的物理行号，字节偏移从 0 开始。字节数和 SHA-256 前缀用于核对文件，不暴露完整路径或正文。编辑或删除失败项的 `ledger_error.write_started` 只表示是否已进入写入回调，不能证明平台已受理。应暂停依赖账本的写入，按[账本恢复规则](../jubian/README.zh.md#known-limitations-and-deferred-work)处理。`auth` 成功只证明项目列表可读。
+
+本地建卡文件和准备文件解析失败会指出输入字段或操作；HTTP 响应无法解析时会标明状态、方法和可识别的路由，不含查询参数值。`select_assets` 报告失败的读取、校验或保存阶段。保存后或结算不确定时，先按原键回读卡片和任务历史再继续。
+
 账本位于 `<ledgerRoot>/YYYY-MM-DD.ndjson`，分两阶段追加：
 
 - **出网前**落一条 `intent`，含 key、方法、请求体的 `sha256` 与报价快照；

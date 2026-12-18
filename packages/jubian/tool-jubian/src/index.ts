@@ -34,7 +34,7 @@ import { ProjectSelectionRequired, assertPaidVideoIntent, captureEpisodeContext,
   confirmImplicitVideoTargets, paidVideoIntent,
   canOfferPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
@@ -553,7 +553,13 @@ function guarded<A = MethodArgs>(
 ): (args: unknown) => Promise<ToolValue> {
   return async (args: unknown) => {
     requireArguments(tool, args as { method?: string } & Record<string, unknown>)
-    return await run(args as A) as ToolValue
+    try { return await run(args as A) as ToolValue }
+    catch (error) {
+      if (error instanceof JubianError && error.code === 'JUBIAN_LEDGER_INTEGRITY') {
+        throw new HarnessError(`${error.code}: ${error.message}`, error.code, { cause: error })
+      }
+      throw error
+    }
   }
 }
 

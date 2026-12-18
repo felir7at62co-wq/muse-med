@@ -13,8 +13,9 @@
  * `generate` routes to native preparation or submission; its historical keys
  * return only the original ledger record without querying the provider.
  */
-import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
+import { readCardJson } from './prepared-file.ts'
 import type { AssertVideoPaymentIntent, VideoPaymentTarget } from './video-intent.ts'
 import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
@@ -1752,7 +1753,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           throw new JubianError('INVALID_ARGUMENT', `storyboards[${index}] requires exactly one body or body_path`)
         }
         const raw: unknown = item.body_path === undefined ? structuredClone(item.body)
-          : JSON.parse(await readFile(resolve(item.body_path), 'utf8'))
+          : await readCardJson(resolve(item.body_path), index)
         if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new JubianError('INVALID_ARGUMENT', 'Invalid storyboard body')
         const body = raw as Record<string, unknown>
         assertNewStoryboard(body)
@@ -1836,9 +1837,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       if (args.body !== undefined && args.body_path !== undefined) throw new JubianError('INVALID_ARGUMENT')
       let body = args.body
       if (args.body_path !== undefined) {
-        let parsed: unknown
-        try { parsed = JSON.parse(await readFile(resolve(args.body_path), 'utf8')) }
-        catch { throw new JubianError('INVALID_ARGUMENT') }
+        const parsed = await readCardJson(resolve(args.body_path), 'body_path')
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new JubianError('INVALID_ARGUMENT')
         body = parsed as Record<string, unknown>
       }

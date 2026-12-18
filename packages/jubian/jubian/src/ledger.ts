@@ -8,9 +8,10 @@
  * that charge actually happen?" without guessing. A repeated idempotency key
  * never sends a second request.
  */
-import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { mkdir } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { withLedgerQueue } from './claim-queue.ts'
+import { appendJournal, listJournals, readJournal } from './journal.ts'
 /** Per-process suffix for record identities created in the same millisecond. */
 let recordCounter = 0
 
@@ -306,7 +307,10 @@ function sameResumeIntent(record: JubianLedgerRecord, input: JubianLedgerBegin):
     && (input.quoteStandardId ?? null) === record.quote_standard_id
 }
 
-/** Append-only, two-phase ledger for paid and state-changing Jubian calls. */
+/**
+ * Two-phase ledger for paid and state-changing Jubian calls. Each append publishes a complete daily
+ * file under the writer lock. An unreadable journal blocks claims and replay, never implying absence.
+ */
 export class JubianLedger {
   /** Directory holding this ledger's records; the budget file lives beside them. */
   readonly root: string
@@ -428,38 +432,29 @@ export class JubianLedger {
   }
 
   private async appendIntents(records: JubianLedgerRecord[], now: Date): Promise<void> {
-    const lines = (rows: JubianLedgerRecord[]) => rows.map(record => JSON.stringify({ phase: 'begin', ...record })).join('\n') + '\n'
-    await appendFile(this.fileFor(now), lines(records), 'utf8')
-    const videos = records.filter(record => record.method === 'storyboard_native_submit')
+    const rows = records.map(record => ({ phase: 'begin', ...record }))
+    await appendJournal(this.fileFor(now), false, 'begin', rows)
+    const videos = rows.filter(record => record.method === 'storyboard_native_submit')
     if (videos.length) {
       const root = join(this.root, 'video-reservations')
-      await mkdir(root, { recursive: true })
-      await appendFile(join(root, `${now.toISOString().slice(0, 10)}.ndjson`), lines(videos), 'utf8')
+      await mkdir(root, { recursive: true, mode: 0o700 })
+      await appendJournal(join(root, `${now.toISOString().slice(0, 10)}.ndjson`), true, 'begin', videos)
     }
   }
 
   // Read the independently retained video reservations first. The normal journal supplies
   // settlements. If it disappears the original key, pre-dispatch task IDs and budget survive.
   private async recoveryFiles(): Promise<string[]> {
-    return [...await this.listFiles(join(this.root, 'video-reservations')), ...await this.files()]
+    return [...await listJournals(join(this.root, 'video-reservations'), true), ...await this.files()]
   }
 
   private async journalRows(file: string): Promise<Record<string, unknown>[]> {
-    const retained = dirname(file) === join(this.root, 'video-reservations')
-    return (await readFile(file, 'utf8')).split('\n').filter(line => line.trim()).map((line) => {
-      let row: Record<string, unknown>
-      try { row = JSON.parse(line) as Record<string, unknown> }
-      catch {
-        throw new Error(`剧变本地账本无法解析（${basename(file).slice(0, 12)}）。暂停付费提交，请保留原文件，按原任务核对平台记录，勿删除账本或换键重试。`)
-      }
-      // Only an intent read from the reservation file may carry this flag.
-      row.retained_video_reservation = retained
-      return row
-    })
+    return readJournal(file, dirname(file) === join(this.root, 'video-reservations'))
   }
 
   /**
    * Persist the settlement line for one key.
+   * A failure leaves the remote outcome uncertain. Reconcile the original key without resending.
    * @param idempotencyKey - The key whose intent line was already written.
    * @param settlement - Transport and application outcome.
    */
@@ -471,10 +466,10 @@ export class JubianLedger {
     await withLedgerQueue(this.root, async () => {
       const now = new Date()
       await mkdir(this.root, { recursive: true })
-      await appendFile(this.fileFor(now), `${JSON.stringify({ phase: 'settle', idempotency_key: idempotencyKey,
+      await appendJournal(this.fileFor(now), false, 'settle', [{ phase: 'settle', idempotency_key: idempotencyKey,
         settled_at: now.toISOString(), http_status: settlement.httpStatus,
         application_code: settlement.applicationCode, response_sha256: settlement.responseSha256,
-        outcome: settlement.outcome })}\n`, 'utf8')
+        outcome: settlement.outcome }])
     })
   }
 
@@ -526,7 +521,7 @@ export class JubianLedger {
         actor: input.actor, guard_evidence_sha256: input.guardEvidenceSha256,
         reconciliation_evidence_sha256: input.reconciliationEvidenceSha256, aborted_at: now.toISOString() }
       await mkdir(this.root, { recursive: true })
-      await appendFile(this.fileFor(now), `${JSON.stringify(event)}\n`, 'utf8')
+      await appendJournal(this.fileFor(now), false, 'pre_dispatch_abort', [event])
       return { ...record, outcome: 'not_sent' }
     })
   }
@@ -573,7 +568,7 @@ export class JubianLedger {
         actor: abort.actor, guard_evidence_sha256: abort.guardEvidenceSha256,
         reconciliation_evidence_sha256: abort.reconciliationEvidenceSha256, resumed_at: now.toISOString() }
       await mkdir(this.root, { recursive: true })
-      await appendFile(this.fileFor(now), `${JSON.stringify(event)}\n`, 'utf8')
+      await appendJournal(this.fileFor(now), false, 'resume', [event])
       return { ...record, quote_observed_at: event.quote_observed_at,
         http_status: null, application_code: null, response_sha256: null, outcome: null }
     })
@@ -584,17 +579,7 @@ export class JubianLedger {
    * @returns Absolute paths of the per-day NDJSON files.
    */
   async files(): Promise<string[]> {
-    return this.listFiles(this.root)
-  }
-
-  private async listFiles(directory: string): Promise<string[]> {
-    try {
-      const names = await readdir(directory)
-      return names.filter(name => name.endsWith('.ndjson')).sort().map(name => join(directory, name))
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []
-      throw error
-    }
+    return listJournals(this.root, false)
   }
 
   /**
