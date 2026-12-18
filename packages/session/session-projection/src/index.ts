@@ -387,7 +387,7 @@ export class SessionProjectionRegistry extends Service {
       view(state: S): unknown
       summary?: boolean
     } | undefined
-    const onHistoryLoss = definition.onHistoryLoss
+    const onHistoryLoss = definition.onHistoryLoss?.bind(definition)
     const erased: ErasedDefinition = {
       key: definition.key,
       onHistoryLoss: onHistoryLoss && ((replayed, initial) => onHistoryLoss(replayed as S, initial as S)),
