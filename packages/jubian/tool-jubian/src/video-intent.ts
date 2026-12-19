@@ -323,7 +323,8 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
 // Recognize complete, scoped commands, not verbs found in quoted scripts, questions, budget amounts or stage descriptions.
 // Unrecognized instructions leave the prepared previews available, and a direct scoped command can authorize the batch.
 function productionText(text: string): string {
-  return text.normalize('NFKC').trim().replace(/[零〇一二两三四五六七八九十百千]+/gu, (token) => {
+  return text.normalize('NFKC').trim().replace(/[零〇一二两三四五六七八九十百千]+/gu, (token, start: number, message: string) => {
+    if (/\d/u.test(message.charAt(start - 1))) return token
     // In conversation "五六集" is an estimate, even though a manuscript may label episode 56 that way.
     if (token.length > 1 && !/[十百千]/u.test(token)) return token
     return String(episodeNumber(token) ?? token)
@@ -875,7 +876,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 42,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 43,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -1042,13 +1043,15 @@ export const paidVideoIntent = {
     const plain = prior?.kind === 'episodes' && !prior.pack && !prior.serialDelivery && !prior.model && !prior.frozen
       && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
       && !prior.ordinal && !prior.missingOnly && !state.clarify
+    const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
     if ((!scope || previous && scope.kind === 'episodes') && (!prior || plain) && !state.excluded.length
-      && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && !countToReview && !state.retainBoundGrant
+      && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && (!countToReview || counted && prepared?.targets)
+      && !state.retainBoundGrant
       && blocks.length === 1 && !('principal' in event.data.source) && !filteredProposal(text)) {
-      const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
       const boundary = operatorRequest(text, event.data.id, prepared)
       const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
-      if (boundary && (!state.projectId || !boundary.project || state.projectId === boundary.project)
+      if (boundary && (!countToReview || boundary.priorRound)
+        && (!state.projectId || !boundary.project || state.projectId === boundary.project)
         && (!state.interrupted || prepared && boundary.priorRound === prepared.round)
         && (!continuing || previous || plain || prepared)) {
         const related = previous && (continuing || boundary.slices.some(next => previous.slices.some(row => row.episode === next.episode)))

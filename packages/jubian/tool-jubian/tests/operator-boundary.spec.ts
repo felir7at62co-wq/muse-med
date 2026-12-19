@@ -18,6 +18,13 @@ it('keeps each operand and its exception attached to the original episode', () =
   expect(select('生成第8集，其他集先别做')?.slices).toHaveLength(1)
   expect(select('提交第8集P1；第9集P2出正片')?.slices.map(row => row.include)).toEqual([[1], [2]])
   expect(select('请送去生成第2、5、8集')?.slices.map(row => row.episode)).toEqual([2, 5, 8])
+  expect(select('请提交第4、第6、第8集这3集')?.slices.map(row => row.episode)).toEqual([4, 6, 8])
+  expect(select('请把8集统1制作')?.slices.map(row => row.episode)).toEqual([8])
+  expect(select('请把8集的2号包按现有素材做成视频')?.slices).toEqual([{ ...pack, include: [2] }])
+  expect(select('给我把8集每1个分包都做成片')?.slices.map(row => row.unit)).toEqual(['episode'])
+  expect(select('第8集P2先别做，请把第8集P1卡片送去生成')?.slices).toEqual([{ ...pack, exclude: [2] }])
+  expect(select('生成第8集P1和P2，第8集P2先不做')?.slices).toEqual([{ ...pack, include: [1, 2], exclude: [2] }])
+  expect(select('第8集P2不做，其余，直接生成')?.slices).toEqual([{ ...pack, include: [], exclude: [2] }])
   expect(select('生成第8集首张和最后1张')?.slices).toEqual([{ ...pack, unit: 'position', include: [1, 3] }])
   expect(select('第8集只生成镜头3')?.slices).toEqual([{ ...pack, unit: 'shot', include: [3] }])
   expect(neutralVideoAssignment('交给同事负责')).toBe(false)
@@ -35,12 +42,18 @@ it('cannot infer missing labels, collapse conflicting coordinates or treat a cou
     '生成第8集，排除P2', '生成第8集，排除P2，其他都不要做', '先查看第9集资产，再生成第8集']) {
     expect(select(invalid), invalid).toBeUndefined()
   }
+  for (const text of ['第8集和第11集，共3集都给我生成', '请你制作8集', '只生成前8集', '8集先准备字幕，我来确认后再下单',
+    '准备8集，帮我做字幕', '把8集送去生成，配乐我自己来，但先别付费', '请生成第8集，先等我做好配乐',
+    '请生成第1至500集和第501集', '拿第8集3包生成视频', '8集拍出来了', '生成第8集的素材', '这2包生成视频']) {
+    expect(select(text), text).toBeUndefined()
+  }
   const prior = { round: 'prepare', episode: 8 }
   expect(operatorRequest('就按上面这批，直接提交生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [{ episode: 8 }] })
   expect(operatorRequest('这批分镜卡就生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round })
   expect(operatorRequest('只生成P1', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [pack] })
   expect(operatorRequest('刚才准备好的卡和第9集都生成', 'next', prior)).toBeUndefined()
   const pair = preparedSelection('先准备第8集P1和P3的预览', prior.round)
+  expect(operatorRequest('把刚才这2包提交生成，字幕我来', 'next', pair)?.slices).toEqual([{ ...pack, include: [1, 3] }])
   expect(operatorRequest('只生成P1', 'next', pair)?.slices).toEqual([pack])
   expect(operatorRequest('只生成P2', 'next', pair)).toBeUndefined()
   const across = preparedSelection('先准备第8集P1和第9集P3的预览', prior.round)

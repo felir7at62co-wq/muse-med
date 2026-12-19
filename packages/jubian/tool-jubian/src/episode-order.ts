@@ -21,7 +21,7 @@ const modifier = new RegExp([
   /\b(?:please|just|now|only|for me|automatically|video|videos)\b/.source,
 ].join('|'), 'iyu')
 
-function isOrder(prefix: string, suffix: string): boolean {
+function isOrder(prefix: string, suffix: string, expected = 1): boolean {
   let actions = 0
   for (const fragment of [prefix, suffix]) {
     let offset = 0
@@ -36,7 +36,16 @@ function isOrder(prefix: string, suffix: string): boolean {
       else return false
     }
   }
-  return actions === 1
+  return actions === expected
+}
+
+/**
+ * Identify a coordinated object with no predicate of its own.
+ * @param context - Words left around independently verified operands and their conjunctions.
+ * @returns True only when the complete phrase consists of ordinary request modifiers.
+ */
+export function modifierOnly(context: string): boolean {
+  return isOrder(context, '', 0)
 }
 
 /**

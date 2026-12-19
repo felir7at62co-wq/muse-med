@@ -109,6 +109,11 @@ it('scoped paid action binds the project title and only requires a full inventor
   expect(actionState(state('只生成P2', state('暂停', status))).grant).toBeNull()
   expect(state('只生成P2', free).boundary).toMatchObject({ priorRound: free.messageId, slices: [{ episode: 8, include: [2] }] })
   expect(state('请把第8集P2送去生成视频', state('先只做第八集的预览')).boundary?.slices[0]?.include).toEqual([2])
+  const pair = state('先准备第8集P1和P3的预览，不要提交')
+  const next = state('这两张分镜卡提交生成', pair)
+  expect(next.boundary).toMatchObject({ priorRound: pair.messageId, slices: [{ episode: 8, include: [1, 3] }] })
+  expect(actionState(state('把刚才这三包提交生成', pair)).grant).toBeNull()
+  expect(actionState(state('把刚才这两包提交生成', state('暂停', pair))).grant).toBeNull()
 })
 
 it('scoped paid action keeps the same delivery modifiers inline and separately without making them orders', () => {
