@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
   preparationEpisode } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
-import { narrowPlan, operatorBoundary, operatorRequest, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
+import { narrowPlan, operatorBoundary, operatorRequest, preparedSelection, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
@@ -79,7 +79,7 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   clarifyCount: z.number().int().positive().nullable().optional(),
   singleCandidate: z.literal(true).optional(),
   boundary: operatorBoundary.optional(),
-  prepared: z.object({ episode: z.number().int().positive(), round: z.string().min(1) }).optional(),
+  prepared: z.object({ episode: z.number().int().positive(), round: z.string().min(1), targets: operatorBoundary.optional() }).optional(),
   interrupted: z.boolean().optional(),
   startEpisode: z.number().nullable(),
   episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(),
@@ -822,8 +822,13 @@ function scopeWitness(state: State) {
 
 const actionPointer = (root: string, sessionId: string) => contextPath(root, sessionId, 'latest-action') + '.active'
 
-/** Only live operator turns may advance or retire a replayable checked-action witness. */
-export function recordActionTurn(root: string, sessionId: string, state: State) {
+/**
+ * Only live operator turns may advance or retire a replayable checked-action witness.
+ * @param root - Host ledger directory.
+ * @param sessionId - Original operator session.
+ * @param state - Projection following the operator event or workspace change.
+ */
+export function recordActionTurn(root: string, sessionId: string, state: State): void {
   const file = actionPointer(root, sessionId)
   const scope = state.boundary
   if (!scope && !lstatSync(file, { throwIfNoEntry: false })) return
@@ -838,13 +843,23 @@ export function recordActionTurn(root: string, sessionId: string, state: State) 
   }
 }
 
-/** Read a request-specific ceiling without resetting it on retries or pack amendments. */
-export function actionBudget(state: State, root: string, sessionId: string) {
+/**
+ * Read a request-specific ceiling without resetting it on retries or pack amendments.
+ * @param state - Current operator projection.
+ * @param root - Host ledger directory.
+ * @param sessionId - Original operator session.
+ * @returns Batch ledger location and limit in cents, if applicable.
+ */
+export function actionBudget(state: State, root: string, sessionId: string): { file: string; limit: number } | undefined {
   if (state.boundary?.source !== state.messageId || !state.grantId || !state.boundary.batchCeiling) return
   return { file: contextPath(root, sessionId, state.grantId) + '.charges', limit: state.boundary.batchCeiling }
 }
 
-/** Project current human constraints only for checked native actions, never for legacy unscoped calls. */
+/**
+ * Project current human constraints only for checked native actions, never for legacy unscoped calls.
+ * @param state - Current session projection.
+ * @returns An action-specific view without changing the persisted grant.
+ */
 export function actionState(state: State): State {
   const scope = state.boundary
   if (!scope || scope.source !== state.messageId || state.grant || !state.human || state.interrupted) return state
@@ -861,7 +876,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 40,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 41,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -894,11 +909,13 @@ export const paidVideoIntent = {
     const blocks = event.data.content
     const [part, extra] = blocks.filter(block => block.type === 'text')
     const text = !extra && part ? productionText(part.text) : ''
-    const preparation = blocks.length === 1 && !('principal' in event.data.source) && preparationEpisode(text)
+    const native = blocks.length === 1 && !('principal' in event.data.source)
+    const episode = native && preparationEpisode(text)
+    const preparation = native && (episode ? { episode, round: event.data.id } : preparedSelection(text, event.data.id))
     if (preparation) return { ...reset, messageId: event.data.id, grantId: event.data.id,
       human: true, grant: null, clarify: false, clarifyCount: null, interrupted: !!state.grant || state.interrupted,
       startEpisode: null, episodeCount: null, scopeSourceId: null, retainBoundGrant: false,
-      prepared: { episode: preparation, round: event.data.id } }
+      prepared: preparation }
     if (blocks.length === 1 && (preservesVideoIntent(text, actionState(state).grant)
       || statusAside(text) && (state.grant || state.boundary || state.prepared))) return state
     if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
@@ -938,7 +955,7 @@ export const paidVideoIntent = {
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
     const outputClause = /^(?:跑完|完成|生成)(?:之后|以后|后)?你?(?:把|将)?(?:视频|成片)下载(?:下来)?(?:放进|放到|保存到)?.*$/u
-    const ready = state.messageId && clauses.some(s => readyClause.test(s)) && clauses.every(s =>
+    const ready = !state.prepared?.targets && state.messageId && clauses.some(s => readyClause.test(s)) && clauses.every(s =>
       readyClause.test(s) || /^不改\d+[pP]?就用\d+[pP]?$/u.test(s) || (outputClause.test(s) && !/提交|下单|付款|付费|[?？]/u.test(s)))
       ? { kind: 'prepared' as const, round: state.messageId } : undefined
     const order = text.replace(/^(?:(?:请|麻烦)你?\s*)?(?:(?:现在|直接|帮我)\s*)?(?:把|将)?(?:刚刚?|已经?)?/u, '')
@@ -1033,7 +1050,8 @@ export const paidVideoIntent = {
       const boundary = operatorRequest(text, event.data.id, prepared)
       const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
       if (boundary && (!state.projectId || !boundary.project || state.projectId === boundary.project)
-        && (!state.interrupted || prepared) && (!continuing || previous || plain || prepared)) {
+        && (!state.interrupted || prepared && boundary.priorRound === prepared.round)
+        && (!continuing || previous || plain || prepared)) {
         const related = previous && (continuing || boundary.slices.some(next => previous.slices.some(row => row.episode === next.episode)))
         if (related && (continuing || previous.batchCeiling || previous.ceiling || previous.episodeCeiling || previous.missing
           || previous.priorRound || previous.title || previous.modelId || previous.resolution)) {
@@ -1042,7 +1060,7 @@ export const paidVideoIntent = {
           return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
         }
         if (!scope && (!prior || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
-          return { ...reset, boundary, projectId: boundary.project ?? state.projectId, human: true,
+          return { ...reset, boundary, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
             messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false, clarifyCount: null,
             serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
         }
@@ -1103,7 +1121,11 @@ export function canOfferPreview(state: State, target: VideoPaymentTarget): boole
 /** One user-confirmed frozen batch, valid while its requesting human message is current. */
 export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<string>; projectDir?: string; scriptId?: number }
 
-/** A price ceiling changes neither the selected unit nor an explicit whole-episode reservation. */
+/**
+ * A price ceiling changes neither the selected unit nor an explicit whole-episode reservation.
+ * @param state - Operator projection for the proposed reservation.
+ * @returns Whether the current selection requires all cards of a single episode.
+ */
 export function needsWholeEpisode(state: State): boolean {
   const selection = state.grant
   if (selection?.kind !== 'episodes' || selection.pack !== null || selection.first !== selection.last) return false

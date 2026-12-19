@@ -244,8 +244,12 @@ const condition = /只有|等|待|须|得先|要先|确认|核准|同意|通过|
 const consequence = /才|之后|后再|再(?:开始|让|把|做|提|生|拍|跑)|方可|就(?:提交|生成|制作|开拍)/u
 const depends = new RegExp('(?:' + condition.source + ').{0,32}(?:' + consequence.source + ')', 'u')
 
-/** Recognize discourse which does not instruct the Host to place a new order. */
-export function conditionalDispatch(text: string) {
+/**
+ * Recognize discourse which does not instruct the Host to place a new order.
+ * @param text - Operator text before any order is admitted.
+ * @returns Whether execution is conditional or reported rather than immediate.
+ */
+export function conditionalDispatch(text: string): boolean {
   return awaitingApproval.test(text) || depends.test(text)
     || /若|假设|假如|如果|前提|除非|取决于|看情况|有条件|(?:等|待)(?:我|他|她|你|领导|通知|回复|确认)/u.test(text)
     || /(?:批准|确认|通知|同意|审核|验收|签字|回复|核实|检查|完成|齐了?|成功|没问题)(?:以后|后|才|再|了就)/u.test(text)
@@ -264,24 +268,32 @@ function reportedOrConditional(text: string) {
  * @param text - Original normalized user message.
  * @returns One explicit episode, without implied subsets or conditions.
  */
-export function preparationEpisode(text: string) {
+export function preparationEpisode(text: string): number | undefined {
   if (text.length > 4096) return
   const subject = chinese.exec(text) ?? english.exec(text)
   if (!subject) return
   const episode = episodeOrder(subject[0], 'limit')
   if (!episode || episode.first !== episode.last || episode.only) return
   const remainder = text.replace(subject[0], '').replace(/\s+/gu, '').replace(/[。!]$/u, '')
+  return preparationTerms(remainder) ? episode.first : undefined
+}
+
+/**
+ * Recognize free preparation independently of the number and layout of the selected cards.
+ * @param remainder - Operator request with only the verified coordinates removed.
+ * @returns Whether the remaining instructions describe preparation only.
+ */
+export function preparationTerms(remainder: string): boolean {
   const action = /^(?:请|帮我|把|将|先|只|仅)*(?:准备|预览|排好|做)(?:的)?(?:分镜卡?|预览|卡片?|分包|视频包)(?:预览)?(?:[,;](?:先|暂时)?(?:别|不要|不)(?:提交|生成|付费))?$/u
-  if (action.test(remainder)) return episode.first
+  if (action.test(remainder)) return true
   const request = remainder.split(/[,;。!]+/u).filter(Boolean)
   const unpaid = /^(?:先|暂时)?(?:不|不要|不用|别)(?:提交|付费|出片|下单|生成视频)$/u
   const steps = request.filter(clause => !unpaid.test(clause))
-  if (steps.length !== 1) return
+  if (steps.length !== 1) return false
   const task = String(steps[0])
   const evidence = task.replace(/^(?:请|麻烦|你|帮我|先|就|只|仅|把|将|给我|的)+/u, '')
     .replace(/(?:全部|所有|整集|的|分镜卡片?|分包|视频包|卡片?)/gu, '')
-  if (!/预览/u.test(evidence) || !/^(?:做|准备|整理|生成|出|预览|好|出来|1下|给我看|看|就行|即可)+$/u.test(evidence)) return
-  return episode.first
+  return /预览/u.test(evidence) && /^(?:做|准备|整理|生成|出|预览|好|出来|1下|给我看|看|就行|即可)+$/u.test(evidence)
 }
 
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u

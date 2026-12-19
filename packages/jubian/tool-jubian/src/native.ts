@@ -174,7 +174,12 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
   return Number.isSafeInteger(pack) && pack > 0 ? { episode, pack } : { episode: null }
 }
 
-function previewEpisode(payload: Record<string, unknown>) {
+/**
+ * Read the episode without treating a pack number as an episode or a physical shot.
+ * @param payload - Frozen provider storyboard.
+ * @returns Episode identity and optional pack number, or a null episode when unresolved.
+ */
+export function previewEpisode(payload: Record<string, unknown>): { episode: number | null; pack?: number } {
   const name = payload.storyboardName
   if (typeof name !== 'string' || !/^分镜\s*0*[1-9]\d*$/u.test(name)) return namedVideoPack(name)
   const { episodeCount, episodeId } = nativeEpisodeScope(payload)
@@ -1598,7 +1603,7 @@ export interface FrozenBatchItem extends VideoBatchItem { preview: NativeVideoPr
  * @returns Occupied card IDs; absence here never replaces the final preflight.
  */
 export async function occupiedVideoCards(client: JubianClient, ledger: JubianLedger, items: readonly FrozenBatchItem[],
-  signal: AbortSignal, concurrency: number) {
+  signal: AbortSignal, concurrency: number): Promise<ReadonlySet<number>> {
   const scriptId = need(items[0]).preview.scriptId
   const occupied = new Set<number>()
   for (const row of await ledger.records()) {

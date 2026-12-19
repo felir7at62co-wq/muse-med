@@ -784,13 +784,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
     const inspected = new Map<string, Promise<boolean>>()
     return async (target: VideoPaymentTarget): Promise<VideoPaymentTarget> => {
-      const row = plan && state?.boundary?.source === state?.messageId
-        ? state?.boundary?.slices.find(slice => slice.episode === target.episode) : undefined
+      const subject = plan && target.storyboardId && plan.actions.target_refs?.[plan.actions.include.indexOf(target.storyboardId)]
+      const row = subject && state?.boundary?.source === state?.messageId
+        ? state?.boundary?.slices[subject - 1] : undefined
       const shot = row?.unit === 'shot' ? row.include : typeof state?.clarify === 'object' && state.clarify.shot
       if (plan && state?.messageId) {
         const selected = plan.selected.find(card => card.idempotency_key === target.key
           && card.preview.storyboardId === target.storyboardId && card.preview.scriptId === target.scriptId)
-        if (!selected) throw new JubianError('INVALID_ARGUMENT', '当前预览不属于已核实操作。保留原键，重新核对。')
+        if (!selected || plan.actions.target_refs && row?.episode !== target.episode) {
+          throw new JubianError('INVALID_ARGUMENT', '当前预览不属于已核实操作。保留原键，重新核对。')
+        }
         if (grant?.kind === 'episodes' && (grant.actionOnly || grant.missingOnly)
           && (!agent || !await hasCurrentPreview(ledger.root, agent.id, target))) {
           throw new JubianError('INVALID_ARGUMENT', '没有当前会话同卡同版的原生预览回执。先查原单，无单再免费准备该卡。')
@@ -1540,7 +1543,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
       + (config.requireVideoIntent
         ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
-          + '按用户原话、真实卡与镜头提出 actions：选子集、排除或只补缺时，先用 check_video_scope 核对，按返回的 actions 与选中原预览提交。镜号不等于包号。勿要求固定口令，勿用自己的改写代替用户授权。'
+          + '按用户原话、真实卡与镜头提出 actions：选子集、排除或只补缺时，先用 check_video_scope 核对。宿主按原请求、上一轮准备回执与实际卡生成 target_refs；只按返回的 actions 与选中原预览提交，缺证据先查单并补齐，不重编引用。镜号不等于包号。勿要求固定口令，勿用自己的改写代替用户授权。'
           + 'covered 只代表制作范围匹配；新预览核价后按原键提交，曾发送或订单不明先只读对账；handoff_required 仅可回传原预览，workspace_required 需回原工作区。子会话回报不是用户授权。'
           + 'needs_confirmation 时仅对确实要求生成的预览按返回说明汇总确认。'
           + '仅指定张数时先收齐同项目的原预览和原键，再一次提交整批确认费用。缺项免费准备，不逐张索要口令。'
@@ -1736,7 +1739,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const cards = await readVideoBatchPreviews(items, videoBatch.maxItems, 'dispatch')
           const origin: [string, string] = [agent.id, current.messageId]
           actionPlan = await checkedVideoActions(original.actions, cards, origin, submitting,
-            selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency))
+            selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
+            current.boundary?.source === current.messageId ? current.boundary : undefined)
           if (missingOnly && actionPlan.actions.operation !== 'fill_missing') {
             throw new JubianError('INVALID_ARGUMENT', '用户限定只补缺，不能改为普通生成。先按原键查单。')
           }

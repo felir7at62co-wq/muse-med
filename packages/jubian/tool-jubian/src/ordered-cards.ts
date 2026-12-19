@@ -10,7 +10,8 @@ import type { VideoPaymentTarget } from './video-intent.ts'
  * @param requested - Physical shot numbers in the operator request.
  * @returns The one matching physical number, never a guessed pack.
  */
-export function uniqueShot(rows: readonly Record<string, unknown>[], target: VideoPaymentTarget, requested: readonly number[]) {
+export function uniqueShot(rows: readonly Record<string, unknown>[], target: VideoPaymentTarget,
+  requested: readonly number[]): number | undefined {
   if (!target.episode || !target.storyboardId || !target.providerEpisodeId || target.shotLabel) return
   const matches = target.shotMarkers?.filter(marker => requested.includes(marker))
   const marker = matches?.[0]

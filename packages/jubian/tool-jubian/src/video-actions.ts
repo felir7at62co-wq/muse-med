@@ -5,7 +5,8 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { z } from 'zod'
 import { budgetCents } from './budget.ts'
-import type { FrozenBatchItem } from './native.ts'
+import { previewEpisode, type FrozenBatchItem } from './native.ts'
+import { operatorBoundary } from './operator-boundary.ts'
 import { estimatedCostReservation } from './write.ts'
 import { assertProposalExposure } from './request-exposure.ts'
 
@@ -15,6 +16,7 @@ const proposal = z.strictObject({
   script_id: id,
   include: z.array(id).nonempty(),
   exclude: z.array(id).optional(),
+  target_refs: z.array(id).optional(),
   max_cents: id.optional(),
   checked_ref: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
 })
@@ -28,6 +30,8 @@ export const videoActionArgument = {
     script_id: { type: 'integer', required: true, description: '原预览所属剧变项目。' },
     include: { type: 'array', items: { type: 'integer' }, required: true, description: '要执行的真实分镜卡 ID，不是序号、镜号或包号。' },
     exclude: { type: 'array', items: { type: 'integer' }, description: '从候选中排除的分镜卡 ID。' },
+    target_refs: { type: 'array', items: { type: 'integer' },
+      description: '由宿主按 include 顺序签回的原任务目标序号。首次不填，重检和提交原样带回，不可用卡号或包号代替。' },
     max_cents: { type: 'integer', description: '可选：本组新增报价合计的额外上限（人民币分），不能提高用户或项目限额。' },
     checked_ref: { type: 'string', description: '提交时原样携带检查结果，不自填。' },
   },
@@ -37,6 +41,11 @@ function invalid(detail: string): never {
   throw new JubianError('INVALID_ARGUMENT', detail + ' 请保留原键，先查原单，再按当前指令和原预览重新核对 check_video_scope。')
 }
 
+interface CheckedVideoPlan {
+  selected: FrozenBatchItem[]
+  actions: z.infer<typeof proposal> & { checked_ref: string }
+}
+
 /**
  * Join the model's proposal to the Host's live operator turn and original previews.
  * @param raw - Untrusted tool argument.
@@ -44,10 +53,12 @@ function invalid(detail: string): never {
  * @param source - Owner and effective operator event, not a caller-supplied identity.
  * @param submitting - Require an exact echo of the checked subset at dispatch.
  * @param loadOccupied - Read-only reconciliation for a fill-only request, before pricing the missing subset.
+ * @param boundary - Host-projected terms of the original operator event, including any earlier preparation.
  * @returns Checked subset and a deterministic change detector, never a payment grant.
  */
 export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[], source: readonly [string, string], submitting: boolean,
-  loadOccupied: (included: FrozenBatchItem[]) => Promise<ReadonlySet<number>>) {
+  loadOccupied: (included: FrozenBatchItem[]) => Promise<ReadonlySet<number>>,
+  boundary?: z.infer<typeof operatorBoundary>): Promise<CheckedVideoPlan> {
   const parsed = proposal.safeParse(raw)
   if (!parsed.success) invalid('操作提案字段不完整或不支持。')
   const { operation, script_id, include, exclude = [], max_cents, checked_ref } = parsed.data
@@ -74,9 +85,18 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   if (!Number.isSafeInteger(total) || max_cents !== undefined && total > max_cents) {
     throw new JubianError('BUDGET_EXCEEDED', '候选清单报价合计超出提案上限。仅保留预览，不拆单、不自动提高预算。')
   }
+  const scope = boundary && operatorBoundary.parse(boundary)
+  const refs = scope && selected.map(({ preview }) => {
+    const { episode } = previewEpisode(preview.payload)
+    return scope.slices.findIndex(row => row.episode === episode) + 1
+  })
+  if (parsed.data.target_refs && JSON.stringify(parsed.data.target_refs) !== JSON.stringify(refs)) {
+    invalid('所引用的目标与当前任务或分镜顺序不一致。请核对当前会话的原始选择。')
+  }
   const binding = { operation, script_id, include: ids, ...(omitted.length ? { exclude: omitted } : {}),
+    ...(refs ? { target_refs: refs } : {}),
     ...(max_cents === undefined ? {} : { max_cents }) }
-  const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts])).digest('hex')
+  const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts, scope])).digest('hex')
   if (submitting && !checked_ref || checked_ref && checked_ref !== fingerprint) {
     invalid('提案未核对或用户任务、卡片、顺序、原键、报价已变动。')
   }
@@ -93,7 +113,7 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
  * @param reservation - Aggregate decision only while holding the native writer lock.
  */
 export async function checkActionBudget(ledger: JubianLedger, scope: { file: string; limit: number },
-  plan: Awaited<ReturnType<typeof checkedVideoActions>>, reservation?: BudgetDecision) {
+  plan: CheckedVideoPlan, reservation?: BudgetDecision): Promise<void> {
   const script = plan.actions.script_id
   const refuse = () => new JubianError('BUDGET_EXCEEDED', '本批累计预留超出用户指定金额或原记录不完整。请核对原单，不拆批、不调整项目限额。')
   const old = await readFile(scope.file, 'utf8').then(value => z.array(z.string().min(1)).parse(JSON.parse(value)))

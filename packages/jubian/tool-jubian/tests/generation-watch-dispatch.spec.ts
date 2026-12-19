@@ -1457,22 +1457,30 @@ it('structured video actions distinguish an explicit physical shot from a simila
 })
 
 it('structured video actions use original per-card receipts for references and never add a later preview', async () => {
-  const fixture = await host({ ...scopeCanvas, humanRequest: '先准备第十一集的分镜卡，不要提交' })
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
+  const follow = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  await follow('先准备第十一集P1和P2的分镜卡预览，不要提交')
   const prepare = async (card: number) => ({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '2.00',
     estimate_basis: 'fixture price' })
   const early = await prepare(201)
+  const unselected = await prepare(203)
   const blocked = await fixture.invoke({ method: 'submit_video', ...early })
   expect(blocked.isError).toBe(true)
-  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [
-    { type: 'text', text: '按刚才准备好的分镜卡，直接生成视频' },
-  ] }))
-  await fixture.agent.whenIdle()
+  await follow('不打断你，只问一下现在做到哪一步了？')
+  await follow('按刚才准备好的分镜卡，直接生成视频')
   const later = await prepare(202)
   const read = (card: number, item: typeof early) => fixture.invoke({ method: 'check_video_scope', ...item,
     actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [card] } })
   expect((await read(202, later)).value).not.toHaveProperty('actions.checked_ref')
+  expect((await read(203, unselected)).value).not.toHaveProperty('actions.checked_ref')
   const checked = await read(201, early)
   expect(checked.value, JSON.stringify(checked.content)).toHaveProperty('actions.checked_ref')
+  expect(checked.value).toMatchObject({ actions: { target_refs: [1] } })
+  const issued = (checked.value as { actions: Record<string, unknown> }).actions
+  expect((await fixture.invoke({ method: 'submit_video', ...early, actions: { ...issued, target_refs: [2] } })).isError).toBe(true)
   expect(fixture.paidWrites).toEqual([])
   await fixture.invoke({ method: 'submit_video', ...early, actions: (checked.value as { actions: unknown }).actions })
   expect(fixture.paidWrites).toEqual([201])

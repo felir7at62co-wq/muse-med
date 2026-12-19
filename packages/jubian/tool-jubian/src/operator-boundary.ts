@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { conditionalDispatch } from './episode-order.ts'
+import { conditionalDispatch, preparationTerms } from './episode-order.ts'
 
 const positive = z.number().int().positive()
 const coordinate = z.enum(['episode', 'pack', 'ordinal', 'shot', 'position'])
@@ -23,6 +23,7 @@ export const operatorBoundary = z.strictObject({
 })
 
 type Boundary = z.infer<typeof operatorBoundary>
+type PreparedSelection = { episode: number; round: string; targets?: Boundary | undefined }
 type Unit = z.infer<typeof coordinate>
 type Selection = z.infer<typeof slice>
 interface Span {
@@ -292,6 +293,24 @@ function readSettings(input: string) {
 }
 
 /**
+ * Retain the objects of a free request as context only. Every eventual key also needs a native receipt.
+ * @param text - Complete normalized operator instruction.
+ * @param round - Operator event responsible for preparation.
+ * @returns A bounded selection, never a submission grant.
+ */
+export function preparedSelection(text: string, round: string): PreparedSelection | undefined {
+  if (!/准备|预览|排好/u.test(text) || text.length > 2048 || /[◉◌◍]|\d\s+\d/u.test(text)) return
+  const parsed = groupsOf(text.replace(/\s+/gu, ''))
+  if (!parsed || parsed.groups.some(group => group.negative)) return
+  const terms = parsed.rest.replace(/[◉◌]+(?:[、和及与跟,]+[◉◌]+)*/gu, '').replace(/[。!]$/u, '')
+  if (!preparationTerms(terms)) return
+  const slices = selections(parsed.groups)
+  const first = slices?.[0]
+  if (!slices || !first) return
+  return { episode: first.episode, round, targets: { slices, source: round, missing: false } }
+}
+
+/**
  * Compile typed coordinates only from one authentic user event. The proposal can narrow a slice,
  * never supply an episode, undo an exclusion or decide that a question is a purchase.
  * @param instruction - NFKC operator text with Chinese numbers normalized by the Host.
@@ -299,7 +318,7 @@ function readSettings(input: string) {
  * @param prepared - Sole immediate free preparation, verified per card at dispatch.
  * @returns A relation keyed by episode, never a product of independent episode and pack lists.
  */
-export function operatorRequest(instruction: string, source: string, prepared?: { episode: number; round: string }): Boundary | undefined {
+export function operatorRequest(instruction: string, source: string, prepared?: PreparedSelection): Boundary | undefined {
   if (!instruction || instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@]/u.test(instruction)) return
   const normalized = instruction.normalize('NFKC').replace(/(?<!\d)1(?=起|下|遍|并|块儿|次性|边)/gu, '')
     .replace(/(?<=[\p{Script=Han}\d])\s+|\s+(?=[\p{Script=Han}\d])/gu, '')
@@ -309,6 +328,13 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
   let text = settings.text.replace(/(?<![最之以])前(\d+)(张(?:分镜卡?|卡片?)?|个分包)/gu, '第1$2至第$1$2')
   const anchor = reference.test(text) ? reference : !/\d集|ep\d/iu.test(text) && pointer.test(text) ? pointer : undefined
   if (anchor && !prepared) return
+  if (anchor && prepared?.targets) {
+    const referent = text.replace(anchor, '◉')
+    const { slices } = prepared.targets
+    if (prepared.targets.source !== prepared.round || constraints.episodeCeiling && slices.length !== 1
+      || /包|卡|镜|段|集/u.test(referent) || !dispatchEvidence(referent, [], false)) return
+    return { source, slices, priorRound: prepared.round, missing: false, ...constraints }
+  }
   if (anchor && prepared) text = text.replace(anchor, '第' + String(prepared.episode) + '集')
   text = text.replace(/(?:按|照|根据)(?:照)?(?:已经?|现有|当前|定稿|原)?(?:定稿)?(?:剧本|脚本)(?:的顺序)?/gu, '')
     .replace(/无人值守|全自动/gu, '')
@@ -339,10 +365,21 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
     if (!exact || exact !== Number(quantityMatches[0]?.[1])) return
   }
   if ((anchor || relative) && (slices.length !== 1 || slices[0]?.episode !== prepared?.episode)) return
-  return { source, slices, missing: fill, ...constraints, ...((anchor || relative) && prepared ? { priorRound: prepared.round } : {}) }
+  const selected = { source, slices, missing: fill, ...constraints,
+    ...((anchor || relative) && prepared ? { priorRound: prepared.round } : {}) }
+  if (relative && prepared.targets) {
+    if (prepared.targets.slices.length !== 1) return
+    return narrowPlan({ ...selected, slices: prepared.targets.slices }, selected)
+  }
+  return selected
 }
 
-/** Narrow an existing task without losing per-episode exclusions, pricing, or the original preview round. */
+/**
+ * Narrow an existing task without losing per-episode exclusions, pricing, or the original preview round.
+ * @param previous - Limits from the active operator event.
+ * @param selection - Proposed continuation from a subsequent operator event.
+ * @returns Their intersection, or undefined for an incompatible selection.
+ */
 export function narrowPlan(previous: Boundary, selection: Boundary): Boundary | undefined {
   if (selection.project && selection.project !== previous.project || selection.title && selection.title !== previous.title
     || previous.modelId && selection.modelId && selection.modelId !== previous.modelId
@@ -371,7 +408,13 @@ export function narrowPlan(previous: Boundary, selection: Boundary): Boundary | 
   return result
 }
 
-/** Only a live single-pack selection can supply an omitted episode in an amendment. */
+/**
+ * Only a live single-pack selection can supply an omitted episode in an amendment.
+ * @param episode - Episode of the active selection.
+ * @param previous - Currently requested pack.
+ * @param text - The operator's amendment.
+ * @returns A distinct replacement in that episode, if unambiguous.
+ */
 export function replacementPack(episode: number, previous: number, text: string): number | undefined {
   const normalized = text.replace(/\s+/gu, '').replace(/[。!]$/u, '')
   if (!/(?:换|改)/u.test(normalized) || conditionalDispatch(normalized)) return
@@ -389,7 +432,13 @@ export function replacementPack(episode: number, previous: number, text: string)
   return action.test(transition.replace(subject, '')) ? next.values[0] : undefined
 }
 
-/** A task change can replace only a live single pack, never its project or limits. */
+/**
+ * A task change can replace only a live single pack, never its project or limits.
+ * @param boundary - Previously verified scope.
+ * @param text - Original operator amendment.
+ * @param source - Host event ID of that amendment.
+ * @returns The new constrained scope, or undefined if the amendment cannot be applied.
+ */
 export function revisePack(boundary: Boundary, text: string, source: string): Boundary | undefined {
   const [only, other] = boundary.slices
   const previous = only?.include[0]
@@ -398,8 +447,12 @@ export function revisePack(boundary: Boundary, text: string, source: string): Bo
   return next ? { ...boundary, source, slices: [{ ...only, include: [next] }] } : undefined
 }
 
-/** Neutral interruptions preserve a live user instruction but cannot create or renew one. */
-export function statusAside(text: string) {
+/**
+ * Neutral interruptions preserve a live user instruction but cannot create or renew one.
+ * @param text - The entire normalized operator message.
+ * @returns Whether the operator is only asking about progress.
+ */
+export function statusAside(text: string): boolean {
   const fragments = text.split(/[,;。!?\n]+/u).map(value => value.replace(/\s+/gu, '')).filter(Boolean)
   const aside = /^(?:我)?(?:不打[断斷]|不用停|别停下?)(?:你|当前任务|制作|现在的工作)?(?:继续)?$/u
   const prefix = /^(?:我)?(?:只|仅|顺便)?(?:是|想)?(?:询问|了解|问|查|看看)?(?:1?下)?/u
@@ -409,7 +462,12 @@ export function statusAside(text: string) {
   return questions.length > 0 && questions.every(question => metric.test(question.replace(prefix, '').replace(subject, '')))
 }
 
-/** Match the current real card, including explicitly excluded coordinates of that particular episode. */
+/**
+ * Match the current real card, including explicitly excluded coordinates of that particular episode.
+ * @param row - Selection for the independently verified episode.
+ * @param target - Card identity and ordering or shot proof from the host.
+ * @returns Whether this card belongs to the requested subset.
+ */
 export function withinSelection(row: Selection, target: {
   pack?: number
   storyboardId?: number

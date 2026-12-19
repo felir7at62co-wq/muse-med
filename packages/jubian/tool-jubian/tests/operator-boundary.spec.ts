@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { narrowPlan, operatorRequest, replacementPack, revisePack, withinSelection } from '../src/operator-boundary.ts'
+import { narrowPlan, operatorRequest, preparedSelection, replacementPack, revisePack, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
 import { uniqueShot } from '../src/ordered-cards.ts'
@@ -40,6 +40,17 @@ it('cannot infer missing labels, collapse conflicting coordinates or treat a cou
   expect(operatorRequest('这批分镜卡就生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round })
   expect(operatorRequest('只生成P1', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [pack] })
   expect(operatorRequest('刚才准备好的卡和第9集都生成', 'next', prior)).toBeUndefined()
+  const pair = preparedSelection('先准备第8集P1和P3的预览', prior.round)
+  expect(operatorRequest('只生成P1', 'next', pair)?.slices).toEqual([pack])
+  expect(operatorRequest('只生成P2', 'next', pair)).toBeUndefined()
+  const across = preparedSelection('先准备第8集P1和第9集P3的预览', prior.round)
+  expect(operatorRequest('提交这批预览', 'next', across)?.slices).toEqual([pack, { ...pack, episode: 9, include: [3] }])
+  expect(operatorRequest('只生成P1', 'next', across)).toBeUndefined()
+  expect(operatorRequest('提交这批预览,每集上限6元', 'next', across)).toBeUndefined()
+  expect(operatorRequest('这批预览等我确认才提交', 'next', pair)).toBeUndefined()
+  expect(operatorRequest('提交这批预览和第9集', 'next', pair)).toBeUndefined()
+  expect(preparedSelection('先准备第8集P1和第2镜的预览', prior.round)).toBeUndefined()
+  expect(preparedSelection('先准备第8集,跳过第9集', prior.round)).toBeUndefined()
 })
 
 it('intersects a continuation with its earlier exclusions, project, pricing and model', () => {
