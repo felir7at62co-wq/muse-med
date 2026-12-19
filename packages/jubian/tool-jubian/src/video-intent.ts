@@ -16,8 +16,8 @@ import { z } from 'zod'
 import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
   preparationEpisode } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
-import { deliveryNote, narrowPlan, operatorBoundary, operatorEvidence, operatorProof, preparedSelection, proposalRelation, replacementPack,
-  revisePack, statusAside, withinSelection } from './operator-boundary.ts'
+import { deliveryNote, narrowPlan, operatorBoundary, operatorEvidence, operatorProof, operatorSelection, preparedSelection,
+  proposalRelation, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
@@ -81,7 +81,7 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   singleCandidate: z.literal(true).optional(),
   boundary: operatorBoundary.optional(),
   evidence: operatorEvidence.optional(),
-  prepared: z.object({ episode: z.number().int().positive(), round: z.string().min(1), targets: operatorBoundary.optional() }).optional(),
+  prepared: operatorSelection.optional(),
   interrupted: z.boolean().optional(),
   startEpisode: z.number().nullable(),
   episodeCount: z.number().nullable(), scopeSourceId: z.string().nullable(),
@@ -884,7 +884,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 45,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 46,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -920,11 +920,13 @@ export const paidVideoIntent = {
     const native = blocks.length === 1 && !('principal' in event.data.source)
     const episode = native && preparationEpisode(text)
     const preparation = native && (episode ? { episode, round: event.data.id } : preparedSelection(text, event.data.id))
-    if (preparation) return { ...reset, messageId: event.data.id, grantId: event.data.id,
+    const previous = liveTerms(state)
+    const newSelection = preparation && 'choiceOnly' in preparation && preparation.choiceOnly
+    if (preparation && (!newSelection || !(previous || state.grant || state.interrupted || state.excluded.length
+      || state.scopeSourceId || state.retainBoundGrant))) return { ...reset, messageId: event.data.id, grantId: event.data.id,
       human: true, grant: null, clarify: false, clarifyCount: null, interrupted: !!state.grant || state.interrupted,
       startEpisode: null, episodeCount: null, scopeSourceId: null, retainBoundGrant: false,
       prepared: preparation, evidence: { ...operatorProof(text, event.data.id).evidence, missing: ['preparation_only'] } }
-    const previous = liveTerms(state)
     if (blocks.length === 1 && (preservesVideoIntent(text, actionState(state).grant)
       || statusAside(text) && (state.grant || previous || state.prepared))) return state
     if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
@@ -1054,13 +1056,15 @@ export const paidVideoIntent = {
     const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
     const language = native && part && (!scope || previous)
       ? productionText(part.text.normalize('NFKC').replace(/(?<=\d)\s+(?=一(?:起|并|下|遍|次性|边))/gu, '')) : ''
-    const proof = language ? operatorProof(language, event.data.id, prepared) : undefined
+    const proof = language ? operatorProof(language, event.data.id, prepared?.choiceOnly ? undefined : prepared) : undefined
     if ((!scope || previous && scope.kind === 'episodes') && (!prior || plain) && !state.excluded.length
       && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && (!countToReview || counted && prepared?.targets)
       && !state.retainBoundGrant
       && proof && !filteredProposal(text)) {
       const { evidence } = proof
-      const boundary = proof.boundary ?? proposalRelation(language, event.data.id, prepared, state.messageId)
+      const priorEpisode = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
+        ? prior.first : undefined
+      const boundary = proof.boundary ?? proposalRelation(language, event.data.id, prepared, state.messageId, priorEpisode)
       const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
       if (boundary && (!countToReview || boundary.priorRound)
         && (!state.projectId || !boundary.project || state.projectId === boundary.project)
@@ -1069,13 +1073,13 @@ export const paidVideoIntent = {
         const related = previous && (continuing || previous.slices.some(row => boundary.heldEpisodes?.includes(row.episode)
           || boundary.slices.some(next => row.episode === next.episode)))
         if (related && (continuing || previous.batchCeiling || previous.ceiling || previous.episodeCeiling || previous.missing
-          || previous.priorRound || previous.title || previous.modelId || previous.resolution || previous.selectedModel)) {
+          || previous.priorRound || previous.title || previous.modelId || previous.resolution || previous.selectedModel
+          || previous.inventoryCount || previous.choiceRound)) {
           const narrowed = narrowPlan(previous, boundary)
           if (narrowed) return { ...state, boundary: narrowed, evidence, messageId: event.data.id }
           return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
         }
-        const replacement = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
-          && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(prior.first)
+        const replacement = priorEpisode && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(priorEpisode)
         if (!scope && (!prior || replacement || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
           const terms = proof.boundary ? { boundary, evidence } : {
             evidence: { ...evidence, relations: boundary, ...(boundary.priorRound ? { prior_round: boundary.priorRound } : {}) },

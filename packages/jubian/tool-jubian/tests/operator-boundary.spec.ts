@@ -38,6 +38,22 @@ it('locates operator clauses and limits independently of the proposed card list'
   expect(select('第8集出成片，等确认再生成第9集P2')).toBeUndefined()
 })
 
+it('distinguishes comments on reviewed inputs, a complete inventory and a withdrawn subject', () => {
+  const read = (text: string) => proposalRelation(text, 'next', undefined, 'preview', 9)
+  expect(read('预览我已经看过了,给第8集的P2下单。')).toMatchObject({ priorRound: 'preview', slices: [{ include: [2] }] })
+  expect(read('按当前选好的模型,把第8集现有分镜卡全都出成片,做好我来审片。')).toMatchObject({ selectedModel: true })
+  expect(read('第8集、第10集,加起来5张分镜卡,全部生成视频。')).toMatchObject({
+    inventoryCount: 5, slices: [{ episode: 8 }, { episode: 10 }],
+  })
+  for (const text of [
+    '预览我已看过了,第8集等我点头再下单。', '第8集只出预览,用当前选好的模型', '第8集出成片,用当前选好的模型要多少钱?',
+    '第8集,合计3张,合计5张,全部生成视频', '第8集,共0张,全部生成视频', '第8集,共3张,生成视频',
+    '第8集P1,共3张,全部生成视频', '第8集这2张,共3张,全部生成视频', '原先那集先放着,生成第8集',
+    '原先那集先放着,改为生成第9集', '原先那集先放着,改为生成第8集,但领导批准以后才做',
+  ]) expect(read(text), text).toBeUndefined()
+  expect(proposalRelation('原先那集先放着,改为生成第8集', 'next')).toBeUndefined()
+})
+
 it('binds independent proposal terms only within the same restrictions and round', () => {
   const prepared = preparedSelection('先准备第8集P1和P3的预览', 'prep')
   const request = '按现有预览直接提交生成视频'

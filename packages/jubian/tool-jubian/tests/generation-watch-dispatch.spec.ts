@@ -1229,6 +1229,11 @@ it.each([
   { text: '第11集出成片，第12集只生成P2', selected: [201, 202, 203, 204], multi: true },
   { text: '第11集的P1和第11集的P3都给我生成视频，做完告诉我第12集的素材情况', selected: [201, 203], multi: true },
   { text: '请给第11集做视频，本次最多6元，做完列出素材清单', selected: [201, 202, 203] },
+  { text: '把第11集现有分镜卡全部生成视频，合计三张卡，成片由我审。', selected: [201, 202, 203] },
+  { text: '第 11 集按现在的卡序，开头和末尾那两张做成正片。', selected: [202, 203] },
+  { text: '选好的两包现在提交生成视频。', initial: '第11集我选P1、P3，先不要下单。', selected: [201, 203] },
+  { text: '原先那集先放着，改为生成第12集P1。', initial: '生成第11集', selected: [205], multi: true },
+  { text: '第11集先不出P2，P1还有P3按已有分镜直接做成正片。', selected: [201, 203] },
 ])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi, initial }) => {
   const titles = multi ? { ...scopeCanvas.canvasTitles, 204: 'EP12-P2', 205: 'EP12-P1' } : scopeCanvas.canvasTitles
   const fixture = await host({ ...scopeCanvas, humanRequest: initial ?? '先把预览准备好，不付费', canvasTitles: titles, videoBatchMaxItems: 5 })
@@ -1256,6 +1261,19 @@ it.each([
   await fixture.invoke(submit)
   expect(fixture.paidWrites.toSorted()).toEqual(selected)
   expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '第11集，合计四张分镜卡，全部生成视频。', titles: scopeCanvas.canvasTitles },
+  { text: '第11集和第12集，合计三张卡，全部生成视频。', titles: scopeCanvas.canvasTitles },
+  { text: '第11集第一张、中间那张和最后一张都生成视频。', titles: { 201: 'EP11-P1', 202: 'EP11-P2' } },
+])('structured video actions reject missing inventory or inconsistent counts: $text', async ({ text, titles }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: text, canvasTitles: titles })
+  const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  const checked = await fixture.invoke({ method: 'check_video_scope', ...item,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  expect(checked.value).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toHaveLength(0)
 })
 
 it('structured video actions check the chosen model before binding a clause-only selection', async () => {

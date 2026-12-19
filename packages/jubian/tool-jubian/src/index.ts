@@ -783,6 +783,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return rows
     }
     const inspected = new Map<string, Promise<boolean>>()
+    let counted: Map<number, number> | undefined
     return async (target: VideoPaymentTarget): Promise<VideoPaymentTarget> => {
       const subject = plan && target.storyboardId && plan.actions.target_refs?.[plan.actions.include.indexOf(target.storyboardId)]
       const row = subject && state?.boundary?.source === state?.messageId
@@ -797,6 +798,21 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         if (grant?.kind === 'episodes' && (grant.actionOnly || grant.missingOnly)
           && (!agent || !await hasCurrentPreview(ledger.root, agent.id, target))) {
           throw new JubianError('INVALID_ARGUMENT', '没有当前会话同卡同版的原生预览回执。先查原单，无单再免费准备该卡。')
+        }
+        if (state.boundary?.inventoryCount) {
+          if (!counted) {
+            const rows = await boardRows(target.scriptId)
+            const owners = new Map<number, number>()
+            for (const { episode } of state.boundary.slices) {
+              const cards = orderedCards(rows, target.scriptId, episode)
+              if (!cards) throw new JubianError('INVALID_ARGUMENT', '无法核实指定集的完整卡数。请先回读本集清单，核对集归属和采用版本。')
+              for (const id of cards) owners.set(id, episode)
+            }
+            counted = owners
+          }
+          if (counted.size !== state.boundary.inventoryCount || counted.get(selected.preview.storyboardId) !== target.episode) {
+            throw new JubianError('INVALID_ARGUMENT', '当前卡片清单与指定集或总数不符。请核对完整清单，不要拆批或重新下单。')
+          }
         }
         if (state.boundary?.selectedModel) {
           const choice = agent && ctx.get('jubianVideoSelection')?.selectionFor(agent.session)
@@ -831,6 +847,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         grant.currentEpisodeCap ? target.providerEpisodeId ?? null : undefined)
       if (!cards) throw new JubianError('INVALID_ARGUMENT', '无法确认第' + String(target.episode)
         + '集卡片的唯一顺序。请先回读本集列表，核对项目、集归属、卡名、排序和采用版本。不要按包号猜。')
+      if (row?.unit === 'position' && row.include.length > cards.length) {
+        throw new JubianError('INVALID_ARGUMENT', '当前集卡数不足以对应指定位置。请先核对本集清单和顺序。')
+      }
       if (row?.unit === 'position' && (row.include.includes(2) || row.exclude.includes(2)) && cards.length % 2 === 0) {
         throw new JubianError('INVALID_ARGUMENT', '当前集有两个居中的分镜卡。请先核对顺序，只澄清中间要用的那一张。')
       }
@@ -2019,7 +2038,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (trace.evidence && scopes.some(item => item.status === 'not_covered')) {
             const missing = trace.evidence.missing.length ? trace.evidence.missing : ['card_or_receipt']
             return { items: scopes, put_sent: false, evidence: { ...trace.evidence, missing },
-              next: '未取得可执行范围。对照 evidence.clauses 的动作和对象，先核对原单、版本、上轮回执和缺项。'
+              next: PAID_ROUTE_STOP + '对照 evidence.clauses 的动作和对象，先核对版本、上轮回执和缺项。'
                 + '询价、引用、附条件、暂停或否定不得发单；确有生成要求且仍有歧义时只澄清缺项，不要求改口。' }
           }
           return { items: scopes, put_sent: false, ...trace,

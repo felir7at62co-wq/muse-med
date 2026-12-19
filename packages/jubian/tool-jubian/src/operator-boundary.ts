@@ -18,6 +18,8 @@ export const operatorBoundary = z.strictObject({
   missing: z.boolean(),
   project: positive.optional(),
   selectedModel: z.literal(true).optional(),
+  inventoryCount: positive.optional(),
+  choiceRound: z.string().optional(),
   title: z.string().min(1).optional(),
   modelId: z.string().min(1).optional(),
   resolution: z.string().min(1).optional(),
@@ -40,8 +42,13 @@ export const operatorEvidence = z.strictObject({
   prior_round: z.string().optional(),
 })
 
+/** Objects selected by the operator for a later request. A choice alone is neither a preview receipt nor an order. */
+export const operatorSelection = z.strictObject({
+  episode: positive, round: z.string().min(1), targets: operatorBoundary.optional(), choiceOnly: z.literal(true).optional(),
+})
+
 type Boundary = z.infer<typeof operatorBoundary>
-type PreparedSelection = { episode: number; round: string; targets?: Boundary | undefined }
+type PreparedSelection = z.infer<typeof operatorSelection>
 type Unit = z.infer<typeof coordinate>
 type Selection = z.infer<typeof slice>
 interface Span {
@@ -61,7 +68,7 @@ const interval = /^(?:到|至|[~–—-]|through|to)$/iu
 const union = /^(?:[,、+&/]|[,、]?(?:和|还有|与|及|跟|以及|加上?|连同|再加上?|并且|and))$/iu
 const subtraction = /排除|去掉|扣掉|拿掉|跳过|略过|不含|不包括|不算|绕开|避开|剔除|排掉/u
 const omission = new RegExp(subtraction.source + '|搁(?:置|着|下)?|放1?边|放着|留着|暂缓|暂放|暂停|延后|推迟', 'u')
-const hold = /(?:不(?:用|要)?|别|勿)(?:动|做|发|拍|跑|碰|生成|提交|制作)/u
+const hold = /(?:不(?:用|要)?|别|勿)(?:动|做|发|拍|跑|碰|生成|提交|制作|出$)/u
 const withdrawal = '(?:暂时|暂且)?先?(?:' + omission.source + '|' + hold.source + ')'
 const exceptPrefix = new RegExp('(?:' + withdrawal + '|除开|除了?|except|skip)$', 'iu')
 const exceptSuffix = new RegExp('^(?:这(?:个|张|包|集))?(?:' + withdrawal + '|除外|以外|之外)', 'u')
@@ -238,8 +245,9 @@ const foreign = /\b(?:preview|hold|stop|cancel|wait|without|instead|ignore|excep
 
 const outcome = /(?:出|拍|做|制|跑|生)[个成出正为好完◉◌的]*(?:视频|成片|正片)|(?:视频|成片|正片)做出来/u
 const productionInput = /(?:剧本|脚本|提示词|素材|资产|声线|分镜卡|台词|配乐)/u
-const sourcePhrase = new RegExp(/(?:按照?|照|根据|沿用|用)(?:已定稿|定稿|现有|当前|原有|原)的?/.source
-  + productionInput.source + '(?:[、和及与]' + productionInput.source + ')*', 'gu')
+const inputObject = '(?:' + productionInput.source + '|分镜(?!头))'
+const sourcePhrase = new RegExp(/(?:按照?|照|根据|沿用|用)(?:已定稿|定稿|[现原已]有|当前|原)的?/.source
+  + inputObject + '(?:[、和及与]' + inputObject + ')*', 'gu')
 const universal = /(?:(?:所有|全部|整集)(?:的)?|每(?:1|一)?(?:个|张)?)(?:视频包|分包|包|卡片?|分镜卡片?)/gu
 const changeSubject = /(?:只|仅)?(?:改|换)(?:成|为)(?=[◉◌])/u
 const outputStage = /^(?:成片|生成|出片|视频|做完|完成|生成完)(?:以|之)?后|^(?:接着|然后|最后|再|最终|后期)/u
@@ -334,7 +342,8 @@ function dispatchEvidence(rest: string, groups: Group[], complementRequired: boo
 }
 
 const amount = new RegExp(
-  /(本集|这集|单集|每集|项目|本次|这次|本轮|这轮|这1?批|本批|整批|新增|本批次)?(?:总计|合计|总)?(?:费用|预算|花费|金额|额度)?/.source
+  /(?:费用|预算)?(本集|这集|单集|每集|项目|本次|这次|本轮|这轮|这1?批|本批|整批|新增|本批次)?/.source
+  + /(?:总计|合计|总)?(?:费用|预算|花费|金额|额度)?/.source
   + /(?:上限|封顶|不(?:得)?超过|最多(?:花|用)?|至多|控制在)(?:为|是|:)?(\d+)(?:\.(\d{1,2}))?(?:元|块钱?)(?:以内)?/.source, 'u')
 const spec = /(?:模型[:为]?)?(?:使用|选用|采用|用|按)?(?:([a-z][a-z\d._-]{1,80}?)[\s/、的]*)?(\d{3,4}p)(?![a-z\d])/iu
 const title = /《([^《》\r\n]{1,60})》/u
@@ -375,15 +384,16 @@ function matchesCount(slices: Selection[], count: RegExpMatchArray) {
  * @returns A bounded selection, never a submission grant.
  */
 export function preparedSelection(text: string, round: string): PreparedSelection | undefined {
-  if (!/准备|预览|排好/u.test(text) || text.length > 2048 || /[◉◌◍]|\d\s+\d/u.test(text)) return
+  if (!/准备|预览|排好|选/u.test(text) || text.length > 2048 || /[◉◌◍]|\d\s+\d/u.test(text)) return
   const parsed = groupsOf(text.replace(/\s+/gu, ''))
   if (!parsed || parsed.groups.some(group => group.negative)) return
   const terms = parsed.rest.replace(/[◉◌]+(?:[、和及与跟,]+[◉◌]+)*/gu, '').replace(/[。!]$/u, '')
-  if (!preparationTerms(terms)) return
+  const choiceOnly = /^(?:我|我这次|本次)?(?:先|只|就)?选(?:择|定|中)?(?:了|好)?(?:[,;](?:先|暂时)?(?:别|不要|不)(?:提交|生成|付费|下单))?$/u.test(terms)
+  if (!choiceOnly && !preparationTerms(terms)) return
   const slices = selections(parsed.groups)
   const first = slices?.[0]
   if (!slices || !first) return
-  return { episode: first.episode, round, targets: { slices, source: round, missing: false } }
+  return { episode: first.episode, round, targets: { slices, source: round, missing: false }, ...(choiceOnly ? { choiceOnly: true } : {}) }
 }
 
 function compileRequest(instruction: string, source: string, prepared?: PreparedSelection): Boundary | z.infer<typeof gap> {
@@ -484,6 +494,14 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
 
 const modelInput = /(?:按|沿用|使用|用|照)?(?:已经?选(?:好|定)?|当前选(?:好|定)?|当前)(?:的)?(?:视频)?模型/u
 const previewInput = /(?:就?按|沿用|使用|用|照|(?<= )[、和及与])(?:已经?准备好|原来?|现有|当前)(?:的)?预览(?:与指纹)?/u
+const reviewed = /^(?:我)?(?:这批|这些)?预览(?:我)?(?:已经?|都)?看(?:过|完)(?:了)?$/u
+const chosen = /(?:把|按|就按|将)?(?:上1?轮|上次|刚才)?(?:的|我)?选(?:择|定|中|好)(?:的)?/u
+const detachedHold = new RegExp('^(?:原先|之前|上次|刚才)(?:的)?那?1?集' + withdrawal + '$', 'u')
+const totalCards = /^(?:合计|总共|1共|共计?|加起来)(\d+)张(?:分镜卡?|卡片?)?$/u
+const bookends = /(最前|开头|首)(和|与|、|及)(最后|末尾|末)([这那]?2?张)/gu
+const orderSource = /(?:按|照)(?:当前|现在|现有)?的?(?:卡序|顺序)/gu
+const revision = /^(?:只|仅)?(?:改|换)(?:成|为)/u
+const reviewOwner = /^(?:片子|视频|成片|正片)(?:由|给|交给)?我(?:们)?(?:自己|来|负责)?(?:审|审核|终审|验收)$/u
 const collection = /(?:视频包|分包|分镜卡片?|卡片?)/gu
 const otherPreview = new RegExp('^' + complement + '(?:都)?只(?:要|做)?预览$', 'u')
 const coverAll = /全部|所有|全都|都|整集/u
@@ -508,50 +526,75 @@ function clauseAction(part: string) {
  * @param source - Host event identifier.
  * @param prepared - Previously selected objects, still subject to exact native receipt checks.
  * @param lastRound - Prior native event for explicit references to an existing preview.
+ * @param priorEpisode - Unique unrestricted episode which the user may explicitly retire.
  * @returns The intersection available to proposals, never a legacy submission grant.
  */
 export function proposalRelation(instruction: string, source: string, prepared?: PreparedSelection,
-  lastRound?: string | null): Boundary | undefined {
-  if (instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@?]/u.test(instruction) || conditionalDispatch(instruction)) return
+  lastRound?: string | null, priorEpisode?: number): Boundary | undefined {
+  if (instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@?]/u.test(instruction)) return
   const message = instruction.replace(/\s+/gu, '')
+  if (conditionalDispatch(prepared?.targets ? message.replace(chosen, ' ') : message)) return
   const selectedModel = modelInput.test(message)
   const settings = readSettings(message.replace(modelInput, ' '))
   if (!settings) return
   const constraints = { ...settings.constraints, ...(selectedModel ? { selectedModel: true as const } : {}) }
-  const frozen = previewInput.test(settings.text)
+  const parts = settings.text.replace(previewInput, ' ').split(/[,;。!\n]+/u).map(part => part.trim()).filter(Boolean)
+  const frozen = previewInput.test(settings.text) || parts.some(part => reviewed.test(part))
   if (frozen && !lastRound) return
-  const text = settings.text.replace(previewInput, ' ').replace(sourcePhrase, ' ').replace(/无人值守|全自动/gu, '')
-  if (frozen || settings.text.match(sourcePhrase) || text.match(collection)) {
-    if (!/视频|成片|正片|出片|开拍|下单|提交生成/u.test(text)) return
-  }
-  const parts = text.split(/[,;。!\n]+/u).map(part => part.trim()).filter(Boolean)
   const complementOnly = parts.some(part => otherPreview.test(part))
-  const operands = parts.filter(part => !otherPreview.test(part) && !deliveryStage(part)).join(',')
-  if (frozen && prepared?.targets && explicitVideoAction(operands) && !complementOnly) {
+  const retire = parts.some(part => detachedHold.test(part))
+  if (retire && !priorEpisode) return
+  const retained = parts.filter(part => !otherPreview.test(part) && !deliveryStage(part) && !reviewOwner.test(part)
+    && !reviewed.test(part) && !detachedHold.test(part))
+  const counts = retained.map(part => totalCards.exec(part)).filter(count => count !== null)
+  const inventoryCount = Number(counts[0]?.[1])
+  if (counts.length && (counts.length !== 1 || !Number.isSafeInteger(inventoryCount) || inventoryCount <= 0)) return
+  const operands = retained.filter(part => !totalCards.test(part)).join(',')
+    .replace(sourcePhrase, ' ').replace(/无人值守|全自动/gu, '').replace(bookends, '$1张$2$3张')
+  if (frozen || settings.text.match(sourcePhrase) || operands.match(collection)) {
+    if (!/视频|成片|正片|出片|开拍|下单|提交生成/u.test(operands)) return
+  }
+  const choice = chosen.exec(operands)
+  if (choice || frozen && prepared?.targets && explicitVideoAction(operands)) {
+    if (!prepared?.targets || retire || inventoryCount || complementOnly) return
     const { slices } = prepared.targets
     if (prepared.round !== lastRound || prepared.round !== prepared.targets.source
       || constraints.episodeCeiling && slices.length !== 1) return
-    return { source, slices, priorRound: prepared.round, missing: false, ...constraints }
+    const anchored = choice ? operands.replace(chosen, '这') : operands
+    const [size] = anchored.matchAll(quantity)
+    const action = size ? anchored.replace(size[0], '') : choice ? operands.replace(chosen, '') : operands
+    if (size && !matchesCount(slices, size)
+      || !(explicitVideoAction(action) || outcome.test(action) && modifierOnly(action.replace(outcome, '')))) return
+    const link = prepared.choiceOnly && !frozen ? { choiceRound: prepared.round } : { priorRound: prepared.round }
+    return { source, slices, ...link, missing: false, ...constraints }
   }
   const [count, extra] = operands.matchAll(quantity)
-  if (extra) return
-  const parsed = actionCoordinates(operands.replace(quantity, ' '))
+  if (extra || count && inventoryCount) return
+  const addressed = operands.replace(quantity, ' ')
+  if (retire && !revision.test(addressed)) return
+  const parsed = actionCoordinates(retire ? addressed.replace(revision, '') : addressed)
   if (!parsed) return
   const { groups, rest, heldEpisodes } = parsed
+  if (retire && priorEpisode) {
+    if (groups.some(group => group.unit === 'episode' && group.values.includes(priorEpisode))) return
+    heldEpisodes.push(priorEpisode)
+  }
   const rows = groups.some(group => group.unit === 'position') ? groups.map(group =>
     group.unit === 'ordinal' && group.values.every(value => value === 1) ? { ...group, unit: 'position' as const } : group) : groups
   const slices = selections(rows, true)
   if (!slices || count && !matchesCount(slices, count) || constraints.episodeCeiling && slices.length !== 1) return
   const subordinate = slices.every(row => row.unit !== 'episode' && row.include.length)
   if (complementOnly && !subordinate) return
+  if (inventoryCount && (!coverAll.test(rest) || slices.some(row => row.unit !== 'episode'))) return
   if (!subordinate && !coverAll.test(rest) && (groups.some(group => group.unit !== 'episode') || rest.match(collection))) return
-  const residual = rest.replace(collection, '').replace(/◍(?:其余|其他|剩下)(?:的)?/gu, '◍')
+  const residual = rest.replace(orderSource, '').replace(collection, '').replace(/◍(?:其余|其他|剩下)(?:的)?/gu, '◍')
   if (/包|镜|卡|段|首|末|开头|结尾/u.test(residual)) return
   const fragments = residual.split(/[,;。!\n]+/u).filter(Boolean)
   const effects = fragments.map(part => clauseAction(heldEpisodes.length ? part.replace(changeSubject, '') : part))
   if (!effects.includes('execute') || effects.includes('blocked')) return
   if (fragments.some((part, index) => effects[index] === 'execute' && part.includes('◍') && !/[◉◌]/u.test(part))) return
   return { source, slices, missing: false, ...constraints, ...(heldEpisodes.length ? { heldEpisodes } : {}),
+    ...(inventoryCount ? { inventoryCount } : {}),
     ...(frozen && lastRound ? { priorRound: lastRound } : {}) }
 }
 
@@ -583,7 +626,7 @@ export function operatorProof(instruction: string, source: string, prepared?: Pr
   const result = compileRequest(instruction, source, prepared)
   const clauses = instruction.length > 2048 ? [] : instruction.split(/[,;。!\n]+/u)
     .map(part => part.replace(/\s+/gu, '')).filter(Boolean).map(locateClause)
-  const evidence = { source, clauses, ...(prepared ? { prior_round: prepared.round } : {}) }
+  const evidence = { source, clauses, ...(prepared && !prepared.choiceOnly ? { prior_round: prepared.round } : {}) }
   if (typeof result === 'string') return { boundary: undefined, evidence: { ...evidence, missing: [result] } }
   return { boundary: result, evidence: { ...evidence, missing: [] } }
 }

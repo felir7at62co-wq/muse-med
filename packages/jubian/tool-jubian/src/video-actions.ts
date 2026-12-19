@@ -59,7 +59,7 @@ function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.i
       !group.negative && group.unit === 'episode' && group.values.includes(episode)))
     const subject = subjects.length === 1 ? subjects[0] : undefined
     const action = subject?.roles.includes('action') ? subject : actions.length === 1 ? actions[0] : undefined
-    if (!action || !subject && !boundary.priorRound) return
+    if (!action || !subject && !boundary.priorRound && !boundary.choiceRound) return
     links.push(evidence.source + '#' + String(action.index) + ':' + String(subject?.index ?? 'prior'))
   }
   return links

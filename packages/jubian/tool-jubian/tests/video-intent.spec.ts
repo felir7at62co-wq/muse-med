@@ -45,6 +45,26 @@ async function ledger() {
 }
 const ctx = new Context()
 
+it('keeps a free user selection separate from a receipt and requires a fresh, unambiguous action', () => {
+  const select = '第11集我选P01、P03，先不要下单。'
+  const picked = state(select)
+  expect(actionState(picked).grant).toBeNull()
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(picked)))
+  const execute = '选好的两包现在提交生成视频。'
+  const choice = actionState(state(execute, restored))
+  expect(choice.boundary).toMatchObject({ choiceRound: picked.messageId, slices: [{ episode: 11, include: [1, 3] }] })
+  expect(choice.grant).not.toHaveProperty('priorRound')
+  for (const next of ['选好的两包生成视频，先给我报价。', '选好的两包等批准才生成视频', '选好的三包现在提交生成视频']) {
+    expect(actionState(state(next, restored)).grant).toBeNull()
+  }
+  expect(actionState(state(execute, state('取消', restored))).grant).toBeNull()
+  expect(actionState(state(execute, state(select, state('只生成第12集')))).grant).toBeNull()
+  const preview = state('第11集先只做P1和P3的预览')
+  const ready = actionState(state('按上一轮的选择做成视频，费用这批最多6元。', preview))
+  expect(ready.boundary).toMatchObject({ priorRound: preview.messageId, batchCeiling: 600, slices: [{ include: [1, 3] }] })
+  expect(actionState(state('EP 011 - P 02 一起做成视频。')).boundary?.slices).toMatchObject([{ episode: 11, include: [2] }])
+})
+
 it('scoped paid action preserves the user, original limits and exclusions through an amendment and a restart', async () => {
   const root = await ledger()
   const initial = state('麻烦把第八集P2送去生成视频，这批上限6元')
