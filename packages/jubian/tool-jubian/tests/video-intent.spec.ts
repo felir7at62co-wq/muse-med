@@ -9,8 +9,10 @@ import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepsee
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
+import { paymentTarget } from '../src/native.ts'
 import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
-  hasCurrentPreview, paidVideoIntent, preparedVideoRecorder, type VideoPaymentTarget } from '../src/video-intent.ts'
+  actionBudget, actionState, hasCurrentPreview, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder, recordActionTurn,
+  type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const directory = mkdtempSync(join(tmpdir(), 'muse-paid-intent-project-'))
@@ -43,6 +45,199 @@ async function ledger() {
   return realpath(folder)
 }
 const ctx = new Context()
+
+it('keeps an attached voice opaque and requires a matching native upload, profile and on-card voice', async () => {
+  const root = await ledger()
+  const project = await ledger()
+  const path = 'C:\\audio\\生成第12集.wav'
+  const note = ' @' + path + ' 是小星的声线'
+  const initial = state('生成第8集' + note, blank(project))
+  expect(initial.grant).toMatchObject({ kind: 'episodes', first: 8, last: 8, voice: { name: '小星' } })
+  expect(JSON.stringify(initial)).not.toContain('生成第12集')
+  for (const text of ['只预览第8集', '生成第8集吗？', '等我确认再生成第8集', '生成第8和第9集', '生成第8集P2']) {
+    expect(state(text + note).grant).toBeNull()
+  }
+  expect(state('生成第8集' + note + '，先暂停').grant).toBeNull()
+  captureEpisodeContext(root, operator.id, initial)
+  const callId = ToolCallId('upload')
+  const call = (audioPath: string): SessionEvent => ({ type: 'tool/call', seq: SessionSeq(1), time: 1,
+    data: { callId, name: 'jubian_asset', arguments: JSON.stringify({ method: 'upload_audio', audio_path: audioPath }), turn: 1, step: 1 } })
+  const url = 'https://example.test/voice.wav'
+  const digest = 'b'.repeat(64)
+  const result = (failed: boolean): SessionEvent => ({ type: 'tool/result', seq: SessionSeq(2), time: 2,
+    surfaceOp: 'append', data: { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: failed, content: [
+      { type: 'text', text: JSON.stringify({ materialType: 'audio', materialUrl: url, sha256: 'sha256:' + digest, duration_verified: true }) },
+    ] }) } })
+  expect(paidVideoIntent.apply(initial, call('other.wav'))).toBe(initial)
+  expect(paidVideoIntent.apply(initial, result(false))).toBe(initial)
+  const pending = paidVideoIntent.apply(initial, call(path))
+  expect(paidVideoIntent.apply(pending, result(true))).toEqual(initial)
+  const uploaded = paidVideoIntent.stateSchema.parse(paidVideoIntent.apply(pending, result(false)))
+  expect(JSON.stringify(uploaded)).not.toContain(url)
+  const character = { name: '小星', character_id: 'child', asset_id: 11, voice_profile: {
+    voice_period_id: 'child', reference_audio_asset_id: 21, reference_audio: url, reference_audio_sha256: digest,
+  } }
+  const face = { materialType: 'image', materialKey: 'face', materialAssetId: 11 }
+  const sound = { materialType: 'audio', materialKey: 'voice', materialAssetId: 21, materialUrl: url }
+  const check = async (prompt: string, characters: unknown[], audio = true) => {
+    await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId,
+      project_bible: { characters } }))
+    const materialList = audio ? [face, sound] : [face]
+    const target = paymentTarget(join(project, 'video_tasks', 'fixture.json'), {
+      scriptId: board.scriptId, storyboardId: 123, idempotencyKey: 'original', status: 'prepared', version: 1,
+      operation: 'prepare_storyboard_native_video', estimatedSubmissions: 1, createdAt: '', nextAction: '',
+      assetSummary: { count: 0, orderedAssets: [] }, payload: { storyboardName: 'EP08-P1', storyboardMaterialList: materialList,
+        modelConfig: JSON.stringify({ prompt, materialList }) },
+    })
+    return await assertPaidVideoIntent(ctx, projection(uploaded), operator, target, root, undefined, false)
+  }
+  const speech = '@[小星](face)' + '\n小星@[童声](voice)：「你好。」'
+  await expect(check(speech, [character])).resolves.toBeUndefined()
+  await expect(check(speech, [])).rejects.toThrow('声线')
+  await expect(check(speech, [character, character])).rejects.toThrow('声线')
+  await expect(check(speech, [character, { ...character, name: '小云' }])).rejects.toThrow('声线')
+  const alternative = { ...character.voice_profile, reference_audio_asset_id: 22, reference_audio: 'https://example.test/other.wav' }
+  await expect(check(speech, [{ ...character, voice_profiles: [alternative, character.voice_profile] }])).rejects.toThrow('声线')
+  await expect(check(speech, [{ ...character, voice_profile: { ...character.voice_profile, reference_audio_sha256: 'a'.repeat(64) } }]))
+    .rejects.toThrow('声线')
+  await expect(check('小星：「你好。」', [character], false)).rejects.toThrow('声线')
+  await expect(check('空镜', [character], false)).resolves.toBeUndefined()
+  await expect(check('空镜', [character])).rejects.toThrow('声线')
+  const other = { name: '小云', character_id: 'other', asset_id: 12 }
+  await expect(check('小云：「你好。」', [character, other], false)).resolves.toBeUndefined()
+  await expect(check('小星向小云挥手。小云：「你好。」', [character, other], false)).rejects.toThrow('声线')
+  await expect(check('灯光暗下。小星：「你好。」', [character], false)).rejects.toThrow('声线')
+  await expect(check('小星向小云挥手。\n小云：「你好。」', [character, other], false)).rejects.toThrow('声线')
+})
+
+it('keeps a free user selection separate from a receipt and requires a fresh, unambiguous action', () => {
+  const select = '第11集我选P01、P03，先不要下单。'
+  const picked = state(select)
+  expect(actionState(picked).grant).toBeNull()
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(picked)))
+  const execute = '选好的两包现在提交生成视频。'
+  const choice = actionState(state(execute, restored))
+  expect(choice.boundary).toMatchObject({ choiceRound: picked.messageId, slices: [{ episode: 11, include: [1, 3] }] })
+  expect(choice.grant).not.toHaveProperty('priorRound')
+  for (const next of ['选好的两包生成视频，先给我报价。', '选好的两包等批准才生成视频', '选好的三包现在提交生成视频']) {
+    expect(actionState(state(next, restored)).grant).toBeNull()
+  }
+  expect(actionState(state(execute, state('取消', restored))).grant).toBeNull()
+  expect(actionState(state(execute, state(select, state('只生成第12集')))).grant).toBeNull()
+  const preview = state('第11集先只做P1和P3的预览')
+  const ready = actionState(state('按上一轮的选择做成视频，费用这批最多6元。', preview))
+  expect(ready.boundary).toMatchObject({ priorRound: preview.messageId, batchCeiling: 600, slices: [{ include: [1, 3] }] })
+  expect(actionState(state('EP 011 - P 02 一起做成视频。')).boundary?.slices).toMatchObject([{ episode: 11, include: [2] }])
+})
+
+it('scoped paid action preserves the user, original limits and exclusions through an amendment and a restart', async () => {
+  const root = await ledger()
+  const initial = state('麻烦把第八集P2送去生成视频，这批上限6元')
+  expect(initial.boundary?.batchCeiling).toBe(600)
+  recordActionTurn(root, operator.id, initial)
+  recordActionTurn(root, operator.id, initial)
+  const changed = state('P2先不做，改成P1', initial)
+  expect(changed.boundary?.slices[0]?.include).toEqual([1])
+  const resumed = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(changed)))
+  const current = state('不打断你，只问一下现在做到哪一步了？', resumed)
+  expect(current).toBe(resumed)
+  expect(state('我仅想了解目前视频进度到哪一步？', current)).toBe(current)
+  const intent = actionState(current)
+  const sender = agentFixture('resumed')
+  const checkedAction = { operation: 'generate' as const, source: String(current.messageId) }
+  const authorize = () => assertPaidVideoIntent(ctx, projection(current), sender, { ...board, pack: 1, checkedAction }, root)
+  await expect(authorize()).rejects.toThrow('最新操作')
+  recordActionTurn(root, sender.id, current)
+  captureEpisodeContext(root, sender.id, intent)
+  await expect(authorize()).resolves.toBeUndefined()
+  const narrowed = state('继续生成第8集', current)
+  expect(narrowed.boundary?.batchCeiling).toBe(600)
+  expect(narrowed.boundary?.slices[0]?.include).toEqual([1])
+  expect(narrowed.grantId).toEqual(initial.grantId)
+  expect(state('只生成第8集P3', narrowed).interrupted).toBe(true)
+  expect(state('先看看情况', initial).boundary).toBeUndefined()
+  recordActionTurn(root, sender.id, state('暂停', current))
+  await expect(authorize()).rejects.toThrow('最新操作')
+  expect(state('继续', state('暂停', current)).boundary).toBeUndefined()
+})
+
+it('scoped paid action binds the project title and only requires a full inventory for a whole episode', async () => {
+  const root = await ledger()
+  const cwd = join(root, '春山')
+  await mkdir(cwd)
+  await writeFile(join(cwd, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId }))
+  const project = state('请给《春山》第8集做成视频，这集上限六元', blank(cwd))
+  const active = actionState(project)
+  expect(active.boundary?.title).toBe('春山')
+  captureEpisodeContext(root, operator.id, active)
+  expect(needsWholeEpisode(active)).toBe(true)
+  expect(needsWholeEpisode({ ...active, boundary: undefined })).toBe(true)
+  await writeFile(join(cwd, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId, project_bible: { title: '秋水' } }))
+  captureEpisodeContext(root, operator.id, active)
+  expect(actionState(state('麻烦把第8集P2拍成视频，预算上限6元')).grant).toMatchObject({ maxCents: 600 })
+  expect(needsWholeEpisode(actionState(state('请帮我把第8集P1做成视频，这集上限六元')))).toBe(false)
+  const continued = state('给我把第8集第一张卡做成视频', state('生成第8集'))
+  expect(continued.boundary?.slices[0]?.unit).toBe('ordinal')
+  expect(state('给我把第9集第一张卡做成视频', state('生成第8集')).boundary).toBeUndefined()
+  const current = state('项目17请把第8集做成视频')
+  expect(current.boundary?.project).toBe(17)
+  expect(state('项目18请把第8集做成视频', current).boundary).toBeUndefined()
+  expect(state('项目17请把第8集做成视频', current).boundary?.project).toBe(17)
+  const free = state('先准备第八集的分镜卡，不要提交', state('生成第9集'))
+  const status = state('我仅想了解目前视频进度到哪一步？', free)
+  expect(status).toBe(free)
+  expect(actionState(status).grant).toBeNull()
+  const resumed = state('就按上面这批，直接提交生成视频', status)
+  expect(resumed.boundary?.priorRound).toBe(free.messageId)
+  expect(actionState(resumed).grant).toMatchObject({ actionOnly: true, only: [8], priorRound: free.messageId })
+  expect(actionState(state('继续', status)).grant).toBeNull()
+  expect(actionState(state('只生成P2', state('暂停', status))).grant).toBeNull()
+  expect(state('只生成P2', free).boundary).toMatchObject({ priorRound: free.messageId, slices: [{ episode: 8, include: [2] }] })
+  expect(state('请把第8集P2送去生成视频', state('先只做第八集的预览')).boundary?.slices[0]?.include).toEqual([2])
+  const pair = state('先准备第8集P1和P3的预览，不要提交')
+  const implicit = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(state('请直接提交生成视频', pair))))
+  expect(implicit.evidence).toMatchObject({ source: implicit.messageId, prior_round: pair.messageId, missing: [] })
+  expect(actionState(implicit).grant).toMatchObject({ actionOnly: true, priorRound: pair.messageId })
+  expect(actionState(state('不打断你，只问一下现在做到哪一步了？', implicit)).grant)
+    .toMatchObject({ actionOnly: true, priorRound: pair.messageId })
+  expect(actionState(state('请直接提交生成视频', state('暂停', pair))).grant).toBeNull()
+  expect(actionState(state('批准后提交生成视频', pair)).grant).toBeNull()
+  expect(actionState(state('请直接提交生成视频')).grant).toBeNull()
+  const next = state('这两张分镜卡提交生成', pair)
+  expect(next.boundary).toMatchObject({ priorRound: pair.messageId, slices: [{ episode: 8, include: [1, 3] }] })
+  expect(actionState(state('把刚才这三包提交生成', pair)).grant).toBeNull()
+  expect(actionState(state('把刚才这两包提交生成', state('暂停', pair))).grant).toBeNull()
+})
+
+it('scoped paid action keeps the same delivery modifiers inline and separately without making them orders', () => {
+  const task = '请生成第8集'
+  const note = '字幕和配乐也补上，配乐轻一点'
+  const active = state(task)
+  expect(state(note, active)).toBe(active)
+  expect(actionState(state(task + '，' + note)).grant).toMatchObject({ first: 8, last: 8 })
+  expect(actionState(state(note)).grant).toBeNull()
+  expect(actionState(state(task + '，' + note + '，等我确认才能下单')).grant).toBeNull()
+})
+
+it('scoped paid action replaces one explicitly retired episode, not a report subject or a constrained grant', () => {
+  const order = '第8集先搁置，这次请生成第9集'
+  const active = state('生成第8集')
+  const change = '第8集先不做，改成第9集的P1和第9集的P2出片，这批最多6元'
+  const switched = state(change, active)
+  expect(switched.boundary).toBeUndefined()
+  expect(switched.evidence?.missing).toEqual(['relation'])
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(switched)))
+  expect(actionState(restored).grant).toMatchObject({ only: [9], actionOnly: true })
+  expect(actionState(restored).boundary?.slices).toEqual([{ episode: 9, unit: 'pack', include: [1, 2], exclude: [] }])
+  expect(actionBudget(restored, directory, operator.id)?.limit).toBe(600)
+  expect(actionState(state('继续', state('暂停', restored))).grant).toBeNull()
+  expect(actionState(state(change, state('麻烦把第八集P2送去生成视频，这批上限3元'))).grant).toBeNull()
+  expect(actionState(state('请给第11集的 P2 一起做成视频')).boundary?.slices[0]?.include).toEqual([2])
+  expect(actionState(state(order, active)).grant).toMatchObject({ first: 9, last: 9, only: [9] })
+  expect(actionState(state('请把第9集做成视频，做完告诉我第8集缺什么资产', active)).grant).toBeNull()
+  expect(actionState(state(order, state('生成第8集P2'))).grant).toBeNull()
+  expect(actionState(state(order, state('生成第8集，本集上限6元'))).grant).toBeNull()
+})
 
 it('rejects a damaged project authorization directory during read-only validation', async () => {
   const root = await ledger()
@@ -123,6 +318,10 @@ it('keeps a file reference a proposal only; the immutable file must precede its 
 
 it('carries one live pack across a switch but not a pause, other episode or ambiguous target', () => {
   const plain = state('生成第8集P1')
+  const repeated = state('换成P1生成', plain)
+  expect(repeated.grant).toMatchObject({ first: 8, last: 8, pack: 1 })
+  expect(repeated.grantId).toBe(plain.grantId)
+  expect(repeated.projectId).toBe(plain.projectId)
   for (const phrase of ['换 EP08-P02', '换成P2生成', '改成 P02']) {
     const changed = state(phrase, plain)
     expect(changed.grant).toMatchObject({ first: 8, last: 8, pack: 2, packOrderId: changed.messageId })
