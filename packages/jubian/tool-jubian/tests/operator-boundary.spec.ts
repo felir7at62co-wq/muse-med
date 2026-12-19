@@ -13,6 +13,7 @@ it('keeps each operand and its exception attached to the original episode', () =
   expect(select('第8集第1、3张拍成视频，其他卡不要动')?.slices).toEqual([{ ...pack, unit: 'ordinal', include: [1, 3] }])
   expect(select('请把第8集前2张做成视频，最后给我审片')?.slices).toEqual([{ ...pack, unit: 'ordinal', include: [1, 2] }])
   expect(select('第8集P2到P4先不做，其余都生成')?.slices).toEqual([{ ...pack, include: [], exclude: [2, 3, 4] }])
+  expect(select('第8集排除P2和P4，其余都生成')?.slices).toEqual([{ ...pack, include: [], exclude: [2, 4] }])
   expect(select('生成EP8-P2，别动其他集')?.slices).toEqual([{ ...pack, include: [2] }])
   expect(select('生成第8集，其他集先别做')?.slices).toHaveLength(1)
   expect(select('提交第8集P1；第9集P2出正片')?.slices.map(row => row.include)).toEqual([[1], [2]])
@@ -28,10 +29,14 @@ it('cannot infer missing labels, collapse conflicting coordinates or treat a cou
     '生成第8集P1共2包', '生成第8集P1共1包共1包', '生成8集', '生成第8集的包', '生成第8集P1和P3共3包',
     '生成第8集已暂停，第9集', '生成第8集先暂停，另有第9集', '第8集生成过', '那批卡先生成视频',
     '生成第8集P2至P1', '生成第8集P2和P2', '生成第8集P1并生成第8集P2', '生成第8集P1，P1先不做',
-    '先生成第8集，至于第9集另议', '只是生成123', '生成第8集，预算上限0元']) {
+    '先生成第8集，至于第9集另议', '只是生成123', '生成第8集，预算上限0元',
+    '生成第8集，告诉我第9集P1的情况', '先核对第9集通过后才生成第8集', '请核对第8集能否生成',
+    '生成第8集，核对第0集的资产', '做完告诉我第9集缺什么资产', '生成第8集，做完标记第9集缺口',
+    '生成第8集，排除P2', '生成第8集，排除P2，其他都不要做', '先查看第9集资产，再生成第8集']) {
     expect(select(invalid), invalid).toBeUndefined()
   }
   const prior = { round: 'prepare', episode: 8 }
+  expect(operatorRequest('就按上面这批，直接提交生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [{ episode: 8 }] })
   expect(operatorRequest('这批分镜卡就生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round })
   expect(operatorRequest('只生成P1', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [pack] })
   expect(operatorRequest('刚才准备好的卡和第9集都生成', 'next', prior)).toBeUndefined()

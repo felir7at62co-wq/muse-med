@@ -1251,6 +1251,27 @@ it.each([
   expect(ask).not.toHaveBeenCalled()
 })
 
+it('structured video actions never promote the subject of a follow-up report to a paid target', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '先把第11集做成视频，做完告诉我第12集缺什么资产。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP12-P1' } })
+  const proposal = async (id: number) => {
+    const preview = { ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+    const checked = await fixture.invoke({ method: 'check_video_scope', ...preview,
+      actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [id] } })
+    return { preview, value: checked.value }
+  }
+  const allowed = await proposal(201)
+  expect(allowed.value).toHaveProperty('actions.checked_ref')
+  const { actions } = allowed.value as { actions: unknown }
+  await fixture.invoke({ method: 'submit_video', ...allowed.preview, actions })
+  expect(fixture.paidWrites).toEqual([201])
+  const report = await proposal(202)
+  expect(report.value).not.toHaveProperty('actions.checked_ref')
+  await fixture.invoke({ method: 'submit_video', ...report.preview, actions })
+  await fixture.invoke({ method: 'submit_video', ...report.preview })
+  expect(fixture.paidWrites).toEqual([201])
+})
+
 it.each([
   '第11集先搁置，这次只把第12集和第13集生成视频',
   '把第11集放一边。现在只提交第12集、13集',

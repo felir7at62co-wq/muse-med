@@ -861,7 +861,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 39,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 40,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -900,7 +900,7 @@ export const paidVideoIntent = {
       startEpisode: null, episodeCount: null, scopeSourceId: null, retainBoundGrant: false,
       prepared: { episode: preparation, round: event.data.id } }
     if (blocks.length === 1 && (preservesVideoIntent(text, actionState(state).grant)
-      || statusAside(text) && (state.grant || state.boundary))) return state
+      || statusAside(text) && (state.grant || state.boundary || state.prepared))) return state
     if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
       && state.boundary && state.boundary.source === state.messageId && !state.grant) {
       const changed = revisePack(state.boundary, text, event.data.id)
