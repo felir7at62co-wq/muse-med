@@ -21,9 +21,10 @@ async function fixture() {
     const result = await runner.runCommand(ffmpeg, ['-n', '-v', 'error', ...args])
     expect(result.code, result.stderr).toBe(0)
   }
-  const origin = async () => command(['-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=24:duration=2',
-    '-f', 'lavfi', '-i', 'sine=frequency=337:sample_rate=48000:duration=2', '-map', '0:v', '-map', '1:a',
-    '-c:v', 'libx264', '-qp', '0', '-c:a', 'aac', input])
+  const origin = async (audioCodec = 'aac', audioStart = '0') => command([
+    '-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=24:duration=2',
+    '-itsoffset', audioStart, '-f', 'lavfi', '-i', 'sine=frequency=337:sample_rate=48000:duration=2',
+    '-map', '0:v', '-map', '1:a', '-c:v', 'libx264', '-qp', '0', '-c:a', audioCodec, input])
   const processed = async (filter: string, output = changed) => command(['-i', input,
     '-map', '0:v', '-vf', filter, '-c:v', 'libx264', '-qp', '0', '-an', output])
   const inputs = async (candidate = changed) => ({ project, episode: 21, original: { path: input, sha256: await fileSha256(input) },
@@ -147,17 +148,30 @@ it.skipIf(!hasFfmpeg)('adopts the complete cleaned picture at a different real c
   expect(firstStreamOfType(output, 'audio')).toMatchObject({ sampleRate: 48000, durationSeconds: 2 })
 }, 45_000)
 
-it.skipIf(!hasFfmpeg)('keeps every same-rate HD frame with the exact original AAC packets', async () => {
+it.skipIf(!hasFfmpeg).each(['aac', 'alac'])('keeps every same-rate HD frame with the exact original %s track', async (codecName) => {
   const f = await fixture()
-  await f.origin()
+  await f.origin(codecName)
   await f.processed('scale=256:192:flags=neighbor')
   const input = await f.inputs()
   const result = await conformSourceClock(f.toolkit, input)
   expect(result.clock).toMatchObject({ originalRate: '24/1', processedRate: '24/1', originalFrames: 48, processedFrames: 48 })
   expect(result.audio).toMatchObject({ channels: 1, sampleRate: 48000 })
-  expect(firstStreamOfType(await probeMedia(f.toolkit, result.output.path), 'video')).toMatchObject({ width: 256, height: 192 })
+  const output = await probeMedia(f.toolkit, result.output.path)
+  expect(firstStreamOfType(output, 'video')).toMatchObject({ width: 256, height: 192 })
+  expect(firstStreamOfType(output, 'audio')).toMatchObject({ codecName, startSeconds: 0, durationSeconds: 2 })
+  expect(await audioHash(f.toolkit, result.output.path)).toBe(await audioHash(f.toolkit, f.input))
+  expect(await audioPackets(f.toolkit, result.output.path)).toEqual(await audioPackets(f.toolkit, f.input))
   expect(await f.inputs()).toEqual(input)
 }, 45_000)
+
+it.skipIf(!hasFfmpeg)('rejects ALAC whose original audio track does not start at zero', async () => {
+  const f = await fixture()
+  await f.origin('alac', '0.25')
+  await f.processed('scale=256:192:flags=neighbor')
+  expect(firstStreamOfType(await probeMedia(f.toolkit, f.input), 'audio')).toMatchObject({ startSeconds: 0.25 })
+  await expect(conformSourceClock(f.toolkit, await f.inputs())).rejects.toThrow(/零起点原声/u)
+  expect(await readdir(join(f.project, 'editing'))).toEqual([])
+})
 
 it.skipIf(!hasFfmpeg)('rejects lost picture time, a mismatched picture, and an unproven newly inserted frame', async () => {
   const f = await fixture()
