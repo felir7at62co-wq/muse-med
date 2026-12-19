@@ -1321,6 +1321,37 @@ it('rechecks the original previews after status-only interruptions and keeps the
   expect(fixture.paidWrites).toHaveLength(0)
 })
 
+it.each([
+  { amend: '', status: '不打断你，想知道现在进度怎么样了？', index: 0 },
+  { amend: '改成只生成第11集P2，不生成P1。', status: '现在进度怎么样了？', index: 1 },
+])('recovers the selected pack from a prepared pair after a status check: $amend', async ({ amend, status, index }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '先准备预览，不提交' })
+  const previews = await Promise.all([201, 202].map(async id => ({ ...await freezeForSubmit(fixture, id),
+    estimated_cost_cny: '2.00', estimate_basis: 'fixture' })))
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const check = async (item: number) => (await fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201 + item], exclude: [202 - item] } })).value
+  const submit = (item: number, response: unknown) => fixture.invoke({ method: 'submit_video', ...previews[item],
+    actions: (response as { actions: unknown }).actions })
+  await say('生成第11集P1')
+  const initial = await check(0)
+  expect(initial).toHaveProperty('actions.checked_ref')
+  if (amend) {
+    await say(amend)
+    expect((await submit(0, initial)).isError).toBe(true)
+  }
+  await say(status)
+  expect(await check(1 - index)).not.toHaveProperty('actions.checked_ref')
+  const current = await check(index)
+  expect(current).toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toHaveLength(0)
+  expect((await submit(index, current)).isError).toBe(false)
+  expect(fixture.paidWrites).toEqual([201 + index])
+})
+
 it('structured video actions check the chosen model before binding a clause-only selection', async () => {
   const fixture = await host({ ...scopeCanvas, humanRequest: '按选好的规格准备预览', sessionVideoSelection: true })
   const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }

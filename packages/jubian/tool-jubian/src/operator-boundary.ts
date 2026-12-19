@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { conditionalDispatch, explicitVideoAction, modifierOnly, preparationTerms } from './episode-order.ts'
+import { conditionalDispatch, explicitVideoAction, isOrder, modifierOnly, preparationTerms } from './episode-order.ts'
 
 const positive = z.number().int().positive()
 const coordinate = z.enum(['episode', 'pack', 'ordinal', 'shot', 'position'])
@@ -674,21 +674,32 @@ export function narrowPlan(previous: Boundary, selection: Boundary): Boundary | 
  */
 export function replacementPack(episode: number, previous: number, text: string): number | undefined {
   const normalized = text.replace(/\s+/gu, '').replace(/[。!]$/u, '')
-  if (!/(?:换|改)/u.test(normalized) || conditionalDispatch(normalized)) return
+  if (!/(?:换|改)/u.test(normalized) || /[◉◌◍]/u.test(normalized) || conditionalDispatch(normalized)) return
   const parsed = groupsOf(normalized)
   if (!parsed) return
   const topics = parsed.groups.filter(group => group.unit === 'episode')
   if (topics.length > 1 || topics.some(group => group.negative || group.values.length !== 1 || group.values[0] !== episode)) return
   const packs = parsed.groups.filter(group => group.unit !== 'episode')
   if (!packs.length || packs.length > 2 || packs.some(group => group.unit !== 'pack' || group.values.length !== 1)) return
-  const withdrawn = packs[1]?.negative && packs[1].values[0] === previous
-  const next = withdrawn ? packs[0] : packs.at(-1)
-  if (withdrawn && next && !next.negative && next.values[0] !== previous) {
-    const edit = parsed.rest.replace(/◉-?/u, '')
-    return /^(?:请|帮我)?(?:改|换)(?:成|为|做|用)?(?:这集|本集)?◌[,;。]+◍(?:了)?$/u.test(edit) ? next.values[0] : undefined
+  const rest = parsed.rest.replace(/◉-?/u, '')
+  const withdrawn = packs.find(group => group.negative)
+  if (withdrawn) {
+    const selected = packs.find(group => !group.negative)?.values[0]
+    if (withdrawn.values[0] !== previous || !selected || selected === previous) return
+    const clauses = rest.split(/[,;。]+/u)
+    const [edit, other] = clauses.filter(part => !/^◍(?:了|吧)?$/u.test(part))
+    if (clauses.length !== 2 || !edit || other) return
+    const change = /(?:改换|改|换)(?:成|为|到|用)?/u.exec(edit)
+    if (!change || change.index >= edit.indexOf('◌')) return
+    const predicate = edit.replace(change[0], '').replace(/(?:这|本)集(?=◌)/u, '')
+    const target = predicate.indexOf('◌')
+    const before = predicate.slice(0, target)
+    const after = predicate.slice(target + 1)
+    return isOrder(before, after) || change[0] !== '改' && isOrder(before, after, 0) ? selected : undefined
   }
-  if (!next || next.negative || next.values[0] === previous || packs.length === 2 && packs[0]?.values[0] !== previous) return
-  const transition = parsed.rest.replace(/◉-?/u, '').replace(/[,;。]/gu, '')
+  const next = packs.at(-1)
+  if (!next || next.values[0] === previous || packs.length === 2 && packs[0]?.values[0] !== previous) return
+  const transition = rest.replace(/[,;。]/gu, '')
   const subject = /^(?:请|麻烦|这次|那就|现在|帮我|请你|把|将|原来[的]?|先|我想|咱们)*(?:◌|◍)?/u
   const action = /^(?:换|改|改换)(?:成|为|做|用|发|生成|到)?(?:只|仅)?◌(?:生成|提交|吧|的视频)*$/u
   return action.test(transition.replace(subject, '')) ? next.values[0] : undefined
@@ -716,12 +727,20 @@ export function revisePack(boundary: Boundary, text: string, source: string): Bo
  */
 export function statusAside(text: string): boolean {
   const fragments = text.split(/[,;。!?、:\n]+/u).map(value => value.replace(/\s+/gu, '')).filter(Boolean)
-  const aside = /^(?:我)?(?:不打[断斷]|不用停|别停下?)(?:你|当前任务|制作|现在的工作)?(?:继续)?$/u
-  const prefix = /^(?:我)?(?:只|仅|顺便)?(?:是|想)?(?:询问|了解|问问?|查|看看)?(?:1?下)?/u
-  const subject = /^(?:(?:现在|目前|这会儿|当前|已经)的?)?(?:(?:制作|生成|工作|整体|任务|视频|片子|你)的?)?/u
-  const metric = /^(?:(?:做|生成)?到哪(?:里|1?步)?|进展如何|进度(?:怎么样|如何|到哪1?步?)?|还要多久|剩多少时间|花了多少(?:钱)?)(?:了|了没)?(?:呢|呀|吗)?$/u
-  const questions = fragments.filter(part => !aside.test(part)).map(part => part.replace(prefix, '')).filter(Boolean)
-  return questions.length > 0 && questions.every(question => metric.test(question.replace(subject, '')))
+  const aside = /^(?:我)?(?:不打[断斷]|不用停|别停下?)(?:你|当前任务|制作|现在的工作)?(?:继续)?/u
+  const inquiry = /^(?:我|只|仅|顺便|是|想|询问|了解|知道|问|查|看看|1?下|请你?|麻烦|告诉我)+$/u
+  const subject = /(?:(?:现在|目前|这会儿|当前|已经)的?)?(?:(?:制作|生成|工作|整体|任务|视频|片子|你)的?)?$/u
+  const metric = /(?:(?:做|生成)?到哪(?:里|1?步)?|进展如何|进度(?:怎么样|如何|到哪1?步?)?|还要多久|剩多少时间|花了多少(?:钱)?)(?:了|了没)?(?:呢|呀|吗)?$/u
+  let queried = false
+  for (const fragment of fragments) {
+    const part = fragment.replace(aside, '')
+    if (!part) continue
+    const measurement = metric.exec(part)
+    const context = measurement ? part.slice(0, measurement.index).replace(subject, '') : part
+    if (context && !inquiry.test(context)) return false
+    if (measurement) queried = true
+  }
+  return queried
 }
 
 /**

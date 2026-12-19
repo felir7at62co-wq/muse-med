@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
 import { narrowPlan, operatorProof, operatorRequest, preparedSelection, proposalRelation, replacementPack,
-  revisePack, withinSelection } from '../src/operator-boundary.ts'
+  revisePack, statusAside, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
 import { uniqueShot } from '../src/ordered-cards.ts'
@@ -161,13 +161,18 @@ it('intersects a continuation with its earlier exclusions, project, pricing and 
 it('amends only an unambiguous live pack and keeps the old task limits', () => {
   const limited = { ...live, batchCeiling: 220 }
   expect(revisePack(limited, 'P1先别做,换成P3', 'new')).toEqual({ ...limited, source: 'new', slices: [{ ...pack, include: [3] }] })
+  expect(revisePack(limited, 'P1先不做,帮我改成只提交第8集P3。', 'new')).toEqual({
+    ...limited, source: 'new', slices: [{ ...pack, include: [3] }],
+  })
   expect(replacementPack(8, 1, '将P1改成P3')).toBe(3)
   expect(replacementPack(8, 1, 'P2改成P3')).toBeUndefined()
   expect(replacementPack(8, 1, '第8集改成P3')).toBe(3)
   expect(replacementPack(8, 1, '改为本集P2,不做P1')).toBe(2)
   expect(replacementPack(8, 1, '改为本集P2,不做P3')).toBeUndefined()
   expect(replacementPack(8, 1, '能改为本集P2,不做P1吗?')).toBeUndefined()
-  for (const outside of ['改成第9集P2', '改成第8集', '先别改', '换成P1和P2']) {
+  for (const outside of ['改成第9集P2', '改成第8集', '先别改', '换成P1和P2', '第9集改成P2,不做P1',
+    '改成P1,不做P1', '改成不做P1', '改为P2,不做P1,等我确认', '改为P2,不做P1,上限9元',
+    'P1不做,改成只预览P2', '不做P1,改P2', 'P2改动,不做P1', '改成P2不做P1', '改成P2,不做P1,先暂停']) {
     expect(replacementPack(8, 1, outside)).toBeUndefined()
   }
   expect(revisePack(live, '改成P2吗?', 'new')).toBeUndefined()
@@ -176,6 +181,14 @@ it('amends only an unambiguous live pack and keeps the old task limits', () => {
     { ...live, slices: [{ ...pack, include: [] }] }, { ...live, slices: [{ ...pack, include: [1, 2] }] },
     { ...live, slices: [{ ...pack, exclude: [2] }] }]) {
     expect(revisePack(stale, '改成P2', 'new')).toBeUndefined()
+  }
+})
+
+it('separates reporting fragments from new instructions without allowing unparsed changes', () => {
+  expect(statusAside('不打断你想了解目前的任务进度如何?')).toBe(true)
+  expect(statusAside('麻烦告诉我,还要多久?')).toBe(true)
+  for (const text of ['我想了解', '不打断你,先停下,进度怎么样?', '等我确认再做,现在进度如何?', '别生成P1,现在进度如何?']) {
+    expect(statusAside(text)).toBe(false)
   }
 })
 

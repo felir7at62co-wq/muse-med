@@ -21,7 +21,14 @@ const modifier = new RegExp([
   /\b(?:please|just|now|only|for me|automatically|video|videos)\b/.source,
 ].join('|'), 'iyu')
 
-function isOrder(prefix: string, suffix: string, expected = 1): boolean {
+/**
+ * Validate the complete predicate around an independently identified object.
+ * @param prefix - Original words before the object.
+ * @param suffix - Original words after the object.
+ * @param expected - Exact action count, zero for modifiers alone.
+ * @returns Whether both sides are accounted for without inventing an action.
+ */
+export function isOrder(prefix: string, suffix: string, expected = 1): boolean {
   let actions = 0
   for (const fragment of [prefix, suffix]) {
     let offset = 0
