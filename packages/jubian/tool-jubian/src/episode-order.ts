@@ -238,6 +238,43 @@ export function dispatchOrder(text: string, currentEpisode?: number): DispatchOr
     || result.review && (result.model || result.maxCents || result.selection.pack !== null)) return
   return result
 }
+
+const awaitingApproval = /申请|报[请批备]|审[批签]|待批|获批|批复|批[准示下完好过]|审核后|通过后|签字|批了|方[可能]|许可后|审批|审完|批下来|办完手续/u
+const condition = /只有|等|待|须|得先|要先|确认|核准|同意|通过|审核|验收|复核|核对|允许|授权|完成|就绪|到位|合格|准备好|齐了/u
+const consequence = /才|之后|后再|再(?:开始|让|把|做|提|生|拍|跑)|方可|就(?:提交|生成|制作|开拍)/u
+const depends = new RegExp('(?:' + condition.source + ').{0,32}(?:' + consequence.source + ')', 'u')
+
+/** Recognize discourse which does not instruct the Host to place a new order. */
+export function conditionalDispatch(text: string) {
+  return awaitingApproval.test(text) || depends.test(text)
+    || /若|假设|假如|如果|前提|除非|取决于|看情况|有条件|(?:等|待)(?:我|他|她|你|领导|通知|回复|确认)/u.test(text)
+    || /(?:批准|确认|通知|同意|审核|验收|签字|回复|核实|检查|完成|齐了?|成功|没问题)(?:以后|后|才|再|了就)/u.test(text)
+    || /本来|原本|曾经|举例|示例|转述|说过|提过|提到|原话|文档里|讨论|上一轮|上1轮|之前说|昨天|当时|过去|历史/u.test(text)
+}
+
+function reportedOrConditional(text: string) {
+  if (conditionalDispatch(text)) return true
+  return /[?？“”"'‘’「」『』<>《》\x60]|原话|转述|举例|例如|意思|之前|上次|昨天|刚才|过去|已经|曾经|刚刚|历史|原来|发过|说过|写过|记录|演示|说明|听说/u.test(text)
+    || /前提|假|倘|如果|要是|除非|只要.+就|1旦|一旦|等到|等下|稍后|以后再|之后再|后才|再说|考虑|先看看|打算|计划|能不能|怎么|如何|能否|可否|可能|应该|是否|能吗|行吗|对吗|了吗|没有/u.test(text)
+    || /\b(?:if|unless|once|when|would|could|said|did|was|previous|earlier|history|example|later|before|after)\b/iu.test(text)
+}
+
+/**
+ * Recognize an episode requested for free preparation, never authority to submit it.
+ * @param text - Original normalized user message.
+ * @returns One explicit episode, without implied subsets or conditions.
+ */
+export function preparationEpisode(text: string) {
+  if (text.length > 4096) return
+  const subject = chinese.exec(text) ?? english.exec(text)
+  if (!subject) return
+  const episode = episodeOrder(subject[0], 'limit')
+  if (!episode || episode.first !== episode.last || episode.only) return
+  const remainder = text.replace(subject[0], '').replace(/\s+/gu, '').replace(/[。!]$/u, '')
+  const action = /^(?:请|帮我|把|将|先|只|仅)*(?:准备|预览|排好|做)(?:的)?(?:分镜卡?|预览|卡片?|分包|视频包)(?:预览)?(?:[,;](?:先|暂时)?(?:别|不要|不)(?:提交|生成|付费))?$/u
+  return action.test(remainder) ? episode.first : undefined
+}
+
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
 const hold = /^(?:都)?(?:先|暂时|暂且)?(?:(?:别|不|不要|不用|勿)(?:动|做|生成|提交|开工|制作|跑)|暂缓|放着|等我(?:说|确认|通知)|只(?:更新|改|修改)(?:视频包|分镜))$/u
 const namedHold = /^(?:(?:先|暂时)?(?:别|不要|不用)(?:做|生成|提交|制作)第(\d+)集|第?(\d+)集(?:以后|之后)(.+))$/u
@@ -324,6 +361,8 @@ export function canProposeVideoBatch(instruction: string): boolean {
 }
 
 function allowsVideoProposal(text: string): boolean {
+  if (reportedOrConditional(text)) return false
+  if (/同事|别人|其他人|交给|负责/u.test(text)) return false
   if (chinese.test(text) && /包|镜|卡|段/u.test(text)) return false
   if (/排除|跳过|略过|除开|除了|除外|扣掉|去掉|跳掉|避开|余下|其余|剩下|首包|末包|最后|头\d|中间|暂缓|不含|仅限|之外/iu.test(text)) return false
   if (/以内|封顶|扣款|花费|付款|付费|总额|\d+分(?:$|[^\p{L}])/iu.test(text)) return false
