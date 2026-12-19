@@ -9,6 +9,7 @@ import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepsee
 import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
+import { paymentTarget } from '../src/native.ts'
 import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
   actionBudget, actionState, hasCurrentPreview, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder, recordActionTurn,
   type VideoPaymentTarget } from '../src/video-intent.ts'
@@ -44,6 +45,70 @@ async function ledger() {
   return realpath(folder)
 }
 const ctx = new Context()
+
+it('keeps an attached voice opaque and requires a matching native upload, profile and on-card voice', async () => {
+  const root = await ledger()
+  const project = await ledger()
+  const path = 'C:\\audio\\生成第12集.wav'
+  const note = ' @' + path + ' 是小星的声线'
+  const initial = state('生成第8集' + note, blank(project))
+  expect(initial.grant).toMatchObject({ kind: 'episodes', first: 8, last: 8, voice: { name: '小星' } })
+  expect(JSON.stringify(initial)).not.toContain('生成第12集')
+  for (const text of ['只预览第8集', '生成第8集吗？', '等我确认再生成第8集', '生成第8和第9集', '生成第8集P2']) {
+    expect(state(text + note).grant).toBeNull()
+  }
+  expect(state('生成第8集' + note + '，先暂停').grant).toBeNull()
+  captureEpisodeContext(root, operator.id, initial)
+  const callId = ToolCallId('upload')
+  const call = (audioPath: string): SessionEvent => ({ type: 'tool/call', seq: SessionSeq(1), time: 1,
+    data: { callId, name: 'jubian_asset', arguments: JSON.stringify({ method: 'upload_audio', audio_path: audioPath }), turn: 1, step: 1 } })
+  const url = 'https://example.test/voice.wav'
+  const digest = 'b'.repeat(64)
+  const result = (failed: boolean): SessionEvent => ({ type: 'tool/result', seq: SessionSeq(2), time: 2,
+    surfaceOp: 'append', data: { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: failed, content: [
+      { type: 'text', text: JSON.stringify({ materialType: 'audio', materialUrl: url, sha256: 'sha256:' + digest, duration_verified: true }) },
+    ] }) } })
+  expect(paidVideoIntent.apply(initial, call('other.wav'))).toBe(initial)
+  expect(paidVideoIntent.apply(initial, result(false))).toBe(initial)
+  const pending = paidVideoIntent.apply(initial, call(path))
+  expect(paidVideoIntent.apply(pending, result(true))).toEqual(initial)
+  const uploaded = paidVideoIntent.stateSchema.parse(paidVideoIntent.apply(pending, result(false)))
+  expect(JSON.stringify(uploaded)).not.toContain(url)
+  const character = { name: '小星', character_id: 'child', asset_id: 11, voice_profile: {
+    voice_period_id: 'child', reference_audio_asset_id: 21, reference_audio: url, reference_audio_sha256: digest,
+  } }
+  const face = { materialType: 'image', materialKey: 'face', materialAssetId: 11 }
+  const sound = { materialType: 'audio', materialKey: 'voice', materialAssetId: 21, materialUrl: url }
+  const check = async (prompt: string, characters: unknown[], audio = true) => {
+    await writeFile(join(project, 'project_config.json'), JSON.stringify({ jubian_script_id: board.scriptId,
+      project_bible: { characters } }))
+    const materialList = audio ? [face, sound] : [face]
+    const target = paymentTarget(join(project, 'video_tasks', 'fixture.json'), {
+      scriptId: board.scriptId, storyboardId: 123, idempotencyKey: 'original', status: 'prepared', version: 1,
+      operation: 'prepare_storyboard_native_video', estimatedSubmissions: 1, createdAt: '', nextAction: '',
+      assetSummary: { count: 0, orderedAssets: [] }, payload: { storyboardName: 'EP08-P1', storyboardMaterialList: materialList,
+        modelConfig: JSON.stringify({ prompt, materialList }) },
+    })
+    return await assertPaidVideoIntent(ctx, projection(uploaded), operator, target, root, undefined, false)
+  }
+  const speech = '@[小星](face)' + '\n小星@[童声](voice)：「你好。」'
+  await expect(check(speech, [character])).resolves.toBeUndefined()
+  await expect(check(speech, [])).rejects.toThrow('声线')
+  await expect(check(speech, [character, character])).rejects.toThrow('声线')
+  await expect(check(speech, [character, { ...character, name: '小云' }])).rejects.toThrow('声线')
+  const alternative = { ...character.voice_profile, reference_audio_asset_id: 22, reference_audio: 'https://example.test/other.wav' }
+  await expect(check(speech, [{ ...character, voice_profiles: [alternative, character.voice_profile] }])).rejects.toThrow('声线')
+  await expect(check(speech, [{ ...character, voice_profile: { ...character.voice_profile, reference_audio_sha256: 'a'.repeat(64) } }]))
+    .rejects.toThrow('声线')
+  await expect(check('小星：「你好。」', [character], false)).rejects.toThrow('声线')
+  await expect(check('空镜', [character], false)).resolves.toBeUndefined()
+  await expect(check('空镜', [character])).rejects.toThrow('声线')
+  const other = { name: '小云', character_id: 'other', asset_id: 12 }
+  await expect(check('小云：「你好。」', [character, other], false)).resolves.toBeUndefined()
+  await expect(check('小星向小云挥手。小云：「你好。」', [character, other], false)).rejects.toThrow('声线')
+  await expect(check('灯光暗下。小星：「你好。」', [character], false)).rejects.toThrow('声线')
+  await expect(check('小星向小云挥手。\n小云：「你好。」', [character, other], false)).rejects.toThrow('声线')
+})
 
 it('keeps a free user selection separate from a receipt and requires a fresh, unambiguous action', () => {
   const select = '第11集我选P01、P03，先不要下单。'

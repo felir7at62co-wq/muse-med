@@ -48,7 +48,7 @@ const grant = z.discriminatedUnion('kind', [
     ordinal: z.boolean().optional(),
     actionOnly: z.literal(true).optional(),
     missingOnly: z.literal(true).optional(),
-
+    voice: z.object({ name: z.string(), file: z.string(), call: z.string().optional(), receipt: z.string().optional() }).optional(),
     priorRound: z.string().min(1).optional(),
     maxCents: z.number().int().positive().optional(),
     currentEpisodeCap: z.literal(true).optional(),
@@ -716,6 +716,33 @@ function stageJson(text: string): unknown {
   catch { return undefined }
 }
 
+/** The episode is in scope, but the declared audio input is not verified for the current card. */
+export const voiceInputRequired = '已识别本集制作请求，尚未核实附件声线。保留原单和原键。核对原会话 upload_audio 回执、同角色时期的音频资产与摘要，'
+  + '用 audio_preview / audio_apply 核对有台词的卡并回读，必要时免费重做预览。不要重复上传、用其他声线替代或重发订单。'
+const voiceNote = /^([^@\r\n]+?)\s+@((?:[a-z]:[\\/]|\/)[^\s@<>|"*?]+\.wav)\s+是([\p{L}·]{1,30})的声线[。.]?$/iu
+const fileIdentity = (path: string) => createHash('sha256').update(path).digest('hex')
+const audioRequest = z.object({ method: z.literal('upload_audio'), audio_path: z.string() })
+const audioReceipt = z.object({ materialType: z.literal('audio'), materialUrl: z.string().startsWith('https://'),
+  sha256: z.string().regex(/^sha256:[a-f0-9]{64}$/u), duration_verified: z.literal(true) })
+
+function voiceReceipt(state: State, event: SessionEvent): State {
+  const grant = state.grant
+  if (grant?.kind !== 'episodes' || !grant.voice) return state
+  const { name, file, call } = grant.voice
+  if (event.type === 'tool/call' && event.data.name === 'jubian_asset') {
+    const input = audioRequest.safeParse(stageJson(event.data.arguments))
+    if (input.success && fileIdentity(input.data.audio_path) === file) {
+      return { ...state, grant: { ...grant, voice: { name, file, call: event.data.callId } } }
+    }
+  }
+  if (event.type !== 'tool/result' || event.data.message.toolCallId !== call) return state
+  const message = event.data.message
+  const text = stageText.safeParse(message.content)
+  const uploaded = audioReceipt.safeParse(message.isError === false && text.success && stageJson(text.data[0].text))
+  const receipt = uploaded.success && fileIdentity(JSON.stringify([uploaded.data.sha256.slice(7), uploaded.data.materialUrl]))
+  return { ...state, grant: { ...grant, voice: { name, file, ...(receipt ? { receipt } : {}) } } }
+}
+
 function candidateStageEvent(state: State, event: SessionEvent, first: number, last: number): State {
   const remember = (key: string, args: unknown) => {
     const request = stageRequest.safeParse(args)
@@ -884,7 +911,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 46,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 47,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -913,11 +940,18 @@ export const paidVideoIntent = {
           : { ...state, serialPresentations: { ...state.serialPresentations, ...Object.fromEntries(records) } }
       }
     }
-    if (event.type !== 'user/message' || event.data.source.kind !== 'user') return state
+    if (event.type !== 'user/message' || event.data.source.kind !== 'user') return voiceReceipt(state, event)
     const blocks = event.data.content
-    const [part, extra] = blocks.filter(block => block.type === 'text')
-    const text = !extra && part ? productionText(part.text) : ''
+    const [firstText, extra] = blocks.filter(block => block.type === 'text')
     const native = blocks.length === 1 && !('principal' in event.data.source)
+    const annotated = firstText && firstText.text.includes('@') && /\.wav/iu.test(firstText.text)
+    const note = annotated && native && voiceNote.exec(firstText.text.trim())
+    const voiceOrder = note && episodeOrder(productionText(String(note[1])))
+    if (annotated && (!voiceOrder || voiceOrder.first !== voiceOrder.last)) {
+      return { ...reset, human: true, grant: null, clarify: false, interrupted: true, messageId: event.data.id }
+    }
+    const part = note ? { text: String(note[1]) } : firstText
+    const text = !extra && part ? productionText(part.text) : ''
     const episode = native && preparationEpisode(text)
     const preparation = native && (episode ? { episode, round: event.data.id } : preparedSelection(text, event.data.id))
     const previous = liveTerms(state)
@@ -1001,7 +1035,8 @@ export const paidVideoIntent = {
       ...(request.maxCents ? { maxCents: request.maxCents } : {}),
       ...(request.episodeBudgetCents ? { currentEpisodeCap: true as const, episodeBudgetCents: request.episodeBudgetCents } : {}),
       ...(request.frozen ? { frozen: { ...request.frozen, requestId: event.data.id } } : {}) }
-    const scope: Grant | null = known ?? structured ?? null
+    const scope: Grant | null = note && voiceOrder ? { ...voiceOrder, kind: 'episodes', packOrderId: event.data.id,
+      voice: { name: String(note[3]), file: fileIdentity(String(note[2])) } } : known ?? structured ?? null
     const shots = scope?.kind === 'episodes' && !scope.ordinal
       && /第\s*\d+\s*(?:个\s*)?(?:分镜|镜头?)(?!卡)/u.test(text)
       && (typeof scope.pack === 'number' ? [scope.pack] : scope.pack?.only)
@@ -1017,7 +1052,7 @@ export const paidVideoIntent = {
     }
     // “先跑26p2” can start a distinct pack after a standalone episode. Keep all scoped continuations restricted.
     const newPack = scope?.kind === 'episodes' && scope.pack !== null && prior?.kind === 'episodes'
-      && prior.first === prior.last && prior.pack === null && !prior.only && !prior.boundProjectRequired && !prior.maxCents
+      && prior.first === prior.last && prior.pack === null && !prior.only && !prior.boundProjectRequired && !prior.maxCents && !prior.voice
       && state.projectId === null && state.scopeSourceId === null && !state.excluded.length && !state.retainBoundGrant
     if (!brief && prior?.kind === 'episodes' && scope?.kind === 'episodes' && !scope.projectName
       && (/只|仅|继续|接着/u.test(text) || !newPack && /先/u.test(text) || scope.first >= prior.first && scope.last <= prior.last)) {
@@ -1049,10 +1084,10 @@ export const paidVideoIntent = {
       }
       return { ...state, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
     }
-    const packOrder = interval ?? wholeOrder
+    const packOrder = note ? undefined : interval ?? wholeOrder
     const plain = prior?.kind === 'episodes' && !prior.pack && !prior.serialDelivery && !prior.model && !prior.frozen
       && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
-      && !prior.ordinal && !prior.missingOnly && !state.clarify
+      && !prior.ordinal && !prior.missingOnly && !prior.voice && !state.clarify
     const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
     const language = native && part && (!scope || previous)
       ? productionText(part.text.normalize('NFKC').replace(/(?<=\d)\s+(?=一(?:起|并|下|遍|次性|边))/gu, '')) : ''
@@ -1161,6 +1196,7 @@ export function needsWholeEpisode(state: State): boolean {
 
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
+  verifyVoice?: (name: string, receipt: string) => Promise<boolean>
   checkedAction?: { source: string; operation: 'generate' | 'fill_missing' }
   providerEpisodeId?: number | null
   shotLabel?: number
@@ -1559,6 +1595,10 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     } else if (lstatSync(original + '.children', { throwIfNoEntry: false }) || lstatSync(original + '.selection', { throwIfNoEntry: false })) {
       throw new JubianError('INVALID_ARGUMENT', directoryHelp)
     }
+    if (state.grant?.kind === 'episodes' && state.grant.voice) {
+      const { name, receipt } = state.grant.voice
+      if (!receipt || !await target.verifyVoice?.(name, receipt)) throw new JubianError('INVALID_ARGUMENT', voiceInputRequired)
+    }
     const round = state.grant?.kind === 'prepared' ? state.grant.round
       : state.grant?.kind === 'episodes' ? state.grant.priorRound : undefined
     if (round) {
@@ -1647,6 +1687,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       const current = scopes()
       if (approved.length === current.length && approved.every(({ actor, state }, index) =>
         actor === current[index]?.actor && state.messageId === current[index].state.messageId
+        && (state.grant?.kind !== 'episodes' || !state.grant.voice || state.grant === current[index].state.grant)
         && (state.grant?.kind !== 'episodes' || !state.grant.serialDelivery
           || state.serialPresentations === current[index].state.serialPresentations))) {
         const caps = approved.flatMap(({ state }) => state.grant?.kind === 'episodes'

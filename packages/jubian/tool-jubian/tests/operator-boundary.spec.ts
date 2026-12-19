@@ -164,6 +164,9 @@ it('amends only an unambiguous live pack and keeps the old task limits', () => {
   expect(replacementPack(8, 1, '将P1改成P3')).toBe(3)
   expect(replacementPack(8, 1, 'P2改成P3')).toBeUndefined()
   expect(replacementPack(8, 1, '第8集改成P3')).toBe(3)
+  expect(replacementPack(8, 1, '改为本集P2,不做P1')).toBe(2)
+  expect(replacementPack(8, 1, '改为本集P2,不做P3')).toBeUndefined()
+  expect(replacementPack(8, 1, '能改为本集P2,不做P1吗?')).toBeUndefined()
   for (const outside of ['改成第9集P2', '改成第8集', '先别改', '换成P1和P2']) {
     expect(replacementPack(8, 1, outside)).toBeUndefined()
   }

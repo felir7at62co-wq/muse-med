@@ -1276,6 +1276,51 @@ it.each([
   expect(fixture.paidWrites).toHaveLength(0)
 })
 
+it('preserves the order outside a WAV reference but never charges for a card with an unverified requested speaker', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第11集 @C:\\voice\\生成第12集.wav 是小星的声线',
+    canvasTitles: { ...scopeCanvas.canvasTitles, 204: 'EP12-P1' },
+    canvasPrompts: { 201: '@[Lead](lead) waits.\n小星：“你好。”' } })
+  const inspect = async (id: number) => {
+    const preview = { ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+    const checked = await fixture.invoke({ method: 'check_video_scope', ...preview })
+    return { preview, checked }
+  }
+  const { preview, checked } = await inspect(201)
+  expect(checked.value).toMatchObject({ put_sent: false, items: [
+    { status: 'unavailable', scope_status: 'covered' },
+  ] })
+  expect(checked.value).toHaveProperty('items.0.reason', expect.stringContaining('声线'))
+  expect((await fixture.invoke({ method: 'submit_video', ...preview })).isError).toBe(true)
+  expect((await inspect(204)).checked.value).toMatchObject({ items: [{ status: 'not_covered' }] })
+  expect(fixture.paidWrites).toHaveLength(0)
+})
+
+it('rechecks the original previews after status-only interruptions and keeps the amended pack exclusive', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第11集P1' })
+  const cards = await Promise.all([201, 202].map(async id => ({ ...await freezeForSubmit(fixture, id),
+    estimated_cost_cny: '2.00', estimate_basis: 'fixture' })))
+  const check = async (index: number) => (await fixture.invoke({ method: 'check_video_scope', ...cards[index],
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201 + index] } })).value
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const initial = await check(0)
+  expect(initial).toHaveProperty('actions.checked_ref')
+  await say('不打断你，只问一下，现在生成到哪一步了？')
+  expect(await check(0)).toHaveProperty('actions.checked_ref')
+  await say('改为本集P2，不做P1')
+  expect(await check(1)).toHaveProperty('actions.checked_ref')
+  await say('不打断，只问问目前的进度。')
+  expect(await check(0)).not.toHaveProperty('actions')
+  expect((await fixture.invoke({ method: 'submit_video', ...cards[0], actions: (initial as { actions: unknown }).actions })).isError).toBe(true)
+  expect(await check(1)).toHaveProperty('actions.checked_ref')
+  await say('进度怎么样了？先暂停')
+  await say('不打断，只问一下，现在生成到哪一步了？')
+  expect(await check(1)).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toHaveLength(0)
+})
+
 it('structured video actions check the chosen model before binding a clause-only selection', async () => {
   const fixture = await host({ ...scopeCanvas, humanRequest: '按选好的规格准备预览', sessionVideoSelection: true })
   const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }

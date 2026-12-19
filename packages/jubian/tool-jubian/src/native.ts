@@ -21,7 +21,7 @@
  */
 import { sameVideoProjectDirectory, type AssertVideoPaymentIntent, type VideoPaymentTarget } from './video-intent.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
-import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
+import { hasPromptSpeech, matchesAttachedVoice, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { assertAudioNotHeld } from './audio-source.ts'
 import { referenceAudioWarnings } from './audio-readback.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
@@ -217,6 +217,7 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   const episode = previewEpisode(preview.payload)
   const provider = nativeEpisodeScope(preview.payload)
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+    verifyVoice: async (name, receipt) => matchesAttachedVoice(preview, await readVoiceCharacters(projectDir), name, receipt),
     providerEpisodeId: provider.episodeCount === episode.episode ? provider.episodeId : null,
     ...(label ? { shotLabel: label, singleShot: markers.length === 1 && markers[0] === label } : {}),
     ...(markers.length ? { shotMarkers: markers } : {}),

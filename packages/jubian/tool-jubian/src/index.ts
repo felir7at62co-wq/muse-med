@@ -37,7 +37,7 @@ import { neutralVideoAssignment } from './episode-order.ts'
 import { productionRows } from './project-inventory.ts'
 import { ProjectSelectionRequired, actionBudget, actionState, assertCompleteEpisode, assertPaidVideoIntent, captureEpisodeContext,
   compoundRepairScopeFeedback, needsWholeEpisode,
-  confirmImplicitVideoTargets, paidVideoIntent, pendingOperator, recordActionTurn, sameVideoProjectDirectory,
+  confirmImplicitVideoTargets, paidVideoIntent, pendingOperator, recordActionTurn, sameVideoProjectDirectory, voiceInputRequired,
   canOfferPreview, hasCurrentPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -582,7 +582,8 @@ function registeredVideoParent(ctx: Context, agent: Agent, owner: Awaited<Return
 }
 
 const workspaceRequired = { status: 'workspace_required',
-  reason: '未核实主会话的原工作区、目录与模型绑定。请回到原工作区已关联的主会话，核对原单、原预览和当前授权。不要按路径新建或补绑工作区。' } as const
+  reason: '未核实主会话的原工作区、目录与模型绑定。请回到原工作区已关联的主会话，核对原单、原预览和当前授权。'
+    + '不要按路径新建或补绑工作区。挂接工作区或询问进度不代表授权。' } as const
 const ownerUnavailable = { status: 'unavailable',
   reason: '无法核实原生主会话或直属委托关系。保留原预览和原键，请回原主会话只读核对，不要代交。' } as const
 const childPaymentRefusal = '子会话只能免费准备或核对原任务。请回原主会话核实授权和原单，不要代为付费。'
@@ -1871,6 +1872,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
             } catch (error) {
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                if (error.detail === voiceInputRequired) {
+                  return { ...identity, status: 'unavailable', scope_status: 'covered', reason: voiceInputRequired }
+                }
                 if (route && (propose || chooseProject && error instanceof ProjectSelectionRequired)) {
                   return { ...identity, ...route, scope_status: 'not_covered' }
                 }
