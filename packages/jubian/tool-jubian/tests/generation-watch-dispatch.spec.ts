@@ -1227,6 +1227,7 @@ it.each([
   { text: '这回请把11集做成片子，配乐我自己来。', selected: [201, 202, 203], multi: true },
   { text: '麻烦把11集P1，12集P2一起生成。', selected: [201, 204], multi: true },
   { text: '第11集出成片，第12集只生成P2', selected: [201, 202, 203, 204], multi: true },
+  { text: '第11集的P1和第11集的P3都给我生成视频，做完告诉我第12集的素材情况', selected: [201, 203], multi: true },
   { text: '请给第11集做视频，本次最多6元，做完列出素材清单', selected: [201, 202, 203] },
 ])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi, initial }) => {
   const titles = multi ? { ...scopeCanvas.canvasTitles, 204: 'EP12-P2', 205: 'EP12-P1' } : scopeCanvas.canvasTitles
@@ -1243,7 +1244,7 @@ it.each([
   for (const id of proposal.exclude) {
     const outside = await fixture.invoke({ method: 'check_video_scope', ...items[ids.indexOf(id)],
       actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [id] } })
-    expect(outside.value).not.toHaveProperty('actions.checked_ref')
+    expect(outside.value, JSON.stringify(outside.content)).not.toHaveProperty('actions.checked_ref')
   }
   const input = items.filter((_, index) => selected.includes(Number(ids[index])))
   const checked = await fixture.invoke({ method: 'check_video_scope', video_previews: items, actions: proposal })
@@ -1255,6 +1256,26 @@ it.each([
   await fixture.invoke(submit)
   expect(fixture.paidWrites.toSorted()).toEqual(selected)
   expect(ask).not.toHaveBeenCalled()
+})
+
+it('structured video actions check the chosen model before binding a clause-only selection', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '按选好的规格准备预览', sessionVideoSelection: true })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '按已选的模型和原预览，把EP11-P1、EP11-P3提交生成视频；成片我自己审片' }] }))
+  await fixture.agent.whenIdle()
+  const read = () => fixture.invoke({ method: 'check_video_scope', ...preview,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  const blocked = await read()
+  expect(blocked.value, JSON.stringify(blocked.content)).not.toHaveProperty('actions.checked_ref')
+  const choice = { key: 'current', revision: 1, modelName: 'test', platformId: 'YU_DIAN', standardId: 11,
+    modelId: 'doubao-seedance-2-0-260128', resolution: '720p', genTypes: [3], ratios: ['9:16'], maxDurationSeconds: null }
+  fixture.agent.session.append('jubian/video-selection', { selection: choice })
+  const response = await read()
+  expect(response.value, JSON.stringify(response.content)).toHaveProperty('actions.checked_ref')
+  fixture.agent.session.append('jubian/video-selection', { selection: { ...choice, resolution: '480p', revision: 2 } })
+  expect((await read()).value).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual([])
 })
 
 it('structured video actions never promote the subject of a follow-up report to a paid target', async () => {
@@ -1469,7 +1490,7 @@ it('structured video actions distinguish an explicit physical shot from a simila
   expect(fixture.paidWrites).toEqual([])
 })
 
-it.each(['按刚才准备好的分镜卡，直接生成视频', '请直接提交生成视频'])(
+it.each(['按刚才准备好的分镜卡，直接生成视频', '请直接提交生成视频', '按现有预览直接提交生成视频'])(
   'structured video actions use original per-card receipts for references and never add a later preview: %s', async (text) => {
     const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
     const follow = async (text: string) => {

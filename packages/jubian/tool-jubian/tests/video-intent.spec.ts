@@ -10,7 +10,7 @@ import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, ty
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
 import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
-  actionState, hasCurrentPreview, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder, recordActionTurn,
+  actionBudget, actionState, hasCurrentPreview, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder, recordActionTurn,
   type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
@@ -137,6 +137,17 @@ it('scoped paid action keeps the same delivery modifiers inline and separately w
 it('scoped paid action replaces one explicitly retired episode, not a report subject or a constrained grant', () => {
   const order = '第8集先搁置，这次请生成第9集'
   const active = state('生成第8集')
+  const change = '第8集先不做，改成第9集的P1和第9集的P2出片，这批最多6元'
+  const switched = state(change, active)
+  expect(switched.boundary).toBeUndefined()
+  expect(switched.evidence?.missing).toEqual(['relation'])
+  const restored = paidVideoIntent.stateSchema.parse(JSON.parse(JSON.stringify(switched)))
+  expect(actionState(restored).grant).toMatchObject({ only: [9], actionOnly: true })
+  expect(actionState(restored).boundary?.slices).toEqual([{ episode: 9, unit: 'pack', include: [1, 2], exclude: [] }])
+  expect(actionBudget(restored, directory, operator.id)?.limit).toBe(600)
+  expect(actionState(state('继续', state('暂停', restored))).grant).toBeNull()
+  expect(actionState(state(change, state('麻烦把第八集P2送去生成视频，这批上限3元'))).grant).toBeNull()
+  expect(actionState(state('请给第11集的 P2 一起做成视频')).boundary?.slices[0]?.include).toEqual([2])
   expect(actionState(state(order, active)).grant).toMatchObject({ first: 9, last: 9, only: [9] })
   expect(actionState(state('请把第9集做成视频，做完告诉我第8集缺什么资产', active)).grant).toBeNull()
   expect(actionState(state(order, state('生成第8集P2'))).grant).toBeNull()

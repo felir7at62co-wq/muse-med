@@ -10,7 +10,24 @@ const slice = z.strictObject({
 const gap = z.enum(['preparation_only', 'unsafe_context', 'settings', 'quantity', 'prior_selection', 'coordinates', 'relation',
   'immediate_action', 'object_limit', 'current_scope'])
 
-/** Read-only clause locations, never the user's text or an independent grant. */
+/** Operator-authored constraints, independent of proposed card IDs and their order. */
+export const operatorBoundary = z.strictObject({
+  source: z.string().min(1),
+  slices: z.array(slice).nonempty(),
+  heldEpisodes: z.array(positive).optional(),
+  missing: z.boolean(),
+  project: positive.optional(),
+  selectedModel: z.literal(true).optional(),
+  title: z.string().min(1).optional(),
+  modelId: z.string().min(1).optional(),
+  resolution: z.string().min(1).optional(),
+  priorRound: z.string().min(1).optional(),
+  ceiling: positive.optional(),
+  batchCeiling: positive.optional(),
+  episodeCeiling: positive.optional(),
+})
+
+/** Native clause locations and optional verified relations. Only a matched action can use the latter. */
 export const operatorEvidence = z.strictObject({
   source: z.string(),
   clauses: z.array(z.strictObject({
@@ -19,23 +36,8 @@ export const operatorEvidence = z.strictObject({
     objects: z.array(z.strictObject({ unit: coordinate, values: z.array(positive), negative: z.boolean() })),
   })),
   missing: z.array(gap),
+  relations: operatorBoundary.optional(),
   prior_round: z.string().optional(),
-})
-
-/** Operator-authored constraints, independent of proposed card IDs and their order. */
-export const operatorBoundary = z.strictObject({
-  source: z.string().min(1),
-  slices: z.array(slice).nonempty(),
-  heldEpisodes: z.array(positive).optional(),
-  missing: z.boolean(),
-  project: positive.optional(),
-  title: z.string().min(1).optional(),
-  modelId: z.string().min(1).optional(),
-  resolution: z.string().min(1).optional(),
-  priorRound: z.string().min(1).optional(),
-  ceiling: positive.optional(),
-  batchCeiling: positive.optional(),
-  episodeCeiling: positive.optional(),
 })
 
 type Boundary = z.infer<typeof operatorBoundary>
@@ -52,6 +54,7 @@ interface Group {
   unit: Unit
   values: number[]
   negative: boolean
+  joined?: boolean
 }
 
 const interval = /^(?:到|至|[~–—-]|through|to)$/iu
@@ -162,7 +165,7 @@ function groupsOf(text: string) {
       previous.negative ||= negative
     } else {
       if (interval.test(gap) && !(previous?.unit === 'episode' && unit === 'pack' && gap === '-')) return
-      groups.push({ unit, values: [span.value], negative })
+      groups.push({ unit, values: [span.value], negative, joined: union.test(gap) })
       rest += gap.slice(0, gap.length - (skipLeft?.[0].length ?? 0)) + (negative ? '◍' : unit === 'episode' ? '◉' : '◌')
     }
     offset = span.end + (skipRight?.[0].length ?? 0)
@@ -170,7 +173,7 @@ function groupsOf(text: string) {
   return { groups, rest: rest + text.slice(offset) }
 }
 
-function selections(groups: Group[]): Selection[] | undefined {
+function selections(groups: Group[], coordinated = false): Selection[] | undefined {
   const result = new Map<number, Selection>()
   const excluded = new Set<number>()
   let active: Selection[] = []
@@ -193,7 +196,7 @@ function selections(groups: Group[]): Selection[] | undefined {
         if (existing) {
           const next = groups[index + 1]
           if (group.values.length !== 1 || !next || next.unit !== existing.unit || next.unit === 'episode'
-            || (next.negative ? existing.exclude : existing.include).length) return
+            || !(coordinated && group.joined) && (next.negative ? existing.exclude : existing.include).length) return
           active.push(existing)
           continue
         }
@@ -479,11 +482,84 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
   return typeof result === 'string' ? undefined : result
 }
 
+const modelInput = /(?:按|沿用|使用|用|照)?(?:已经?选(?:好|定)?|当前选(?:好|定)?|当前)(?:的)?(?:视频)?模型/u
+const previewInput = /(?:就?按|沿用|使用|用|照|(?<= )[、和及与])(?:已经?准备好|原来?|现有|当前)(?:的)?预览(?:与指纹)?/u
+const collection = /(?:视频包|分包|分镜卡片?|卡片?)/gu
+const otherPreview = new RegExp('^' + complement + '(?:都)?只(?:要|做)?预览$', 'u')
+const coverAll = /全部|所有|全都|都|整集/u
+
+function clauseAction(part: string) {
+  const task = part.replace(/◍/gu, '').trim()
+  if (!task || deliveryStage(task)) return 'aside'
+  const body = task.replace(/[◉◌、的]/gu, ' ')
+  if (modifierOnly(body)) return 'subject'
+  if (afterWork.test(task) && /^[^◉◌]+[◉◌]/u.test(task.replace(afterWork, '')) || /出来了|完了/u.test(task)) return 'blocked'
+  if ([nonOrder, reported, deferred, prospective, freeWork, mutation, veto, unbound, modal, foreign, reporting]
+    .some(rule => rule.test(task))) return 'blocked'
+  if (/(?:生成|制作|提交|下单|做完|出片)(?:的|过|了|中|前|后|时)|能.{0,12}(?:生成|提交|做|跑)/u.test(task)) return 'blocked'
+  if (production(task) || explicitVideoAction(body)) return 'execute'
+  return 'blocked'
+}
+
+/**
+ * Derive a relation for a checked proposal when there is no standalone order. All terms come from
+ * the host event; the agent cannot choose which clauses are considered or supply missing terms.
+ * @param instruction - Complete operator message with numeral boundaries preserved.
+ * @param source - Host event identifier.
+ * @param prepared - Previously selected objects, still subject to exact native receipt checks.
+ * @param lastRound - Prior native event for explicit references to an existing preview.
+ * @returns The intersection available to proposals, never a legacy submission grant.
+ */
+export function proposalRelation(instruction: string, source: string, prepared?: PreparedSelection,
+  lastRound?: string | null): Boundary | undefined {
+  if (instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@?]/u.test(instruction) || conditionalDispatch(instruction)) return
+  const message = instruction.replace(/\s+/gu, '')
+  const selectedModel = modelInput.test(message)
+  const settings = readSettings(message.replace(modelInput, ' '))
+  if (!settings) return
+  const constraints = { ...settings.constraints, ...(selectedModel ? { selectedModel: true as const } : {}) }
+  const frozen = previewInput.test(settings.text)
+  if (frozen && !lastRound) return
+  const text = settings.text.replace(previewInput, ' ').replace(sourcePhrase, ' ').replace(/无人值守|全自动/gu, '')
+  if (frozen || settings.text.match(sourcePhrase) || text.match(collection)) {
+    if (!/视频|成片|正片|出片|开拍|下单|提交生成/u.test(text)) return
+  }
+  const parts = text.split(/[,;。!\n]+/u).map(part => part.trim()).filter(Boolean)
+  const complementOnly = parts.some(part => otherPreview.test(part))
+  const operands = parts.filter(part => !otherPreview.test(part) && !deliveryStage(part)).join(',')
+  if (frozen && prepared?.targets && explicitVideoAction(operands) && !complementOnly) {
+    const { slices } = prepared.targets
+    if (prepared.round !== lastRound || prepared.round !== prepared.targets.source
+      || constraints.episodeCeiling && slices.length !== 1) return
+    return { source, slices, priorRound: prepared.round, missing: false, ...constraints }
+  }
+  const [count, extra] = operands.matchAll(quantity)
+  if (extra) return
+  const parsed = actionCoordinates(operands.replace(quantity, ' '))
+  if (!parsed) return
+  const { groups, rest, heldEpisodes } = parsed
+  const rows = groups.some(group => group.unit === 'position') ? groups.map(group =>
+    group.unit === 'ordinal' && group.values.every(value => value === 1) ? { ...group, unit: 'position' as const } : group) : groups
+  const slices = selections(rows, true)
+  if (!slices || count && !matchesCount(slices, count) || constraints.episodeCeiling && slices.length !== 1) return
+  const subordinate = slices.every(row => row.unit !== 'episode' && row.include.length)
+  if (complementOnly && !subordinate) return
+  if (!subordinate && !coverAll.test(rest) && (groups.some(group => group.unit !== 'episode') || rest.match(collection))) return
+  const residual = rest.replace(collection, '').replace(/◍(?:其余|其他|剩下)(?:的)?/gu, '◍')
+  if (/包|镜|卡|段|首|末|开头|结尾/u.test(residual)) return
+  const fragments = residual.split(/[,;。!\n]+/u).filter(Boolean)
+  const effects = fragments.map(part => clauseAction(heldEpisodes.length ? part.replace(changeSubject, '') : part))
+  if (!effects.includes('execute') || effects.includes('blocked')) return
+  if (fragments.some((part, index) => effects[index] === 'execute' && part.includes('◍') && !/[◉◌]/u.test(part))) return
+  return { source, slices, missing: false, ...constraints, ...(heldEpisodes.length ? { heldEpisodes } : {}),
+    ...(frozen && lastRound ? { priorRound: lastRound } : {}) }
+}
+
 function locateClause(part: string, index: number) {
   const roles = []
   const normalized = readSettings(part)?.text ?? part
   const parsed = groupsOf(normalized)
-  const objects = parsed?.groups ?? []
+  const objects = parsed?.groups.map(({ unit, values, negative }) => ({ unit, values, negative })) ?? []
   if (objects.length) roles.push('object')
   if (production(normalized) && !deliveryStage(normalized)) roles.push('action')
   if (objects.some(group => group.negative) || veto.test(normalized)) roles.push('restriction')

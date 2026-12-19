@@ -105,7 +105,9 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   if (!Number.isSafeInteger(total) || max_cents !== undefined && total > max_cents) {
     throw new JubianError('BUDGET_EXCEEDED', '候选清单报价合计超出提案上限。仅保留预览，不拆单、不自动提高预算。')
   }
-  const scope = boundary && operatorBoundary.parse(boundary)
+  const derived = evidence?.source === source[1] ? evidence.relations : undefined
+  const terms = boundary ?? derived
+  const scope = terms && operatorBoundary.parse(terms)
   const refs = scope && selected.map(({ preview }) => {
     const { episode } = previewEpisode(preview.payload)
     return scope.slices.findIndex(row => row.episode === episode) + 1
@@ -113,7 +115,7 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   if (parsed.data.target_refs && JSON.stringify(parsed.data.target_refs) !== JSON.stringify(refs)) {
     invalid('所引用的目标与当前任务或分镜顺序不一致。请核对当前会话的原始选择。')
   }
-  const links = refs && evidence?.source === source[1] && !evidence.missing.length
+  const links = refs && evidence?.source === source[1] && (derived || !evidence.missing.length)
     ? locateActions(evidence, scope, refs) : undefined
   if (parsed.data.evidence_refs && JSON.stringify(parsed.data.evidence_refs) !== JSON.stringify(links)) {
     invalid('动作与对象没有对应当前用户事件，不能用旧引用或局部原话代替本轮要求。')

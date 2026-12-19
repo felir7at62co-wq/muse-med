@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
   preparationEpisode } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
-import { deliveryNote, narrowPlan, operatorBoundary, operatorEvidence, operatorProof, preparedSelection, replacementPack,
+import { deliveryNote, narrowPlan, operatorBoundary, operatorEvidence, operatorProof, preparedSelection, proposalRelation, replacementPack,
   revisePack, statusAside, withinSelection } from './operator-boundary.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
@@ -815,9 +815,14 @@ function episodeBatch(text: string) {
     ...(match[1] ? { requestedModelId: match[1].toLowerCase() } : {}) } }
 }
 
+function liveTerms(state: State) {
+  const terms = state.boundary ?? state.evidence?.relations
+  return terms?.source === state.messageId ? terms : undefined
+}
+
 function scopeWitness(state: State) {
-  const boundary = state.boundary
-  if (!boundary || boundary.source !== state.messageId) return JSON.stringify(state.grantId)
+  const boundary = liveTerms(state)
+  if (!boundary) return JSON.stringify(state.grantId)
   const snapshot = operatorBoundary.parse(boundary)
   return createHash('sha256').update(JSON.stringify([state.grantId, snapshot])).digest('hex')
 }
@@ -832,7 +837,7 @@ const actionPointer = (root: string, sessionId: string) => contextPath(root, ses
  */
 export function recordActionTurn(root: string, sessionId: string, state: State): void {
   const file = actionPointer(root, sessionId)
-  const scope = state.boundary
+  const scope = liveTerms(state)
   if (!scope && !lstatSync(file, { throwIfNoEntry: false })) return
   mkdirSync(contextDirectory(root), { recursive: true })
   const current = scope?.source === state.messageId && !state.interrupted
@@ -853,8 +858,9 @@ export function recordActionTurn(root: string, sessionId: string, state: State):
  * @returns Batch ledger location and limit in cents, if applicable.
  */
 export function actionBudget(state: State, root: string, sessionId: string): { file: string; limit: number } | undefined {
-  if (state.boundary?.source !== state.messageId || !state.grantId || !state.boundary.batchCeiling) return
-  return { file: contextPath(root, sessionId, state.grantId) + '.charges', limit: state.boundary.batchCeiling }
+  const limit = liveTerms(state)?.batchCeiling
+  if (!limit || !state.grantId) return
+  return { file: contextPath(root, sessionId, state.grantId) + '.charges', limit }
 }
 
 /**
@@ -863,10 +869,10 @@ export function actionBudget(state: State, root: string, sessionId: string): { f
  * @returns An action-specific view without changing the persisted grant.
  */
 export function actionState(state: State): State {
-  const scope = state.boundary
-  if (!scope || scope.source !== state.messageId || state.grant || !state.human || state.interrupted) return state
+  const scope = liveTerms(state)
+  if (!scope || state.grant || !state.human || state.interrupted) return state
   const only = scope.slices.map(row => row.episode)
-  return { ...state, clarify: false, grant: {
+  return { ...state, boundary: scope, clarify: false, grant: {
     kind: 'episodes', first: Math.min(...only), last: Math.max(...only), only, pack: null, actionOnly: true,
     packOrderId: scope.source, ...(scope.missing ? { missingOnly: true } : {}),
     ...(scope.priorRound ? { priorRound: scope.priorRound } : {}),
@@ -878,7 +884,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 44,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 45,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -918,11 +924,12 @@ export const paidVideoIntent = {
       human: true, grant: null, clarify: false, clarifyCount: null, interrupted: !!state.grant || state.interrupted,
       startEpisode: null, episodeCount: null, scopeSourceId: null, retainBoundGrant: false,
       prepared: preparation, evidence: { ...operatorProof(text, event.data.id).evidence, missing: ['preparation_only'] } }
+    const previous = liveTerms(state)
     if (blocks.length === 1 && (preservesVideoIntent(text, actionState(state).grant)
-      || statusAside(text) && (state.grant || state.boundary || state.prepared))) return state
+      || statusAside(text) && (state.grant || previous || state.prepared))) return state
     if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
-      && state.boundary && state.boundary.source === state.messageId && !state.grant) {
-      const changed = revisePack(state.boundary, text, event.data.id)
+      && previous && !state.grant) {
+      const changed = revisePack(previous, text, event.data.id)
       if (changed) return { ...state, boundary: changed, messageId: event.data.id }
     }
     const live = state.grant
@@ -1041,25 +1048,28 @@ export const paidVideoIntent = {
       return { ...state, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
     }
     const packOrder = interval ?? wholeOrder
-    const previous = state.boundary?.source === state.messageId ? state.boundary : undefined
     const plain = prior?.kind === 'episodes' && !prior.pack && !prior.serialDelivery && !prior.model && !prior.frozen
       && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
       && !prior.ordinal && !prior.missingOnly && !state.clarify
     const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
-    const proof = native && (!scope || previous) ? operatorProof(text, event.data.id, prepared) : undefined
+    const language = native && part && (!scope || previous)
+      ? productionText(part.text.normalize('NFKC').replace(/(?<=\d)\s+(?=一(?:起|并|下|遍|次性|边))/gu, '')) : ''
+    const proof = language ? operatorProof(language, event.data.id, prepared) : undefined
     if ((!scope || previous && scope.kind === 'episodes') && (!prior || plain) && !state.excluded.length
       && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && (!countToReview || counted && prepared?.targets)
       && !state.retainBoundGrant
       && proof && !filteredProposal(text)) {
-      const { boundary, evidence } = proof
+      const { evidence } = proof
+      const boundary = proof.boundary ?? proposalRelation(language, event.data.id, prepared, state.messageId)
       const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
       if (boundary && (!countToReview || boundary.priorRound)
         && (!state.projectId || !boundary.project || state.projectId === boundary.project)
         && (!state.interrupted || prepared && boundary.priorRound === prepared.round)
         && (!continuing || previous || plain || prepared)) {
-        const related = previous && (continuing || boundary.slices.some(next => previous.slices.some(row => row.episode === next.episode)))
+        const related = previous && (continuing || previous.slices.some(row => boundary.heldEpisodes?.includes(row.episode)
+          || boundary.slices.some(next => row.episode === next.episode)))
         if (related && (continuing || previous.batchCeiling || previous.ceiling || previous.episodeCeiling || previous.missing
-          || previous.priorRound || previous.title || previous.modelId || previous.resolution)) {
+          || previous.priorRound || previous.title || previous.modelId || previous.resolution || previous.selectedModel)) {
           const narrowed = narrowPlan(previous, boundary)
           if (narrowed) return { ...state, boundary: narrowed, evidence, messageId: event.data.id }
           return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
@@ -1067,7 +1077,10 @@ export const paidVideoIntent = {
         const replacement = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
           && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(prior.first)
         if (!scope && (!prior || replacement || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
-          return { ...reset, boundary, evidence, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
+          const terms = proof.boundary ? { boundary, evidence } : {
+            evidence: { ...evidence, relations: boundary, ...(boundary.priorRound ? { prior_round: boundary.priorRound } : {}) },
+          }
+          return { ...reset, ...terms, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
             messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false, clarifyCount: null,
             serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
         }
@@ -1639,7 +1652,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
   }
   const currentIntent = agent && projection?.stateOf(agent.session)
-  if (currentIntent && currentIntent.boundary?.source === currentIntent.messageId) {
+  if (currentIntent && liveTerms(currentIntent)) {
     throw new JubianError('INVALID_ARGUMENT', target.checkedAction
       ? '本卡不在当前操作的集号、分包、顺序或取舍范围内。先核对真实卡片与原单，不把不同集的分包混用。'
       : '请按实际目标卡 ID 和原预览、原键、逐卡报价调用 check_video_scope 并提供 actions，核对后原样回传。无需用户重说。')

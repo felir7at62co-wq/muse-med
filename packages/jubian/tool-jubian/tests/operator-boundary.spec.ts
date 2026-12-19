@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest'
-import { narrowPlan, operatorProof, operatorRequest, preparedSelection, replacementPack, revisePack, withinSelection } from '../src/operator-boundary.ts'
+import { narrowPlan, operatorProof, operatorRequest, preparedSelection, proposalRelation, replacementPack,
+  revisePack, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
 import { uniqueShot } from '../src/ordered-cards.ts'
@@ -37,6 +38,30 @@ it('locates operator clauses and limits independently of the proposed card list'
   expect(select('第8集出成片，等确认再生成第9集P2')).toBeUndefined()
 })
 
+it('binds independent proposal terms only within the same restrictions and round', () => {
+  const prepared = preparedSelection('先准备第8集P1和P3的预览', 'prep')
+  const request = '按现有预览直接提交生成视频'
+  expect(proposalRelation(request, 'next', prepared, 'prep')?.priorRound).toBe('prep')
+  expect(proposalRelation(request, 'next', prepared, 'old')).toBeUndefined()
+  expect(proposalRelation(request, 'next')).toBeUndefined()
+  const both = preparedSelection('先准备第8集P1和第9集P3的预览', 'prep')
+  expect(proposalRelation(request + ',每集上限2元', 'next', both, 'prep')).toBeUndefined()
+  expect(proposalRelation('生成第8集,跳过第9集生成视频', 'next')).toBeUndefined()
+  expect(proposalRelation('生成第8集第1张和最后1张', 'next')?.slices)
+    .toEqual([{ ...pack, unit: 'position', include: [1, 3] }])
+  expect(proposalRelation('生成第8集第3张和最后1张', 'next')).toBeUndefined()
+  const subset = proposalRelation('第8集第1张卡与第3张卡生成视频,剩下的只要预览', 'next')
+  expect(subset?.slices).toEqual([{ ...pack, unit: 'ordinal', include: [1, 3] }])
+  expect(proposalRelation('第8集的分包都给我生成视频', 'next')?.slices[0]?.unit).toBe('episode')
+  expect(proposalRelation('请提交第8集的P1和第8集的P3这2包,本次最多6元', 'next')?.batchCeiling).toBe(600)
+  for (const text of ['第8集生成视频,其他只预览', '第8集的分镜卡都生成', '生成第8集P1和第8集P3,等审批后再做',
+    '生成第8集P1和第8集P3,项目预算待定', '只预览第8集P1和第8集P3', '第8集P1生成视频,第8集P2延期',
+    '第8集P1做成视频,第9集还在考虑', '提交第8集P1和第8集P3,本次最多0元', '第8集P1生成,共2包共3包',
+    '第8集P1生成视频,核对第9集是否也能提交', '生成第8和第9集,每集最多3元', '提交第8集P1 2', '引用“给第8集出片”']) {
+    expect(proposalRelation(text, 'next'), text).toBeUndefined()
+  }
+})
+
 it('keeps each operand and its exception attached to the original episode', () => {
   expect(select('P1和P3请给第8集出视频')?.slices).toEqual([{ ...pack, include: [1, 3] }])
   expect(select('第8集第1、3张拍成视频，其他卡不要动')?.slices).toEqual([{ ...pack, unit: 'ordinal', include: [1, 3] }])
@@ -70,11 +95,13 @@ it('cannot infer missing labels, collapse conflicting coordinates or treat a cou
     '生成第8集，核对第0集的资产', '做完告诉我第9集缺什么资产', '生成第8集，做完标记第9集缺口',
     '生成第8集，排除P2', '生成第8集，排除P2，其他都不要做', '先查看第9集资产，再生成第8集']) {
     expect(select(invalid), invalid).toBeUndefined()
+    expect(proposalRelation(invalid.normalize('NFKC'), 'turn'), invalid).toBeUndefined()
   }
   for (const text of ['第8集和第11集，共3集都给我生成', '请你制作8集', '只生成前8集', '8集先准备字幕，我来确认后再下单',
     '准备8集，帮我做字幕', '把8集送去生成，配乐我自己来，但先别付费', '请生成第8集，先等我做好配乐',
     '请生成第1至500集和第501集', '拿第8集3包生成视频', '8集拍出来了', '生成第8集的素材', '这2包生成视频']) {
     expect(select(text), text).toBeUndefined()
+    expect(proposalRelation(text.normalize('NFKC'), 'turn'), text).toBeUndefined()
   }
   const prior = { round: 'prepare', episode: 8 }
   expect(operatorRequest('就按上面这批，直接提交生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [{ episode: 8 }] })

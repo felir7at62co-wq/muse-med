@@ -798,6 +798,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           && (!agent || !await hasCurrentPreview(ledger.root, agent.id, target))) {
           throw new JubianError('INVALID_ARGUMENT', '没有当前会话同卡同版的原生预览回执。先查原单，无单再免费准备该卡。')
         }
+        if (state.boundary?.selectedModel) {
+          const choice = agent && ctx.get('jubianVideoSelection')?.selectionFor(agent.session)
+          if (!choice || choice.modelId !== target.model?.modelId || choice.resolution !== target.model.resolution) {
+            throw new JubianError('INVALID_ARGUMENT', '请核对会话所选模型与预览规格。先查原单，无单才按当前选择免费重建预览。')
+          }
+        }
         target = { ...target, checkedAction: { source: state.messageId, operation: plan.actions.operation } }
       }
       if (plan && shot && target.shotLabel === undefined && grant?.kind === 'episodes' && (row || target.episode === grant.first)) {
@@ -1742,7 +1748,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const origin: [string, string] = [agent.id, current.messageId]
           actionPlan = await checkedVideoActions(original.actions, cards, origin, submitting,
             selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
-            current.boundary?.source === current.messageId ? current.boundary : undefined, evidence)
+            snapshot?.boundary?.source === current.messageId ? snapshot.boundary : undefined, evidence)
           if (missingOnly && actionPlan.actions.operation !== 'fill_missing') {
             throw new JubianError('INVALID_ARGUMENT', '用户限定只补缺，不能改为普通生成。先按原键查单。')
           }
@@ -1961,7 +1967,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             idempotency_key: requireKey(input.idempotency_key), estimated_cost_cny: input.estimated_cost_cny,
             estimate_basis: input.estimate_basis }]
           const scopes = await inspectScopes(items)
-          const trace = evidence && activeInstruction() ? { evidence } : {}
+          const trace = evidence && activeInstruction() ? { evidence: evidence.relations
+            ? { source: evidence.source, clauses: evidence.clauses, ...(evidence.prior_round ? { prior_round: evidence.prior_round } : {}),
+              recovered_from: evidence.missing, missing: [] }
+            : evidence } : {}
           const covered = scopes.filter(item => item.status === 'covered')
           const grant = current?.grant
           if (grant?.kind === 'episodes' && (grant.maxCents || grant.currentEpisodeCap) && covered.length) {
