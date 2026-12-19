@@ -1222,9 +1222,10 @@ it.each([
   { text: '按片场的安排，给我生成第11集P3的视频，多谢了', selected: [203] },
   { text: '给我把第11集的第一包与第12集的第二包同时生成视频', selected: [201, 204], multi: true },
   { text: '这轮要生成：第11集的第三包、第12集的第一包。', selected: [203, 205], multi: true },
-])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi }) => {
+  { text: '第12集先搁置，这次第11集先别做P2，其他都生成，字幕和配乐也补上。', selected: [201, 203], multi: true, initial: '生成第12集' },
+])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi, initial }) => {
   const titles = multi ? { ...scopeCanvas.canvasTitles, 204: 'EP12-P2', 205: 'EP12-P1' } : scopeCanvas.canvasTitles
-  const fixture = await host({ ...scopeCanvas, humanRequest: '先把预览准备好，不付费', canvasTitles: titles, videoBatchMaxItems: 5 })
+  const fixture = await host({ ...scopeCanvas, humanRequest: initial ?? '先把预览准备好，不付费', canvasTitles: titles, videoBatchMaxItems: 5 })
   const ask = vi.fn()
   fixture.ctx.provide('userQuestions', { ask })
   const ids = Object.keys(titles).map(Number)

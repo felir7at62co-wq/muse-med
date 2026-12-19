@@ -25,7 +25,7 @@ it('keeps each operand and its exception attached to the original episode', () =
 
 it('cannot infer missing labels, collapse conflicting coordinates or treat a count as permission', () => {
   for (const invalid of ['生成P2', '生成P2的第8集和第9集', '生成第8集-P1和2和第9集', '生成P1集', '生成第8集到P3',
-    '第8集先暂停P2,生成第9集', '第8集P2和第9集都生成', '第8集P2与第1张都生成', '第8集P2,还有要生成的P2',
+    '第8集先暂停P2,生成第9集', '第8集先暂停，P2先生成', '第8集P2和第9集都生成', '第8集P2与第1张都生成', '第8集P2,还有要生成的P2',
     '生成第8集P1共2包', '生成第8集P1共1包共1包', '生成8集', '生成第8集的包', '生成第8集P1和P3共3包',
     '生成第8集已暂停，第9集', '生成第8集先暂停，另有第9集', '第8集生成过', '那批卡先生成视频',
     '生成第8集P2至P1', '生成第8集P2和P2', '生成第8集P1并生成第8集P2', '生成第8集P1，P1先不做',

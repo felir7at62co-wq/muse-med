@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
   preparationEpisode } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
-import { narrowPlan, operatorBoundary, operatorRequest, preparedSelection, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
+import { deliveryNote, narrowPlan, operatorBoundary, operatorRequest, preparedSelection, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
@@ -772,10 +772,9 @@ function preservesVideoIntent(text: string, grant: Grant | null): boolean {
   const japanese = /^(?:これで(?:いい|大丈夫)ですか|進捗はどうですか)$/u
   const progress = /^(?:做到哪(?:里|1步)?了?|做得怎么样了?|还有几集没做完|还需要多长时间|(?:预计)?什么时候能?(?:做完|交付)|(?:已经)?花了多少(?:钱)?|费用是?多少|费用和剩余时间分别是多少)(?:呢|啊)?$/u
   // Delivery notes change no generation parameters and confer no separate payment permission.
-  const delivery = /^(?:(?:加上?|补上?)(?:字幕|配乐)|字幕用白色黑边|成片要高清|(?:不用|无需|不)转高清|配乐(?:轻1点|音量调低)|(?:字幕|高清|配乐)(?:[、和及](?:字幕|高清|配乐))*也?补上)$/u
   const notes = message.replace(/^(?:继续原计划|补充1下),\s*/u, '').replace(/[。!]$/u, '').replace(/,\s*其他不变$/u, '')
   if ((grant?.kind === 'episodes' || grant?.kind === 'project')
-    && notes.split(/[。,;!\n]+/u).every(note => delivery.test(note.trim()))) return true
+    && notes.split(/[。,;!\n]+/u).every(note => deliveryNote.test(note.trim()))) return true
   return clauses.every((clause) => {
     const query = active ? clause.replace(/^(?:现在|目前|当前)?\s*第\s*\d+\s*集\s*/u, '') : clause
     return status.test(query) || active && (progress.test(query.replace(/^(?:现在|目前|当前)/u, ''))
@@ -876,7 +875,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 41,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 42,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -1059,7 +1058,9 @@ export const paidVideoIntent = {
           if (narrowed) return { ...state, boundary: narrowed, messageId: event.data.id }
           return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
         }
-        if (!scope && (!prior || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
+        const replacement = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
+          && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(prior.first)
+        if (!scope && (!prior || replacement || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
           return { ...reset, boundary, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
             messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false, clarifyCount: null,
             serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }

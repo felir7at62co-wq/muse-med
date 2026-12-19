@@ -111,6 +111,25 @@ it('scoped paid action binds the project title and only requires a full inventor
   expect(state('请把第8集P2送去生成视频', state('先只做第八集的预览')).boundary?.slices[0]?.include).toEqual([2])
 })
 
+it('scoped paid action keeps the same delivery modifiers inline and separately without making them orders', () => {
+  const task = '请生成第8集'
+  const note = '字幕和配乐也补上，配乐轻一点'
+  const active = state(task)
+  expect(state(note, active)).toBe(active)
+  expect(actionState(state(task + '，' + note)).grant).toMatchObject({ first: 8, last: 8 })
+  expect(actionState(state(note)).grant).toBeNull()
+  expect(actionState(state(task + '，' + note + '，等我确认才能下单')).grant).toBeNull()
+})
+
+it('scoped paid action replaces one explicitly retired episode, not a report subject or a constrained grant', () => {
+  const order = '第8集先搁置，这次请生成第9集'
+  const active = state('生成第8集')
+  expect(actionState(state(order, active)).grant).toMatchObject({ first: 9, last: 9, only: [9] })
+  expect(actionState(state('请把第9集做成视频，做完告诉我第8集缺什么资产', active)).grant).toBeNull()
+  expect(actionState(state(order, state('生成第8集P2'))).grant).toBeNull()
+  expect(actionState(state(order, state('生成第8集，本集上限6元'))).grant).toBeNull()
+})
+
 it('rejects a damaged project authorization directory during read-only validation', async () => {
   const root = await ledger()
   await writeFile(join(root, 'video-intent-projects'), 'damaged ledger')

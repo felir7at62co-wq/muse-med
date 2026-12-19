@@ -11,6 +11,7 @@ const slice = z.strictObject({
 export const operatorBoundary = z.strictObject({
   source: z.string().min(1),
   slices: z.array(slice).nonempty(),
+  heldEpisodes: z.array(positive).optional(),
   missing: z.boolean(),
   project: positive.optional(),
   title: z.string().min(1).optional(),
@@ -113,10 +114,11 @@ function groupsOf(text: string) {
   for (const [index, span] of spans.entries()) {
     const previous = groups.at(-1)
     const gap = text.slice(offset, span.start)
-    const after = text.slice(span.end, spans[index + 1]?.start)
+    const next = spans[index + 1]
+    const after = text.slice(span.end, next?.start)
     const skipLeft = exceptPrefix.exec(gap)
-    const skipRight = spans[index + 1] && subtraction.test(after) && exceptPrefix.test(after)
-      ? null : exceptSuffix.exec(after)
+    const beforeChild = next && span.unit === 'episode' && next.unit !== 'episode' && exceptPrefix.exec(after)?.index === 0
+    const skipRight = beforeChild || next && subtraction.test(after) && exceptPrefix.test(after) ? null : exceptSuffix.exec(after)
     const unit = span.unit
     const negative = !!(skipLeft || skipRight)
     if (previous?.unit === unit && interval.test(gap)) {
@@ -200,9 +202,16 @@ const reviewStage = /^(?:成片|成品|片子|视频)?(?:交付前)?(?:再|就)?
 const editStage = /^(?:视频|成片|片子|这部剧)?(?:再|就|都|全部|全都|统一)?(?:不用|无需|不)?(?:转高清|升高清|做高清|下载(?:视频|成片)?|剪辑|做(?:同版)?剪映草稿)$/u
 const notifyStage = /^(?:结果|视频|成片)?(?:生成|做完|出完|出来|完成|出片)?(?:再|就)?(?:通知我|告诉我|发给我|给我看成片|给我看效果)$/u
 
+/** A complete editorial note is neutral whether it follows production in this turn or the next. */
+export const deliveryNote = new RegExp('^(?:' + [
+  /(?:成片)?(?:加上?|补上?)(?:字幕|配乐)(?:[、和及](?:字幕|配乐))*/.source,
+  /字幕用白色黑边|成片要高清|(?:不用|无需|不)转高清|配乐(?:轻1点|音量调低)/.source,
+  /(?:字幕|高清|配乐)(?:[、和及](?:字幕|高清|配乐))*也?补上/.source,
+].join('|') + ')$', 'u')
+
 function deliveryStage(text: string) {
   const task = text.replace(outputStage, '')
-  return reviewStage.test(task) || editStage.test(task) || notifyStage.test(task)
+  return deliveryNote.test(task) || reviewStage.test(task) || editStage.test(task) || notifyStage.test(task)
 }
 
 const reporting = /告知|告诉|汇报|报告|通报|查[看询]|列出|核对|统计/u
@@ -218,6 +227,7 @@ function actionCoordinates(text: string) {
   const requests: string[] = []
   const reports: Group[] = []
   for (const part of text.replace(transition, ',').split(/([,;。!\n])/u)) {
+    if (deliveryNote.test(part.trim())) continue
     const task = part.trim().replace(outputStage, '').replace(afterWork, '')
     if (!reporting.test(task) || !/\d/u.test(task)) {
       requests.push(part)
@@ -230,8 +240,10 @@ function actionCoordinates(text: string) {
     for (const group of report.groups) reports.push({ ...group, negative: true })
   }
   const order = groupsOf(requests.join(''))
-  if (order) order.groups.push(...reports)
-  return order
+  if (!order) return
+  const heldEpisodes = order.groups.filter(group => group.unit === 'episode' && group.negative).flatMap(group => group.values)
+  order.groups.push(...reports)
+  return { ...order, heldEpisodes }
 }
 
 function dispatchEvidence(rest: string, groups: Group[], complementRequired: boolean) {
@@ -366,6 +378,7 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
   }
   if ((anchor || relative) && (slices.length !== 1 || slices[0]?.episode !== prepared?.episode)) return
   const selected = { source, slices, missing: fill, ...constraints,
+    ...(parsed.heldEpisodes.length ? { heldEpisodes: parsed.heldEpisodes } : {}),
     ...((anchor || relative) && prepared ? { priorRound: prepared.round } : {}) }
   if (relative && prepared.targets) {
     if (prepared.targets.slices.length !== 1) return
