@@ -16,7 +16,7 @@ import { z } from 'zod'
 import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
   preparationEpisode } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
-import { operatorBoundary, operatorRequest, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
+import { narrowPlan, operatorBoundary, operatorRequest, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
@@ -45,9 +45,9 @@ const grant = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: packSelection,
     packOrderId: z.string().min(1).optional(),
     ordinal: z.boolean().optional(),
-    position: z.enum(['first', 'middle', 'last']).optional(),
-    missingOnly: z.literal(true).optional(),
     actionOnly: z.literal(true).optional(),
+    missingOnly: z.literal(true).optional(),
+
     priorRound: z.string().min(1).optional(),
     maxCents: z.number().int().positive().optional(),
     currentEpisodeCap: z.literal(true).optional(),
@@ -861,7 +861,7 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 38,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 39,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
@@ -905,6 +905,13 @@ export const paidVideoIntent = {
       && state.boundary && state.boundary.source === state.messageId && !state.grant) {
       const changed = revisePack(state.boundary, text, event.data.id)
       if (changed) return { ...state, boundary: changed, messageId: event.data.id }
+    }
+    const live = state.grant
+    if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
+      && !state.clarify && live?.kind === 'episodes' && typeof live.pack === 'number' && live.first === live.last
+      && !live.serialDelivery && !live.frozen && !live.ordinal && !live.only && !live.boundProjectRequired) {
+      const pack = replacementPack(live.first, live.pack, text)
+      if (pack) return { ...state, messageId: event.data.id, grant: { ...live, pack, packOrderId: event.data.id } }
     }
     if (blocks.length === 1 && state.grant?.kind === 'episodes' && state.grant.packOrderId
       && typeof state.grant.pack === 'number' && /^(?:再)?重试1次[。.!]?$/u.test(text)) return state
@@ -1015,14 +1022,30 @@ export const paidVideoIntent = {
       return { ...state, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
     }
     const packOrder = interval ?? wholeOrder
-    if (!scope && !prior && !state.interrupted && !state.excluded.length
-      && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && !countToReview
+    const previous = state.boundary?.source === state.messageId ? state.boundary : undefined
+    const plain = prior?.kind === 'episodes' && !prior.pack && !prior.serialDelivery && !prior.model && !prior.frozen
+      && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
+      && !prior.ordinal && !prior.missingOnly && !state.clarify
+    if ((!scope || previous && scope.kind === 'episodes') && (!prior || plain) && !state.excluded.length
+      && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && !countToReview && !state.retainBoundGrant
       && blocks.length === 1 && !('principal' in event.data.source) && !filteredProposal(text)) {
-      const boundary = operatorRequest(text, event.data.id, state.prepared?.round === state.messageId ? state.prepared : undefined)
-      if (boundary && (!state.projectId || !boundary.project || state.projectId === boundary.project)) {
-        return { ...reset, boundary, projectId: boundary.project ?? state.projectId, human: true,
-          messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false, clarifyCount: null,
-          serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
+      const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
+      const boundary = operatorRequest(text, event.data.id, prepared)
+      const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
+      if (boundary && (!state.projectId || !boundary.project || state.projectId === boundary.project)
+        && (!state.interrupted || prepared) && (!continuing || previous || plain || prepared)) {
+        const related = previous && (continuing || boundary.slices.some(next => previous.slices.some(row => row.episode === next.episode)))
+        if (related && (continuing || previous.batchCeiling || previous.ceiling || previous.episodeCeiling || previous.missing
+          || previous.priorRound || previous.title || previous.modelId || previous.resolution)) {
+          const narrowed = narrowPlan(previous, boundary)
+          if (narrowed) return { ...state, boundary: narrowed, messageId: event.data.id }
+          return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
+        }
+        if (!scope && (!prior || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
+          return { ...reset, boundary, projectId: boundary.project ?? state.projectId, human: true,
+            messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false, clarifyCount: null,
+            serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
+        }
       }
     }
     return { ...reset, human: true, grant: packOrder ? { ...packOrder, packOrderId: event.data.id } : scope,
@@ -1079,6 +1102,15 @@ export function canOfferPreview(state: State, target: VideoPaymentTarget): boole
 
 /** One user-confirmed frozen batch, valid while its requesting human message is current. */
 export type ConfirmedVideoPreviews = { messageId: string; keys: ReadonlySet<string>; projectDir?: string; scriptId?: number }
+
+/** A price ceiling changes neither the selected unit nor an explicit whole-episode reservation. */
+export function needsWholeEpisode(state: State): boolean {
+  const selection = state.grant
+  if (selection?.kind !== 'episodes' || selection.pack !== null || selection.first !== selection.last) return false
+  if (!selection.actionOnly) return true
+  const row = state.boundary?.slices.find(item => item.episode === selection.first)
+  return !row || row.unit === 'episode'
+}
 
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
@@ -1419,8 +1451,6 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         && (!scope.frozen || scope.frozen.scriptId === target.scriptId && scope.frozen.storyboardId === target.storyboardId)
         && (scope.only === undefined || target.retryId === undefined)
         && selectedEpisode(scope, target.episode)
-        && (!scope.position || !!target.storyboardId && !!target.orderedCards && target.storyboardId === target.orderedCards[
-          scope.position === 'first' ? 0 : scope.position === 'last' ? target.orderedCards.length - 1 : (target.orderedCards.length - 1) / 2])
         && includesPack(scope.pack, scope.ordinal
           ? target.storyboardId && target.orderedCards && target.orderedCards.indexOf(target.storyboardId) + 1
           : shots ? target.shotLabel : target.pack)
@@ -1445,7 +1475,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       : typeof state.clarify === 'object' && state.clarify.filtered?.maxCents
     if (limit && target.reservation) assertRequestReservation(limit, target.reservation)
     if (state.grant?.kind === 'episodes' && (limit || state.grant.currentEpisodeCap)
-      && target.reservation && state.grant.pack === null && !state.grant.position && state.grant.first === state.grant.last) {
+      && target.reservation && needsWholeEpisode(state)) {
       assertCompleteEpisode(target, target.reservedCards ?? [target.storyboardId])
     }
     const original = contextPath(ledgerRoot, identity, state.grantId)
@@ -1619,9 +1649,6 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   if (feedback) throw new JubianError('INVALID_ARGUMENT', compoundRepairExplanation(feedback))
   if (currentIntent?.interrupted && !currentIntent.clarify) {
     throw new JubianError('INVALID_ARGUMENT', '最新消息没有覆盖这次付费提交，已停止沿用之前的制作范围。保留预览，尊重暂停或取消，不要重试。若用户希望继续，只需确认要生成的集数或分镜，不必逐卡发送或开启无人值守。')
-  }
-  if (currentIntent?.grant?.kind === 'episodes' && (currentIntent.grant.actionOnly || currentIntent.grant.missingOnly)) {
-    throw new JubianError('INVALID_ARGUMENT', '先免费核对该请求的真实卡号、采用版本和原单，按原预览、原键及逐卡报价提供 actions 核对范围；不要要求用户改写。')
   }
   throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的制作指令。Muse 在本地拦截了本次新增请求，不代表剧变账号缺权限。请核对原项目、集包、卡和预览，不要绕过检查、反复重试或建议开启无人值守。普通生成无需逐卡确认。')
 }

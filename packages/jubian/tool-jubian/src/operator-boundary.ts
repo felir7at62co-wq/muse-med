@@ -38,14 +38,16 @@ interface Group {
 }
 
 const interval = /^(?:到|至|[~–—-]|through|to)$/iu
-const union = /^(?:[,、+&/]|和|还有|与|及|跟|以及|加上?|连同|再加上?|并且|and|,以及|,还有|,和)$/iu
+const union = /^(?:[,、+&/]|[,、]?(?:和|还有|与|及|跟|以及|加上?|连同|再加上?|并且|and))$/iu
 const omission = /排除|去掉|扣掉|拿掉|跳过|略过|不含|不包括|不算|绕开|避开|剔除|排掉|搁(?:置|着|下)?|放1?边|放着|留着|暂缓|暂放|暂停|延后|推迟/u
 const hold = /(?:不(?:用|要)?|别|勿)(?:动|做|发|拍|跑|碰|生成|提交|制作)/u
-const withdrawal = '(?:先|暂时|暂且)?(?:' + omission.source + '|' + hold.source + ')'
+const withdrawal = '(?:暂时|暂且)?先?(?:' + omission.source + '|' + hold.source + ')'
 const exceptPrefix = new RegExp('(?:' + withdrawal + '|除开|除了?|except|skip)$', 'iu')
-const exceptSuffix = new RegExp('^(?:这(?:个|张|包))?(?:' + withdrawal + '|除外|以外|之外)', 'u')
+const exceptSuffix = new RegExp('^(?:这(?:个|张|包|集))?(?:' + withdrawal + '|除外|以外|之外)', 'u')
+const complement = '(?:其他|其余|剩下|别的|其它)(?:的)?(?:集|包|卡片?|分包|分镜卡)?'
+const remainder = new RegExp('^(?:' + complement + '都?' + withdrawal + '|' + withdrawal + complement + ')(?:了|吧)?$', 'u')
 const quantity = /(?:这|那|共计?|总共|合计|一共|1共|其他|其余|剩下的?)(\d+)(?:个?(?:分包|视频包|包)|张(?:卡片?|分镜卡?)?|个分镜卡?)/gu
-const position = /(?:最?后|最?前|中间|开头|末尾|头|首|末)(?:面|边)?(?:那|这|的)?1?(?:张(?:分镜卡?|卡片?)?|个(?:分镜卡?|分包|视频包|包)|包|卡片?)/u
+const position = /(?:最?后|最?前|中间|开头|末尾|头|首|末)(?:面|边)?的?[那这]?1?(?:张(?:分镜卡?|卡片?)?|个(?:分镜卡?|分包|视频包|包)|包|卡片?)/u
 const ordinal = /^(?:张(?:分镜卡?|卡片?)?|个分镜卡?|分镜卡|卡片?)/u
 const pack = /^(?:个)?(?:视频包|分包|包)/u
 const shot = /^(?:个)?(?:分镜|镜头?)/u
@@ -54,30 +56,28 @@ const atom = new RegExp([
   position.source,
 ].join('|'), 'giu')
 
-function coordinateOf(token: string): Pick<Span, 'unit' | 'value'> {
+function coordinateOf(token: string, linked: boolean): Pick<Span, 'unit' | 'value'> {
   if (position.test(token)) return { unit: 'position', value: /中间/u.test(token) ? 2 : /后|末/u.test(token) ? 3 : 1 }
-  const number = /\d+/u.exec(token)
-  if (!number) return { unit: undefined, value: 0 }
-  const value = Number(number[0])
-  const prefix = token.slice(0, number.index)
-  const suffix = token.slice(number.index + number[0].length)
+  const value = Number(token.replace(/\D/gu, ''))
+  const prefix = token.replace(/\d.*$/u, '')
+  const suffix = token.replace(/^.*\d/u, '')
   const leading = /^ep/iu.test(prefix) ? 'episode' : /^(?:p|分包)/iu.test(prefix) ? 'pack' : /^(?:镜头|shot)/iu.test(prefix) ? 'shot' : undefined
   const trailing = /^(?:集|话)$/u.test(suffix) ? 'episode' : ordinal.test(suffix) ? 'ordinal'
     : pack.test(suffix) ? 'pack' : shot.test(suffix) ? 'shot' : undefined
-  if (leading && trailing && leading !== trailing || !leading && trailing && trailing !== 'episode' && !prefix) {
+  if (leading && trailing && leading !== trailing || !leading && trailing && trailing !== 'episode' && !prefix && !linked) {
     return { unit: undefined, value: 0 }
   }
   return { unit: leading ?? trailing, value }
 }
 
-function joinCoordinates(text: string, spans: Span[]) {
+function joinCoordinates(text: string, spans: Span[]): spans is Array<Span & { unit: Unit }> {
   for (const [index, span] of spans.entries()) {
     if (!Number.isSafeInteger(span.value) || span.value < 1 || span.value > 9999) return false
     if (span.unit) continue
     let unit: Unit | undefined
     for (const step of [-1, 1]) {
       let previous = span
-      for (let cursor = index + step; spans[cursor]; cursor += step) {
+      for (let cursor = index + step; ; cursor += step) {
         const other = spans[cursor]
         if (!other) break
         const gap = text.slice(Math.min(previous.end, other.end), Math.max(previous.start, other.start))
@@ -97,9 +97,13 @@ function joinCoordinates(text: string, spans: Span[]) {
 }
 
 function groupsOf(text: string) {
-  const spans = Array.from(text.matchAll(atom), match => ({
-    start: match.index, end: match.index + match[0].length, ...coordinateOf(match[0]),
-  }))
+  const spans: Span[] = []
+  for (const match of text.matchAll(atom)) {
+    const previous = spans.at(-1)
+    const gap = text.slice(previous?.end ?? 0, match.index)
+    const linked = !!previous && previous.unit !== 'episode' && (interval.test(gap) || union.test(gap))
+    spans.push({ start: match.index, end: match.index + match[0].length, ...coordinateOf(match[0], linked) })
+  }
   if (!spans.length || spans.length > 128 || !joinCoordinates(text, spans)) return
   const groups: Group[] = []
   let rest = ''
@@ -111,11 +115,9 @@ function groupsOf(text: string) {
     const skipLeft = exceptPrefix.exec(gap)
     const skipRight = exceptSuffix.exec(after)
     const unit = span.unit
-    if (!unit) return
     const negative = !!(skipLeft || skipRight)
     if (previous?.unit === unit && interval.test(gap)) {
-      const first = previous.values.at(-1)
-      if (!first) return
+      const first = Number(previous.values.at(-1))
       if (unit === 'position' || span.value < first || span.value - first >= 500) return
       for (let value = first + 1; value <= span.value; value++) previous.values.push(value)
       if (negative) previous.negative = true
@@ -126,7 +128,7 @@ function groupsOf(text: string) {
       if (previous?.unit === unit && union.test(gap) && previous.negative !== negative && gap !== ',') return
       if (interval.test(gap) && !(previous?.unit === 'episode' && unit === 'pack' && gap === '-')) return
       groups.push({ unit, values: [span.value], negative })
-      rest += gap.slice(0, gap.length - (skipLeft?.[0].length ?? 0)) + (negative ? ' ' : unit === 'episode' ? '◉' : '◌')
+      rest += gap.slice(0, gap.length - (skipLeft?.[0].length ?? 0)) + (negative ? '◍' : unit === 'episode' ? '◉' : '◌')
     }
     offset = span.end + (skipRight?.[0].length ?? 0)
   }
@@ -138,10 +140,9 @@ function selections(groups: Group[]): Selection[] | undefined {
   const excluded = new Set<number>()
   let active: Selection[] = []
   const labels = groups.filter(group => group.unit === 'episode' && !group.negative)
-  if (!labels.length) return
   if (groups[0]?.unit !== 'episode') {
     const [label, other] = labels
-    if (!label || other) return
+    if (!label || other || label.values.length !== 1) return
     groups = [label, ...groups.filter(group => group !== label)]
   }
   for (const group of groups) {
@@ -178,7 +179,7 @@ function selections(groups: Group[]): Selection[] | undefined {
 }
 
 const speech = /生成|提交|制作|开拍|拍成|出片|出视频|发起|下单|(?:做|跑)(?:成|出|完|起来|视频|片|了|吧|下|$|[◉◌ ,。;!])|\b(?:generate|render|produce|submit)\b/iu
-const nonOrder = /[?？“”"'‘’「」『』<>《》\x60@]|[吗呢么]|多少|多久|何时|怎样|如何|怎么|是否|能否|可否|会不会|能不能|可以不|会怎样|哪[里个些]|预计|估价|报价|询价|价格|费用|算算|算下|查询|了解|想问/u
+const nonOrder = /[?？“”"'‘’「」『』<>《》\x60@]|[吗呢]|么$|多少|多久|何时|怎样|如何|怎么|是否|能否|可否|会不会|能不能|可以不|会怎样|哪[里个些]|预计|估价|报价|询价|价格|费用|算算|算下|查询|了解|想问/u
 const reported = /自己|我来|同事|其他人|别人|谁|说|听|曾|提过|已|过了|了的|结束|原先|上次|上回|以前|先前|刚才|刚刚|刚做|刚生|之前|还在|正在|走过|完了|引用|描述|例子|写着|测试|模拟|演示|说明|复述|解释|意思/u
 const deferred = /取消|撤|停止|暂停|中止|终止|缓|等|待|稍后|明天|下次|先看|到时|确认|允许后|条件|前提|才|审核|检查|核准|同意后|通过后|完成后|之前|后再|再说|时再|给我选|搁|延期|推迟|报审|申请/u
 const prospective = /假设|打算|计划|考虑|准备|想要不要|可能|应该|需要我|能帮|可以吗|建议|审批|审核|通知前|备选|排期|拟定|讨论|决定前|候选|考虑|记录|记得|提议|到时候/u
@@ -189,24 +190,43 @@ const unbound = /第|以上|以下|以内|预算|上限|封顶|限额|元|块|�
 const modal = /\b(?:if|not|never|no|unless|once|when|would|could|said|did|was|previous|earlier|history|example|later|before|after)\b/iu
 const foreign = /\b(?:preview|hold|stop|cancel|wait|without|instead|ignore|except|skip|or|why|price|cost|budget)\b/iu
 
-const aftercare = /^(?:视频|成片|片子)?(?:出片后|做完后|生成后|最后)?(?:再|就|都|全部|全都|统一)?(?:转高清|升高清|做高清|高清处理|下载(?:视频|成片)?|剪辑|做(?:同版)?剪映草稿)$/u
-const review = /^(?:成片|成品|片子|视频)?(?:最后|最终|完成后|出片后|交付前)?(?:再|由|交给|给)?(?:我|我们)?(?:自己|来|负责|统一)?(?:人工)?(?:终审|审片|复核成片|看成片|验收成片)(?:后再?正式交付)?$/u
-const notice = /^(?:结果|视频|成片)?(?:生成|做完|出完|出来|完成|出片)(?:以后|之后|后)?(?:再|就)?(?:通知我|告诉我|发给我|给我看成片|给我看效果)$/u
+const outcome = /(?:出|拍|做|制|跑|生)[个成出正为好完◉◌的]*(?:视频|成片|正片)|(?:视频|成片|正片)做出来/u
+const changeSubject = /(?:只|仅)?(?:改|换)(?:成|为)(?=[◉◌])/u
+const outputStage = /^(?:成片|生成|出片|视频|做完|完成|生成完)(?:以|之)?后|^(?:接着|然后|最后|再|最终|后期)/u
+const reviewStage = /^(?:成片|成品|片子|视频)?(?:交付前)?(?:再|就)?(?:交给|给|由)?(?:我(?:们)?)?(?:自己|来|负责|统一)?(?:人工)?(?:终审|审片|复核成片|看成片|验收成片)$/u
+const editStage = /^(?:视频|成片|片子|这部剧)?(?:再|就|都|全部|全都|统一)?(?:不用|无需|不)?(?:转高清|升高清|做高清|下载(?:视频|成片)?|剪辑|做(?:同版)?剪映草稿)$/u
+const notifyStage = /^(?:结果|视频|成片)?(?:生成|做完|出完|出来|完成|出片)?(?:再|就)?(?:通知我|告诉我|发给我|给我看成片|给我看效果)$/u
 
-function dispatchEvidence(rest: string) {
-  const stages: string[] = []
-  let orders = 0
-  for (const fragment of rest.split(/[,;。!\n]+/u)) {
-    const part = fragment.trim()
-    if (!part || aftercare.test(part) || review.test(part) || notice.test(part)) continue
-    if ([nonOrder, reported, deferred, prospective, freeWork, mutation, veto, unbound, modal, foreign]
-      .some(constraint => constraint.test(part))) return false
-    if (/(?:生成|提交|制作)(?:的|过|了|中|前|后|时|失败)|(?:能|可不可以|要不要|是否要).{0,12}(?:生成|提交|做|跑)/u.test(part)) return false
-    if (speech.test(part)) orders++
-    if (part.includes('◉')) stages.push(part)
+function deliveryStage(text: string) {
+  const task = text.replace(outputStage, '')
+  return reviewStage.test(task) || editStage.test(task) || notifyStage.test(task)
+}
+
+function dispatchEvidence(rest: string, groups: Group[]) {
+  const clauses = rest.split(/[,;。!\n]+/u).map(fragment => fragment.trim()).filter(Boolean)
+  const instructions: string[] = []
+  const selected = groups.some(group => !group.negative && group.unit !== 'episode')
+  const held = groups.some(group => group.negative)
+  for (const part of clauses) {
+    if (deliveryStage(part)) continue
+    if (remainder.test(part) && (selected || /集/u.test(part))) continue
+    if (part.includes('◍') && !/[◉◌]/u.test(part) && speech.test(part) && !/其余|其他|剩下/u.test(part)) return false
+    const core = part.replace(/◍/gu, '').trim()
+    if (core) instructions.push(core)
   }
-  if (!orders || !stages.length) return false
-  return stages.length === 1 || stages.every(part => speech.test(part) || /^[◉◌的、和及与跟 ]+$/u.test(part))
+  if (conditionalDispatch(instructions.join(','))) return false
+  const effects = instructions.map((part) => {
+    const clause = held ? part.replace(changeSubject, '') : part
+    if ([nonOrder, reported, deferred, prospective, freeWork, mutation, veto, unbound, modal, foreign]
+      .some(constraint => constraint.test(clause))) return 'blocked'
+    if (/(?:生成|提交|制作)(?:的|过|了|中|前|后|时|失败)|(?:能|可不可以|要不要|是否要).{0,12}(?:生成|提交|做|跑)/u.test(clause)) return 'blocked'
+    if (speech.test(clause) || outcome.test(clause)) return 'execute'
+    return /[◉◌]/u.test(clause) ? 'subject' : 'modifier'
+  })
+  if (effects.includes('blocked') || !effects.includes('execute')) return false
+  const subjects = instructions.filter(part => part.includes('◉'))
+  return subjects.length === 1 || subjects.length > 1
+    && subjects.every(part => speech.test(part) || outcome.test(part) || /^[◉◌的、和及与跟 ]+$/u.test(part))
 }
 
 const amount = new RegExp(
@@ -214,7 +234,8 @@ const amount = new RegExp(
   + /(?:上限|封顶|不(?:得)?超过|最多(?:花|用)?|至多|控制在)(?:为|是|:)?(\d+)(?:\.(\d{1,2}))?(?:元|块钱?)(?:以内)?/.source, 'u')
 const spec = /(?:使用|选用|采用|用|模型[:为]?|按)?(?:([a-z][a-z\d._-]{1,80}?)[\s/、]*)?(\d{3,4}p)(?![a-z\d])/iu
 const title = /《([^《》\r\n]{1,60})》/u
-const reference = /(?:就?按|照|把|将)?(?:上1轮|刚才|刚刚|先前)(?:已经?|所)?(?:准备|排|预览)好?的(?:分镜卡?|预览|卡片?|分包|视频包)/u
+const reference = /(?:就?按|照|把|将)?(?:上1轮|刚才|刚刚|先前|上面)(?:已经?|所)?(?:准备|排|预览|选)好?的(?:那|这)?(?:批|些)?(?:分镜卡?|预览|卡片?|分包|视频包|包)?/u
+const pointer = /(?:就?按|照|把|将)?(?:刚才|上面|上1轮|刚刚)?(?:的)?(?:这|那)(?:1?批|些)(?:分镜卡?|预览|卡片?|分包|视频包|包)/u
 
 function readSettings(input: string) {
   let text = input
@@ -246,30 +267,34 @@ function readSettings(input: string) {
  * @returns A relation keyed by episode, never a product of independent episode and pack lists.
  */
 export function operatorRequest(instruction: string, source: string, prepared?: { episode: number; round: string }): Boundary | undefined {
-  if (!instruction || instruction.length > 2048 || /\d\s+\d|[◉◌“”"'‘’「」『』<>\x60@]/u.test(instruction)) return
+  if (!instruction || instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@]/u.test(instruction)) return
   const normalized = instruction.replace(/(?<!\d)1(?=起|下|遍|并|块儿|次性|边)/gu, '')
     .replace(/(?<=[\p{Script=Han}\d])\s+|\s+(?=[\p{Script=Han}\d])/gu, '')
   const settings = readSettings(normalized)
   if (!settings) return
   const { constraints } = settings
-  let text = settings.text
-  const referred = reference.test(text)
-  if (referred && !prepared) return
-  if (referred && prepared) text = text.replace(reference, '第' + String(prepared.episode) + '集')
+  let text = settings.text.replace(/(?<![最之以])前(\d+)(张(?:分镜卡?|卡片?)?|个分包)/gu, '第1$2至第$1$2')
+  const anchor = reference.test(text) ? reference : !/\d集|ep\d/iu.test(text) && pointer.test(text) ? pointer : undefined
+  if (anchor && !prepared) return
+  if (anchor && prepared) text = text.replace(anchor, '第' + String(prepared.episode) + '集')
   text = text.replace(/(?:按|照|根据)(?:照)?(?:已经?|现有|当前|定稿|原)?(?:定稿)?(?:剧本|脚本)(?:的顺序)?/gu, '')
     .replace(/无人值守|全自动/gu, '')
     .replace(/(?:并|然后|再|且)(?=[^,;。]*?(?:终审|转高清|剪映草稿|下载成片))/gu, ',')
-  if (conditionalDispatch(text)) return
   const quantityMatches = Array.from(text.matchAll(quantity))
   if (quantityMatches.length > 1) return
   if (quantityMatches.length) text = text.replace(quantity, ' ')
-  const missing = /(?:只|仅)?(?:补上?|补齐|生成|提交)(?:还?没|尚?未|没有)(?:生成|出片|下单|提交)(?:过)?的?(?:分包|视频包|卡片?|分镜卡|部分)?/u
+  const missing = /(?:只|仅)?(?:补上?|补齐|生成|提交)(?:还?没|尚?未|没有)(?:生成|出片|下单|提交)(?:过)?的?(?:分包|视频包|包|卡片?|分镜卡|部分)?/u
   const fill = missing.test(text)
   if (fill) text = text.replace(missing, '生成')
   const parsed = groupsOf(text)
-  if (!parsed || !dispatchEvidence(parsed.rest)) return
+  const relative = prepared && parsed && !parsed.groups.some(group => group.unit === 'episode')
+  if (relative) {
+    parsed.groups.unshift({ unit: 'episode', values: [prepared.episode], negative: false })
+    parsed.rest = '◉' + parsed.rest
+  }
+  if (!parsed) return
   const slices = selections(parsed.groups)
-  if (!slices || constraints.episodeCeiling && slices.length !== 1) return
+  if (!slices || constraints.episodeCeiling && slices.length !== 1 || !dispatchEvidence(parsed.rest, parsed.groups)) return
   if (slices.length === 1 && slices[0]?.unit === 'episode' && !/(?:第|ep(?:isode)?#?)\d+/iu.test(text)) return
   const constrained = slices.filter(row => row.unit !== 'episode')
   if (/包|分镜|镜头|卡片?|段/u.test(parsed.rest.replace(/(?:所有|全部)(?:的)?(?:分包|视频包|卡片?|分镜卡)/gu, ''))
@@ -280,35 +305,75 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
     const exact = slices.reduce((sum, row) => sum + row.include.filter(value => !row.exclude.includes(value)).length, 0)
     if (!exact || exact !== Number(quantityMatches[0]?.[1])) return
   }
-  if (referred && (slices.length !== 1 || slices[0]?.episode !== prepared?.episode)) return
-  return { source, slices, missing: fill, ...constraints, ...(referred && prepared ? { priorRound: prepared.round } : {}) }
+  if ((anchor || relative) && (slices.length !== 1 || slices[0]?.episode !== prepared?.episode)) return
+  return { source, slices, missing: fill, ...constraints, ...((anchor || relative) && prepared ? { priorRound: prepared.round } : {}) }
 }
 
-/** A task change can replace only a live single pack, never its episode, project or limits. */
+/** Narrow an existing task without losing per-episode exclusions, pricing, or the original preview round. */
+export function narrowPlan(previous: Boundary, selection: Boundary): Boundary | undefined {
+  if (selection.project && selection.project !== previous.project || selection.title && selection.title !== previous.title
+    || previous.modelId && selection.modelId && selection.modelId !== previous.modelId
+    || previous.resolution && selection.resolution && selection.resolution !== previous.resolution
+    || selection.batchCeiling && !previous.batchCeiling) return
+  const slices = []
+  for (const proposed of selection.slices) {
+    const scope = previous.slices.find(item => item.episode === proposed.episode)
+    if (!scope) return
+    if (scope.unit === 'episode') slices.push(proposed)
+    else if (proposed.unit === 'episode') slices.push(scope)
+    else {
+      if (scope.unit !== proposed.unit || proposed.include.some(value => scope.exclude.includes(value)
+        || scope.include.length && !scope.include.includes(value))) return
+      const include = proposed.include.length ? proposed.include : scope.include
+      const exclude = [...new Set([...scope.exclude, ...proposed.exclude])]
+      if (include.length && include.every(value => exclude.includes(value))) return
+      slices.push({ ...scope, include, exclude })
+    }
+  }
+  const result = { ...previous, ...selection, slices, missing: previous.missing || selection.missing }
+  for (const field of ['ceiling', 'batchCeiling', 'episodeCeiling'] as const) {
+    const amount = previous[field]
+    if (amount) result[field] = Math.min(amount, selection[field] ?? amount)
+  }
+  return result
+}
+
+/** Only a live single-pack selection can supply an omitted episode in an amendment. */
+export function replacementPack(episode: number, previous: number, text: string): number | undefined {
+  const normalized = text.replace(/\s+/gu, '').replace(/[。!]$/u, '')
+  if (!/(?:换|改)/u.test(normalized) || conditionalDispatch(normalized)) return
+  const parsed = groupsOf(normalized)
+  if (!parsed) return
+  const topics = parsed.groups.filter(group => group.unit === 'episode')
+  if (topics.length > 1 || topics.some(group => group.negative || group.values.length !== 1 || group.values[0] !== episode)) return
+  const packs = parsed.groups.filter(group => group.unit !== 'episode')
+  if (!packs.length || packs.length > 2 || packs.some(group => group.unit !== 'pack' || group.values.length !== 1)) return
+  const next = packs.at(-1)
+  if (!next || next.negative || next.values[0] === previous || packs.length === 2 && packs[0]?.values[0] !== previous) return
+  const transition = parsed.rest.replace(/◉-?/u, '').replace(/[,;。]/gu, '')
+  const subject = /^(?:请|麻烦|这次|那就|现在|帮我|请你|把|将|原来[的]?|先|我想|咱们)*(?:◌|◍)?/u
+  const action = /^(?:换|改|改换)(?:成|为|做|用|发|生成|到)?(?:只|仅)?◌(?:生成|提交|吧|的视频)*$/u
+  return action.test(transition.replace(subject, '')) ? next.values[0] : undefined
+}
+
+/** A task change can replace only a live single pack, never its project or limits. */
 export function revisePack(boundary: Boundary, text: string, source: string): Boundary | undefined {
   const [only, other] = boundary.slices
-  if (!only || other || only.unit !== 'pack' || only.include.length !== 1 || only.exclude.length || boundary.priorRound) return
-  const parts = text.trim().replace(/[。!]$/u, '').split(/[,;。]/u)
-  let next: number | undefined
-  for (const part of parts) {
-    const group = groupsOf(part.replace(/\s+/gu, ''))
-    if (group?.groups.length !== 1) return
-    const item = group.groups[0]
-    if (item?.unit !== 'pack' || item.values.length !== 1) return
-    if (item.negative && item.values[0] === only.include[0] && !group.rest.trim()) continue
-    if (item.negative || next || !/^(?:这次|那就|请|现在)?(?:换|改|改换)(?:成|为|做|用|发|生成)?◌(?:生成|提交|吧)?$/u.test(group.rest)) return
-    next = item.values[0]
-  }
-  return next && next !== only.include[0] ? { ...boundary, source, slices: [{ ...only, include: [next] }] } : undefined
+  const previous = only?.include[0]
+  if (!only || other || only.unit !== 'pack' || !previous || only.include.length !== 1 || only.exclude.length || boundary.priorRound) return
+  const next = replacementPack(only.episode, previous, text)
+  return next ? { ...boundary, source, slices: [{ ...only, include: [next] }] } : undefined
 }
 
-/** Status-only interjections can keep a live request, never create or extend one. */
+/** Neutral interruptions preserve a live user instruction but cannot create or renew one. */
 export function statusAside(text: string) {
-  const message = text.replace(/^不打[断斷](?:你|当前任务)?[\s,、]*/u, '')
-    .replace(/^(?:我)?(?:只|仅|顺便)?(?:是|想)?(?:询问|了解|问|查|看看)(?:1?下)?[\s,]*/u, '')
+  const fragments = text.split(/[,;。!?\n]+/u).map(value => value.replace(/\s+/gu, '')).filter(Boolean)
+  const aside = /^(?:我)?(?:不打[断斷]|不用停|别停下?)(?:你|当前任务|制作|现在的工作)?(?:继续)?$/u
+  const prefix = /^(?:我)?(?:只|仅|顺便)?(?:是|想)?(?:询问|了解|问|查|看看)?(?:1?下)?/u
   const subject = /^(?:现在|目前|这会儿|当前|已经)?(?:制作|工作|整体|任务|视频|片子|你)?/u
-  return /^(?:做到哪(?:里|步)?|进展如何|进度怎么样|进度到哪|还要多久|剩多少时间|花了多少(?:钱)?)(?:了|了没)?(?:呢|呀|吗)?[?。!]*$/u
-    .test(message.replace(subject, ''))
+  const metric = /^(?:做到哪(?:里|1?步)?|进展如何|进度(?:怎么样|如何|到哪1?步?)?|还要多久|剩多少时间|花了多少(?:钱)?)(?:了|了没)?(?:呢|呀|吗)?$/u
+  const questions = fragments.filter(part => !aside.test(part))
+  return questions.length > 0 && questions.every(question => metric.test(question.replace(prefix, '').replace(subject, '')))
 }
 
 /** Match the current real card, including explicitly excluded coordinates of that particular episode. */
@@ -331,7 +396,7 @@ export function withinSelection(row: Selection, target: {
     if (row.unit === 'position') {
       const size = target.orderedCards.length
       const matches = (position: number) => value === (position === 1 ? 1 : position === 2 ? (size + 1) / 2 : size)
-      return row.include.some(matches) && !row.exclude.some(matches)
+      return (!row.include.length || row.include.some(matches)) && !row.exclude.some(matches)
     }
   }
   return !!value && (!row.include.length || row.include.includes(value)) && !row.exclude.includes(value)

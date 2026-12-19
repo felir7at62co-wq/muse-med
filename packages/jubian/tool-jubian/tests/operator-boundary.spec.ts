@@ -1,0 +1,98 @@
+import { expect, it } from 'vitest'
+import { narrowPlan, operatorRequest, replacementPack, revisePack, withinSelection } from '../src/operator-boundary.ts'
+import { neutralVideoAssignment } from '../src/episode-order.ts'
+import { physicalShots } from '../src/native.ts'
+import { uniqueShot } from '../src/ordered-cards.ts'
+
+const select = (text: string) => operatorRequest(text.normalize('NFKC'), 'operator')
+const pack = { unit: 'pack' as const, episode: 8, include: [1], exclude: [] }
+const live = { source: 'operator', slices: [pack], missing: false }
+
+it('keeps each operand and its exception attached to the original episode', () => {
+  expect(select('P1和P3请给第8集出视频')?.slices).toEqual([{ ...pack, include: [1, 3] }])
+  expect(select('第8集第1、3张拍成视频，其他卡不要动')?.slices).toEqual([{ ...pack, unit: 'ordinal', include: [1, 3] }])
+  expect(select('请把第8集前2张做成视频，最后给我审片')?.slices).toEqual([{ ...pack, unit: 'ordinal', include: [1, 2] }])
+  expect(select('第8集P2到P4先不做，其余都生成')?.slices).toEqual([{ ...pack, include: [], exclude: [2, 3, 4] }])
+  expect(select('生成EP8-P2，别动其他集')?.slices).toEqual([{ ...pack, include: [2] }])
+  expect(select('生成第8集，其他集先别做')?.slices).toHaveLength(1)
+  expect(select('提交第8集P1；第9集P2出正片')?.slices.map(row => row.include)).toEqual([[1], [2]])
+  expect(select('请送去生成第2、5、8集')?.slices.map(row => row.episode)).toEqual([2, 5, 8])
+  expect(select('生成第8集首张和最后1张')?.slices).toEqual([{ ...pack, unit: 'position', include: [1, 3] }])
+  expect(select('第8集只生成镜头3')?.slices).toEqual([{ ...pack, unit: 'shot', include: [3] }])
+  expect(neutralVideoAssignment('交给同事负责')).toBe(false)
+})
+
+it('cannot infer missing labels, collapse conflicting coordinates or treat a count as permission', () => {
+  for (const invalid of ['生成P2', '生成P2的第8集和第9集', '生成第8集-P1和2和第9集', '生成P1集', '生成第8集到P3',
+    '第8集先暂停P2,生成第9集', '第8集P2和第9集都生成', '第8集P2与第1张都生成', '第8集P2,还有要生成的P2',
+    '生成第8集P1共2包', '生成第8集P1共1包共1包', '生成8集', '生成第8集的包', '生成第8集P1和P3共3包',
+    '生成第8集已暂停，第9集', '生成第8集先暂停，另有第9集', '第8集生成过', '那批卡先生成视频',
+    '生成第8集P2至P1', '生成第8集P2和P2', '生成第8集P1并生成第8集P2', '生成第8集P1，P1先不做',
+    '先生成第8集，至于第9集另议', '只是生成123', '生成第8集，预算上限0元']) {
+    expect(select(invalid), invalid).toBeUndefined()
+  }
+  const prior = { round: 'prepare', episode: 8 }
+  expect(operatorRequest('这批分镜卡就生成视频', 'next', prior)).toMatchObject({ priorRound: prior.round })
+  expect(operatorRequest('只生成P1', 'next', prior)).toMatchObject({ priorRound: prior.round, slices: [pack] })
+  expect(operatorRequest('刚才准备好的卡和第9集都生成', 'next', prior)).toBeUndefined()
+})
+
+it('intersects a continuation with its earlier exclusions, project, pricing and model', () => {
+  const subset = { ...pack, include: [1, 3], exclude: [2] }
+  const all = { ...pack, unit: 'episode' as const, include: [] }
+  const previous = { ...live, slices: [subset], modelId: 'video-a', resolution: '480p', missing: true,
+    batchCeiling: 350, ceiling: 500, episodeCeiling: 400 }
+  const next = { ...live, source: 'later', batchCeiling: 900, ceiling: 400 }
+  expect(narrowPlan(previous, next)).toEqual({ ...previous, source: 'later', ceiling: 400, slices: [{ ...pack, exclude: [2] }] })
+  expect(narrowPlan(previous, { ...live, slices: [all] })?.slices).toEqual([subset])
+  expect(narrowPlan({ ...live, slices: [all] }, live)).toEqual(live)
+  expect(narrowPlan(previous, { ...live, slices: [{ ...pack, include: [], exclude: [3] }] })?.slices)
+    .toEqual([{ ...subset, exclude: [2, 3] }])
+  for (const conflict of [{ project: 9 }, { title: 'other' }, { modelId: 'video-b' }, { resolution: '720p' },
+    { slices: [{ ...pack, episode: 9 }] }, { slices: [{ ...pack, unit: 'shot' as const }] },
+    { slices: [{ ...pack, include: [2] }] }, { slices: [{ ...pack, include: [4] }] },
+    { slices: [{ ...pack, include: [], exclude: [1, 3] }] }]) {
+    expect(narrowPlan(previous, { ...live, ...conflict })).toBeUndefined()
+  }
+  expect(narrowPlan(live, next)).toBeUndefined()
+})
+
+it('amends only an unambiguous live pack and keeps the old task limits', () => {
+  const limited = { ...live, batchCeiling: 220 }
+  expect(revisePack(limited, 'P1先别做,换成P3', 'new')).toEqual({ ...limited, source: 'new', slices: [{ ...pack, include: [3] }] })
+  expect(replacementPack(8, 1, '将P1改成P3')).toBe(3)
+  expect(replacementPack(8, 1, 'P2改成P3')).toBeUndefined()
+  expect(replacementPack(8, 1, '第8集改成P3')).toBe(3)
+  for (const outside of ['改成第9集P2', '改成第8集', '先别改', '换成P1和P2']) {
+    expect(replacementPack(8, 1, outside)).toBeUndefined()
+  }
+  expect(revisePack(live, '改成P2吗?', 'new')).toBeUndefined()
+  for (const stale of [{ ...live, priorRound: 'previous' }, { ...live, slices: [] },
+    { ...live, slices: [pack, { ...pack, episode: 9 }] }, { ...live, slices: [{ ...pack, unit: 'ordinal' as const }] },
+    { ...live, slices: [{ ...pack, include: [] }] }, { ...live, slices: [{ ...pack, include: [1, 2] }] },
+    { ...live, slices: [{ ...pack, exclude: [2] }] }]) {
+    expect(revisePack(stale, '改成P2', 'new')).toBeUndefined()
+  }
+})
+
+it('uses the physical sequence and an independent single-shot proof, not pack numbering', () => {
+  expect(physicalShots(undefined)).toEqual([])
+  expect(physicalShots('第2镜：转身；Shot #7：回头')).toEqual([2, 7])
+  const first = { ...pack, unit: 'position' as const }
+  const target = { orderedCards: [41, 42, 40], storyboardId: 41 }
+  expect(withinSelection(first, {})).toBe(false)
+  expect(withinSelection(first, { ...target, storyboardId: 10 })).toBe(false)
+  expect(withinSelection(first, target)).toBe(true)
+  expect(withinSelection({ ...first, include: [], exclude: [3] }, target)).toBe(true)
+  const shot = { ...pack, unit: 'shot' as const }
+  expect(withinSelection(shot, { shotLabel: 1 })).toBe(false)
+  expect(withinSelection(shot, { shotLabel: 1, shotProof: 'single' })).toBe(true)
+  const card = { scriptId: 91, episodeId: 23, episodeCount: 8, id: 41, storyboardName: 'EP8-P3', sortOrder: 1 }
+  const preview = { ...target, episode: 8, scriptId: 91, providerEpisodeId: 23, projectDir: '.', shotMarkers: [1] }
+  expect(uniqueShot([], { ...preview, episode: null }, [1])).toBeUndefined()
+  expect(uniqueShot([], preview, [1])).toBeUndefined()
+  for (const modelConfig of [undefined, '{', '{}', '{"prompt":"unlabeled"}', '{"prompt":"第2镜"}']) {
+    expect(uniqueShot([{ ...card, modelConfig }], preview, [1])).toBeUndefined()
+  }
+  expect(uniqueShot([{ ...card, modelConfig: '{"prompt":"Shot #1"}' }], preview, [1])).toBe(1)
+})

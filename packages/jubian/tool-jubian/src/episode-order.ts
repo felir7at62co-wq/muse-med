@@ -272,7 +272,16 @@ export function preparationEpisode(text: string) {
   if (!episode || episode.first !== episode.last || episode.only) return
   const remainder = text.replace(subject[0], '').replace(/\s+/gu, '').replace(/[。!]$/u, '')
   const action = /^(?:请|帮我|把|将|先|只|仅)*(?:准备|预览|排好|做)(?:的)?(?:分镜卡?|预览|卡片?|分包|视频包)(?:预览)?(?:[,;](?:先|暂时)?(?:别|不要|不)(?:提交|生成|付费))?$/u
-  return action.test(remainder) ? episode.first : undefined
+  if (action.test(remainder)) return episode.first
+  const request = remainder.split(/[,;。!]+/u).filter(Boolean)
+  const unpaid = /^(?:先|暂时)?(?:不|不要|不用|别)(?:提交|付费|出片|下单|生成视频)$/u
+  const steps = request.filter(clause => !unpaid.test(clause))
+  if (steps.length !== 1) return
+  const task = String(steps[0])
+  const evidence = task.replace(/^(?:请|麻烦|你|帮我|先|就|只|仅|把|将|给我|的)+/u, '')
+    .replace(/(?:全部|所有|整集|的|分镜卡片?|分包|视频包|卡片?)/gu, '')
+  if (!/预览/u.test(evidence) || !/^(?:做|准备|整理|生成|出|预览|好|出来|1下|给我看|看|就行|即可)+$/u.test(evidence)) return
+  return episode.first
 }
 
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
