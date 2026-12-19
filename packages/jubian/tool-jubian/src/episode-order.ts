@@ -49,6 +49,15 @@ export function modifierOnly(context: string): boolean {
 }
 
 /**
+ * Check an imperative whose objects are supplied by an immediately preceding native preparation.
+ * @param text - Complete remaining instruction, without price or model settings.
+ * @returns Whether the user expressly requests video production, with no other qualifier or subject.
+ */
+export function explicitVideoAction(text: string): boolean {
+  return /视频|成片/u.test(text) && isOrder(text.replace(/[。!]$/u, ''), '')
+}
+
+/**
  * Parse an inclusive pack interval attached to one explicit episode, never a count or a list.
  * @param text - Normalized operator message without outer quotation marks.
  * @returns A bounded selection only when the entire instruction is accounted for.

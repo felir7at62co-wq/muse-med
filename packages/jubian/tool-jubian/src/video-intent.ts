@@ -16,7 +16,8 @@ import { z } from 'zod'
 import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
   preparationEpisode } from './episode-order.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
-import { deliveryNote, narrowPlan, operatorBoundary, operatorRequest, preparedSelection, replacementPack, revisePack, statusAside, withinSelection } from './operator-boundary.ts'
+import { deliveryNote, narrowPlan, operatorBoundary, operatorEvidence, operatorProof, preparedSelection, replacementPack,
+  revisePack, statusAside, withinSelection } from './operator-boundary.ts'
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
@@ -79,6 +80,7 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   clarifyCount: z.number().int().positive().nullable().optional(),
   singleCandidate: z.literal(true).optional(),
   boundary: operatorBoundary.optional(),
+  evidence: operatorEvidence.optional(),
   prepared: z.object({ episode: z.number().int().positive(), round: z.string().min(1), targets: operatorBoundary.optional() }).optional(),
   interrupted: z.boolean().optional(),
   startEpisode: z.number().nullable(),
@@ -876,14 +878,14 @@ export function actionState(state: State): State {
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 43,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 44,
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
   apply(state, event): State {
     const seq = event.seq
     if (seq < state.inherited) return state
-    const { singleCandidate: _singleCandidate, prepared: _prepared, boundary: _boundary, ...reset } = state
+    const { singleCandidate: _singleCandidate, prepared: _prepared, boundary: _boundary, evidence: _evidence, ...reset } = state
     if (event.type === 'working-directory/change') return { ...reset, cwd: event.data.cwd, human: false, grant: null, interrupted: false,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
@@ -915,7 +917,7 @@ export const paidVideoIntent = {
     if (preparation) return { ...reset, messageId: event.data.id, grantId: event.data.id,
       human: true, grant: null, clarify: false, clarifyCount: null, interrupted: !!state.grant || state.interrupted,
       startEpisode: null, episodeCount: null, scopeSourceId: null, retainBoundGrant: false,
-      prepared: preparation }
+      prepared: preparation, evidence: { ...operatorProof(text, event.data.id).evidence, missing: ['preparation_only'] } }
     if (blocks.length === 1 && (preservesVideoIntent(text, actionState(state).grant)
       || statusAside(text) && (state.grant || state.boundary || state.prepared))) return state
     if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
@@ -1044,11 +1046,12 @@ export const paidVideoIntent = {
       && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
       && !prior.ordinal && !prior.missingOnly && !state.clarify
     const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
+    const proof = native && (!scope || previous) ? operatorProof(text, event.data.id, prepared) : undefined
     if ((!scope || previous && scope.kind === 'episodes') && (!prior || plain) && !state.excluded.length
       && !state.scopeSourceId && !state.episodeCount && !state.startEpisode && !batch && (!countToReview || counted && prepared?.targets)
       && !state.retainBoundGrant
-      && blocks.length === 1 && !('principal' in event.data.source) && !filteredProposal(text)) {
-      const boundary = operatorRequest(text, event.data.id, prepared)
+      && proof && !filteredProposal(text)) {
+      const { boundary, evidence } = proof
       const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
       if (boundary && (!countToReview || boundary.priorRound)
         && (!state.projectId || !boundary.project || state.projectId === boundary.project)
@@ -1058,19 +1061,20 @@ export const paidVideoIntent = {
         if (related && (continuing || previous.batchCeiling || previous.ceiling || previous.episodeCeiling || previous.missing
           || previous.priorRound || previous.title || previous.modelId || previous.resolution)) {
           const narrowed = narrowPlan(previous, boundary)
-          if (narrowed) return { ...state, boundary: narrowed, messageId: event.data.id }
+          if (narrowed) return { ...state, boundary: narrowed, evidence, messageId: event.data.id }
           return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
         }
         const replacement = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
           && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(prior.first)
         if (!scope && (!prior || replacement || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
-          return { ...reset, boundary, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
+          return { ...reset, boundary, evidence, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
             messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false, clarifyCount: null,
             serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
         }
       }
     }
     return { ...reset, human: true, grant: packOrder ? { ...packOrder, packOrderId: event.data.id } : scope,
+      ...(!scope && proof ? { evidence: proof.boundary ? { ...proof.evidence, missing: ['current_scope' as const] } : proof.evidence } : {}),
       interrupted: !scope && state.grant !== null,
       projectId: brief?.projectId ?? request?.frozen?.scriptId ?? null,
       excluded: production?.excluded ?? (scope ? [] : state.excluded), retainBoundGrant: false,
@@ -1379,12 +1383,14 @@ function latestPreview(root: string, session: string, project: number, card: num
  * @param root - Host ledger root.
  * @param session - Operator session identity.
  * @param target - Validated native preview.
+ * @param round - Optionally require preparation during this original operator turn as well.
  * @returns Whether the private receipt identifies exactly this project directory and preview.
  */
-export async function hasCurrentPreview(root: string, session: string, target: VideoPaymentTarget): Promise<boolean> {
+export async function hasCurrentPreview(root: string, session: string, target: VideoPaymentTarget, round?: string): Promise<boolean> {
   if (!target.storyboardId || !target.key) return false
   const stored = await readFile(latestPreview(root, session, target.scriptId, target.storyboardId), 'utf8').catch(() => null)
   return stored === JSON.stringify([realpathSync.native(target.projectDir), target.key])
+    && (!round || await readFile(receiptPath(root, session, round, target), 'utf8').catch(() => null) === 'prepared')
 }
 
 /** Compare the actual directories used by the operator and a validated preview.

@@ -1226,6 +1226,8 @@ it.each([
   { text: '先帮我把第11集P1下单', selected: [201] },
   { text: '这回请把11集做成片子，配乐我自己来。', selected: [201, 202, 203], multi: true },
   { text: '麻烦把11集P1，12集P2一起生成。', selected: [201, 204], multi: true },
+  { text: '第11集出成片，第12集只生成P2', selected: [201, 202, 203, 204], multi: true },
+  { text: '请给第11集做视频，本次最多6元，做完列出素材清单', selected: [201, 202, 203] },
 ])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi, initial }) => {
   const titles = multi ? { ...scopeCanvas.canvasTitles, 204: 'EP12-P2', 205: 'EP12-P1' } : scopeCanvas.canvasTitles
   const fixture = await host({ ...scopeCanvas, humanRequest: initial ?? '先把预览准备好，不付费', canvasTitles: titles, videoBatchMaxItems: 5 })
@@ -1317,6 +1319,13 @@ it.each(['申请给第11集P1生成视频', '第11集P1只可提交报批，批�
     const plan = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
     const checked = await fixture.invoke({ method: 'check_video_scope', ...item, actions: plan })
     expect(checked.value).not.toHaveProperty('actions.checked_ref')
+    if (humanRequest.startsWith('假如')) {
+      expect(checked.value).toMatchObject({ evidence: { missing: ['immediate_action'],
+        clauses: [{ roles: ['object', 'action', 'condition'] }] } })
+      const source = (checked.value as { evidence: { source: string } }).evidence.source
+      const forged = await fixture.invoke({ method: 'check_video_scope', ...item, actions: { ...plan, evidence_refs: [source + '#1:1'] } })
+      expect(forged.isError).toBe(true)
+    }
     expect(checked.value).not.toMatchObject({ items: [{ status: 'needs_confirmation' }] })
     await fixture.invoke({ method: 'submit_video_batch', video_previews: [item] })
     expect(fixture.paidWrites).toEqual([])
@@ -1460,35 +1469,43 @@ it('structured video actions distinguish an explicit physical shot from a simila
   expect(fixture.paidWrites).toEqual([])
 })
 
-it('structured video actions use original per-card receipts for references and never add a later preview', async () => {
-  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
-  const follow = async (text: string) => {
-    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
-    await fixture.agent.whenIdle()
-  }
-  await follow('先准备第十一集P1和P2的分镜卡预览，不要提交')
-  const prepare = async (card: number) => ({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '2.00',
-    estimate_basis: 'fixture price' })
-  const early = await prepare(201)
-  const unselected = await prepare(203)
-  const blocked = await fixture.invoke({ method: 'submit_video', ...early })
-  expect(blocked.isError).toBe(true)
-  await follow('不打断你，只问一下现在做到哪一步了？')
-  await follow('按刚才准备好的分镜卡，直接生成视频')
-  const later = await prepare(202)
-  const read = (card: number, item: typeof early) => fixture.invoke({ method: 'check_video_scope', ...item,
-    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [card] } })
-  expect((await read(202, later)).value).not.toHaveProperty('actions.checked_ref')
-  expect((await read(203, unselected)).value).not.toHaveProperty('actions.checked_ref')
-  const checked = await read(201, early)
-  expect(checked.value, JSON.stringify(checked.content)).toHaveProperty('actions.checked_ref')
-  expect(checked.value).toMatchObject({ actions: { target_refs: [1] } })
-  const issued = (checked.value as { actions: Record<string, unknown> }).actions
-  expect((await fixture.invoke({ method: 'submit_video', ...early, actions: { ...issued, target_refs: [2] } })).isError).toBe(true)
-  expect(fixture.paidWrites).toEqual([])
-  await fixture.invoke({ method: 'submit_video', ...early, actions: (checked.value as { actions: unknown }).actions })
-  expect(fixture.paidWrites).toEqual([201])
-})
+it.each(['按刚才准备好的分镜卡，直接生成视频', '请直接提交生成视频'])(
+  'structured video actions use original per-card receipts for references and never add a later preview: %s', async (text) => {
+    const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
+    const follow = async (text: string) => {
+      fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await fixture.agent.whenIdle()
+    }
+    await follow('先准备第十一集P1和P2的分镜卡预览，不要提交')
+    const prepare = async (card: number) => ({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '2.00',
+      estimate_basis: 'fixture price' })
+    const early = await prepare(201)
+    const unselected = await prepare(203)
+    const diagnostic = await fixture.invoke({ method: 'check_video_scope', ...early })
+    expect(diagnostic.value).toMatchObject({ evidence: { missing: ['preparation_only'] }, put_sent: false })
+    expect(diagnostic.value).not.toHaveProperty('actions')
+    const blocked = await fixture.invoke({ method: 'submit_video', ...early })
+    expect(blocked.isError).toBe(true)
+    await follow('不打断你，只问一下现在做到哪一步了？')
+    await follow(text)
+    const later = await prepare(202)
+    const read = (card: number, item: typeof early) => fixture.invoke({ method: 'check_video_scope', ...item,
+      actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [card] } })
+    const denied = await read(202, later)
+    expect(denied.value).not.toHaveProperty('actions.checked_ref')
+    expect(denied.value).toMatchObject({ items: [{ prior_receipt: false }] })
+    expect((await read(203, unselected)).value).not.toHaveProperty('actions.checked_ref')
+    const checked = await read(201, early)
+    expect(checked.value, JSON.stringify(checked.content)).toHaveProperty('actions.checked_ref')
+    expect(checked.value).toMatchObject({ actions: { target_refs: [1], evidence_refs: [expect.stringMatching(/#[12]:prior$/u)] },
+      items: [{ prior_receipt: true }], evidence: { missing: [] } })
+    const issued = (checked.value as { actions: Record<string, unknown> }).actions
+    expect((await fixture.invoke({ method: 'submit_video', ...early, actions: { ...issued, target_refs: [2] } })).isError).toBe(true)
+    expect((await fixture.invoke({ method: 'submit_video', ...early, actions: { ...issued, evidence_refs: ['old#1:1'] } })).isError).toBe(true)
+    expect(fixture.paidWrites).toEqual([])
+    await fixture.invoke({ method: 'submit_video', ...early, actions: (checked.value as { actions: unknown }).actions })
+    expect(fixture.paidWrites).toEqual([201])
+  })
 
 it('structured video actions retain the real inventory position rather than the proposed pack number', async () => {
   const fixture = await episodeFixture('第十一集麻烦把中间那张卡生成视频')

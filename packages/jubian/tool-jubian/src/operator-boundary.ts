@@ -1,10 +1,25 @@
 import { z } from 'zod'
-import { conditionalDispatch, modifierOnly, preparationTerms } from './episode-order.ts'
+import { conditionalDispatch, explicitVideoAction, modifierOnly, preparationTerms } from './episode-order.ts'
 
 const positive = z.number().int().positive()
 const coordinate = z.enum(['episode', 'pack', 'ordinal', 'shot', 'position'])
 const slice = z.strictObject({
   episode: positive, unit: coordinate, include: z.array(positive), exclude: z.array(positive),
+})
+
+const gap = z.enum(['preparation_only', 'unsafe_context', 'settings', 'quantity', 'prior_selection', 'coordinates', 'relation',
+  'immediate_action', 'object_limit', 'current_scope'])
+
+/** Read-only clause locations, never the user's text or an independent grant. */
+export const operatorEvidence = z.strictObject({
+  source: z.string(),
+  clauses: z.array(z.strictObject({
+    index: positive,
+    roles: z.array(z.string()),
+    objects: z.array(z.strictObject({ unit: coordinate, values: z.array(positive), negative: z.boolean() })),
+  })),
+  missing: z.array(gap),
+  prior_round: z.string().optional(),
 })
 
 /** Operator-authored constraints, independent of proposed card IDs and their order. */
@@ -256,12 +271,19 @@ function production(part: string) {
   return speech.test(part) || outcome.test(part) || /(?:拍|做|跑|生)(?:出来|起来|成片)|(?:做|跑)(?:1|一)?遍/u.test(part)
 }
 
+function assetReport(part: string) {
+  return reporting.test(part) && productionInput.test(part) && !production(part) && !conditionalDispatch(part)
+    && ![nonOrder, reported, deferred, prospective, mutation, veto, unbound, modal, foreign,
+      /只|仅|先|再|前|后|[款费价钱额]|成本|预览|付|单独|包|镜头/u].some(rule => rule.test(part))
+}
+
 function actionCoordinates(text: string) {
   const requests: string[] = []
   const reports: Group[] = []
   for (const part of text.replace(transition, ',').split(/([,;。!\n])/u)) {
     if (deliveryStage(part.trim())) continue
     const task = part.trim().replace(outputStage, '').replace(afterWork, '')
+    if (requests.some(production) && assetReport(task) && !conditionalDispatch(text)) continue
     if (!reporting.test(task) || !/\d/u.test(task)) {
       requests.push(part)
       continue
@@ -311,7 +333,7 @@ function dispatchEvidence(rest: string, groups: Group[], complementRequired: boo
 const amount = new RegExp(
   /(本集|这集|单集|每集|项目|本次|这次|本轮|这轮|这1?批|本批|整批|新增|本批次)?(?:总计|合计|总)?(?:费用|预算|花费|金额|额度)?/.source
   + /(?:上限|封顶|不(?:得)?超过|最多(?:花|用)?|至多|控制在)(?:为|是|:)?(\d+)(?:\.(\d{1,2}))?(?:元|块钱?)(?:以内)?/.source, 'u')
-const spec = /(?:使用|选用|采用|用|模型[:为]?|按)?(?:([a-z][a-z\d._-]{1,80}?)[\s/、]*)?(\d{3,4}p)(?![a-z\d])/iu
+const spec = /(?:模型[:为]?)?(?:使用|选用|采用|用|按)?(?:([a-z][a-z\d._-]{1,80}?)[\s/、的]*)?(\d{3,4}p)(?![a-z\d])/iu
 const title = /《([^《》\r\n]{1,60})》/u
 const reference = /(?:就?按|照|把|将)?(?:上1轮|刚才|刚刚|先前|上面)(?:已经?|所)?(?:准备|排|预览|选)好?的(?:那|这)?(?:批|些)?(?:分镜卡?|预览|卡片?|分包|视频包|包)?/u
 const pointer = /(?:就?按|照|把|将)?(?:刚才|上面|上1轮|刚刚)?(?:的)?(?:这|那)(?:1?批|些)(?:分镜卡?|预览|卡片?|分包|视频包|包|(?=[,;。!]|$))/u
@@ -361,16 +383,8 @@ export function preparedSelection(text: string, round: string): PreparedSelectio
   return { episode: first.episode, round, targets: { slices, source: round, missing: false } }
 }
 
-/**
- * Compile typed coordinates only from one authentic user event. The proposal can narrow a slice,
- * never supply an episode, undo an exclusion or decide that a question is a purchase.
- * @param instruction - NFKC operator text with Chinese numbers normalized by the Host.
- * @param source - Current operator event ID.
- * @param prepared - Sole immediate free preparation, verified per card at dispatch.
- * @returns A relation keyed by episode, never a product of independent episode and pack lists.
- */
-export function operatorRequest(instruction: string, source: string, prepared?: PreparedSelection): Boundary | undefined {
-  if (!instruction || instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@]/u.test(instruction)) return
+function compileRequest(instruction: string, source: string, prepared?: PreparedSelection): Boundary | z.infer<typeof gap> {
+  if (!instruction || instruction.length > 2048 || /\d\s+\d|[◉◌◍“”"'‘’「」『』<>\x60@]/u.test(instruction)) return 'unsafe_context'
   const normalized = instruction.normalize('NFKC').replace(/(?<=[\p{Script=Han}\d])\s+|\s+(?=[\p{Script=Han}\d])/gu, '')
     .replace(atom, (token: string, start: number, message: string) => {
       if (token !== '1') return token
@@ -378,26 +392,27 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
       return /^(?:起|下(?!单)|遍|并|块儿|次性|边)/u.test(message.slice(start + 1)) ? '' : token
     })
   const settings = readSettings(normalized)
-  if (!settings) return
+  if (!settings) return 'settings'
   const { constraints } = settings
   let text = settings.text.replace(/(?<![最之以])前(\d+)(张(?:分镜卡?|卡片?)?|个分包)/gu, '第1$2至第$1$2')
   const [count, extra] = text.matchAll(quantity)
-  if (extra) return
+  if (extra) return 'quantity'
   const counted = count && /^[这那]/u.test(count[0]) && !text.replace(quantity, '').match(atom)
-  if (counted && !prepared?.targets) return
+  if (counted && !prepared?.targets) return 'prior_selection'
   const anchor = counted ? quantity : reference.test(text) ? reference
     : !/\d集|ep\d/iu.test(text) && pointer.test(text) ? pointer : undefined
-  if (anchor && !prepared) return
-  if (anchor && prepared?.targets) {
-    const referent = text.replace(anchor, '◉').replace(/(?:刚才|刚刚|上面|上1轮)(?:的)?(?=◉)/u, '')
+  if (anchor && !prepared) return 'prior_selection'
+  const implicit = !anchor && prepared?.targets && explicitVideoAction(text.trim())
+  if ((anchor || implicit) && prepared?.targets) {
+    const referent = text.replace(anchor ?? /^/u, '◉').replace(/(?:刚才|刚刚|上面|上1轮)(?:的)?(?=◉)/u, '')
     const { slices } = prepared.targets
     if (prepared.targets.source !== prepared.round || constraints.episodeCeiling && slices.length !== 1
       || count && !matchesCount(slices, count)
-      || /包|卡|镜|段|集/u.test(referent) || !dispatchEvidence(referent, [], false)) return
+      || /包|卡|镜|段|集/u.test(referent) || !dispatchEvidence(referent, [], false)) return 'prior_selection'
     return { source, slices, priorRound: prepared.round, missing: false, ...constraints }
   }
   if (anchor && prepared) text = text.replace(anchor, '第' + String(prepared.episode) + '集')
-  if (/(?:生成|制作|开拍)(?:成片|视频|正片)/u.test(text) || outcome.test(text)) text = text.replace(sourcePhrase, ' ')
+  if (/(?:生成|制作|开拍)(?:成片|视频|正片)|提交生成/u.test(text) || outcome.test(text)) text = text.replace(sourcePhrase, ' ')
   text = text.replace(/(?:按|照|根据)(?:照)?(?:已经?|现有|当前|定稿|原)?(?:定稿)?(?:剧本|脚本)(?:的顺序)?/gu, '')
     .replace(universal, (name: string) => name.replace(/[1一]/u, ''))
     .replace(/无人值守|全自动/gu, '')
@@ -412,24 +427,89 @@ export function operatorRequest(instruction: string, source: string, prepared?: 
     parsed.groups.unshift({ unit: 'episode', values: [prepared.episode], negative: false })
     parsed.rest = '◉' + parsed.rest
   }
-  if (!parsed) return
-  const slices = selections(parsed.groups)
-  if (!slices || constraints.episodeCeiling && slices.length !== 1) return
+  if (!parsed) return 'coordinates'
+  const slices = selections(parsed.groups) ?? independentSubjects(text, parsed.groups)
+  if (!slices || constraints.episodeCeiling && slices.length !== 1) return 'relation'
   const complementRequired = slices.some(row => row.exclude.length && !row.include.length)
-  if (!dispatchEvidence(parsed.rest, parsed.groups, complementRequired)) return
+  if (!dispatchEvidence(parsed.rest, parsed.groups, complementRequired)) return 'immediate_action'
   const constrained = slices.filter(row => row.unit !== 'episode')
   if (/包|分镜|镜头|卡片?|段/u.test(parsed.rest.replace(universal, ''))
-    && !constrained.length) return
-  if (count && !matchesCount(slices, count)) return
-  if ((anchor || relative) && (slices.length !== 1 || slices[0]?.episode !== prepared?.episode)) return
+    && !constrained.length) return 'object_limit'
+  if (count && !matchesCount(slices, count)) return 'quantity'
+  if ((anchor || relative) && (slices.length !== 1 || slices[0]?.episode !== prepared?.episode)) return 'prior_selection'
   const selected = { source, slices, missing: fill, ...constraints,
     ...(parsed.heldEpisodes.length ? { heldEpisodes: parsed.heldEpisodes } : {}),
     ...((anchor || relative) && prepared ? { priorRound: prepared.round } : {}) }
   if (relative && prepared.targets) {
-    if (prepared.targets.slices.length !== 1) return
-    return narrowPlan({ ...selected, slices: prepared.targets.slices }, selected)
+    if (prepared.targets.slices.length !== 1) return 'prior_selection'
+    return narrowPlan({ ...selected, slices: prepared.targets.slices }, selected) ?? 'prior_selection'
   }
   return selected
+}
+
+function independentSubjects(text: string, groups: Group[]) {
+  if (groups.some(group => group.negative) || conditionalDispatch(text)) return
+  const parts = text.split(/[,;。!\n]+/u).map(part => part.trim()).filter(Boolean)
+  if (parts.length < 2) return
+  const [shared, extra] = parts.filter(explicitVideoAction)
+  if (extra) return
+  const subjects = new Map<number, Selection>()
+  for (const part of parts) {
+    if (part === shared) continue
+    const local = groupsOf(part)
+    if (!local || /包|分镜|镜头|卡片?|段/u.test(local.rest.replace(universal, ''))) return
+    if (shared ? !modifierOnly(local.rest.replace(/[◉◌的]/gu, ' ')) : !dispatchEvidence(local.rest, local.groups, false)) return
+    const rows = selections(local.groups)
+    if (!rows || rows.length !== 1 || !rows[0] || subjects.has(rows[0].episode)) return
+    subjects.set(rows[0].episode, rows[0])
+  }
+  return [...subjects.values()]
+}
+
+/**
+ * Compile typed coordinates only from one authentic user event. The proposal can narrow a slice,
+ * never supply an episode, undo an exclusion or decide that a question is a purchase.
+ * @param instruction - NFKC operator text with Chinese numbers normalized by the Host.
+ * @param source - Current operator event ID.
+ * @param prepared - Sole immediate free preparation, verified per card at dispatch.
+ * @returns A relation keyed by episode, never a product of independent episode and pack lists.
+ */
+export function operatorRequest(instruction: string, source: string, prepared?: PreparedSelection): Boundary | undefined {
+  const result = compileRequest(instruction, source, prepared)
+  return typeof result === 'string' ? undefined : result
+}
+
+function locateClause(part: string, index: number) {
+  const roles = []
+  const normalized = readSettings(part)?.text ?? part
+  const parsed = groupsOf(normalized)
+  const objects = parsed?.groups ?? []
+  if (objects.length) roles.push('object')
+  if (production(normalized) && !deliveryStage(normalized)) roles.push('action')
+  if (objects.some(group => group.negative) || veto.test(normalized)) roles.push('restriction')
+  if (conditionalDispatch(part) || deferred.test(part) || prospective.test(part)) roles.push('condition')
+  if (reporting.test(part) || nonOrder.test(part) || reported.test(part)) roles.push('read_or_quote')
+  if (normalized !== part) roles.push('settings')
+  return { index: index + 1, roles, objects }
+}
+
+/**
+ * Locate operator terms even on failure. Only the complete event may create a boundary.
+ * @param instruction - Normalized text from the native operator event.
+ * @param source - Event ID supplied by the host.
+ * @param prepared - Most recent preparation, still subject to per-key receipt checks.
+ * @returns Enforceable limits if any, and a separate read-only map for grounding the proposal.
+ */
+export function operatorProof(instruction: string, source: string, prepared?: PreparedSelection): {
+  boundary: Boundary | undefined
+  evidence: z.infer<typeof operatorEvidence>
+} {
+  const result = compileRequest(instruction, source, prepared)
+  const clauses = instruction.length > 2048 ? [] : instruction.split(/[,;。!\n]+/u)
+    .map(part => part.replace(/\s+/gu, '')).filter(Boolean).map(locateClause)
+  const evidence = { source, clauses, ...(prepared ? { prior_round: prepared.round } : {}) }
+  if (typeof result === 'string') return { boundary: undefined, evidence: { ...evidence, missing: [result] } }
+  return { boundary: result, evidence: { ...evidence, missing: [] } }
 }
 
 /**

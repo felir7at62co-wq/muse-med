@@ -6,7 +6,7 @@ import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-a
 import { z } from 'zod'
 import { budgetCents } from './budget.ts'
 import { previewEpisode, type FrozenBatchItem } from './native.ts'
-import { operatorBoundary } from './operator-boundary.ts'
+import { operatorBoundary, type operatorEvidence } from './operator-boundary.ts'
 import { estimatedCostReservation } from './write.ts'
 import { assertProposalExposure } from './request-exposure.ts'
 
@@ -17,6 +17,7 @@ const proposal = z.strictObject({
   include: z.array(id).nonempty(),
   exclude: z.array(id).optional(),
   target_refs: z.array(id).optional(),
+  evidence_refs: z.array(z.string().min(1)).optional(),
   max_cents: id.optional(),
   checked_ref: z.string().regex(/^[a-f0-9]{64}$/u).optional(),
 })
@@ -32,6 +33,8 @@ export const videoActionArgument = {
     exclude: { type: 'array', items: { type: 'integer' }, description: '从候选中排除的分镜卡 ID。' },
     target_refs: { type: 'array', items: { type: 'integer' },
       description: '由宿主按 include 顺序签回的原任务目标序号。首次不填，重检和提交原样带回，不可用卡号或包号代替。' },
+    evidence_refs: { type: 'array', items: { type: 'string' },
+      description: '可选，按选中原预览顺序关联 evidence：事件ID#动作分句号:对象分句号（上轮用 prior），从1开始。首次可省略，提交原样带回，不能用引用解除限制。' },
     max_cents: { type: 'integer', description: '可选：本组新增报价合计的额外上限（人民币分），不能提高用户或项目限额。' },
     checked_ref: { type: 'string', description: '提交时原样携带检查结果，不自填。' },
   },
@@ -46,6 +49,22 @@ interface CheckedVideoPlan {
   actions: z.infer<typeof proposal> & { checked_ref: string }
 }
 
+function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.infer<typeof operatorBoundary>, refs: number[]) {
+  const actions = evidence.clauses.filter(part => part.roles.includes('action'))
+  const links: string[] = []
+  for (const ref of refs) {
+    const episode = boundary.slices[ref - 1]?.episode
+    if (!episode) return
+    const subjects = evidence.clauses.filter(part => part.objects.some(group =>
+      !group.negative && group.unit === 'episode' && group.values.includes(episode)))
+    const subject = subjects.length === 1 ? subjects[0] : undefined
+    const action = subject?.roles.includes('action') ? subject : actions.length === 1 ? actions[0] : undefined
+    if (!action || !subject && !boundary.priorRound) return
+    links.push(evidence.source + '#' + String(action.index) + ':' + String(subject?.index ?? 'prior'))
+  }
+  return links
+}
+
 /**
  * Join the model's proposal to the Host's live operator turn and original previews.
  * @param raw - Untrusted tool argument.
@@ -54,11 +73,12 @@ interface CheckedVideoPlan {
  * @param submitting - Require an exact echo of the checked subset at dispatch.
  * @param loadOccupied - Read-only reconciliation for a fill-only request, before pricing the missing subset.
  * @param boundary - Host-projected terms of the original operator event, including any earlier preparation.
+ * @param evidence - Host-only source locations for the effective turn. Locations never widen a boundary.
  * @returns Checked subset and a deterministic change detector, never a payment grant.
  */
 export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[], source: readonly [string, string], submitting: boolean,
   loadOccupied: (included: FrozenBatchItem[]) => Promise<ReadonlySet<number>>,
-  boundary?: z.infer<typeof operatorBoundary>): Promise<CheckedVideoPlan> {
+  boundary?: z.infer<typeof operatorBoundary>, evidence?: z.infer<typeof operatorEvidence>): Promise<CheckedVideoPlan> {
   const parsed = proposal.safeParse(raw)
   if (!parsed.success) invalid('操作提案字段不完整或不支持。')
   const { operation, script_id, include, exclude = [], max_cents, checked_ref } = parsed.data
@@ -93,8 +113,14 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   if (parsed.data.target_refs && JSON.stringify(parsed.data.target_refs) !== JSON.stringify(refs)) {
     invalid('所引用的目标与当前任务或分镜顺序不一致。请核对当前会话的原始选择。')
   }
+  const links = refs && evidence?.source === source[1] && !evidence.missing.length
+    ? locateActions(evidence, scope, refs) : undefined
+  if (parsed.data.evidence_refs && JSON.stringify(parsed.data.evidence_refs) !== JSON.stringify(links)) {
+    invalid('动作与对象没有对应当前用户事件，不能用旧引用或局部原话代替本轮要求。')
+  }
   const binding = { operation, script_id, include: ids, ...(omitted.length ? { exclude: omitted } : {}),
     ...(refs ? { target_refs: refs } : {}),
+    ...(links ? { evidence_refs: links } : {}),
     ...(max_cents === undefined ? {} : { max_cents }) }
   const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts, scope])).digest('hex')
   if (submitting && !checked_ref || checked_ref && checked_ref !== fingerprint) {

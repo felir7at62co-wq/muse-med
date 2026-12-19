@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { narrowPlan, operatorRequest, preparedSelection, replacementPack, revisePack, withinSelection } from '../src/operator-boundary.ts'
+import { narrowPlan, operatorProof, operatorRequest, preparedSelection, replacementPack, revisePack, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
 import { uniqueShot } from '../src/ordered-cards.ts'
@@ -7,6 +7,35 @@ import { uniqueShot } from '../src/ordered-cards.ts'
 const select = (text: string) => operatorRequest(text.normalize('NFKC'), 'operator')
 const pack = { unit: 'pack' as const, episode: 8, include: [1], exclude: [] }
 const live = { source: 'operator', slices: [pack], missing: false }
+
+it('locates operator clauses and limits independently of the proposed card list', () => {
+  const proof = operatorProof('第8集视频请生成,另列出涉及的道具素材清单,本次最多6元', 'turn')
+  expect(proof.boundary).toMatchObject({ batchCeiling: 600, slices: [{ episode: 8, unit: 'episode' }] })
+  expect(proof.evidence.clauses).toMatchObject([
+    { index: 1, roles: ['object', 'action'] }, { index: 2, roles: ['read_or_quote'] }, { index: 3, roles: ['settings'] },
+  ])
+  const blocked = operatorProof('等我批准才生成第8集,跳过P2,列出素材清单', 'new')
+  expect(blocked.boundary).toBeUndefined()
+  expect(blocked.evidence.clauses[0]?.roles).toContain('condition')
+  expect(blocked.evidence.clauses[1]?.roles).toContain('restriction')
+  expect(blocked.evidence.missing).toEqual(['immediate_action'])
+  expect(operatorProof('《'.repeat(2049), 'limit').evidence.clauses).toEqual([])
+  expect(select('把第8、10和12集做成正片')?.slices.map(row => row.episode)).toEqual([8, 10, 12])
+  expect(select('再加12集做成正片')).toBeUndefined()
+  expect(select('第8集的模型用 happywan 的 480p，按现有素材和声线提交生成')).toMatchObject({
+    modelId: 'happywan', resolution: '480p',
+  })
+  expect(select('生成第8集，列出素材成本')).toBeUndefined()
+  expect(select('第8集出成片，第9集只生成P2')?.slices).toEqual([
+    { episode: 8, unit: 'episode', include: [], exclude: [] }, { ...pack, episode: 9, include: [2] },
+  ])
+  expect(select('第8集出成片，生成第8集P2')).toBeUndefined()
+  expect(select('第8集P1，第9集，请直接生成视频')?.slices).toEqual([pack, { episode: 9, unit: 'episode', include: [], exclude: [] }])
+  expect(select('第8集P1，第9集，生成视频，提交视频')).toBeUndefined()
+  expect(select('第8集P1，第9集只预览，生成视频')).toBeUndefined()
+  expect(select('第8集生成包，第9集生成P2')).toBeUndefined()
+  expect(select('第8集出成片，等确认再生成第9集P2')).toBeUndefined()
+})
 
 it('keeps each operand and its exception attached to the original episode', () => {
   expect(select('P1和P3请给第8集出视频')?.slices).toEqual([{ ...pack, include: [1, 3] }])

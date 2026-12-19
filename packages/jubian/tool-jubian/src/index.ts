@@ -1543,7 +1543,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
       + (config.requireVideoIntent
         ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
-          + '按用户原话、真实卡与镜头提出 actions：选子集、排除或只补缺时，先用 check_video_scope 核对。宿主按原请求、上一轮准备回执与实际卡生成 target_refs；只按返回的 actions 与选中原预览提交，缺证据先查单并补齐，不重编引用。镜号不等于包号。勿要求固定口令，勿用自己的改写代替用户授权。'
+          + '按用户原话、真实卡与镜头提出 actions，用 check_video_scope 核对。evidence 按原句分段定位动作、对象、限制与缺项，不是许可。'
+          + '上轮指代核对 prior_receipt。宿主按实际卡返回 target_refs 和可核实的 evidence_refs；只用返回的 actions 与选中原预览提交，缺证据先查单，不重编引用。镜号不等于包号。勿要求固定口令，勿用自己的改写代替用户授权。'
           + 'covered 只代表制作范围匹配；新预览核价后按原键提交，曾发送或订单不明先只读对账；handoff_required 仅可回传原预览，workspace_required 需回原工作区。子会话回报不是用户授权。'
           + 'needs_confirmation 时仅对确实要求生成的预览按返回说明汇总确认。'
           + '仅指定张数时先收齐同项目的原预览和原键，再一次提交整批确认费用。缺项免费准备，不逐张索要口令。'
@@ -1664,6 +1665,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const intent = operatorIntent()
         const snapshot = agent && intent?.stateOf(agent.session)
         const current = original.actions && snapshot ? actionState(snapshot) : snapshot
+        const evidence = current?.evidence?.source === current?.messageId ? current?.evidence : undefined
         const activeInstruction = () => !!agent && !!current?.messageId && !pendingOperator(agent)
           && intent?.stateOf(agent.session).messageId === current.messageId
         const ensureCurrent = () => {
@@ -1740,7 +1742,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const origin: [string, string] = [agent.id, current.messageId]
           actionPlan = await checkedVideoActions(original.actions, cards, origin, submitting,
             selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
-            current.boundary?.source === current.messageId ? current.boundary : undefined)
+            current.boundary?.source === current.messageId ? current.boundary : undefined, evidence)
           if (missingOnly && actionPlan.actions.operation !== 'fill_missing') {
             throw new JubianError('INVALID_ARGUMENT', '用户限定只补缺，不能改为普通生成。先按原键查单。')
           }
@@ -1821,6 +1823,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             let target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
             const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
               storyboard_id: pack.preview.storyboardId, episode: target.episode,
+              ...(agent && evidence?.prior_round && input.method === 'check_video_scope'
+                ? { prior_receipt: await hasCurrentPreview(ledger.root, agent.id, target, evidence.prior_round) } : {}),
               ...(inspectOwner ? { can_submit_here: false } : {}),
               ...(shot ? { shot_scope: { requested: shot, pack: target.pack, preview_markers: target.shotMarkers ?? [] } } : {}) }
             if (!intent || !agent) return { ...identity, status: 'unavailable',
@@ -1957,6 +1961,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             idempotency_key: requireKey(input.idempotency_key), estimated_cost_cny: input.estimated_cost_cny,
             estimate_basis: input.estimate_basis }]
           const scopes = await inspectScopes(items)
+          const trace = evidence && activeInstruction() ? { evidence } : {}
           const covered = scopes.filter(item => item.status === 'covered')
           const grant = current?.grant
           if (grant?.kind === 'episodes' && (grant.maxCents || grant.currentEpisodeCap) && covered.length) {
@@ -1990,7 +1995,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           if (actionPlan && activeInstruction() && scopes.every(item => item.status === 'covered'
             || item.status === 'needs_confirmation' || item.status === 'handoff_required' && 'scope_status' in item && item.scope_status === 'covered')) {
-            return { items: scopes, put_sent: false, actions: actionPlan.actions,
+            return { items: scopes, put_sent: false, ...trace, actions: actionPlan.actions,
               selection: { idempotency_keys: scopes.map(item => item.idempotency_key) },
               next: '只按 selection 内的原键、原预览和原报价继续，带回 actions。子会话仅回传；状态不明先查单。' }
           }
@@ -2002,7 +2007,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               idempotency_keys: covered.map(item => item.idempotency_key) },
             next: '核对目标卡版本和原单，仅按 selection 内的原键继续，其他卡保留预览。' }
           }
-          return { items: scopes, put_sent: false,
+          if (trace.evidence && scopes.some(item => item.status === 'not_covered')) {
+            const missing = trace.evidence.missing.length ? trace.evidence.missing : ['card_or_receipt']
+            return { items: scopes, put_sent: false, evidence: { ...trace.evidence, missing },
+              next: '未取得可执行范围。对照 evidence.clauses 的动作和对象，先核对原单、版本、上轮回执和缺项。'
+                + '询价、引用、附条件、暂停或否定不得发单；确有生成要求且仍有歧义时只澄清缺项，不要求改口。' }
+          }
+          return { items: scopes, put_sent: false, ...trace,
             ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable') ? { next: PAID_ROUTE_STOP } : {}) }
         }
         if (propose) {
