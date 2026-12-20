@@ -21,7 +21,14 @@ const modifier = new RegExp([
   /\b(?:please|just|now|only|for me|automatically|video|videos)\b/.source,
 ].join('|'), 'iyu')
 
-function isOrder(prefix: string, suffix: string): boolean {
+/**
+ * Validate the complete predicate around an independently identified object.
+ * @param prefix - Original words before the object.
+ * @param suffix - Original words after the object.
+ * @param expected - Exact action count, zero for modifiers alone.
+ * @returns Whether both sides are accounted for without inventing an action.
+ */
+export function isOrder(prefix: string, suffix: string, expected = 1): boolean {
   let actions = 0
   for (const fragment of [prefix, suffix]) {
     let offset = 0
@@ -36,7 +43,25 @@ function isOrder(prefix: string, suffix: string): boolean {
       else return false
     }
   }
-  return actions === 1
+  return actions === expected
+}
+
+/**
+ * Identify a coordinated object with no predicate of its own.
+ * @param context - Words left around independently verified operands and their conjunctions.
+ * @returns True only when the complete phrase consists of ordinary request modifiers.
+ */
+export function modifierOnly(context: string): boolean {
+  return isOrder(context, '', 0)
+}
+
+/**
+ * Check an imperative whose objects are supplied by an immediately preceding native preparation.
+ * @param text - Complete remaining instruction, without price or model settings.
+ * @returns Whether the user expressly requests video production, with no other qualifier or subject.
+ */
+export function explicitVideoAction(text: string): boolean {
+  return /视频|成片/u.test(text) && isOrder(text.replace(/[。!]$/u, ''), '')
 }
 
 /**
@@ -238,18 +263,115 @@ export function dispatchOrder(text: string, currentEpisode?: number): DispatchOr
     || result.review && (result.model || result.maxCents || result.selection.pack !== null)) return
   return result
 }
+
+const awaitingApproval = /申请|报[请批备]|审[批签]|待批|获批|批复|批[准示下完好过]|审核后|通过后|签字|批了|方[可能]|许可后|审批|审完|批下来|办完手续/u
+const condition = /只有|等|待|须|得先|要先|确认|核准|同意|通过|审核|验收|复核|核对|允许|授权|完成|就绪|到位|合格|准备好|齐了/u
+const consequence = /才|之后|后再|再(?:开始|让|把|做|提|生|拍|跑)|方可|就(?:提交|生成|制作|开拍)/u
+const depends = new RegExp('(?:' + condition.source + ').{0,32}(?:' + consequence.source + ')', 'u')
+
+/**
+ * Recognize discourse which does not instruct the Host to place a new order.
+ * @param text - Operator text before any order is admitted.
+ * @returns Whether execution is conditional or reported rather than immediate.
+ */
+export function conditionalDispatch(text: string): boolean {
+  return awaitingApproval.test(text) || depends.test(text)
+    || /若|假设|假如|如果|前提|除非|取决于|看情况|有条件|(?:等|待)(?:我|他|她|你|领导|通知|回复|确认)/u.test(text)
+    || /(?:批准|确认|通知|同意|审核|验收|签字|回复|核实|检查|完成|齐了?|成功|没问题)(?:以后|后|才|再|了就)/u.test(text)
+    || /本来|原本|曾经|举例|示例|转述|说过|提过|提到|原话|文档里|讨论|上一轮|上1轮|之前说|昨天|当时|过去|历史/u.test(text)
+}
+
+function reportedOrConditional(text: string) {
+  if (conditionalDispatch(text)) return true
+  return /[?？“”"'‘’「」『』<>《》\x60]|原话|转述|举例|例如|意思|之前|上次|昨天|刚才|过去|已经|曾经|刚刚|历史|原来|发过|说过|写过|记录|演示|说明|听说/u.test(text)
+    || /前提|假|倘|如果|要是|除非|只要.+就|1旦|一旦|等到|等下|稍后|以后再|之后再|后才|再说|考虑|先看看|打算|计划|能不能|怎么|如何|能否|可否|可能|应该|是否|能吗|行吗|对吗|了吗|没有/u.test(text)
+    || /\b(?:if|unless|once|when|would|could|said|did|was|previous|earlier|history|example|later|before|after)\b/iu.test(text)
+}
+
+/**
+ * Recognize an episode requested for free preparation, never authority to submit it.
+ * @param text - Original normalized user message.
+ * @returns One explicit episode, without implied subsets or conditions.
+ */
+export function preparationEpisode(text: string): number | undefined {
+  if (text.length > 4096) return
+  const subject = chinese.exec(text) ?? english.exec(text)
+  if (!subject) return
+  const episode = episodeOrder(subject[0], 'limit')
+  if (!episode || episode.first !== episode.last || episode.only) return
+  const remainder = text.replace(subject[0], '').replace(/\s+/gu, '').replace(/[。!]$/u, '')
+  return preparationTerms(remainder) ? episode.first : undefined
+}
+
+/**
+ * Recognize free preparation independently of the number and layout of the selected cards.
+ * @param remainder - Operator request with only the verified coordinates removed.
+ * @returns Whether the remaining instructions describe preparation only.
+ */
+export function preparationTerms(remainder: string): boolean {
+  const action = /^(?:请|帮我|把|将|先|只|仅)*(?:准备|预览|排好|做)(?:的)?(?:分镜卡?|预览|卡片?|分包|视频包)(?:预览)?(?:[,;](?:先|暂时)?(?:别|不要|不)(?:提交|生成|付费))?$/u
+  if (action.test(remainder)) return true
+  const request = remainder.split(/[,;。!]+/u).filter(Boolean)
+  const unpaid = /^(?:先|暂时?)?(?:不|不要|不用|别)(?:提交|付费|出片|下单|生成视频)$/u
+  const steps = request.filter(clause => !unpaid.test(clause))
+  if (steps.length !== 1) return false
+  const task = String(steps[0]).replace(/(?:分镜(?:卡片?)?(?:视频)?|视频)(?=预览)/gu, '')
+  const evidence = task.replace(/^(?:请|麻烦|你|帮我|先|就|只|仅|把|将|给我|的)+/u, '')
+    .replace(/(?:全部|所有|整集|的|分镜卡片?|分包|视频包|卡片?)/gu, '')
+  return /预览/u.test(evidence) && /^(?:做|准备|整理|生成|出|预览|好|出来|1下|给我看|看|就行|即可)+$/u.test(evidence)
+}
+
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
+const deferred = /^(?:先)?(?:稍后|以后|之后|晚点)?再(?:说|做|定|安排|决定)$/u
 const hold = /^(?:都)?(?:先|暂时|暂且)?(?:(?:别|不|不要|不用|勿)(?:动|做|生成|提交|开工|制作|跑)|暂缓|放着|等我(?:说|确认|通知)|只(?:更新|改|修改)(?:视频包|分镜))$/u
 const namedHold = /^(?:(?:先|暂时)?(?:别|不要|不用)(?:做|生成|提交|制作)第(\d+)集|第?(\d+)集(?:以后|之后)(.+))$/u
+
+/**
+ * Distinguish a restriction on the other episodes from a prerequisite for this one.
+ * @param restriction - One compact clause without the requested episode.
+ * @returns Whether the entire clause leaves the remaining episodes on hold.
+ */
+export function holdsOtherEpisodes(restriction: string): boolean {
+  const other = otherEpisodes.exec(restriction)
+  if (!other) return /^(?:先)?(?:别|不要|不用)(?:生成|动|做|提交)后面的(?:集数)?$/u.test(restriction)
+  const plan = restriction.slice(other[0].length)
+  const later = plan.indexOf('再')
+  return hold.test(plan) || deferred.test(plan)
+    || later > 0 && hold.test(plan.slice(0, later)) && deferred.test(plan.slice(later))
+}
+
+const trialPurpose = /^(?:我)?(?:想|希望|为了)(?:先)?看(?:看|1?下)?(?:成片|视频)?效果$/u
+
+function trialHold(clause: string) {
+  const relative = clause.replace(/^(后面|后续|后边|剩下|余下)的?共?[1-9]\d*集/u, '$1集')
+  return holdsOtherEpisodes(relative) || otherEpisodes.test(relative)
+    && /^等我看完(?:再说|再定|再决定)$/u.test(relative.replace(otherEpisodes, ''))
+}
+
+/**
+ * Separate the purpose of viewing the output from a hold on the other episodes.
+ * @param text - Complete normalized operator turn.
+ * @returns The original single-episode order only if every other clause has an independent role.
+ */
+export function trialSubject(text: string): string | undefined {
+  if (text.length > 4096 || /\d\s+\d/u.test(text)) return
+  const parts = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+  const foreground = parts.filter(part => !trialHold(part))
+  if (foreground.length === parts.length) return
+  const active = foreground.filter(part => !trialPurpose.test(part))
+  const subject = active.join(',').replace(trialResult, '').replace(/(?:给|让)我看$/u, '')
+    .replace(/试(?=做|生成|制作)/u, '').replace(/(?:做成|出)(?=视频|成片)/u, '制作').replace(/(?:就行|即可)$/u, '')
+  if (!/^[^\d,]*第\d+集[^\d,]*$/u.test(subject)) return
+  const target = episodeOrder(subject)
+  if (target && target.first === target.last) return subject
+}
 
 function trialRequest(order: string): string {
   const tail = /[,;。\n]([^,;。\n]+)$/u.exec(order)
   if (!tail) return order
   const subject = order.slice(0, tail.index).trim()
   const restriction = String(tail[1]).replace(/\s+/gu, '')
-  const other = otherEpisodes.exec(restriction)
-  if (other && hold.test(restriction.slice(other[0].length))
-    || /^(?:先)?(?:别|不要|不用)(?:生成|动|做|提交)后面的(?:集数)?$/u.test(restriction)) return subject
+  if (holdsOtherEpisodes(restriction)) return subject
   const named = namedHold.exec(restriction)
   if (!named) return order
   const target = chinese.exec(subject)
@@ -324,6 +446,8 @@ export function canProposeVideoBatch(instruction: string): boolean {
 }
 
 function allowsVideoProposal(text: string): boolean {
+  if (reportedOrConditional(text)) return false
+  if (/同事|别人|其他人|交给|负责/u.test(text)) return false
   if (chinese.test(text) && /包|镜|卡|段/u.test(text)) return false
   if (/排除|跳过|略过|除开|除了|除外|扣掉|去掉|跳掉|避开|余下|其余|剩下|首包|末包|最后|头\d|中间|暂缓|不含|仅限|之外/iu.test(text)) return false
   if (/以内|封顶|扣款|花费|付款|付费|总额|\d+分(?:$|[^\p{L}])/iu.test(text)) return false

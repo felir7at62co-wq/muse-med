@@ -1,6 +1,38 @@
 /** Resolve card ordinals from a complete provider inventory, independently of pack and physical shot numbers. */
 import { nativeEpisodeScope } from '@deepseek-ai/dsh-jubian-api'
-import { namedVideoPack } from './native.ts'
+import { namedVideoPack, physicalShots } from './native.ts'
+import type { VideoPaymentTarget } from './video-intent.ts'
+
+/**
+ * Find an unambiguous shot on a live canvas without treating a pack suffix as a shot.
+ * @param rows - The complete project inventory.
+ * @param target - Original preview with independent provider episode identity.
+ * @param requested - Physical shot numbers in the operator request.
+ * @returns The one matching physical number, never a guessed pack.
+ */
+export function uniqueShot(rows: readonly Record<string, unknown>[], target: VideoPaymentTarget,
+  requested: readonly number[]): number | undefined {
+  if (!target.episode || !target.storyboardId || !target.providerEpisodeId || target.shotLabel) return
+  const matches = target.shotMarkers?.filter(marker => requested.includes(marker))
+  const marker = matches?.[0]
+  if (!marker || matches.length !== 1) return
+  const cards = orderedCards(rows, target.scriptId, target.episode, target.providerEpisodeId)
+  if (!cards?.includes(target.storyboardId)) return
+  const byId = new Map(rows.map(row => [Number(row.id), row]))
+  for (const card of cards) {
+    const raw = byId.get(card)?.modelConfig
+    if (typeof raw !== 'string') return
+    let config: unknown
+    try { config = JSON.parse(raw) } catch { return }
+    if (!config || typeof config !== 'object' || !('prompt' in config) || typeof config.prompt !== 'string') return
+    const markers = physicalShots(config.prompt)
+    if (!markers.length || !/^\s*(?:第\s*\d+\s*镜|(?:镜头|shot)\s*#?\s*\d+)/iu.test(config.prompt)) return
+    if (card === target.storyboardId) {
+      if (JSON.stringify(markers) !== JSON.stringify(target.shotMarkers)) return
+    } else if (markers.includes(marker)) return
+  }
+  return marker
+}
 
 function inventoryInteger(value: unknown, minimum = 1): number | undefined {
   const parsed = typeof value === 'string' && /^(?:0|[1-9]\d*)$/u.test(value) ? Number(value) : value

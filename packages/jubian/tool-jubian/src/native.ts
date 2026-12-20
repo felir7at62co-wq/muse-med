@@ -21,7 +21,7 @@
  */
 import { sameVideoProjectDirectory, type AssertVideoPaymentIntent, type VideoPaymentTarget } from './video-intent.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
-import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
+import { hasPromptSpeech, matchesAttachedVoice, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { assertAudioNotHeld } from './audio-source.ts'
 import { referenceAudioWarnings } from './audio-readback.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
@@ -174,11 +174,26 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
   return Number.isSafeInteger(pack) && pack > 0 ? { episode, pack } : { episode: null }
 }
 
-function previewEpisode(payload: Record<string, unknown>) {
+/**
+ * Read the episode without treating a pack number as an episode or a physical shot.
+ * @param payload - Frozen provider storyboard.
+ * @returns Episode identity and optional pack number, or a null episode when unresolved.
+ */
+export function previewEpisode(payload: Record<string, unknown>): { episode: number | null; pack?: number } {
   const name = payload.storyboardName
   if (typeof name !== 'string' || !/^分镜\s*0*[1-9]\d*$/u.test(name)) return namedVideoPack(name)
   const { episodeCount, episodeId } = nativeEpisodeScope(payload)
   return { episode: episodeId && episodeCount ? episodeCount : null }
+}
+
+/** Inspect numbered physical shots, not the pack suffix on a card title.
+ * @param prompt - Prompt read from a storyboard version.
+ * @returns The markers in the order they occur.
+ */
+export function physicalShots(prompt: unknown): number[] {
+  return typeof prompt === 'string'
+    ? Array.from(prompt.matchAll(/(?:第\s*(\d+)\s*镜(?:头)?|(?:镜头|shot)\s*#?\s*(\d+))/giu),
+      marker => Number(marker[1] ?? marker[2])) : []
 }
 
 /** Read the addressed video job identity from a validated frozen preview.
@@ -198,12 +213,11 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
       ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
   const shot = /^(?:第\d+集[-_ ]?第(\d+)镜|分镜\s*(\d+))$/u.exec(String(preview.payload.storyboardName))
   const label = shot && Number(shot[1] ?? shot[2])
-  const markers = typeof config.prompt === 'string'
-    ? Array.from(config.prompt.matchAll(/(?:第\s*(\d+)\s*镜(?:头)?|(?:镜头|shot)\s*#?\s*(\d+))/giu),
-      marker => Number(marker[1] ?? marker[2])) : []
+  const markers = physicalShots(config.prompt)
   const episode = previewEpisode(preview.payload)
   const provider = nativeEpisodeScope(preview.payload)
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+    verifyVoice: async (name, receipt) => matchesAttachedVoice(preview, await readVoiceCharacters(projectDir), name, receipt),
     providerEpisodeId: provider.episodeCount === episode.episode ? provider.episodeId : null,
     ...(label ? { shotLabel: label, singleShot: markers.length === 1 && markers[0] === label } : {}),
     ...(markers.length ? { shotMarkers: markers } : {}),
@@ -1577,7 +1591,40 @@ VideoBatchOptions {
   return { concurrency, maxItems }
 }
 
-interface FrozenBatchItem extends VideoBatchItem { preview: NativeVideoPreview; beforeTaskIds: string[] }
+/** A canonical batch entry after validating the physical file, project and original key. */
+export interface FrozenBatchItem extends VideoBatchItem { preview: NativeVideoPreview; beforeTaskIds: string[] }
+
+/**
+ * Exclude any card with local exposure or related platform history, including inconclusive orders.
+ * @param client - Current provider connection.
+ * @param ledger - Original local write ledger.
+ * @param items - Distinct validated previews from one project.
+ * @param signal - Active read-only check.
+ * @param concurrency - Configured bound for task detail reads.
+ * @returns Occupied card IDs; absence here never replaces the final preflight.
+ */
+export async function occupiedVideoCards(client: JubianClient, ledger: JubianLedger, items: readonly FrozenBatchItem[],
+  signal: AbortSignal, concurrency: number): Promise<ReadonlySet<number>> {
+  const scriptId = need(items[0]).preview.scriptId
+  const occupied = new Set<number>()
+  for (const row of await ledger.records()) {
+    if (row.script_id !== scriptId || row.method !== 'storyboard_native_submit' || row.outcome === 'not_sent') continue
+    const card = localCard(row)
+    if (!Number.isSafeInteger(card) || card < 1) {
+      throw new JubianError('INVALID_ARGUMENT', '有原单尚不能归到具体分镜卡。先核对原单，再确定缺项；不把未知当作未生成。')
+    }
+    occupied.add(card)
+  }
+  const history = await listAllVideoTasks(client, scriptId, { signal })
+  const limited = readLimiter(concurrency)
+  await Promise.all(items.map(({ preview }) => limited(async () => {
+    if (occupied.has(preview.storyboardId)) return
+    const related = await hydrateRelated(client, history, scriptId, preview.storyboardId,
+      nativeEpisodeScope(preview.payload), signal, undefined, true)
+    if (related.length || await recordedLegacyKey(ledger, preview)) occupied.add(preview.storyboardId)
+  })))
+  return occupied
+}
 
 type VoiceItem = Pick<FrozenBatchItem, 'preview_path' | 'idempotency_key' | 'preview'>
 interface VoiceWait extends Record<string, unknown> {

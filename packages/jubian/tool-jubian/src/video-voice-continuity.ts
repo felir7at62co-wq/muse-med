@@ -1,9 +1,10 @@
 /** Verify speaker-specific voice references on the actual frozen provider card. */
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { storyboardMaterials } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
-import { sameAudioSource } from './audio-source.ts'
+import { assertAudioNotHeld, sameAudioSource } from './audio-source.ts'
 
 type Row = Record<string, unknown>
 type Status = 'bound' | 'missing' | 'bind_existing' | 'identify_period' | 'identify_speaker'
@@ -206,6 +207,34 @@ export function hasPromptSpeech(prompt: string): boolean {
         || (/^[\p{L}\p{N}·]{1,30}$/u.test(speaker) && /^[“"「『]/u.test(content)))) return true
   }
   return false
+}
+
+/**
+ * Match the native input receipt to one project voice and, when speaking, both frozen material lists.
+ * @param preview - Original saved card.
+ * @param characters - Characters of the verified project.
+ * @param name - Speaker named outside the attachment path.
+ * @param receipt - Digest of the native upload's content hash and object address.
+ * @returns Whether the card respects the declared input without sharing it across speakers.
+ */
+export function matchesAttachedVoice(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[],
+  name: string, receipt: string): boolean {
+  const [character, duplicate] = characters.filter(row => aliases(row).includes(name))
+  if (!character || duplicate) return false
+  const profiles = voiceProfiles(character)
+  const profile = profiles.find(row => Number(row.reference_audio_asset_id) > 0
+    && createHash('sha256').update(JSON.stringify([row.reference_audio_sha256, row.reference_audio])).digest('hex') === receipt)
+  if (!profile || profiles.filter(row => text(row.voice_period_id) === text(profile.voice_period_id)).length !== 1
+    || characters.flatMap(voiceProfiles).filter(row =>
+      sameAudioSource(profile.reference_audio, row.reference_audio)).length !== 1) return false
+  assertAudioNotHeld(profile.reference_audio)
+  const speakers = speakingVoices(preview, characters)
+  const voices = speakers.filter(row => aliases(character).includes(row.name))
+  if (voices.length) return voices.every(row => row.status === 'bound' && row.slot.endsWith('/' + text(profile.voice_period_id)))
+  const prompt = text((JSON.parse(String(preview.payload.modelConfig)) as Row).prompt)
+  const spoken = hasPromptSpeech(prompt) || prompt.split(/[。！？；]/u).some(hasPromptSpeech)
+  return !storyboardMaterials(preview.payload).materials.some(row => sameAudioSource(row.materialUrl, profile.reference_audio))
+    && (!spoken || speakers.length > 0 && !aliases(character).some(alias => prompt.includes(alias)))
 }
 
 /** Identify speaker cues on the frozen card and verify audio against both saved material lists.
