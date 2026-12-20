@@ -1751,7 +1751,7 @@ export async function hasPreviewGroup(root: string, match: BoardMatch, directory
   const projectDir = realpathSync.native(directory)
   for (const storyboardId of match.receiptCards) {
     const path = latestPreview(root, match.owner, project, storyboardId)
-    const record: unknown = await readFile(path, 'utf8').then(value => JSON.parse(value) as unknown).catch(() => null)
+    const record = await readFile(path, 'utf8').then<unknown>(value => JSON.parse(value)).catch(() => null)
     if (!Array.isArray(record) || record.length !== 2 || record[0] !== projectDir || typeof record[1] !== 'string') return false
     const file = receiptPath(root, match.owner, priorRound, { scriptId: project, storyboardId, key: record[1] })
     if (await readFile(file, 'utf8').catch(() => null) !== 'prepared') return false
