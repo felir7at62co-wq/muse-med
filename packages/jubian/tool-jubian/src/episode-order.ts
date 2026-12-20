@@ -312,27 +312,66 @@ export function preparationTerms(remainder: string): boolean {
   const action = /^(?:请|帮我|把|将|先|只|仅)*(?:准备|预览|排好|做)(?:的)?(?:分镜卡?|预览|卡片?|分包|视频包)(?:预览)?(?:[,;](?:先|暂时)?(?:别|不要|不)(?:提交|生成|付费))?$/u
   if (action.test(remainder)) return true
   const request = remainder.split(/[,;。!]+/u).filter(Boolean)
-  const unpaid = /^(?:先|暂时)?(?:不|不要|不用|别)(?:提交|付费|出片|下单|生成视频)$/u
+  const unpaid = /^(?:先|暂时?)?(?:不|不要|不用|别)(?:提交|付费|出片|下单|生成视频)$/u
   const steps = request.filter(clause => !unpaid.test(clause))
   if (steps.length !== 1) return false
-  const task = String(steps[0])
+  const task = String(steps[0]).replace(/(?:分镜(?:卡片?)?(?:视频)?|视频)(?=预览)/gu, '')
   const evidence = task.replace(/^(?:请|麻烦|你|帮我|先|就|只|仅|把|将|给我|的)+/u, '')
     .replace(/(?:全部|所有|整集|的|分镜卡片?|分包|视频包|卡片?)/gu, '')
   return /预览/u.test(evidence) && /^(?:做|准备|整理|生成|出|预览|好|出来|1下|给我看|看|就行|即可)+$/u.test(evidence)
 }
 
 const otherEpisodes = /^(?:后面|后续|后边|剩下|余下|其他|其它|其余|别的)(?:的)?(?:集数|集|部分)?/u
+const deferred = /^(?:先)?(?:稍后|以后|之后|晚点)?再(?:说|做|定|安排|决定)$/u
 const hold = /^(?:都)?(?:先|暂时|暂且)?(?:(?:别|不|不要|不用|勿)(?:动|做|生成|提交|开工|制作|跑)|暂缓|放着|等我(?:说|确认|通知)|只(?:更新|改|修改)(?:视频包|分镜))$/u
 const namedHold = /^(?:(?:先|暂时)?(?:别|不要|不用)(?:做|生成|提交|制作)第(\d+)集|第?(\d+)集(?:以后|之后)(.+))$/u
+
+/**
+ * Distinguish a restriction on the other episodes from a prerequisite for this one.
+ * @param restriction - One compact clause without the requested episode.
+ * @returns Whether the entire clause leaves the remaining episodes on hold.
+ */
+export function holdsOtherEpisodes(restriction: string): boolean {
+  const other = otherEpisodes.exec(restriction)
+  if (!other) return /^(?:先)?(?:别|不要|不用)(?:生成|动|做|提交)后面的(?:集数)?$/u.test(restriction)
+  const plan = restriction.slice(other[0].length)
+  const later = plan.indexOf('再')
+  return hold.test(plan) || deferred.test(plan)
+    || later > 0 && hold.test(plan.slice(0, later)) && deferred.test(plan.slice(later))
+}
+
+const trialPurpose = /^(?:我)?(?:想|希望|为了)(?:先)?看(?:看|1?下)?(?:成片|视频)?效果$/u
+
+function trialHold(clause: string) {
+  const relative = clause.replace(/^(后面|后续|后边|剩下|余下)的?共?[1-9]\d*集/u, '$1集')
+  return holdsOtherEpisodes(relative) || otherEpisodes.test(relative)
+    && /^等我看完(?:再说|再定|再决定)$/u.test(relative.replace(otherEpisodes, ''))
+}
+
+/**
+ * Separate the purpose of viewing the output from a hold on the other episodes.
+ * @param text - Complete normalized operator turn.
+ * @returns The original single-episode order only if every other clause has an independent role.
+ */
+export function trialSubject(text: string): string | undefined {
+  if (text.length > 4096 || /\d\s+\d/u.test(text)) return
+  const parts = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+  const foreground = parts.filter(part => !trialHold(part))
+  if (foreground.length === parts.length) return
+  const active = foreground.filter(part => !trialPurpose.test(part))
+  const subject = active.join(',').replace(trialResult, '').replace(/(?:给|让)我看$/u, '')
+    .replace(/试(?=做|生成|制作)/u, '').replace(/(?:做成|出)(?=视频|成片)/u, '制作').replace(/(?:就行|即可)$/u, '')
+  if (!/^[^\d,]*第\d+集[^\d,]*$/u.test(subject)) return
+  const target = episodeOrder(subject)
+  if (target && target.first === target.last) return subject
+}
 
 function trialRequest(order: string): string {
   const tail = /[,;。\n]([^,;。\n]+)$/u.exec(order)
   if (!tail) return order
   const subject = order.slice(0, tail.index).trim()
   const restriction = String(tail[1]).replace(/\s+/gu, '')
-  const other = otherEpisodes.exec(restriction)
-  if (other && hold.test(restriction.slice(other[0].length))
-    || /^(?:先)?(?:别|不要|不用)(?:生成|动|做|提交)后面的(?:集数)?$/u.test(restriction)) return subject
+  if (holdsOtherEpisodes(restriction)) return subject
   const named = namedHold.exec(restriction)
   if (!named) return order
   const target = chinese.exec(subject)

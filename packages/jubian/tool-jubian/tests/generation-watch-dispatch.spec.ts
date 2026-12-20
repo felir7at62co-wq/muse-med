@@ -687,9 +687,11 @@ it('freezes the named file at request time, rejects substitutions and confirms o
   expect(fixture.paidWrites.toSorted()).toEqual(plans.map((_, index) => index + 101))
 }, 120_000)
 
-it('proposes only the missing cards on the named non-contiguous episodes', async () => {
+it.each([
+  '生成第2、5、8集的缺包', '请生成第2、5、8集的缺失包',
+])('proposes only the missing cards on the named non-contiguous episodes: %s', async (humanRequest) => {
   const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true, numberedBoards: true,
-    humanRequest: '生成第2、5、8集的缺包', videoBatchMaxItems: 4 })
+    humanRequest, videoBatchMaxItems: 4 })
   const ask = vi.fn(async () => ({ answers: [{ selected: ['提交以上分镜生成视频（计费）'] }] }))
   fixture.ctx.provide('userQuestions', { ask })
   const plans: PricedPreview[] = []
@@ -703,9 +705,24 @@ it('proposes only the missing cards on the named non-contiguous episodes', async
   expect(ask).not.toHaveBeenCalled()
   const sent = await submit(3)
   expect(sent.isError, JSON.stringify(sent.content).slice(0, 500)).toBe(false)
+  await submit(3)
   expect(fixture.paidWrites.toSorted()).toEqual([102, 105, 108])
   expect(ask).toHaveBeenCalledTimes(1)
 }, 60_000)
+
+it.each([
+  '只生成第2、5、8集的缺包清单', '提交第2、5、8集的缺失包报价',
+  '只看第5集预览，后面先别做', '先看一下第5集，满意了再提交', '先生成第5集看效果，后面不做，等我确认后再提交',
+])('does not offer or charge for informational or conditional requests: %s', async (humanRequest) => {
+  const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true, numberedBoards: true, humanRequest })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const preview = await freezeForSubmit(fixture, 105)
+  const result = await fixture.invoke({ method: 'submit_video', ...preview, estimated_cost_cny: '1.00', estimate_basis: 'One per board' })
+  expect(result.isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
 
 async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId: number) {
   const reply = await f.invoke({ method: 'prepare_video', storyboard_id: storyboardId, project_dir: f.root })
@@ -1572,7 +1589,74 @@ it.each([
   { first: '只做准备。', next: '把第31集已生成的视频发回来。', groups: [[], []] },
   { first: '只做准备。', next: '把第31集视频发回来。', groups: [[], []] },
   { first: '只做准备。', next: '第31集通过审核再制作视频发回。', groups: [[], []] },
-])('grounds the next independent action in the latest native turn: $next', async ({ first, next, groups, initial, receipts, replay, start = 31 }) => {
+  { first: '先只看预览。', next: '按现有预览与指纹提交。', receipts: [202], groups: [[], [202]] },
+  { initial: '生成第31集', first: '只生成第31集P1', aside: '暂停', next: '请生成第31集P2视频。', groups: [[201], [202]] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '没问题，直接提交生成视频吧。', receipts: [201], groups: [[], [201]] },
+  { first: '第31集P1先看预览。', next: '刚才的预览已确认，现在提交。', receipts: [201], groups: [[], [201]] },
+  { first: '先预览第三十一集P2，不提交。', next: '按这张预览与指纹提交。', receipts: [202], groups: [[], [202]] },
+  { first: '请先为第31集P1准备预览，不提交。', next: '直接提交生成。', receipts: [201], groups: [[], [201]] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '现在提交生成视频。', receipts: [202], groups: [[], []] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '现在提交生成视频。', receipts: [], groups: [[], []] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '按现有预览与指纹提交。', receipts: [201, 202], groups: [[], []] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []], aside: '暂停。' },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []], aside: '进度如何？' },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '预览可以了。', receipts: [201], groups: [[], []] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '预览通过后再提交生成。', receipts: [201], groups: [[], []] },
+  { first: '先准备第31集P1的预览，暂不提交。', next: '先核对下价格。', receipts: [201], groups: [[], []] },
+  { first: '只做准备。', next: '先生成第31集让我看一下效果，剩下的等我确认再做。', groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '其余集都等我确认，先试做第三十一集看一下效果。', groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '先给我看一下第三十一集的分镜，等我确认再生成。', groups: [[], []] },
+  { first: '只做准备。', next: '先生成第31集让我看一下效果，等我确认再做。', groups: [[], []] },
+  { first: '只做准备。', next: '先报价第31集，剩下等我确认再做。', groups: [[], []] },
+  { first: '先准备预览，不要提交。', next: '就按刚才这张预览直接提交生成视频。', receipts: [201], groups: [[], [201]] },
+  { first: '先看预览。', next: '把刚才的预览提交生成。', receipts: [203], groups: [[], [203]] },
+  { first: '只看这张卡的预览。', next: '按这个预览出片。', receipts: [201], groups: [[], [201]] },
+  { first: '先看预览。', next: '按现有预览与指纹提交。', receipts: [], groups: [[], []] },
+  { first: '只看预览。', next: '按现有预览与指纹提交。', receipts: [201, 202], groups: [[], []] },
+  { first: '先看预览。', next: '刚才这张预览可以。', receipts: [201], groups: [[], []] },
+  { first: '先看预览。', next: '等我同意再按这张预览生成。', receipts: [201], groups: [[], []] },
+  { first: '先看预览。', next: '按这张预览估价，不要提交。', receipts: [201], groups: [[], []] },
+  { first: '先看预览。', next: '按这张预览生成吗？', receipts: [201], groups: [[], []] },
+  { first: '先看预览。', next: '按这张预览生成，先不要付款。', receipts: [201], groups: [[], []] },
+  { first: '先看预览。', next: '按这张预览提交，最多5元。', receipts: [201], groups: [[], []] },
+  { first: '先看预览。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []], aside: '暂停，全都不要做。' },
+  { first: '先看预览。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []], aside: '换到另一个项目。' },
+  { first: '先看预览。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []], aside: '现在进度怎么样？' },
+  { first: '先看预览。', next: '按这张预览提交。', receipts: [201], groups: [[], []], aside: '好。' },
+  { first: '先看预览。', next: '按这张预览提交。', receipts: [201], groups: [[], []], aside: '重新准备预览。' },
+  { first: '先看第31集P1的预览。', next: '按这张预览直接生成视频。', receipts: [202], groups: [[], []] },
+  { first: '先看第31集P1的预览。', next: '按这张预览直接生成视频。', receipts: [201], groups: [[], [201]] },
+  { first: '先核价。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []] },
+  { first: '只做准备。', next: '先做第三十一集给我看看，剩下的稍后再说。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '其他集先别动，生成第三十一集让我看效果。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '想看看效果，先生成第三十一集，后面再说。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '先生成第三十一集，我看看效果，其他的等我通知。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '我想先看看成片效果，先制作第31集，其他集以后再做。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '剩下的集先别做，先把第31集做出来给我看。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '先生成第31集给我看下效果，后续的集再说。', receipts: [], groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '先给我看看分镜再生成第31集，剩下的稍后再说。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '第31集等我确认再做，其他集先不做。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '先别做第31集，后面的再说。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '先算算第31集多少钱再决定，其他集先别动。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '看看效果再生成第31集，其他的以后再说。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '先生成第31集给我看看，全部暂停。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '第31集先给我看报价，其他集稍后再做。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '我想先看看效果，生成第31集可以吗？后面的再说。', receipts: [], groups: [[], []] },
+  { first: '只做准备。', next: '想看下效果，第三十一集先出视频即可，其余的都别动。', groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '把第31集先做成视频给我看，后面三集等我看完再说。', groups: [[], [201, 202]] },
+  { first: '只做准备。', next: '第31集先给我看分镜再出视频，后面三集等我看完再说。', groups: [[], []] },
+  { first: '只做准备。', next: '第31集我看完再出视频，剩下的都别动。', groups: [[], []] },
+  { first: '先准备第31集的分镜视频预览，暂时别提交。', next: '按目前的预览与指纹提交。', receipts: [202], groups: [[], [202]] },
+  { first: '先准备第31集的分镜视频预览，暂不提交。', next: '按目前的预览与指纹提交。', receipts: [201, 202], groups: [[], []] },
+  { first: '先预览第31集的第二包，等我确认再提交。', next: '刚才这张没问题，按预览送去生成吧。', receipts: [202], groups: [[], [202]] },
+  { first: '先预览第31集的第二包，等我确认再提交。', next: '刚才这张没问题，按预览送去生成吧。', receipts: [201], groups: [[], []] },
+  { first: '预览第31集P2，等我批准再生成。', next: '这张没问题。', receipts: [202], groups: [[], []] },
+  { first: '预览第31集P2，等我批准再生成。', next: '我看过了，按预览提交。', receipts: [202], groups: [[], []] },
+  { first: '预览第31集P2，等我批准再生成。', next: '我确认了，按预览提交。', receipts: [202], groups: [[], [202]] },
+  { first: '预览第31集P2，等制片确认再提交。', next: '刚才这张没问题，按预览送去生成吧。', receipts: [202], groups: [[], []] },
+  { first: '预览第31集P2，等我确认再提交。', next: '刚才这张没问题，先报价再提交。', receipts: [202], groups: [[], []] },
+])('grounds the next independent action in the latest native turn: $next', async (scenario) => {
+  const { first, next, groups, initial, receipts, replay, start = 31, aside } = scenario
   const ids = [201, 202, 203, 204]
   const fixture = await host({ ...scopeCanvas, humanRequest: initial ?? '免费准备预览，不下单。', videoBatchMaxItems: ids.length,
     canvasTitles: Object.fromEntries(ids.map((id, index) => [
@@ -1589,6 +1673,10 @@ it.each([
   const check = async (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: items,
     actions: { operation: 'generate', include, exclude: ids.filter(id => !include.includes(id)), script_id: fixture.board.scriptId } })
   for (const [turn, include] of groups.entries()) {
+    if (turn && aside) {
+      fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: aside }] }))
+      await fixture.agent.whenIdle()
+    }
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: turn ? next : first }] }))
     await fixture.agent.whenIdle()
     if (!turn && receipts) for (const id of receipts) {
@@ -2478,6 +2566,94 @@ it.each(['剧变项目7777，给我把第11集生成视频', '按剧本提交第
     expect(fixture.writes()).toHaveLength(0)
   })
 
+it.each(['unmatched provider episode', 'ambiguous workspace'])('withholds board receipts on %s', async (reason) => {
+  const ambiguous = reason === 'ambiguous workspace'
+  const fixture = await host({ ...scopeCanvas, nestedProject: ambiguous, parentSession: ambiguous,
+    humanRequest: '先查卡，不提交。', ...(ambiguous ? { canvasEpisode: { episodeId: 711, episodeCount: 11 } } : {}) })
+  if (ambiguous) {
+    await mkdir(join(fixture.root, 'other'))
+    await writeFile(join(fixture.root, 'other', 'project_config.json'), JSON.stringify({ jubian_script_id: 7000 }))
+  }
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const text = '我负责第11集，第12集交给其他组，我这份生成视频，项目2708。'
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await fixture.agent.whenIdle()
+  const prepared = await fixture.invoke({ method: 'prepare_video', storyboard_id: 201, project_dir: fixture.project })
+  expect(prepared.isError).toBe(false)
+  const plan = prepared.value as typeof fixture.plan
+  const read = await fixture.invoke({ method: 'check_video_scope', preview_path: plan.preview_path,
+    idempotency_key: plan.idempotencyKey, estimated_cost_cny: '2.00', estimate_basis: 'fixture',
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  expect(read.value, JSON.stringify(read.content)).toMatchObject({ put_sent: false, items: [{ status: 'not_covered' }] })
+  if (ambiguous) expect(JSON.stringify(read.value)).toContain('项目目录')
+  expect(read.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('withholds the checked reference for the entire proposal when a card still needs project selection', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '先查卡，不提交。', canvasEpisode: { episodeId: 711, episodeCount: 11 } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const items: PricedPreview[] = []
+  for (const id of [201, 202]) items.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [
+    { type: 'text', text: '我负责第11集，第12集交给其他组，我这份生成视频。' },
+  ] }))
+  await fixture.agent.whenIdle()
+  const verify = scopeEvidence.assertPaidVideoIntent
+  const check = vi.spyOn(scopeEvidence, 'assertPaidVideoIntent').mockImplementation(async (...args) => {
+    if (args[3].storyboardId === 202) throw new scopeEvidence.ProjectSelectionRequired('INVALID_ARGUMENT', '需要核对项目归属')
+    return verify(...args)
+  })
+  try {
+    const reply = await fixture.invoke({ method: 'check_video_scope', video_previews: items,
+      actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201, 202] } })
+    expect(reply.value, JSON.stringify(reply.content)).toMatchObject({
+      put_sent: false, items: [{ status: 'covered' }, { status: 'needs_confirmation', reason: '需要核对项目归属' }],
+    })
+    expect(reply.value).not.toHaveProperty('actions')
+    expect(reply.value).not.toHaveProperty('selection')
+    expect(fixture.paidWrites).toEqual([])
+    expect(ask).not.toHaveBeenCalled()
+  } finally {
+    check.mockRestore()
+  }
+})
+
+it('expires a checked preview and rejects a different live card without spending', async () => {
+  const canvasPrompts = { 201: '@[Lead](lead) walks into a garden.' }
+  const fixture = await host({ ...scopeCanvas, humanRequest: '只核对分镜，不付费。', canvasPrompts,
+    canvasEpisode: { episodeId: 711, episodeCount: 11 } })
+  const tell = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  await tell('先帮我准备第十一集P1的预览，暂不提交。')
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  await tell('按这张预览提交生成。')
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...preview,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  const first = await check()
+  expect(first.value).toHaveProperty('actions.checked_ref')
+  const submit = { method: 'submit_video', ...preview, actions: (first.value as { actions: unknown }).actions }
+  const future = Date.now() + 16 * 60_000
+  const time = vi.spyOn(Date, 'now').mockReturnValue(future)
+  try {
+    const expired = await fixture.invoke(submit)
+    expect(expired.isError).toBe(true)
+    expect(JSON.stringify(expired.content)).toContain('清单核对已失效')
+    expect((await check()).value).toHaveProperty('actions.checked_ref')
+    canvasPrompts[201] = '@[Lead](lead) closes the door.'
+    expect((await check()).value).not.toHaveProperty('actions.checked_ref')
+    expect((await fixture.invoke(submit)).isError).toBe(true)
+  } finally {
+    time.mockRestore()
+  }
+  expect(fixture.paidWrites).toEqual([])
+})
+
 it('structured video actions bind an operator selection to the actual subset, quotes, and original keys', async () => {
   const fixture = await episodeFixture('第11集，麻烦把第一包和第三包送去生成视频，第二包先不做')
   const ask = vi.fn()
@@ -2708,6 +2884,23 @@ it('structured video actions reconcile provider and ledger history and fail clos
   expect(read.value, JSON.stringify(read.content)).toMatchObject({ actions: { include: [202, 203], exclude: [201] } })
   await fixture.record(711, '1.00', 'unknown')
   expect(JSON.stringify((await check()).content)).toContain('原单')
+  expect(fixture.writes()).toHaveLength(0)
+})
+
+it('accepts only a verifiable matching video aspect ratio on the original action', async () => {
+  const fixture = await episodeFixture('生成第11集P1横屏视频')
+  const cards = await nativeVideo.readVideoBatchPreviews(fixture.items.slice(0, 1), 1)
+  const request = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
+  const check = (modelConfig: string | undefined) => checkedVideoActions(request, cards.map(card => ({
+    ...card, preview: { ...card.preview, payload: { ...card.preview.payload, modelConfig } },
+  })), ['caller', 'turn'], false, async () => new Set(), {
+    source: 'turn', missing: false, orientation: 'landscape',
+    slices: [{ episode: 11, unit: 'pack', include: [1], exclude: [] }],
+  })
+  for (const config of [undefined, '{', '{}', '{"ratio":"1:1"}', '{"ratio":"9:16"}']) {
+    await expect(check(config)).rejects.toThrow('画幅')
+  }
+  await expect(check('{"ratio":"16:9"}')).resolves.toMatchObject({ actions: { include: [201], target_refs: [1] } })
   expect(fixture.writes()).toHaveLength(0)
 })
 
@@ -3858,6 +4051,29 @@ function returnedPayload(message: ToolResultMessage) {
 }
 
 const delegatedPrompts = ['生成第9集P1', '按主任务要求执行', 'Please handle the assigned work.']
+it.each([
+  ['项目2708，本批最多3元', 'generate', true],
+  ['项目2708，本批最多1元', 'generate', false],
+  ['项目2709', 'generate', false],
+  ['只补缺', 'generate', false],
+  ['只补缺', 'fill_missing', true],
+] as const)('keeps parent terms on a delegated preview: %s / %s', async (limits, operation, allowed) => {
+  const fixture = await ordinaryFamily(true, '我接手第9集，第10集归合成组负责。我这份直接做视频，' + limits + '。', true)
+  const input = { ...fixture.pointer, estimated_cost_cny: '2.00', estimate_basis: 'fixture',
+    actions: { operation, script_id: fixture.board.scriptId, include: [201] } }
+  const child = await fixture.runChild([fixture.call('check-delegation', 'check_video_scope', input),
+    textResponse('只核对原单')], '按主任务要求执行')
+  const result = child.results[0]!
+  if (allowed) {
+    expect(returnedPayload(result)).toMatchObject({ put_sent: false,
+      items: [{ status: 'handoff_required', can_submit_here: false, scope_status: 'covered' }] })
+  } else {
+    expect(JSON.stringify(result.content)).not.toContain('checked_ref')
+  }
+  expect(fixture.requests.some(item => item.method === 'PUT')).toBe(false)
+  expect(fixture.messages()).toHaveLength(0)
+})
+
 it('structured video actions give a neutral child only a handoff, not authority to pay', async () => {
   const fixture = await ordinaryFamily(true, '麻烦把第九集P1做成视频')
   const { call, pointer } = fixture

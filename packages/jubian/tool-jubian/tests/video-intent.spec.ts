@@ -11,8 +11,8 @@ import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
 import { paymentTarget } from '../src/native.ts'
 import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
-  actionBudget, actionState, hasCurrentPreview, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder, recordActionTurn,
-  type VideoPaymentTarget } from '../src/video-intent.ts'
+  actionBudget, actionState, hasCurrentPreview, hasPreviewGroup, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder,
+  recordActionTurn, type VideoPaymentTarget } from '../src/video-intent.ts'
 
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const directory = mkdtempSync(join(tmpdir(), 'muse-paid-intent-project-'))
@@ -314,6 +314,27 @@ it('keeps a file reference a proposal only; the immutable file must precede its 
   await mkdir(join(folder, 'directory.json'))
   captureEpisodeContext(root, operator.id, invalid)
   expect(ask).not.toHaveBeenCalled()
+})
+
+it('accepts a new named pack after pausing a narrowed pack, never the old episode grant', async () => {
+  const root = await ledger()
+  const first = state('生成第8集')
+  const narrowed = state('只生成第8集P1', first)
+  const pause = paidVideoIntent.stateSchema.parse(state('暂停', narrowed))
+  for (const text of ['继续', '继续生成第8集P2', '生成第8集', '生成第8集P1', '生成第8集第2镜', '只做P2',
+    '如果可以就生成第8集P2', '生成第8集P2吗？', '生成第8集P2，先别提交']) {
+    expect(actionState(state(text, pause)).grant, text).toBeNull()
+  }
+  for (const previous of [state('暂停', first), state('暂停第8集', narrowed), state('全部暂停', narrowed)]) {
+    expect(actionState(state('生成第8集P2', previous)).grant).toBeNull()
+  }
+  const renewed = state('生成第8集P2', pause)
+  expect(renewed.grantId).toBe(renewed.messageId)
+  expect(renewed.grantId).not.toBe(first.grantId)
+  const check = (pack: number) => assertPaidVideoIntent(ctx, projection(renewed), operator, { ...board, pack }, root)
+  await expect(check(2)).resolves.toBeUndefined()
+  await expect(check(1)).rejects.toThrow()
+  await expect(check(3)).rejects.toThrow()
 })
 
 it('carries one live pack across a switch but not a pause, other episode or ambiguous target', () => {
@@ -1661,6 +1682,7 @@ it('separates a trial episode from instructions to leave other episodes alone', 
   const root = await ledger()
   const prior = state('无人值守生成第1至34集')
   for (const message of ['先生成第11集看下效果，后面先别动', '先帮我生成第11集，其他集先别做',
+    '先生成第11集让我看看效果，后续暂时别制作', '请先生成第11集看效果，后边暂时别制作',
     '麻烦把第十一集先生成一下，给我看看效果，剩下的等我通知', '请先提交第11集让我瞧一眼；后续集暂时不提交',
     '只生成第11集，不要生成第12集', '先生成第11集，12集以后只更新分镜', '第11集先出个片给我看看，别动后面的集数',
     '第11集先生成，后面的只改分镜', '先做第十一集看看，其他的暂缓',
@@ -1824,6 +1846,51 @@ it('combines only a human-selected start and count and never expands an ordinal 
     expect(state(text)).toMatchObject({ grant: null, episodeCount: null })
   }
   expect(state('第七集我自己做', state('从第六集开始，先做五集')).excluded).toEqual([7])
+})
+
+it('checks every member of the previous preview group before allowing even a subset', async () => {
+  const root = await ledger()
+  const review = state('请先准备预览')
+  const record = preparedVideoRecorder(new Context(), projection(review), operator, root, new Set())
+  const boundary = { source: 'execution', project: board.scriptId, priorRound: String(review.messageId), missing: false,
+    slices: [{ episode: 8, unit: 'episode' as const, include: [], exclude: [] }] }
+  const group = { owner: operator.id, boundary, inventory: [[123, 124]], receiptCards: [123, 124] }
+  record?.(board)
+  await expect(hasPreviewGroup(root, group, directory)).resolves.toBe(false)
+  record?.({ ...board, storyboardId: 124, key: 'another' })
+  await expect(hasPreviewGroup(root, group, directory)).resolves.toBe(true)
+  await expect(hasPreviewGroup(root, { ...group, receiptCards: [] }, directory)).resolves.toBe(false)
+  await expect(hasPreviewGroup(root, group, root)).resolves.toBe(false)
+})
+
+it('requires the sole native preview in the immediately preceding free turn, including on replay', async () => {
+  const root = await ledger()
+  const review = state('先仅准备预览，不要下单。')
+  const execute = '请把刚才这张预览提交生成视频。'
+  const release = paidVideoIntent.stateSchema.parse(state(execute, review))
+  expect(review.grant).toBeNull()
+  expect(release.grant).toEqual({ kind: 'prepared', round: review.messageId, unique: true })
+  const host = new Context()
+  const record = preparedVideoRecorder(host, projection(review), operator, root, new Set())
+  const run = (target = board, actor = operator) => assertPaidVideoIntent(host, projection(release), actor, target, root)
+  await expect(run()).rejects.toThrow('唯一')
+  record?.(board)
+  record?.(board)
+  await expect(run()).resolves.toBeUndefined()
+  await expect(run(board, agentFixture('other'))).rejects.toThrow('唯一')
+  await expect(run({ ...board, scriptId: 19 })).rejects.toThrow('唯一')
+  await expect(run({ ...board, key: 'changed' })).rejects.toThrow('唯一')
+  const later = { ...review, previewRequest: undefined, messageId: 'newer' }
+  preparedVideoRecorder(host, projection(later), operator, root, new Set())?.({ ...board, key: 'next' })
+  await expect(run()).rejects.toThrow('唯一')
+  record?.({ ...board, storyboardId: 126 })
+  await expect(run({ ...board, storyboardId: 126 })).rejects.toThrow('唯一')
+  for (const text of ['只看预览', '预览挺好', '按这个预览生成吗？', '“按这张预览生成”', '请不要按这张预览生成']) {
+    expect(state(text, review).grant).toBeNull()
+  }
+  for (const aside of ['好的', '先暂停', '查看进度', '只问价格']) {
+    expect(state(execute, state(aside, review)).grant).toBeNull()
+  }
 })
 
 it('binds only typed native previews to the same operator, project, round, and frozen selection', async () => {
@@ -2274,4 +2341,62 @@ it.each([
   '按默认交付标准，用 HappyWan 480p 无人值守做完这部剧第 44～46 集，每集预算 30 元，先不要提交。',
 ])('never infers approval from a question, quotation or preparation condition: %s', (text) => {
   expect(state(text).grant).toBeNull()
+})
+
+it('keeps a preparation gate separate from reported instructions and episode counts', () => {
+  const gated = state('先预览第8集，等我同意后再提交')
+  expect(gated).toMatchObject({ interrupted: true, grant: null, previewRequest: { points: [{ unit: 'episode', values: [8] }] } })
+  expect(state('我看过了，按预览生成', gated)).toMatchObject({ interrupted: true, grant: null, clarify: false })
+  expect(state('我同意了，等别人回复后再发', gated).grant).toBeNull()
+  expect(state('我确认了，按预览生成', gated).board).toMatchObject({ uniquePreview: true, terms: { priorRound: gated.messageId } })
+  for (const text of ['帮我发一条通知，生成第8集', '生成第8、12两个整集', '生成第八、零两个整集',
+    '生成8两集', '在这个项目里做完整部剧：' + directory + '\n先不要下单']) {
+    const result = state(text)
+    expect(result.grant, text).toBeNull()
+    expect(result.board?.mode, text).not.toBe('execute')
+  }
+})
+
+it('restricts replacements by the active project, original selection and explicit exceptions', () => {
+  const original = state('生成第8集')
+  const annotated = state('生成第8集首包(P3)视频', original)
+  expect(annotated.board?.terms.choiceRound).toBe(original.grantId)
+  expect(state('继续生成第12集，第13集只留预览', original)).toMatchObject({ interrupted: true, grant: null })
+  const assignment = state('生成第8集，第12集只做预览')
+  expect(state('跳过第20集', assignment)).toMatchObject({ interrupted: true, grant: null })
+  const point = state('给第8集第一张卡做成视频')
+  expect(state('跳过第10集', point)).toMatchObject({ interrupted: true, grant: null })
+  expect(state('暂时把第8集放下吧', point).interrupted).toBe(true)
+  expect(state('第8集只补没生成的包').boundary).toMatchObject({ missing: true })
+  const locked = { ...blank(directory), projectId: 15 }
+  expect(state('生成第8集,只补未生成的', locked)).toMatchObject({ boundary: { missing: true }, projectId: 15 })
+  expect(state('项目15第8集只补没生成的包', locked).boundary).toMatchObject({ missing: true, project: 15 })
+  expect(state('项目16第8集只补没生成的包', locked).boundary).toBeUndefined()
+  const waiting = state('暂停第8集', original)
+  expect(state('重新开始,生成第12集的缺包', waiting)).toMatchObject({ interrupted: true, grant: null })
+  expect(state('生成第11集', state('生成第8集,复用原单'))).toMatchObject({ interrupted: true, grant: null })
+})
+
+it('never treats a missing receipt identity or an unchecked projected board as a paid reference', async () => {
+  const root = await ledger()
+  const initial = state('先看预览')
+  const record = preparedVideoRecorder(ctx, projection(initial), operator, root, new Set())
+  record?.({ ...board, key: '' })
+  const scoped = state('生成第8集,第12集只做预览')
+  const injected = paidVideoIntent.stateSchema.parse({ ...scoped, boundary: {
+    source: scoped.messageId, project: board.scriptId, missing: false,
+    slices: [{ episode: 8, unit: 'pack', include: [2], exclude: [] }],
+  } })
+  await expect(assertPaidVideoIntent(ctx, projection(injected), operator, board, root)).rejects.toThrow(/check_video_scope.*actions/u)
+})
+
+it('ties a counted execution to the actual selection without carrying over unrelated limits', () => {
+  const picked = state('我选第8集P1和P2')
+  expect(picked.grant).toBeNull()
+  expect(state('这2张卡提交生成视频', picked).boundary).toMatchObject({
+    choiceRound: picked.messageId, slices: [{ episode: 8, unit: 'pack', include: [1, 2], exclude: [] }],
+  })
+  expect(state('这3张卡提交生成视频', picked).boundary).toBeUndefined()
+  const limited = state('生成第8集,本次预算不超过6元')
+  expect(state('不用全做,只生成第8集P1', limited)).toMatchObject({ interrupted: true, grant: null })
 })

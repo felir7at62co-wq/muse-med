@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest'
-import { narrowPlan, operatorProof, operatorRequest, preparedSelection, proposalRelation, replacementPack,
+import { narrowPlan, operatorParts, operatorProof, operatorRequest, preparedSelection, proposalRelation, replacementPack,
   revisePack, statusAside, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
@@ -136,6 +136,22 @@ it('cannot infer missing labels, collapse conflicting coordinates or treat a cou
   expect(operatorRequest('提交这批预览和第9集', 'next', pair)).toBeUndefined()
   expect(preparedSelection('先准备第8集P1和第2镜的预览', prior.round)).toBeUndefined()
   expect(preparedSelection('先准备第8集,跳过第9集', prior.round)).toBeUndefined()
+})
+
+it('distinguishes a selected set from paid work and does not reinterpret a count as an ordinal', () => {
+  expect(preparedSelection('第8、9集', 'old')?.targets?.slices.map(row => row.episode)).toEqual([8, 9])
+  expect(preparedSelection('第8、9集P2', 'old')).toBeUndefined()
+  expect(operatorParts.groupsOf('第8集前2张到第3张', true)).toBeUndefined()
+  expect(operatorParts.groupsOf('第8集第2张到后3张', true)).toBeUndefined()
+  expect(operatorParts.readSettings('第8集,模型abc', true)).toBeUndefined()
+  expect(operatorParts.readSettings('使用xy,abc480p', true)).toBeUndefined()
+  const choice = preparedSelection('先选第8集P1', 'old')
+  expect(operatorRequest('生成这批卡', 'now', choice)).toBeUndefined()
+  expect(operatorRequest('生成P2', 'now', choice)).toBeUndefined()
+  expect(operatorRequest('生成P1', 'now', choice)).toMatchObject({ choiceRound: 'old', slices: [pack] })
+  const portrait = { ...live, orientation: 'portrait' as const }
+  expect(narrowPlan(portrait, { ...live, orientation: 'landscape' })).toBeUndefined()
+  expect(narrowPlan(portrait, portrait)?.orientation).toBe('portrait')
 })
 
 it('intersects a continuation with its earlier exclusions, project, pricing and model', () => {

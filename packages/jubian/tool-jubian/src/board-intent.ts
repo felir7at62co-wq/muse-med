@@ -27,6 +27,7 @@ const terms = operatorBoundary.pick({ project: true, title: true, resolution: tr
 export const boardEvidence = z.strictObject({
   source: z.string().min(1), mode: z.enum(['select', 'execute']), objects, terms,
   inquiry: z.enum(['preview', 'quote']).optional(),
+  uniquePreview: z.literal(true).optional(),
   mention: z.literal(true).optional(),
   partialEpisode: z.literal(true).optional(),
   checkQuantity: z.literal(true).optional(),
@@ -94,9 +95,9 @@ function locate(fragment: string, subject: Objects, singular = false) {
   const listing = enumerated.exec(fragment)
   if (listing?.[2] && listing[3]) {
     const size = '零一二三四五六七八九'.indexOf(listing[3].replace('两', '二'))
-    const labels = listing[2].match(/\d+/gu) ?? []
-    if (size !== labels.length || size !== new Set(labels.map(Number)).size) return
-    fragment = (listing[1] ?? '') + listing[2] + '集' + (listing[4] ?? '')
+    const labels = [...listing[2].matchAll(/\d+/gu)].map(match => Number(match[0]))
+    if (size !== labels.length || size !== new Set(labels).size) return
+    fragment = fragment.replace(enumerated, '$1$2集$4')
   }
   const contrasted = singular || subject.points.some(point => point.negative && point.unit === 'episode')
   const text = fragment.replace(operatorParts.orderSource, ' ').replace(operatorParts.sourcePhrase, ' ').replace(inputFrom, ' ')
@@ -251,7 +252,7 @@ function annotatedPack(text: string, source: string, round: string | null) {
   for (const target of targets) {
     if (target.negative || target.unit === 'episode' || target.unit === 'shot') return false
     const count = target.edge ? 1 : target.values.length
-    const labels = groups.slice(cursor, cursor + count).flatMap(group => (group[1] ?? '').split(/[,、和与及]/u)).map((word) => {
+    const labels = groups.slice(cursor, cursor + count).flatMap(group => group[0].trim().slice(1, -1).split(/[,、和与及]/u)).map((word) => {
       const name = word.trim().replace(/^第?(\d+)包$/u, 'P$1')
       const label = /^(?:EP(\d{1,4})[-_ ]+)?P(\d{1,4})$/iu.exec(name)
       return label && (!label[1] || Number(label[1]) === episode.values[0]) ? Number(label[2]) : 0
@@ -271,7 +272,7 @@ function repeatedLimit(parts: string[], source: string, round: string | null) {
   if (index < 1) return false
   const initial = boardRequest(parts.slice(0, index).join(','), source, { round })
   if (initial?.mode !== 'execute') return false
-  const target = parts[index]?.replace(/[ \t]/gu, '') ?? ''
+  const target = String(parts[index]).replace(/[ \t]/gu, '')
   if (/(?:\d+集|EP\d+)/iu.test(target)) return true
   return initial.objects.points.some(point => !point.negative && (point.unit !== 'episode' || point.values.length > 1))
 }
@@ -389,7 +390,6 @@ function assignedObject(text: string) {
     return
   }
   const rest = parsed.rest.replace(/\s+/gu, '')
-  if (!/[◉◌]/u.test(rest)) return
   const predicate = rest.replace(/[◉◌](?:[和与及、_-]*[◉◌])*的?/u, '')
   const inquiry = mentionWords(rest)?.roles
   const inspection = inquiry?.some(role => role === 'quote' || role === 'preview')
@@ -440,7 +440,7 @@ export function splitAssignments(input: string): Assignments | undefined {
   const separated = assignments.some(entry => entry && !entry.mine)
   const scoped = personal || separated || owned.length > 0 && clauses.some((part, index) => !assignments[index]
     && /(?:\d+集|EP\d+)/iu.test(part))
-  if (!scoped && divided && !owned.length && (input.match(/\d+集|EP\d+/giu)?.length ?? 0) > 1) return conflict
+  if (!scoped && divided && !owned.length && [...input.matchAll(/\d+集|EP\d+/giu)].length > 1) return conflict
   if (personal && !owned.length && !separated && !clauses.some(part => /\d/u.test(part))) return
   if (personal && !owned.length || assignments.some(entry => entry && !entry.mine
     && entry.point.values.some(episode => owned.includes(episode)))) return conflict
@@ -628,7 +628,7 @@ function mentionFrame(rest: string) {
   const plain = mentionWords(rest)
   if (plain) return plain
   const words = [...rest.matchAll(topicEvidence)]
-  const roles = words.map(word => Object.keys(word.groups ?? {}).find(key => word.groups?.[key]) ?? '')
+  const roles = words.flatMap(word => Object.keys({ ...word.groups }).filter(key => word.groups?.[key]))
   const scope = ownership.test(rest) || plan.test(rest)
   const residue = modifiers(rest.replace(topicEvidence, ' ').replace(ownership, ' ').replace(plan, ' '))
   if (!residue || residue.roles.includes('estimate') && !roles.includes('quote')
@@ -768,7 +768,7 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
     const orientation = boardContext.orientation(fragment)
     if (orientation) {
       directions.add(orientation.value)
-      return orientation.rest || ' '
+      return orientation.rest
     }
     if (boardContext.context(fragment) !== 'selected') return fragment
     selectedModel = true
@@ -1286,11 +1286,11 @@ export function nextBoardOrder(previous: Evidence, input: string, source: string
   for (const field of ['project', 'title', 'modelId', 'resolution', 'orientation'] as const) {
     if (old[field] && next.terms[field] && old[field] !== next.terms[field]) return
   }
-  next.terms = { ...old, ...next.terms, missing: old.missing || next.terms.missing, choiceRound: previous.source }
   for (const field of ['ceiling', 'batchCeiling', 'episodeCeiling'] as const) {
     const amount = old[field]
     if (amount) next.terms[field] = Math.min(amount, next.terms[field] ?? amount)
   }
+  next.terms = { ...old, ...next.terms, missing: old.missing || next.terms.missing, choiceRound: previous.source }
   if (old.batchCeiling) next.spendingRound = previous.spendingRound ?? previous.source
   return next
 }
@@ -1354,8 +1354,7 @@ function indexes(group: Point, cards: number[], packs: Map<number, number>) {
   const indices = group.values.map((value) => {
     if (group.unit === 'ordinal') return value
     if (group.unit === 'position') return value === 1 ? 1 : value === 2 ? (cards.length + 1) / 2 : cards.length
-    if (group.unit === 'pack') return packs.get(value) ?? 0
-    return 0
+    return group.unit === 'pack' && packs.get(value) || 0
   })
   if (indices.every(index => Number.isInteger(index) && index > 0 && index <= cards.length)) return indices
 }
@@ -1388,10 +1387,7 @@ function ordinals(range: Range, cards: number[], packs: Map<number, number>) {
     }
   }
   for (const index of named.size ? named : positions) allowed.add(index)
-  if (!allowed.size) {
-    if (excluded.size && !range.whole) return
-    cards.forEach((_, index) => allowed.add(index + 1))
-  }
+  if (!allowed.size && (range.whole || !excluded.size)) cards.forEach((_, index) => allowed.add(index + 1))
   for (const value of excluded) allowed.delete(value)
   return [...allowed].sort((left, right) => left - right)
 }

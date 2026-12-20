@@ -1,4 +1,4 @@
-import { conditionalDispatch } from './episode-order.ts'
+import { conditionalDispatch, holdsOtherEpisodes, isOrder } from './episode-order.ts'
 import { operatorParts } from './operator-boundary.ts'
 
 const topic = {
@@ -61,7 +61,6 @@ function delivery(text: string) {
 }
 
 function requiresDecision(plain: string) {
-  if (workflowNote(plain)) return false
   if (consult.test(plain) && !/(?:问|询问)(?:过|完)了/u.test(plain)) return true
   const action = decision.exec(plain)
   if (!action) return false
@@ -83,7 +82,7 @@ function stage(text: string) {
       && !/等|确认|审核|审批|先给我$|条件|预览|报价|费用|要看|之前|发给我$/u.test(before)
       && !/先(?:给我|让我)?$/u.test(before)) return 'result'
   }
-  if (signoff.test(plain) && required.test(plain) || requiresDecision(plain)) return 'approval'
+  if (signoff.test(plain) && required.test(plain) || !workflowNote(plain) && requiresDecision(plain)) return 'approval'
   const verb = reviewVerb.exec(plain)
   if (!verb) return
   if (ahead.test(plain) && !/^(?:过|完)了/u.test(plain.slice(verb.index + verb[0].length))) return 'approval'
@@ -116,12 +115,19 @@ function contingent(parts: string[]) {
 }
 
 function prerequisiteReview(parts: string[]) {
+  const charges = (text: string) => task.test(text) || /下单|提交|生成|出片|制作|做|拍|跑|付款|付费|开机/u.test(text)
   return parts.some((part, index) => {
     if (!review.test(part) || workflowNote(part) || peripheral(part) === 'workflow') return false
+    const inspection = /看(?:看|完|1?下)?(?:成片|预览|分镜|效果|报价|结果)/u.exec(part)
+    if (inspection) {
+      const then = part.slice(inspection.index + inspection[0].length)
+      if (consequence.test(then) && charges(then)) return true
+    }
     const next = parts[index + 1] ?? ''
+    if (holdsOtherEpisodes(next) && stage(part) === 'result') return false
     if (peripheral(part) === 'seen' && /已|过了/u.test(part) && !/^才/u.test(next)) return false
     return (consequence.test(next) || /^(?:到时|届时|通过|没问题|满意)/u.test(next))
-      && (task.test(next) || /下单|提交|生成|出片|制作|做|拍|跑|付款|付费|开机/u.test(next))
+      && charges(next)
   })
 }
 
@@ -213,10 +219,10 @@ function adjunct(text: string) {
   const predicates = roles.filter(role => role === 'revision' || role === 'issue' || role === 'wait' || role === 'absent')
   const predicate = predicates[0]
   if (!predicate || predicates.length !== 1 || roles.indexOf(predicate) <= negation) return false
-  const negative = terms[negation] ?? ''
+  const negative = terms[negation]
   if (predicate === 'revision') return !/范围|设置|清单/u.test(text) && (roles.includes('noun') || /改|变|调整/u.test(text) && negative !== '别')
   if (roles.includes('noun')) return false
-  if (predicate === 'issue') return negative.startsWith('没')
+  if (predicate === 'issue') return negative?.startsWith('没')
   if (predicate === 'absent') return roles.includes('actor') && negative === '不'
   if (/^不(?:再)?等(?:待)?了$/u.test(text)) return true
   return roles.indexOf('actor') < negation && roles.includes('actor') && negative === '不'
@@ -417,10 +423,10 @@ const halt = /(?:暂停|停下?|停单|取消|暂缓|搁置|放[下着]|放[1一
 const haltSubject = /(?:◉|[本这该]1?[集条]|它)(?:的?(?:视频)?(?:生成|制作|拍摄)?(?:任务|授权|订单|计划|要求|指令)?)?/u
 
 function pausedScope(text: string) {
-  if (text.length > 128 || !halt.test(text) || /[◉?]/u.test(text)) return
+  if (text.length > 128 || /[◉?]/u.test(text)) return
   const episodes = new Set<number>()
   const clauses = text.split(/[,;。!\n]/u).map(part => part.trim()).filter(Boolean)
-  if (!clauses.length) return
+  if (!clauses.some(clause => halt.test(clause))) return
   for (const clause of clauses) {
     const marked = clause.replace(/第?([1-9]\d{0,3})集/u, (_, digits: string) => {
       episodes.add(Number(digits))
@@ -442,8 +448,8 @@ function directedText(text: string) {
   if (!/(?:第?\d+集|EP\d+)/iu.test(body)) return text
   const clauses = body.split(/([,;。!\n]+)/u)
   for (let index = 0; index + 2 < clauses.length; index += 2) {
-    const noun = clauses[index]?.trim() ?? ''
-    const action = clauses[index + 2]?.trim() ?? ''
+    const noun = String(clauses[index]).trim()
+    const action = String(clauses[index + 2]).trim()
     if (planBasis.exec(noun)?.[0] === noun && restatedPlan(noun + action)) clauses[index + 1] = ''
     if (!/(?:第?\d+集|EP\d+)/iu.test(action)) continue
     const namedJob = task.exec(noun)?.[0] === noun
@@ -505,8 +511,8 @@ function issuedTask(input: string) {
     || roles.findLastIndex(role => role === 'task' || role === 'product') !== work
     || terms[work]?.endsWith('队列') || roles.at(-1) === 'link') return
   if (roles[work] === 'product' && (work > issue || !terms[issue]?.startsWith('投') || !roles.includes('material'))) return
-  if (roles.includes('direction') && roles[issue + 1] !== 'direction') return
-  if (terms[issue] === '发' && terms[issue + 1] === '给') return
+  if (roles.includes('direction') && roles[issue + 1] !== 'direction'
+    || terms[issue] === '发' && terms[issue + 1] === '给') return
   return '提交视频' + terms.filter((_, index) => roles[index] === 'target').join('')
 }
 
@@ -654,7 +660,7 @@ function inventory(raw: string) {
   if (/^(?:(?:老|旧|原|已有)(?:订)?单(?:都|优先)?复用|(?:优先)?复用(?:老|旧|原|已有)(?:订)?单)$/u.test(raw)) return true
   const words = [...raw.matchAll(tokens)]
   if (!words.length || words.reduce((total, word) => total + word[0].length, 0) !== raw.length) return false
-  const roles = words.map(word => Object.keys(word.groups ?? {}).find(key => word.groups?.[key] !== undefined))
+  const roles = words.map(word => Object.keys({ ...word.groups }).find(key => word.groups?.[key] !== undefined))
   const gap = roles.indexOf('gap')
   if (roles.includes('omit')) {
     return roles.includes('existing') && roles.every(role => role === 'omit' || role === 'existing' || role === 'material' || role === 'carrier')
@@ -720,7 +726,6 @@ function referent(text: string) {
   if (!link) {
     const preview = previewSubject.exec(text)
     if (!preview) return
-    if (inputFrame(text)?.frozen && preview[0].includes('份')) return
     return { text: text.replace(preview[0], preview[0].replace(/(?:1?份|个)?预览(?:图|单)?$/u,
       unit => unit.includes('份') ? '1张' : '张')), frozen: true, whole: false }
   }
@@ -750,6 +755,37 @@ const sourcePointer = new RegExp('(?:' + singlePreview.source + '|[这那][版�
 const verified = new RegExp('^(?:' + sourceTime.source + '|已经?|已有|' + sourcePointer.source + '|[我你]|都|的)*'
   + /(?:(?:给我)?(?:确认|核实|核对|核|看|审|准备|备|做|排|定稿|出|生成)(?:过|好|完|了)?的(?:[这那]1?[张份个])?)?$/.source, 'u')
 const sourceFrame = new RegExp('(' + materialCue.source + ')(.{0,14}?)(' + material.source + ')', 'u')
+
+function previewTurn(text: string) {
+  if (text.length > 4096) return
+  const parts = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+  const request = parts.filter(part => !/^(?:先|暂时)?(?:别|不|不要)(?:下单|提交|生成|付费)$/u.test(part))
+  if (request.length === 1 && /^(?:请|先|只|仅|帮我)*(?:做|准备|看|看看|给我看)?(?:这1?张卡的)?预览$/u.test(String(request[0]))) return 'view'
+  if (parts.length !== request.length || /继续|接着|批量|全部|都|无人值守/u.test(text)) return
+  let action: string | undefined
+  let approved = false
+  for (let part of parts) {
+    const preview = part.indexOf('预览')
+    if (preview >= 0) {
+      if (action) return
+      const before = part.slice(0, preview).replace(/^(?:请|你|帮我|就|直接|现在)*(?:把|将)?/u, '').replace(materialCue, '')
+      if (!verified.test(before) || /[些批]/u.test(before)) return
+      part = part.slice(preview + 2).replace(/^(?:与|和)指纹/u, '')
+      if (!part) continue
+      part = part.replace(previewRoute, '')
+    }
+    const approval = part.replace(/没问题$/u, '')
+    if (!action && (reviewed(part) || approval !== part && verified.test(approval) && !/[些批]/u.test(approval)
+      && (singlePreview.test(approval) || preview >= 0))) {
+      approved ||= /确认|通过|没问题/u.test(part)
+      continue
+    }
+    if (/^(?:好[的了]?|可以|没问题)$/u.test(part)) continue
+    if (action || !/提交|生成|出片/u.test(part) || !isOrder('', part)) return
+    action = part
+  }
+  if (action) return { action, approved }
+}
 const viewComplement = new RegExp(/(?:出来|做完|做出来|完成|出来了)?(?:以后|之后|后)?(?:请)?(?:再)?(?:让|给|交给|由|发来|发给|送给)/.source
   + /我(?:自己|亲自|来)?(?:看看?|过目|审核?)(?:下|1下|结果|成片|效果|吧|看)?$/.source, 'u')
 
@@ -759,13 +795,13 @@ const aggregatePrice = /^(?:本次|这次|本轮|这轮|本批次?|这批|整批
 
 function pricedItems(input: string) {
   const fragments = input.split(/([,;。!\n])/u)
-  for (let index = 0; index < fragments.length; index += 2) {
-    const fragment = fragments[index] ?? ''
+  for (const [index, fragment] of fragments.entries()) {
+    if (index % 2) continue
     const owner = costOwner.exec(fragment)
     const body = fragment.slice(owner?.[0].length ?? 0)
     const split = body.search(/合计|总计|共计|总共|[一1]共/u)
     const separate = split < 0 && fragments[index + 1] === ','
-    const price = separate ? fragments[index + 2] ?? '' : split < 0 ? '' : body.slice(split)
+    const price = separate ? String(fragments[index + 2]) : split < 0 ? '' : body.slice(split)
     if (!aggregatePrice.test(price)) continue
     const items = body.slice(0, split < 0 ? body.length : split).replace(/(?:都)?算[一1]起$/u, '')
     const note = accounting(items) ? items : /[、和与及+]/u.test(items) && accounting('含' + items) ? '含' + items : undefined
@@ -786,11 +822,11 @@ function accounting(text: string) {
 function inputFrame(raw: string) {
   if (earlierList.test(raw) || priorSelection.test(raw)) return
   const match = sourceFrame.exec(raw)
-  if (!match || !verified.test(match[2] ?? '')) return
+  if (!match || !verified.test(String(match[2]))) return
   const tail = raw.slice(match.index + match[0].length)
   if (/^(?:里|内|中|上|外|不|没|之前|后|通过|确认|再决定)/u.test(tail)) return
   const frozen = match[3] === '预览' || match[3] === '清单'
-  const singular = match[3] === '预览' && singlePreview.test(match[2] ?? '')
+  const singular = match[3] === '预览' && singlePreview.test(String(match[2]))
   const source = raw.slice(0, match.index) + (singular ? '共1张' : '')
   const body = source + tail.replace(/^(?:的顺序|为(?:准|依据)|来(?=把|将|给|做|生成|出片|制作))/u, '')
   return { frozen, body }
@@ -871,7 +907,7 @@ function boundMaterial(text: string) {
   if (framed && outcome.startsWith('对应的')) return text.replace('预览对应的', '')
   if (!directsPreview(text.slice(0, slot.index), outcome)) return
   if (blockers.test(text) || conditionalDispatch(text) || /[不否没未只问查]|哪里|等|批[准复]/u.test(text)) return
-  return text.replace(slot[0], slot[1] ?? '')
+  return text.replace(slot[0], String(slot[1]))
 }
 
 function dispatchMaterial(text: string) {
@@ -947,4 +983,4 @@ function collect(clauses: string[]) {
 export const boardContext = { collect, context, assignment, notImmediate, held, reserved, inspection, referent, stage, prerequisiteReview,
   accounting, pricedItems, orientation, lexicon, boundMaterial, parked, disposition, peripheral, imperative, accepted,
   subjectOnly, otherEpisode, nonPayment: noPay, inventory, standards, restatedPlan, revisionScope,
-  isolatedEpisode, pausedScope, directedText, modelReference }
+  isolatedEpisode, pausedScope, directedText, modelReference, previewTurn }
