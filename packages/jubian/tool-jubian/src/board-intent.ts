@@ -1247,7 +1247,7 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
 
 /**
  * Bind a partial replacement to a previous multi-episode selection.
- * @param order - New order whose choice and quote provenance are set on success.
+ * @param order - New order that receives choiceRound and, for quotes, priorRound on success.
  * @param round - Previous human event identity.
  * @param board - Previous board selection, if any.
  * @param prepared - Previous prepared selection when no matching board exists.
