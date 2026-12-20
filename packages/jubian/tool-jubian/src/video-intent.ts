@@ -1039,7 +1039,7 @@ export const paidVideoIntent = {
       && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
       && !prior.ordinal && !prior.missingOnly && !prior.voice && !state.clarify
     const previousBoard = state.board?.mode === 'execute' ? state.board : undefined
-    const lastTerms = previousBoard?.terms ?? previous
+    const lastTerms: Partial<z.infer<typeof operatorBoundary>> | undefined = previousBoard?.terms ?? previous
     const simpleOrder = simple && prior.first === prior.last && !prior.only && !prior.priorRound
       && (prior.pack === null || typeof prior.pack === 'number')
     const unbounded = lastTerms && !lastTerms.ceiling && !lastTerms.batchCeiling && !lastTerms.episodeCeiling
@@ -1209,7 +1209,7 @@ export const paidVideoIntent = {
       const related = prepared?.targets && proposalRelation(text, event.data.id, prepared, state.messageId)
       if (related && !board.terms.missing && (related.choiceRound ?? related.priorRound) === board.choice.source
         && related.priorRound === board.terms.priorRound
-        && JSON.stringify(related.slices) === JSON.stringify(prepared.targets.slices)) {
+        && JSON.stringify(related.slices) === JSON.stringify(prepared.targets?.slices)) {
         return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false,
           clarifyCount: null, interrupted: false, projectId: board.terms.project ?? state.projectId,
           boundary: { ...related, ...board.terms }, evidence }
@@ -1501,7 +1501,7 @@ export function needsWholeEpisode(state: State): boolean {
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
   verifyVoice?: (name: string, receipt: string) => Promise<boolean>
-  checkedAction?: { source: string; operation: 'generate' | 'fill_missing'; match?: BoardMatch }
+  checkedAction?: { source: string; operation: 'generate' | 'fill_missing'; match?: BoardMatch | undefined }
   providerEpisodeId?: number | null
   shotLabel?: number
   shotMarkers?: readonly number[]

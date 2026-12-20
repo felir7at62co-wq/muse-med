@@ -39,6 +39,13 @@ type Objects = z.infer<typeof objects>
 type Point = z.infer<typeof point>
 type Boundary = z.infer<typeof operatorBoundary>
 
+interface PreviousSelection {
+  round: string | null
+  board?: Evidence | undefined
+  prepared?: z.infer<typeof operatorSelection> | undefined
+  independent?: string | undefined
+}
+
 /** A host-side proof, scoped to one actor and one complete provider inventory. */
 export interface BoardMatch {
   owner: string
@@ -269,7 +276,17 @@ function repeatedLimit(parts: string[], source: string, round: string | null) {
   return initial.objects.points.some(point => !point.negative && (point.unit !== 'episode' || point.values.length > 1))
 }
 
-export function reconciledOrder(text: string, original: string, source: string, round: string | null, separated = false) {
+/**
+ * Cross-check redundant coordinates before resolving a scoped order.
+ * @param text - Normalized human instruction.
+ * @param original - Original wording for verifying abbreviated coordinates.
+ * @param source - Current event identity.
+ * @param round - Previous human event, if available.
+ * @param separated - Whether assignments have already been split.
+ * @returns Matching evidence, false for a conflict, or undefined when no reconciliation applies.
+ */
+export function reconciledOrder(text: string, original: string, source: string, round: string | null,
+  separated = false): Evidence | false | undefined {
   const constrained = annotatedPack(text, source, round) ?? pairedCoordinates(text, original, source, round)
   if (constrained !== undefined) return constrained
   const parts = text.split(/[,;。!\n]+/u)
@@ -391,7 +408,11 @@ interface Assignments {
   inferred?: boolean
 }
 
-/** Separate only fully identified side assignments. Never treat an excluded operand as an affirmative subject. */
+/**
+ * Separate only fully identified side assignments.
+ * @param input - Complete normalized human instruction.
+ * @returns Active and reserved objects, a connected conflict, or undefined if no split applies.
+ */
 export function splitAssignments(input: string): Assignments | undefined {
   const conflict = { active: input, held: [] as Point[][], remaining: false, connected: true }
   const divided = personalObject.test(input) && /(?:\d+集|EP\d+)/iu.test(input)
@@ -469,8 +490,14 @@ export function splitAssignments(input: string): Assignments | undefined {
   return { active: named, held, remaining, connected, inferred: bare || named !== order, owned }
 }
 
-/** Intersect independently executable operands with the read-only, reserved and postponed objects in the same event. */
-export function assignedOrder(split: Assignments, source: string, round: string | null) {
+/**
+ * Exclude read-only, reserved and postponed objects from an independent order.
+ * @param split - Assignments from the same instruction.
+ * @param source - Current event identity.
+ * @param round - Previous human event, if available.
+ * @returns Evidence for the remaining objects, or undefined for unproven ownership or scope.
+ */
+export function assignedOrder(split: Assignments, source: string, round: string | null): Evidence | undefined {
   if (split.connected) return
   const origins = split.held.filter(points => points.length > 1 && points[0]?.unit === 'episode'
     && points.slice(1).every(point => point.unit !== 'episode'))
@@ -525,7 +552,7 @@ function unresolvedModifiers(text: string) {
   return unresolvedRisk.some(rule => rule.test(modifiers)) || /单独/u.test(text) && !/◉◌/u.test(text)
 }
 
-function clauseRole(rest: string, linked: boolean, dispatchingPreview: boolean) {
+function clauseRole(rest: string, linked: boolean, dispatchingPreview: boolean | undefined) {
   const body = rest.replace(/◉[-_](?=◌)/gu, '◉')
     .replace(/((?:开拍|生成|制作|提交)(?:正片|视频|成片))(?:只|仅)(?:做|拍|限)(?=[◉◌])/gu, '$1')
   const compact = boardContext.assignment(body)
@@ -626,11 +653,7 @@ function scopeLabel(rest: string) {
  * @param previous - Last effective human turn, usable only for a single scoped inquiry.
  * @returns A non-paying referent, or a conflict if multiple independent subjects cannot be joined.
  */
-export function boardMention(input: string, source: string, previous: {
-  round: string | null
-  board?: Evidence
-  prepared?: z.infer<typeof operatorSelection>
-}): Evidence | 'conflict' | undefined {
+export function boardMention(input: string, source: string, previous: PreviousSelection): Evidence | 'conflict' | undefined {
   if (!input || input.length > 2048 || /[◉◌◍◈◊]|\d\s+\d/u.test(input) || conditionalDispatch(input)) return
   const subject: Objects = { points: [], counts: [] }
   const parts = input.replace(/[ \t]+/gu, '').replace(/(?<=\d),(?=第?\d)/gu, '、').split(/[,;。!:\n]+/u)
@@ -730,12 +753,7 @@ export function boardMention(input: string, source: string, previous: {
  * @param previous - Immediately preceding effective human event and any non-paid selection.
  * @returns Typed operands, never a grant. Unresolved predicates are not payable.
  */
-export function boardRequest(input: string, source: string, previous: {
-  round: string | null
-  board?: Evidence
-  prepared?: z.infer<typeof operatorSelection>
-  independent?: string
-}): Evidence | undefined {
+export function boardRequest(input: string, source: string, previous: PreviousSelection): Evidence | undefined {
   if (!input || input.length > 2048 || /[◉◌◍◈◊“”"'‘’「」『』<>\x60@]|\d\s+\d/u.test(input)) return
   const compact = input.replace(/(?<![\dP])1(?=起|并|下(?!单)|遍|次性|直)|(?<=统)1/giu, '一').replace(/[ \t]+/gu, '')
     .replace(/(?<=[这那])1(?=批|轮|回|次)/gu, '')
@@ -1227,8 +1245,16 @@ export function boardRequest(input: string, source: string, previous: {
   return result
 }
 
-/** A partial replacement must name one member of an actual multi-episode selection. */
-export function reduceBatch(order: Evidence, round: string | null, board?: Evidence, prepared?: z.infer<typeof operatorSelection>) {
+/**
+ * Bind a partial replacement to a previous multi-episode selection.
+ * @param order - New order whose choice and quote provenance are set on success.
+ * @param round - Previous human event identity.
+ * @param board - Previous board selection, if any.
+ * @param prepared - Previous prepared selection when no matching board exists.
+ * @returns Whether the new episode belongs to the verified selection.
+ */
+export function reduceBatch(order: Evidence, round: string | null, board?: Evidence,
+  prepared?: z.infer<typeof operatorSelection>): boolean {
   const previous = board?.mode === 'select' && board.source === round ? board : undefined
   const objects = previous?.objects ?? (prepared?.round === round ? fromSelection(prepared) : undefined)
   if (!round || !objects || order.choice || previous?.terms.choiceRound || objects.counts.length

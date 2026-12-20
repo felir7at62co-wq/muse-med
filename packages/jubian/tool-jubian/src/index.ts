@@ -1713,10 +1713,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const submitting = method === 'submit_video' || method === 'submit_video_batch'
         const intent = operatorIntent()
         const snapshot = agent && intent?.stateOf(agent.session)
-        let current = original.actions && snapshot ? actionState(snapshot) : snapshot
-        const evidence = current?.evidence?.source === current?.messageId ? current?.evidence : undefined
-        const activeInstruction = () => !!agent && !!current?.messageId && !pendingOperator(agent)
-          && intent?.stateOf(agent.session).messageId === current.messageId
+        let projected = original.actions && snapshot ? actionState(snapshot) : snapshot
+        const evidence = projected?.evidence?.source === projected?.messageId ? projected?.evidence : undefined
+        const activeInstruction = () => !!agent && !!projected?.messageId && !pendingOperator(agent)
+          && intent?.stateOf(agent.session).messageId === projected.messageId
         const ensureCurrent = () => {
           if (!activeInstruction()) throw new JubianError('INVALID_ARGUMENT', '操作核对期间用户指令已更新，先处理新消息。')
         }
@@ -1773,10 +1773,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           throw new Error('Relative video previews require a Session with its original owned workspace')
         })
         let actionPlan: CheckedPlan | undefined
-        const board = current?.board?.mode === 'execute' && current.board.source === current.messageId
-          && !current.interrupted && !current.grant && !ordinaryChild ? current.board : undefined
+        const board = projected?.board?.mode === 'execute' && projected.board.source === projected.messageId
+          && !projected.interrupted && !projected.grant && !ordinaryChild ? projected.board : undefined
         const missingOnly = board?.terms.missing
-          || current?.boundary && current.boundary.source === current.messageId && current.boundary.missing
+          || projected?.boundary && projected.boundary.source === projected.messageId && projected.boundary.missing
         if (missingOnly && !ordinaryChild && (submitting || method === 'check_video_scope') && !original.actions) {
           return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
             next: '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。' }
@@ -1786,7 +1786,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             next: '先按原键查单，再用当前分镜 ID、预览和原报价调用 check_video_scope，附 actions 核对选择。无需用户重复指令。' }
         }
         if (original.actions !== undefined) {
-          if (!agent || !current?.messageId || !activeInstruction() || historyReadOnly
+          if (!agent || !projected?.messageId || !activeInstruction() || historyReadOnly
             || !submitting && method !== 'check_video_scope' || input.video_previews && (input.preview_path || input.idempotency_key)
             || submitting && (method === 'submit_video_batch') !== !!input.video_previews) {
             throw new JubianError('INVALID_ARGUMENT', '请在有效的原任务内核对操作。只提供一组原预览清单或一对原路径与原键。')
@@ -1795,10 +1795,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             idempotency_key: requireKey(input.idempotency_key), estimated_cost_cny: input.estimated_cost_cny,
             estimate_basis: input.estimate_basis }]
           const cards = await readVideoBatchPreviews(items, videoBatch.maxItems, 'dispatch')
-          const origin: [string, string] = [agent.id, current.messageId]
+          const origin: [string, string] = [agent.id, projected.messageId]
           const script = cards[0]?.preview.scriptId
           const rows = board && script && agent.session.header.origin !== 'subagent'
-            && (current.projectId === null || current.projectId === script) && cards.every(item => item.preview.scriptId === script)
+            && (projected.projectId === null || projected.projectId === script) && cards.every(item => item.preview.scriptId === script)
             ? await productionRows(client, script, 'storyboard', videoSources.pageSize, videoSources.pageLimit, exec.signal) : undefined
           const match = rows && script && board ? resolveBoard(board, agent.id, script, rows) : undefined
           if (board && !match) {
@@ -1809,9 +1809,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           actionPlan = await checkedVideoActions(original.actions, cards, origin, submitting,
             selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
-            snapshot?.boundary?.source === current.messageId ? snapshot.boundary : undefined, evidence, match)
+            snapshot?.boundary?.source === projected.messageId ? snapshot.boundary : undefined, evidence, match)
           if (match) {
-            current = actionState(current, match)
+            projected = actionState(projected, match)
             actionPlan.rows = rows
             const expires = boardChecks.get(agent.session)?.get(actionPlan.actions.checked_ref)
             if (submitting && (!expires || expires <= Date.now())) throw new JubianError('INVALID_ARGUMENT',
@@ -1822,7 +1822,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           if (!actionPlan.selected.length) return { items: [], put_sent: false, status: 'reconcile_required',
             next: '这些卡已有原单或在途记录。只读对账，不能当成缺项重发。' }
-          const ceiling = actionBudget(current, ledger.root, agent.id)
+          const ceiling = actionBudget(projected, ledger.root, agent.id)
           if (ceiling && !submitting) await checkActionBudget(ledger, ceiling, actionPlan)
           ensureCurrent()
           if (input.video_previews) {
@@ -1830,6 +1830,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             input = { ...input, video_previews: input.video_previews.filter(item => selected.has(item.idempotency_key)) }
           }
         }
+        const current = projected
         if (!returnOnly && !historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
           const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
           if (recovered) {

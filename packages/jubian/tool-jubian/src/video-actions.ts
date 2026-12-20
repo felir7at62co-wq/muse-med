@@ -60,7 +60,7 @@ interface CheckedVideoPlan {
   selected: FrozenBatchItem[]
   actions: z.infer<typeof proposal> & { checked_ref: string }
   match?: BoardMatch
-  rows?: Record<string, unknown>[]
+  rows?: Record<string, unknown>[] | undefined
 }
 
 function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.infer<typeof operatorBoundary>, refs: number[]) {
