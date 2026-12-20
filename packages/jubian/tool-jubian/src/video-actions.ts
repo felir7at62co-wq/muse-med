@@ -5,6 +5,7 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { z } from 'zod'
 import { budgetCents } from './budget.ts'
+import type { BoardMatch } from './board-intent.ts'
 import { previewEpisode, type FrozenBatchItem } from './native.ts'
 import { operatorBoundary, type operatorEvidence } from './operator-boundary.ts'
 import { estimatedCostReservation } from './write.ts'
@@ -44,9 +45,22 @@ function invalid(detail: string): never {
   throw new JubianError('INVALID_ARGUMENT', detail + ' 请保留原键，先查原单，再按当前指令和原预览重新核对 check_video_scope。')
 }
 
+function previewOrientation(raw: unknown) {
+  if (typeof raw !== 'string') return
+  let payload: unknown
+  try { payload = JSON.parse(raw) } catch { return }
+  const config = z.object({ ratio: z.string().regex(/^[1-9]\d{0,5}:[1-9]\d{0,5}$/u) }).safeParse(payload)
+  if (!config.success) return
+  const [width, height] = config.data.ratio.split(':').map(Number)
+  if (!width || !height || width === height) return
+  return width < height ? 'portrait' : 'landscape'
+}
+
 interface CheckedVideoPlan {
   selected: FrozenBatchItem[]
   actions: z.infer<typeof proposal> & { checked_ref: string }
+  match?: BoardMatch
+  rows?: Record<string, unknown>[]
 }
 
 function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.infer<typeof operatorBoundary>, refs: number[]) {
@@ -74,11 +88,12 @@ function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.i
  * @param loadOccupied - Read-only reconciliation for a fill-only request, before pricing the missing subset.
  * @param boundary - Host-projected terms of the original operator event, including any earlier preparation.
  * @param evidence - Host-only source locations for the effective turn. Locations never widen a boundary.
+ * @param match - Optional private proof from the complete live board and original request.
  * @returns Checked subset and a deterministic change detector, never a payment grant.
  */
 export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[], source: readonly [string, string], submitting: boolean,
   loadOccupied: (included: FrozenBatchItem[]) => Promise<ReadonlySet<number>>,
-  boundary?: z.infer<typeof operatorBoundary>, evidence?: z.infer<typeof operatorEvidence>): Promise<CheckedVideoPlan> {
+  boundary?: z.infer<typeof operatorBoundary>, evidence?: z.infer<typeof operatorEvidence>, match?: BoardMatch): Promise<CheckedVideoPlan> {
   const parsed = proposal.safeParse(raw)
   if (!parsed.success) invalid('操作提案字段不完整或不支持。')
   const { operation, script_id, include, exclude = [], max_cents, checked_ref } = parsed.data
@@ -106,8 +121,11 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     throw new JubianError('BUDGET_EXCEEDED', '候选清单报价合计超出提案上限。仅保留预览，不拆单、不自动提高预算。')
   }
   const derived = evidence?.source === source[1] ? evidence.relations : undefined
-  const terms = boundary ?? derived
+  const terms = boundary ?? derived ?? match?.boundary
   const scope = terms && operatorBoundary.parse(terms)
+  if (scope?.orientation && selected.some(({ preview }) => previewOrientation(preview.payload.modelConfig) !== scope.orientation)) {
+    invalid('预览画幅缺失或与用户指定方向不符。请保留原单，核对分镜比例后免费更新预览。')
+  }
   const refs = scope && selected.map(({ preview }) => {
     const { episode } = previewEpisode(preview.payload)
     return scope.slices.findIndex(row => row.episode === episode) + 1
@@ -124,11 +142,12 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     ...(refs ? { target_refs: refs } : {}),
     ...(links ? { evidence_refs: links } : {}),
     ...(max_cents === undefined ? {} : { max_cents }) }
-  const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts, scope])).digest('hex')
+  const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts, scope,
+    ...(match ? [match.inventory] : [])])).digest('hex')
   if (submitting && !checked_ref || checked_ref && checked_ref !== fingerprint) {
     invalid('提案未核对或用户任务、卡片、顺序、原键、报价已变动。')
   }
-  return { selected, actions: { ...binding, checked_ref: fingerprint } }
+  return { selected, actions: { ...binding, checked_ref: fingerprint }, ...(match ? { match } : {}) }
 }
 
 /**

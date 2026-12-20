@@ -74,6 +74,8 @@
     "src/video-session.ts",
     "src/episode-order.ts",
     "src/ordered-cards.ts",
+    "src/board-context.ts",
+    "src/board-intent.ts",
     "src/operator-boundary.ts",
     "src/request-exposure.ts",
     "src/video-actions.ts",

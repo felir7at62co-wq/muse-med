@@ -33,12 +33,14 @@ import { readMediaPostprocess } from './mediakit.ts'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import { assertProposalExposure } from './request-exposure.ts'
 import { orderedCards, uniqueShot } from './ordered-cards.ts'
+import { resolveBoard } from './board-intent.ts'
 import { neutralVideoAssignment } from './episode-order.ts'
 import { productionRows } from './project-inventory.ts'
 import { ProjectSelectionRequired, actionBudget, actionState, assertCompleteEpisode, assertPaidVideoIntent, captureEpisodeContext,
   compoundRepairScopeFeedback, needsWholeEpisode,
   confirmImplicitVideoTargets, paidVideoIntent, pendingOperator, recordActionTurn, sameVideoProjectDirectory, voiceInputRequired,
-  canOfferPreview, hasCurrentPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+  canOfferPreview, hasCurrentPreview, hasPreviewGroup, preparedVideoRecorder,
+  type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -732,6 +734,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
   const proposedVideoTurns = new WeakMap<Agent['session'], string>()
+  const boardChecks = new WeakMap<Agent['session'], Map<string, number>>()
   const retakeTurns = new WeakMap<Agent['session'], string>()
   const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
   const operatorIntent = () => intentHandles.values().next().value
@@ -744,7 +747,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       const owner = scope.get('agents')?.get(info.parentSessionId)
       if (!child || !owner || info.promptParts !== 1 || owner.session.header.origin === 'subagent') return
       const state = actionState(handle.stateOf(owner.session))
-      if (state.grant?.kind !== 'episodes' || state.grant.serialDelivery || !state.messageId || pendingOperator(owner)) return
+      const assigned = !state.grant && !state.interrupted && state.board?.mode === 'execute'
+        && state.board.source === state.messageId && state.grantId === state.messageId
+      if (!state.messageId || pendingOperator(owner) || !assigned && (state.grant?.kind !== 'episodes' || state.grant.serialDelivery)) return
       assignments.set(child.session, { owner, instruction: state.messageId, task: info.messageId, neutral: false })
     })
     scope.on('session/event', (session, event) => {
@@ -774,9 +779,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   type CheckedPlan = Awaited<ReturnType<typeof checkedVideoActions>>
   const resolveTargets = (agent: Agent | undefined, signal: AbortSignal, plan?: CheckedPlan) => {
     const snapshot = agent && operatorIntent()?.stateOf(agent.session)
-    const state = plan && snapshot ? actionState(snapshot) : snapshot
+    const state = plan && snapshot ? actionState(snapshot, plan.match) : snapshot
     const grant = state?.grant
     const inventory = new Map<number, Promise<Record<string, unknown>[]>>()
+    if (plan?.rows) inventory.set(plan.actions.script_id, Promise.resolve(plan.rows))
     const boardRows = (scriptId: number) => {
       const rows = inventory.get(scriptId) ?? productionRows(client, scriptId, 'storyboard',
         videoSources.pageSize, videoSources.pageLimit, signal)
@@ -784,6 +790,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       return rows
     }
     const inspected = new Map<string, Promise<boolean>>()
+    const previewGroups = new Map<string, Promise<boolean>>()
     let counted: Map<number, number> | undefined
     return async (target: VideoPaymentTarget): Promise<VideoPaymentTarget> => {
       const subject = plan && target.storyboardId && plan.actions.target_refs?.[plan.actions.include.indexOf(target.storyboardId)]
@@ -799,6 +806,22 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         if (grant?.kind === 'episodes' && (grant.actionOnly || grant.missingOnly)
           && (!agent || !await hasCurrentPreview(ledger.root, agent.id, target))) {
           throw new JubianError('INVALID_ARGUMENT', '没有当前会话同卡同版的原生预览回执。先查原单，无单再免费准备该卡。')
+        }
+        if (plan.match?.receiptCards) {
+          const verified = previewGroups.get(target.projectDir) ?? hasPreviewGroup(ledger.root, plan.match, target.projectDir)
+          previewGroups.set(target.projectDir, verified)
+          if (!await verified) throw new JubianError('INVALID_ARGUMENT',
+            '指定数量的预览缺少同轮、同项目的有效回执。请核对原单和整组选卡，不能拆批或更换预览键试投。')
+        }
+        if ((state.boundary?.choiceRound || plan.match) && row) {
+          const cards = orderedCards(await boardRows(target.scriptId), target.scriptId, row.episode,
+            plan.match ? target.providerEpisodeId ?? null : undefined)
+          if (!target.storyboardId || !cards?.includes(target.storyboardId)) {
+            throw new JubianError('INVALID_ARGUMENT', '无法将上轮选择对应到本集唯一在用卡。请先核对本项目的卡片与版本。')
+          }
+          const matches = inspected.get(selected.idempotency_key) ?? currentShotVersion(client, target)
+          inspected.set(selected.idempotency_key, matches)
+          if (!await matches) throw new JubianError('INVALID_ARGUMENT', '选择后分镜已变化。先查原单和当前版本，不能按旧预览重发。')
         }
         if (state.boundary?.inventoryCount) {
           if (!counted) {
@@ -821,7 +844,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             throw new JubianError('INVALID_ARGUMENT', '请核对会话所选模型与预览规格。先查原单，无单才按当前选择免费重建预览。')
           }
         }
-        target = { ...target, checkedAction: { source: state.messageId, operation: plan.actions.operation } }
+        target = { ...target, checkedAction: { source: state.messageId, operation: plan.actions.operation, match: plan.match } }
       }
       if (plan && shot && target.shotLabel === undefined && grant?.kind === 'episodes' && (row || target.episode === grant.first)) {
         const marker = uniqueShot(await boardRows(target.scriptId), target, shot)
@@ -868,7 +891,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const verified = await resolve(target)
         const latest = agent && operatorIntent()?.stateOf(agent.session)
         if (plan && agent && latest && latest.messageId === message && target.reservation && target.reservation !== checkedReservation) {
-          const scope = actionBudget(latest, ledger.root, agent.id)
+          const scope = actionBudget(actionState(latest, plan.match), ledger.root, agent.id)
           if (scope) await checkActionBudget(ledger, scope, plan, target.reservation)
           checkedReservation = target.reservation
         }
@@ -1690,7 +1713,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const submitting = method === 'submit_video' || method === 'submit_video_batch'
         const intent = operatorIntent()
         const snapshot = agent && intent?.stateOf(agent.session)
-        const current = original.actions && snapshot ? actionState(snapshot) : snapshot
+        let current = original.actions && snapshot ? actionState(snapshot) : snapshot
         const evidence = current?.evidence?.source === current?.messageId ? current?.evidence : undefined
         const activeInstruction = () => !!agent && !!current?.messageId && !pendingOperator(agent)
           && intent?.stateOf(agent.session).messageId === current.messageId
@@ -1750,10 +1773,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           throw new Error('Relative video previews require a Session with its original owned workspace')
         })
         let actionPlan: CheckedPlan | undefined
-        const missingOnly = current?.boundary && current.boundary.source === current.messageId && current.boundary.missing
+        const board = current?.board?.mode === 'execute' && current.board.source === current.messageId
+          && !current.interrupted && !current.grant && !ordinaryChild ? current.board : undefined
+        const missingOnly = board?.terms.missing
+          || current?.boundary && current.boundary.source === current.messageId && current.boundary.missing
         if (missingOnly && !ordinaryChild && (submitting || method === 'check_video_scope') && !original.actions) {
           return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
             next: '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。' }
+        }
+        if (board && !original.actions && (submitting || method === 'check_video_scope')) {
+          return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
+            next: '先按原键查单，再用当前分镜 ID、预览和原报价调用 check_video_scope，附 actions 核对选择。无需用户重复指令。' }
         }
         if (original.actions !== undefined) {
           if (!agent || !current?.messageId || !activeInstruction() || historyReadOnly
@@ -1766,9 +1796,27 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             estimate_basis: input.estimate_basis }]
           const cards = await readVideoBatchPreviews(items, videoBatch.maxItems, 'dispatch')
           const origin: [string, string] = [agent.id, current.messageId]
+          const script = cards[0]?.preview.scriptId
+          const rows = board && script && agent.session.header.origin !== 'subagent'
+            && (current.projectId === null || current.projectId === script) && cards.every(item => item.preview.scriptId === script)
+            ? await productionRows(client, script, 'storyboard', videoSources.pageSize, videoSources.pageLimit, exec.signal) : undefined
+          const match = rows && script && board ? resolveBoard(board, agent.id, script, rows) : undefined
+          if (board && !match) {
+            const reason = '本次选择与真实项目、卡序、数量或排除项无法一一核对。先查当前清单和原单，保留预览，不要换键或扩大范围。'
+            if (submitting) throw new JubianError('INVALID_ARGUMENT', reason)
+            return { items: cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
+              status: 'not_covered', reason })), put_sent: false, next: reason }
+          }
           actionPlan = await checkedVideoActions(original.actions, cards, origin, submitting,
             selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
-            snapshot?.boundary?.source === current.messageId ? snapshot.boundary : undefined, evidence)
+            snapshot?.boundary?.source === current.messageId ? snapshot.boundary : undefined, evidence, match)
+          if (match) {
+            current = actionState(current, match)
+            actionPlan.rows = rows
+            const expires = boardChecks.get(agent.session)?.get(actionPlan.actions.checked_ref)
+            if (submitting && (!expires || expires <= Date.now())) throw new JubianError('INVALID_ARGUMENT',
+              '本会话的清单核对已失效。请按原键先查单，免费重新核对 check_video_scope，保留原始报价。')
+          }
           if (missingOnly && actionPlan.actions.operation !== 'fill_missing') {
             throw new JubianError('INVALID_ARGUMENT', '用户限定只补缺，不能改为普通生成。先按原键查单。')
           }
@@ -1844,7 +1892,26 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const route = !agent || !inspectOwner ? undefined : !generationWatch || historyReadOnly ? ownerUnavailable
             : await ordinarySubmissionRoute(ctx, agent, frozen.map(pack => pack.preview_path), exec.signal)
           const relay = route?.status === 'handoff_required' ? relayOwner() : undefined
-          const resolve = resolveTargets(relay ?? agent, exec.signal, actionPlan)
+          const parent = relay && intent?.stateOf(relay.session)
+          let inspection = actionPlan
+          if (relay && parent?.board?.mode === 'execute' && parent.messageId === parent.board.source
+            && !parent.interrupted && !parent.grant && actionPlan) {
+            const { operation, script_id, include } = actionPlan.actions
+            const sameProject = parent.projectId === null || parent.projectId === script_id
+            const rows = sameProject && (!parent.board.terms.missing || operation === 'fill_missing')
+              ? await productionRows(client, script_id, 'storyboard', videoSources.pageSize, videoSources.pageLimit, exec.signal)
+              : undefined
+            const match = rows && resolveBoard(parent.board, relay.id, script_id, rows)
+            if (match && relay === relayOwner()) {
+              inspection = await checkedVideoActions({ operation, script_id, include }, actionPlan.selected,
+                [relay.id, parent.messageId], false,
+                selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency), undefined, undefined, match)
+              inspection.rows = rows
+              const ceiling = actionBudget(actionState(parent, match), ledger.root, relay.id)
+              if (ceiling) await checkActionBudget(ledger, ceiling, inspection)
+            }
+          }
+          const resolve = resolveTargets(relay ?? agent, exec.signal, inspection)
           return await Promise.all(frozen.map(async (pack, index) => {
             let target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
             const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
@@ -1990,8 +2057,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             idempotency_key: requireKey(input.idempotency_key), estimated_cost_cny: input.estimated_cost_cny,
             estimate_basis: input.estimate_basis }]
           const scopes = await inspectScopes(items)
-          const trace = evidence && activeInstruction() ? { evidence: evidence.relations
+          const trace = evidence && activeInstruction() ? { evidence: evidence.relations || actionPlan?.match
             ? { source: evidence.source, clauses: evidence.clauses, ...(evidence.prior_round ? { prior_round: evidence.prior_round } : {}),
+              ...(actionPlan?.match?.boundary.choiceRound ? { prior_round: actionPlan.match.boundary.choiceRound } : {}),
               recovered_from: evidence.missing, missing: [] }
             : evidence } : {}
           const covered = scopes.filter(item => item.status === 'covered')
@@ -2002,21 +2070,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             const estimates = []
             for (const item of items) {
               if (!keys.has(item.idempotency_key) || await ledger.find(item.idempotency_key)) continue
-              estimates.push(await previewEstimate(target.scriptId, item))
+              const card = need(checkedTargets.get(item.idempotency_key))
+              estimates.push({ card, cents: await previewEstimate(card.scriptId, item) })
             }
             if (estimates.length) {
               try {
-                await assertProposalExposure(ledger, target.scriptId, grant.maxCents ?? Number.MAX_SAFE_INTEGER, estimates)
+                await assertProposalExposure(ledger, target.scriptId, grant.maxCents ?? Number.MAX_SAFE_INTEGER,
+                  estimates.map(item => item.cents))
                 if (grant.currentEpisodeCap) {
                   if (current && needsWholeEpisode(current)) assertCompleteEpisode(target, covered.map(item => item.storyboard_id))
-                  await checkNativeEpisodeBudget(ledger, target.scriptId, target.projectDir, estimates.map(cents => ({
-                    episodeId: need(target.providerEpisodeId), requestedLimit: grant.episodeBudgetCents,
+                  await checkNativeEpisodeBudget(ledger, target.scriptId, target.projectDir, estimates.map(({ card, cents }) => ({
+                    episodeId: need(card.providerEpisodeId), requestedLimit: grant.episodeBudgetCents,
                     amount: (need(cents) / 100).toFixed(2), unit: 'CNY',
                   })), exec.signal)
                 }
               } catch (error) {
                 if (!(error instanceof JubianError)) throw error
-                const missing = estimates.includes(undefined)
+                const missing = estimates.some(item => item.cents === undefined)
                 const recovery = missing ? { required_fields: ['estimated_cost_cny', 'estimate_basis'],
                   next: '请先查同规格报价，在每张原预览补上估价和计价依据，再整批调用 check_video_scope。不要拆单或换键。' }
                   : { next: PAID_ROUTE_STOP }
@@ -2027,6 +2097,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           if (actionPlan && activeInstruction() && scopes.every(item => item.status === 'covered'
             || item.status === 'needs_confirmation' || item.status === 'handoff_required' && 'scope_status' in item && item.scope_status === 'covered')) {
+            if (actionPlan.match && agent) {
+              if (covered.length !== scopes.length) return { items: scopes, put_sent: false, ...trace }
+              const checks = boardChecks.get(agent.session) ?? new Map<string, number>()
+              for (const [ref, expiry] of checks) if (expiry <= Date.now() || checks.size >= 128) checks.delete(ref)
+              checks.set(actionPlan.actions.checked_ref, Date.now() + 15 * 60_000)
+              boardChecks.set(agent.session, checks)
+            }
             return { items: scopes, put_sent: false, ...trace, actions: actionPlan.actions,
               selection: { idempotency_keys: scopes.map(item => item.idempotency_key) },
               next: '只按 selection 内的原键、原预览和原报价继续，带回 actions。子会话仅回传；状态不明先查单。' }
