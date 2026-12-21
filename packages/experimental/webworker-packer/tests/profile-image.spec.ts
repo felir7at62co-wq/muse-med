@@ -46,10 +46,13 @@ describe('profile roster', () => {
 })
 
 describe('platform home patch', () => {
-  it('keeps the composed JSONL row config and sets the plaintext compression the Worker requires', () => {
+  it('keeps the JSONL root, stores plaintext logs, and disables native load reports', () => {
     expect(platformHomePatch(repoRoot, 'web')).toEqual([{
       id: 'session-persistence-jsonl',
       config: { root: { __jsExpr: "dshHomePath('sessions')" }, compression: 'none' },
+    }, {
+      id: 'session-controller',
+      config: { loadReportIntervalMs: 0 },
     }])
   })
 })

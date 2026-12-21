@@ -19,6 +19,7 @@ it('discovers a personal model in Muse, retains it after restart and selects it 
   let server: Server | undefined
   const requests: { model: string; authorization?: string | undefined }[] = []
   let continuationRequests = 0
+  let cloudModelsAvailable = false
   try {
     server = createServer((request, response) => {
       if (request.url === '/v1/models') {
@@ -28,10 +29,10 @@ it('discovers a personal model in Muse, retains it after restart and selects it 
       }
       if (request.url === '/api/desktop-models/providers') {
         response.writeHead(200, { 'content-type': 'application/json' })
-        response.end(JSON.stringify({ providers: [{ id: 'review-cloud', name: 'Review Cloud', models: [{
+        response.end(JSON.stringify({ providers: cloudModelsAvailable ? [{ id: 'review-cloud', name: 'Review Cloud', models: [{
           id: 'cloud-review-model', name: 'Cloud Review', contextWindow: 262144, maxTokens: 32768,
           input: ['text'], reasoningEfforts: false,
-        }] }] }))
+        }] }] : [] }))
         return
       }
       if (request.url === '/api/muse.account') {
@@ -98,15 +99,15 @@ it('discovers a personal model in Muse, retains it after restart and selects it 
       Object.defineProperty(globalThis, 'dshDesktop', { value: { protocolVersion: 1, productName: 'muse-med' } })
     })
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
-    await page.getByRole('button', { name: 'MUSE', exact: true }).click()
+    await page.getByRole('button', { name: '打开模型设置', exact: true }).click()
     const dialog = page.getByRole('dialog', { name: '设置', exact: true })
-    await dialog.getByRole('button', { name: '模型', exact: true }).click()
     await dialog.getByRole('button', { name: '添加模型提供商', exact: true }).click()
     await dialog.getByRole('tab', { name: '自定义模型 API' }).click()
     const custom = dialog.getByRole('tabpanel', { name: '自定义模型 API' })
     await custom.getByLabel('Provider ID').fill('muse-personal-review')
     await custom.getByLabel('显示名称').fill('Personal Review')
     await custom.getByLabel('API 地址').fill(endpoint)
+    await custom.getByLabel('API 协议', { exact: true }).selectOption('openai-completions')
     await custom.getByLabel('API 密钥', { exact: true }).fill('synthetic-review-key')
     await custom.getByRole('button', { name: '获取可用模型', exact: true }).click()
     const available = page.getByRole('dialog', { name: '选择模型', exact: true })
@@ -125,8 +126,7 @@ it('discovers a personal model in Muse, retains it after restart and selects it 
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'hidden' })
     await connectFreshWorkspaceZh(page, scaffold.workspaceCwd)
-    await page.getByRole('button', { name: /^选择模型/ }).click()
-    await page.getByRole('menuitem', { name: /模型/ }).click()
+    await page.getByRole('button', { name: '请选择模型', exact: true }).click()
     await page.getByRole('menuitemradio', { name: 'Personal Review Model', exact: true }).click()
     await expect.poll(() => scaffold!.ctx.agentDefaultModel.currentSelection()).toEqual({
       provider: 'muse-personal-review', model: 'personal-review-model',
@@ -135,6 +135,7 @@ it('discovers a personal model in Muse, retains it after restart and selects it 
     browser = undefined
     await scaffold.close()
     await unlink(join(home, 'profiles/scaffold/node_modules/@deepseek-ai/dsh-desktop-host'))
+    cloudModelsAvailable = true
     scaffold = await launchWebScaffold(launchOptions)
     await expect.poll(() => scaffold!.ctx.llm.listProviders().some(provider => provider.id === 'muse-cloud-review-cloud')).toBe(true)
     expect(await scaffold.ctx.llm.listModels('muse-personal-review')).toMatchObject([{ id: 'personal-review-model' }])

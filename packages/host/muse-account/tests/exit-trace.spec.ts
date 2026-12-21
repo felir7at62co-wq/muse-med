@@ -105,7 +105,12 @@ it('turns the running file of a process that no longer runs into an exit trace n
   await writeFile(join(folder, `running-p${process.ppid}.json`), runningFile(process.ppid, '2026-11-29T09:00:00.000Z'))
   const ctx = await host()
   const warn = vi.spyOn(ctx.logger, 'warn').mockImplementation(() => undefined)
-  await mountExitTrace(ctx, options(folder))
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-11-29T09:01:00.000Z'))
+  try {
+    await mountExitTrace(ctx, options(folder))
+  } finally {
+    clock.mockRestore()
+  }
   const exitName = `2026-11-29T09-00-00-000Z-exit-p${dead}.json`
   expect((await readdir(folder)).sort()).toEqual([exitName, `fatal-p${dead}.json`, `running-p${process.ppid}.json`, `running-p${process.pid}.json`].sort())
   const trace = JSON.parse(await readFile(join(folder, exitName), 'utf8')) as ExitTrace
