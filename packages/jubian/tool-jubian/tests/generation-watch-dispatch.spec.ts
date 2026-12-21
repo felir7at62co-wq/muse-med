@@ -59,6 +59,7 @@ import { projectPreviewPath, resolveVideoSubmitPaths, sameFrozenPreview } from '
 const selection = { provider: 'mock', model: 'mock' }
 
 async function host(options: {
+  strictHistory?: boolean
   sourceVerification?: boolean
   recorded?: boolean
   missingSelection?: boolean
@@ -120,6 +121,9 @@ async function host(options: {
     let data: unknown
     if (path === '/admin/aigc/video/task/42') data = { id: 42, scriptId, episodeCount: 9, taskType: 1, taskStatus: 'failed', realCost: '0.0' }
     else if (path === '/admin/aigc/video/task/47') data = historicalTasks[0]
+    else if (path === '/aigc/storyboard/byStoryboard/1' && options.strictHistory) {
+      data = { rows: historicalTasks, total: historicalTasks.length }
+    }
     else if (path === '/aigc/storyboard/1') data = board
     else if (path === '/aigc/storyboard/2') data = { ...board, id: 2, storyboardName: 'EP09-P2' }
     else if (path === '/aigc/storyboard/list' && options.canvasTitles) {
@@ -207,6 +211,7 @@ async function host(options: {
       historicalVideoSourceVerification: options.sourceVerification ?? false,
       ledgerRoot, generationWatchRoot: watchRoot, generationWatch: options.generationWatch !== false,
       watchPollIntervalMs: 60_000, watchTimeoutMs: 60_000,
+      requireCompleteVideoHistory: options.strictHistory ?? false,
       requireVideoIntent: options.requireVideoIntent ?? false, videoBatchMaxItems: options.videoBatchMaxItems ?? 2,
       sessionVideoSelection: options.missingSelection === true || options.sessionVideoSelection === true } },
   ], builtins: { prompt: SystemPrompt, tools: Tools, 'native-executor': NativeExecutor, credentials: MemoryCredentials, llm: Llm, sessions: SessionStore,
@@ -3265,6 +3270,39 @@ it('confirms the entire named episode once from the parent and never orders the 
   }
   expect(ask).toHaveBeenCalledOnce()
   expect(fixture.paidWrites).toEqual([102])
+})
+
+it('pauses direct dispatch for pending input and protects existing card orders', async () => {
+  const f = await host({ loopback: true, recorded: false, strictHistory: true })
+  const send = () => f.invoke({ method: 'submit_video', preview_path: f.plan.preview_path,
+    idempotency_key: f.plan.idempotencyKey, estimated_cost_cny: '1.00', estimate_basis: 'Fixture estimate' })
+  const pause = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停' }] })
+  const pending = vi.spyOn(f.agent.inbox, 'nextTurn', 'get').mockReturnValue([pause])
+  expect(JSON.stringify((await send()).content)).toContain('收到新消息')
+  pending.mockRestore()
+  f.historicalTasks.push({ id: 47, scriptId: f.board.scriptId, taskType: 1, taskStatus: 'running', storyboardId: 1 })
+  f.historicalChildren.push({ id: 67, taskStatus: 'running', aigcVideoTaskId: 47, storyboardId: 1, scriptId: f.board.scriptId })
+  expect(JSON.stringify((await send()).content)).toContain('已有生成记录')
+  expect(f.paidWrites).toEqual([])
+})
+
+it.each(['submit_video', 'submit_video_batch', 'generate'])('lets the agent dispatch %s without a phrase or approval and rejects uncertain history', async (method) => {
+  const f = await host({ loopback: true, recorded: false, strictHistory: true, nestedProject: true, parentSession: true,
+    humanRequest: '把剩下的照刚才说的弄好，别花冤枉钱' })
+  const ask = vi.fn()
+  f.ctx.provide('userQuestions', { ask })
+  const item = { preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey,
+    estimated_cost_cny: '1.00', estimate_basis: 'Fixture estimate' }
+  const send = () => f.invoke(method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item })
+  for (let id = 100; id <= 150; id++) f.historicalTasks.push({ id, scriptId: f.board.scriptId, storyboardId: 1 })
+  expect(JSON.stringify((await send()).content)).toContain('TASK_LIMIT')
+  expect(f.paidWrites).toEqual([])
+  f.historicalTasks.length = 0
+  const result = await send()
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  await send()
+  expect(ask).not.toHaveBeenCalled()
+  expect(f.paidWrites).toEqual([1])
 })
 
 it('reviews bound ungenerated cards once in the parent workspace and never pays for a second version', async () => {

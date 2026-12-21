@@ -658,6 +658,21 @@ async function hydrateRelated(client: JubianClient, records: Record<string, unkn
   return hydrated
 }
 
+// Advisory lookups may be truncated even when they return zero results. Never turn that into a fresh order.
+async function checkNewVideoHistory(client: JubianClient, preview: NativeVideoPreview, options: VideoSourceOptions,
+  signal?: AbortSignal) {
+  const evidence = await readVideoSources(client,
+    { script_id: preview.scriptId, storyboard_id: preview.storyboardId }, options, signal)
+  signal?.throwIfAborted()
+  if (!evidence.complete || evidence.status === 'unknown') {
+    throw new JubianError('VIDEO_TASK_EVIDENCE_INVALID',
+      `分镜卡 ${preview.storyboardId} 的历史查询不完整（${evidence.issues.join('、')}），不能判为缺包。未发单，保留原键，只读核对原单。其他已核实项可继续。`)
+  }
+  if (evidence.status !== 'none_found' || evidence.tasks.length) {
+    throw priorCard(preview.storyboardId, '已有任务，请核对原任务和回片。')
+  }
+}
+
 function priorCard(card: number, detail: string): HarnessError {
   return new HarnessError('分镜卡 ' + String(card) + ' 已有生成记录。' + detail
     + ' 本次未发送生成请求，保留预览。请先查原单，不要换键重投；其他无关分镜可继续。', 'VIDEO_PRIOR_TASK')
@@ -951,8 +966,8 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
       + 'existing_video_sources 保留原卡历史成片；提取或复用时先采用已核实来源，查询未完成不等于没有成片。'
       + 'prepare 只写 preview：不 PUT、不创建任务、不收费。用户最新请求若为只预览或先看，到此展示结果，'
       + '不沿用此前制作授权进入付费提交，也不因缺素材额外生图。'
-      + '仅当本次请求包含已授权生成时，按系统提示词中的固定自检清单核对后调用 submit_video 或 submit_video_batch，'
-      + `并把它自己的 idempotency_key（${preview.idempotencyKey}）原样传入。预算和预览指纹不代表提交授权。` }
+      + '用户要求生成时，按上下文核对分镜版本、历史订单和预算后直接调用 submit_video 或 submit_video_batch，'
+      + `并把它自己的 idempotency_key（${preview.idempotencyKey}）原样传入。无需另行索要授权口令。` }
 }
 
 async function selectionStage<T>(stage: string, recovery: string, run: () => Promise<T>): Promise<T> {
@@ -1354,6 +1369,7 @@ export function recordedBudgetEpisode(directory: string, signal?: AbortSignal):
  * @param assertIntent - Current operator scope for a new job; recorded work stays readable.
  * @param warnings - Notices from reconciling historical provider data.
  * @param historicalVideoSourceVerification - Host opt-in for reconciling unusable samples in the configured voice project.
+ * @param historyCheck - Require complete source evidence before a fresh submission.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1364,7 +1380,7 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
 warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent,
-historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
+historicalVideoSourceVerification = false, historyCheck?: VideoSourceOptions): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1397,9 +1413,10 @@ historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
   await assertAssetReferencesSettled(projectRootOfPreview(previewPath), live.storyboardId,
     String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount, live)
 
+  if (historyCheck) await checkNewVideoHistory(client, preview, historyCheck, signal)
   const preflightRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const preflight = await hydrateRelated(client, preflightRecords, preview.scriptId,
-    preview.storyboardId, nativeEpisodeScope(preview.payload), signal, warnings)
+    preview.storyboardId, nativeEpisodeScope(preview.payload), signal, warnings, !!historyCheck)
   const expectation = expectationOf(preview, [])
   const existing = classifyExistingNativeMatches(preflight, expectation)
   if (existing.status === 'reconcile_conflict') {
@@ -2060,13 +2077,14 @@ Promise<FrozenBatchItem[]> {
  * @param assertIntent - Active operator permission for each new job.
  * @param warnings - Notices from reconciling historical provider data.
  * @param historicalVideoSourceVerification - Host opt-in for reconciling unusable samples in the configured voice project.
+ * @param historyCheck - Reject incomplete history before reserving the batch.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined; signal?: AbortSignal | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
   beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent,
-  historicalVideoSourceVerification = false):
+  historicalVideoSourceVerification = false, historyCheck?: VideoSourceOptions):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const items = await readVideoBatchPreviews(args.items, options.maxItems)
@@ -2077,7 +2095,7 @@ Promise<VideoBatchReport> {
     return reconcileFrozenBatch(client, ledger, items, recorded, options, undefined, warnings)
   }
 
-  assertDistinctVideoSlots(items, false)
+  assertDistinctVideoSlots(items, !!historyCheck)
   args.signal?.throwIfAborted()
   for (const item of items) await assertIntent?.(paymentTarget(item.preview_path, item.preview))
   const limitedRead = readLimiter(options.concurrency)
@@ -2092,12 +2110,13 @@ Promise<VideoBatchReport> {
     const episode = nativeEpisodeScope(live.payload)
     await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), live.storyboardId,
       String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => episode.episodeCount, live)
+    if (historyCheck) await checkNewVideoHistory(client, item.preview, historyCheck, args.signal)
     return episode.episodeId
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
     const related = await hydrateRelated(client, firstRecords, item.preview.scriptId,
-      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings)
+      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings, !!historyCheck)
     const existing = classifyExistingNativeMatches(related, expectationOf(item.preview, []))
     if (existing.status !== 'none') {
       const receipt = { status: 'not_sent', put_sent: false, reason: 'prior_or_ambiguous_task',
@@ -2175,7 +2194,7 @@ Promise<VideoBatchReport> {
       const ready = items.filter(item => !error.waits.has(item.idempotency_key))
       const continued = ready.length
         ? await submitVideoBatchMethod(client, ledger, { items: ready, signal: args.signal }, options,
-          assertModel, beforeSend, warnings, assertIntent, historicalVideoSourceVerification)
+          assertModel, beforeSend, warnings, assertIntent, historicalVideoSourceVerification, historyCheck)
         : undefined
       const results = new Map(continued?.results.map(result => [result.idempotency_key, result]))
       return videoBatchReport(items.map(item => need(error.waits.get(item.idempotency_key) ?? results.get(item.idempotency_key))))

@@ -433,11 +433,20 @@ export class GenerationWatchStore {
       const entry = indexedRun(run, true)
       index.runs[run.id] = entry
       const successor = createHash('sha256').update(run.id + ':unsent-successor').digest('hex')
-      if (history.some(candidate => candidate.id === successor && sameInputs(run, candidate))
-        && run.packs.every(pack => pack.taskId === undefined && pack.outcome?.status === 'unverified'
-          && pack.outcome.detail === 'Preflight finished before any paid video request was sent')) {
+      const unsent = run.packs.every(pack => pack.taskId === undefined && pack.outcome?.status === 'unverified'
+        && pack.outcome.detail === 'Preflight finished before any paid video request was sent')
+      if (unsent && history.some(candidate => candidate.id === successor && sameInputs(run, candidate))) {
         entry.noSend = true
         entry.successor = successor
+        continue
+      }
+      // The dispatch wrapper persisted this exact terminal marker after checking every key.
+      // Without a successor, preserve the original owner. Any reservation contradicts a no-send recovery.
+      if (unsent && !run.dispatchOnly && run.packs.every(pack => !paid.has(pack.key) && !index.keys[pack.key])) {
+        entry.noSend = true
+        for (const pack of run.packs) {
+          index.keys[pack.key] = { runId: run.id, sessionId: run.sessionId, previewPath: pack.previewPath }
+        }
         continue
       }
       for (const pack of run.packs) {
@@ -446,7 +455,7 @@ export class GenerationWatchStore {
         if (!pack.taskId || pack.outcome?.status !== 'succeeded' || row?.method !== 'storyboard_native_submit'
           || row.outcome !== 'accepted' || !project.success || row.video_preview_path !== pack.previewPath
           || index.keys[pack.key]) {
-          throw new GenerationWatchOwnershipConflict(`原提交 ${pack.key}（${run.id}）缺少唯一可核对的原单和付费记录`)
+          throw new GenerationWatchOwnershipConflict(`原提交 ${pack.key}（${run.id}）缺少唯一可核对的原单和付费记录。ownership.v2.json 全零，恢复历史索引时核验失败。保留原键和检查点，先查原单，勿手动补交或清空账本`)
         }
         entry.startedKeys.push(pack.key)
         const projects = entry.paidProjects ??= {}

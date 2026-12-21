@@ -184,6 +184,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchTimeoutMs?: number
   /** Enforce the direct operator's project/episode scope before a new video submission. */
   requireVideoIntent?: boolean
+  /** Verify provider evidence before new video writes, independently of operator wording. */
+  requireCompleteVideoHistory?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
@@ -882,7 +884,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
   const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews,
     chooseProject?: (labels: string[]) => Promise<string | undefined>, plan?: CheckedPlan) => {
-    if (!config.requireVideoIntent) return
+    if (!config.requireVideoIntent) {
+      if (!config.requireCompleteVideoHistory || !agent) return
+      return async () => {
+        signal.throwIfAborted()
+        if ([...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(input => input.source.kind === 'user')) {
+          throw new JubianError('INVALID_ARGUMENT', '收到新消息，先处理最新要求再继续。保留原预览和原键。')
+        }
+      }
+    }
     const message = agent && operatorIntent()?.stateOf(agent.session).messageId
     const resolve = resolveTargets(agent, signal, plan)
     let checkedReservation: VideoPaymentTarget['reservation']
@@ -1601,6 +1611,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           + '批量改卡由 edit_batch_preview 预览，edits 仅传 storyboard_id 和 changes，不传整卡或生成标记。过长时按分集拆分。'
           + '用同一 project_dir、原 preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。范围或预算拒绝后，' + PAID_ROUTE_STOP
         : '')
+      + (config.requireCompleteVideoHistory
+        ? '按用户原意选择分镜。保留原键，先排除已有、在途、未知和同包其他版本。只提交已核实的缺包。历史查询不完整时继续只读对账，其他独立项照常执行。无需用户复述口令。'
+        : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
@@ -2186,7 +2199,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
-            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
+            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources,
+            historyCheck: config.requireCompleteVideoHistory ? videoSources : undefined,
+            signal: dispatchSignal, creationWorkspaceDir, warnings,
             onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
             projectInventoryLimits: projectShare, historicalVideoSourceVerification,
