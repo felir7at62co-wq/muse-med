@@ -5537,6 +5537,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchTimeoutMs?: number
   /** Enforce the direct operator's project/episode scope before a new video submission. */
   requireVideoIntent?: boolean
+  /** Verify provider evidence before new video writes, independently of operator wording. */
+  requireCompleteVideoHistory?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */
