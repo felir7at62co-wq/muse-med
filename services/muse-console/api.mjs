@@ -201,8 +201,10 @@ async function readJson(req,max){
  try{return JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw Object.assign(Error('invalid_json'),{status:400});}
 }
 
-const windows=new Map();
+const windowsByConsole=new WeakMap();
 function allow(deps,account,bucket){
+ let windows=windowsByConsole.get(deps);
+ if(windows===undefined){windows=new Map();windowsByConsole.set(deps,windows);}
  const now=deps.now(),minute=Math.floor(now/60_000),key=bucket?bucket+'\n'+account:account,entry=windows.get(key);
  if(!entry||entry.minute!==minute){windows.set(key,{minute,count:1});if(windows.size>2000)for(const [held,item] of windows)if(item.minute!==minute)windows.delete(held);return true;}
  entry.count++;
