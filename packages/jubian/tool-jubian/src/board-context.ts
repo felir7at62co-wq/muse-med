@@ -680,7 +680,7 @@ function inventory(raw: string) {
 const scopeName = /范围|选择|选项|清单/u
 const stable = /(?:保持)?(?:照旧|没变|不(?:用|需要|必|再)?(?:改动?|变动?|调整|更改))/u
 const recall = new RegExp('(?:' + scopeName.source + ')(?:' + stable.source + ')了?|(?:保持|不(?:再)?(?:改动?|变更|调整))(?:我的?|原来的?)?(?:选择|范围|清单)了?', 'u')
-const gapObject = /(?:还?没(?:有)?|尚?未)(?:生成|完成|提交|出片|下过?单)(?:完|过)?的|缺失的?/u
+const gapObject = /(?:还?没(?:有)?|尚?未)(?:生成(?:完|过)?(?:视频|成片|正片)?|(?:完成|提交|出片|下过?单)(?:完|过)?)的|缺失的?/u
 const partName = /^(?:视频包|分包|分镜(?:卡片?)?(?!头)|卡片?|包|视频|成片|部分)/u
 const speaker = /(?:请|让|帮忙|麻烦)?Muse(?=按|把|将|给|做|提|生|出|拍|制|用|在|第|EP|◉|◌)/iu
 const saved = /^(?:先|暂时)?(?:存|保存|记)(?:好|下|住)(?:了|吧)?$/u
@@ -976,6 +976,7 @@ function beforeDelivery(text: string) {
 const existingCardState = '(?:(?:当前|现在|目前)?(?:已有|现有|现成)|' + materialReady.source + ')的?'
 const storyboardCard = '(?:分镜(?:卡片?)?|卡片?)'
 const existingCardOperand = new RegExp('(?:◉的?' + existingCardState + '|' + existingCardState + '◉的?)' + storyboardCard, 'u')
+const wholeCardOperand = new RegExp('◉的?(?:(?:全部|所有)的?' + storyboardCard + '|' + storyboardCard + '(?:全都|全部|全|都))', 'u')
 const readyEpisodeInput = new RegExp('^((?:第?\\d+集|EP\\d+))的?' + storyboardCard + '◈$', 'iu')
 
 function narrowsReadyEpisode(label: string, action: string) {
@@ -986,11 +987,11 @@ function narrowsReadyEpisode(label: string, action: string) {
   return declared === episode.values[0]
 }
 
-function existingEpisodeCardOrder(raw: string) {
+function episodeCardInventoryOrder(raw: string) {
   const parsed = operatorParts.groupsOf(raw, true)
   const [episode, extra] = parsed?.groups ?? []
   if (!parsed || extra || episode?.unit !== 'episode' || episode.negative || episode.values.length !== 1) return
-  const card = existingCardOperand.exec(parsed.rest)
+  const card = existingCardOperand.exec(parsed.rest) ?? wholeCardOperand.exec(parsed.rest)
   if (!card) return
   const before = parsed.rest.slice(0, card.index).replace(/用$/u, '')
   const after = parsed.rest.slice(card.index + card[0].length)
@@ -1000,8 +1001,8 @@ function existingEpisodeCardOrder(raw: string) {
 }
 
 function operandFrame(raw: string) {
-  const existing = existingEpisodeCardOrder(raw)
-  if (existing) return { text: `第${existing}集全部分包都生成视频`, missing: true }
+  const inventory = episodeCardInventoryOrder(raw)
+  if (inventory) return { text: `第${inventory}集全部分包都生成视频`, inventoryInput: true }
   raw = beforeDelivery(raw) ?? raw
   const before = raw.replace(viewComplement, '')
   const order = before !== raw && /(?:视频|正片|成片|生成|出片|拍|做|制作)(?:好|完|出来|了)?$/u.test(before)
@@ -1017,8 +1018,10 @@ function operandFrame(raw: string) {
     if (/不|别|无|未|没|除|跳过|忽略/u.test(start)) return { text: raw }
     const carrier = /^(?:视频|成片)$/u.test(item[0]) ? item[0] : '分包'
     const repair = /^(?:请)?(?:只|仅)补(?:齐|上)?(?=第?\d|EP\d)/iu
-    const action = /^(?:视频|成片)/u.test(end) || carrier !== '分包' ? start.replace(repair, '生成') : start
-    text = action + carrier + end
+    const supplement = start.replace(/(?:只|仅)补(?:齐|上)?$/u, '生成')
+    const action = /^(?:视频|成片)/u.test(end) || carrier !== '分包' ? supplement.replace(repair, '生成') : supplement
+    const object = supplement !== start && carrier === '分包' && !end ? '分包视频' : carrier
+    text = action + object + end
   }
   return { text, missing, frozen: input?.frozen }
 }
@@ -1057,7 +1060,7 @@ function collect(clauses: string[]) {
     const frame = operandFrame(mainClause(imperative(raw)))
     let text = frame.text.replace(speaker, '').replace(/另1位(?=同事)/gu, '另位')
     if (unchanged) text = text.replace(recall, ' ')
-    return { raw, text: text.trim(), note, unchanged, missing: frame.missing, frozen: frame.frozen }
+    return { raw, text: text.trim(), note, unchanged, missing: frame.missing, frozen: frame.frozen, inventoryInput: frame.inventoryInput }
   })
 }
 

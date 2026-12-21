@@ -1,0 +1,10 @@
+version: 1
+scenario: muse-malformed-model-response
+profile: headless
+composition: muse-malformed-model-response
+recording: authored
+header:
+  class: muse-malformed-model-response
+  pin: true
+workspace:
+  final: true

@@ -24,7 +24,7 @@ it.each(['max-tokens', 'tool-calls'] as const)('preserves %s recovery and contin
   expect(await collect(safeMuseModelStream(source))).toEqual(chunks)
 })
 
-it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'INVALID_REQUEST'])(
+it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'INVALID_REQUEST', 'MALFORMED_RESPONSE'])(
   'preserves the %s category used by compaction and retry without retaining diagnostics', async (code) => {
     async function* source(): AsyncGenerator<StreamChunk> {
       yield { type: 'finish', reason: { kind: 'error', failure: {
@@ -36,6 +36,19 @@ it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TI
     expect(JSON.stringify(chunks)).not.toContain('Secret')
   },
 )
+
+it('keeps malformed model responses distinct without exposing rejected tool arguments', async () => {
+  async function* source(): AsyncGenerator<StreamChunk> {
+    throw new LlmError('synthetic rejected tool arguments', 'MALFORMED_RESPONSE')
+  }
+  await expect(collect(safeMuseModelStream(source))).rejects.toMatchObject({
+    code: 'MALFORMED_RESPONSE',
+    message: 'Muse could not parse the model response. Check previous tool results before continuing.',
+  })
+  const policy = resolveRetryPolicy(undefined, 'fixture')
+  if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
+  expect(policy.retryableCodes).not.toContain('MALFORMED_RESPONSE')
+})
 
 it.each(['error', 'aborted'] as const)('removes supplier diagnostic text and request identifiers from %s finishes', async (kind) => {
   async function* source(): AsyncGenerator<StreamChunk> {

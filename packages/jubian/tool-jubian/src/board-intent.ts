@@ -27,6 +27,7 @@ const terms = operatorBoundary.pick({ project: true, title: true, resolution: tr
 export const boardEvidence = z.strictObject({
   source: z.string().min(1), mode: z.enum(['select', 'execute']), objects, terms,
   inquiry: z.enum(['preview', 'quote']).optional(),
+  inventoryInput: z.literal(true).optional(),
   uniquePreview: z.literal(true).optional(),
   mention: z.literal(true).optional(),
   partialEpisode: z.literal(true).optional(),
@@ -812,7 +813,9 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   if (keep) { referenced = true; previousSelection = true }
   if (frames.some(frame => frame.note === 'quote' || frame.frozen)) frozen = true
   const stored = frames.some(frame => frame.note === 'store')
-  constraints.missing = frames.some(frame => frame.missing || frame.note === 'inventory')
+  const explicitlyMissing = frames.some(frame => frame.missing || frame.note === 'inventory')
+  const inventoryInput = !explicitlyMissing && frames.some(frame => frame.inventoryInput)
+  constraints.missing = explicitlyMissing || inventoryInput
   let otherHeld = false
   for (const [index, frame] of frames.entries()) {
     if (frame.unchanged && !lastChoice && (previous.independent || previous.board || !executing
@@ -1220,7 +1223,8 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
     constraints.choiceRound = previous.independent
   }
   if (numbered && (episodes.length !== 1 || episodes[0]?.values.length !== 1 || referenced)) return
-  const result: Evidence = { source, mode: 'execute', objects: subject, terms: constraints, ...(numbered ? { checkQuantity: true } : {}) }
+  const result: Evidence = { source, mode: 'execute', objects: subject, terms: constraints, ...(numbered ? { checkQuantity: true } : {}),
+    ...(inventoryInput ? { inventoryInput: true } : {}) }
   if (declaration) {
     if (previousSelection || complement || previous.independent || amended && subject.points.length) return
     if (!subject.points.length && !subject.counts.length) return { ...result, objects: declaration }
@@ -1281,8 +1285,17 @@ export function nextBoardOrder(previous: Evidence, input: string, source: string
   const old = previous.terms
   const episodes = new Set(previous.objects.points.filter(group => group.unit === 'episode' && !group.negative)
     .flatMap(group => group.values))
-  if (previous.objects.points.some(group => group.negative) || !episodes.size
-    || next.objects.points.some(group => group.unit === 'episode' && group.values.some(value => !episodes.has(value)))) return
+  if (previous.objects.points.some(group => group.negative) || !episodes.size) return
+  const differentEpisode = next.objects.points.some(group => group.unit === 'episode' && group.values.some(value => !episodes.has(value)))
+  if (differentEpisode) {
+    const independentEpisode = previous.inventoryInput && [previous, next].every((plan) => {
+      const [episode, extra] = plan.objects.points
+      return !plan.choice && !plan.partialEpisode && !plan.objects.counts.length && !extra
+        && episode?.unit === 'episode' && episode.whole && !episode.negative && episode.values.length === 1
+    })
+    if (!independentEpisode || Object.keys(old).some(key => key !== 'missing')) return
+    return next
+  }
   for (const field of ['project', 'title', 'modelId', 'resolution', 'orientation'] as const) {
     if (old[field] && next.terms[field] && old[field] !== next.terms[field]) return
   }
@@ -1291,6 +1304,7 @@ export function nextBoardOrder(previous: Evidence, input: string, source: string
     if (amount) next.terms[field] = Math.min(amount, next.terms[field] ?? amount)
   }
   next.terms = { ...old, ...next.terms, missing: old.missing || next.terms.missing, choiceRound: previous.source }
+  if (old.missing && !previous.inventoryInput) delete next.inventoryInput
   if (old.batchCeiling) next.spendingRound = previous.spendingRound ?? previous.source
   return next
 }

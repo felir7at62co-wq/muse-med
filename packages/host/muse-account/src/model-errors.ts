@@ -12,6 +12,7 @@ const messages = {
   RATE_LIMIT: 'Upstream rate limit exceeded. Please retry later.',
   CONTEXT_WINDOW_EXCEEDED: 'Upstream context window exceeded. Please reduce the request context.',
   INVALID_REQUEST: 'Upstream rejected the model request. Please check the model parameters.',
+  MALFORMED_RESPONSE: 'Muse could not parse the model response. Check previous tool results before continuing.',
   CONTENT_FILTER: 'Upstream content safety refused this request. Repeating the same request will not resolve the refusal.',
   SERVER: 'Upstream model service failed. Please retry later.',
   TIMEOUT: 'Upstream model request timed out. Please retry later.',

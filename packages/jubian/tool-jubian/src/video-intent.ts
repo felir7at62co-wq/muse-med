@@ -873,6 +873,20 @@ function preservesVideoIntent(text: string, grant: Grant | null): boolean {
   })
 }
 
+const productionQuantity = /^(?:(?:目前|现在|当前|已经)?(?:做|制作|生成|完成|处理)(?:了)?)(?:多少|几)(?:集|段|包|张|条)?(?:了|呢|吗)?$/u
+const observedFailure = new RegExp(/^(?:我(?:发现|看到?|看见)|看起来)?(?:刚才|刚刚|这轮|本轮|上1?轮|之前)?/.source
+  + /(?:运行|执行|提交|生成|制作|处理|任务)?(?:失败|报错|出错|没成功)(?:了)?$/.source, 'u')
+const failureInquiry = new RegExp('^(?:' + /(?:请问)?是?(?:什么原因|原因是?什么|怎么回事|哪里(?:失败|出错|报错))/.source
+  + '|' + /是?哪(?:个|1个)?(?:环节|阶段|步骤)(?:失败|出错|报错)/.source + ')(?:了|呢)?$', 'u')
+
+function rangeReadbackQuestion(text: string): boolean {
+  if (!text.endsWith('?')) return false
+  const [first, second, extra] = text.slice(0, -1).split(/[,;。!\n]/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
+  if (!first || extra) return false
+  if (!second) return productionQuantity.test(first) || first.startsWith('为什么') && observedFailure.test(first.slice(3))
+  return observedFailure.test(first) && failureInquiry.test(second)
+}
+
 function activeSingleEpisode(state: State) {
   if (!state.cwd || !isAbsolute(state.cwd) || !state.human || !state.grantId || state.grantId !== state.messageId
     || state.interrupted || state.clarify || state.scopeSourceId || state.startEpisode || state.episodeCount
@@ -1071,7 +1085,7 @@ function previewFocus(input: NonNullable<State['prepared'] | State['board']>): S
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 74,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 77,
   onHistoryLoss: (state, initial): State => ({ ...initial, cwd: state.cwd, human: true, interrupted: true }),
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
@@ -1148,6 +1162,14 @@ export const paidVideoIntent = {
     const simple = prior?.kind === 'episodes' && !prior.serialDelivery && !prior.model && !prior.frozen
       && !prior.projectName && !prior.boundProjectRequired && !prior.directory && !prior.episodeBudgetCents && !prior.maxCents
       && !prior.ordinal && !prior.missingOnly && !prior.voice && !state.clarify
+    const activeRange = native && !note && !pause && !previewRequest && simple && prior.first < prior.last
+      && prior.pack === null && !prior.only && !prior.actionOnly && !prior.priorRound && !prior.packOrderId
+      && state.human && state.grantId && state.grantId === state.messageId
+      && state.cwd && isAbsolute(state.cwd) && !state.interrupted && !state.excluded.length && !state.scopeSourceId && !state.startEpisode
+      && !state.episodeCount && !state.retainBoundGrant && !state.prepared && !state.board && !previous
+      ? { grant: prior, source: state.grantId } : undefined
+    if (activeRange && (preservesVideoIntent(text, activeRange.grant) || statusAside(text) || rangeReadbackQuestion(text)
+      || /继续|接着|接下去/u.test(text) && boardContext.continuation(text, clause => intentFeedback.test(clause)))) return state
     const activeEpisode = native && !note && !pause && !previewRequest ? activeSingleEpisode(state) : undefined
     if (activeEpisode) {
       if (statusAside(text) || boardContext.continuation(text, clause => intentFeedback.test(clause))) return state
@@ -1581,11 +1603,16 @@ export const paidVideoIntent = {
       }
     }
     const candidate = !scope && !packOrder && native && !note && language
-      && (!previous && !previousBoard && !prior || independent)
+      && (!previous && !previousBoard && !prior || independent || activeRange)
       && !state.interrupted && !state.excluded.length && !state.scopeSourceId && !state.startEpisode && !state.episodeCount
       && (!state.retainBoundGrant || independent) && !batch && !filtered
-      ? boardRequest(language, event.data.id, { round: state.messageId, board: state.board, prepared, independent }) : undefined
-    const board = candidate && sameProject(state, candidate.terms.project)
+      ? boardRequest(language, event.data.id, { round: state.messageId, board: state.board, prepared,
+        independent: independent ?? activeRange?.source }) : undefined
+    const point = candidate?.objects.points[0]
+    const board = candidate && sameProject(state, candidate.terms.project) && (!activeRange
+      || candidate.mode === 'execute' && !candidate.choice && !candidate.terms.priorRound && !candidate.objects.counts.length
+        && candidate.objects.points.length === 1 && point?.unit === 'episode' && !point.negative && point.whole
+        && point.values.length === 1 && selectedEpisode(activeRange.grant, point.values[0] ?? null))
       ? candidate : undefined
     const unboundReference = !prepared && !prior && !previous && !previousBoard && /[这那]1?(?:个)?(?:镜|卡|包|段|集)/u.test(text)
       && !/第?\d+集|EP\d+/iu.test(text.replace(/[这那]1集/gu, ''))

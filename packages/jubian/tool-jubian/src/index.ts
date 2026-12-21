@@ -1785,18 +1785,22 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         let actionPlan: CheckedPlan | undefined
         const board = projected?.board?.mode === 'execute' && projected.board.source === projected.messageId
           && !projected.interrupted && !projected.grant && !ordinaryChild ? projected.board : undefined
-        const missingOnly = board?.terms.missing
-          || projected?.boundary && projected.boundary.source === projected.messageId && projected.boundary.missing
+        const boundaryMissing = projected?.boundary && projected.boundary.source === projected.messageId && projected.boundary.missing
+        const missingOnly = board?.terms.missing || boundaryMissing
+        const inventoryInput = board?.inventoryInput && !boundaryMissing
         const proposedAction = original.actions
         const needsFill = method === 'check_video_scope' && proposedAction && typeof proposedAction === 'object'
           && 'operation' in proposedAction && proposedAction.operation === 'generate'
-        if (missingOnly && !ordinaryChild && needsFill) {
+        const reconcileInventory = needsFill && inventoryInput
+        if (missingOnly && !ordinaryChild && needsFill && !reconcileInventory) {
           throw new JubianError('INVALID_ARGUMENT', '本次只补缺。保留原预览、原键和逐卡报价，用 check_video_scope 的 actions.operation=fill_missing 核对真实卡 ID。'
             + '会查原单并只保留缺项，无需用户重说。')
         }
         if (missingOnly && !ordinaryChild && (submitting || method === 'check_video_scope') && !proposedAction) {
           return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
-            next: '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。' }
+            next: inventoryInput
+              ? '本次范围是当前分镜。用原预览和报价调用 check_video_scope，核对分镜 ID 与原单，只提交没有原单的卡。'
+              : '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。' }
         }
         if (board && !original.actions && (submitting || method === 'check_video_scope')) {
           return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
@@ -1824,7 +1828,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             return { items: cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
               status: 'not_covered', reason })), put_sent: false, next: reason }
           }
-          actionPlan = await checkedVideoActions(original.actions, cards, origin, submitting,
+          const actions = reconcileInventory ? { ...proposedAction, operation: 'fill_missing' } : proposedAction
+          actionPlan = await checkedVideoActions(actions, cards, origin, submitting,
             selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
             snapshot?.boundary?.source === projected.messageId ? snapshot.boundary : undefined, evidence, match)
           if (match) {

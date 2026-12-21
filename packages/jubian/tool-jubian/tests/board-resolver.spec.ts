@@ -1,7 +1,7 @@
 import { expect, it, vi } from 'vitest'
 import * as Inventory from '../src/ordered-cards.ts'
 import { namedVideoPack } from '../src/native.ts'
-import { assignedOrder, boardEvidence, boardMention, boardRequest, nextBoardOrder, reconciledOrder, reduceBatch,
+import { assignedOrder, boardContext, boardEvidence, boardMention, boardRequest, nextBoardOrder, reconciledOrder, reduceBatch,
   resolveBoard, splitAssignments } from '../src/board-intent.ts'
 import { preparedSelection } from '../src/operator-boundary.ts'
 
@@ -275,6 +275,51 @@ it('keeps fill-only work and prior quotes constrained when a speech fragment cha
   expect(parse(work + ',总预算不超过120元')?.terms).toMatchObject({ missing: true, ceiling: 12000 })
   expect(parse(work + ',每集预算不超过8元')?.terms.episodeCeiling).toBe(800)
   expect(parse('先生成第8集,改成只生成第12集,后面都暂停')).toBeUndefined()
+})
+
+it('starts a fresh whole episode without reusing the previous storyboard inventory scope', () => {
+  const first = parse('第8集现有分镜全部做成视频')
+  if (!first) throw new Error('Missing inventory order')
+  const independent = '生成第12集的全部视频'
+  expect(nextBoardOrder(first, independent, 'next')).toMatchObject({
+    source: 'next', objects: { points: [{ ...point('episode', 12), whole: true }] }, terms: { missing: false },
+  })
+  expect(nextBoardOrder(first, independent, 'next')?.terms.choiceRound).toBeUndefined()
+  expect(nextBoardOrder(first, '第12集的分镜都做成视频', 'next')?.inventoryInput).toBe(true)
+  expect(nextBoardOrder(first, '生成第12集P1', 'next')).toBeUndefined()
+  expect(nextBoardOrder(first, '生成第12和13集视频', 'next')).toBeUndefined()
+  expect(nextBoardOrder(first, '只看第12集预览', 'next')).toBeUndefined()
+  const constrained: Request[] = [
+    { ...first, inventoryInput: undefined },
+    { ...first, terms: { missing: true, batchCeiling: 500 } },
+    { ...first, terms: { missing: true, project: 15 } },
+    { ...first, choice: { source: 'old', objects: first.objects } },
+    { ...first, partialEpisode: true },
+    { ...first, objects: { ...first.objects, counts: [{ unit: 'selected', value: 3 }] } },
+    { ...first, objects: { ...first.objects, points: [{ ...episode, whole: true }, pack] } },
+    { ...first, objects: { ...first.objects, points: [episode] } },
+    { ...first, objects: { ...first.objects, points: [{ ...point('episode', 8, 10), whole: true }] } },
+    { ...first, objects: { ...first.objects, points: [episode, { ...point('episode', 9), negative: true }] } },
+    { ...first, objects: { ...first.objects, points: [pack] } },
+  ]
+  for (const previous of constrained) expect(nextBoardOrder(previous, independent, 'next')).toBeUndefined()
+  const strict = { ...first, inventoryInput: undefined }
+  const same = nextBoardOrder(strict, '第8集的分镜都做成视频', 'next')
+  expect(same?.terms.missing).toBe(true)
+  expect(same?.inventoryInput).toBeUndefined()
+})
+
+it('treats the result of a missing-shot predicate as an input qualifier and keeps the fill action strict', () => {
+  for (const input of ['第8集只补还没有生成视频的分镜', '第8集仅补尚未生成正片的卡片', '第8集只补还没生成的分镜视频']) {
+    const result = parse(input)
+    expect(result, input).toMatchObject({ terms: { missing: true }, objects: { points: [{ ...episode, whole: true }] } })
+    expect(result?.inventoryInput).toBeUndefined()
+  }
+  expect(boardContext.collect(['第8集只补还没生成的成片'])[0]?.missing).toBe(true)
+  for (const input of ['如果第8集只补还没有生成视频的分镜', '第8集不要补还没有生成视频的分镜',
+    '第8集只补还没有生成视频的分镜之前先让我确认', '第8集只补还没有生成视频的分镜要多少钱？']) {
+    expect(parse(input)?.mode, input).not.toBe('execute')
+  }
 })
 
 it('requires a prior receipt for a counted or reviewed preview, never for a bare card', () => {
