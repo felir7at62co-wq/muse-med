@@ -93,8 +93,13 @@ function settingsWith(channel: ProcessChannel): RenderSettings {
 
 it('checks an unattended render against timed source OCR without enabling OCR for a neighboring manual session', async () => {
   const ctx = new Context(), project = await tempProject()
-  temporary.push(project)
-  onTestFinished(async () => { await ctx.fiber.dispose() })
+  onTestFinished(async () => {
+    try {
+      await ctx.fiber.dispose()
+    } finally {
+      await cleanup(project)
+    }
+  })
   await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
   await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: project })
   await ctx.plugin(Storage)

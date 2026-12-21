@@ -153,11 +153,12 @@ function list(response: JubianResponse, allowUnpaged: boolean): { rows: Row[]; t
  * @param options - Explicit bounds for pagination, task hydration and output.
  * @param signal - Foreground cancellation, propagated without converting it into a finding.
  * @param recordEvidence - Optional native metadata sink for original results from a complete read.
+ * @param preparedCard - Live card from this preparation only; historical evidence always requires its own read.
  * @returns Bounded source evidence and coverage; successful media still needs speaker/content inspection.
  */
 export async function readVideoSources(client: JubianClient, args: { script_id: number; storyboard_id: number },
   options: VideoSourceOptions, signal?: AbortSignal,
-  recordEvidence?: (rows: readonly HistoricalVideoSourceEvidence[]) => void): Promise<VideoSourceResult> {
+  recordEvidence?: (rows: readonly HistoricalVideoSourceEvidence[]) => void, preparedCard?: Row): Promise<VideoSourceResult> {
   if (identity(args.script_id) === null || identity(args.storyboard_id) === null) {
     throw new JubianError('INVALID_ARGUMENT', 'script_id and storyboard_id must be positive integers')
   }
@@ -204,7 +205,9 @@ export async function readVideoSources(client: JubianClient, args: { script_id: 
     recordEvidence?.(result.complete && originals.every(original => original.episodeId === episode) ? originals : [])
     return result
   }
-  const cardResponse = await read({ method: 'GET', path: `/aigc/storyboard/${args.storyboard_id}` })
+  const cardResponse = preparedCard && !recordEvidence
+    ? { data: preparedCard }
+    : await read({ method: 'GET', path: `/aigc/storyboard/${args.storyboard_id}` })
   if (cardResponse === null) return finish()
   let card: Row
   try { card = record(cardResponse.data) }

@@ -41,6 +41,7 @@ export const operatorEvidence = z.strictObject({
   missing: z.array(gap),
   relations: operatorBoundary.optional(),
   prior_round: z.string().optional(),
+  pending_episode: positive.optional(),
 })
 
 /** Objects selected by the operator for a later request. A choice alone is neither a preview receipt nor an order. */
@@ -783,6 +784,15 @@ export function revisePack(boundary: Boundary, text: string, source: string): Bo
   return next ? { ...boundary, source, slices: [{ ...only, include: [next] }] } : undefined
 }
 
+const progressTime = /(?:现在|目前|这会儿|当前|已经)的?/u
+const currentProgressSubject = /[本这该](?:1?集|批|个任务)的?/u
+const progressSubject = new RegExp(`(?:${progressTime.source})?(?:${currentProgressSubject.source}(?:${progressTime.source})?)?`
+  + '(?:(?:制作|生成|工作|整体|任务|视频|片子|你)的?)?$', 'u')
+const progressStep = '步|阶段|环节'
+const progressPosition = `到(?:哪(?:里|儿|(?:1|个)?(?:${progressStep}))?|第几(?:${progressStep}))`
+const progressMetric = new RegExp(`(?:(?:做|制作|生成|进行|推进)?${progressPosition}|(?:进度|进展)(?:怎么样|如何|${progressPosition})|进度`
+  + '|还要等?多久|剩多少时间|花了多少(?:钱)?)(?:了|了没)?(?:呢|呀|吗)?$', 'u')
+
 /**
  * Neutral interruptions preserve a live user instruction but cannot create or renew one.
  * @param text - The entire normalized operator message.
@@ -792,14 +802,12 @@ export function statusAside(text: string): boolean {
   const fragments = text.split(/[,;。!?、:\n]+/u).map(value => value.replace(/\s+/gu, '')).filter(Boolean)
   const aside = /^(?:我)?(?:不打[断斷]|不用停|别停下?)(?:你|当前任务|制作|现在的工作)?(?:继续)?/u
   const inquiry = /^(?:我|只|仅|顺便|是|想|询问|了解|知道|问|查|看看|1?下|请你?|麻烦|告诉我)+$/u
-  const subject = /(?:(?:现在|目前|这会儿|当前|已经)的?)?(?:(?:制作|生成|工作|整体|任务|视频|片子|你)的?)?$/u
-  const metric = /(?:(?:做|生成)?到哪(?:里|1?步)?|进展如何|进度(?:怎么样|如何|到哪1?步?)?|还要多久|剩多少时间|花了多少(?:钱)?)(?:了|了没)?(?:呢|呀|吗)?$/u
   let queried = false
   for (const fragment of fragments) {
     const part = fragment.replace(aside, '')
     if (!part) continue
-    const measurement = metric.exec(part)
-    const context = measurement ? part.slice(0, measurement.index).replace(subject, '') : part
+    const measurement = progressMetric.exec(part)
+    const context = measurement ? part.slice(0, measurement.index).replace(progressSubject, '') : part
     if (context && !inquiry.test(context)) return false
     if (measurement) queried = true
   }

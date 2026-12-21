@@ -1593,7 +1593,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '必须给 storyboard_id 与 project_dir；用户最新请求若为只预览或先看，到此展示结果，不沿用此前制作授权付费提交。'
       + '本次请求包含已授权生成时，核对预览后再带 preview_path、预览 idempotencyKey 原值作为 idempotency_key，以及估价提交，等同 submit_video。'
       + '旧 storyboard_generate key 只读返回原账本结果，不重新准备、不重投；unknown 不代表失败，不可换 key 重试。'
-      + '**主体视频的唯一正常通道是 select_assets(isGenerate=0) → prepare_video → submit_video**：'
+      + '**主体视频：select_assets(isGenerate=0) → prepare_video → 单张 submit_video 或整批 submit_video_batch**。'
       + '每镜用到的已有角色、场景、道具、音频，均在相应画面、动作或声音描述处内联引用 `@[素材名称](material_key)` 并明确用途；后续镜头再次提及时继续引用，不以顶部素材清单代替，不引用未用素材，不为补引用新增资产，不修改原文对白。名称/key与实际查询和绑定一致。'
       + 'select_assets 的图片素材按正文 key 首次出现的顺序去重后选一次，重复内联引用不重复绑定。选定资产写进分镜，永远强制 isGenerate=0（免费），PUT 后回读身份/URL/名称/顺序；'
       + 'prepare_video 读取实时分镜、主体设定与模型目录；启用会话选择时先免费同步本次卡的模型/分辨率，保留比例、时长、提示词与素材，回读后准备预览；无会话选择的部署保留已存模型，'
@@ -1617,8 +1617,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
       + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。'
-      + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
-      + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
+      + '同项目、已获授权且就绪的独立分镜优先用 submit_video_batch，不逐镜等待或重复询问；单镜或试做不扩范围。'
+      + '整批预检全部 preview 和总预算，任一失败则零 PUT；通过后有界并行提交。已接收或结果不明先按原 key 对账，不重投。'
       + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'
       + 'storyboard PUT 创建的 335343 保留了全部七项身份。'
       + (config.mediaKitPostprocess === true
@@ -1787,7 +1787,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           && !projected.interrupted && !projected.grant && !ordinaryChild ? projected.board : undefined
         const missingOnly = board?.terms.missing
           || projected?.boundary && projected.boundary.source === projected.messageId && projected.boundary.missing
-        if (missingOnly && !ordinaryChild && (submitting || method === 'check_video_scope') && !original.actions) {
+        const proposedAction = original.actions
+        const needsFill = method === 'check_video_scope' && proposedAction && typeof proposedAction === 'object'
+          && 'operation' in proposedAction && proposedAction.operation === 'generate'
+        if (missingOnly && !ordinaryChild && needsFill) {
+          throw new JubianError('INVALID_ARGUMENT', '本次只补缺。保留原预览、原键和逐卡报价，用 check_video_scope 的 actions.operation=fill_missing 核对真实卡 ID。'
+            + '会查原单并只保留缺项，无需用户重说。')
+        }
+        if (missingOnly && !ordinaryChild && (submitting || method === 'check_video_scope') && !proposedAction) {
           return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
             next: '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。' }
         }
@@ -1978,7 +1985,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                   return { ...identity, status: 'needs_confirmation',
                     reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
                 }
-                const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
+                const pendingEpisode = evidence?.pending_episode
+                const continuation = current && !ordinaryChild && !relay && activeInstruction() && pendingEpisode
+                  && evidence.source === current.messageId && pendingEpisode === target.episode
+                  && (!current.projectId || current.projectId === target.scriptId)
+                  && current.cwd && sameVideoProjectDirectory(current.cwd, target.projectDir)
+                  ? { kind: 'continuation_needs_reconciliation', episode: pendingEpisode, grants_approval: false,
+                    next: '保留该集的当前卡片与原预览，先按原键查原单。核对最新模型、分辨率和完整清单。'
+                      + '已有单继续查结果，只有确需新付费且现有授权不足时，才汇总受影响卡片确认一次。' } : undefined
+                const feedback = continuation ?? compoundRepairScopeFeedback(ctx, intent, agent, target)
                 return { ...identity, status: 'not_covered', reason: error.detail,
                   ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
               }

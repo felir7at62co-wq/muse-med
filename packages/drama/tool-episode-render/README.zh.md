@@ -9,8 +9,6 @@ kind: "package-reference"
 
 ## 概述
 
-宿主交付入口导出 `ENDING_AUDIO_ASSET` 和 `ENDING_EFFECT_ASSET`，用于核对内置片尾路径与摘要，不复制素材标识。工作候选通过 `normalizeSubtitleDisplay` 和 `formatSrtDocument` 从绑定的原始 SRT 复现渲染器的显示字幕字节。原字幕、显示文件、草稿保留字幕须分别匹配各自记录的摘要。这项核对不适用于覆盖字幕方案。
-
 无需手写 FFmpeg 命令，即可把选定镜头合成整集。`drama_render` 按说话的那一镜测出每条台词的时间，准备输入、按明确媒介的交付样式渲染并检查可测量的输出属性。`drama_video` 按具体视频版本记录可撤销的用户禁用，并查询标签与原因。禁用不要求审图证据；未禁用版本和技术检查成功都不代表内容审核通过。
 
 ## 目录
@@ -60,6 +58,8 @@ Host 识别为无人值守制作任务时，候选渲染在编码前对将叠加
 上面的字体族是部署默认值，不是模型工具参数。两者都必须是非空白字符串，不能包含逗号或换行；无效值会被 Config 校验拒绝。项目可以按下文覆盖正文字幕字族，但不能覆盖水印字族。提供 Noto Sans CJK SC 的部署可将两个默认值设为 `Noto Sans CJK SC`。选择字族不会修改 `fontsDir` 或安装字体。旧版渲染在 libass 找不到字族时可能回退；启用 `subtitle_visual` 的交付要求实测字体选择与请求字族相符。需要标记与片尾时，拼接后统一烧录一份 ASS，因此片尾全程使用同一水印字体族。
 
 Host 来源核验调用方从 `@deepseek-ai/dsh-tool-episode-render/source-qa` 导入 `preparedSubtitleClockInputs`、`captureEpisodeSourceReview`、`createSourceQaStagedAccess` 及其类型。项目查找与交付检查从 `@deepseek-ai/dsh-tool-episode-render/delivery` 导入 `findShortDramaProject`、`isShortDramaProject`、`createContentReviewVerifier`、`verifyEpisodeContentReview`、`verifyDraftSubtitleFont` 和 `parseSrtDocument`。这些构建后的辅助入口与插件入口共享运行时 chunk，保留既有错误类与来源证据的身份。
+
+宿主交付入口导出 `ENDING_AUDIO_ASSET` 和 `ENDING_EFFECT_ASSET`，用于核对内置片尾路径与摘要，不复制素材标识。工作候选通过 `normalizeSubtitleDisplay` 和 `formatSrtDocument` 从绑定的原始 SRT 复现渲染器的显示字幕字节。原字幕、显示文件、草稿保留字幕须分别匹配各自记录的摘要。这项核对不适用于覆盖字幕方案。
 
 Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，同时保留原项目路径作为证据身份。缺少捕获映射时，在文件访问前拒绝。每次读取核对映射文件的字节；映射本身不授予批准。严格调用方必须提供真实 Session 核验器，并将所有者守卫保持到最终发布。[Desktop 守护者](../../../apps/desktop-host/README.zh.md#episode-execution-supervision)负责这一跨进程组合。
 

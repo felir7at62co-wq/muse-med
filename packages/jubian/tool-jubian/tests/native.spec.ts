@@ -955,6 +955,46 @@ it.each([
   expect(await ledger.records()).toEqual([])
 })
 
+it.each([
+  { name: 'connection loss', cause: { code: 'ECONNRESET' }, code: 'NETWORK_ERROR',
+    guidance: 'recheck only the failed read-only step', networkRead: true },
+  { name: 'transport failure without details', code: 'NETWORK_ERROR',
+    guidance: 'recheck only the failed read-only step', networkRead: true },
+  { name: 'cancellation', cause: { name: 'AbortError' }, code: 'NETWORK_ERROR', guidance: 'free read cancelled' },
+  { name: 'certificate rejection', cause: { code: 'CERT_HAS_EXPIRED' }, code: 'NETWORK_ERROR',
+    guidance: 'free read failed certificate verification' },
+  { name: 'HTTP failure', status: 503, code: 'NETWORK_ERROR', guidance: 'address the reported read error' },
+  { name: 'expired login', status: 401, code: 'AUTHENTICATION_REQUIRED', guidance: 'address the reported read error' },
+  { name: 'denied access', status: 403, code: 'PERMISSION_DENIED', guidance: 'address the reported read error' },
+  { name: 'rate limit', status: 429, code: 'RATE_LIMITED', guidance: 'address the reported read error' },
+  { name: 'invalid response', status: 200, code: 'CONTRACT_CHANGED', guidance: 'address the reported read error' },
+])('reports a failed free video read safely: $name', async (scenario) => {
+  const privateText = 'private provider data at /private/local/path'
+  const transport = vi.fn<typeof fetch>(async () => {
+    if (scenario.status !== undefined) return new Response(privateText, { status: scenario.status })
+    throw new TypeError(privateText, { cause: scenario.cause })
+  })
+  const client = new JubianClient({ credential: async () => 'token', fetch: transport })
+  const failure = await prepareVideoMethod(client, ledger,
+    { storyboard_id: 916953, project_dir: await project() }).catch((caught: unknown) => caught)
+  expect(failure).toMatchObject({ code: scenario.code })
+  expect(failure).toHaveProperty('detail', expect.stringContaining('stage=storyboard_read'))
+  expect(failure).toHaveProperty('detail', expect.stringContaining('paid_request_sent=false'))
+  expect(failure).toHaveProperty('detail', expect.stringContaining(scenario.guidance))
+  if (scenario.status !== undefined) {
+    expect(failure).toHaveProperty('detail', expect.stringContaining(`http_status=${scenario.status}`))
+  }
+  if (!scenario.networkRead) expect(String(failure)).not.toContain('recheck only the failed read-only step')
+  expect(String(failure)).not.toContain(privateText)
+  expect(String(failure)).not.toContain('inspect the live storyboard and official assets')
+  expect(String(failure)).toContain('keep any existing preview and original key')
+  expect(String(failure)).toContain('reconcile the original order')
+  expect(String(failure)).toContain('do not resubmit, change assets, or request new paid authorization')
+  expect(transport).toHaveBeenCalledExactlyOnceWith(expect.stringContaining('/aigc/storyboard/916953'),
+    expect.objectContaining({ method: 'GET' }))
+  expect(await ledger.records()).toEqual([])
+})
+
 it('reports the failed video read stage and numeric remote code without provider text', async () => {
   const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: STORYBOARD,
     parentFailureCode: 500 }
@@ -1236,10 +1276,22 @@ describe('prepare_video', () => {
     const saved = JSON.parse(await readFile(String(result.preview_path), 'utf8')) as NativeVideoPreview
     expect(saved.idempotencyKey).toBe(stableSha256(submissionSemantics(saved.payload)))
     expect(saved).not.toHaveProperty('existing_video_sources')
+    expect(provider.calls.filter(call => call.path === '/aigc/storyboard/916953')).toHaveLength(1)
     expect(putCalls(provider)).toEqual([])
     expect(provider.calls.every(call => call.method === 'GET' || call.path.startsWith('/admin/aigc/video/task/sub/list')))
       .toBe(true)
     expect(await ledger.records()).toEqual([])
+  })
+
+  it('reads the board and history anew on the next preparation', async () => {
+    const provider: FakeProvider = { calls: [], storyboard: structuredClone(STORYBOARD), tasks: [], subtasks: {} }
+    const args = { storyboard_id: 916953, project_dir: await project() }
+    const client = clientFor(provider)
+    await prepareVideoMethod(client, ledger, args)
+    await prepareVideoMethod(client, ledger, args)
+    expect(provider.calls.filter(call => call.path === '/aigc/storyboard/916953')).toHaveLength(2)
+    expect(provider.calls.filter(call => call.path === '/aigc/storyboard/byStoryboard/916953')).toHaveLength(2)
+    expect(putCalls(provider)).toEqual([])
   })
 
   it('keeps preparation available when source-history reads fail', async () => {

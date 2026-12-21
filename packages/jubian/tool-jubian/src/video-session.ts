@@ -306,11 +306,12 @@ export class JubianVideoSelection extends TypertRemoteService {
     const selection = this.selectionFor(agent.session)
     if (!selection || saved.modelId !== selection.modelId || saved.platformId !== selection.platformId
       || saved.resolution !== selection.resolution || Number(saved.standardId) !== selection.standardId) {
-      if (unattendedMode(this.ctx)) {
+      if (!selection && unattendedMode(this.ctx)) {
         assertSavedVideoModel(saved, warnings)
         return
       }
-      throw new Error('SESSION_VIDEO_SELECTION_CHANGED: 会话模型已变化，请重新 prepare_video 核对配置和费用；旧预览未提交')
+      throw new Error('SESSION_VIDEO_SELECTION_CHANGED: 分镜或预览与当前会话模型、渠道或规格不一致。已有任务按原键查单，不重投。'
+        + '仅在原项目、制作范围仍有效且未暂停时，对齐本次已授权的分镜并回读，重新 prepare_video 核对配置和费用；不复用旧预览下新单。')
     }
     if (selection.maxDurationSeconds !== null && Number(saved.duration) > selection.maxDurationSeconds) {
       throw new Error('SESSION_VIDEO_DURATION_EXCEEDED: 汇总超限视频包，用 jubian_video_model duration_conflict 询问用户')

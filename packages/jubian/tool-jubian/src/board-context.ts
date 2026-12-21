@@ -1,5 +1,5 @@
-import { conditionalDispatch, holdsOtherEpisodes, isOrder } from './episode-order.ts'
-import { operatorParts } from './operator-boundary.ts'
+import { conditionalDispatch, holdsOtherEpisodes, isOrder, modifierOnly } from './episode-order.ts'
+import { operatorParts, statusAside } from './operator-boundary.ts'
 
 const topic = {
   handling: /审核|过目|确认|核准|审批|询问|请示|问我?|弹窗/u,
@@ -696,6 +696,46 @@ const standards = /(?:按照?|沿用|遵照|照着?)(?:之前|上次|原来|既�
 const agreement = /(?:我?(?:定|排|说|约定?)(?:好|过)?)/u
 const planBasis = new RegExp(/^(?:还是|仍然)?(?:按照?|照)(?:原先|原来|原|上1?(?:次|轮)|先前|之前|前面|以前)/.source
   + '(?:' + agreement.source + '?的?(?:计划|安排)|' + agreement.source + '的|的?约定)', 'u')
+const recentPlanBasis = new RegExp('^(?:那|就)*(?:按照?|照着?|沿用)(?:刚才|刚刚|上1?(?:条|次|轮|回))(?:'
+  + agreement.source + ')?的', 'u')
+const continuationAside = lexicon({
+  negative: /别|不要|不用/u,
+  speech: /找|说|讲/u,
+  topic: /理由|借口|解释/u,
+  pace: /加快|快/u,
+  degree: /[一1]?[点些]|进度/u,
+  particle: /麻烦|请|你|再|总|去|这么|那么|多|了|吧/u,
+})
+const continuationScopeChange = /先|只|仅|全|都|批量|自动|无人值守|连续|1起|统统|把|将/u
+
+function continuationReference(text: string) {
+  const phrase = text.trim().replace(/[。!]$/u, '').replace(/\s+/gu, '').replace(planBasis, '')
+  if (continuationScopeChange.test(phrase) || /开始|1遍/u.test(phrase) || !modifierOnly(phrase)) return false
+  return discourse(phrase)?.roles.filter(role => role === 'discourse').length === 1
+}
+
+function continuation(text: string, acknowledgement: (clause: string) => boolean) {
+  if (/[“”"'「」『』`<>]/u.test(text)) return false
+  const clauses = text.split(/[,;。!\n]+/u).map(value => value.replace(/\s+/gu, '')).filter(Boolean)
+  let resuming = false
+  let urgency = false
+  for (const clause of clauses) {
+    if (statusAside(clause) || acknowledgement(clause) || context(clause) === 'unchanged') continue
+    const reference = recentPlanBasis.exec(clause)
+    const body = reference ? clause.slice(reference[0].length) : clause.replace(planBasis, '')
+    const refersBack = !!reference && /^(?:就)?来(?:吧|啊|呀)?$/u.test(body)
+    if ((!continuationScopeChange.test(body) && (isOrder(body, '') || refersBack)) || continuationReference(clause)) {
+      if (resuming) return false
+      resuming = true
+      continue
+    }
+    if (adjunct(clause) && !no.test(clause) && !/批量|分批|统一/u.test(clause)) continue
+    const aside = continuationAside(clause)?.roles.filter(role => role !== 'particle').join(':')
+    if (aside === 'pace:degree') urgency = true
+    else if (aside !== 'negative:speech:topic') return false
+  }
+  return resuming || urgency
+}
 const restatedRange = /^(?:继续完成第?\d+集?(?:-|~|至|到)第?\d+集|第?\d+集?(?:-|~|至|到)第?\d+集继续完成)(?:的?视频)?$/u
 const priorSelection = /(?:[这那]份(?:清单|名单|列表)|我负责的(?=[这那]|\d+个?[集包张])|原计划里的|原定的(?=[这那]?\d+[集包张]))/u
 const previousCoordinate = new RegExp(previous.source + '的(?=第|EP|P\\d)', 'iu')
@@ -890,9 +930,17 @@ function citedPreview(raw: string, next: string): { text: string; previewCount?:
   }
   const preview = raw.indexOf('预览')
   const prefix = raw.slice(0, preview)
+  const tail = raw.slice(preview + 2)
+  const measure = previewMeasure.exec(prefix)
+  if (measure?.[0] === prefix && /^[这那]/u.test(prefix) && reviewed(tail.replace(/^[图单]/u, ''))) {
+    const [episode, target, extra] = operatorParts.groupsOf(next, true)?.groups ?? []
+    if (!extra && episode?.unit === 'episode' && !episode.negative && episode.values.length === 1
+      && target && !target.negative && !target.edge && (target.unit === 'pack' || target.unit === 'ordinal')) {
+      return { text: '', previewCount: Number(measure[1] ?? 1) }
+    }
+  }
   if (!verified.test(prefix) || !sourceTime.test(prefix) && !sourcePointer.test(prefix)
     || !sourcePointer.test(prefix) && !/的|已/u.test(prefix)) return
-  const tail = raw.slice(preview + 2)
   if (tail && !/^(?:拿来|用来)/u.test(tail)) return
   const action = tail.slice(2)
   if (/(?:第?\d+集|EP\d+)/iu.test(action || next)) return { text: action, previewCount: singlePreview.test(prefix) ? 1 : undefined }
@@ -925,7 +973,35 @@ function beforeDelivery(text: string) {
   return order.replace(/制成(?=视频|正片|成片)/u, '制作')
 }
 
+const existingCardState = '(?:(?:当前|现在|目前)?(?:已有|现有|现成)|' + materialReady.source + ')的?'
+const storyboardCard = '(?:分镜(?:卡片?)?|卡片?)'
+const existingCardOperand = new RegExp('(?:◉的?' + existingCardState + '|' + existingCardState + '◉的?)' + storyboardCard, 'u')
+const readyEpisodeInput = new RegExp('^((?:第?\\d+集|EP\\d+))的?' + storyboardCard + '◈$', 'iu')
+
+function narrowsReadyEpisode(label: string, action: string) {
+  const [episode, target, extra] = operatorParts.groupsOf(action, true)?.groups ?? []
+  if (extra || episode?.unit !== 'episode' || episode.negative || episode.values.length !== 1
+    || !target || target.unit === 'episode' || target.unit === 'position' || target.negative || target.edge || target.values.length !== 1) return false
+  const declared = operatorParts.groupsOf(label, true)?.groups[0]?.values[0]
+  return declared === episode.values[0]
+}
+
+function existingEpisodeCardOrder(raw: string) {
+  const parsed = operatorParts.groupsOf(raw, true)
+  const [episode, extra] = parsed?.groups ?? []
+  if (!parsed || extra || episode?.unit !== 'episode' || episode.negative || episode.values.length !== 1) return
+  const card = existingCardOperand.exec(parsed.rest)
+  if (!card) return
+  const before = parsed.rest.slice(0, card.index).replace(/用$/u, '')
+  const after = parsed.rest.slice(card.index + card[0].length)
+  const predicate = (value: string) => value.replace(/做成(?=视频|成片)|制作成(?=视频|成片)/gu, '制作')
+    .replace(/[一1]下$/u, '')
+  if (isOrder(predicate(before), predicate(after))) return episode.values[0]
+}
+
 function operandFrame(raw: string) {
+  const existing = existingEpisodeCardOrder(raw)
+  if (existing) return { text: `第${existing}集全部分包都生成视频`, missing: true }
   raw = beforeDelivery(raw) ?? raw
   const before = raw.replace(viewComplement, '')
   const order = before !== raw && /(?:视频|正片|成片|生成|出片|拍|做|制作)(?:好|完|出来|了)?$/u.test(before)
@@ -964,8 +1040,14 @@ function collect(clauses: string[]) {
     if (!raw.includes('预览') && production) return { raw, text: production, frozen: true }
     const card = raw.replace(materialReady, '◈')
     if (/^(?:先前|之前|上次|现有)?的?(?:分镜)?卡片?◈$/u.test(card)) return { raw, text: '', note: 'modifier' as const }
+    const input = readyEpisodeInput.exec(card)
+    const action = index === 0 && clauses.slice(2).every(clause => !clause.trim()) ? clauses[1]?.trim() ?? '' : ''
+    if (input?.[1] && action && narrowsReadyEpisode(input[1], action)) return { raw, text: '', note: 'modifier' as const }
     const ready = /^((?:第?\d+集|EP\d+)(?:[-_]?P\d+)?)的?(?:分镜)?卡片?◈$/iu.exec(card)
     if (ready?.[1]) return { raw, text: ready[1] }
+    if (input?.[1] && operatorParts.production(action) && isOrder('', action)) {
+      return { raw, text: input[1] + '全部分包', missing: true }
+    }
     const note = context(raw)
     if (!raw || note) return { raw, text: raw, note }
     if (inventory(raw)) return { raw, text: raw, note: 'inventory' as const }
@@ -983,4 +1065,4 @@ function collect(clauses: string[]) {
 export const boardContext = { collect, context, assignment, notImmediate, held, reserved, inspection, referent, stage, prerequisiteReview,
   accounting, pricedItems, orientation, lexicon, boundMaterial, parked, disposition, peripheral, imperative, accepted,
   subjectOnly, otherEpisode, nonPayment: noPay, inventory, standards, restatedPlan, revisionScope,
-  isolatedEpisode, pausedScope, directedText, modelReference, previewTurn }
+  isolatedEpisode, pausedScope, directedText, modelReference, previewTurn, continuation, continuationReference }

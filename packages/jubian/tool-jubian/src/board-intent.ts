@@ -2,7 +2,7 @@ import { nativeEpisodeScope } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 import { boardContext } from './board-context.ts'
 import { conditionalDispatch } from './episode-order.ts'
-import { namedVideoPack } from './native.ts'
+import { inventoryVideoPack } from './native.ts'
 import { operatorBoundary, operatorParts, type operatorSelection } from './operator-boundary.ts'
 import { orderedCards } from './ordered-cards.ts'
 
@@ -1403,7 +1403,7 @@ function ordinals(range: Range, cards: number[], packs: Map<number, number>) {
 export function resolveBoard(request: Evidence, owner: string, script: number,
   rows: readonly Record<string, unknown>[]): BoardMatch | undefined {
   if (request.mode !== 'execute' || request.terms.project && request.terms.project !== script) return
-  const titles = new Map(rows.map(row => [Number(row.id), namedVideoPack(row.storyboardName)]))
+  const titles = new Map(rows.map(row => [Number(row.id), inventoryVideoPack(row.storyboardName)]))
   const available = new Set<number>()
   for (const row of rows) {
     let episode: number | null | undefined

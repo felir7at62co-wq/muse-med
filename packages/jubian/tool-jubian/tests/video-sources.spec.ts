@@ -35,6 +35,23 @@ function fixture(overrides: (path: string, body: Row | undefined) => unknown = (
 const args = { script_id: 5542, storyboard_id: 2165139 }
 const defaults = resolveVideoSourceOptions()
 
+it.each([{ id: 1, scriptId: args.script_id }, { id: args.storyboard_id, scriptId: 1 }])(
+  'refuses mismatched prepared card identity %j before reading history', async (card) => {
+    const { client, calls } = fixture()
+    expect(await readVideoSources(client, args, defaults, undefined, undefined, card))
+      .toMatchObject({ complete: false, status: 'unknown', issues: ['CARD_IDENTITY_MISMATCH'] })
+    expect(calls).toEqual([])
+  })
+
+it('always reads the current card for historical evidence, even with a prepared card', async () => {
+  const { client, calls } = fixture(path => path === '/aigc/storyboard/2165139' ? { id: 2165139, scriptId: 1 } : undefined)
+  const evidence = vi.fn()
+  expect(await readVideoSources(client, args, defaults, undefined, evidence, { id: 2165139, scriptId: 5542 }))
+    .toMatchObject({ complete: false, issues: ['CARD_IDENTITY_MISMATCH'] })
+  expect(calls.map(call => call.path)).toEqual(['/aigc/storyboard/2165139'])
+  expect(evidence).toHaveBeenCalledWith([])
+})
+
 describe('native historical source proof', () => {
   const original = 'https://media.example/original.mp4'
   const latest = 'https://media.example/processed.mp4'

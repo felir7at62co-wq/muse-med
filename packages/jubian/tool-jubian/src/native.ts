@@ -178,6 +178,29 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
   return Number.isSafeInteger(pack) && pack > 0 ? { episode, pack } : { episode: null }
 }
 
+function titledVideoPack(name: string) {
+  const prefix = /^(EP\d+[-_]P\d+)/iu.exec(name)
+  if (!prefix) return
+  const label = name.slice(prefix[0].length)
+  const scene = /^[\p{Zs}\t]+场[\p{Zs}\t]*[1-9]\d*[\p{Zs}\t]*\p{Pd}[\p{Zs}\t]*[1-9]\d*/u.exec(label)
+  const suffix = scene ? label.slice(scene[0].length) : label
+  const boundary = scene ? /^[\p{Zs}\t]*[·•:：\p{Pd}][\p{Zs}\t]*|^[\p{Zs}\t]+/u : /^[ \t]+/u
+  const caption = suffix.replace(boundary, '')
+  if (caption === suffix || !/^\p{Script=Han}[\p{Script=Han}\p{P} ]{0,127}$/u.test(caption)) return
+  if (/[零〇一二两三四五六七八九十百千万][\p{P} ]*(?:集|分?包|卡)/u.test(caption)) return
+  if (scene && /[零〇一二两三四五六七八九十百千万][\p{P} ]*(?:组|版)/u.test(caption)) return
+  return namedVideoPack(prefix[1])
+}
+
+/**
+ * Read a card label in a full provider inventory whose episode axes are checked separately.
+ * @param name - Provider storyboard name.
+ * @returns The claimed episode and optional pack, or a null episode when the label is ambiguous.
+ */
+export function inventoryVideoPack(name: unknown): { episode: number | null; pack?: number } {
+  return (typeof name === 'string' ? titledVideoPack(name.trim()) : undefined) ?? namedVideoPack(name)
+}
+
 /**
  * Read the episode without treating a pack number as an episode or a physical shot.
  * @param payload - Frozen provider storyboard.
@@ -185,6 +208,11 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
  */
 export function previewEpisode(payload: Record<string, unknown>): { episode: number | null; pack?: number } {
   const name = payload.storyboardName
+  const slot = typeof name === 'string' ? titledVideoPack(name.trim()) : undefined
+  if (slot) {
+    const { episodeCount, episodeId } = nativeEpisodeScope(payload)
+    return episodeId && episodeCount && slot.episode === episodeCount ? slot : { episode: null }
+  }
   if (typeof name !== 'string' || !/^分镜\s*0*[1-9]\d*$/u.test(name)) return namedVideoPack(name)
   const { episodeCount, episodeId } = nativeEpisodeScope(payload)
   return { episode: episodeId && episodeCount ? episodeCount : null }
@@ -420,12 +448,20 @@ async function preflightRead<T>(stage: string, read: () => Promise<T>): Promise<
   try { return await read() }
   catch (error) {
     if (!(error instanceof JubianError)) throw error
-    const applicationCode = /unmapped envelope code ([0-9]+)/u.exec(error.detail ?? '')?.[1]
-    const httpStatus = /^HTTP ([0-9]+)$/u.exec(error.detail ?? '')?.[1]
+    const applicationCode = error.responseEvidence?.applicationCode ?? /unmapped envelope code ([0-9]+)/u.exec(error.detail ?? '')?.[1]
+    const httpStatus = error.responseEvidence?.httpStatus ?? /^HTTP ([0-9]+)$/u.exec(error.detail ?? '')?.[1]
+    let guidance = 'free read failed; address the reported read error before continuing'
+    if (error.code === 'NETWORK_ERROR' && httpStatus === undefined) {
+      if (error.detail === 'request aborted') guidance = 'free read cancelled; stop this operation'
+      else if (error.detail?.startsWith('TLS certificate rejected (')) guidance = 'free read failed certificate verification; resolve the trust error'
+      else guidance = 'free read failed due to a network error; once connectivity recovers, recheck only the failed read-only step'
+    }
     throw new JubianError(error.code, `prepare_video stage=${stage}`
       + (applicationCode === undefined ? '' : `; remote_code=${applicationCode}`)
       + (httpStatus === undefined ? '' : `; http_status=${httpStatus}`)
-      + '; paid_request_sent=false; inspect the live storyboard and official assets')
+      + `; paid_request_sent=false; ${guidance}; keep any existing preview and original key`
+      + '; if an order exists or payment is uncertain, reconcile the original order'
+      + '; do not resubmit, change assets, or request new paid authorization because of this read failure')
   }
 }
 
@@ -979,7 +1015,8 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
   const speakers = speakingVoices(preview, await readVoiceCharacters(binding.project_root))
   const hasDialogue = speakers.length > 0 || hasPromptSpeech(String(modelConfig.prompt))
   const existingVideoSources = await readVideoSources(client,
-    { script_id: preview.scriptId, storyboard_id: storyboardId }, sourceOptions ?? resolveVideoSourceOptions(), signal)
+    { script_id: preview.scriptId, storyboard_id: storyboardId }, sourceOptions ?? resolveVideoSourceOptions(), signal,
+    undefined, preview.payload)
   const voiceContinuityReview = hasDialogue
     ? audio.length === 0
       ? { status: 'dialogue_without_voice_reference',
@@ -2074,12 +2111,11 @@ function assertDistinctVideoSlots(items: FrozenBatchItem[], reviewAll: boolean) 
   const slots = new Map<string, boolean>()
   for (const { preview } of items) {
     const name = String(preview.payload.storyboardName)
-    const { episode, pack } = namedVideoPack(name)
-    const ordinal = previewEpisode(preview.payload).episode
+    const { episode, pack } = previewEpisode(preview.payload)
     const label = name.toUpperCase().replace('_', '-').replace(/\d+/gu, token => String(Number(token)))
-    const slot = pack === undefined ? String(ordinal) + '/' + label
+    const slot = pack === undefined ? String(episode) + '/' + label
       : `EP${episode}-P${pack}`
-    const revised = revisedVideoPack(name) !== null
+    const revised = revisedVideoPack(name) !== null || (pack !== undefined && name.includes('场'))
     const prior = slots.get(slot)
     if (prior !== undefined && (reviewAll || revised || prior)) {
       throw new JubianError('INVALID_ARGUMENT', '同一分镜包含多版候选：' + slot + '。请只保留已核实版本，不要按卡号猜测新旧。')

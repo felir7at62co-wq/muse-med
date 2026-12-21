@@ -9,8 +9,6 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-For a new multi-episode request in a bound project where the user explicitly reserves final review, Main may set `human_review_episode` per fresh worker. Workers report `candidate_video` and `candidate_draft` without presenting them. A verified pair frees capacity but never records approval. Main can queue independent episodes in advance; a new instruction stops old queued work. Single episodes, previews and replicas keep the ordinary route.
-
 Compose this optional Host plugin with a routing-only preset. The Main Session searches the local profile owner's ordinary conversations, checks candidate summaries, and chooses an idle existing Session or a fresh worker. Workers keep their ordinary tools, history and presets. The separate task ledger tracks dispatch and execution revisions; receipt delivery does not imply completion or human acceptance.
 
 ## Table of Contents
@@ -23,6 +21,8 @@ Compose this optional Host plugin with a routing-only preset. The Main Session s
 ## Use this package
 
 Only Main can dispatch unattended production. The operator must request it explicitly. A same-project continuation may retain that mode, but a preview, quote, spending prohibition or instruction to wait for approval keeps the revision attended. A worker instruction alone cannot opt in or authorize a charge.
+
+For a new multi-episode request in a bound project where the user explicitly reserves final review, Main may set `human_review_episode` per fresh worker. Workers report `candidate_video` and `candidate_draft` without presenting them. A verified pair frees capacity but never records approval. Main can queue independent episodes in advance; a new instruction stops old queued work. Single episodes, previews and replicas keep the ordinary route.
 
 Mount the default export on the Host and `/worker` alongside ordinary tools. Compose `/main` only inside the configured Main preset. Muse offers `main-session` and retains `short-drama` as its default. The optional [Main Session navigation plugin](../../client/ui-session-coordinator/README.md) provides the retained Main entry and startup navigation. Worker Sessions keep their native sidebar rows; results return through Main chat messages. Removing the Host plugin retains ledger files and ordinary Session history.
 

@@ -1,6 +1,6 @@
 /** Resolve card ordinals from a complete provider inventory, independently of pack and physical shot numbers. */
 import { nativeEpisodeScope } from '@deepseek-ai/dsh-jubian-api'
-import { namedVideoPack, physicalShots } from './native.ts'
+import { inventoryVideoPack, physicalShots } from './native.ts'
 import type { VideoPaymentTarget } from './video-intent.ts'
 
 /**
@@ -39,7 +39,7 @@ function inventoryInteger(value: unknown, minimum = 1): number | undefined {
   return typeof parsed === 'number' && Number.isSafeInteger(parsed) && parsed >= minimum ? parsed : undefined
 }
 
-function logicalSlot(title: string, named: ReturnType<typeof namedVideoPack>): string | undefined {
+function logicalSlot(title: string, named: ReturnType<typeof inventoryVideoPack>): string | undefined {
   if (named.pack !== undefined) return `P${named.pack}`
   const number = named.episode === null
     ? /^分镜\s*0*([1-9]\d*)$/u.exec(title)?.[1]
@@ -76,7 +76,7 @@ export function orderedCards(rows: readonly Record<string, unknown>[], scriptId:
     episodeIds.set(episodeCount, episodeId)
     episodeNumbers.set(episodeId, episodeCount)
     const title = typeof row.storyboardName === 'string' ? row.storyboardName.trim() : ''
-    const named = namedVideoPack(title)
+    const named = inventoryVideoPack(title)
     if (episodeCount !== episode && named.episode !== episode) continue
     if (providerEpisodeId !== undefined && providerEpisodeId !== episodeId) return
     if (named.episode !== null && named.episode !== episodeCount) return

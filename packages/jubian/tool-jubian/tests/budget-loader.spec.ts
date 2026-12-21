@@ -12,7 +12,7 @@ import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as DramaSettings from '@deepseek-ai/dsh-drama-settings'
 import { JubianLedger, readProjectBudget } from '@deepseek-ai/dsh-jubian'
@@ -117,6 +117,33 @@ async function budgetProjectFixture() {
   await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
   return { ctx, home, ledgerRoot, fiber }
 }
+
+it('reads the default Jubian ledger from the isolated OS home when DSH_HOME is absent', async () => {
+  const isolatedProfile = await mkdtemp(join(tmpdir(), 'jubian-default-profile-'))
+  onTestFinished(async () => {
+    vi.unstubAllEnvs()
+    await rm(isolatedProfile, { recursive: true, force: true })
+  })
+  vi.stubEnv(process.platform === 'win32' ? 'USERPROFILE' : 'HOME', isolatedProfile)
+  vi.stubEnv('DSH_HOME', undefined)
+  expect(homedir()).toBe(isolatedProfile)
+  const ledgerRoot = join(isolatedProfile, '.dsh', 'jubian', 'ledger')
+  const authorizationPath = join(ledgerRoot, 'authorization.json')
+  await mkdir(ledgerRoot, { recursive: true })
+  await writeFile(authorizationPath, JSON.stringify({ version: 1, projects: { 2708: { limit: '8.50', unit: 'CNY' } } }))
+  const { ctx } = await configurationFixture({ hmr: false, rows: [
+    { id: 'native', name: 'cordis:native-executor' },
+    { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+    { id: 'credentials', name: 'cordis:credentials' },
+    { id: 'jubian', name: 'cordis:jubian', config: { workspaceSecrets: false, generationWatch: false } },
+  ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools,
+    credentials: MemoryCredentials, jubian: Jubian } })
+  const result = await executeModelToolFixture(ctx, { name: 'jubian_budget', callId: ToolCallId('default-ledger-read'),
+    arguments: { action: 'read', script_id: 2708 }, signal: new AbortController().signal })
+  expect(result).toMatchObject({ isError: false, value: {
+    authorization_path: authorizationPath, source: 'project', limit_cents: 850, settled_cents: 0,
+  } })
+})
 
 it.each(['current', 'windows', 'posix'])('logs the approved project budget update with %s project path comparison', async (platform) => {
   const descriptor = Object.getOwnPropertyDescriptor(process, 'platform')!

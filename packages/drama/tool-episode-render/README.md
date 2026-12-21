@@ -9,8 +9,6 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The host delivery entry exports `ENDING_AUDIO_ASSET` and `ENDING_EFFECT_ASSET` for checking bundled ending paths and hashes without copying asset identifiers. For working candidates, `normalizeSubtitleDisplay` and `formatSrtDocument` reproduce the renderer's display bytes from the bound original SRT. The original, displayed file and retained draft subtitle must each match their own recorded digest. This check does not cover overlay plans.
-
 Turn selected shot videos into a delivered episode without hand-written FFmpeg commands. `drama_render` measures each line's times from the shot that speaks it, prepares inputs, renders the medium-specific delivery style, and checks measurable output properties. `drama_video` records reversible user bans for exact video versions and exposes their labels and reasons. A ban needs no review evidence; neither an unbanned version nor a successful technical check means content approval.
 
 ## Table of Contents
@@ -60,6 +58,8 @@ During a Host-classified unattended production task, candidate rendering scans s
 Font families above are deployment defaults, not model tool parameters. Both must be nonblank strings without commas or line breaks; invalid values fail Config validation. A project can override the body subtitle family as described below, but not the watermark family. Deployments providing Noto Sans CJK SC can set both defaults to `Noto Sans CJK SC`. Selecting a family does not change `fontsDir` or install fonts. Legacy rendering may fall back if libass cannot find it; active `subtitle_visual` delivery requires the measured font selection to match the requested family. When the medium requires a mark and ending, the single ASS burn follows their concatenation and uses the same watermark family throughout.
 
 Host source-review consumers import `preparedSubtitleClockInputs`, `captureEpisodeSourceReview`, `createSourceQaStagedAccess` and their types from `@deepseek-ai/dsh-tool-episode-render/source-qa`. Project lookup and delivery checks use `findShortDramaProject`, `isShortDramaProject`, `createContentReviewVerifier`, `verifyEpisodeContentReview`, `verifyDraftSubtitleFont` and `parseSrtDocument` from `@deepseek-ai/dsh-tool-episode-render/delivery`. These built helper entries share runtime chunks with the plugin entry, retaining the existing error and source-evidence identities.
+
+The host delivery entry exports `ENDING_AUDIO_ASSET` and `ENDING_EFFECT_ASSET` for checking bundled ending paths and hashes without copying asset identifiers. For working candidates, `normalizeSubtitleDisplay` and `formatSrtDocument` reproduce the renderer's display bytes from the bound original SRT. The original, displayed file and retained draft subtitle must each match their own recorded digest. This check does not cover overlay plans.
 
 Host callers can provide `SourceQaStagedAccess` to render from a private captured copy while retaining original project paths as evidence identities. Missing captured mappings are rejected before file access. Each read verifies the mapped file's bytes; the mapping itself grants no approval. Strict callers must supply the real Session verifier and keep its owner guards through final publication. The [Desktop guardian](../../../apps/desktop-host/README.md#episode-execution-supervision) owns this cross-process composition.
 

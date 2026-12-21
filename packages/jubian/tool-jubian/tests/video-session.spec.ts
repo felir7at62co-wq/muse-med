@@ -295,6 +295,36 @@ it('validates the saved provider model for an unattended worker without selectin
   await expect(f.service.reconcile(f.agent, { method: 'prepare_video', storyboard_id: 12, project_dir: f.root })).rejects.toThrow('缺少已保存')
 })
 
+it.each(['modelId', 'platformId', 'standardId', 'resolution'] as const)(
+  'does not charge a valid saved %s over an unattended choice', async (field) => {
+    const f = await fixture(defaults)
+    f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+    const options = await f.service.catalogue()
+    const initial = options[0]!
+    await f.service.select(f.agent, initial.key, 0)
+    const selected = await f.service.select(f.agent, options.find(option => option.key !== initial.key)!.key, 1)
+    const current = { ...selected, duration: 8, genType: 3, genNum: 1, modelGenerationTypeId: 7, videoStandardId: 91, ratio: '9:16' }
+    const stale = { ...current, [field]: field === 'standardId' ? 999 : 'other' }
+    expect(() => { f.service.assertCurrent(f.agent, stale) }).toThrow('SESSION_VIDEO_SELECTION_CHANGED')
+    expect(() => { f.service.assertCurrent(f.agent, current) }).not.toThrow()
+    expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+  })
+
+it('keeps the inherited choice local and checks the worker choice again before a new reservation', async () => {
+  const f = await fixture(defaults)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const first = await f.service.select(f.agent, (await f.service.catalogue())[0]!.key, 0)
+  const { agent } = await f.ctx.agents.create({ sessionId: SessionId('video-worker'), agentOptions: { provider: 'mock', model: 'mock' },
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id } })
+  const saved = { ...first, duration: 8, genType: 3, genNum: 1, modelGenerationTypeId: 7, videoStandardId: 91, ratio: '9:16' }
+  expect(() => { f.service.assertCurrent(agent, saved) }).not.toThrow()
+  const other = (await f.service.catalogue()).find(option => option.key !== first.key)!
+  await f.service.select(agent, other.key, 1)
+  expect(() => { f.service.assertCurrent(agent, saved) }).toThrow('SESSION_VIDEO_SELECTION_CHANGED')
+  expect(() => { f.service.assertCurrent(f.agent, saved) }).not.toThrow()
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+})
+
 it('keeps the model without asking in an unattended run and replans a duration conflict', async () => {
   const f = await fixture()
   const option = (await f.service.catalogue()).find(option => option.modelId === 'doubao-seedance-2-0-260128')!
@@ -373,8 +403,9 @@ it('rejects missing generate preparation arguments and foreign keys before initi
   expect(f.service.selectionFor(f.agent.session)).toBeNull()
 })
 
-it('checks every batch preview and permits original batch keys after a conversation switch', async () => {
+it.each([false, true])('checks every batch preview and permits original batch keys after a conversation switch, unattended=%s', async (unattended) => {
   const f = await fixture()
+  f.ctx.provide('sessionCoordinator', { mode: { unattended } })
   const option = (await f.service.catalogue())[0]!
   await f.service.select(f.agent, option.key, 0)
   const path = join(f.root, 'batch-preview.json')

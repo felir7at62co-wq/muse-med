@@ -437,6 +437,9 @@ describe('tool-jubian registration', () => {
     const methods = storyboard?.parameters.properties as { method: { enum: string[]; description: string } }
     expect(methods.method.enum.includes('check_video_scope')).toBe(enabled)
     expect(methods.method.description.includes('check_video_scope')).toBe(enabled)
+    expect(storyboard?.description).toContain('同项目、已获授权且就绪的独立分镜优先用 submit_video_batch')
+    expect(storyboard?.description).toContain('单镜或试做不扩范围')
+    expect(storyboard?.description).not.toContain('唯一正常通道')
     expect(storyboard?.description.includes('check_video_scope')).toBe(enabled)
     expect(storyboard?.description.includes('video_submission_scope')).toBe(enabled)
     expect(storyboard?.description.includes('needs_confirmation')).toBe(enabled)

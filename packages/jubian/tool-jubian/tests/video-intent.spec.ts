@@ -6,9 +6,11 @@ import { Context } from '@deepseek-ai/cordis'
 import { JubianLedger } from '@deepseek-ai/dsh-jubian'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import SessionStore, { Session, SessionId, SessionLogOffset, SessionSeq, type SessionEvent, type SessionHeader } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import type {} from '@deepseek-ai/dsh-tool-executor-ptc/types'
 import { afterAll, expect, it, onTestFinished, vi } from 'vitest'
+import { boardContext } from '../src/board-context.ts'
 import { paymentTarget } from '../src/native.ts'
 import { assertPaidVideoIntent, canOfferPreview, captureEpisodeContext, compoundRepairScopeFeedback, confirmImplicitVideoTargets,
   actionBudget, actionState, hasCurrentPreview, hasPreviewGroup, needsWholeEpisode, paidVideoIntent, preparedVideoRecorder,
@@ -45,6 +47,186 @@ async function ledger() {
   return realpath(folder)
 }
 const ctx = new Context()
+
+it.each(['按原计划接着做吧。', '麻烦，做吧。', '这集的进度到哪一步了？', '麻烦快一点。'])(
+  'retains the original production instruction through %s', (utterance) => {
+    const active = state('生成第8集。')
+    expect(active.grant).toMatchObject({ kind: 'episodes', first: 8, last: 8 })
+    expect(state(utterance, active)).toBe(active)
+  })
+
+it('retains the same existing-card reconciliation scope after a neutral follow-up', () => {
+  const active = state('把第8集已有的分镜生成一下。')
+  expect(active.board).toMatchObject({ mode: 'execute', terms: { missing: true } })
+  expect(state('按原计划接着做。', active)).toBe(active)
+})
+
+it('holds the order when one message gives two separate continuation instructions', () => {
+  const active = state('生成第8集。')
+  expect(state('按刚才的来。', active)).toBe(active)
+  const conflicting = state('按刚才的来，按原计划接着做。', active)
+  expect(conflicting.grant).toBeNull()
+  expect(conflicting.board?.mode).not.toBe('execute')
+  expect(state('继续吧。', conflicting).grant).toBeNull()
+})
+
+it.each([
+  ['第8集分镜都准备好了', '只生成第8集第2个分镜'],
+  ['EP08的分镜卡已经排好了', '请生成EP08-P2的视频'],
+])('only removes ready context when the same-episode action is independently addressed: %s', (ready, action) => {
+  const [background, request] = boardContext.collect([ready, action])
+  expect(background).toEqual({ raw: ready, text: '', note: 'modifier' })
+  expect(request).toEqual(boardContext.collect([action])[0])
+})
+
+it.each([
+  { ver: 72, text: '第8集分镜都准备好了，只生成第8集第2个分镜。' },
+  { ver: 73, text: '第8集分镜都准备好了，先把第8集的第2个分镜做成视频。' },
+])('refolds a v$ver checkpoint rather than retaining a rejected ready-and-narrow relation', async ({ ver, text }) => {
+  const context = new Context()
+  onTestFinished(() => context.fiber.dispose())
+  await context.plugin(SessionStore)
+  await context.plugin(SessionProjections)
+  await context.sessionProjections.register(paidVideoIntent)
+  const originalHeader = { ...header, cwd: directory }
+  const origin = SessionLogOffset(0)
+  const scoped = input([text])
+  const old = { jubianPaidVideoIntent: { ver, seq: scoped.seq, val: { ...blank(directory), human: true, interrupted: true } } }
+  const replay = (events: SessionEvent[]) => {
+    const fromStart = context.sessionProjections.restore({}, events, origin, originalHeader, origin)
+    const fromCheckpoint = context.sessionProjections.restore(old, events, origin, originalHeader, origin)
+    expect(fromCheckpoint).toEqual(fromStart)
+    return paidVideoIntent.stateSchema.parse(fromCheckpoint.checkpoint.jubianPaidVideoIntent?.val)
+  }
+  const current = replay([scoped])
+  expect(current.interrupted).toBe(false)
+  expect(replay([scoped, input(['暂停。'], 1)])).toMatchObject({ grant: null, interrupted: true })
+})
+
+it.each([
+  '只看预览',
+  '生成第8集至第9集的P2',
+  '第8集生成第9集',
+  '生成第8集首包',
+  '生成第8集前2张',
+  '只生成第8集P2到P4',
+  '只生成第8集P2与P3',
+  '只生成第8集P2和第9集P3',
+  '生成第8集但不要生成P2',
+])('does not discard readiness context for an unproven single-target relation: %s', (action) => {
+  const ready = '第8集分镜都准备好了'
+  const [background] = boardContext.collect([ready, action])
+  expect(background).toEqual(boardContext.collect([ready])[0])
+})
+
+it.each(['第8集P2。', '第8集P2先看看。', '明天再生成第8集P2。', '同事说生成第8集P2。'])(
+  'does not turn readiness into permission alongside %s', (action) => {
+    const result = state('第8集分镜都准备好了，' + action)
+    expect(result.grant).toBeNull()
+    expect(result.board?.mode).not.toBe('execute')
+  },
+)
+
+it('retains preview identity requirements when acknowledging a singular prepared reference', () => {
+  const request = '只生成第8集第2张卡'
+  const [acknowledged, action] = boardContext.collect(['这张预览我看过了', request])
+  expect(acknowledged).toMatchObject({ text: '', frozen: true, previewCount: 1 })
+  expect(action).toEqual(boardContext.collect([request])[0])
+})
+
+it.each([
+  '请不要生成第8集现在已有的分镜卡。',
+  '第8集排好的分镜先看预览，等我确认再生成视频。',
+  '可以用第8集的现成分镜制作视频吗？',
+  '请交给剪辑组用第8集已有的分镜制作视频。',
+])('does not turn a held existing-card request into an execution plan: %s', (utterance) => {
+  const result = state(utterance)
+  expect(result.grant).toBeNull()
+  expect(result.board?.mode).not.toBe('execute')
+})
+
+it.each([
+  ['接着做，先不提交。'],
+  ['撤回先前的要求。接着做。'],
+  ['你接着做，等我确认。'],
+  ['请继续，交给陈同事做。'],
+  ['继续吧，等同事审批再下单。'],
+  ['继续吧，先把报价给我。'],
+  ['“继续吧”是同事举的例子。'],
+  ['先给我看看预览，然后再制作。'],
+  ['先换到项目9981，再继续。'],
+  ['所有集都重新做。'],
+])('holds original scope on contradictory follow-up %s', (utterance) => {
+  const active = state('生成第8集。')
+  const next = state(utterance, active)
+  expect(next.grant).toBeNull()
+  expect(state('按原计划接着做。', next).grant).toBeNull()
+})
+
+it.each(['先看第8集的预览。', '先查第8集的报价。', '等同事确认再生成第8集。'])(
+  'keeps %s unpaid through a short continuation or acknowledgement', (utterance) => {
+    const first = state(utterance)
+    expect(first.grant).toBeNull()
+    for (const next of ['继续吧。', '进度到哪儿了？', '好。']) {
+      const result = state(next, first)
+      expect(result.grant).toBeNull()
+      expect(result.board?.mode).not.toBe('execute')
+    }
+  },
+)
+
+it('keeps a paused task held and does not move its authority to a new conversation', () => {
+  const active = state('生成第8集。')
+  const paused = state('暂停。', active)
+  expect(state('继续吧。', paused)).toBe(paused)
+  const transferred = state('继续吧。', blank(directory))
+  expect(transferred.grant).toBeNull()
+  expect(transferred.board?.mode).not.toBe('execute')
+})
+
+it('keeps a parked single episode held when the operator only asks for progress', async () => {
+  const active = state('生成第8集。')
+  const parked = state('暂停第8集。', active)
+  expect(parked).toMatchObject({ parkedEpisodes: [8], interrupted: true, grant: null, clarify: false })
+  const queried = state('到哪一步了？', parked)
+  expect(queried).toBe(parked)
+  const root = await ledger()
+  for (const episode of [8, 9]) {
+    await expect(assertPaidVideoIntent(ctx, projection(queried), operator, { ...board, episode }, root))
+      .rejects.toThrow('已停止沿用之前的制作范围')
+  }
+})
+
+it.each(['第08集', 'EP-08'])('blocks scope-free continuation after the same project presented %s', (folder) => {
+  const active = paidVideoIntent.apply(blank(directory), input(['生成第8集。'], 1))
+  const moved = paidVideoIntent.apply(active, { type: 'working-directory/change', seq: SessionSeq(2), time: 2,
+    data: { cwd: join(directory, '..', 'other-project') } })
+  expect(state('按原计划接着做。', moved).grant).toBeNull()
+  const redirected = state('好的，按刚才的来。', moved)
+  expect(redirected.grant).toBeNull()
+  expect(redirected.board?.mode).not.toBe('execute')
+  expect(state('继续吧。', moved).grant).toBeNull()
+  const present = (root: string, episode: number) => ({
+    type: 'deliverables/presented' as const, seq: SessionSeq(2), time: 2,
+    data: { turn: 1, callId: ToolCallId('delivery'), files: [
+      { path: join(root, '视频', folder, '01_可交付视频', `第${String(episode).padStart(2, '0')}集.mp4`) },
+    ] },
+  })
+  expect(paidVideoIntent.apply(active, present(join(directory, '..', 'other-project'), 8))).toBe(active)
+  expect(paidVideoIntent.apply(active, present(directory, 9))).toBe(active)
+  const relativeDelivery = paidVideoIntent.apply(active, present('.', 8))
+  expect(relativeDelivery).toBe(active)
+  expect(paidVideoIntent.apply(relativeDelivery, input(['继续吧。'], 3))).toBe(active)
+  const delivered = paidVideoIntent.apply(active, present(directory, 8))
+  expect(paidVideoIntent.apply(delivered, input(['继续。'], 3))).toMatchObject({ grant: null, interrupted: true })
+  expect(paidVideoIntent.apply(delivered, input(['继续吧。'], 3))).toBe(delivered)
+  expect(paidVideoIntent.apply(delivered, input(['按原计划接着做。'], 3)).grant).toBeNull()
+  const resumed = paidVideoIntent.apply(delivered, input(['那就照刚才说的接着做。'], 3))
+  expect(resumed.grant).toBeNull()
+  expect(resumed.board?.mode).not.toBe('execute')
+  expect(paidVideoIntent.apply(delivered, input(['麻烦快一点。'], 3)).grant).toBeNull()
+  expect(paidVideoIntent.apply(delivered, input(['这集目前做到哪个环节了？'], 3))).toBe(delivered)
+})
 
 it('keeps an attached voice opaque and requires a matching native upload, profile and on-card voice', async () => {
   const root = await ledger()
