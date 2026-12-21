@@ -331,9 +331,22 @@ function peripheral(raw: string) {
   if (roles.length === 1 && includes('discourse') && !/先|再做|再发/u.test(raw)) return 'modifier'
 }
 
+const assetKind = /主角|配角|角色|人物|场景|背景|道具|服装|造型/u
+const assetMaterial = `(?:(?:(?:${assetKind.source})(?:参考)?|参考)图(?:片|像)?|(?:${assetKind.source})?(?:素材|资产))`
+const assetList = `${assetMaterial}(?:[与和及、]${assetMaterial})*`
+const assetActor = '(?:我(?:们|这边)?|[他她]们?|同事|(?:美术|素材|资产|制作)组)'
+const assetResult = '(?:准备(?:好|齐(?:全)?)|[补备]齐|补全|就绪|上传(?:好|完)?)'
+const assetAspect = '(?:都|均|也)?(?:已经?|现已)'
+const assetAssertion = `(?:${assetAspect}(?:${assetResult}|有)了?|(?:都|均|也)?${assetResult}了)`
+const completedAsset = new RegExp('^(?:(?:' + assetActor + '?' + assetList + '|' + assetList + assetActor + '?)' + assetAssertion
+  + '|' + assetActor + '?' + assetAspect + '(?:' + assetResult + '|有)' + assetList + '了?)$', 'u')
+const restSubject = `(?:${topic.untouched.source}|余下|后(?:面|续)的)的?(?:集|分?包|卡片?|任务)?`
+const remainderWait = new RegExp('^' + restSubject + '(?:都|先|暂(?:时|且))*等(?:[一1](?:下|会儿?)|(?:我|用户)(?:安排|通知|指示))$', 'u')
+
 function context(text: string) {
   if (workflowNote(text)) return 'workflow'
-  if (/^(?:其[他它余]|剩下|余下)的?(?:集|分?包|卡片?)?(?:都|先)?等(?:我|用户)(?:安排|通知|指示)$/u.test(text)) return 'others'
+  if (completedAsset.test(text)) return 'modifier'
+  if (remainderWait.test(text)) return 'others'
   if (disposition.test(text) && /^(?:其他|其余|别的|余下|剩下)的?(?:集|卡|包|任务)?$/u.test(parked(text) ?? '')) return 'others'
   const side = peripheral(text)
   if (blockers.test(text) && side !== 'workflow') return
@@ -584,8 +597,16 @@ function notImmediate(input: string, scheduling = true) {
   return false
 }
 
+function schedulesProduction(part: string) {
+  const action = part.replace(noPay, '')
+  return task.test(action) || /(?:出|制成|拍成|做成)(?:正片|成片|视频)|(?:做|拍|跑)(?:第|EP)\d/iu.test(action)
+    || /生成|提交|下单|派发|下发|制作|出片|开拍|(?<!不)(?:做|拍|跑)(?:成?(?:视频|正片|成片|片子)|完|吧|$)/u.test(action.replace(/(?:别|不要|不)(?:生成|提交|下单|制作|出片|开拍)/gu, ''))
+}
+
 function held(message: string) {
   const original = message.split(',').filter(part => context(part) !== 'workflow')
+  if (original.some((part, index) => remainderWait.test(part)
+    && original.slice(0, index).some(schedulesProduction) && original.slice(index + 1).some(schedulesProduction))) return true
   if (original.some(part => returnResult.test(part) && !delivery(part) && !beforeDelivery(part))) return true
   if (original.some(part => /(?:让|委托|交由)(?!你|我|Muse|剧变)(?=[\p{Script=Han}a-z])/iu.test(part)
     && !delivery(part) && /提交|下单|制作|生成|出片|开拍|拍|做|视频|正片|片子/u.test(part))) return true
@@ -604,11 +625,7 @@ function held(message: string) {
   })
   if (parts.some(part => advanceReport.test(part) || reviewer.test(part) && review.test(part)
     && !/预览|报价|费用|价钱/u.test(part))) return true
-  const scheduling = parts.some((part) => {
-    const action = part.replace(noPay, '')
-    return task.test(action) || /(?:出|制成|拍成|做成)(?:正片|成片|视频)|(?:做|拍|跑)(?:第|EP)\d/iu.test(action)
-      || /生成|提交|下单|派发|下发|制作|出片|开拍|(?<!不)(?:做|拍|跑)(?:成?(?:视频|正片|成片|片子)|完|吧|$)/u.test(action.replace(/(?:别|不要|不)(?:生成|提交|下单|制作|出片|开拍)/gu, ''))
-  })
+  const scheduling = parts.some(schedulesProduction)
   if (scheduling && (contingent(parts) || contingent(original))) return true
   if (parts.some(part => pastOutput.test(part) || /(?:先|要先|等)(?:请|让我|帮我|给我)?问(?:清楚|过|明白)/u.test(part))) return true
   if (parts.some(part => !accepted.test(part) && (tentative.test(part) || scheduled.test(part) || attribution.test(part)))) return true

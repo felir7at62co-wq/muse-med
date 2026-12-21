@@ -2510,6 +2510,71 @@ it.each([
   expect(ask).not.toHaveBeenCalled()
 })
 
+it.each([
+  { text: '背景图已备齐，请生成第11集第一包视频。', allowed: true },
+  { text: '美术组已经准备好场景参考图。制作第11集P1视频。', allowed: true },
+  { text: '请生成第11集P1视频，角色图和道具素材都准备好了。', allowed: true },
+  { text: '先生成第11集第1包视频，后续的分包暂且等一会儿。', allowed: true },
+  { text: '后续的卡先等一下；现在生成第11集P1视频。', allowed: true },
+  { text: '我已上传背景参考图；现在制作第11集P1视频。', allowed: true },
+  { text: '道具资产已经就绪，制作第11集P1视频。', allowed: true },
+  { text: '已有配角图；请生成第11集P1视频。', allowed: true },
+  { text: '背景图已备齐。', allowed: false },
+  { text: '请补齐角色图，别生成视频。', allowed: false },
+  { text: '只修改第11集P1的角色图。', allowed: false },
+  { text: '角色图已准备好，先看第11集P1的预览。', allowed: false },
+  { text: '角色图已准备好，第11集P1生成视频要多少钱？', allowed: false },
+  { text: '等同事把背景图补齐再生成第11集P1视频。', allowed: false },
+  { text: '如果背景图补齐了，才生成第11集P1视频。', allowed: false },
+  { text: '背景图还没补齐，先别生成第11集P1视频。', allowed: false },
+  { text: '背景图已补齐，第11集P1要等我确认后再生成。', allowed: false },
+  { text: '先等一下，再生成第11集P1视频。', allowed: false },
+  { text: '第11集P1等我审完再提交视频。', allowed: false },
+  { text: '先生成第11集P1视频，后面的先等一下，生成第11集P2视频。', allowed: false },
+  { text: '第11集P1现在制作视频。余下的等我通知；把第12集做成视频。', allowed: false },
+  { text: '先生成第11集P1视频，其他等我审完再做，生成第11集P2视频。', allowed: false },
+  { text: '第11集P1先等我的通知。', allowed: false },
+  { text: '所有卡先等我确认，第11集P1也先不提交。', allowed: false },
+  { text: '角色图已备齐，第11集P1由同事生成视频。', allowed: false },
+  { text: '同事的原话是「生成第11集P1视频」，角色图已经补齐。', allowed: false },
+  { text: '先生成第11集P1视频，后续的先等一下。全部暂停。', allowed: false },
+  { text: '先生成第11集P1视频，后续的先等一下；本批预算不超过1元。', allowed: false },
+] as const)('MED-028 distinguishes selected video action from asset and remainder clauses: $text', async ({ text, allowed }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '只准备预览，暂不提交。', videoBatchMaxItems: 4,
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP12-P1', 204: 'EP13-P1' },
+    placements: { 201: { episodeId: 9, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 9, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 10, episodeCount: 12, sortOrder: 1 }, 204: { episodeId: 11, episodeCount: 13, sortOrder: 1 } } })
+  const ids = [201, 202, 203, 204]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await fixture.agent.whenIdle()
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)) } })
+  for (const outside of [[202], [203], [201, 202]]) {
+    const blocked = await check(outside)
+    expect(blocked.value ?? {}, JSON.stringify(blocked.value ?? blocked.content)).not.toHaveProperty('actions.checked_ref')
+  }
+  const candidate = await check([201])
+  if (!allowed) {
+    expect(candidate.value ?? {}, JSON.stringify(candidate.value ?? candidate.content)).not.toHaveProperty('actions.checked_ref')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+    return
+  }
+  expect(candidate.value, JSON.stringify(candidate.value ?? candidate.content)).toHaveProperty('actions.checked_ref')
+  expect(candidate.value).toMatchObject({ actions: { include: [201] }, put_sent: false })
+  const { actions } = candidate.value as { actions: unknown }
+  const submit = { method: 'submit_video', ...previews[0], actions }
+  const reply = await fixture.invoke(submit)
+  expect(reply.value, JSON.stringify(reply.value ?? reply.content)).toMatchObject({ put_sent: true })
+  expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: false })
+  expect(fixture.paidWrites).toEqual([201])
+  expect(ask).not.toHaveBeenCalled()
+})
+
 it.each(['before PUT', 'provider response'] as const)('keeps four-card dispatch evidence and never resends a partial failure: %s', async (failure) => {
   const cardIds = [201, 202, 203, 204]
   const missingCard = 202

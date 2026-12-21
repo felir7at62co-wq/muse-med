@@ -179,7 +179,9 @@ async function main(): Promise<void> {
       },
     }),
   })
+  let starting = true
   let stopping: Promise<void> | undefined
+  const isStopping = () => stopping !== undefined
   const dragReads = new Map<number, AbortController>()
   const dragTasks = new Set<Promise<void>>()
   const control: {
@@ -193,7 +195,8 @@ async function main(): Promise<void> {
   const stop = (): Promise<void> => stopping ??= (async () => {
     for (const abort of dragReads.values()) abort.abort()
     await Promise.allSettled(dragTasks)
-    await shutdownDesktopHost(application, () => send({ type: 'shutdown-complete' }))
+    await shutdownDesktopHost(application, () => send({ type: 'shutdown-complete' }),
+      starting ? running => running.ctx.get('hmr')?.runExclusive(async () => {}) : undefined)
   })()
   process.on('message', (message: unknown) => {
     if (typeof message !== 'object' || message === null || !('type' in message)) return
@@ -254,6 +257,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  if (isStopping()) return stop()
   installDesktopDouyinBrowser(ctx)
   installUnattendedDeliveryStandards(ctx)
   ctx.on('session/event', (session, event) => {
@@ -263,6 +267,7 @@ async function main(): Promise<void> {
   installOperationDiagnostics(ctx, record => send({ type: 'plugin-operation', record }), 32, runId)
   await ctx.plugin(approvedEpisodeRender, approvedEpisodeRender.Config.parse({ runtimeDir, allowLinkedProfile: allowLinkedPackages,
     endingAssetRoot: join(runtimeDir, 'node_modules', '@deepseek-ai', 'dsh-drama-skills', 'skills') })).await()
+  if (isStopping()) return stop()
   control.updateTasks = installDesktopUpdateTaskControl(ctx)
   control.quitInspection = installDesktopQuitInspection(ctx)
   const forceDraftSubtitleVisual = process.env.MUSE_FORCE_SUBTITLE_VISUAL === '1'
@@ -280,10 +285,12 @@ async function main(): Promise<void> {
       ...(process.env.MUSE_SUBTITLE_FONT_FAMILY === undefined ? {} : { subtitleFontFamily: process.env.MUSE_SUBTITLE_FONT_FAMILY }),
     } } : {}),
   })
+  if (isStopping()) return stop()
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
   const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
+  starting = false
   if (process.connected) process.send({ type: 'ready', hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, url, injections: ctx.webServer.collectIndexInjections(ctx.connection.browserPeer) }, (error) => { if (error !== null) console.error(error) })
 }
 

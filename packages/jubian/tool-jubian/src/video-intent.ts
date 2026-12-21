@@ -1085,7 +1085,7 @@ function previewFocus(input: NonNullable<State['prepared'] | State['board']>): S
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 77,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 78,
   onHistoryLoss: (state, initial): State => ({ ...initial, cwd: state.cwd, human: true, interrupted: true }),
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,

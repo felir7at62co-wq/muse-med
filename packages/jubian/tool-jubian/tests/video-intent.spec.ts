@@ -82,7 +82,10 @@ it.each([
 it.each([
   { ver: 72, text: '第8集分镜都准备好了，只生成第8集第2个分镜。' },
   { ver: 73, text: '第8集分镜都准备好了，先把第8集的第2个分镜做成视频。' },
-])('refolds a v$ver checkpoint rather than retaining a rejected ready-and-narrow relation', async ({ ver, text }) => {
+  { ver: 77, text: '道具图已备齐，请生成第8集第2包视频。', pack: 2 },
+  { ver: 77, text: '第8集P2先做成视频，剩下的卡暂时等一会儿。', pack: 2 },
+])('refolds a v$ver checkpoint without retaining a rejected scoped request', async (scenario) => {
+  const { ver, text } = scenario
   const context = new Context()
   onTestFinished(() => context.fiber.dispose())
   await context.plugin(SessionStore)
@@ -100,6 +103,11 @@ it.each([
   }
   const current = replay([scoped])
   expect(current.interrupted).toBe(false)
+  if ('pack' in scenario) {
+    expect(current.board).toMatchObject({ mode: 'execute', objects: { points: [
+      { unit: 'episode', values: [8], negative: false }, { unit: 'pack', values: [scenario.pack], negative: false },
+    ] } })
+  }
   expect(replay([scoped, input(['暂停。'], 1)])).toMatchObject({ grant: null, interrupted: true })
 })
 

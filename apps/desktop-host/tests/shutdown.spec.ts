@@ -56,6 +56,68 @@ it('retains startup failure ownership without forcing a successful process exit'
   expect(f.exit).not.toHaveBeenCalled()
 })
 
+it('reports a missing disconnect method instead of exiting successfully', async () => {
+  const f = fixture()
+  vi.stubGlobal('process', { ...process, disconnect: undefined })
+  f.stopped.resolve(undefined)
+  f.sent.resolve(undefined)
+  await expect(shutdownDesktopHost(f.application, f.acknowledge)).rejects.toThrow('connected IPC has no disconnect method')
+  expect(f.exit).not.toHaveBeenCalled()
+})
+
+it('preserves a startup failure exit code when the fatal report disconnects IPC', async () => {
+  const f = fixture(false)
+  process.exitCode = 1
+  f.stopped.resolve(undefined)
+  f.sent.resolve(undefined)
+  await expect(shutdownDesktopHost(f.application, f.acknowledge)).rejects.toBe(f.exitSignal)
+  expect(f.shutdown).toHaveBeenCalledWith(1)
+})
+
+it('waits for startup changes before disposing and acknowledging', async () => {
+  const f = fixture()
+  const drain = Promise.withResolvers<undefined>()
+  const entered = Promise.withResolvers<undefined>()
+  const result = shutdownDesktopHost(f.application, f.acknowledge, () => {
+    entered.resolve(undefined)
+    return drain.promise
+  })
+  await entered.promise
+  expect(f.shutdown).not.toHaveBeenCalled()
+  drain.resolve(undefined)
+  f.stopped.resolve(undefined)
+  f.sent.resolve(undefined)
+  await expect(result).rejects.toBe(f.exitSignal)
+  expect(f.shutdown).toHaveBeenCalledOnce()
+  expect(f.acknowledge).toHaveBeenCalledOnce()
+})
+
+it('disposes without acknowledging if startup drain fails', async () => {
+  const f = fixture()
+  const error = new Error('startup drain')
+  f.stopped.resolve(undefined)
+  await expect(shutdownDesktopHost(f.application, f.acknowledge, () => Promise.reject(error))).rejects.toBe(error)
+  expect(f.shutdown).toHaveBeenCalledOnce()
+  expect(f.acknowledge).not.toHaveBeenCalled()
+})
+
+it('does not report a stuck startup drain as a clean exit', async () => {
+  const f = fixture()
+  const drain = Promise.withResolvers<undefined>()
+  const diagnostic = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers()
+  try {
+    void shutdownDesktopHost(f.application, f.acknowledge, () => drain.promise)
+    expect(() => vi.runOnlyPendingTimers()).toThrow(f.exitSignal)
+    expect(diagnostic).toHaveBeenCalledOnce()
+    expect(f.exit).toHaveBeenCalledWith(1)
+    expect(f.acknowledge).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+    diagnostic.mockRestore()
+  }
+})
+
 it('finishes a stopped Host after its IPC channel has already disconnected', async () => {
   const f = fixture(false)
   f.stopped.resolve(undefined)
