@@ -5,6 +5,7 @@
  */
 
 import { createHash } from 'node:crypto'
+import { toolPairingBalancedAfter } from '@deepseek-ai/dsh-compaction'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { TokenMeasurement, TokenMeter } from '@deepseek-ai/dsh-token-meter'
@@ -18,10 +19,37 @@ export interface PressureRange {
   readonly end: SessionSeq
 }
 
+/** Extend a feasible prefix only across complete tool exchanges, never across steering or the newest unit. */
+function includeOlderToolRuns(
+  session: Session,
+  measurement: TokenMeasurement,
+  range: PressureRange,
+  end: number,
+  excess: number,
+  protectedNodes?: ReadonlySet<SessionSeq>,
+): PressureRange {
+  const messages = session.deriveMessages()
+  if (messages.length !== measurement.nodes.length) return range
+  let cutoff = range.end
+  for (const [offset, node] of measurement.nodes.slice(end + 1, -1).entries()) {
+    const message = messages[end + 1 + offset]
+    if (protectedNodes?.has(node.seq)) break
+    if (message?.role !== 'tool' && !(message?.role === 'assistant'
+      && message.content.some(block => block.type === 'tool-call'))) break
+    excess -= node.tokens
+    if (!toolPairingBalancedAfter(session, node.seq)) continue
+    cutoff = node.seq
+    if (excess <= 0) break
+  }
+  return { start: range.start, end: cutoff }
+}
+
 /**
  * Keep the configured tail only while fixed request content leaves room for a nonempty checkpoint.
  * Tool-pair rounding may retain more; retry with the newest indivisible unit
  * before declining a tail that still leaves no checkpoint space.
+ * With an adaptive working limit, reserve the summary cap and apply the routed
+ * threshold ratio to the remaining space as a soft target for tool-heavy tails.
  * @param session - current conversation surface and system-head event.
  * @param measurement - unified request and positional token prices.
  * @param spec - routed pressure threshold and configured retention budget.
@@ -46,7 +74,8 @@ export function selectPressureRange(
     content: frameSummary([{ type: 'text', text: 'x' }]),
     source: { kind: 'user' },
   }))
-  const retainedBudget = Math.min(spec.retainTokens, spec.thresholdTokens - fixedTokens - minimumCheckpointTokens - 1)
+  const available = spec.thresholdTokens - fixedTokens - minimumCheckpointTokens - 1
+  const retainedBudget = Math.min(spec.retainTokens, available)
   if (retainedBudget < 0) return null
   const protectedStart = measurement.nodes.findIndex((node, index) => (
     !(hasSystemHead && index === 0) && protectedNodes?.has(node.seq)
@@ -59,8 +88,13 @@ export function selectPressureRange(
     const start = measurement.nodes.findIndex(node => node.seq === range.start)
     const end = measurement.nodes.findIndex(node => node.seq === range.end)
     const selectedTokens = measurement.nodes.slice(start, end + 1).reduce((total, node) => total + node.tokens, 0)
-    if (selectedTokens > minimumCheckpointTokens
-      && measurement.totalTokens - selectedTokens + minimumCheckpointTokens < spec.thresholdTokens) return range
+    if (selectedTokens <= minimumCheckpointTokens
+      || measurement.totalTokens - selectedTokens + minimumCheckpointTokens >= spec.thresholdTokens) continue
+    if (!spec.adaptiveBudget || spec.workingTokenLimit === undefined) return range
+    const target = Math.floor(Math.max(0, available - spec.maxTokens) * spec.thresholdRatio)
+    const tail = measurement.surfaceTokens - systemTokens - selectedTokens
+    if (tail <= target) return range
+    return includeOlderToolRuns(session, measurement, range, end, tail - target, protectedNodes)
   }
   return null
 }

@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+宿主交付入口导出 `ENDING_AUDIO_ASSET` 和 `ENDING_EFFECT_ASSET`，用于核对内置片尾路径与摘要，不复制素材标识。工作候选通过 `normalizeSubtitleDisplay` 和 `formatSrtDocument` 从绑定的原始 SRT 复现渲染器的显示字幕字节。原字幕、显示文件、草稿保留字幕须分别匹配各自记录的摘要。这项核对不适用于覆盖字幕方案。
+
 无需手写 FFmpeg 命令，即可把选定镜头合成整集。`drama_render` 按说话的那一镜测出每条台词的时间，准备输入、按明确媒介的交付样式渲染并检查可测量的输出属性。`drama_video` 按具体视频版本记录可撤销的用户禁用，并查询标签与原因。禁用不要求审图证据；未禁用版本和技术检查成功都不代表内容审核通过。
 
 ## 目录

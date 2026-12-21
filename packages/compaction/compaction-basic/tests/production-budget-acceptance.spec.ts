@@ -112,7 +112,8 @@ class AcceptanceAdapter extends LlmAdapter {
     if (this.toolNext) {
       this.toolNext = false
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId('review-once'), name: 'review', arguments: '{}' } }
+      const callId = this.ordinary.length === 1 ? 'review-once' : `review-${this.ordinary.length}`
+      yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: ToolCallId(callId), name: 'review', arguments: '{}' } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
       return
     }
@@ -167,7 +168,7 @@ function pricedHistory(ctx: Context, route: Route, header: EpochHeader, tokens: 
   throw new Error('could not construct exact token-meter history')
 }
 
-async function harness(route: Route, tokens: number, usage?: number) {
+async function harness(route: Route, tokens: number, usage?: number, tool = { schemaChars: 0, resultChars: 0 }) {
   const ctx = new Context()
   contexts.push(ctx)
   const root = await mkdtemp(join(tmpdir(), 'muse-compaction-475k-'))
@@ -180,8 +181,12 @@ async function harness(route: Route, tokens: number, usage?: number) {
   ctx.llm.registerAdapter([route.provider], adapter)
   let executions = 0
   ctx.effect(() => ctx.tools.register(defineContentToolFixture({
-    name: 'review', description: 'Return the local fixture review result.', parameters: {},
-    async execute() { executions++; return [{ type: 'text', text: 'CURRENT_TOOL_RESULT' }] },
+    name: 'review', description: 'Return the local fixture review result.' + 's'.repeat(tool.schemaChars), parameters: {},
+    async execute() {
+      executions++
+      const text = tool.resultChars === 0 ? 'CURRENT_TOOL_RESULT' : `CURRENT_TOOL_RESULT_${executions}: ${'r'.repeat(tool.resultChars)}`
+      return [{ type: 'text', text }]
+    },
   })))
   const warmup = await ctx.agentLoop.createAgent(ctx, { sessionId: SessionId('warmup'),
     agentOptions: { provider: route.provider, model: route.model, maxTokens: route.output } })
@@ -309,6 +314,42 @@ describe('published Muse 200K policy through real loop and JSONL', () => {
       })
     }
   }
+
+  it('leaves room for follow-up work after a long tool run with expensive fixed schemas', async () => {
+    const h = await harness(routes[0], 122_000, undefined, { schemaChars: 360_000, resultChars: 7_600 })
+    const prices: number[] = []
+    h.adapter.onOrdinary = () => {
+      h.adapter.toolNext = h.adapter.summaries.length === 0 && h.executions < 50
+      prices.push(h.ctx.tokenMeter.measureWorkingContext(h.agent.session).totalTokens)
+    }
+    await run(h.agent)
+    expect(lastReason(h.agent)).toEqual({ kind: 'completed' })
+    expect(h.adapter.summaries).toHaveLength(1)
+    const executions = h.executions
+    const after = prices.at(-1)
+    const summary = h.adapter.summaries[0]!
+    const resumed = h.adapter.ordinary.at(-1)!
+    const preceding = h.adapter.ordinary.at(-2)!
+    expect(summary.messages.slice(0, -1)).toEqual(preceding.messages.slice(0, summary.messages.length - 1))
+    expect(summary.tools).toEqual(preceding.tools)
+    expect(summary.tools).toEqual(resumed.tools)
+    expect(summary.messages[0]).toEqual(resumed.messages[0])
+    expect(JSON.stringify(resumed.messages)).toContain('CHECKPOINT_KEEP_RULE')
+    const calls = [...summary.messages, ...resumed.messages]
+      .filter(message => message.role === 'tool').map(message => message.toolCallId)
+    expect(new Set(calls).size).toBe(calls.length)
+    expect(calls).toHaveLength(executions + 1)
+    await h.resume()
+    const instruction = '撤回此前付费授权，暂停全部新订单，只核对现有回执。'
+    await run(h.agent, instruction + '续'.repeat(200_000))
+    expect(lastReason(h.agent)).toEqual({ kind: 'completed' })
+    expect(JSON.stringify(h.adapter.ordinary.at(-1)?.messages)).toContain(instruction)
+    expect(h.executions).toBe(executions)
+    expect(JSON.stringify(h.adapter.ordinary.at(-1)?.messages)).toContain('CHECKPOINT_KEEP_RULE')
+    process.stdout.write(`${JSON.stringify({ after, followup: prices.at(-1), executions, summaryCalls: h.adapter.summaries.length })}\n`)
+    expect(after).toBeLessThan(135_000)
+    expect(h.adapter.summaries).toHaveLength(1)
+  })
 
   it('uses a canonical 475100 usage anchor and removes its old history after compaction', async () => {
     const h = await harness(routes[2], 220_000, 475_100)

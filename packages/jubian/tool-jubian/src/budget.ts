@@ -60,7 +60,7 @@ function episodeBudgetAmount(text: string, start: number, end: number): boolean 
   const after = next < 0 ? suffix : suffix.slice(0, next)
   const project = [...before.matchAll(/项目|工程|整剧|全剧|\bproject(?=\s|[#：:=]|\d)|\bseries\b/giu)].at(-1)?.index ?? -1
   const episode = [...before.matchAll(
-    /每(?:一)?集|本集|单集|下一集|第\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|\b(?:per|each|this|single)\s+episode\b|\bep(?:isode)?[ ._-]*\d+\b/giu,
+    /每(?:一)?集|[本这][集批]|单集|下一集|第\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|\b(?:per|each|this|single)\s+episode\b|\bep(?:isode)?[ ._-]*\d+\b/giu,
   )].at(-1)?.index ?? -1
   const rate = /^\s*(?:(?:是|为|就是|is)\s*)?(?:元|CNY|yuan)?\s*(?:[\/／]\s*(?:集|episode\b)|每(?:一)?集|一集|per\s+episode\b)/iu
   const allocation = /^\s*(?:元|CNY|yuan)?\s*(?:用于|给|供|for)\s*(?:第?\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|episode\s*\d+\b)/iu.exec(after)

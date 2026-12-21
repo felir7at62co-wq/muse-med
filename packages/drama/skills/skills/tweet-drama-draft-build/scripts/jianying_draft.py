@@ -17,6 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'tweet-drama-core' / 'scripts'))
 from video_bans import check_videos, find_project
 from draft_timing import ENDING_DURATION_US
+from subtitle_display import normalize_subtitle_display
 
 _policy_spec = importlib.util.spec_from_file_location(
     "drama_delivery_policy", Path(__file__).resolve().parents[2]
@@ -887,7 +888,7 @@ def seq_from_name_smart(name: str, strategy: str = 'first') -> str | None:
         strategy: 提取策略 ('first'=第一个数字, 'last'=最后一个数字, 'max'=最大数字)
 
     Returns:
-        标准化为2位的序列编号，找不到返回None
+        至少两位的序列编号，保留三位及以上集号，找不到返回None
     """
     # 提取所有数字
     numbers = re.findall(r'(\d+)', name)
@@ -903,9 +904,7 @@ def seq_from_name_smart(name: str, strategy: str = 'first') -> str | None:
     else:
         num_str = numbers[0]
 
-    # 标准化为2位数字（不足补0，超过2位取前2位）
-    num = int(num_str)
-    return f"{min(num, 99):02d}"
+    return f"{int(num_str):02d}"
 
 
 def find_img_pack_smart(media_root: Path, seq: str) -> Path | None:
@@ -1189,10 +1188,19 @@ def _break_long_word(word: str) -> list:
     return pieces
 
 
-def normalize_subtitle_text(text: str) -> list:
-    """把一句剧本原文规范成交付字幕行：去标点、单行、按语义切分、单条不超过 14 个有效字。
+def _replace_subtitle_punctuation(text: str) -> str:
+    """Replace legacy draft punctuation using the renderer's separator rules."""
+    def replace(match: re.Match[str]) -> str:
+        context = text[max(0, match.start() - 2):match.end() + 1]
+        return match[0] if match[0] in normalize_subtitle_display(context) else " "
 
-    标点变成语义组之间的空格；空格分组后贪心装箱，超出上限就另起一条。
+    return re.sub(f"[{re.escape(SUBTITLE_PUNCTUATION)}]", replace, text)
+
+
+def normalize_subtitle_text(text: str) -> list:
+    """把一句剧本原文规范成交付字幕行，保留有意义的数字和单词分隔符。
+
+    普通标点变成语义组之间的空格；单条最多 14 个有效字。
     返回的每一行都是一条独立字幕（草稿与成片共用这条文本规则）。
 
     Args:
@@ -1201,7 +1209,7 @@ def normalize_subtitle_text(text: str) -> list:
     Returns:
         规范化后的字幕行列表，至少一行。
     """
-    cleaned = re.sub(f"[{re.escape(SUBTITLE_PUNCTUATION)}]+", " ", text or "")
+    cleaned = _replace_subtitle_punctuation(text or "")
     lines, current = [], ""
     for word in cleaned.split():
         for piece in _break_long_word(word):
@@ -1218,17 +1226,19 @@ def normalize_subtitle_text(text: str) -> list:
 
 
 def parse_srt_cues(srt_path, *, allow_empty=False) -> list:
-    """读 SRT 的 cue：返回 [{"start_us", "end_us", "text"}]，时间取整到微秒。"""
+    """按十进制解析一至三位 SRT 秒小数，返回起止微秒和文字。"""
     try:
         raw = Path(srt_path).read_text(encoding="utf-8-sig")
     except OSError as exc:
         raise DraftInputError(f"字幕文件 {srt_path} 读取失败: {exc}") from exc
     if allow_empty and not raw.strip():
         return []
-    timing = re.compile(r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d+):(\d{2}):(\d{2})[,.](\d{1,3})")
+    stamp = r"(\d+):(\d{2}):(\d{2})[,.](\d{1,3})(?!\d)"
+    timing = re.compile(rf"{stamp}\s*-->\s*{stamp}")
 
-    def to_us(hours: int, minutes: int, seconds: int, millis: int) -> int:
-        return ((hours * 60 + minutes) * 60 + seconds) * 1_000_000 + millis * 1000
+    def to_us(parts: tuple[str, ...]) -> int:
+        hours, minutes, seconds = map(int, parts[:3])
+        return ((hours * 60 + minutes) * 60 + seconds) * 1_000_000 + int(parts[3].ljust(3, "0")) * 1000
 
     cues, current = [], None
     for line in raw.splitlines():
@@ -1237,8 +1247,8 @@ def parse_srt_cues(srt_path, *, allow_empty=False) -> list:
             continue
         match = timing.search(line)
         if match:
-            groups = [int(value) for value in match.groups()]
-            current = {"start_us": to_us(*groups[:4]), "end_us": to_us(*groups[4:]), "text": ""}
+            groups = match.groups()
+            current = {"start_us": to_us(groups[:4]), "end_us": to_us(groups[4:]), "text": ""}
             cues.append(current)
         elif not line.strip():
             current = None
@@ -1254,7 +1264,7 @@ def normalize_srt(srt_path, output_path=None, *, allow_empty=False, on_warning=N
     """规范化已对齐的短句文字并保留时间；未传输出路径时只校验。"""
     normalized = []
     for index, cue in enumerate(parse_srt_cues(srt_path, allow_empty=allow_empty), start=1):
-        if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+        if _draft_inputs.product_subtitle_text_enabled():
             prepared, warnings = _draft_inputs.product_subtitle_cues([cue], str(srt_path))
             for warning in warnings:
                 (on_warning or logger.warning)(warning)
@@ -1577,10 +1587,9 @@ def verify_draft_delivery(content: dict, clips: dict, audio_duration_us, normali
             failures.append(f"字幕纵坐标 {(segment.get('clip') or {}).get('transform')!r} != "
                             f"transform_y={subtitle_style['transform_y']}。")
         text = json.loads(material.get("content") or "{}").get("text", "")
-        if (os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1'
-                and _draft_inputs.product_subtitle_text(text) != text) or (
-                os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') != '1'
-                and any(char in SUBTITLE_PUNCTUATION for char in text)):
+        normalized_text = (_draft_inputs.product_subtitle_text(text) if _draft_inputs.product_subtitle_text_enabled()
+                           else _replace_subtitle_punctuation(text))
+        if normalized_text != text:
             failures.append(f"字幕仍带标点：{text!r}。")
         if effective_character_count(text) > SUBTITLE_MAX_EFFECTIVE_CHARS:
             failures.append(f"字幕 {text!r} 有 {effective_character_count(text):.1f} 个有效字，"

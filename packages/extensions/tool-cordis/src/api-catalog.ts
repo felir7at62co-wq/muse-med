@@ -3936,9 +3936,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'durable stopping or stopped receipt.',
       },
       {
-        signature: 'report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport[\'outcome\'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>',
+        signature: 'report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport[\'outcome\'], summary: string, callId?: ToolCallId, candidate?: WorkerReport[\'candidate\']): Promise<CoordinationTask>',
         description: 'Accept a report only from the exact worker that consumed this revision\'s input.',
-        parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }, { name: 'callId', description: 'Host-recorded tool invocation for a report from a generation watcher.' }],
+        parameters: [{ name: 'worker', description: 'Actual live reporting tool subject.' }, { name: 'taskId', description: 'Goal named in its assignment.' }, { name: 'revision', description: 'Consumed revision.' }, { name: 'outcome', description: 'Explicit business result, not inferred from idle.' }, { name: 'summary', description: 'Worker account supported by its native tool log, at most `summaryChars` characters; for `needs-input`, the question for the user.' }, { name: 'candidate', description: 'Optional working pair for an assigned human review.' }, { name: 'callId', description: 'Host-recorded tool invocation for a report from a generation watcher.' }],
         returns: 'task in finishing state; completion is published after quiescence.',
       },
       {
@@ -6283,10 +6283,18 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'deliverables/validate-completion',
     mode: 'serial',
-    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>',
+    signature: '\'deliverables/validate-completion\'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { intermediateStage?: true originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>',
     summary: 'Validate a completed worker report against the durable evidence for its current assignment.',
     description: 'Validate a completed worker report against the durable evidence for its current assignment.',
     parameters: [{ name: 'events', description: 'Worker history already verified by the coordinator.' }, { name: 'briefSeq', description: 'Sequence of the current assignment brief.' }, { name: 'cwd', description: 'Directory of the current assignment.' }, { name: 'assignment', description: 'Optional original operator inputs and active worker for product delivery checks.' }],
+  },
+  {
+    name: 'deliverables/verify-human-candidate',
+    mode: 'serial',
+    signature: '\'deliverables/verify-human-candidate\'(entry: { episode: number; video: string; draft: string }, cwd: string, project: number, signal: AbortSignal): Promise<true | undefined>',
+    summary: 'Verify a working pair without publishing it or signing off.',
+    description: 'Verify a working pair without publishing it or signing off.',
+    parameters: [{ name: 'entry', description: 'Worker paths with the assigned episode.' }, { name: 'cwd', description: 'Selected project directory.' }, { name: 'project', description: 'Pinned project identity.' }, { name: 'signal', description: 'Coordinator lifetime.' }],
   },
   {
     name: 'domain/changed',
@@ -6599,6 +6607,14 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A skill provider, runtime contribution, or provider-backed catalog may have changed.',
     description: 'A skill provider, runtime contribution, or provider-backed catalog may have changed. This is an unfiltered invalidation notification; consumers refetch the catalog for their own lookup options. Listener failures are contained and cannot veto the registry mutation.',
     parameters: [],
+  },
+  {
+    name: 'subagent/assigned',
+    mode: 'emit',
+    signature: '\'subagent/assigned\'(this: Scoped<SubagentRuntime>, info: SubagentAssignmentInfo): void',
+    summary: 'A new local child accepted its creator\'s initial prompt and joined the catalog.',
+    description: 'A new local child accepted its creator\'s initial prompt and joined the catalog.',
+    parameters: [{ name: 'info', description: 'Inbox identity and original block count before delivery guidance.' }],
   },
   {
     name: 'subagent/end',
@@ -7158,7 +7174,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'Assignment',
-    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly unattendedProduction?: true | undefined;\n    readonly production?: ScheduledStep | undefined;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
+    declaration: 'export interface Assignment {\n    readonly revision: number;\n    readonly key: string;\n    readonly requestHash: string;\n    readonly instructions: string;\n    readonly reason: string;\n    readonly sourceSeq: number;\n    readonly unattendedProduction?: true | undefined;\n    readonly humanReview?: {\n        readonly project: number;\n        readonly episode: number;\n    } | undefined;\n    readonly production?: ScheduledStep | undefined;\n    readonly reconciliation?: {\n        readonly throughSeq: number;\n        readonly humanSeq: number;\n        readonly humanMessageId: MessageId;\n    } | undefined;\n    readonly messageId: MessageId;\n    readonly briefId: MessageId;\n    readonly forwardedIds: readonly MessageId[];\n    readonly sessionId: SessionId;\n    readonly createSession: boolean;\n    readonly queuedForWorker?: boolean | undefined;\n    readonly warnings?: readonly string[] | undefined;\n    readonly cwd: string;\n    readonly sourceCwd: string | null;\n    readonly videoKey: string | null;\n    readonly status: AssignmentStatus;\n    readonly report: WorkerReport | null;\n    readonly issue: string | null;\n    readonly noticeId: MessageId;\n    readonly notifiedStatus: AssignmentStatus | null;\n    readonly changedInputSeq?: number | undefined;\n    readonly notifiedInputSeq?: number | undefined;\n    readonly redispatch?: {\n        readonly after: AssignmentStatus;\n    } | undefined;\n    readonly attention?: TaskAttention | undefined;\n}',
   },
   {
     name: 'AssignmentStatus',
@@ -9866,7 +9882,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ProjectionDefinition',
-    declaration: 'export interface ProjectionDefinition<K extends string, S> {\n    key: K;\n    stateSchema: ZodType<S>;\n    init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>;\n    apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>;\n    wire?: K extends keyof SessionProjectionMap ? {\n        viewSchema: ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>;\n        view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>;\n        summary?: boolean;\n    } : never;\n    stateVersion: number;\n}',
+    declaration: 'export interface ProjectionDefinition<K extends string, S> {\n    key: K;\n    stateSchema: ZodType<S>;\n    init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>;\n    onHistoryLoss?(replayed: NoInfer<S>, initial: NoInfer<S>): NoInfer<S>;\n    apply(state: NoInfer<S>, event: SessionEvent): NoInfer<S>;\n    wire?: K extends keyof SessionProjectionMap ? {\n        viewSchema: ZodType<SessionProjectionViewValue<SessionProjectionMap[K]>>;\n        view(state: NoInfer<S>): SessionProjectionViewValue<SessionProjectionMap[K]>;\n        summary?: boolean;\n    } : never;\n    stateVersion: number;\n}',
   },
   {
     name: 'ProjectionEventChangeListener',
@@ -11441,6 +11457,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface SubagentActivationSpec extends Omit<SubagentStartRequest, \'label\' | \'signal\'> {\n    readonly provider: string;\n    readonly label: string;\n    readonly name?: string;\n    readonly childId?: SessionId;\n    readonly signal: AbortSignal;\n    readonly delivery: \'parent\' | \'caller\';\n}',
   },
   {
+    name: 'SubagentAssignmentInfo',
+    declaration: 'export interface SubagentAssignmentInfo extends SubagentRunInfo {\n    readonly messageId: MessageId;\n    readonly promptParts: number;\n}',
+  },
+  {
     name: 'SubagentCapabilities',
     declaration: 'export interface SubagentCapabilities {\n    readonly agentOptions: boolean;\n    readonly agentPreset: boolean;\n    readonly outputSchema: boolean;\n    readonly depthLimit: boolean;\n}',
   },
@@ -12414,7 +12434,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'WorkerReport',
-    declaration: 'export interface WorkerReport {\n    readonly outcome: \'completed\' | \'blocked\' | \'needs-input\' | \'failed\';\n    readonly summary: string;\n    readonly files: readonly {\n        readonly path: string;\n        readonly description?: string | undefined;\n    }[];\n    readonly throughSeq: number;\n}',
+    declaration: 'export interface WorkerReport {\n    readonly outcome: \'completed\' | \'blocked\' | \'needs-input\' | \'failed\';\n    readonly candidate?: {\n        readonly video: string;\n        readonly draft: string;\n    } | undefined;\n    readonly summary: string;\n    readonly files: readonly {\n        readonly path: string;\n        readonly description?: string | undefined;\n    }[];\n    readonly throughSeq: number;\n}',
   },
   {
     name: 'WorkflowAgentEndInfo',

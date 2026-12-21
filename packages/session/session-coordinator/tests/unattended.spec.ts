@@ -1,5 +1,5 @@
 /** Unattended routing through the native loop: automatic re-dispatch, attention marks, schedule input and task folders. */
-import { mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -21,7 +21,7 @@ import { setup, textResponse } from './fixture.ts'
 type Script = Parameters<typeof setup>[1]
 
 /** Answer each first delivery of an assignment with `outcome`; every other request replies with text. */
-function reporting(outcome: 'completed' | 'failed' | 'blocked' | 'needs-input', summary: string): Script {
+function reporting(outcome: 'completed' | 'failed' | 'blocked' | 'needs-input', summary: string, candidate = false): Script {
   const reported = new Set<string>()
   return Array.from({ length: 60 }, () => (options) => {
     const assignment = options.messages.findLast(message => message.role === 'user'
@@ -32,6 +32,7 @@ function reporting(outcome: 'completed' | 'failed' | 'blocked' | 'needs-input', 
         reported.add(key)
         return toolCallResponse(`report-${key}`, 'coordinator_report', {
           task_id: assignment.source.taskId, revision: assignment.source.revision, outcome, summary,
+          ...candidate ? { candidate_video: 'working.mp4', candidate_draft: 'draft_content.json' } : {},
         })
       }
     }
@@ -40,7 +41,7 @@ function reporting(outcome: 'completed' | 'failed' | 'blocked' | 'needs-input', 
 }
 
 async function fixture(config: Config = {}, script: Script = Array.from({ length: 60 }, () => textResponse('ack')),
-  before?: (test: Awaited<ReturnType<typeof setup>>) => void) {
+  before?: (test: Awaited<ReturnType<typeof setup>>) => void, projectRoot = false) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-unattended-'))
   const cleanup: { ctx?: Awaited<ReturnType<typeof setup>>['ctx'] } = {}
   onTestFinished(async () => {
@@ -51,7 +52,7 @@ async function fixture(config: Config = {}, script: Script = Array.from({ length
   const test = await setup(root, script, undefined, resolved)
   cleanup.ctx = test.ctx
   before?.(test)
-  const main = await test.makeAgent('main', 'main-session')
+  const main = await test.makeAgent('main', 'main-session', projectRoot ? root : undefined)
   main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '转写红果短剧《山河》，交付剧本。' }] }))
   await main.whenIdle()
   return { ...test, main, root, taskRoot: resolved.taskRoot }
@@ -91,6 +92,149 @@ async function forwarded(test: Fixture, sessionId: SessionId) {
 }
 
 describe('unattended Main Session', () => {
+  it('keeps a discovered project pinned when another copy appears in the root', async () => {
+    const test = await fixture({ unattended: false }, reporting('blocked', '缺资料'), undefined, true)
+    const folder = join(test.root, 'short-drama', '雪夜拾金')
+    await mkdir(folder, { recursive: true })
+    await writeFile(join(folder, 'project_config.json'), '{"jubian_script_id":42}')
+    const say = async () => {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '生成第1到4集，我自己终审' }] }))
+      await test.main.whenIdle()
+    }
+    await say()
+    const dispatch = (key: string) => test.service.dispatch(test.main, { ...request, key, humanReviewEpisode: 1 })
+    const task = await dispatch('child')
+    expect(latest(task).cwd).toBe(await realpath(folder))
+    await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+    await expect(dispatch('same')).rejects.toThrow('不能改变')
+    await say()
+    await expect(dispatch('copy')).rejects.toThrow('其他目录')
+  })
+
+  it('does not overlap an ordinary worker or accept its candidate as reviewed', async () => {
+    const test = await fixture({ unattended: false }, undefined, undefined, true)
+    await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+    const say = async () => {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '做1到4集，我自己审' }] }))
+      await test.main.whenIdle()
+    }
+    await say()
+    const ordinary = await test.service.dispatch(test.main, { ...request, cwd: test.root })
+    const worker = test.ctx.agents.get(latest(ordinary).sessionId)
+    if (!worker) throw new Error('Worker is not live')
+    await worker.whenIdle()
+    await expect(test.service.report(worker, ordinary.id, 1, 'completed', '好了', undefined,
+      { video: 'episode.mp4', draft: 'draft_content.json' })).rejects.toThrow('不是人工终审')
+    const dispatch = () => test.service.dispatch(test.main, { ...request, key: 'batch', humanReviewEpisode: 1, cwd: test.root })
+    await expect(dispatch()).rejects.toThrow('不能改变')
+    await say()
+    await expect(dispatch()).rejects.toThrow('在途任务')
+  })
+
+  it('keeps identical candidate titles and a claimed session ID from granting another role access', async () => {
+    const test = await fixture({ unattended: false }, undefined, undefined, true)
+    await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+    const verify = vi.fn(async () => true as const)
+    test.ctx.on('deliverables/verify-human-candidate', verify)
+    test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '做1到4集，我自己审' }] }))
+    await test.main.whenIdle()
+    const original = await test.service.dispatch(test.main, { ...request, humanReviewEpisode: 1, cwd: test.root })
+    const worker = test.ctx.agents.get(latest(original).sessionId)
+    if (!worker) throw new Error('Candidate worker is not live')
+    await worker.whenIdle()
+    const other = await test.makeAgent('same-project-ordinary', 'short-drama', test.root)
+    const assignmentState = () => test.service.list(test.main.id).map(task => ({
+      id: task.id, title: task.title, revision: latest(task).revision, worker: latest(task).sessionId,
+      status: latest(task).status, report: latest(task).report,
+    }))
+    const pending = assignmentState()
+    const claimed = { ...request, key: 'claimed-worker', humanReviewEpisode: 1, cwd: test.root, sessionId: worker.id }
+    await expect(test.service.dispatch(other, claimed)).rejects.toThrow('Only a live main-session Agent')
+    await expect(test.service.dispatch(test.main, claimed)).rejects.toThrow('Worker already has an unsettled task')
+    await expect(test.service.dispatch(test.main, { ...claimed, sessionId: other.id })).rejects.toThrow('终审')
+    await expect(test.service.report(other, original.id, latest(original).revision, 'completed', original.title, undefined,
+      { video: 'episode.mp4', draft: 'draft_content.json' })).rejects.toThrow('No current assignment belongs to this worker')
+    expect(verify).not.toHaveBeenCalled()
+    expect(assignmentState()).toEqual(pending)
+    expect(test.service.list(other.id)).toEqual([])
+  })
+
+  it.each(['advance', 'pause', 'missing', 'rebind'])('queues personal review without a magic summary: %s', async (mode) => {
+    const test = await fixture({ unattended: false, maxWorkers: 5 }, reporting('completed', '已经备好', mode !== 'missing'), undefined, true)
+    const config = join(test.root, 'project_config.json')
+    await writeFile(config, '{"jubian_script_id":42}')
+    const gate = Promise.withResolvers<boolean>()
+    test.ctx.on('tools/execute', async (exec, next) => {
+      if (exec.name === 'coordinator_report') await gate.promise
+      return next()
+    }, { prepend: true })
+    const verify = vi.fn(async (entry: { episode: number }): Promise<true | undefined> => {
+      if (entry.episode === 2) throw Object.assign(new Error('缺同版选源清单'), { name: 'CandidateEvidenceError' })
+      return true
+    })
+    test.ctx.on('deliverables/verify-human-candidate', verify)
+    const say = async (text: string) => {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await test.main.whenIdle()
+    }
+    const submit = (episode: number, key = String(episode)) => test.service.dispatch(test.main, {
+      ...request, title: '做剧', key, humanReviewEpisode: episode, cwd: test.root,
+    })
+    try {
+      for (const text of ['做第1集，我自己审', '先看第1集再做1到4集，我自己审', '做1到4集', '复刻第1至4集，我来审', '项目43，做1到4集，我自己审']) {
+        await say(text)
+        await expect(submit(1)).rejects.toThrow('终审')
+      }
+      await say('请把第1到4集都做好，成片我自己看。' + '。'.repeat(160))
+      await expect(test.service.dispatch(test.main, { ...request, humanReviewEpisode: 1, cwd: await realpath(tmpdir()) })).rejects.toThrow('终审')
+      await expect(submit(5)).rejects.toThrow('终审')
+      const result = await executeToolFixture(test.ctx, { name: 'coordinator_dispatch', agent: test.main,
+        arguments: { request_key: 'first', title: '做剧', instructions: '独立制作', reason: '本人终审', human_review_episode: 1 },
+        callId: ToolCallId('review-dispatch'), signal: new AbortController().signal })
+      expect(result.isError, JSON.stringify(result.content)).not.toBe(true)
+      const first = await submit(1, 'duplicate')
+      expect(latest(first).key).toBe('first')
+      const second = await submit(2)
+      expect((await submit(2)).id).toBe(second.id)
+      await expect(test.service.dispatch(test.main, { ...request, cwd: test.root })).rejects.toThrow('本批已有')
+      await submit(3)
+      const fourth = await submit(4)
+      expect(latest(fourth).status).toBe('dispatching')
+      expect(test.ctx.agents.get(latest(fourth).sessionId)).toBeUndefined()
+      if (mode === 'pause') await say('暂停制作')
+      await say('不打断，问一下现在进度怎么样？')
+      if (mode === 'rebind') await writeFile(config, '{"jubian_script_id":43}')
+      gate.resolve(true)
+      const done = await waitTask(test, row => row.id === fourth.id && latest(row).notifiedStatus !== null)
+      expect(latest(done).status).toBe(mode === 'advance' ? 'completed' : 'blocked')
+      if (mode === 'advance') {
+        expect(latest(done).report?.candidate?.video).toBe('working.mp4')
+        expect(latest(done).report?.files).toEqual([])
+        expect(await receipts(test, done.id)).toContain('"pendingReview":true')
+        const blocked = await waitTask(test, row => row.id === second.id && latest(row).notifiedStatus === 'blocked')
+        expect(latest(blocked).report?.summary).toContain('缺同版选源清单')
+        const notice = await receipts(test, second.id)
+        expect(notice).toContain('"pendingReview":false')
+        expect(notice).toContain('本集待补')
+        expect(notice).toContain('修订一次')
+        expect(notice).not.toContain('仅候选待审')
+        expect((await submit(4, 'again')).id).toBe(done.id)
+        expect((await submit(4)).id).toBe(done.id)
+        const retry = { ...request, taskId: second.id, expectedRevision: latest(second).revision, cwd: test.root }
+        await say('做1到4集，我自己审')
+        await expect(test.service.dispatch(test.main, { ...retry, key: 'wrong', humanReviewEpisode: 3 })).rejects.toThrow('终审')
+        verify.mockRejectedValueOnce(new Error('unreadable'))
+        const revised = await test.service.dispatch(test.main, { ...retry, key: 'recover' })
+        expect(latest(revised).humanReview?.episode).toBe(2)
+        await waitTask(test, row => row.id === second.id && latest(row).notifiedStatus === 'blocked')
+        expect(await receipts(test, second.id)).toContain('不循环修订')
+        verify.mockRejectedValueOnce(new Error('changed'))
+        expect(latest(await submit(4, 'revised')).status).toBe('blocked')
+        expect(test.service.list(test.main.id)).toHaveLength(4)
+      } else if (mode !== 'missing') expect(test.ctx.agents.get(latest(fourth).sessionId)).toBeUndefined()
+    } finally { gate.resolve(true) }
+  })
+
   it.each(['disabled', 'new instruction'])('holds queued stages on %s without starting work', async (scenario) => {
     vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
     onTestFinished(() => { vi.unstubAllEnvs() })
@@ -937,6 +1081,14 @@ describe('unattended Main Session', () => {
     expect(requests).toContain('最新一条用户消息或定时提醒')
     expect(requests).toContain('每个任务在自己的文件夹里执行，不传 cwd')
     expect(requests).not.toContain('新建的执行会话默认和你在同一工作目录')
+    expect(mainSessionPrompt({ unattended: true, taskFolders: true })).not.toContain('human_review_episode')
+    for (const unattended of [true, false]) {
+      const prompt = mainSessionPrompt({ unattended, taskFolders: false })
+      expect(prompt).toContain('human_review_episode')
+      expect(prompt).toContain('不适用普通任务的自动重派')
+      expect(prompt).toContain(unattended ? '以下自动重派仅适用于普通任务' : '只问必要缺项')
+      expect(prompt).not.toContain('用一条消息说完整')
+    }
     expect(mainSessionPrompt({ unattended: false, taskFolders: true })).toContain('需要用户选择或填写时用选择或表单卡片')
   })
 

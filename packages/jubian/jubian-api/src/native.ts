@@ -571,6 +571,53 @@ export function assertImageReferenceConsistency(storyboard: Record<string, unkno
     + 'no source was chosen; use select_assets with the intended confirmed assets, then prepare again; paid_request_sent=false')
 }
 
+/**
+ * Identify the HappyWan option whose subject cards need verified saved selectors.
+ * @param config - Saved or requested card settings.
+ * @returns Whether the exact channel, model and resolution match.
+ */
+export function isHappyWan480p(config: { modelId?: unknown; platformId?: unknown; resolution?: unknown }): boolean {
+  return config.modelId === 'happywan' && config.platformId === 'JI_MENG'
+    && wireText(config.resolution)?.toLowerCase() === '480p'
+}
+
+/**
+ * Preserve display metadata omitted by one provider list, without synthesizing audio bindings.
+ * @param config - Saved model settings controlling which route needs metadata recovery.
+ * @param materials - Top-level saved rows with the actual file references.
+ * @param configMaterials - Saved model rows, or an empty list for a legacy card.
+ * @returns Rows with corroborated audio metadata; conflicting or unmatched model audio fails closed.
+ */
+export function withSavedAudioMetadata(config: Record<string, unknown>, materials: Record<string, unknown>[],
+  configMaterials?: Record<string, unknown>[]): Record<string, unknown>[] {
+  if (!isHappyWan480p(config)) return materials
+  const rows = configMaterials ?? storyboardMaterials({ storyboardMaterialList: config.materialList ?? [] }).materials
+  const audio = rows.filter(row => row.materialType === 'audio')
+  if (!audio.length) return materials
+  const conflict = (): never => {
+    throw new JubianError('CONTRACT_CHANGED',
+      'AUDIO_REFERENCE_CONFLICT: 核对两份已存声线的标记、文件和顺序，用 audio_preview 对账后再继续')
+  }
+  const byKey = new Map(audio.map(row => [row.materialKey, row]))
+  if (byKey.size !== audio.length) conflict()
+  const result = materials.map((row) => {
+    if (row.materialType !== 'audio') return row
+    const saved = byKey.get(row.materialKey)
+    if (!saved) return row
+    byKey.delete(row.materialKey)
+    if (row.materialUrl !== saved.materialUrl || wireText(row.sortOrder) !== wireText(saved.sortOrder)) conflict()
+    const merged = { ...row }
+    for (const field of ['audioDuration', 'materialName']) {
+      if (saved[field] === undefined || saved[field] === null) continue
+      if (row[field] !== undefined && row[field] !== null && row[field] !== saved[field]) conflict()
+      merged[field] = saved[field]
+    }
+    return merged
+  })
+  if (byKey.size) conflict()
+  return result
+}
+
 /** Read material rows by prompt key; physical provider order never selects an identity. */
 function promptOrderedVideoMaterials(materials: Record<string, unknown>[], prompt: string): Record<string, unknown>[] {
   const byKey = new Map<string, Record<string, unknown>>()
@@ -620,7 +667,7 @@ export function validatedVideoMaterials(storyboard: Record<string, unknown>, ass
   }
   const prompt = config.prompt
   const scriptId = integer(storyboard.scriptId)
-  const orderedMaterials = promptOrderedVideoMaterials(materials, prompt)
+  const orderedMaterials = promptOrderedVideoMaterials(withSavedAudioMetadata(config, materials), prompt)
   const imageMaterials = orderedMaterials.filter(material => material.materialType === 'image')
   const assetsByParent = new Map<number, Record<string, unknown>>()
   for (const asset of assets) {

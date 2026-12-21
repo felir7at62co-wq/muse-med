@@ -359,6 +359,45 @@ it.each(['formal', 'candidate'] as const)('sends only the current %s serial epis
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
+  it('keeps a renamed look blocked until both saved image lists bind its registered parent', async () => {
+    const rows = SUBJECT_ROWS.map((row, index) => ({ ...row, assetType: 1,
+      assetName: index ? '角色甲-居家西装-浅色' : '角色甲-居家西装-深色' }))
+    const original = [{ ...MATERIALS[0]!, fileName: rows[0]!.assetName }]
+    const prompt = '@[角色甲-居家西装-浅色](lead) 坐在窗前。'
+    const saved = { ...MODEL_CONFIG, prompt: prompt.replace('浅色', '深色'), materialList: original }
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {},
+      storyboard: { ...STORYBOARD, storyboardMaterialList: original,
+        modelConfig: JSON.stringify(saved) },
+      subjectPage: () => ({ total: rows.length, rows }) }
+    const client = clientFor(provider)
+    const args = { storyboard_id: 916953, project_dir: await project() }
+    const limits = { concurrency: 1, maxItems: 1 }
+    const edit = await storyboardEditMethod(client, ledger, { method: 'edit_preview',
+      ...args, script_id: 2708, changes: { prompt } }, limits)
+    expect(edit.status).toBe('needs_reselect')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await storyboardEditMethod(client, ledger, { method: 'edit_apply', project_dir: args.project_dir,
+      script_id: 2708, preview_path: String(edit.preview_path), idempotency_key: String(edit.fingerprint) }, limits))
+      .toMatchObject({ status: 'needs_reselect', items: [{ verified_readback: true }] })
+    const select = (asset_id: number) => selectAssetsMethod(client, ledger, {
+      storyboard_id: args.storyboard_id, selections: [{ material_key: 'lead', asset_id }],
+    })
+    await expect(prepareVideoMethod(client, ledger, args)).rejects.toThrow('服装标记')
+    await expect(select(81285)).rejects.toThrow('服装标记')
+    expect(putCalls(provider)).toHaveLength(1)
+    provider.subjectPage = () => ({ total: 1, rows: [rows[0]] })
+    await expect(prepareVideoMethod(client, ledger, args)).rejects.toThrow('素材标记已修改')
+    provider.subjectPage = () => ({ total: rows.length, rows })
+    expect(await select(83670)).toMatchObject({ status: 'applied', paid_requests: 0,
+      verification: { source_matches: { storyboardMaterialList: true, 'modelConfig.materialList': true } },
+      verified_readback: [{ materialKey: 'lead', materialAssetId: '83670' }] })
+    expect(await select(83670)).toMatchObject({ status: 'already_applied' })
+    expect(await prepareVideoMethod(client, ledger, args)).toMatchObject({
+      assetSummary: { orderedAssets: [{ materialKey: 'lead', materialAssetId: 83670 }] },
+    })
+    expect(putCalls(provider).map(call => call.body?.isGenerate)).toEqual([0, 0])
+  })
+
   it('keeps a first-match choice off the card until its look is corroborated and preserves the saved choice on retry', async () => {
     const rows = SUBJECT_ROWS.map((row, index) => ({ ...row, assetName: index ? '全剧｜角色｜角色甲·家居版' : '全剧｜角色｜角色甲·晚装版' }))
     const card = { ...STORYBOARD, storyboardMaterialList: [], modelConfig: { ...MODEL_CONFIG, prompt: '@[角色甲](lead)' } }
@@ -449,6 +488,173 @@ describe('selection-only save', () => {
     await expect(selectAssetsMethod(clientFor(provider), ledger,
       { storyboard_id: 916953, idempotency_key: 'broken-selection-readback', selections })).rejects.toThrow('POST_PUT_VERIFY_MISMATCH')
   })
+})
+
+describe('HappyWan subject routing', () => {
+  const option = { modelId: 'happywan', platformId: 'JI_MENG', resolution: '480p', standardId: 17 }
+  const route = { ...option, ratio: '9:16', genNum: 1, duration: 12 }
+  const catalogue = { ...option, id: 17, genTypes: [{ type: 1, id: 52 }, { type: 3, id: 53 }],
+    videoStandards: [{ resolution: '480p', ratio: '16:9', id: 77 }, { resolution: '480p', ratio: '9:16', id: 78 }] }
+  const reference = { ...route, genType: 3, modelGenerationTypeId: 53, videoStandardId: 78 }
+  const legacy = { ...route, genType: 1, videoStandardId: 17 }
+  const args = { storyboard_id: STORYBOARD.id, selections: [{ material_key: 'lead', asset_id: 81285 },
+    { material_key: 'guest', asset_id: 83670 }], idempotency_key: 'select-happywan' }
+  function providerFor(config: Record<string, unknown>, bound = true): FakeProvider {
+    const materials = bound ? MATERIALS : []
+    return { calls: [], tasks: [], subtasks: {}, rawCatalogue: { code: 200, data: [catalogue] },
+      storyboard: { ...STORYBOARD, storyboardMaterialList: materials,
+        modelConfig: JSON.stringify({ ...config, prompt: PROMPT, materialList: materials }) } }
+  }
+  it.each([legacy, { ...reference, videoStandardId: 17 }, { ...reference, modelGenerationTypeId: 52 }])(
+    'repairs multi-image selectors without losing a binding or sending another write on replay: %j', async (saved) => {
+      const provider = providerFor(saved)
+      const client = clientFor(provider)
+      expect(await selectAssetsMethod(client, ledger, args, option)).toMatchObject({
+        status: 'applied', paid_requests: 0, verification: { matches: true },
+        video_model_readback: { status: 'matches_session', actual: { genType: '3', modelGenerationTypeId: '53', videoStandardId: '78' } },
+      })
+      expect(await selectAssetsMethod(client, ledger, args, option)).toMatchObject({ status: 'already_applied' })
+      const savedBody = putCalls(provider)[0]?.body
+      expect(putCalls(provider)).toHaveLength(1)
+      expect(savedBody).toMatchObject({ isGenerate: 0, storyboardMaterialList: MATERIALS })
+      expect(JSON.parse(String(savedBody?.modelConfig))).toEqual({ ...reference, prompt: PROMPT, materialList: MATERIALS })
+      expect(await prepareVideoMethod(client, ledger, { storyboard_id: STORYBOARD.id, project_dir: await project() }))
+        .toMatchObject({ assetSummary: { count: 2 } })
+    })
+
+  it.each([legacy, { ...reference, videoStandardId: 17 }])('does not let a preview conceal stale card selectors: %j', async (saved) => {
+    const provider = providerFor(saved)
+    await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: STORYBOARD.id, project_dir: await project() }))
+      .rejects.toThrow('select_assets')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
+  it('rejects a preview with a missing model list even when the top-level images and selectors are valid', async () => {
+    const provider = providerFor(reference)
+    provider.storyboard.modelConfig = { ...reference, prompt: PROMPT }
+    await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: STORYBOARD.id, project_dir: await project() }))
+      .rejects.toThrow('REFERENCE_BINDINGS_UNVERIFIED')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
+  it.each([{ ...legacy, modelGenerationTypeId: 52, videoStandardId: 78 },
+    { ...legacy, ratio: '16:9', modelGenerationTypeId: 52, videoStandardId: 77 }])(
+    'does not switch a complete existing multi-image card on re-selection: %j', async (saved) => {
+      const provider = providerFor(saved)
+      expect(await selectAssetsMethod(clientFor(provider), ledger, args, option)).toMatchObject({ status: 'already_applied' })
+      expect(putCalls(provider)).toHaveLength(0)
+      expect(await ledger.records()).toEqual([])
+    })
+
+  it('resolves both selector rows from one exact channel and does not reuse another channel’s IDs', async () => {
+    const provider = providerFor(legacy)
+    provider.rawCatalogue = { code: 200, data: [
+      { ...catalogue, platformId: 'HH', id: 19 },
+      { ...catalogue, id: undefined, genTypes: [{ type: 1, id: 71 }, { type: 3, id: 75 }],
+        videoStandards: [{ resolution: '480p', ratio: '9:16', id: 79 }] },
+    ] }
+    await selectAssetsMethod(clientFor(provider), ledger, args, option)
+    expect(provider.calls.filter(call => call.path === '/model/charge/getSelectList?taskType=1')).toHaveLength(1)
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(JSON.parse(String(putCalls(provider)[0]?.body?.modelConfig))).toMatchObject({
+      ...reference, modelGenerationTypeId: 75, videoStandardId: 79, materialList: MATERIALS,
+    })
+  })
+
+  it.each([
+    [{ ...catalogue, genTypes: [{ type: 1, id: 52 }] }],
+    [{ ...catalogue, genTypes: [{ type: 3, id: 53 }] }],
+    [{ ...catalogue, genTypes: [{ type: 1, id: 52 }, { type: 3, id: 52 }] }],
+    [{ ...catalogue, genTypes: [{ type: 1, id: 52 }] }, { ...catalogue, id: 18, genTypes: [{ type: 3, id: 53 }] }],
+    [{ ...catalogue, genTypes: [{ type: 1, id: 52 }] }, { ...catalogue, genTypes: [{ type: 3, id: 53 }] }],
+  ].map(data => ({ data })))('stops before binding on incomplete or conflicting generation rows: %j', async ({ data }) => {
+    const provider = providerFor(legacy)
+    provider.rawCatalogue = { code: 200, data }
+    await expect(selectAssetsMethod(clientFor(provider), ledger, args)).rejects.toThrow('reference_mode_catalogue')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it.each(['pending', 'accepted', 'unknown'] as const)('keeps a %s local order unchanged before it appears remotely', async (outcome) => {
+    const provider = providerFor(legacy)
+    const idempotencyKey = 'existing-video'
+    await ledger.begin({ method: 'storyboard_native_submit', scriptId: STORYBOARD.scriptId, idempotencyKey,
+      requestSha256: 'sha256:existing', videoStoryboardId: STORYBOARD.id, quotedAmount: '1.00', quoteUnit: 'CNY' })
+    if (outcome !== 'pending') await ledger.settle(idempotencyKey, { httpStatus: 200, applicationCode: 200, responseSha256: null, outcome })
+    const before = await ledger.records()
+    await expect(selectAssetsMethod(clientFor(provider), ledger, args, option)).rejects.toThrow('已有生成记录')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual(before)
+  })
+
+  it('keeps metadata from the unique matching saved audio row in the preview without claiming measurement', async () => {
+    const provider = providerFor(reference)
+    const voice = { materialKey: 'speech', materialType: 'audio', sortOrder: 1, materialUrl: 'https://example.test/speech.wav',
+      fileName: 'speech.wav' }
+    const saved = { ...voice, audioDuration: 1.85, materialName: 'speech' }
+    provider.storyboard.storyboardMaterialList = [...MATERIALS, voice]
+    provider.storyboard.modelConfig = { ...reference, prompt: `${PROMPT} @[speech](speech)`, materialList: [...MATERIALS, saved] }
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: STORYBOARD.id, project_dir: await project() })
+    expect(result).toMatchObject({ audio_references: [{ duration_seconds: 1.85, duration_basis: 'saved_metadata',
+      duration_verified: false }], payload: { storyboardMaterialList: [...MATERIALS, saved] } })
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
+  it('preserves a complete single-image selection in mode 1', async () => {
+    const provider = providerFor(legacy, false)
+    const original = { ...legacy, modelGenerationTypeId: 52, videoStandardId: 78, prompt: '@[陆沉舟](lead)' }
+    provider.storyboard.modelConfig = original
+    await selectAssetsMethod(clientFor(provider), ledger, { ...args, selections: args.selections.slice(0, 1) })
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(putCalls(provider)[0]?.body).toMatchObject({ modelConfig: { ...original, materialList: MATERIALS.slice(0, 1) } })
+  })
+
+  it('does not claim a replay fixed a silently discarded selector or send a second PUT', async () => {
+    const provider = providerFor(legacy, false)
+    provider.onPut = () => { provider.storyboard = providerFor(legacy).storyboard }
+    const client = clientFor(provider)
+    await expect(selectAssetsMethod(client, ledger, args, option)).rejects.toThrow('POST_PUT_REFERENCE_MODE_MISMATCH')
+    await expect(selectAssetsMethod(client, ledger, args, option)).rejects.toThrow('原键')
+    expect(putCalls(provider)).toHaveLength(1)
+  })
+
+  it.each(['standardId', 'videoStandardId', 'modelGenerationTypeId', 'genType', 'platformId', 'ratio'])(
+    'stops on wrong %s after binding despite matching material IDs', async (field) => {
+      const provider = providerFor(legacy, false)
+      provider.onPut = (body) => {
+        const config = JSON.parse(String(body.modelConfig)) as Record<string, unknown>
+        provider.storyboard.modelConfig = JSON.stringify({ ...config, [field]: 999 })
+      }
+      await expect(selectAssetsMethod(clientFor(provider), ledger, args, option)).rejects.toThrow('POST_PUT_REFERENCE_MODE_MISMATCH')
+      expect(putCalls(provider)).toHaveLength(1)
+      expect(putCalls(provider)[0]?.body?.isGenerate).toBe(0)
+    })
+
+  it('refuses to rewrite a card with previous tasks, or an ambiguous catalogue', async () => {
+    const provider = providerFor(legacy)
+    provider.tasks.push({ id: 77, scriptId: STORYBOARD.scriptId, storyboardId: STORYBOARD.id, taskType: 1, taskStatus: 'succeeded' })
+    await expect(selectAssetsMethod(clientFor(provider), ledger, args, option)).rejects.toThrow('已有任务')
+    provider.tasks = []
+    provider.rawCatalogue = { code: 200, data: [catalogue, catalogue] }
+    await expect(selectAssetsMethod(clientFor(provider), ledger, args, option)).rejects.toThrow('reference_mode_catalogue')
+    expect(putCalls(provider)).toHaveLength(0)
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('does not change mode against a different session channel', async () => {
+    const provider = providerFor(legacy)
+    await expect(selectAssetsMethod(clientFor(provider), ledger, args, { ...option, platformId: 'HH' }))
+      .rejects.toThrow('REFERENCE_MODEL_MISMATCH')
+    expect(putCalls(provider)).toHaveLength(0)
+  })
+
+  it.each([{ ...legacy, platformId: 'HH' }, { ...legacy, resolution: '720p' }, { ...legacy, modelId: 'other' }])(
+    'does not switch unrelated routes: %j', async (config) => {
+      const provider = providerFor(config)
+      expect(await selectAssetsMethod(clientFor(provider), ledger, args)).toMatchObject({ status: 'already_applied' })
+      expect(putCalls(provider)).toHaveLength(0)
+      expect(provider.calls.some(call => call.path.includes('getSelectList'))).toBe(false)
+    })
 })
 
 describe('Huan Chang reference video mode', () => {
@@ -960,6 +1166,62 @@ async function ready(promise: Promise<void>): Promise<void> {
 }
 
 describe('prepare_video', () => {
+  const happyWan = { ...MODEL_CONFIG, platformId: 'HH', modelId: 'happywan', standardId: 121,
+    modelGenerationTypeId: 182, videoStandardId: 630, resolution: '480p', duration: 21 }
+
+  function audioProvider(model: typeof MODEL_CONFIG, durations: number[], channelGap = false): FakeProvider {
+    const audio = durations.map((audioDuration, index) => ({ materialType: 'audio', materialKey: `voice-${index}`,
+      materialUrl: `https://media.example/voice-${index}.wav`, sortOrder: index + 1, audioDuration }))
+    const prompt = [PROMPT, ...audio.map(row => `@[声线](${row.materialKey})`)].join(' ')
+    const materialList = channelGap ? MATERIALS.map(row => ({ ...row, extAssetId: row.assetId })) : []
+    const storyboard = { ...STORYBOARD, storyboardMaterialList: [...MATERIALS, ...audio],
+      modelConfig: JSON.stringify({ ...model, prompt, materialList }) }
+    return { calls: [], tasks: [], subtasks: {}, storyboard,
+      rawCatalogue: { code: 200, data: [...CATALOGUE, { id: 121, standardId: 121, modelId: 'happywan', platformId: 'HH',
+        genTypes: [{ id: 182, type: 3 }], videoStandards: [{ id: 630, ratio: '9:16', resolution: '480p' }] }] } }
+  }
+
+  it('adds the HH 480p short audio warning without replacing channel warnings or changing the frozen preview', async () => {
+    const provider = audioProvider(happyWan, [1.85], true)
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: await project() })
+    expect(result).toMatchObject({ status: 'prepared', storyboard_duration_seconds: 21,
+      audio_references: [{ duration_seconds: 1.85, duration_basis: 'saved_metadata', duration_verified: false }] })
+    const saved = JSON.parse(await readFile(String(result.preview_path), 'utf8')) as NativeVideoPreview
+    expect(saved.warnings).toEqual([expect.stringContaining('通道 ID 不齐')])
+    expect(result.warnings).toEqual([...(saved.warnings ?? []),
+      expect.stringContaining('REFERENCE_AUDIO_DURATION_RISK：HappyWan 480p 参考音频第1条标注1.85秒')])
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it.each([
+    { model: MODEL_CONFIG, durations: [1.85] },
+    { model: happyWan, durations: [2] },
+    { model: happyWan, durations: [15] },
+    { model: happyWan, durations: [7.5, 7.5] },
+  ])('prepares $model.modelId audio $durations without a duration warning', async ({ model, durations }) => {
+    const provider = audioProvider(model, durations)
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: await project() })
+    expect(result.status).toBe('prepared')
+    expect(result).not.toHaveProperty('warnings')
+    expect(putCalls(provider)).toEqual([])
+  })
+
+  it.each([
+    { durations: [15.001], code: 'CONTRACT_CHANGED', detail: 'prepare_video stage=preview_validation; paid_request_sent=false; '
+      + 'Reference audio duration must be greater than 0 and at most 15 seconds' },
+    { durations: [7.5, 7.501], code: 'INVALID_ARGUMENT',
+      detail: 'Total reference audio duration exceeds 15 seconds; use short speech samples (normally 2 seconds per character)' },
+  ])('keeps the 15-second audio limit for HH 480p at $durations', async ({ durations, code, detail }) => {
+    const provider = audioProvider(happyWan, durations)
+    const directory = await project()
+    await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory }))
+      .rejects.toMatchObject({ code, detail })
+    expect(await readdir(directory)).toEqual(['project_config.json'])
+    expect(await ledger.records()).toEqual([])
+    expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
   it('returns an older successful video as extraction evidence without changing the frozen preview', async () => {
     const taskId = 335343
     const provider: FakeProvider = { calls: [], storyboard: structuredClone(STORYBOARD),
@@ -3774,6 +4036,25 @@ describe('submit_video_batch', () => {
 describe('select_assets', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
   const emptyStoryboard = { ...STORYBOARD, storyboardMaterialList: [] }
+
+  it.each(['storyboard_read', 'subject_list_read', 'parent_asset_read', 'selection_validation', 'storyboard_readback'])
+  ('locates an unreadable %s without assuming a selection was saved', async (stage) => {
+    const provider: FakeProvider = { calls: [], tasks: [], subtasks: {}, storyboard: { ...emptyStoryboard } }
+    if (stage === 'storyboard_read') provider.storyboard.scriptId = null
+    if (stage === 'subject_list_read') provider.subjectPage = () => ({ rows: 'private-rows' })
+    if (stage === 'parent_asset_read') provider.assets = {}
+    if (stage === 'selection_validation') provider.storyboard.modelConfig = 'private-model\0'
+    if (stage === 'storyboard_readback') provider.onPut = () => { provider.storyboard.id = null }
+    const failure = await selectAssetsMethod(clientFor(provider), ledger,
+      { storyboard_id: 916953, selections, idempotency_key: 'check' }).catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(String(failure)).toContain('select_assets stage=' + stage)
+    expect(String(failure)).not.toMatch(/private-|ledger|Unexpected token/)
+    const saved = stage === 'storyboard_readback'
+    expect(String(failure)).toContain(saved ? 'Keep the original key' : 'No selection PUT')
+    expect(putCalls(provider)).toHaveLength(saved ? 1 : 0)
+    expect(await ledger.records()).toHaveLength(saved ? 1 : 0)
+  })
 
   it.each(['object', 'JSON string'])('reports a %s saved model when a free selection differs from the session choice', async (encoding) => {
     const expected = { modelId: 'doubao-seedance-2.5-flash', platformId: 'YU_DIAN', standardId: 101, resolution: '720p' }

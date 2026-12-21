@@ -138,6 +138,35 @@ class DraftDeliveryContractTests(unittest.TestCase):
         draft = self.generate(root)
         return json.loads((draft / 'draft_content.json').read_text(encoding='utf-8'))
 
+    def test_independent_draft_picks_three_digit_audio_and_keeps_decimal_subtitles(self):
+        original = '1\n00:00:00.1 --> 00:00:01,12\n比例99.9%！\n'
+        root = self.build_root(srt=original)
+        for source, target in [('01_audio/25.wav', '01_audio/111.wav'), ('02_media/25', '02_media/111'),
+                               ('05_timeline/25.timeline.json', '05_timeline/111.timeline.json'),
+                               ('03_subtitle/25.srt', '03_subtitle/111.srt')]:
+            (root / source).rename(root / target)
+        shutil.copy2(self.audio, root / '01_audio/99.wav')
+        drafts = root / 'jianying'
+        drafts.mkdir()
+        args = argparse.Namespace(drafts=str(drafts), materials=str(root), template_dir=None,
+                                  seq='111', name_prefix='候选A-', project=str(root))
+        results = []
+        with patch.dict(os.environ, {'MUSE_FORCE_SUBTITLE_VISUAL': '0', 'MUSE_NORMALIZE_SUBTITLE_TEXT': '0'}):
+            self.module.main_with_args(args, results)
+        self.assertEqual([(row['episode'], row['success']) for row in results], [('111', True)])
+        self.assertFalse((drafts / '候选A-99').exists())
+        folder = drafts / '候选A-111'
+        content = json.loads((folder / 'draft_content.json').read_text(encoding='utf-8'))
+        segments = [segment for track in content['tracks'] if track['name'] == '字幕轨道'
+                    for segment in track['segments']]
+        self.assertEqual([segment['target_timerange'] for segment in segments], [
+            {'start': 100_000, 'duration': 1_020_000},
+        ])
+        self.assertEqual(self.module.parse_srt_cues(folder / '111.normalized.srt'), [
+            {'start_us': 100_000, 'end_us': 1_120_000, 'text': '比例99.9%'},
+        ])
+        self.assertEqual((root / '03_subtitle/111.srt').read_text(encoding='utf-8'), original)
+
     def test_paired_request_keeps_editable_audio_but_only_plays_the_verified_mix(self):
         timeline = self.delivery_timeline('photorealistic')
         timeline['delivery']['fps'] = 60

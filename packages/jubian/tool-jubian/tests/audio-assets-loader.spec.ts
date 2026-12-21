@@ -77,9 +77,21 @@ it('registers, binds, detaches and deletes audio through the original card and i
     expect(registered.value).toMatchObject({ created_asset_id: 7 })
     const voice = { materialType: 'audio', materialKey: 'zhou-voice', materialUrl: url,
       materialName: '周海生声线', sortOrder: 1, audioDuration: 2, audio_asset_id: 7 }
+    const originalModel = board.modelConfig
+    board.modelConfig = JSON.stringify({ ...JSON.parse(String(originalModel)) as Record<string, unknown>,
+      modelId: 'happywan', platformId: 'HH', resolution: '480p' })
+    const short = await invoke('jubian_storyboard', { method: 'audio_preview', script_id: 2708, project_dir: root,
+      storyboard_id: 1745324, prompt: '@[周海生](zhou)走到门口，声音参照@[周海生声线](zhou-voice)',
+      audio_references: [{ ...voice, audioDuration: 1.85 }] })
+    expect(short.value).toMatchObject({ status: 'ready', paid_requests: 0,
+      warnings: [expect.stringContaining('删除标记'), expect.stringContaining('REFERENCE_AUDIO_DURATION_RISK')] })
+    expect(JSON.stringify(short.content)).toContain('第1条标注1.85秒')
+    expect(calls.some(call => call.method === 'PUT')).toBe(false)
+    board.modelConfig = originalModel
     const edit = await invoke('jubian_storyboard', { method: 'audio_preview', script_id: 2708, project_dir: root,
       storyboard_id: 1745324, prompt: '@[周海生](zhou)走到门口，声音参照@[周海生声线](zhou-voice)', audio_references: [voice] })
     expect(edit.isError).not.toBe(true)
+    expect(JSON.stringify(edit.content)).not.toContain('REFERENCE_AUDIO_DURATION_RISK')
     const plan = edit.value as Record<string, unknown>
     const edited = await invoke('jubian_storyboard', { method: 'audio_apply', script_id: 2708, project_dir: root,
       storyboard_id: 1745324,

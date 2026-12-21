@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { resolveVideoModel, stableJson } from '@deepseek-ai/dsh-jubian-api'
-import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
+import { assertStoryboardBindings, atomicWriteJson, positiveInteger, validateProjectBinding, videoCatalogue } from './native.ts'
 import type { MethodArgs } from './methods.ts'
 import { need, requireKey, writeUnderLedger } from './write.ts'
 import { readPreparedJson } from './prepared-file.ts'
@@ -208,11 +208,12 @@ function targetOf(board: Row, catalogue: unknown, changes: Row): Target {
     fail(`storyboard ${storyboardId} 未保存 ${missing.join('/')}；请在 changes 补齐。duration 按该包实际内容与收束时长确定；不同包可分别 preview。仅查询分镜请用 jubian_storyboard list/get。`)
   }
   const after = resolveVideoModel(catalogue, intent)
+  assertStoryboardBindings(board, after)
   return { storyboard_id: id(board.id), episode_id: id(board.episodeId), before_hash: hash(snapshot(board)),
     preserved_hash: preservedHash(board), before: settings(before), after: settings({ ...after }) }
 }
 async function build(client: JubianClient, scriptId: number, selector: Selector, changes: Row): Promise<Plan> {
-  const catalogue = (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data
+  const catalogue = await videoCatalogue(client)
   const items: Target[] = []
   const selected = await targets(client, scriptId, selector)
   const excluded = selected.excluded

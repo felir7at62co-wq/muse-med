@@ -3,9 +3,9 @@ import { join } from 'node:path'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { normalizedPrompt, resolveVideoModel, stableJson, stableSha256 } from '@deepseek-ai/dsh-jubian-api'
-import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
+import { assertStoryboardBindings, atomicWriteJson, positiveInteger, validateProjectBinding, videoCatalogue } from './native.ts'
 import type { ImageBatchOptions, MethodArgs } from './methods.ts'
-import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, need, requireKey, storyboardWriteFailure, writeUnderLedger } from './write.ts'
 import { markReselection } from './reselection.ts'
 import { readPreparedJson } from './prepared-file.ts'
 import { promptRiskReview } from './prompt-risk.ts'
@@ -167,7 +167,9 @@ function patched(board: Row, changes: Row, catalogue?: unknown): Row {
     if (changes.modelId !== undefined && changes.modelId !== configOf(board).modelId && changes.platformId === undefined) {
       delete config.platformId
     }
-    Object.assign(config, resolveVideoModel(catalogue, config))
+    const model = resolveVideoModel(catalogue, config)
+    assertStoryboardBindings(board, model)
+    Object.assign(config, model)
   }
   const next: Row = { ...board, isGenerate: 0, modelConfig: typeof board.modelConfig === 'string' ? JSON.stringify(config) : config }
   for (const [key, field] of Object.entries(BOARD_FIELDS)) if (changes[key] !== undefined) next[field] = changes[key]
@@ -189,7 +191,7 @@ function targetOf(board: Row, next: Row, version: Plan['version']): Target {
 }
 async function build(client: JubianClient, scriptId: number, edits: Edit[], version: Plan['version'] = 2) {
   const catalogue = edits.some(edit => MODEL_KEYS.some(key => edit.changes[key] !== undefined))
-    ? (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data : undefined
+    ? await videoCatalogue(client) : undefined
   const episodes = edits.some(edit => edit.changes.episode_id !== undefined) ? await episodeIds(client, scriptId) : new Set<number>()
   const targets: Target[] = []
   for (const edit of edits) {
@@ -291,7 +293,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
         item.status = item.verified_readback ? (target.selection_status === 'needs_reselect' ? 'needs_reselect' : 'applied') : 'readback_mismatch'
       } catch (error) {
         item.status = send.started ? 'unknown' : 'stale'; state.stopped = true
-        item.error = error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED'
+        Object.assign(item, storyboardWriteFailure(error, send.started))
       }
     }
   }

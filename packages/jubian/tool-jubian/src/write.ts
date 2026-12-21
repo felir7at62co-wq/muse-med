@@ -129,7 +129,8 @@ export function acceptedWriteResponse(transport: { http_status: number | null
 /** What one write call states about itself beyond its body. */
 export interface WriteOptions {
   /** Caller check after budget validation and before a fresh reservation. */
-  readonly beforeReserve?: (intent: JubianLedgerBegin) => Promise<void | Pick<JubianLedgerBegin, 'voiceSampleSlots' | 'videoEpisodeId'>> | void
+  readonly beforeReserve?: (intent: JubianLedgerBegin, budget: BudgetDecision) =>
+    Promise<void | Pick<JubianLedgerBegin, 'voiceSampleSlots' | 'videoEpisodeId'>> | void
   /** Project the charge belongs to; the budget gate refuses a paid call without it. */
   readonly scriptId?: number | undefined
   /** Frozen preview and pre-dispatch task IDs attached only to a new native intent. */
@@ -288,6 +289,20 @@ export function bodyHash(body: Record<string, unknown> | undefined): string {
 }
 
 /**
+ * Keep the existing partial-result error and identify local journal failures separately.
+ * @param error - Failed write or readback.
+ * @param started - Whether the card's write callback was entered, not evidence of acceptance.
+ * @returns Safe per-card error fields, never a raw transport or filesystem exception.
+ */
+export function storyboardWriteFailure(error: unknown, started: boolean): Record<string, unknown> {
+  if (error instanceof JubianError && error.code === 'JUBIAN_LEDGER_INTEGRITY') {
+    return { error: 'REQUEST_OR_READBACK_FAILED',
+      ledger_error: { code: error.code, detail: error.detail, write_started: started } }
+  }
+  return { error: error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED' }
+}
+
+/**
  * Run one write method under the two-phase ledger.
  *
  * The intent line lands before the request leaves; the settle line lands after
@@ -386,7 +401,7 @@ export async function writeUnderLedger(
         || (intent.quoteStandardId ?? null) !== existing.quote_standard_id)) {
       throw new JubianError('CONTRACT_CHANGED', 'Recovered image request differs from the recorded intent')
     }
-    return { ...intent, ...await options?.beforeReserve?.(intent) }
+    return { ...intent, ...await options?.beforeReserve?.(intent, budget) }
   }
   if (existing?.outcome === 'not_sent') {
     const recovery = options?.preDispatchRecovery as NonNullable<WriteOptions['preDispatchRecovery']>
@@ -411,15 +426,9 @@ export async function writeUnderLedger(
   // A fresh beginChecked result has completed its authorization callback; replay skips it.
   const approved = budget as Awaited<ReturnType<typeof checkBudget>>
   const budgetSummary = checkedWriteBudget(method, approved)
+  let response: Awaited<ReturnType<typeof send>>
   try {
-    const response = await send(payload)
-    const code = response.transport.application_code
-    const http = response.transport.http_status
-    const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
-    await ledger.settle(key, { httpStatus: http, applicationCode: code,
-      responseSha256: response.response_sha256, outcome })
-    return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
-      budget: budgetSummary }
+    response = await send(payload)
   } catch (error) {
     // The provider may have applied the change; only readback can resolve this.
     // Preserve any response status and digest the client observed before it rejected
@@ -432,4 +441,9 @@ export async function writeUnderLedger(
       outcome: 'unknown' })
     throw error
   }
+  const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
+  await ledger.settle(key, { httpStatus: response.transport.http_status, applicationCode: response.transport.application_code,
+    responseSha256: response.response_sha256, outcome })
+  return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
+    budget: budgetSummary }
 }

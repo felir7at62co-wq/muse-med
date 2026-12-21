@@ -215,10 +215,30 @@ Validate a completed worker report against the durable evidence for its current 
  * @param cwd - Directory of the current assignment.
  * @param assignment - Optional original operator inputs and active worker for product delivery checks.
  */
-'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>
+'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: { intermediateStage?: true originalMessages(): Promise<readonly UserMessage[]> session: Session signal: AbortSignal }): Promise<void>
 ```
 
 Types: [Session](session.md) · [SessionEvent](session.md) · [UserMessage](session.md)
+
+Source: [`packages/session/session-coordinator/src/index.ts`](../../packages/session/session-coordinator/src/index.ts)
+
+<a id="deliverablesverify-human-candidate--serial"></a>
+
+#### `deliverables/verify-human-candidate` — serial
+
+Verify a working pair without publishing it or signing off.
+
+```ts cordis-catalog
+/**
+ * Verify a working pair without publishing it or signing off.
+ * @mode serial
+ * @param entry - Worker paths with the assigned episode.
+ * @param cwd - Selected project directory.
+ * @param project - Pinned project identity.
+ * @param signal - Coordinator lifetime.
+ */
+'deliverables/verify-human-candidate'(entry: { episode: number; video: string; draft: string }, cwd: string, project: number, signal: AbortSignal): Promise<true | undefined>
+```
 
 Source: [`packages/session/session-coordinator/src/index.ts`](../../packages/session/session-coordinator/src/index.ts)
 <!-- END GENERATED cordis-surface -->

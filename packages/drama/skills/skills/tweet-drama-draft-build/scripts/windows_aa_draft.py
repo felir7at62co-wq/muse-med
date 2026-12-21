@@ -28,7 +28,7 @@ sys.path.insert(0, str(SCRIPT_ROOT))
 CORE_SCRIPTS = SCRIPT_ROOT.parents[1] / 'tweet-drama-core' / 'scripts'
 sys.path.insert(0, str(CORE_SCRIPTS))
 from video_bans import check_videos, find_project
-from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_subtitle_cues,
+from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_subtitle_cues, product_subtitle_text_enabled,
                           subtitle_font_recovery, subtitle_font_request, verify_draft_episode_scope, write_product_subtitles)
 from generate_draft_request import attach_episode_source_receipt, read_subtitle_overlay_report, verify_draft_subtitle_clock
 from draft_stage_guard import BuildLease, DraftStageGuard
@@ -343,7 +343,8 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
     if any(cue['start_us'] < 0 or cue['end_us'] > clock['body_end_us'] for cue in cues):
         raise ValueError('Subtitle times must remain inside the selected episode body')
     subtitle_warnings = []
-    if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+    normalize_text = product_subtitle_text_enabled()
+    if normalize_text:
         cues, subtitle_warnings = product_subtitle_cues(cues, str(subtitle_path))
     parent = project / 'editing/draft-materials'
     parent.mkdir(parents=True, exist_ok=True)
@@ -365,7 +366,7 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
 
     retain(timeline_path, 'timeline.json')
     retain(subtitle_path, 'subtitles.srt')
-    if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+    if normalize_text:
         write_product_subtitles(stage / 'subtitles-product.srt', cues)
     if overlay is not None:
         retain(Path(overlay['source_path']), 'subtitle-overlay-report.json')

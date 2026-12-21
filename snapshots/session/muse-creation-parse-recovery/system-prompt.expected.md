@@ -2844,6 +2844,8 @@ interface ToolOutputMap {
   jubian_project: Record<string, JsonValue>;
   jubian_snatch: Record<string, JsonValue>;
   jubian_storyboard: {
+    /** 仅说明当前会话能否作为提交主体，不代表预算或订单已通过。returned_to_parent 仅已回传原预览指针，workspace_required 需回原工作区，均未发单。 */
+    can_submit_here?: boolean;
     /** 本次仅免费去字幕请求已核实零价，或原 key 已有已核实的零价凭据；完成状态须另行回读。 */
     verified_free?: true;
     existing_video_sources?: {

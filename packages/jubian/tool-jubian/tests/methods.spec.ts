@@ -2237,6 +2237,77 @@ describe('jubian_storyboard', () => {
   const createBody = { scriptId: 2708, episodeId: 9, storyboardName: 'P1', sortOrder: 0,
     modelConfig: { prompt: 'ready' } }
 
+  const videoIntent = { modelId: 'happywan', platformId: 'JI_MENG', standardId: 17, resolution: '480p',
+    ratio: '9:16', duration: 12, genType: 1, genNum: 1, videoStandardId: 17, prompt: '@[A](lead) @[B](guest)' }
+  const route = { id: 17, modelId: 'happywan', platformId: 'JI_MENG', genTypes: [{ type: 1, id: 52 }, { type: 3, id: 53 }],
+    videoStandards: [{ resolution: '480p', ratio: '9:16', id: 78 }, { resolution: '480p', ratio: '16:9', id: 79 }] }
+
+  it('resolves the exact HappyWan option once before a batch, without switching the unbound generation mode', async () => {
+    const { calls, client } = stubClient(request => request.method === 'GET'
+      ? [{ ...route, platformId: 'HH', id: 18 }, route] : 25)
+    const body = { ...createBody, modelConfig: videoIntent }
+    const args = { method: 'create_batch', script_id: 2708, storyboards: [
+      { idempotency_key: 'one', body },
+      { idempotency_key: 'two', body: { ...body, storyboardName: 'P2', modelConfig: JSON.stringify({ ...videoIntent, genType: 3 }) } },
+    ] }
+    expect(await storyboardMethod(client, ledger, args)).toMatchObject({ returned: 2, errors: 0 })
+    expect(calls.map(request => request.method)).toEqual(['GET', 'POST', 'POST'])
+    expect(calls[0]?.path).toContain('/model/charge/getSelectList?taskType=1')
+    const saved = calls.find(request => request.body?.storyboardName === 'P1')?.body
+    expect(saved).toMatchObject({ isGenerate: 0, modelConfig: { ...videoIntent, modelGenerationTypeId: 52, videoStandardId: 78 } })
+    const other = calls.find(request => request.body?.storyboardName === 'P2')?.body
+    expect(JSON.parse(String(other?.modelConfig))).toEqual({ ...videoIntent, genType: 3, modelGenerationTypeId: 53, videoStandardId: 78 })
+    expect(body.modelConfig).not.toHaveProperty('modelGenerationTypeId')
+  })
+
+  it('uses live subselectors for a single replacement card and never reposts its key', async () => {
+    const { calls, client } = stubClient(request => request.method === 'GET' ? [route] : 25)
+    const args = { method: 'create', idempotency_key: 'replacement', body: { ...createBody, modelConfig: videoIntent } }
+    await storyboardMethod(client, ledger, args)
+    expect(await storyboardMethod(client, ledger, args)).toMatchObject({ replayed: true })
+    expect(calls.map(request => request.method)).toEqual(['GET', 'POST'])
+    expect(calls[1]?.body).toMatchObject({ isGenerate: 0, modelConfig: { modelGenerationTypeId: 52, videoStandardId: 78 } })
+  })
+
+  it('separates the observed HappyWan catalogue ID from the generation and video specification IDs on creation', async () => {
+    const observed = { ...videoIntent, standardId: 142, videoStandardId: 142 }
+    const { calls, client } = stubClient(request => request.method === 'GET'
+      ? [{ ...route, id: 142, genTypes: [{ type: 1, id: 184, modelId: 'happywan' }],
+        videoStandards: [{ resolution: '480p', ratio: '9:16', id: 630, modelId: 'happywan' }] }] : 25)
+    await storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'observed',
+      body: { ...createBody, modelConfig: observed } })
+    expect(calls.map(request => request.method)).toEqual(['GET', 'POST'])
+    expect(calls[1]?.body).toMatchObject({ isGenerate: 0,
+      modelConfig: { ...observed, genType: 1, modelGenerationTypeId: 184, videoStandardId: 630 } })
+  })
+
+  it('stops before the first creation when a later HappyWan card has no matching specification', async () => {
+    const { calls, client } = stubClient(() => [route])
+    await expect(storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708, storyboards: [
+      { idempotency_key: 'one', body: createBody },
+      { idempotency_key: 'two', body: { ...createBody, storyboardName: 'P2', modelConfig: { ...videoIntent, ratio: '1:1' } } },
+    ] })).rejects.toThrow('No catalogue row')
+    expect(calls.map(request => request.method)).toEqual(['GET'])
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it('reconciles a pre-fix HappyWan batch key without rewriting the original request against a new catalogue', async () => {
+    const idempotencyKey = 'previously-created'
+    const body = { ...createBody, modelConfig: videoIntent }
+    const saved = { ...body, id: 41, isGenerate: 1, storyboardMaterialList: [] }
+    await ledger.begin({ idempotencyKey, method: 'storyboard_create', scriptId: 2708,
+      requestSha256: bodyHash({ ...body, isGenerate: 0 }) })
+    await ledger.settle(idempotencyKey, { httpStatus: 200, applicationCode: 200, responseSha256: null, outcome: 'accepted' })
+    const before = await ledger.records()
+    const { calls, client } = stubClient(({ path }) => path.includes('/list?') ? { rows: [saved], total: 1 } : saved)
+    const result = await storyboardMethod(client, ledger, { method: 'create_batch', script_id: 2708,
+      storyboards: [{ idempotency_key: idempotencyKey, body }] })
+    expect(result).toMatchObject({ verified_existing: 1, results: [{ replayed: true, storyboard_id: 41 }] })
+    expect(calls.map(request => request.method)).toEqual(['GET', 'GET'])
+    expect(calls.some(request => request.path.includes('getSelectList'))).toBe(false)
+    expect(await ledger.records()).toEqual(before)
+  })
+
   it.each(['explicit directory', 'session directory'])('rejects stale batch creation project IDs against the %s', async (source) => {
     await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 2709 }))
     const { calls, client } = stubClient(() => 25)
@@ -2389,6 +2460,24 @@ describe('jubian_storyboard', () => {
     await expect(storyboardMethod(client, ledger, { method: 'create', idempotency_key: 'bad-file', body_path: bodyPath }))
       .rejects.toThrow()
     expect(calls).toEqual([])
+  })
+
+  it.each(['create', 'create_batch'] as const)('separates a damaged local %s body from ledger and HTTP failures', async (method) => {
+    const bodyPath = join(root, 'private-body.json')
+    const { client, calls } = stubClient(() => 1)
+    const item = { idempotency_key: 'test', body_path: bodyPath }
+    const args = method === 'create' ? { method, ...item } : { method, script_id: 2708, storyboards: [item] }
+    await expect(storyboardMethod(client, ledger, args)).rejects.toThrow('Cannot read storyboard body: local')
+    for (const data of [Buffer.from('{"private":"\0'), Buffer.from([255])]) {
+      await writeFile(bodyPath, data)
+      const error = await storyboardMethod(client, ledger, args).catch((failure: unknown) => failure)
+      expect(error).toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(String(error)).toContain('body_path')
+      expect(String(error)).toContain(data.length === 1 ? 'strict UTF-8' : 'NUL; byte_offset=12')
+      expect(String(error)).not.toMatch(/private|JUBIAN_LEDGER|Jubian HTTP/)
+    }
+    expect(calls).toEqual([])
+    expect(await ledger.records()).toEqual([])
   })
 
   it('refuses a direct creation with conflicting sources and unsupported methods', async () => {

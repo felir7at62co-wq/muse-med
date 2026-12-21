@@ -5,7 +5,7 @@ import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { FAILED_STATUSES, SUCCESS_STATUSES, stableSha256, taskStatusOf } from '@deepseek-ai/dsh-jubian-api'
 import { atomicWriteJson, positiveInteger, validateProjectBinding } from './native.ts'
 import type { ImageBatchOptions, MethodArgs } from './methods.ts'
-import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, need, requireKey, storyboardWriteFailure, writeUnderLedger } from './write.ts'
 import { readPreparedJson } from './prepared-file.ts'
 import { deletionTasks } from './storyboard-delete-tasks.ts'
 import type { DeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
@@ -216,7 +216,8 @@ export async function storyboardDeleteMethod(client: JubianClient, ledger: Jubia
         if (result.outcome !== 'accepted' || result.replayed) stopped = true
       }
     } catch (error) {
-      item.response_status = 'unknown'; item.error = error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED'; stopped = true
+      item.response_status = 'unknown'; stopped = true
+      Object.assign(item, storyboardWriteFailure(error, dispatch.started))
       if (dispatch.started) {
         try {
           const record = await ledger.find(`${key}:${target.storyboard_id}`)

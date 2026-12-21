@@ -70,7 +70,7 @@ describe('DSH_JUBIAN_DEBUG_DUMP', () => {
     expect(lines[0]?.response_sha256).toMatch(/^sha256:[a-f0-9]{64}$/)
   })
 
-  it('records a body that never parsed as the same bounded excerpt the error carries', async () => {
+  it('records only the digest and diagnostics of an unparsed response', async () => {
     process.env[DEBUG_DUMP_ENV] = dumpPath
     await expect(client(async () => new Response(`gateway said no: ${TOKEN}`))
       .request({ method: 'GET', path: '/one' })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
@@ -78,6 +78,7 @@ describe('DSH_JUBIAN_DEBUG_DUMP', () => {
     expect(lines).toHaveLength(1)
     expect(lines[0]?.envelope_layout).toBe('unparsed')
     expect(String(lines[0]?.body)).toContain('body is not JSON')
+    expect(String(lines[0]?.body)).not.toContain('gateway said no')
     expect(await readFile(dumpPath, 'utf8')).not.toContain(TOKEN)
   })
 

@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+The host delivery entry exports `ENDING_AUDIO_ASSET` and `ENDING_EFFECT_ASSET` for checking bundled ending paths and hashes without copying asset identifiers. For working candidates, `normalizeSubtitleDisplay` and `formatSrtDocument` reproduce the renderer's display bytes from the bound original SRT. The original, displayed file and retained draft subtitle must each match their own recorded digest. This check does not cover overlay plans.
+
 Turn selected shot videos into a delivered episode without hand-written FFmpeg commands. `drama_render` measures each line's times from the shot that speaks it, prepares inputs, renders the medium-specific delivery style, and checks measurable output properties. `drama_video` records reversible user bans for exact video versions and exposes their labels and reasons. A ban needs no review evidence; neither an unbanned version nor a successful technical check means content approval.
 
 ## Table of Contents

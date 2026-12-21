@@ -142,7 +142,7 @@ it.each([true, false])('passes managed generation through the exact routing chec
   await video.execute({ method: 'task', task_id: 2 }, {})
   expect(assetMethod).toHaveBeenCalledOnce()
   expect(videoMethod).toHaveBeenCalledOnce()
-  const agent = { ctx: {}, session: { id: 'routing-session' } }
+  const agent = { ctx: {}, session: { id: 'routing-session', header: {} } }
   await expect(video.execute(managedInput, { agent })).rejects.toThrow('fixture managed identity inspected')
   expect(prepareGeneration).toHaveBeenCalledWith(agent.session, {
     authorizationId: 'routing-authorization', authorizationVersion: 1, scriptId: 1,
@@ -173,7 +173,7 @@ it('rejects managed references on a different method and absent authority before
     .rejects.toThrow('supported only by image_generate')
   await expect(video.execute({ ...managedInput, method: 'image_generate_batch', items: [] }, {}))
     .rejects.toThrow('supported only by image_generate')
-  await expect(video.execute(managedInput, { agent: { ctx: {}, session: { id: 'missing-authority' } } }))
+  await expect(video.execute(managedInput, { agent: { ctx: {}, session: { id: 'missing-authority', header: {} } } }))
     .rejects.toThrow('not configured in this Host')
   expect(videoMethod).not.toHaveBeenCalled()
 })
@@ -728,7 +728,7 @@ it('keeps reads and preparation outside paid-watch enrollment and refuses submis
   onTestFinished(() => { executor.mockRestore() })
   const { registered } = await mount({ config: { generationWatch: true } })
   const board = registered.find(tool => tool.name === 'jubian_storyboard')!
-  const signal = new AbortController().signal, agent = {}
+  const signal = new AbortController().signal, agent = { session: { header: {} } }
   await expect(board.execute({ method: 'get', storyboard_id: 1 }, { agent, signal })).resolves.toMatchObject({ status: 'prepared' })
   await expect(board.execute({ method: 'generate', storyboard_id: 1 }, { agent, signal })).resolves.toMatchObject({ status: 'prepared' })
   expect(executor).toHaveBeenCalledTimes(2)

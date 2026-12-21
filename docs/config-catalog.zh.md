@@ -1012,9 +1012,9 @@ export interface BasicCompactionConfig extends CompactionPolicyConfig {
 
 /** Policy fields shared by the default policy and exact model overrides. */
 export interface CompactionPolicyConfig {
-  /** Adapt headroom, retained tail and summary output to smaller model windows; defaults to false. */
+  /** Adapt headroom, retention and summary output to smaller windows; also budget tool history under a working limit. Defaults to false. */
   adaptiveBudget?: boolean
-  /** Window fraction for pressure; capped at context window minus reserved output and `headroomTokens`. Defaults to `0.8`. */
+  /** Pressure fraction subject to output and headroom limits; also the adaptive tool-tail share of free space. Defaults to `0.8`. */
   thresholdRatio?: number
   /**
    * Optional positive estimated compaction target; also caps the pressure
@@ -1026,11 +1026,11 @@ export interface CompactionPolicyConfig {
   headroomTokens?: number
   /**
    * Requested recent context as a fraction of context window minus reserved
-   * output tokens. Pressure may reduce it to fit fixed content and a checkpoint.
+   * output tokens. Pressure may reduce it to fit fixed content, a checkpoint and new tool exchanges.
    * Defaults to `0.16`.
    */
   retainRatio?: number
-  /** Requested absolute recent-context budget; pressure may reduce it to fit a checkpoint. Mutually exclusive with `retainRatio`. */
+  /** Requested absolute recent-context budget. Subject to the same reductions as `retainRatio` and mutually exclusive with it. */
   retainTokens?: number
   /** Summary provider; set together with `summarizationModel`, or inherit the conversation target. */
   summarizationProvider?: string
@@ -3814,7 +3814,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-session-coordinator`
 
 - `inject`: `agents` · `sessions` · `sessionQuery` · `sessionController` · `workspaceController` · `storageDomain` · `workspaceRegistry` · `jobs` · `typert` · `tools` · `sessionProjections`
-- `source`: [`packages/session/session-coordinator/src/index.ts:159`](../packages/session/session-coordinator/src/index.ts)
+- `source`: [`packages/session/session-coordinator/src/index.ts:170`](../packages/session/session-coordinator/src/index.ts)
 
 ```ts config-catalog
 /** Deployment choices for the optional coordination plugin. */
@@ -4512,7 +4512,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory` · `sessionProjections`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:187`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:194`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -5473,7 +5473,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:116`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:126`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */

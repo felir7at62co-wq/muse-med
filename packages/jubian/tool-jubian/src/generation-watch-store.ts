@@ -1,8 +1,9 @@
 /** Private Host records for observing a submitted batch across process restarts. */
 import { createHash } from 'node:crypto'
-import { mkdir, open, readFile, readdir } from 'node:fs/promises'
+import { mkdir, open, readFile, readdir, rename } from 'node:fs/promises'
 import { isAbsolute, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import type { JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { z } from 'zod'
 import { generationSessionBindingSchema } from './generation-binding.ts'
@@ -93,7 +94,7 @@ const indexedRunSchema = z.object({
 const ownershipV2Schema = z.object({ version: z.literal(2), keys: z.record(runId, ownerSchema),
   runs: z.record(runId, indexedRunSchema) }).strict()
 // observationOnly is an in-memory view of surviving checkpoints; it must never be published as a complete index.
-type OwnershipIndex = z.infer<typeof ownershipV2Schema> & { observationOnly?: true }
+type OwnershipIndex = z.infer<typeof ownershipV2Schema> & { observationOnly?: true; archived?: Set<string> }
 interface PaidEvidence {
   idempotency_key: string
   method?: string
@@ -133,10 +134,24 @@ function indexedRun(run: GenerationWatchRun, dispatchFinished = false): z.infer<
     startedKeys: [], noSend: false, dispatchFinished }
 }
 
-function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: GenerationWatchRun): boolean {
-  return indexed.sessionId === run.sessionId && indexed.dispatchOnly === run.dispatchOnly && indexed.packs.length === run.packs.length
+type IndexedRun = z.infer<typeof indexedRunSchema>
+
+function coversInputs(indexed: IndexedRun, run: GenerationWatchRun | IndexedRun): boolean {
+  return indexed.sessionId === run.sessionId && indexed.dispatchOnly === run.dispatchOnly
     && JSON.stringify(indexed.binding) === JSON.stringify(run.binding)
-    && indexed.packs.every(pack => run.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
+    && run.packs.every(pack => indexed.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
+}
+
+function sameIndexedInputs(indexed: IndexedRun, run: GenerationWatchRun | IndexedRun): boolean {
+  return indexed.packs.length === run.packs.length && coversInputs(indexed, run)
+}
+
+function verifiedPreflight(entry: IndexedRun, receipt: GenerationWatchRun): boolean {
+  return entry.noSend && entry.dispatchFinished && !entry.recovered && !entry.dispatchOnly
+    && entry.startedKeys.length === 0 && entry.paidProjects === undefined
+    && !receipt.groupOrigin && !receipt.reviewRequired && !receipt.recoveryNotice && !receipt.recoveryExhausted
+    && receipt.packs.every(pack => pack.taskId === undefined && pack.outcome?.status === 'unverified')
+    && coversInputs(indexedRun(receipt), entry)
 }
 
 /** Conflicting historical identities cannot be assigned to an automatic continuation. */
@@ -195,12 +210,16 @@ export class GenerationWatchStore {
   constructor(private readonly root: string, private readonly readPaid?: () => Promise<readonly PaidEvidence[]>) {}
 
   /**
-   * Load a checkpoint without changing its state.
+   * Load a live checkpoint or the original unmodified receipt of a narrowed preflight.
    * @param id - SHA-256 run identifier.
    * @returns The validated checkpoint, or undefined when the file is absent.
    */
   async load(id: string): Promise<GenerationWatchRun | undefined> {
-    const path = this.path(id)
+    return await this.readRun(id, false) ?? this.readRun(id, true)
+  }
+
+  private async readRun(id: string, archived: boolean): Promise<GenerationWatchRun | undefined> {
+    const path = this.path(id, archived)
     try {
       const run = runSchema.parse(JSON.parse(await readFile(path, 'utf8')))
       if (run.id !== id) throw new Error('Generation watch checkpoint has a different run identifier')
@@ -214,29 +233,40 @@ export class GenerationWatchStore {
   /**
    * Load runs whose terminal notice has not been durably delivered.
    * @param onUnreadable - Report one invalid run while continuing to load unrelated runs.
-   * @param resume - Optional predicate for completed checkpoints eligible for this Host startup.
+   * @param resume - Optional predicate to include completed or archived receipts for explicit recovery.
    * @returns Existing active checkpoints, including pending outbox entries.
    */
   async listActive(onUnreadable?: (id: string, error: unknown) => void,
     resume?: (run: GenerationWatchRun) => boolean): Promise<GenerationWatchRun[]> {
-    return (await this.listAll(onUnreadable)).filter(run =>
-      !run.dispatchOnly && ((run.notice?.deliveredAt === undefined && run.reviewRequired !== true) || resume?.(run)))
+    const archived = new Set<string>()
+    return (await this.scan(archived, onUnreadable)).filter(run =>
+      !run.dispatchOnly && ((!archived.has(run.id) && run.notice?.deliveredAt === undefined && !run.reviewRequired) || resume?.(run)))
   }
 
   /**
-   * Read all original checkpoints, including completed ones, without inventing missing ownership.
+   * Read all original checkpoints, including completed watches and archived preflight receipts.
    * @param onUnreadable - Optional report for an unreadable checkpoint; omission fails closed.
    * @returns Validated checkpoints in the Host-private directory.
    */
   async listAll(onUnreadable?: (id: string, error: unknown) => void): Promise<GenerationWatchRun[]> {
+    return this.scan(new Set(), onUnreadable)
+  }
+
+  private async scan(archived: Set<string>, onUnreadable?: (id: string, error: unknown) => void): Promise<GenerationWatchRun[]> {
     try {
       const entries = await readdir(this.root, { withFileTypes: true })
-      const runs = await Promise.all(entries.filter(entry => /^[a-f0-9]{64}\.json$/u.test(entry.name))
+      const checkpoints = entries.filter(entry => /^[a-f0-9]{64}(?:\.preflight)?\.json$/u.test(entry.name))
+      if (new Set(checkpoints.map(entry => entry.name.slice(0, 64))).size !== checkpoints.length) {
+        throw new GenerationWatchOwnershipConflict()
+      }
+      const runs = await Promise.all(checkpoints
         .map(async (entry) => {
-          const id = entry.name.slice(0, -5)
+          const id = entry.name.slice(0, 64)
+          const retired = entry.name.endsWith('.preflight.json')
+          if (retired) archived.add(id)
           try {
             if (!entry.isFile()) throw new Error('Generation watch checkpoint must be a regular file')
-            const run = await this.load(id)
+            const run = retired ? await this.readRun(id, true) : await this.load(id)
             if (run === undefined) throw new Error('Generation watch checkpoint disappeared during enumeration')
             return run
           } catch (error) {
@@ -351,13 +381,23 @@ export class GenerationWatchStore {
     }
     const index: OwnershipIndex = current ?? { version: 2, keys: legacy?.keys ?? {}, runs: {} }
     const unreadable: string[] = []
-    const history = await this.listAll((id) => { unreadable.push(id) })
+    const archived = new Set<string>()
+    index.archived = archived
+    const history = await this.scan(archived, (id) => { unreadable.push(id) })
     if (current === undefined && legacy === undefined && history.length) index.observationOnly = true
     for (const id of unreadable) {
       if (index.runs[id] === undefined) throw new GenerationWatchOwnershipConflict()
     }
     for (const run of history) {
       const known = index.runs[run.id]
+      if (archived.has(run.id)) {
+        if (!known || !verifiedPreflight(known, run) || run.packs.some((pack) => {
+          const owner = index.keys[pack.key]
+          return owner?.sessionId !== run.sessionId || owner.previewPath !== pack.previewPath
+            || JSON.stringify(index.runs[owner.runId]?.binding) !== JSON.stringify(run.binding)
+        })) throw new GenerationWatchOwnershipConflict()
+        continue
+      }
       if (known !== undefined) {
         if (!sameIndexedInputs(known, run)) throw new GenerationWatchOwnershipConflict()
         continue
@@ -449,12 +489,7 @@ export class GenerationWatchStore {
         visited.add(targetId)
         targetId = target.successor
         const successor = index.runs[targetId]
-        if (successor === undefined || successor.sessionId !== entry.sessionId
-          || JSON.stringify(successor.binding) !== JSON.stringify(entry.binding)
-          || successor.packs.length !== entry.packs.length
-          || !successor.packs.every(pack => entry.packs.some(prior => prior.key === pack.key && prior.previewPath === pack.previewPath))) {
-          throw new GenerationWatchOwnershipConflict()
-        }
+        if (!successor || !sameIndexedInputs(entry, successor)) throw new GenerationWatchOwnershipConflict()
         target = successor
       }
       if (entry.packs.some((pack) => {
@@ -475,12 +510,42 @@ export class GenerationWatchStore {
   private async saveIndex(index: OwnershipIndex): Promise<void> {
     requireCompleteHistory(index)
     this.validateIndex(index)
-    await durableWrite(join(this.root, 'ownership.v2.json'), encoded(index))
+    await durableWrite(join(this.root, 'ownership.v2.json'), encoded({ version: 2, keys: index.keys, runs: index.runs }))
     await durableWrite(join(this.root, 'ownership.v1.json'), encoded({ version: 1, keys: index.keys }))
   }
 
+  private async linkCorrection(
+    index: OwnershipIndex, originalId: string, candidate: GenerationWatchRun, ledger?: JubianLedger,
+  ): Promise<void> {
+    const previous = index.runs[originalId]
+    if (!previous?.noSend || previous.startedKeys.length !== 0) throw new GenerationWatchOwnershipConflict()
+    if (!index.archived?.has(originalId) && sameIndexedInputs(previous, candidate)) {
+      if (previous.successor !== undefined && previous.successor !== candidate.id) throw new GenerationWatchOwnershipConflict()
+      previous.successor = candidate.id
+      return
+    }
+    if (index.runs[candidate.id] || candidate.groupOrigin || !ledger || previous.successor || !coversInputs(previous, candidate)) {
+      throw new GenerationWatchOwnershipConflict()
+    }
+    const held = new Set(previous.packs.map(pack => pack.key))
+    const chain = Object.entries(index.runs).filter(([, entry]) => entry.packs.some(pack => held.has(pack.key)))
+    for (const [id, entry] of chain) {
+      const receipt = await this.load(id)
+      if (!receipt || !verifiedPreflight(entry, receipt)) throw new GenerationWatchOwnershipConflict()
+    }
+    if ((await ledger.records()).some(record => held.has(record.idempotency_key))) {
+      throw new GenerationWatchOwnershipConflict()
+    }
+    const remaining = previous.packs.filter(pack => !candidate.packs.some(next => next.key === pack.key))
+    for (const [id, entry] of chain) {
+      if (!index.archived?.has(id)) await rename(this.path(id), this.path(id, true))
+      if (remaining.length) entry.packs = remaining
+    }
+    if (!remaining.length) previous.successor = candidate.id
+  }
+
   private async assignOwnership(run: GenerationWatchRun, create: boolean, signal?: AbortSignal,
-    predecessor?: string, allowReserved = false): Promise<boolean> {
+    correction?: { id: string; ledger: JubianLedger | undefined }, allowReserved = false): Promise<boolean> {
     const candidate = runSchema.parse(run)
     await mkdir(this.root, { recursive: true, mode: 0o700 })
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
@@ -491,23 +556,19 @@ export class GenerationWatchStore {
         if (owner?.sessionId === candidate.sessionId && owner.previewPath !== pack.previewPath
           && await sameFrozenPreview(owner.previewPath, pack.previewPath, pack.key)) pack.previewPath = owner.previewPath
       }
+      if (index.archived?.has(candidate.id)) throw new GenerationWatchOwnershipConflict()
       if (known !== undefined && !sameIndexedInputs(known, candidate)) throw new Error('Generation watch run inputs changed')
-      const previous = predecessor === undefined ? undefined : index.runs[predecessor]
-      if (predecessor !== undefined && (previous === undefined || !previous.noSend || previous.startedKeys.length !== 0
-        || !sameIndexedInputs(previous, candidate) || (previous.successor !== undefined && previous.successor !== candidate.id))) {
-        throw new GenerationWatchOwnershipConflict()
-      }
       for (const pack of candidate.packs) {
         const prior = index.keys[pack.key]
         if (prior !== undefined && (prior.runId !== candidate.id || prior.sessionId !== candidate.sessionId
           || prior.previewPath !== pack.previewPath)
-          && !(predecessor !== undefined && prior.runId === predecessor
+          && !(correction !== undefined && prior.runId === correction.id
             && prior.sessionId === candidate.sessionId && prior.previewPath === pack.previewPath)) {
           throw new GenerationWatchOwnershipConflict()
         }
       }
       const existing = await this.load(candidate.id)
-      if (index.observationOnly && known !== undefined && existing !== undefined && predecessor === undefined) {
+      if (index.observationOnly && known !== undefined && existing !== undefined && correction === undefined) {
         signal?.throwIfAborted()
         return false
       }
@@ -515,7 +576,10 @@ export class GenerationWatchStore {
         // An interrupted index/checkpoint publication is not a new dispatch permission.
         throw new GenerationWatchOwnershipConflict()
       }
-      if (previous !== undefined) previous.successor = candidate.id
+      if (correction) {
+        signal?.throwIfAborted()
+        await this.linkCorrection(index, correction.id, candidate, correction.ledger)
+      }
       index.runs[candidate.id] ??= indexedRun(candidate)
       for (const pack of candidate.packs) {
         index.keys[pack.key] = { runId: candidate.id, sessionId: candidate.sessionId, previewPath: pack.previewPath }
@@ -587,43 +651,49 @@ export class GenerationWatchStore {
   async mayObserve(id: string): Promise<boolean> {
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex(), entry = index.runs[runId.parse(id)]
-      return entry !== undefined && entry.successor === undefined && (entry.dispatchFinished || entry.startedKeys.length > 0)
+      return entry !== undefined && !index.archived?.has(id) && entry.successor === undefined
+        && (entry.dispatchFinished || entry.startedKeys.length > 0)
     })
   }
 
   /**
    * Check whether an unsent invocation was replaced by its explicit correction.
    * @param id - Prior run whose stored receipt remains unchanged.
-   * @returns Whether a successor now owns its original keys.
+   * @returns Whether a correction replaced all or part of the original dispatch.
    */
   async isRetired(id: string): Promise<boolean> {
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex()
-      return index.runs[runId.parse(id)]?.successor !== undefined
+      return index.runs[runId.parse(id)]?.successor !== undefined || index.archived?.has(id) === true
     })
   }
 
   /**
-   * Test for a completed transport-free invocation recorded by this Host protocol.
+   * Check the Host's no-send marker. The marker alone does not authorize a correction.
    * @param id - Original run to examine.
-   * @returns Whether the original keys can be assigned to a corrected invocation.
+   * @param ownedKeys - When provided, require the original to still own every requested key.
+   * @returns Whether the marker exists without a send fence and the requested keys still belong to this run.
    */
-  async hasNoSend(id: string): Promise<boolean> {
+  async hasNoSend(id: string, ownedKeys?: readonly string[]): Promise<boolean> {
     return await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex(), entry = index.runs[runId.parse(id)]
       return entry?.noSend === true && entry.startedKeys.length === 0
+        && (ownedKeys === undefined || ownedKeys.every(key => index.keys[key]?.runId === id))
     })
   }
 
   /**
-   * Atomically transfer an explicitly unsent run to a corrected invocation.
+   * Transfer unsent keys under the original recovery lease and ownership lock. A strict subset
+   * archives the unchanged receipts outside the legacy live scan before publishing the v2 owners.
+   * An interrupted archive leaves the old index holding its keys; it never permits a new send.
    * @param originalId - Original run retaining its failed-preflight receipt.
-   * @param run - New run with the same Session, keys and previews.
+   * @param run - New run with the same Session, binding and original frozen previews.
    * @param signal - Host cancellation while waiting for the ownership writer.
+   * @param ledger - Required for a strict subset. All keys still held by the original must be unreserved.
    * @returns Whether the new checkpoint was created by this caller.
    */
-  async retryUnsent(originalId: string, run: GenerationWatchRun, signal?: AbortSignal): Promise<boolean> {
-    return await this.assignOwnership(run, true, signal, originalId)
+  async retryUnsent(originalId: string, run: GenerationWatchRun, signal?: AbortSignal, ledger?: JubianLedger): Promise<boolean> {
+    return await this.assignOwnership(run, true, signal, { id: originalId, ledger })
   }
 
   /**
@@ -645,7 +715,7 @@ export class GenerationWatchStore {
       return await withFileLock(path, async () => {
         const index = await this.readIndex()
         const owner = index.keys[key]
-        if (owner === undefined || owner.previewPath !== previewPath) return undefined
+        if (owner === undefined || owner.previewPath !== previewPath || index.archived?.has(owner.runId)) return undefined
         const run = await this.load(owner.runId)
         if (run === undefined || run.sessionId !== owner.sessionId || run.dispatchOnly
           || run.groupOrigin !== undefined || run.reviewRequired === true
@@ -703,7 +773,7 @@ export class GenerationWatchStore {
     await withFileLock(join(this.root, 'ownership.v1.json'), async () => {
       const index = await this.readIndex()
       const indexed = index.runs[candidate.id]
-      if (indexed === undefined || !sameIndexedInputs(indexed, candidate)) {
+      if (indexed === undefined || index.archived?.has(candidate.id) || !sameIndexedInputs(indexed, candidate)) {
         throw new GenerationWatchOwnershipConflict()
       }
       await withFileLock(path, async () => {
@@ -735,7 +805,7 @@ export class GenerationWatchStore {
     })
   }
 
-  private path(id: string): string { return join(this.root, `${runId.parse(id)}.json`) }
+  private path(id: string, archived = false): string { return join(this.root, `${runId.parse(id)}${archived ? '.preflight' : ''}.json`) }
 
   private async write(path: string, run: GenerationWatchRun): Promise<void> {
     await durableWrite(path, encoded(run))

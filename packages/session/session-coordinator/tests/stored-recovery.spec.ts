@@ -1,5 +1,5 @@
 /** Recovery and continuation from stored task records whose worker inputs are pending, spliced, consumed or inconsistent. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -38,7 +38,7 @@ function reportingFrom(from: number): Script {
   })
 }
 
-async function fixture(config: Config = {}, script: Script = reportingFrom(2)) {
+async function fixture(config: Config = {}, script: Script = reportingFrom(2), projectRoot = false) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-coordination-recovery-'))
   const cleanup: { ctx?: Context } = {}
   onTestFinished(async () => {
@@ -47,7 +47,7 @@ async function fixture(config: Config = {}, script: Script = reportingFrom(2)) {
   })
   const test = await setup(root, script, undefined, config)
   cleanup.ctx = test.ctx
-  const main = await test.makeAgent('main', 'main-session')
+  const main = await test.makeAgent('main', 'main-session', projectRoot ? root : undefined)
   main.followup(humanInput('只改第二集，第三集不要动。'))
   await main.whenIdle()
   return { ...test, main, root, lifecycle: { fiber: test.fiber } }
@@ -551,4 +551,36 @@ describe('stored reconciliation intents', () => {
     expect(latest(recovered).issue).toContain('Worker human input changed; read its history again')
     expect((await workerEvents(test, worker.id)).some(event => event.type === 'user/message' && event.data.id === briefId)).toBe(false)
   })
+})
+
+it('blocks reuse of a completed review receipt missing its working pair after restart', async () => {
+  const test = await fixture({}, reportingFrom(2), true)
+  await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+  test.main.followup(humanInput('帮我做第2-7集，最终由我审片'))
+  await test.main.whenIdle()
+  const { task } = await settledAssignment(test, { humanReviewEpisode: 2 })
+  await restart(test, [revise(task, { status: 'completed', notifiedStatus: 'completed',
+    report: { outcome: 'completed', summary: '已完成', files: [], throughSeq: 0 } })])
+  const replay = await test.ctx.sessionCoordinator.dispatch(test.main, { ...request, humanReviewEpisode: 2 })
+  expect(latest(replay).status).toBe('blocked')
+  expect(latest(replay).issue).toContain('仅复核本集')
+  expect(replay.attempts).toHaveLength(1)
+})
+
+it('keeps a queued review paused across coordinator restart without replaying its worker', async () => {
+  const test = await fixture({}, reportingFrom(2), true)
+  await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+  test.main.followup(humanInput('帮我做第2-7集，最终由我审片'))
+  await test.main.whenIdle()
+  const { task } = await settledAssignment(test, { humanReviewEpisode: 2 })
+  const pending = revise(task, { status: 'dispatching', sessionId: SessionId('pending-episode'), report: null, notifiedStatus: null })
+  test.main.followup(humanInput('暂停制作'))
+  await test.main.whenIdle()
+  await restart(test, [pending])
+  const blocked = await waitTask(test, row => row.id === task.id && latest(row).status === 'blocked')
+  expect(latest(blocked).issue).toContain('暂停旧批次')
+  await restart(test, [blocked])
+  await drained(test)
+  expect(test.ctx.agents.get(latest(pending).sessionId)).toBeUndefined()
+  expect(current(test, task.id).attempts).toHaveLength(1)
 })

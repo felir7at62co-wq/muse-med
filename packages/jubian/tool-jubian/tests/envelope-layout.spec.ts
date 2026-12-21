@@ -61,7 +61,8 @@ describe('jubian_storyboard get over the layouts the transport accepts', () => {
     const message = (thrown as Error).message
     expect(message).toContain('Jubian response did not match the expected envelope')
     expect(message).toContain('body is not JSON:')
-    expect(message).toContain('excerpt')
+    expect(message).toContain('Jubian HTTP 200 GET /aigc/storyboard/:id')
+    expect(message).not.toContain('gateway said no')
     expect(message).not.toContain(TOKEN)
   })
 

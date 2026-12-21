@@ -32,6 +32,13 @@ function receiptRows(report: Record<string, unknown>): Record<string, unknown>[]
     row !== null && typeof row === 'object' && !Array.isArray(row))
 }
 
+function hasDispatchEvidence(row: Record<string, unknown>): boolean {
+  return row.put_sent === true || row.put_ambiguous === true || row.paid_request_pending === true
+    || row.task_id != null || row.replayed === true || row.outcome === 'accepted' || row.outcome === 'unknown'
+    || row.status === 'submitted' || row.status === 'already_submitted' || row.status === 'pending'
+    || row.status === 'reconcile_required' || row.status === 'reconcile_conflict'
+}
+
 function noticeText(run: GenerationWatchRun, voiceSamples: ReadonlyMap<string, readonly string[]>): string {
   const packs = run.packs.map(pack => ({ idempotency_key: pack.key, task_id: pack.taskId,
     status: pack.outcome?.status, detail: pack.outcome?.detail,
@@ -98,7 +105,7 @@ export class GenerationWatchRuntime {
   /**
    * Save the original intent before the normal paid tool path can send any PUT.
    * @param sessionId - Owning production session.
-   * @param packs - Frozen previews and original idempotency keys.
+   * @param packs - Frozen previews and original idempotency keys, including explicit subsets of a rejected preflight.
    * @param groupOrigin - Optional original room assignment captured by the group Host.
    * @param binding - Host-attested original Session, model and workspace identity for new submissions.
    * @returns Run id and whether this invocation owns its initial dispatch.
@@ -143,9 +150,16 @@ export class GenerationWatchRuntime {
         return { id, initial: false }
       }
       let overlapping: GenerationWatchRun | undefined
-      for (const active of await this.activeRuns()) {
-        if (active.id !== id && active.id !== predecessor && active.packs.some(pack => keys.includes(pack.key))
-          && !await this.options.store.isRetired(active.id)) { overlapping = active; break }
+      const canNarrow = (run: GenerationWatchRun) => prior === undefined && predecessor === undefined
+        && run.sessionId === sessionId && !run.reviewRequired && run.packs.length > keys.length
+        && keys.every(key => run.packs.some(pack => pack.key === key))
+      for (const active of await this.activeRuns(canNarrow)) {
+        if (active.id === id || active.id === predecessor || !active.packs.some(pack => keys.includes(pack.key))) continue
+        if (canNarrow(active) && await this.options.store.hasNoSend(active.id, keys)) {
+          predecessor = active.id
+          break
+        }
+        if (active.notice?.deliveredAt === undefined && !await this.options.store.isRetired(active.id)) { overlapping = active; break }
       }
       if (overlapping) {
         if (overlapping.sessionId !== sessionId) throw new GenerationWatchOwnershipConflict()
@@ -163,7 +177,7 @@ export class GenerationWatchRuntime {
         initial = await this.options.store.claimAndCreate(candidate, this.controller.signal)
       } else {
         initial = await this.options.store.withRecoveryLease(predecessor, this.controller.signal, this.options.watchTimeoutMs,
-          async () => await this.options.store.retryUnsent(predecessor, candidate, this.controller.signal))
+          async () => await this.options.store.retryUnsent(predecessor, candidate, this.controller.signal, this.options.ledger))
       }
       this.controller.signal.throwIfAborted()
       if (!initial) {
@@ -194,7 +208,7 @@ export class GenerationWatchRuntime {
 
   /**
    * Run the initial native submission with a durable fence before each paid request.
-   * A completed invocation without a fence or ledger intent may be corrected later.
+   * A completed invocation without a fence, ledger intent or conflicting receipt may be corrected later.
    * @param id - Run granted to this invocation by enroll().
    * @param operation - Native submission; it must await beforeSend immediately before each PUT.
    * @returns The native submission result.
@@ -224,7 +238,8 @@ export class GenerationWatchRuntime {
               for (const [index, key] of keys.entries()) {
                 if (!fenced.has(key) && records[index] === undefined) unsent.add(key)
               }
-              if (unsent.size === keys.length) {
+              const conflictingReceipt = report && (hasDispatchEvidence(report) || receiptRows(report).some(hasDispatchEvidence))
+              if (unsent.size === keys.length && !conflictingReceipt) {
                 await this.options.store.recordNoSend(id)
                 const run = await this.options.store.load(id)
                 if (run === undefined) throw new GenerationWatchOwnershipConflict()

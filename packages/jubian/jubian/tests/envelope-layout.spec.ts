@@ -97,14 +97,28 @@ describe('JubianClient unreadable-response diagnostics', () => {
     const thrown = await client(async () => new Response(`gateway said no: ${TOKEN}`, { status: 200 }))
       .request({ method: 'GET', path: '/one' }).catch((error: unknown) => error)
     expect((thrown as Error).message).toContain('body is not JSON')
-    expect((thrown as Error).message).toContain('excerpt')
+    expect((thrown as Error).message).toContain('sha256_prefix=')
+    expect((thrown as Error).message).not.toContain('gateway said no')
     expect((thrown as Error).message).not.toContain(TOKEN)
   })
 
-  it('describes an undecodable body by length and hex prefix', async () => {
+  it('describes an undecodable body without disclosing any response bytes', async () => {
     const thrown = await client(async () => new Response(new Uint8Array([0xff, 0xfe, 0x00, 0x41]), { status: 200 }))
       .request({ method: 'GET', path: '/one' }).catch((error: unknown) => error)
-    expect((thrown as Error).message).toContain('body is not strict UTF-8: 4 bytes, first 16 bytes hex ff fe 00 41')
+    expect((thrown as Error).message).toContain('body is not strict UTF-8: 4 bytes; NUL; byte_offset=2')
+    expect((thrown as Error).message).not.toContain('ff fe')
+  })
+
+  it.each([
+    ['/aigc/storyboard/12345?private=1', '<!DOCTYPE html><html>private login</html>', '/aigc/storyboard/:id', 'HTML'],
+    ['/aigc/script/list?pageNum=1', '{"private":"中\0', '/aigc/script/list', 'NUL; byte_offset=15'],
+    ['/private/12345', '{"private":"short', '', 'sha256_prefix='],
+  ])('identifies an unreadable remote reply without values or query parameters: %s', async (path, body, route, problem) => {
+    const thrown = await client(async () => new Response(body)).request({ method: 'GET', path }).catch((error: unknown) => error)
+    expect(thrown).toMatchObject({ code: 'CONTRACT_CHANGED', responseEvidence: { httpStatus: 200, applicationCode: null } })
+    expect(String(thrown)).toContain(('Jubian HTTP 200 GET ' + route).trimEnd() + ': body is not JSON')
+    expect(String(thrown)).toContain(problem)
+    expect(String(thrown)).not.toMatch(/private|12345|pageNum|login|repeat the call|JUBIAN_LEDGER/)
   })
 
   it('keeps a credential-named field out of the description of a rejected payload', async () => {

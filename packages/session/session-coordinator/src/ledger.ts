@@ -12,12 +12,14 @@ const status = z.enum(['dispatching', 'reconciling', 'accepted', 'running', 'fin
 const report = z.object({
   outcome: z.enum(['completed', 'blocked', 'needs-input', 'failed']), summary: z.string(),
   files: z.array(z.object({ path: z.string(), description: z.string().optional() })),
+  candidate: z.strictObject({ video: z.string().min(1), draft: z.string().min(1) }).optional(),
   throughSeq: z.number().int().nonnegative(),
 })
 const assignment = z.object({
   revision: z.number().int().positive(), key: z.string().min(1), requestHash: z.string().regex(/^[a-f0-9]{64}$/u),
   instructions: z.string().min(1),
   reason: z.string().min(1), sourceSeq: z.number().int().nonnegative(), unattendedProduction: z.literal(true).optional(),
+  humanReview: z.strictObject({ project: z.number().int().positive(), episode: z.number().int().positive() }).optional(),
   production: scheduledSchema.optional(),
   reconciliation: z.object({ throughSeq: z.number().int().nonnegative(), humanSeq: z.number().int().nonnegative(),
     humanMessageId: z.string().transform(value => brandString<MessageId>(value)) }).optional(),

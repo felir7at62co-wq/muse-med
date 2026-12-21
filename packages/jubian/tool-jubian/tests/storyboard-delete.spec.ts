@@ -321,7 +321,8 @@ it.each(['transport', 'ledger-io'] as const)('retains an unknown target claim wh
   }
   expect(await apply(plan)).toMatchObject({ status: 'partial', items: [
     { storyboard_id: 1, status: 'still_present', response_status: 'unknown', verified_readback: false,
-      error: failure === 'transport' ? 'NETWORK_ERROR' : 'REQUEST_OR_READBACK_FAILED' },
+      error: failure === 'transport' ? 'NETWORK_ERROR' : 'REQUEST_OR_READBACK_FAILED',
+      ...(failure === 'ledger-io' ? { ledger_error: { code: 'JUBIAN_LEDGER_INTEGRITY', write_started: false } } : {}) },
     { storyboard_id: 2, status: 'not_attempted' },
   ] })
   expect(deletes).toEqual([])
