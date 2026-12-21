@@ -9,6 +9,8 @@ description: 仿真人剧变流水线公共能力：项目结构、唯一状态�
 
 恢复已冻结的视频预览时，用 `jubian_storyboard check_video_scope` 只读核对当前会话的制作范围。传每份预览的原 `preview_path` 和 `idempotency_key`，同一项目的多张卡可一次传入 `video_previews`。把历史回执用作已有进度和原请求键的依据。`covered` 说明当前制作指令覆盖此包，继续核对原订单、实时估价和预算，再按原键提交。
 
+若收到 `status: unavailable` 和 `scope_recovery.reason: quote_missing`，用同规格模型价格或可比的已结算原单补齐逐卡 `estimated_cost_cny` 及 `estimate_basis`，再用原预览和原键重新核对。该回执不授予权限、没有 `checked_ref`，无需请用户填写价格或再次确认。
+
 用户已点名多张卡时按原清单一次提交，不要求逐张重发。复刻计划中有试做要求时只提交试做范围。「继续」沿用当前范围。`needs_confirmation` 时在范围内汇总确认。用户说「改好的四张卡生成视频」时，先核对本次改好的卡号，收齐四张冻结预览。缺项先免费准备。`not_covered` 的原因提示整批确认时，用 `submit_video_batch` 一次传齐原预览和原键，由用户在同一个确认框核对卡号、集数和预计费用。其余 `not_covered` 或 `unavailable` 按具体原因处理。仅告知改好、要求只预览或要求停止时，保留预览，不提交。
 
 计费提交被范围、权限、预算或预检拦下时，保留原预览、原键和原因。已受理、超时或结果未知的项目先用原键走 `reconcile_video` 或查原单。需要工具时先用 `tool_search` 查当前定义；远端改卡与付费操作都调用对应的 Muse 工具，包括 `run_code` 中的 `tools.jubian_storyboard`。不得用终端、脚本、浏览器或供应商 API 替代受阻操作，也不得为同一待核任务换 key。全权限和无人值守仍按本轮用户给定的制作范围及预算执行，受阻期间可继续独立且已获授权的工作。

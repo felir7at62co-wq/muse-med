@@ -1,9 +1,9 @@
 import { nativeEpisodeScope } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 import { boardContext } from './board-context.ts'
-import { conditionalDispatch } from './episode-order.ts'
+import { conditionalDispatch, isOrder } from './episode-order.ts'
 import { inventoryVideoPack } from './native.ts'
-import { operatorBoundary, operatorParts, type operatorSelection } from './operator-boundary.ts'
+import { operatorBoundary, operatorParts, separateHdWork, type operatorSelection } from './operator-boundary.ts'
 import { orderedCards } from './ordered-cards.ts'
 
 export { boardContext }
@@ -32,6 +32,8 @@ export const boardEvidence = z.strictObject({
   mention: z.literal(true).optional(),
   partialEpisode: z.literal(true).optional(),
   checkQuantity: z.literal(true).optional(),
+  completePrefix: z.literal(true).optional(),
+  numberedInventory: z.literal(true).optional(),
   choice: z.strictObject({ source: z.string().min(1), objects }).optional(),
   spendingRound: z.string().min(1).optional(),
 })
@@ -80,6 +82,8 @@ const declaredEnds = new RegExp(endpointNames.source
   + /(?:(?:也|都|要)*(?:包括|包含|要|算上|算)(?:在内)?|(?:分别)?是(?:首尾|[两2]端|起止集))$/.source, 'u')
 const labelWithProduct = /(?<=只|仅|就)(制作|生成|做|拍)(\d+集)(?=的?(?:正片|成片|视频))/u
 const enumerated = /^([^\d]*?)((?:第?\d+[、和与及]){1,8}第?\d+)([两二三四五六七八九])集([^\d]*)$/u
+const prefixEpisodes = /前([1-9]\d{0,2})集/u
+const packInventory = /^(?:第?(?<episode>\d+)集|EP(?<ep>\d+))(?:的分镜)?(?:已经?|现在|目前)?(?:分|拆)(?:成|为|了)(?<size>\d+)(?:个)?(?:分包|视频包|包)了?$/iu
 
 function pointList({ groups, rest }: NonNullable<ReturnType<typeof operatorParts.groupsOf>>): Point[] {
   return groups.map(({ joined, ...group }, index) => {
@@ -343,6 +347,12 @@ function roleOfEpisode(rest: string, personal: boolean) {
     || /我|谁|说|问|听|让|叫|请|要求|希望|想|如果|等|不|否|未|别再|先|再|才|当|要|审批|确认|审核|视频|成片|剧变|平台|直接|现在|马上|开拍|提交|生成|制作|暂|只|仅|都|全部/u.test(name)) return
   return false
 }
+
+const trailingAssignment = /^(?:后面|后边|后续|往后)(?:的)?(?:集|几集|部分)?(?:都)?/u
+function delegatesLaterEpisodes(text: string) {
+  const rest = text.replace(trailingAssignment, '◉')
+  return rest !== text && roleOfEpisode(rest, false) === false
+}
 const otherOwner = /[他她](?:们)?的(?:那份|部分)?|[那这]1?集|它/u
 const holdAssigned = /(?:就|先|暂时)*(?:别|不要|不用|不)(?:再)?(?:碰|动|处理|管|做|拍)/u
 const skipAssigned = /(?:就|先|直接|暂时)?跳过去?/u
@@ -416,14 +426,18 @@ interface Assignments {
  */
 export function splitAssignments(input: string): Assignments | undefined {
   const conflict = { active: input, held: [] as Point[][], remaining: false, connected: true }
-  const divided = personalObject.test(input) && /(?:\d+集|EP\d+)/iu.test(input)
-  if (input.length > 2048 || /[◉◌◍◈◊“”"'‘’「」『』<>\x60@?]|\d\s+\d/u.test(input)) return divided ? conflict : undefined
+  const addressedEpisode = /(?:\d+集|EP\d+)/iu.test(input)
+  if (input.length > 2048 || /[◉◌◍◈◊“”"'‘’「」『』<>\x60@?]|\d\s+\d/u.test(input)) {
+    return personalObject.test(input) && addressedEpisode ? conflict : undefined
+  }
   const compact = input.replace(/[ \t]+/gu, '')
   const clauses = compact
     .replace(/(?:^|(?<=[,;。!\n]))(?:其中|另外)1(?:个?分?包|张卡片?)([^,;。!\n]+)[,;](?:具体|也就)?是([Pp]\d+|第\d+包)(?=[,;。!\n]|$)/gu,
       (original, predicate: string, name: string) => sidePredicate.test(predicate.replace(sideModifiers, '')) ? name + predicate : original)
     .split(/[,;。!\n]+/u).filter(Boolean)
-  const local = clauses.some(clause => ownEpisodes.test(clause))
+  const independent = clauses.filter(clause => !delegatesLaterEpisodes(clause))
+  const divided = independent.some(clause => personalObject.test(clause)) && addressedEpisode
+  const local = independent.some(clause => ownEpisodes.test(clause))
   if (clauses.length < 2) return divided && local && (responsibility.test(input) || /\d+集.+\d+集/u.test(input)) ? conflict : undefined
   const explicitEpisode = clauses.some(part => /(?:第?\d+集|EP\d+)/iu.test(part))
   const assignments = clauses.map((part) => {
@@ -437,7 +451,7 @@ export function splitAssignments(input: string): Assignments | undefined {
   const bare = assignments.some(entry => entry?.mine && 'inferred' in entry)
   if (bare && assignments.filter(Boolean).length < 2) return conflict
   const owned = assignments.flatMap(entry => entry?.mine ? entry.point.values : [])
-  const personal = clauses.some((part, index) => !assignments[index] && ownEpisodes.test(part))
+  const personal = clauses.some((part, index) => !assignments[index] && !delegatesLaterEpisodes(part) && ownEpisodes.test(part))
   const separated = assignments.some(entry => entry && !entry.mine)
   const scoped = personal || separated || owned.length > 0 && clauses.some((part, index) => !assignments[index]
     && /(?:\d+集|EP\d+)/iu.test(part))
@@ -451,6 +465,10 @@ export function splitAssignments(input: string): Assignments | undefined {
   let skip = 0
   for (const [index, part] of clauses.entries()) {
     if (index < skip) continue
+    if (delegatesLaterEpisodes(part)) {
+      active.push(part)
+      continue
+    }
     const assignment = assignments[index]
     if (scoped && assignment) {
       if (!assignment.mine) {
@@ -793,6 +811,7 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   let inquiry: Evidence['inquiry']
   let costRange: Point[] | undefined
   let pendingSubject = false, leadingAction = false, shared = false, explicitChoice = false, coordinates = true
+  let pendingTopic: string | undefined
   const clauses = settings.text.replace(/(?<=\d集)(?:起|开始)?[,;](?:一直|连续|持续)?(?:做到|跑到|到|至)(?=第?\d+集)/gu, '至')
     .replace(/从(第?\d+集)(拍|做|制作|生成)到(第?\d+集)/gu, '$2$1至$3')
     .replace(/(?:只)?从(第?\d+集)开始[,;](?:连续|一直)(拍|做|生成|制作)(视频|成片|正片)到(第?\d+集)/gu, '$2$1至$4$3')
@@ -817,6 +836,9 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   const inventoryInput = !explicitlyMissing && frames.some(frame => frame.inventoryInput)
   constraints.missing = explicitlyMissing || inventoryInput
   let otherHeld = false
+  let completePrefix: number | undefined
+  let declaredInventory: { episode: number; size: number } | undefined
+  let delegatedRange: Point | undefined
   for (const [index, frame] of frames.entries()) {
     if (frame.unchanged && !lastChoice && (previous.independent || previous.board || !executing
       || !subject.points.some(point => point.unit === 'episode' && !point.negative))) return
@@ -828,6 +850,24 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       subject.counts.push({ unit: 'selected', value: frame.previewCount })
     }
     if (!part) continue
+    if (delegatesLaterEpisodes(frame.raw)) {
+      const [range, extra] = subject.points
+      if (!executing || pendingSubject || delegatedRange || extra || range?.unit !== 'episode' || range.negative
+        || !range.whole || range.values.length < 2
+        || range.values.some((episode, offset) => episode !== Number(range.values[0]) + offset)) return
+      delegatedRange = range
+      continue
+    }
+    const inventory = packInventory.exec(frame.raw)?.groups
+    if (inventory) {
+      const episode = Number(inventory.episode ?? inventory.ep)
+      const size = Number(inventory.size)
+      if (declaredInventory || executing || subject.points.length || subject.counts.length
+        || !Number.isSafeInteger(episode) || episode < 1 || episode > 9999
+        || !Number.isSafeInteger(size) || size < 1) return
+      declaredInventory = { episode, size }
+      continue
+    }
     const context = frame.note
     if (context === 'workflow') continue
     if (boardContext.otherEpisode.test(part)) {
@@ -1049,6 +1089,14 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       continue
     }
     if (conditionalDispatch(part)) return
+    const prefix = !executing && !subject.points.length && prefixEpisodes.exec(part)
+    const lead = prefix ? part.slice(0, prefix.index) : ''
+    if (prefix && (isOrder(lead, '', 0) || isOrder(lead, ''))) {
+      const size = Number(prefix[1])
+      if (completePrefix || subject.counts.length || size < 1 || size > 500) return
+      completePrefix = size
+      part = lead + (size === 1 ? '第1集' : '第1集至第' + String(size) + '集') + part.slice(prefix.index + prefix[0].length)
+    }
     const parsed = locate(part.replace(/^目前(?=第?\d+集)/u, '')
       .replace(/(从第?\d+集?(?:到|至)第?\d+集)收尾$/u, '$1'), subject, singular)
     if (!parsed) return
@@ -1140,6 +1188,8 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       } else replacement = added
     }
     if (role === 'execute') {
+      if (pendingSubject && pendingTopic && !subjects && (!referenced || /它们?|[这那]些/u.test(rest))
+        && operatorParts.unverifiedProductReference(pendingTopic, boardContext.assignment(rest))) return
       if (executing && subjects && narrowedAction.test(frame.raw) && subject.points.some(point => !point.negative)) {
         if (amended || previousSelection || declaration || pendingSubject || selecting || !rangesFor(subject)) return
         declaration = { points: subject.points.splice(0), counts: subject.counts.splice(0, countStart) }
@@ -1167,7 +1217,10 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       const narrowing = executing && !pendingSubject && subject.points.at(-1)?.whole
         && groups.every(group => group.unit !== 'episode')
       const trailingEpisode = executing && rest === '◉' && subject.points.length && subject.points.every(group => group.unit !== 'episode')
-      if (!leadingAction && !narrowing && !trailingEpisode) pendingSubject = true
+      if (!leadingAction && !narrowing && !trailingEpisode) {
+        pendingSubject = true
+        pendingTopic = scope ? undefined : rest
+      }
     }
     const label = groups.findLast(group => group.unit === 'episode')
     if (label && !label.negative && selecting && role === 'subject') explicitChoice = true
@@ -1196,6 +1249,16 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
     subject.points.push(...costRange)
   }
   const episodes = subject.points.filter(group => group.unit === 'episode' && !group.negative)
+  const [episode, pack, extra] = subject.points
+  if (completePrefix !== undefined && (!executing || pack || episode?.unit !== 'episode' || episode.negative || !episode.whole
+    || episode.values.length !== completePrefix || episode.values.some((value, offset) => value !== offset + 1))) return
+  if (delegatedRange && (episode !== delegatedRange || pack || declaration || previousSelection)) return
+  if (declaredInventory) {
+    if (!executing || episode?.unit !== 'episode' || episode.negative || episode.values.length !== 1
+      || episode.values[0] !== declaredInventory.episode || !pack || extra || pack.unit !== 'pack' || pack.negative
+      || pack.values.some(value => value > declaredInventory.size) || subject.counts.length || declaration || previousSelection) return
+    subject.counts.push({ unit: 'inventory', value: declaredInventory.size })
+  }
   if (otherHeld && (episodes.length !== 1 || episodes[0]?.values.length !== 1)) return
   if (reconcile && !constraints.missing) return
   if (remainderHeld && !episodes.length && !lastChoice) return
@@ -1224,6 +1287,7 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   }
   if (numbered && (episodes.length !== 1 || episodes[0]?.values.length !== 1 || referenced)) return
   const result: Evidence = { source, mode: 'execute', objects: subject, terms: constraints, ...(numbered ? { checkQuantity: true } : {}),
+    ...(completePrefix === undefined ? {} : { completePrefix: true }), ...(declaredInventory ? { numberedInventory: true } : {}),
     ...(inventoryInput ? { inventoryInput: true } : {}) }
   if (declaration) {
     if (previousSelection || complement || previous.independent || amended && subject.points.length) return
@@ -1247,6 +1311,22 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   }
   result.choice = { source: previous.round, objects: lastChoice }
   return result
+}
+
+/**
+ * Recover an independent production command when a separate HD assignment is clear.
+ * @param input - The complete normalized native user instruction.
+ * @param source - The current user event ID.
+ * @returns Production evidence and its clause text, or no candidate if targets conflict.
+ */
+export function postProductionOrder(input: string, source: string): { order: Evidence; production: string } | undefined {
+  const split = separateHdWork(input)
+  if (!split || /重新|重拍|重做|重制|继续|照旧|原范围|恢复/u.test(split.remaining)) return
+  const order = boardRequest(split.remaining, source, { round: null })
+  if (order?.mode !== 'execute' || order.choice
+    || order.objects.points.some(point => point.unit === 'episode' && !point.negative
+      && point.values.some(episode => split.reserved.has(episode)))) return
+  return { order, production: split.remaining }
 }
 
 /**
@@ -1434,7 +1514,7 @@ export function resolveBoard(request: Evidence, owner: string, script: number,
       ? priorSlices.map(row => ({ episode: row.episode, restrictions: [], whole: false }))
       : rangesFor(subject, inherited)
     if (!ranges) return
-    const inWaves = !request.choice && ranges.length > 1
+    const inWaves = !request.choice && !request.completePrefix && ranges.length > 1
       && subject.counts.every(term => term.unit === 'episode' || term.unit === 'each')
     const slices: Boundary['slices'] = []
     let total = 0, selected = 0
@@ -1458,6 +1538,8 @@ export function resolveBoard(request: Evidence, owner: string, script: number,
         const label = titles.get(card)
         if (label?.episode === episode && label.pack) packs.set(label.pack, index + 1)
       }
+      if (request.numberedInventory && (packs.size !== cards.length
+        || cards.some((_, index) => !packs.has(index + 1)))) return
       const ords = ordinals(range, cards, packs)
       const before = priorSlices?.find(row => row.episode === episode)
       if (!ords || priorSlices && !before) return

@@ -21,6 +21,50 @@ const modifier = new RegExp([
   /\b(?:please|just|now|only|for me|automatically|video|videos)\b/.source,
 ].join('|'), 'iyu')
 
+/** Terms that may surround an independently resolved video production target. */
+export const productionFrameTerms = {
+  scope: /仅限?|只限?|就|全部|全都|所有|每集|各自?|都|整集/u,
+  manner: /直接|立即|立刻|尽快|现在|马上|正式|这次|这回|本次|本轮|先/u,
+  request: /请|麻烦|帮忙|帮我/u,
+  link: /[把将为给、与和及跟里的中_-]/u,
+  closing: /吧|就行|即可/u,
+}
+
+/** Dispatch words whose surrounding action and destination still require validation. */
+export const productionDispatch = new RegExp(
+  /(?:派发|下发|投递?|提交|送交|送|推|放|交|插入)(?:出去)?/.source + '|'
+  + /发起|下达|派出?去?|发出?去?|启动|开跑|开工|开始跑|(?<!1|看|等|(?<!直)接)下(?!班|次|1|轮|午|单)/u.source, 'u')
+/** The supported provider or generation-queue destination after a dispatch. */
+export const productionDestination = /^(?:出去|去)?(?:到|进|给|至|往|去|上|入(?=(?:视频)?生成队列))(?:剧变|(?=(?:视频)?生成队列))/u
+/** A statement that source material is ready, independent of any instruction to submit. */
+export const preparedMaterialState = /(?:已(?:经)?|都|早已)*(?:做|写|备|准备|建|排)好(?:了)?/u
+/** Directional endings that may follow an already recognized video task. */
+export const productionTaskDirection = /^(?:上去|出去|进去|过去)(?=$|吧|即可|就行|就好)/u
+/** A closing phrase that limits a request to the action already stated. */
+export const requestSufficiency = /(?:就(?:好|行|够|可以)|(?:即|便)可)了?[吧啦呀啊]?[。!]?$/u
+
+const objectFrameToken = new RegExp([
+  productionFrameTerms.scope.source, productionFrameTerms.manner.source, productionFrameTerms.request.source,
+  /今天|接下来|统一|集体|分(?:开|批|别)|[1一]起|(?:每|逐)(?:张|包|卡片?)/.source,
+  /[把将、与和及跟]|[◉◌]的?|[\s_-]+/.source,
+  modifier.source,
+].join('|'), 'iuy')
+
+/**
+ * Check the words joining a production action to a known operand.
+ * @param text - The remaining words around an independently resolved operand.
+ * @returns Whether the full text consists of known modifiers or resolved operands.
+ */
+export function productionObjectFrame(text: string): boolean {
+  let offset = 0
+  while (offset < text.length) {
+    objectFrameToken.lastIndex = offset
+    if (!objectFrameToken.test(text)) return false
+    offset = objectFrameToken.lastIndex
+  }
+  return true
+}
+
 /**
  * Validate the complete predicate around an independently identified object.
  * @param prefix - Original words before the object.

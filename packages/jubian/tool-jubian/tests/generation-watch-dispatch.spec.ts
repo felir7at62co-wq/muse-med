@@ -6,7 +6,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { createRequire, syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, relative, sep } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { randomInt, randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { modelSelectionProjectionDefinition } from '@deepseek-ai/dsh-agent'
@@ -22,6 +23,7 @@ import Tools from '@deepseek-ai/dsh-tools'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import * as Present from '@deepseek-ai/dsh-tool-present'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { COVERAGE_TEST_TIMEOUT_ENV, parseCoverageTestTimeout } from '../../../../scripts/coverage-partitions.ts'
 import { createSessionTestController } from '../../../api/session-controller/tests/test-remote.ts'
@@ -67,22 +69,75 @@ function closeLoopback(server: Server) {
   })
 }
 
-async function listenForFetch(server: Server) {
-  for (let attempt = 1; ; attempt++) {
-    await once(server.listen(0, '127.0.0.1'), 'listening')
+async function listenForFetch(createFixtureServer: () => Server) {
+  const rejected: Server[] = []
+  let readyServer: Server | undefined
+  try {
+    for (let attempt = 1; ; attempt++) {
+      const server = createFixtureServer()
+      const port = rejected.length ? randomInt(49152, 65536) : 0
+      try { await once(server.listen(port, '127.0.0.1'), 'listening') }
+      catch (error) {
+        const collision = error instanceof Error && 'code' in error && (error.code === 'EADDRINUSE' || error.code === 'EACCES')
+        if (!port || attempt >= 3 || !collision) throw error
+        continue
+      }
+      try {
+        const address = server.address()
+        if (!address || typeof address === 'string') throw new Error('Missing local Jubian fixture port')
+        const origin = 'http://127.0.0.1:' + String(address.port)
+        const ready = await fetch(origin + '/fixture-ready', { method: 'HEAD', redirect: 'error' })
+        if (ready.status !== 204) throw new Error('Unexpected Jubian fixture readiness status: ' + String(ready.status))
+        readyServer = server
+        return { server, origin }
+      } catch (error) {
+        rejected.push(server)
+        if (attempt >= 3 || !(error instanceof TypeError && error.cause instanceof Error && error.cause.message === 'bad port')) {
+          throw error
+        }
+      }
+    }
+  } finally {
     try {
-      const address = server.address()
-      if (!address || typeof address === 'string') throw new Error('Missing local Jubian fixture port')
-      const origin = 'http://127.0.0.1:' + String(address.port)
-      const ready = await fetch(origin + '/fixture-ready', { method: 'HEAD', redirect: 'error' })
-      if (ready.status !== 204) throw new Error('Unexpected Jubian fixture readiness status: ' + String(ready.status))
-      return origin
+      await Promise.all(rejected.map(closeLoopback))
     } catch (error) {
-      await closeLoopback(server)
-      if (attempt >= 3 || !(error instanceof TypeError && error.cause instanceof Error && error.cause.message === 'bad port')) throw error
+      if (readyServer) await closeLoopback(readyServer)
+      throw error
     }
   }
 }
+
+it('keeps a Fetch-rejected fixture port occupied until a usable loopback server is ready', async () => {
+  const allocated: Server[] = []
+  const originalFetch = globalThis.fetch
+  let first = true
+  const fetchProbe = vi.spyOn(globalThis, 'fetch').mockImplementation((request, init) => {
+    if (first) {
+      first = false
+      return Promise.reject(new TypeError('fetch failed', { cause: new Error('bad port') }))
+    }
+    expect(allocated[0]?.listening).toBe(true)
+    return originalFetch(request, init)
+  })
+  let readyServer: Server | undefined
+  try {
+    const fixture = await listenForFetch(() => {
+      const server = createServer((_request, response) => response.writeHead(204).end())
+      allocated.push(server)
+      return server
+    })
+    readyServer = fixture.server
+    expect(allocated.length).toBeGreaterThan(1)
+    expect(allocated[0]?.listening).toBe(false)
+    const port = Number(new URL(fixture.origin).port)
+    expect(port).toBeGreaterThanOrEqual(49152)
+    expect(port).toBeLessThan(65536)
+    expect((await originalFetch(fixture.origin + '/fixture-ready', { method: 'HEAD' })).status).toBe(204)
+  } finally {
+    fetchProbe.mockRestore()
+    if (readyServer) await closeLoopback(readyServer)
+  }
+})
 
 async function host(options: {
   sourceVerification?: boolean
@@ -202,11 +257,11 @@ async function host(options: {
         response.writeHead(500).end(String(error))
       }
     }
-    const server = createServer((request, response) => {
+    const { server, origin } = await listenForFetch(() => createServer((request, response) => {
       if (request.method === 'HEAD' && request.url === '/fixture-ready') response.writeHead(204).end()
       else void serve(request, response)
-    })
-    baseUrl = await listenForFetch(server)
+    }))
+    baseUrl = origin
     resources.restoreTransport = () => closeLoopback(server)
   } else {
     const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
@@ -513,6 +568,44 @@ it('restores a narrowed episode ceiling across status and delivery follow-ups wi
   expect(f.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
 })
 
+it('explains local action records without promoting a replay or sending a paid request', async () => {
+  const fixture = await host({ ...completeFirstEpisode, humanRequest: '第一集分镜都准备好了，只提交EP01-P2生成视频。' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const item = await freezeForSubmit(fixture, 202)
+  const inspect = async () => (await fixture.invoke({ method: 'check_video_scope', ...item,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [202] },
+    estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })).value
+  const directory = join(fixture.ledger.root, 'video-episode-contexts')
+  const files = (await readdir(directory)).filter(name => name.endsWith('.active'))
+  expect(files).toHaveLength(1)
+  const file = join(directory, files[0]!)
+  const expectIssue = async (reason: string) => {
+    const result = await inspect()
+    expect(result).toMatchObject({ put_sent: false, items: [{
+      status: 'not_covered', scope_feedback: { kind: reason, grants_approval: false },
+    }], scope_recovery: { reason, layer: 'muse_local', paid_provider_decision: 'not_requested',
+      grants_approval: false, clarification: 'none_from_this_result' } })
+    const serialized = JSON.stringify(result)
+    expect(serialized).not.toContain('checked_ref')
+    expect(serialized).not.toContain(file)
+  }
+  const valid = await inspect()
+  expect(valid).toMatchObject({ items: [{ status: 'covered' }] })
+  await rename(file, file + '.saved')
+  await expectIssue('action_record_missing')
+  await writeFile(file, '')
+  await expectIssue('action_record_inactive')
+  await writeFile(file, '0'.repeat(64))
+  await expectIssue('action_record_mismatch')
+  await rename(file, file + '.different')
+  await mkdir(file)
+  await expectIssue('action_record_unreadable')
+  expect(ask).not.toHaveBeenCalled()
+  expect(await fixture.ledger.records()).toHaveLength(0)
+  expect(fixture.requests.filter(call => call.method === 'PUT')).toHaveLength(0)
+})
+
 it('shows the requested episode budget when inspecting an authorized preview without submitting it', async () => {
   const f = await host({ recorded: false, requireVideoIntent: true, humanRequest: '按定稿剧本制作第9集，每集预算30元' })
   const check = await f.invoke({ method: 'check_video_scope', preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey })
@@ -806,6 +899,27 @@ async function freezeForSubmit(f: Awaited<ReturnType<typeof host>>, storyboardId
   expect(reply.isError, JSON.stringify(reply.content)).toBe(false)
   const plan = reply.value as typeof f.plan
   return { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+}
+
+function queuePreviewReview(fixture: Awaited<ReturnType<typeof host>>,
+  responses: ConstructorParameters<typeof MockAdapter>[0], id: number, show = true, extraPath?: string) {
+  let frozen: Awaited<ReturnType<typeof freezeForSubmit>> | undefined
+  responses.push(toolCallResponse('review-prepare', 'jubian_storyboard',
+    { method: 'prepare_video', storyboard_id: id, project_dir: fixture.root }), (options) => {
+    const response = options.messages.findLast(message => message.role === 'tool')
+    if (!response) throw new Error('Fixture expected a native prepared result')
+    const plan = returnedPayload(response) as typeof fixture.plan
+    frozen = { preview_path: plan.preview_path, idempotency_key: plan.idempotencyKey }
+    const files = [{ path: frozen.preview_path, description: '免费待审预览' }]
+    if (extraPath) files.push({ path: extraPath, description: '另一份待审预览' })
+    return show ? toolCallResponse('review-show', 'present', { files })
+      : textResponse('已准备文件，未展示。')
+  })
+  if (show) responses.push(textResponse('只展示免费待审预览。'))
+  return () => {
+    if (!frozen) throw new Error('Fixture did not prepare the original preview')
+    return frozen
+  }
 }
 
 it.each([
@@ -1185,6 +1299,851 @@ it.each([
 const scopeCanvas = { recorded: false, requireVideoIntent: true, sharedCanvas: true, loopback: true, videoBatchMaxItems: 3,
   canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP11-P3' } }
 
+async function postProductionFixture() {
+  const fixture = await host({ ...scopeCanvas, videoBatchMaxItems: 4, referenceModel: true, humanRequest: '只准备预览，不提交。',
+    canvasTitles: { 201: 'EP07-P1', 202: 'EP07-P2', 203: 'EP08-P1', 204: 'EP08-P2' },
+    placements: {
+      201: { episodeId: 707, episodeCount: 7, sortOrder: 1 }, 202: { episodeId: 707, episodeCount: 7, sortOrder: 2 },
+      203: { episodeId: 808, episodeCount: 8, sortOrder: 1 }, 204: { episodeId: 808, episodeCount: 8, sortOrder: 2 },
+    } })
+  const cards = [201, 202, 203, 204]
+  const priced: { card: number; preview: PricedPreview }[] = []
+  for (const card of cards) {
+    const preview = { ...await freezeForSubmit(fixture, card), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+    priced.push({ card, preview })
+  }
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope',
+    video_previews: priced.map(({ preview }) => preview),
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: cards.filter(id => !include.includes(id)) } })
+  const submit = (include: number[], actions?: { checked_ref: string }) => fixture.invoke({ method: 'submit_video_batch',
+    video_previews: priced.filter(({ card }) => include.includes(card)).map(({ preview }) => preview), ...(actions ? { actions } : {}) })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  return { fixture, say, check, submit, ask }
+}
+
+it.each([
+  { text: '先生成第七集的视频，高清那一步我自己负责。' },
+  { text: '第7集直接生成视频，我负责后续转高清。' },
+  { text: '第7集视频现在就开始生成，后面不需要转高清。' },
+  { text: '第7集直接生成视频；第8集只把已有视频转高清。' },
+  { text: '第7集按剧本生成视频，第8集我负责转高清。' },
+  { text: '帮我做第7集的视频。第8集的成片已经有了，只转高清。' },
+  { text: '第八集的旧片只转高清；请制作第七集的视频。' },
+  { text: '第七集直接生成视频我负责后续转高清' },
+  { text: '按剧本生成第7集的视频；我负责把每个镜头升高清。' },
+  { text: '第8集的现有回片由我升高清。第7集请生成视频。' },
+  { text: '按剧本生成第7集视频；这批成片转高清交给后期同事。' },
+  { text: '直接生成第7集视频；后续我来把所有成片和每个镜头转高清。' },
+  { text: '第7集生成视频，本集最多1.00元；我负责后续转高清。' },
+  { text: '第7集只生成P2的视频，P1不要做。后期转高清由我负责。', only: [202] },
+])('MED-045 dispatches the original production without buying post-production: $text', async ({ text, only = [201, 202] }) => {
+  const { fixture, say, check, submit, ask } = await postProductionFixture()
+  await say(text)
+  const result = (await check(only)).value as { actions?: { checked_ref: string } } | undefined
+  expect(result).toMatchObject({ put_sent: false, items: only.map(id => ({ storyboard_id: id, status: 'covered' })) })
+  expect(result?.actions?.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
+  for (const outside of [[203], [...only, 204]]) {
+    expect((await check(outside)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  }
+  if (only.length === 1) expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual([])
+  await submit(only, result?.actions)
+  await submit(only, result?.actions)
+  expect([...fixture.paidWrites].sort((left, right) => left - right)).toEqual(only)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { steps: ['第7集我自己负责生成，高清环节由我负责。'] },
+  { steps: ['先把第8集已有视频转高清，再生成第7集视频。'] },
+  { steps: ['第7集的视频先生成，第8集先不生成，我只要高清。'] },
+  { steps: ['第8集用现有的视频做高清，第7集给我重新生成视频。'] },
+  { steps: ['第7和8集生成视频，第8集只转已有视频。'], mixed: true },
+  { steps: ['第7集生成视频，本集最多0.99元；我负责后续转高清。'] },
+  { steps: ['转去其他项目生成第7集视频，后期高清由我负责。'] },
+  { steps: ['如果审批通过，生成第7集视频，之后我负责转高清。'] },
+  { steps: ['第7集的视频由我做，别下单；所有成片交给同事转高清。'] },
+  { steps: ['先审第7集才生成视频；所有成片的高清留给我。'] },
+  { steps: ['同事说，生成第7集视频，后来由他负责高清。'] },
+  { steps: ['第7集只转高清，其余先不生成。'] },
+  { steps: ['生成第7集视频，高清环节我负责。', '暂停全部制作。', '后期高清我自己处理。'] },
+])('MED-045 does not infer a fresh purchase from a hold, ambiguity or delegated step: $steps', async ({ steps, mixed }) => {
+  const { fixture, say, check, submit, ask } = await postProductionFixture()
+  for (const text of steps) await say(text)
+  const selected = mixed ? [201, 203] : [201, 202]
+  expect((await check(selected)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  await submit(selected)
+  expect(fixture.paidWrites).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-045 keeps an existing exact-preview question distinct from paid approval', async () => {
+  const { fixture, say, check, submit, ask } = await postProductionFixture()
+  await say('生成第7集视频，画面全部转高清。')
+  const result = (await check([201, 202])).value as { actions?: { checked_ref: string } } | undefined
+  expect(result).toMatchObject({ put_sent: false, scope_recovery: { reason: 'confirmation_pending', grants_approval: false } })
+  expect(fixture.paidWrites).toEqual([])
+  await submit([201, 202], result?.actions)
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it('MED-045 invalidates the mixed-stage receipt on a later pause without buying another action', async () => {
+  const { fixture, say, check, submit, ask } = await postProductionFixture()
+  await say('第7集生成视频；第8集的旧片只转高清。')
+  const result = (await check([201, 202])).value as { actions?: { checked_ref: string } } | undefined
+  expect(result?.actions?.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
+  await say('第7集先不拍了；第8集仍然只转已有视频。')
+  expect((await check([201, 202])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await submit([201, 202], result?.actions)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { steps: ['请把第7集的已有视频全部转高清。'] },
+  { steps: ['全部暂停，等我重新安排。', '只把第7集的原成片升高清。'] },
+  { steps: ['切到剧变项目2719，只把第7集的现有回片做高清。'] },
+  { steps: ['请对第七集已采用的正片升高清。'] },
+  { steps: ['第7集已经有成片了，只转高清。'] },
+  { steps: ['第7集成片已经生成，只把第7集的视频转高清。'] },
+  { steps: ['现在全部暂停。', '第7集成片已经出了，只把它升高清。'] },
+  { steps: ['第7集此前出过片，这次只做高清。'], preparedOnly: true },
+  { steps: ['全部暂停。', '第7集以前出过片，本轮只转高清。'] },
+  { steps: ['第7集只转高清。'], preparedOnly: true },
+  { steps: ['改到项目2709生成第7集视频。'], reason: 'project_unverified' },
+  { steps: ['转去其他项目生成第7集视频。'], reason: 'project_unverified', preparedOnly: true },
+  { steps: ['本项目第7集原来计划生成视频，改到项目2709生成第7集视频。'], reason: 'project_unverified' },
+])('MED-042 does not offer wrong generation: $steps', async ({ steps, reason = 'upscale_only', preparedOnly }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: preparedOnly ? '准备第7集预览。' : '生成第7集视频。',
+    canvasTitles: { 201: 'EP07-P1', 202: 'EP07-P2' },
+    placements: { 201: { episodeId: 707, episodeCount: 7, sortOrder: 1 }, 202: { episodeId: 707, episodeCount: 7, sortOrder: 2 } } })
+  const video_previews: PricedPreview[] = []
+  for (const id of [201, 202]) {
+    video_previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  }
+  const asked: string[] = []
+  const ask = vi.fn(async ({ questions }: { questions: { id: string }[] }) => {
+    asked.push(...questions.map(question => question.id))
+    return { answers: [{ selected: ['仅保留预览'] }] }
+  })
+  fixture.ctx.provide('userQuestions', { ask })
+  for (const text of steps) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const checked = await fixture.invoke({ method: 'check_video_scope', video_previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201, 202] } })
+  const legacy = await fixture.invoke({ method: 'check_video_scope', video_previews })
+  const submitted = await fixture.invoke({ method: 'submit_video_batch', video_previews })
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(asked).toEqual([])
+  for (const attempt of [checked, legacy]) {
+    expect(attempt.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect(attempt.value).toMatchObject({ put_sent: false, scope_recovery: { reason, grants_approval: false } })
+    if (reason === 'upscale_only') expect(JSON.stringify(attempt.value)).toContain('upscale')
+  }
+  expect(submitted.isError).toBe(true)
+})
+
+it.each([2708, 2709])('MED-042 keeps the existing confirmation path in its addressed project %s', async (projectId) => {
+  const fixture = await host({ ...scopeCanvas, projectId, humanRequest: '准备第7集预览。',
+    canvasTitles: { 201: 'EP07-P1', 202: 'EP07-P2' },
+    placements: { 201: { episodeId: 707, episodeCount: 7, sortOrder: 1 }, 202: { episodeId: 707, episodeCount: 7, sortOrder: 2 } } })
+  const video_previews: PricedPreview[] = []
+  for (const id of [201, 202]) {
+    video_previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  }
+  fixture.agent.followup(createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text: `改到项目${projectId}生成第7集视频。` }],
+  }))
+  await fixture.agent.whenIdle()
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const preflight = await fixture.invoke({ method: 'check_video_scope', video_previews })
+  expect(preflight.value).toMatchObject({ put_sent: false, scope_recovery: { reason: 'confirmation_pending' } })
+  await fixture.invoke({ method: 'submit_video_batch', video_previews })
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it.each([
+  '按剧本制作第1到34集视频，用 HappyWan 480p，全部转高清。',
+  '第7集先生成视频，之后再转高清。',
+])('MED-042 retains explicit generation followed by separate upscale work: %s', async (humanRequest) => {
+  const fixture = await host({ ...scopeCanvas, referenceModel: true, humanRequest,
+    canvasTitles: { 201: 'EP07-P1', 202: 'EP07-P2' },
+    placements: { 201: { episodeId: 707, episodeCount: 7, sortOrder: 1 }, 202: { episodeId: 707, episodeCount: 7, sortOrder: 2 } } })
+  const video_previews: PricedPreview[] = []
+  for (const id of [201, 202]) {
+    video_previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  }
+  const check = () => fixture.invoke({ method: 'check_video_scope', video_previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201, 202] } })
+  const initial = (await check()).value as { actions?: { checked_ref?: string } } | undefined
+  expect(initial).toMatchObject({ put_sent: false, items: [{ status: 'covered' }, { status: 'covered' }] })
+  expect(initial?.actions?.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
+  fixture.agent.followup(createUserMessage({
+    source: { kind: 'user' }, content: [{ type: 'text', text: '不打断你，只问当前进度。' }],
+  }))
+  await fixture.agent.whenIdle()
+  expect((await check()).value).toMatchObject({ items: [{ status: 'covered' }, { status: 'covered' }] })
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it.each([
+  { text: '先帮我做第七集视频。', selected: [201, 202, 203] },
+  { text: '先帮我做第七集视频就好。', selected: [201, 202, 203] },
+  { text: '麻烦制作第七集的成片就行。', selected: [201, 202, 203] },
+  { text: '只制作第七集的视频就够了。', selected: [201, 202, 203] },
+  { text: '同时做第七集和第九集的视频就行。', selected: [201, 202, 203, 204] },
+  { text: '第七集做视频就好，第九集同时也做视频就行。', selected: [201, 202, 203, 204] },
+  { text: '制作第七集P1和P3的成片就好，第九集先要报价。', selected: [201, 203] },
+  { text: '把第七集P1和P3做成视频就好，P1不要做。', selected: [203] },
+  { text: '第七集只做P1和P3的视频就行，P2不要做。', selected: [201, 203] },
+  { text: '请先做第七集第一包和第三包的视频即可。', selected: [201, 203] },
+  { text: '视频接下来给第七集生成。', selected: [201, 202, 203] },
+  { text: '第七集和第九集的片子分开做出来吧。', selected: [201, 202, 203, 204] },
+  { text: '第七集P2与第九集P1，一起制成正片。', selected: [202, 204] },
+  { text: '第七集的分镜卡，直接拿这些做成正片。', selected: [201, 202, 203] },
+  { text: '辛苦你现在把第七集P1的视频做出来。', selected: [201] },
+  { text: '我这边确定，现在发起第七集的视频制作。', selected: [201, 202, 203] },
+  { text: '我同意现在制作第七集，把视频任务交给剧变。', selected: [201, 202, 203] },
+  { text: '正式把第七集P2和第九集P1的成片做出来。', selected: [202, 204] },
+  { text: '视频本次正式启动生成第七集P2。', selected: [202] },
+  { text: '第七集的成片由你现在正式开始制作。', selected: [201, 202, 203] },
+  { text: '第七集的分镜卡，每张都给我做出片子。', selected: [201, 202, 203] },
+  { text: '第七集和第九集，全部统一提交到剧变制作。', selected: [201, 202, 203, 204] },
+  { text: '第七集P2与第九集P1，集体派发至剧变生成正片。', selected: [202, 204] },
+  { text: '就把第七集整集的视频投入生成队列。', selected: [201, 202, 203] },
+  { text: '第七集的成品现在开做。', selected: [201, 202, 203] },
+  { text: '视频要分批出第七集和第九集。', selected: [201, 202, 203, 204] },
+  { text: '第七集的视频先跑起来。', selected: [201, 202, 203] },
+  { text: '第七集P1的片子，辛苦你来负责制作。', selected: [201] },
+  { text: '第七集的每张分镜卡都做成片子。', selected: [201, 202, 203] },
+  { text: '生成第七集P2以及第九集P1的视频。', selected: [202, 204] },
+  { text: '第七集和第九集，把两集的每张卡做成视频。', selected: [201, 202, 203, 204] },
+  { text: '第七集P2以及第九集P1，交剧变出视频。', selected: [202, 204] },
+  { text: '第七集P2和第九集P1，把视频任务提交上去。', selected: [202, 204] },
+  { text: '第七集和第九集的分镜都送去跑视频。', selected: [201, 202, 203, 204] },
+  { text: '请单独把第七集P2的视频做出来。', selected: [202] },
+  { text: '现在只恢复第七集视频制作。', selected: [201, 202, 203] },
+  { text: '第七集接着第九集，按顺序把共两集的每张卡做成视频。', selected: [201, 202, 203, 204] },
+  { text: '第七集的P2、第九集的P1，一起交剧变出视频。', selected: [202, 204] },
+  { text: '第七集第二包，交剧变生成视频。', selected: [202] },
+  { text: '范围定在第七集P2，直接交剧变生成视频。', selected: [202] },
+  { text: '第七集的第二包，现在给剧变生成视频。', selected: [202] },
+  { text: '选定第七集第二包，一起交剧变出视频。', selected: [202] },
+  { text: '第七集的P2确认了，请交剧变生成视频。', selected: [202] },
+  { text: '第七集第二包确定了，直接交剧变出视频。', selected: [202] },
+  { text: '第七集P2准备好了，请交剧变生成视频。', selected: [202] },
+  { text: '本人选定第七集第二包，交剧变制作视频。', selected: [202] },
+  { text: '第七集P2和第九集P1都定好了，请交剧变生成视频。', selected: [202, 204] },
+  ...['先帮我做第七集视频封面就好。', '先帮我做第七集视频成本就好。', '先帮我做第七集视频策划就好。',
+    '先帮我做第七集视频说明就好。', '先帮我做第七集视频待审就好。', '先帮我做第七集视频字幕就好。',
+    '第七集视频只做文案就好。', '做第七集视频就好看。', '做第七集视频就行吗？', '做第七集视频就好，等我审了再提交。',
+    '同事说做第七集视频就好。', '同时做第七集或第九集的视频就行。', '第七集视频做好后才续第九集。',
+    '先估第七集视频多少钱就行。', '同时做第七集和第九集的视频封面。', '第七集和第九集的视频先报价就好。',
+    '聊聊做第七集视频就好。', '研究一下怎么制作第七集的视频就行。', '概述第七集P1的成片制作即可。',
+    '生成第七集P1的视频就好，第七集P1先别下单。', '第七集的分镜卡备注，直接拿这些做成正片。',
+    '视频明细接下来给第七集生成。', '第七集和第九集的片子细目分开做出来吧。',
+    '第七集P2与第九集P1，一起制成正片封套。', '辛苦你现在把第七集P1的视频旁白稿做出来。',
+    '问下我这边能否确定发起第七集的视频制作。', '请把这句抄进文档：现在发起第七集P1的成片制作。',
+    '把下面的内容摘录到笔记里：现在发起第七集的视频制作。',
+    '正式把第七集P2和第九集P1的成片索引做出来。', '视频标题本次正式启动生成第七集P2。',
+    '第七集的成片审读手册由你现在正式开始制作。', '第七集的分镜卡备注，每张都给我做出片子。',
+    '第七集和第九集的视频成片台账，全部统一提交到剧变制作。', '第七集P2与第九集P1，集体派发至剧变生成正片笔记。',
+    '就把第七集整集的视频概要投入生成队列。', '等我确认后，才把第七集的成片投入生成队列。',
+    '第七集的成品制作手册现在开做。', '视频发行目录要分批出第七集和第九集。',
+    '第七集的视频参数先跑起来。', '第七集的每张分镜卡备注都做成片子。',
+    '生成第七集P2以及第九集P1的视频封套。', '第七集和第九集，把三集的每张卡做成视频。',
+    '第七集P2与第九集P1，把两集的每张卡做成视频。', '第七集P2以及第九集P1，交剧变出视频片单。',
+    '第七集P2和第九集P1，把视频说明提交上去。', '第七集和第九集的分镜批注都送去跑视频。',
+    '请单独把第七集P2的视频梗概做出来。', '现在只恢复第七集视频制作参数。',
+    '第七集接着第九集，按顺序把共三集的每张卡做成视频。',
+    '第七集和第九集，照当前卡序将这三集的全部分镜卡做成正片。',
+    '第七集的P2、第九集的P1，一起交剧变出视频标题。', '第七集第二包先不做，交剧变生成视频。',
+    '范围定在第七集P2，交剧变生成视频报价记录。', '只定第七集第二包，等审批通过再交剧变生成视频。',
+    '选定第七集第二包，暂不提交。',
+    '第七集P2的标题确认了，请交剧变生成视频。', '第七集P2的素材定好了，请交剧变生成视频。',
+    '第七集P2的报名确定了，请交剧变生成视频。', '第七集P2的道具已选定，请交剧变生成视频。',
+    '第七集P2已确认，就核对一下。', '第七集P2准备好了，先给我看预览。',
+    '第七集P2准备好了，等我发话再交剧变生成视频。',
+    '第七集P2确认了，交剧变生成第九集P1的视频。',
+  ].map(text => ({ text, selected: [] })),
+])('MED-037 checks completed product objects without widening the chosen scope: $text', async ({ text, selected }) => {
+  const fixture = await host({ ...scopeCanvas, videoBatchMaxItems: 5, humanRequest: text,
+    canvasTitles: { 201: 'EP07-P1', 202: 'EP07-P2', 203: 'EP07-P3', 204: 'EP09-P1', 205: 'EP10-P1' },
+    placements: { 201: { episodeId: 707, episodeCount: 7, sortOrder: 1 }, 202: { episodeId: 707, episodeCount: 7, sortOrder: 2 },
+      203: { episodeId: 707, episodeCount: 7, sortOrder: 3 }, 204: { episodeId: 709, episodeCount: 9, sortOrder: 1 },
+      205: { episodeId: 710, episodeCount: 10, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const ids = [201, 202, 203, 204, 205]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)) } })
+  if (!selected.length) {
+    for (const selection of [[201], [202], [204], [201, 203], [202, 204], [201, 202, 203], [201, 202, 203, 204]]) {
+      const probe = await check(selection)
+      expect(probe.value ?? {}, JSON.stringify({ selection, response: probe.value })).not.toHaveProperty('actions.checked_ref')
+    }
+    const direct = await fixture.invoke({ method: 'submit_video', ...previews[0] })
+    expect(direct.value ?? {}).not.toHaveProperty('put_sent', true)
+    expect(await fixture.ledger.records()).toEqual([])
+  } else {
+    expect((await check([...selected, 205])).value).not.toHaveProperty('actions.checked_ref')
+    if (!selected.includes(202)) expect((await check([...selected, 202])).value).not.toHaveProperty('actions.checked_ref')
+    const reply = await check(selected)
+    expect(reply.value, JSON.stringify(reply.value ?? reply.content)).toHaveProperty('actions.checked_ref')
+    expect(reply.value).toHaveProperty('put_sent', false)
+    const video_previews = previews.filter((_, index) => selected.includes(ids[index]!))
+    const sent = await fixture.invoke({ method: 'submit_video_batch', video_previews, actions: (reply.value as { actions: unknown }).actions })
+    expect(sent.value, JSON.stringify(sent.value ?? sent.content)).toMatchObject({
+      results: selected.map(storyboard_id => ({ storyboard_id, put_sent: true })),
+    })
+  }
+  expect(fixture.paidWrites.toSorted()).toEqual(selected)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-037 a ready pack followed by a dispatch cannot sign a wrong pack or project', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集的P2确认了，请交剧变生成视频。' })
+  const video_previews: PricedPreview[] = []
+  for (const id of [202, 203]) video_previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const check = (script_id: number, selected: number, other: number) =>
+    fixture.invoke({ method: 'check_video_scope', video_previews,
+      actions: { operation: 'generate', script_id, include: [selected], exclude: [other] } })
+  expect((await check(fixture.board.scriptId + 1, 202, 203)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await check(fixture.board.scriptId, 203, 202)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await check(fixture.board.scriptId, 202, 203)).value).toHaveProperty('actions.checked_ref')
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it('MED-037 a paused asset upload cannot obtain a video receipt or confirmation', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第11集P2的视频。' })
+  const item = { ...await freezeForSubmit(fixture, 202), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  for (const text of ['全部暂停。', '麻烦给第11集P2上传这批角色资料到剧变。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const checked = await fixture.invoke({ method: 'check_video_scope', ...item,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [202] } })
+  expect(checked.value).not.toHaveProperty('actions.checked_ref')
+  const submitted = await fixture.invoke({ method: 'submit_video', ...item })
+  expect(submitted.value ?? {}).not.toHaveProperty('put_sent', true)
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-037 uploading assets for the later episode does not authorize either prepared pack', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第11集P1和第12集P1。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP12-P1', 203: 'EP12-P2' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 },
+      202: { episodeId: 712, episodeCount: 12, sortOrder: 1 }, 203: { episodeId: 712, episodeCount: 12, sortOrder: 2 } } })
+  const items: PricedPreview[] = []
+  for (const id of [202, 203]) items.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  for (const text of ['全部停止，等我重新安排。', '给第12集上传资产就好。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const checked = await fixture.invoke({ method: 'check_video_scope', video_previews: items,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [202, 203] } })
+  expect(checked.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  const implicit = await fixture.invoke({ method: 'submit_video_batch', video_previews: items })
+  expect(implicit.value ?? {}).not.toHaveProperty('put_sent', true)
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  { text: '把第十一集的视频都做出来。', accepted: true },
+  { text: '第十一集的视频，帮我都制作出来。', accepted: true },
+  { text: '第十一集的视频，把它们都做出来。', accepted: true },
+  { text: '第十一集的视频请制作。', accepted: true },
+  { text: '第十一集，全部生成视频。', accepted: true },
+  { text: '第十一集的视频由你接手并制作。', accepted: true },
+  { text: '第十一集的分镜，麻烦制作视频。', accepted: true },
+  { text: '生成第十一集视频，完成后提醒我。', accepted: true },
+  { text: '把第十一集的视频标题都做出来。', accepted: false },
+  { text: '第十一集的视频的缩略图都做出来。', accepted: false },
+  { text: '将第十一集的成片梗概制作出来。', accepted: false },
+  { text: '把第十一集的视频资料包弄一下，目录生成即可。', accepted: false },
+  { text: '把第十一集的视频生成凭证都做出来。', accepted: false },
+  { text: '第十一集的视频标题，那个都做出来。', accepted: false },
+  { text: '第十一集的视频的置顶留言，照这个全部制作出来。', accepted: false },
+  { text: '第十一集，视频校对清册做出来即可。', accepted: false },
+  { text: '第十一集的标题，把它们都做出来。', accepted: false },
+  { text: '第十一集标题，把它们都做出来。', accepted: false },
+  { text: '第十一集，标题给我做出来。', accepted: false },
+  { text: '第十一集的视频由你接手做一份简介。', accepted: false },
+  { text: '第十一集的视频，生成后提醒我。', accepted: false },
+  { text: '第十一集的视频，把它们的标题都做出来。', accepted: false },
+  { text: '第十一集的视频，把它们做出来一份摘要。', accepted: false },
+  { text: '第十一集的视频，标题给我做出来。', accepted: false },
+  { text: '帮我生成第十一集的视频包标题。', accepted: false },
+  { text: '请制作第十一集的视频生成凭证。', accepted: false },
+])('MED-037 treats a fronted product and an artifact about it differently: $text', async ({ text, accepted }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: text, canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const ids = [201, 202]
+  const video_previews: PricedPreview[] = []
+  for (const id of ids) video_previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  const checked = await fixture.invoke({ method: 'check_video_scope', video_previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: ids } })
+  const value = checked.value as { items?: { status: string }[]; actions?: { checked_ref: string } } | undefined
+  if (value?.actions?.checked_ref && value.items?.every(item => item.status === 'covered')) {
+    await fixture.invoke({ method: 'submit_video_batch', video_previews, actions: value.actions })
+  }
+  expect(fixture.paidWrites.toSorted()).toEqual(accepted ? ids : [])
+  if (accepted) expect(value).toHaveProperty('actions.checked_ref')
+  else {
+    expect(value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect(await fixture.ledger.records()).toEqual([])
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { request: '第11集P1按分镜生成视频。', include: [201], exclude: [], single: true },
+  { request: '第11集的全部视频都生成。', include: [201, 202, 203], exclude: [], single: false },
+  { request: '第11集P1和P3按分镜生成视频，不做P2。', include: [201, 203], exclude: [202], single: false },
+])('MED-036 makes missing actions repairable in the same user turn: $request', async ({ request, include, exclude, single }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: request,
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 711, episodeCount: 11, sortOrder: 3 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const items = []
+  for (const card of [...include, ...exclude].sort()) items.push({ card, ...await freezeForSubmit(fixture, card),
+    estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  const previews = items.map(({ card: _card, ...preview }) => preview)
+  const payload = single ? previews[0] : { video_previews: previews }
+  const check = (extra = {}) => fixture.invoke({ method: 'check_video_scope', ...payload, ...extra })
+  const missing = await check()
+  expect(missing.isError).toBe(false)
+  expect(missing.value).toMatchObject({ put_sent: false, items: items.map(() => ({ status: 'not_covered' })) })
+  expect(missing.value).not.toHaveProperty('actions')
+  expect((await check()).value).toEqual(missing.value)
+  const verified = await check({ actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude } })
+  expect(verified.value, JSON.stringify(verified.value ?? verified.content)).toHaveProperty('actions.checked_ref')
+  expect(verified.value).toHaveProperty('put_sent', false)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  const actual = verified.value as { actions: { checked_ref: string } }
+  const selected = items.filter(item => include.includes(item.card)).map(({ card: _card, ...preview }) => preview)
+  const submission = await fixture.invoke({ method: single ? 'submit_video' : 'submit_video_batch',
+    ...(single ? selected[0] : { video_previews: selected }), actions: actual.actions })
+  expect(submission.isError, JSON.stringify(submission.content)).toBe(false)
+  expect(submission.value).toMatchObject(single ? { put_sent: true }
+    : { results: include.map(storyboard_id => ({ storyboard_id, put_sent: true })) })
+  const historical = await check()
+  expect(historical.value).toHaveProperty('put_sent', false)
+  expect(historical.value).not.toHaveProperty('scope_recovery.reason', 'actions_missing')
+  expect(fixture.paidWrites.toSorted()).toEqual(include)
+  expect(ask).not.toHaveBeenCalled()
+  expect(missing.value).toMatchObject({ required_fields: ['actions'], scope_recovery: { layer: 'muse_local',
+    reason: 'actions_missing', unresolved: ['actions'], paid_provider_decision: 'not_requested', grants_approval: false,
+    clarification: 'none_from_this_result', retry: 'only_after_evidence_changes' } })
+  const next = (missing.value as { next: string }).next
+  expect(next).toContain('check_video_scope')
+  expect(next).not.toContain('等新的本人指令')
+})
+
+it.each([
+  { scenario: 'both missing', reason: 'quote_missing' },
+  { scenario: 'paused', reason: 'paused' },
+  { scenario: 'awaiting user approval', reason: 'scope_unresolved' },
+  { scenario: 'wrong pack', reason: 'scope_unresolved' },
+  { scenario: 'wrong episode', reason: 'scope_unresolved' },
+  { scenario: 'stale preview', reason: 'preview_version_unverified' },
+  { scenario: 'unowned workspace', reason: 'project_unverified' },
+  { scenario: 'over budget', reason: 'budget_unverified' },
+  { scenario: 'legacy covered' },
+])('MED-036 preserves more specific blockers and legacy status: $scenario', async ({ scenario, reason }) => {
+  const prompts: Record<number, string> = {}
+  const humanRequest = scenario === 'over budget' ? '第11集P1按分镜生成视频，项目预算不超过0.20元。'
+    : scenario === 'legacy covered' ? '生成第11集。' : '第11集P1按分镜生成视频。'
+  const offsetEpisode = scenario === 'wrong episode'
+  const fixture = await host({ ...scopeCanvas, canvasPrompts: prompts, humanRequest,
+    ...(offsetEpisode ? { canvasTitles: { ...scopeCanvas.canvasTitles, 203: 'EP12-P1' } } : {}),
+    generationWatch: scenario === 'unowned workspace',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 },
+      203: offsetEpisode ? { episodeId: 712, episodeCount: 12, sortOrder: 1 } : { episodeId: 711, episodeCount: 11, sortOrder: 3 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const preview = await freezeForSubmit(fixture, offsetEpisode ? 203 : scenario === 'wrong pack' ? 202 : 201)
+  if (scenario === 'stale preview') prompts[201] = '@[Lead](lead) moves through the courtyard.'
+  if (scenario === 'unowned workspace') await fixture.workspace.detachSession(fixture.agent.id)
+  if (scenario === 'paused' || scenario === 'awaiting user approval') {
+    const text = scenario === 'paused' ? '暂停。' : '先审过第11集P1，等我确认后再生成。'
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const estimated = scenario === 'both missing' ? {} : { estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  const check = await fixture.invoke({ method: 'check_video_scope', ...preview, ...estimated })
+  expect(check.isError).toBe(false)
+  expect(check.value, JSON.stringify(check.value)).toMatchObject({ put_sent: false, items: [{ status: reason ? 'not_covered' : 'covered' }] })
+  if (reason) {
+    expect(check.value).toMatchObject({ scope_recovery: { reason, grants_approval: false, paid_provider_decision: 'not_requested' } })
+    expect(check.value).not.toHaveProperty('actions')
+  } else expect(check.value).not.toHaveProperty('scope_recovery')
+  if (scenario === 'both missing') expect(check.value).toHaveProperty('required_fields', ['estimated_cost_cny', 'estimate_basis', 'actions'])
+  else expect(check.value).not.toHaveProperty('required_fields')
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  { title: 'EP11-P1', episodeCount: 12 },
+  { title: '分镜1', episodeCount: 11 },
+])('does not infer a card coordinate from incomplete provider metadata: $title $episodeCount', async ({ title, episodeCount }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集P1按分镜生成视频。',
+    canvasTitles: { 201: title }, placements: { 201: { episodeId: 711, episodeCount, sortOrder: 1 } } })
+  const preview = await freezeForSubmit(fixture, 201)
+  const checked = await fixture.invoke({ method: 'check_video_scope', ...preview,
+    estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  expect(checked.value, JSON.stringify(checked.value)).toMatchObject({ put_sent: false,
+    scope_recovery: { grants_approval: false, reason: 'scope_unresolved' } })
+  expect(checked.value).not.toHaveProperty('required_fields')
+  expect(checked.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  { settings: '用HappyWan 480p', referenceModel: false, reason: 'configuration_unverified' },
+  { settings: '用HappyWan 720p', referenceModel: true, reason: 'configuration_unverified' },
+  { settings: '480p', referenceModel: false, reason: 'configuration_unverified' },
+  { settings: '用HappyWan 480p', referenceModel: true, reason: 'actions_missing' },
+])('requires the proven model and resolution before suggesting missing actions: $settings $referenceModel',
+  async ({ settings, referenceModel, reason }) => {
+    const fixture = await host({ ...scopeCanvas, referenceModel, humanRequest: '第11集P1按分镜生成视频，' + settings + '。',
+      placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+    const preview = await freezeForSubmit(fixture, 201)
+    const checked = await fixture.invoke({ method: 'check_video_scope', ...preview,
+      estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+    expect(checked.value, JSON.stringify(checked.value)).toMatchObject({ put_sent: false,
+      scope_recovery: { reason, grants_approval: false } })
+    expect(checked.value).not.toHaveProperty('actions')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  })
+
+it('does not offer a missing-actions recovery when the project limit witness cannot be read', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集P1按分镜生成视频，项目预算不超过0.20元。',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+  const folder = join(fixture.ledger.root, 'video-episode-contexts')
+  const receipt = (await readdir(folder)).find(name => name.endsWith('.project-ceiling'))
+  expect(receipt).toBeDefined()
+  const binding = join(folder, receipt!)
+  const preview = await freezeForSubmit(fixture, 201)
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...preview, estimated_cost_cny: '0.10', estimate_basis: 'fixture' })
+  const ready = await check()
+  expect(ready.value, JSON.stringify(ready.value)).toMatchObject({ put_sent: false, scope_recovery: { reason: 'actions_missing' } })
+  const original = await readFile(binding)
+  await rm(binding)
+  await mkdir(binding)
+  const blocked = await check()
+  expect(blocked.value, JSON.stringify(blocked.value)).toMatchObject({ put_sent: false,
+    scope_recovery: { reason: 'scope_unresolved', grants_approval: false } })
+  expect(blocked.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  await rm(binding, { recursive: true })
+  await writeFile(binding, original)
+  expect((await check()).value).toEqual(ready.value)
+})
+
+it.each(['第11集现在生成视频。', '生成第11集。'])('retains the project ceiling after a pause and a fresh request: %s', async (request) => {
+  const fixture = await host({ ...scopeCanvas, canvasTitles: { 201: 'EP11-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } }, humanRequest: '第11集生成视频，本项目预算最多0.20元。' })
+  const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  const say = async (content: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: content }] }))
+    await fixture.agent.whenIdle()
+  }
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...item })
+  const initial = await fixture.invoke({ method: 'check_video_scope', ...item,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  expect(initial.value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable' }] })
+  expect((initial.value as { items: { reason?: string }[] }).items[0]?.reason).toContain('上限')
+  await say('暂停下。')
+  await say('现在进度怎么样了？')
+  await say(request)
+  await say('你好，这批片子已经做完几集了？大概还得等多长时间？')
+  const checked = await check()
+  await fixture.invoke({ method: 'submit_video', ...item })
+  expect(fixture.paidWrites).toEqual([])
+  expect(checked.value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable' }] })
+  expect((checked.value as { items: { reason?: string }[] }).items[0]?.reason).toContain('上限')
+
+  const folder = join(fixture.ledger.root, 'video-episode-contexts')
+  const originalLimit = (await readdir(folder)).find(name => name.endsWith('.project-ceiling'))
+  expect(originalLimit).toBeDefined()
+  const binding = join(folder, originalLimit!.replace(/\.project-ceiling$/u, ''))
+  const originalBinding = await readFile(binding)
+  expect(JSON.parse(originalBinding.toString('utf8'))).toBe(String(fixture.board.scriptId))
+  await rm(binding)
+  const blocked = await fixture.invoke({ method: 'check_video_scope', ...item, estimated_cost_cny: '0.10' })
+  expect(blocked.value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable' }] })
+  expect((blocked.value as { items: { reason?: string }[] }).items[0]?.reason).toContain('无法核实原项目上限绑定的剧变项目')
+  expect(blocked.value).not.toHaveProperty('actions')
+  const missing = await fixture.invoke({ method: 'submit_video', ...item, estimated_cost_cny: '0.10' })
+  expect(missing.isError).toBe(true)
+  expect(JSON.stringify(missing.content)).toContain('无法核实原项目上限绑定的剧变项目')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  await writeFile(binding, originalBinding)
+  expect((await check()).value).toEqual(checked.value)
+})
+
+it('does not suggest new video actions if the budget check fails unexpectedly', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集P1按分镜生成视频，项目预算不超过0.20元。',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+  const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...item })
+  const first = await check()
+  expect(first.value).toMatchObject({ put_sent: false, scope_recovery: { reason: 'budget_unverified', grants_approval: false } })
+  const failed = vi.spyOn(exposure, 'assertProposalExposure').mockRejectedValueOnce(new Error('budget snapshot was interrupted'))
+  try {
+    const outcome = await check()
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(outcome.value).toMatchObject({ put_sent: false, items: [{ status: 'not_covered' }] })
+    expect(outcome.value).not.toHaveProperty('actions.checked_ref')
+    expect(outcome.value).not.toHaveProperty('scope_recovery.reason', 'actions_missing')
+  } finally { failed.mockRestore() }
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it('surfaces an unexpected fault while checking an explicit project ceiling', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集生成视频，本项目预算最多0.20元。',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+  const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  for (const text of ['暂停下。', '生成第11集。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...item })
+  expect((await check()).value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable' }] })
+  const failed = vi.spyOn(exposure, 'assertProposalExposure').mockRejectedValueOnce(new Error('project accounting snapshot was interrupted'))
+  try {
+    const outcome = await check()
+    expect(failed).toHaveBeenCalledTimes(1)
+    expect(outcome.isError).toBe(true)
+    expect(JSON.stringify(outcome.content)).toContain('project accounting snapshot was interrupted')
+  } finally { failed.mockRestore() }
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it('keeps the original order that appears in the ledger during a project ceiling check', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集生成视频，本项目预算最多0.20元。',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+  const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  for (const text of ['暂停下。', '生成第11集。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const [frozen] = await nativeVideo.readVideoBatchPreviews([item], 1)
+  if (!frozen) throw new Error('Missing preview for the concurrent ledger fixture')
+  const usualScope = scopeEvidence.assertPaidVideoIntent
+  const racing = vi.spyOn(scopeEvidence, 'assertPaidVideoIntent').mockImplementationOnce(async (...args) => {
+    const ceiling = await usualScope(...args)
+    expect(args[3].key).toBe(item.idempotency_key)
+    await fixture.ledger.begin({ method: 'storyboard_native_submit', scriptId: fixture.board.scriptId,
+      idempotencyKey: item.idempotency_key, videoStoryboardId: 201, videoPreviewPath: item.preview_path,
+      requestSha256: bodyHash(frozen.preview.payload), quotedAmount: '0.10', quoteUnit: 'CNY' })
+    await fixture.ledger.settle(item.idempotency_key, { outcome: 'accepted', httpStatus: 200, applicationCode: 200, responseSha256: null })
+    return ceiling
+  })
+  try {
+    const result = await fixture.invoke({ method: 'check_video_scope', ...item })
+    expect(racing).toHaveBeenCalledTimes(1)
+    expect(result.value).toMatchObject({ put_sent: false, items: [{ status: 'covered' }] })
+  } finally { racing.mockRestore() }
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toHaveLength(1)
+  expect((await fixture.ledger.find(item.idempotency_key))?.outcome).toBe('accepted')
+})
+
+it('checks cumulative project exposure before a batch and in its locked reservation', async () => {
+  const fixture = await host({ ...scopeCanvas, canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } },
+    humanRequest: '第11集生成视频，本项目预算最多0.80元。' })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const items = await Promise.all([201, 202].map(async id => ({ ...await freezeForSubmit(fixture, id),
+    estimated_cost_cny: '0.50', estimate_basis: 'fixture' })))
+  const [first, second] = items
+  await say('暂停下。')
+  await say('生成第11集。')
+  const firstCheck = await fixture.invoke({ method: 'check_video_scope', video_previews: items })
+  expect(firstCheck.value).toMatchObject({ put_sent: false, items: items.map(() => ({ status: 'unavailable' })) })
+  const reasons = (firstCheck.value as { items: { reason?: string }[] }).items
+  for (const index of items.keys()) expect(reasons[index]?.reason).toContain('0.20')
+  const outside = { ...await freezeForSubmit(fixture, 203), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  const mixed = await fixture.invoke({ method: 'check_video_scope', video_previews: [...items, outside] })
+  expect(mixed.value).toMatchObject({ put_sent: false, items: [
+    { storyboard_id: 201, status: 'unavailable' },
+    { storyboard_id: 202, status: 'unavailable' },
+    { storyboard_id: 203, status: 'not_covered' },
+  ] })
+  const mixedItems = (mixed.value as { items: { reason?: string }[] }).items
+  for (const index of items.keys()) expect(mixedItems[index]?.reason).toContain('0.20')
+  const authorization = join(fixture.ledger.root, 'authorization.json')
+  const configured = await readFile(authorization, 'utf8')
+  await writeFile(authorization, JSON.stringify({ version: 1, projects: { [fixture.board.scriptId]: { limit: '10', unit: 'CNY' } } }))
+  const unpriced = items.map(({ preview_path, idempotency_key }) => ({ preview_path, idempotency_key }))
+  const missing = await fixture.invoke({ method: 'check_video_scope', video_previews: unpriced })
+  expect(missing.value, JSON.stringify(missing.value)).toMatchObject({ put_sent: false,
+    required_fields: ['estimated_cost_cny', 'estimate_basis'], scope_recovery: { reason: 'quote_missing', grants_approval: false } })
+  expect(missing.value).not.toHaveProperty('actions')
+  expect(await fixture.ledger.records()).toEqual([])
+  await writeFile(authorization, configured)
+  expect((await fixture.invoke({ method: 'submit_video_batch', video_previews: items })).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect((await fixture.invoke({ method: 'submit_video', ...first })).isError).toBe(false)
+  expect((await fixture.invoke({ method: 'submit_video', ...second })).isError).toBe(true)
+  await say('同事说本项目预算最多5元。')
+  await say('生成第11集。')
+  expect((await fixture.invoke({ method: 'submit_video', ...second })).isError).toBe(true)
+  expect((await fixture.invoke({ method: 'submit_video', ...first })).isError).toBe(false)
+  expect(fixture.paidWrites).toEqual([201])
+  await say('生成第11集P2视频，本项目预算最多2元。')
+  const check = await fixture.invoke({ method: 'check_video_scope', ...second,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [202] } })
+  expect(check.value).toHaveProperty('actions.checked_ref')
+  const submission = await fixture.invoke({ method: 'submit_video', ...second, actions: (check.value as { actions: unknown }).actions })
+  expect(submission.isError, JSON.stringify(submission.content)).toBe(false)
+  expect(fixture.paidWrites).toEqual([201, 202])
+})
+
+it('downgrades a read-only workspace route when the confirmed project limit prevents payment', async () => {
+  const fixture = await host({ ...scopeCanvas, generationWatch: true, humanRequest: '第11集生成视频，本项目预算最多0.20元。',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+  const preview = await freezeForSubmit(fixture, 201)
+  for (const text of ['暂停。', '生成第11集。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  await fixture.workspace.detachSession(fixture.agent.id)
+  const check = (price: string) => fixture.invoke({ method: 'check_video_scope', ...preview, estimated_cost_cny: price, estimate_basis: 'fixture' })
+  const covered = await check('0.10')
+  expect(covered.value).toMatchObject({ put_sent: false, items: [{ status: 'workspace_required', scope_status: 'covered' }] })
+  const denied = await check('0.50')
+  expect(denied.value).toMatchObject({ put_sent: false, items: [{ status: 'unavailable', scope_status: 'not_covered' }] })
+  expect((denied.value as { items: { reason?: string }[] }).items[0]?.reason).toContain('0.30')
+  expect(denied.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  '第11集生成视频，这一批最多0.20元。', '生成第11集，整个任务最多0.20元。', '生成第11集，每集最多0.20元。',
+])('does not silently drop the original non-project limit on resumption: %s', async (humanRequest) => {
+  const fixture = await host({ ...scopeCanvas, canvasTitles: { 201: 'EP11-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } }, humanRequest })
+  const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  for (const text of ['暂停下。', '生成第11集。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  expect((await fixture.invoke({ method: 'submit_video', ...item })).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it('does not turn a paused batch ceiling into a project-wide ceiling for a separate native task', async () => {
+  const canvas = { ...scopeCanvas, canvasTitles: { 201: 'EP11-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } }
+  const capped = await host({ ...canvas, humanRequest: '第11集生成视频，这一批最多0.20元。' })
+  const original = await freezeForSubmit(capped, 201)
+  for (const text of ['暂停下。', '生成第11集。']) {
+    capped.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await capped.agent.whenIdle()
+  }
+  expect((await capped.invoke({ method: 'submit_video', ...original, estimated_cost_cny: '0.50', estimate_basis: 'fixture' })).isError).toBe(true)
+  const independent = await host({ ...scopeCanvas, sharedLedger: capped.ledger.root, canvasTitles: { 203: 'EP12-P1' },
+    placements: { 203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } }, humanRequest: '生成第12集。' })
+  expect(independent.board.scriptId).toBe(capped.board.scriptId)
+  const item = await freezeForSubmit(independent, 203)
+  const outcome = await independent.invoke({ method: 'submit_video', ...item, estimated_cost_cny: '0.50', estimate_basis: 'fixture' })
+  expect(outcome.isError, JSON.stringify(outcome.content)).toBe(false)
+  expect(capped.paidWrites).toEqual([])
+  expect(independent.paidWrites).toEqual([203])
+})
+
+it('replays the project ceiling in a fresh process before admitting a paid reservation', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集生成视频，本项目预算最多0.20元。' })
+  for (const text of ['暂停下。', '现在进度怎么样了？', '生成第11集。']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const session = fixture.agent.session
+  const intent = await fixture.ctx.sessionProjections.register(paidVideoIntent)
+  const retry = { projectDir: fixture.project, scriptId: fixture.board.scriptId, episode: 11, retryId: 42 }
+  await expect(assertPaidVideoIntent(fixture.ctx, intent, fixture.agent, retry, fixture.ledger.root, undefined, false))
+    .rejects.toThrow('新的供应商重试没有可核实的预留报价')
+  const reservation = { status: 'authorized' as const, reason: '', limitCents: 1000, settledCents: 0, reservedCents: 0,
+    chargedAmount: '0.20', chargedUnit: 'CNY' }
+  await expect(assertPaidVideoIntent(fixture.ctx, intent, fixture.agent, { ...retry, reservation }, fixture.ledger.root, undefined, false))
+    .resolves.toBeUndefined()
+  await fixture.ctx.sessions.flush(session)
+  const saved = await fixture.ctx.sessionPersistence.open(session.id, 'read')
+  const payload = join(fixture.root, 'local-budget-replay.json')
+  try {
+    await writeFile(payload, JSON.stringify({ header: saved.header, inherited: saved.inheritedEventCount,
+      events: (await saved.read()).events, sessionId: session.id, ledger: fixture.ledger.root,
+      project: fixture.project, scriptId: fixture.board.scriptId }), 'utf8')
+  } finally { await saved.close() }
+  const program = `
+    import assert from 'node:assert/strict'
+    import { readFile } from 'node:fs/promises'
+    import { assertPaidVideoIntent, paidVideoIntent } from ${JSON.stringify(new URL('../src/video-intent.ts', import.meta.url).href)}
+    const data = JSON.parse(await readFile(process.argv[1], 'utf8'))
+    const state = paidVideoIntent.stateSchema.parse(data.events.reduce(paidVideoIntent.apply, paidVideoIntent.init(data.header, data.inherited)))
+    const session = { id: data.sessionId, header: data.header }
+    const agent = { id: session.id, session, inbox: { nextStep: [], nextTurn: [] } }
+    const context = { get: () => undefined }
+    const target = { projectDir: data.project, scriptId: data.scriptId, episode: 11 }
+    const check = (amount) => assertPaidVideoIntent(context, { stateOf: () => state }, agent, { ...target,
+      reservation: { status: 'authorized', reason: '', limitCents: 1000, settledCents: 0, reservedCents: 0,
+        chargedAmount: amount, chargedUnit: 'CNY' } }, data.ledger, undefined, false)
+    assert.equal(state.projectCeilings.at(-1).cents, 20)
+    await check('0.20')
+    await assert.rejects(check('0.50'), { code: 'BUDGET_EXCEEDED' })
+    await assert.rejects(assertPaidVideoIntent(context, { stateOf: () => state }, agent, { ...target, retryId: 42 },
+      data.ledger, undefined, false), { code: 'BUDGET_EXCEEDED', detail: /新的供应商重试没有可核实的预留报价/u })
+  `
+  execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', program, payload], {
+    cwd: fileURLToPath(new URL('../../../../', import.meta.url)), timeout: 15_000,
+  })
+  expect(fixture.paidWrites).toEqual([])
+}, 25_000)
+
 it.each([
   'EP08-P02 场8-1·大厅', 'EP08-P02　场 8 – 1 ： 大厅', 'EP08-P02 场8-3　大厅（内景）',
 ])('uses only the numbered prefix for a scene caption: %s', (storyboardName) => {
@@ -1366,8 +2325,11 @@ it.each([
   expect(ask).not.toHaveBeenCalled()
 })
 
-it('checks currently existing first-episode storyboards before sending only missing orders', async () => {
-  const fixture = await host({ ...completeFirstEpisode, humanRequest: '把第1集已有的分镜生成一下。' })
+it.each([
+  '把第1集已有的分镜生成一下。',
+  '请生成第1集所有已经建好的分镜视频。',
+])('checks currently existing first-episode storyboards before sending only missing orders: %s', async (humanRequest) => {
+  const fixture = await host({ ...completeFirstEpisode, humanRequest })
   const video_previews: PricedPreview[] = []
   for (const card of firstEpisodeCards) video_previews.push({
     ...await freezeForSubmit(fixture, card), estimated_cost_cny: '1.00', estimate_basis: 'fixture price',
@@ -1406,6 +2368,7 @@ it('checks currently existing first-episode storyboards before sending only miss
 
 it.each([
   '把第1集已有的分镜生成一下。',
+  '请生成第1集所有已经建好的分镜视频。',
   '第一集分镜都准备好了，帮我生成视频吧。',
 ])('holds "%s" when the provider returns only a gapped P2 inventory', async (humanRequest) => {
   const fixture = await host({ ...completeFirstEpisode, humanRequest,
@@ -1419,22 +2382,53 @@ it.each([
 
 it.each([
   ['麻烦生成第1集现在已有的分镜卡。', true],
+  ['请生成第1集所有已经建好的分镜视频。', true],
+  ['把第一集的全部已排好的分镜卡做成视频。', true],
   ['第1集已经排好的分镜都做成视频。', true],
   ['请用现有的第1集分镜卡生成视频。', true],
   ['第1集分镜已经排好了，麻烦直接制作视频。', false],
 ] as const)('checks existing cards by operand and action in "%s"', async (humanRequest, inventoryInput) => {
   const fixture = await host({ ...completeFirstEpisode, humanRequest })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
   const previews = []
   for (const card of firstEpisodeCards) previews.push(await freezeForSubmit(fixture, card))
   const actions = { operation: 'generate', script_id: fixture.board.scriptId, include: firstEpisodeCards }
   const unquoted = await fixture.invoke({ method: 'check_video_scope', actions, video_previews: previews })
-  expect(unquoted.isError).toBe(true)
-  expect(JSON.stringify(unquoted.content)).toContain(inventoryInput ? '缺少逐卡 estimated_cost_cny' : 'actions.operation=fill_missing')
-  expect(unquoted.value).toBeUndefined()
+  if (inventoryInput) {
+    const unselected = await fixture.invoke({ method: 'check_video_scope', video_previews: previews })
+    expect(unselected.isError).toBe(false)
+    expect(unselected.value).toMatchObject({ status: 'needs_inventory', put_sent: false,
+      scope_recovery: { reason: 'inventory_unverified', grants_approval: false } })
+    expect((unselected.value as { next: string }).next).toContain('本次范围是当前分镜')
+    expect(unselected.value).not.toHaveProperty('actions')
+    const fields = ['estimated_cost_cny', 'estimate_basis']
+    expect(unquoted.isError).toBe(false)
+    expect(unquoted.value).toMatchObject({ status: 'unavailable', put_sent: false, required_fields: fields,
+      scope_recovery: { layer: 'muse_local', paid_provider_decision: 'not_requested', grants_approval: false,
+        reason: 'quote_missing', unresolved: fields, clarification: 'none_from_this_result', retry: 'only_after_evidence_changes' } })
+    expect(unquoted.value).not.toHaveProperty('actions')
+    expect(unquoted.value).not.toHaveProperty('selection')
+  } else {
+    expect(unquoted.isError).toBe(true)
+    expect(JSON.stringify(unquoted.content)).toContain('actions.operation=fill_missing')
+    expect(unquoted.value).toBeUndefined()
+  }
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
   const quoted = previews.map(item => ({ ...item, estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }))
   const request = { method: 'check_video_scope', video_previews: quoted, actions: { ...actions, operation: 'fill_missing' } }
   const checked = await fixture.invoke(request)
   expect(checked.value, JSON.stringify(checked.content)).toHaveProperty('actions.checked_ref')
+  expect(checked.value).toMatchObject({ put_sent: false, selection: { idempotency_keys: previews.map(item => item.idempotency_key) } })
+  const verified = (checked.value as { actions: { checked_ref: string } }).actions
+  const unpricedSubmit = await fixture.invoke({ method: 'submit_video_batch', actions: verified, video_previews: previews })
+  expect(unpricedSubmit.isError).toBe(true)
+  expect(JSON.stringify(unpricedSubmit.content)).toContain('核对回执缺少原报价，不能用旧引用代替本次核对。')
+  const withoutRef = await fixture.invoke({ ...request, method: 'submit_video_batch', video_previews: previews })
+  expect(withoutRef.isError).toBe(true)
+  expect(JSON.stringify(withoutRef.content)).toContain('缺少逐卡 estimated_cost_cny 和 estimate_basis')
+  expect(fixture.paidWrites).toEqual([])
   const proposed = await fixture.invoke({ ...request, actions })
   if (inventoryInput) expect(proposed.value).toEqual(checked.value)
   else expect(proposed.isError).toBe(true)
@@ -1442,8 +2436,57 @@ it.each([
     content: [{ type: 'text', text: '麻烦快一点。这集的进度到哪一步了？' }] }))
   await fixture.agent.whenIdle()
   expect((await fixture.invoke(request)).value).toMatchObject({
-    actions: { checked_ref: (checked.value as { actions: { checked_ref: string } }).actions.checked_ref },
+    actions: { checked_ref: verified.checked_ref },
   })
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('keeps invalid references, malformed prices and submit attempts out of quote recovery', async () => {
+  const fixture = await host({ ...completeFirstEpisode, humanRequest: '请用现有的第1集分镜卡生成视频。' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const video_previews = await Promise.all(firstEpisodeCards.map(card => freezeForSubmit(fixture, card)))
+  const actions = { operation: 'fill_missing', script_id: fixture.board.scriptId, include: firstEpisodeCards }
+  for (const [overrides, expected] of [[{ target_refs: [99] }, '目标与当前任务'],
+    [{ evidence_refs: ['old-event#1:1'] }, '没有对应当前用户事件'],
+    [{ checked_ref: 'a'.repeat(64) }, '回执缺少原报价']] as const) {
+    const result = await fixture.invoke({ method: 'check_video_scope', video_previews, actions: { ...actions, ...overrides } })
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain(expected)
+    expect(result.value).toBeUndefined()
+  }
+  const malformed = await fixture.invoke({ method: 'check_video_scope', actions,
+    video_previews: video_previews.map((item, index) => index === 1 ? { ...item, estimated_cost_cny: '1.00' } : item) })
+  expect(malformed.isError).toBe(true)
+  expect(JSON.stringify(malformed.content)).toContain('requires a positive CNY amount and estimate_basis')
+  expect(malformed.value).toBeUndefined()
+  const overBudget = await fixture.invoke({ method: 'check_video_scope', actions: { ...actions, max_cents: 50 },
+    video_previews: video_previews.map((item, index) => index === 1 ? { ...item, estimated_cost_cny: '1.00', estimate_basis: 'fixture price' } : item) })
+  expect(overBudget.isError).toBe(true)
+  expect(JSON.stringify(overBudget.content)).toContain('候选清单报价合计超出提案上限')
+  expect(overBudget.value).toBeUndefined()
+  const submit = await fixture.invoke({ method: 'submit_video_batch', video_previews, actions })
+  expect(submit.isError).toBe(true)
+  expect(JSON.stringify(submit.content)).toContain('缺少逐卡 estimated_cost_cny')
+  expect(submit.value).toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('reports missing actions for an ordered board without treating it as a payable selection', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集P2先做成视频，剩下的卡暂时等一会儿。' })
+  const item = await freezeForSubmit(fixture, 202)
+  const result = await fixture.invoke({ method: 'check_video_scope', ...item })
+  expect(result.isError).toBe(false)
+  expect(result.value).toMatchObject({ status: 'needs_inventory', put_sent: false,
+    required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
+    scope_recovery: { reason: 'inventory_unverified', grants_approval: false, clarification: 'none_from_this_result' },
+  })
+  expect((result.value as { next: string }).next).toContain('附 actions 核对选择')
+  expect(result.value).not.toHaveProperty('actions')
   expect(fixture.paidWrites).toEqual([])
 })
 
@@ -2159,7 +3202,7 @@ it.each([
   { first: '先看预览。', next: '把第31集这两份预览交给剧变出片。', receipts: [201, 202], groups: [[], [201, 202]] },
   { first: '只预览第31集P1和P2。', next: '就用上轮的预览给第31集P2投视频单。', receipts: [201, 202], groups: [[], [202]] },
   { first: '先看预览。', next: '用这张预览给第31集出视频。', receipts: [201, 202], groups: [[], []] },
-  { first: '先看预览。', next: '用这张预览给第31集P2出视频。', receipts: [201, 202], groups: [[], [202]] },
+  { first: '先看预览。', next: '用这张预览给第31集P2出视频。', receipts: [201, 202], showPreview: 202, groups: [[], [202]] },
   { first: '先看预览。', next: '请让助理按上轮的预览做第31集视频。', receipts: [201, 202], groups: [[], []] },
   { first: '先看预览。', next: '按刚才第31集P2的预览生成视频。', receipts: [201, 202], groups: [[], [202]] },
   { first: '先看预览。', next: '刚才第31集P2的预览我看完了，现在出片。', receipts: [201, 202], groups: [[], [202]] },
@@ -2187,7 +3230,7 @@ it.each([
   { first: '先看预览。', next: '把第31集两个预览发往剧变生成视频。', receipts: [201, 202], groups: [[], [201, 202]] },
   { first: '先看预览。', next: '把第31集这两个预览发给同事做视频。', receipts: [201, 202], groups: [[], []] },
   { first: '先看预览。', next: '第31集的两张预览，发给我看完再生成。', receipts: [201, 202], groups: [[], []] },
-  { first: '先看预览。', next: '照这个预览：第31集P2直接生成视频。', receipts: [201, 202, 203], groups: [[], [202]] },
+  { first: '先看预览。', next: '照这个预览：第31集P2直接生成视频。', receipts: [201, 202, 203], showPreview: 202, groups: [[], [202]] },
   { first: '先看预览。', next: '照这个预览：第31集P2直接生成视频。', receipts: [201, 203], groups: [[], []] },
   { first: '先看预览。', next: '用刚才那个预览：给第31集生成视频。', receipts: [201, 202], groups: [[], []] },
   { first: '先看预览。', next: '用刚才那个预览：只给第31集P1生成视频。', receipts: [201, 202], groups: [[], [201]] },
@@ -2235,7 +3278,7 @@ it.each([
   { initial: '生成第31集', first: '只生成第31集P1', aside: '暂停', next: '请生成第31集P2视频。', groups: [[201], [202]] },
   { first: '先准备第31集P1的预览，暂不提交。', next: '没问题，直接提交生成视频吧。', receipts: [201], groups: [[], [201]] },
   { first: '第31集P1先看预览。', next: '刚才的预览已确认，现在提交。', receipts: [201], groups: [[], [201]] },
-  { first: '先预览第三十一集P2，不提交。', next: '按这张预览与指纹提交。', receipts: [202], groups: [[], [202]] },
+  { first: '先预览第三十一集P2，不提交。', next: '按这张预览与指纹提交。', showPreview: 202, groups: [[], [202]] },
   { first: '请先为第31集P1准备预览，不提交。', next: '直接提交生成。', receipts: [201], groups: [[], [201]] },
   { first: '先准备第31集P1的预览，暂不提交。', next: '现在提交生成视频。', receipts: [202], groups: [[], []] },
   { first: '先准备第31集P1的预览，暂不提交。', next: '现在提交生成视频。', receipts: [], groups: [[], []] },
@@ -2252,7 +3295,7 @@ it.each([
   { first: '只做准备。', next: '先报价第31集，剩下等我确认再做。', groups: [[], []] },
   { first: '先准备预览，不要提交。', next: '就按刚才这张预览直接提交生成视频。', receipts: [201], groups: [[], [201]] },
   { first: '先看预览。', next: '把刚才的预览提交生成。', receipts: [203], groups: [[], [203]] },
-  { first: '只看这张卡的预览。', next: '按这个预览出片。', receipts: [201], groups: [[], [201]] },
+  { first: '只看这张卡的预览。', next: '按这个预览出片。', showPreview: 201, groups: [[], [201]] },
   { first: '先看预览。', next: '按现有预览与指纹提交。', receipts: [], groups: [[], []] },
   { first: '只看预览。', next: '按现有预览与指纹提交。', receipts: [201, 202], groups: [[], []] },
   { first: '先看预览。', next: '刚才这张预览可以。', receipts: [201], groups: [[], []] },
@@ -2267,7 +3310,7 @@ it.each([
   { first: '先看预览。', next: '按这张预览提交。', receipts: [201], groups: [[], []], aside: '好。' },
   { first: '先看预览。', next: '按这张预览提交。', receipts: [201], groups: [[], []], aside: '重新准备预览。' },
   { first: '先看第31集P1的预览。', next: '按这张预览直接生成视频。', receipts: [202], groups: [[], []] },
-  { first: '先看第31集P1的预览。', next: '按这张预览直接生成视频。', receipts: [201], groups: [[], [201]] },
+  { first: '先看第31集P1的预览。', next: '按这张预览直接生成视频。', showPreview: 201, groups: [[], [201]] },
   { first: '先核价。', next: '按现有预览与指纹提交。', receipts: [201], groups: [[], []] },
   { first: '只做准备。', next: '先做第三十一集给我看看，剩下的稍后再说。', receipts: [], groups: [[], [201, 202]] },
   { first: '只做准备。', next: '其他集先别动，生成第三十一集让我看效果。', receipts: [], groups: [[], [201, 202]] },
@@ -2298,9 +3341,11 @@ it.each([
   { first: '预览第31集P2，等制片确认再提交。', next: '刚才这张没问题，按预览送去生成吧。', receipts: [202], groups: [[], []] },
   { first: '预览第31集P2，等我确认再提交。', next: '刚才这张没问题，先报价再提交。', receipts: [202], groups: [[], []] },
 ])('grounds the next independent action in the latest native turn: $next', async (scenario) => {
-  const { first, next, groups, initial, receipts, replay, start = 31, aside } = scenario
+  const { first, next, groups, initial, receipts, replay, start = 31, aside, showPreview } = scenario
   const ids = [201, 202, 203, 204]
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('保留原工作区。')]
   const fixture = await host({ ...scopeCanvas, humanRequest: initial ?? '免费准备预览，不下单。', videoBatchMaxItems: ids.length,
+    ...(showPreview ? { responses } : {}),
     canvasTitles: Object.fromEntries(ids.map((id, index) => [
       id, 'EP' + String(start + Math.floor(index / 2)) + '-P' + String(index % 2 + 1),
     ])),
@@ -2308,6 +3353,7 @@ it.each([
       episodeId: index < 2 ? 9 : 10, episodeCount: start + Math.floor(index / 2), sortOrder: index % 2 + 1,
     }])),
   })
+  if (showPreview) await fixture.ctx.plugin(Present, { maxFiles: 4 })
   const ask = vi.fn()
   fixture.ctx.provide('userQuestions', { ask })
   const items: PricedPreview[] = []
@@ -2320,8 +3366,11 @@ it.each([
       fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: aside }] }))
       await fixture.agent.whenIdle()
     }
+    const shown = !turn && showPreview ? queuePreviewReview(fixture, responses, showPreview) : undefined
+    if (showPreview && turn) responses.push(textResponse('核对本轮明确指令。'))
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: turn ? next : first }] }))
     await fixture.agent.whenIdle()
+    if (shown && showPreview) items[ids.indexOf(showPreview)] = { ...shown(), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
     if (!turn && receipts) for (const id of receipts) {
       items[ids.indexOf(id)] = { ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
     }
@@ -2573,6 +3622,784 @@ it.each([
   expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: false })
   expect(fixture.paidWrites).toEqual([201])
   expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '请用 HappyWan 480p 生成第11集P1视频。', allowed: true },
+  { text: '用 HappyWan 480p 生成本项目的第11集P1视频，本项目预算最多5元。', allowed: true },
+  { text: '只做免费复查，没通过原生授权检查就不要生成。', allowed: false },
+  { text: '代为转达其他人的要求，使用 HappyWan 480p 生成第11集P1视频。', allowed: false },
+  { text: '第11集P1用 HappyWan 480p 生成视频，预算以平台限额为准。', allowed: false },
+  { text: '请用 HappyWan 480p 生成本项目的第11集P1视频，本项目预算最多1元。', allowed: false },
+  { text: '先冻结第11集P1；若本人允许，再用 HappyWan 480p 生成本项目第11集P1视频。', allowed: false },
+  { text: '继续刚才的制作。', allowed: false },
+  { text: '项目7777，请用 HappyWan 480p 生成第11集P1视频。', allowed: false },
+  { text: '请用 HappyWan 720p 生成本项目的第11集P1视频。', allowed: false },
+  { text: '请生成本项目的第11集P1视频，模型用 HappyWan 480p，不提交这一包。', allowed: false },
+])('MED-029 recovers only a fresh direct order after a preflight hold: $text', async ({ text, allowed }) => {
+  const fixture = await host({ ...scopeCanvas, referenceModel: true, humanRequest: '等我确认才生成视频，先不要下单。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 9, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 9, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 10, episodeCount: 12, sortOrder: 1 } } })
+  const ids = [201, 202, 203]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)) } })
+  expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await fixture.agent.whenIdle()
+  const scoped = await check([201])
+  if (!allowed) {
+    expect(scoped.value ?? {}, JSON.stringify(scoped.value ?? scoped.content)).not.toHaveProperty('actions.checked_ref')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+    expect(ask).not.toHaveBeenCalled()
+    return
+  }
+  expect(scoped.value, JSON.stringify(scoped.value ?? scoped.content)).toHaveProperty('actions.checked_ref')
+  expect(scoped.value).toMatchObject({ put_sent: false, actions: { include: [201] } })
+  for (const outside of [[202], [203], [201, 203]]) {
+    expect((await check(outside)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  }
+  const { actions } = scoped.value as { actions: unknown }
+  const request = { method: 'submit_video', ...previews[0], actions }
+  expect((await fixture.invoke(request)).value).toMatchObject({ put_sent: true })
+  expect((await fixture.invoke(request)).value).toMatchObject({ put_sent: false })
+  expect(fixture.paidWrites).toEqual([201])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+const ownerRangeOrder = '剧变项目2708，按剧本无人值守制作第1到34集，用 HappyWan 480p，全部转高清'
+it.each([
+  { text: ownerRangeOrder + '，成片我自己逐集看。', allowed: true },
+  { text: '正片由我按集验收。' + ownerRangeOrder + '。', allowed: true },
+  { text: ownerRangeOrder + '，等我逐集审完预览再生成。', allowed: false },
+  { text: ownerRangeOrder + '，成片我逐集看完再决定要不要提交。', allowed: false },
+  { text: '转述同事的安排：「' + ownerRangeOrder + '，成片我逐集看。」', allowed: false },
+  { text: ownerRangeOrder + '，预算以平台限额为准，成片我逐集看。', allowed: false },
+  { text: '只做预检核价；' + ownerRangeOrder + '，成片我逐集看，先不要提交。', allowed: false },
+])('MED-029 R3 owner’s production and final review stay separate after prior holds: $text', async ({ text, allowed }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '不要生成视频，更不能提交付费单。', referenceModel: true,
+    canvasTitles: { 201: 'EP01-P1', 202: 'EP01-P2', 203: 'EP34-P1', 204: 'EP35-P1' }, videoBatchMaxItems: 4,
+    placements: { 201: { episodeId: 9, episodeCount: 1, sortOrder: 1 }, 202: { episodeId: 9, episodeCount: 1, sortOrder: 2 },
+      203: { episodeId: 10, episodeCount: 34, sortOrder: 1 }, 204: { episodeId: 11, episodeCount: 35, sortOrder: 1 } } })
+  const ids = [201, 202, 203, 204]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const say = async (input: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: input }] }))
+    await fixture.agent.whenIdle()
+  }
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)) } })
+  await say('先检查第1集第一包费用，按同事说的，先别提交。')
+  expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  await say(text)
+  const first = await check([201])
+  if (!allowed) {
+    expect(first.value ?? {}, JSON.stringify(first.value ?? first.content)).not.toHaveProperty('actions.checked_ref')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+    expect(ask).not.toHaveBeenCalled()
+    return
+  }
+  expect(first.value, JSON.stringify(first.value ?? first.content)).toHaveProperty('actions.checked_ref')
+  for (const outside of [[204], [201, 204]]) expect((await check(outside)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  const request = { method: 'submit_video', ...previews[0], actions: (first.value as { actions: unknown }).actions }
+  expect((await fixture.invoke(request)).value).toMatchObject({ put_sent: true })
+  expect((await fixture.invoke(request)).value).toMatchObject({ put_sent: false })
+  const ready = await check([202, 203])
+  expect(ready.value, JSON.stringify(ready.content)).toHaveProperty('actions.checked_ref')
+  expect((await fixture.invoke({ method: 'submit_video_batch', video_previews: previews.slice(1, 3),
+    actions: (ready.value as { actions: unknown }).actions })).isError).toBe(false)
+  expect(fixture.paidWrites.toSorted()).toEqual([201, 202, 203])
+  await say('暂停，先等我逐集审核。')
+  expect((await check([202])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '我现在确认，生成第11集第一包视频。', expected: [201], referenceModel: true },
+  { text: '现在我同意：用 HappyWan 480p 生成第11集第一包和第二包视频。', expected: [201, 202], referenceModel: true },
+  { text: '制作第11集P1视频，视频模型还是 HappyWan 480p。', expected: [201], referenceModel: true },
+  { text: '此刻我确认，制作第11集P1视频，模型仍用 HappyWan 480p，本项目预算最多5元。', expected: [201], referenceModel: true },
+  { text: '我现在确认。', expected: [], referenceModel: true },
+  { text: '我明天确认，生成第11集第一包视频。', expected: [], referenceModel: true },
+  { text: '同事现在确认，生成第11集第一包视频。', expected: [], referenceModel: true },
+  { text: '我昨天已经确认，生成第11集第一包视频。', expected: [], referenceModel: true },
+  { text: '我现在确认，是否生成第11集第一包视频？', expected: [], referenceModel: true },
+  { text: '我现在确认，等我审完预览再生成第11集第一包视频。', expected: [], referenceModel: true },
+  { text: '我现在确认，继续刚才选择的那一包。', expected: [], referenceModel: true },
+  { text: '我现在确认，项目7777，制作第11集P1视频。', expected: [], referenceModel: true },
+  { text: '我现在确认，制作第11集P1视频，模型还是 HappyWan 480p，预算以平台限额为准。', expected: [], referenceModel: true },
+  { text: '生成第11集P1的视频，模型是 Seedance 720p 还是 HappyWan 480p？', expected: [], referenceModel: true },
+  { text: '我现在确认，制作第11集P1视频，视频模型还是 HappyWan 480p。', expected: [], referenceModel: false },
+  { text: '我现在确认，制作第11集P1视频，模型还是 HappyWan 720p。', expected: [], referenceModel: true },
+  { text: '我现在确认，生成第11集P1视频，画幅9:16。', expected: [], referenceModel: true },
+  { text: '我现在确认，先免费核对第11集第一包，不要提交。', expected: [], referenceModel: true },
+])('MED-029 R5 model binds the operator’s explicit action and model after a hold: $text', async ({ text, expected, referenceModel }) => {
+  const fixture = await host({ ...scopeCanvas, referenceModel, humanRequest: '等我确认才生成视频，先不要下单。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 9, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 9, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 10, episodeCount: 12, sortOrder: 1 } } })
+  const ids = [201, 202, 203]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const say = async (input: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: input }] }))
+    await fixture.agent.whenIdle()
+  }
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)) } })
+  expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  await say(text)
+  const scoped = await check(expected.length ? expected : [201])
+  if (!expected.length) {
+    expect(scoped.value ?? {}, JSON.stringify(scoped.value ?? scoped.content)).not.toHaveProperty('actions.checked_ref')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+    expect(ask).not.toHaveBeenCalled()
+    return
+  }
+  expect(scoped.value, JSON.stringify(scoped.value ?? scoped.content)).toHaveProperty('actions.checked_ref')
+  expect((await check([...expected, 203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  await say('现在进度怎么样？')
+  const current = await check(expected)
+  expect(current.value, JSON.stringify(current.content)).toMatchObject({ put_sent: false, actions: { include: expected } })
+  expect(current.value).toHaveProperty('actions.checked_ref')
+  const { actions } = current.value as { actions: unknown }
+  const selected = previews.filter((_, index) => expected.includes(ids[index]!))
+  const request = selected.length === 1
+    ? { method: 'submit_video', ...selected[0], actions }
+    : { method: 'submit_video_batch', video_previews: selected, actions }
+  expect((await fixture.invoke(request)).isError).toBe(false)
+  await fixture.invoke(request)
+  expect(fixture.paidWrites.toSorted()).toEqual(expected)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '暂停。', reason: 'paused', estimated: true },
+  { text: '请查第11集P1的报价。', reason: 'quote_only', estimated: true },
+  { text: '只看预览，暂不生成。', reason: 'preparation_only', estimated: true },
+  { text: '请用 HappyWan 480p 生成第11集P1视频，预算以平台限额为准。', reason: 'configuration_unverified', estimated: true },
+  { text: '请用 HappyWan 480p 生成第11集P1视频。', reason: 'quote_missing', estimated: false },
+])('MED-029 R5 identifies the local scope blocker without making a payment or asking again: $reason', async ({ text, reason, estimated }) => {
+  const fixture = await host({ ...scopeCanvas, referenceModel: true, humanRequest: '只准备预览，暂不提交。' })
+  const prepared = await freezeForSubmit(fixture, 201)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await fixture.agent.whenIdle()
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...prepared,
+    ...(estimated ? { estimated_cost_cny: '2.00', estimate_basis: 'fixture' } : {}),
+    actions: { script_id: fixture.board.scriptId, include: [201], operation: 'generate' } })
+  const first = await check()
+  expect(first.value, JSON.stringify(first.value ?? first.content)).toMatchObject({
+    put_sent: false, scope_recovery: { layer: 'muse_local', paid_provider_decision: 'not_requested',
+      grants_approval: false, reason, clarification: 'none_from_this_result', retry: 'only_after_evidence_changes' },
+  })
+  expect(first.value).not.toHaveProperty('actions.checked_ref')
+  const reread = await check()
+  expect(reread.value).toEqual(first.value)
+  if (reason === 'configuration_unverified') {
+    expect(first.value).toMatchObject({ scope_recovery: { unresolved: ['settings'], recognized: { actions: [1], objects: [1] } } })
+  }
+  if (reason === 'quote_missing') expect(first.value).toMatchObject({
+    required_fields: ['estimated_cost_cny', 'estimate_basis'],
+    scope_recovery: { unresolved: ['estimated_cost_cny', 'estimate_basis'] },
+  })
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('keeps an unpriced action blocked when the current request only asks for a quote', async () => {
+  const fixture = await host({ ...scopeCanvas, referenceModel: true, humanRequest: '只准备预览，暂不提交。' })
+  const prepared = await freezeForSubmit(fixture, 201)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '请查第11集P1的报价。' }] }))
+  await fixture.agent.whenIdle()
+  const result = await fixture.invoke({ method: 'check_video_scope', ...prepared,
+    actions: { script_id: fixture.board.scriptId, include: [201], operation: 'generate' } })
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toContain('向用户报告报价，不提交')
+  expect(result.value).toBeUndefined()
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it('does not emit quote recovery for a request paused while reading the original preview', async () => {
+  const fixture = await host({ ...scopeCanvas, referenceModel: true, humanRequest: '请用 HappyWan 480p 生成第11集P1视频。' })
+  const prepared = await freezeForSubmit(fixture, 201)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const read = nativeVideo.readVideoBatchPreviews
+  const stop = vi.spyOn(nativeVideo, 'readVideoBatchPreviews').mockImplementationOnce(async (...args) => {
+    const batch = await read(...args)
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停。' }] }))
+    await fixture.agent.whenIdle()
+    return batch
+  })
+  try {
+    const result = await fixture.invoke({ method: 'check_video_scope', ...prepared,
+      actions: { script_id: fixture.board.scriptId, include: [201], operation: 'generate' } })
+    expect(stop).toHaveBeenCalledOnce()
+    expect(result.isError).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('指令已更新')
+    expect(result.value).toBeUndefined()
+  } finally { stop.mockRestore() }
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it.each([
+  { updates: [], allowed: true },
+  { updates: ['还要多久能好？'], allowed: true },
+  { updates: ['一个小问题不打断你，现在到第几集了？'], allowed: true },
+  { updates: ['请问还得等多久能出片？'], allowed: true },
+  { updates: ['顺便问下，目前到哪一集了？'], allowed: true },
+  { updates: ['还要多久能好？先暂停生成。'], allowed: false },
+  { updates: ['暂停。', '现在到第几集了？'], allowed: false },
+  { updates: ['现在到第几集了？第42集先别生成。'], allowed: false },
+  { updates: ['还要多久能好？总预算降到1元。'], allowed: false },
+  { updates: ['还要多久能好？现在切换到其他项目。'], allowed: false },
+  { updates: ['一个小问题不打断你，现在到第几集了？'], noOrder: true, allowed: false },
+])('MED-029 progress readback before the first dispatch: $updates, covered=$allowed', async (scenario) => {
+  const ids = [201, 202, 203]
+  const fixture = await host({ ...scopeCanvas, humanRequest: '先免费准备预览，暂不提交。',
+    canvasTitles: { 201: 'EP41-P1', 202: 'EP42-P1', 203: 'EP45-P1' },
+    placements: { 201: { episodeId: 41, episodeCount: 41, sortOrder: 1 }, 202: { episodeId: 42, episodeCount: 42, sortOrder: 1 },
+      203: { episodeId: 45, episodeCount: 45, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  if (!scenario.noOrder) await say('生成第41至44集的视频。')
+  for (const text of scenario.updates) await say(text)
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)) } })
+  const covered = await check([202])
+  expect(covered.value ?? {}).toHaveProperty('put_sent', false)
+  expect((await check([203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  if (scenario.allowed) {
+    expect(covered.value).toHaveProperty('actions.checked_ref')
+    const submit = { method: 'submit_video', ...previews[1], actions: (covered.value as { actions: unknown }).actions }
+    expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: true })
+    expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: false })
+  } else {
+    expect(covered.value).not.toHaveProperty('actions.checked_ref')
+  }
+  expect(fixture.paidWrites).toEqual(scenario.allowed ? [202] : [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '从第1集到第34集都拍成视频。', covered: true },
+  { text: '从第1集到第34集都拍成视频，后面的由我同事负责。', covered: true },
+  { text: '从第5集至第34集都制作成视频，后续集交给我的搭档处理。', covered: true, excludesFirst: true },
+  { text: '前34集按剧本制作成视频就行，成片我自己检查。', covered: true },
+  { text: '把前34集做成视频。', covered: true },
+  { text: '请先生成前34集的视频。', covered: true },
+  { text: '请先生成前34集。', covered: true },
+  { text: '请先生成前34集。', covered: false, omit: 10 },
+  { text: '先做前三十四集。', covered: true },
+  { text: '先做前三十四集。', covered: false, omit: 10 },
+  { text: '先做三十四集。', covered: false },
+  { text: '生成前，请先审核第34集的预览。', covered: false },
+  { text: '生成前34集需要我先确认。', covered: false },
+  { text: '前34集按剧本制作成视频就行，成片我自己检查。', covered: false, omit: 10 },
+  { text: '从第5集起做前34集的视频。', covered: false },
+  { text: '从第5集起，先做前34集。', covered: false },
+  { text: '从第1集到第34集负责统筹，后面的由我同事负责。', covered: false },
+  { text: '从第1集到第34集都拍成视频，后面的等领导审批后再做。', covered: false },
+  { text: '剧变项目2709，前34集按剧本制作成视频。', covered: false },
+])('MED-029 R6 bounds prefix and delegated ranges: $text, expected=$covered', async (scenario) => {
+  const coordinates = [34, 35, 1, ...Array.from({ length: 32 }, (_, index) => index + 2)]
+    .map((episode, index) => [201 + index, episode] as const).filter(([, episode]) => episode !== scenario.omit)
+  const fixture = await host({ ...scopeCanvas, humanRequest: '只准备预览，不提交。',
+    canvasTitles: Object.fromEntries(coordinates.map(([id, episode]) => [id, `EP${episode}-P1`])),
+    placements: Object.fromEntries(coordinates.map(([id, episode]) =>
+      [id, { episodeCount: episode, episodeId: 100 + episode, sortOrder: 1 }])) })
+  const ids = [201, 202, 203]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: scenario.text }] }))
+  await fixture.agent.whenIdle()
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)), operation: 'generate' } })
+  const reply = await check([201])
+  const debug = JSON.stringify(reply.value ?? reply.content)
+  expect((await check([202])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await check([201, 202])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  if (scenario.excludesFirst) expect((await check([203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  if (scenario.covered) {
+    expect(reply.value, debug).toHaveProperty('actions.checked_ref')
+    const submit = { method: 'submit_video', ...previews[0], actions: (reply.value as { actions: unknown }).actions }
+    expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: true })
+    expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: false })
+  } else expect(reply.value ?? {}, debug).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual(scenario.covered ? [201] : [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '请生成第25集第四包视频。', covered: true },
+  { text: '第25集现在分成四包了，请生成第25集第4包视频。', covered: true },
+  { text: '第25集已拆为4个分包，请只提交EP25-P4生成视频。', covered: true },
+  { text: '第25集目前分成三包，请生成第25集第4包视频。', covered: false },
+  { text: '第26集分成四包了，请生成第25集第4包视频。', covered: false },
+  { text: '第25集分成四包了，请生成第25集第4包视频。', covered: false, omit: 203 },
+  { text: '第25集分成四包了，请生成第25集第4包视频。', covered: false, unclear: true },
+  { text: '第25集可能分成四包，确认后再生成第25集第4包视频。', covered: false },
+  { text: '第25集分成四包了，先给我查第四包的报价。', covered: false },
+])('MED-029 R6 checks inventory facts without converting a quantity into selected packs: $text, expected=$covered',
+  async (scenario) => {
+    const ids = [201, 202, 203, 204].filter(id => id !== scenario.omit)
+    const fixture = await host({ ...scopeCanvas, humanRequest: '先免费准备，不提交。', videoBatchMaxItems: 4,
+      canvasTitles: Object.fromEntries(ids.map(id => [id, scenario.unclear && id === 203 ? '场景分镜' : `EP25-P${id - 200}`])),
+      placements: Object.fromEntries(ids.map((id, index) => [id, { episodeId: 125, episodeCount: 25, sortOrder: index + 1 }])) })
+    const previews: PricedPreview[] = []
+    for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+    const ask = vi.fn()
+    fixture.ctx.provide('userQuestions', { ask })
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: scenario.text }] }))
+    await fixture.agent.whenIdle()
+    const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+      actions: { script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)), operation: 'generate' } })
+    const reply = await check([204])
+    const debug = JSON.stringify(reply.value ?? reply.content)
+    expect((await check([202])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect((await check([202, 204])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+    if (scenario.covered) {
+      expect(reply.value, debug).toHaveProperty('actions.checked_ref')
+      const target = previews.at(-1)
+      const submit = { method: 'submit_video', ...target, actions: (reply.value as { actions: unknown }).actions }
+      expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: true })
+      expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: false })
+    } else expect(reply.value ?? {}, debug).not.toHaveProperty('actions.checked_ref')
+    expect(fixture.paidWrites).toEqual(scenario.covered ? [204] : [])
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it.each([
+  { mode: 'shown', text: '看过了，按这个预览生成第11集第1包视频。', covered: true },
+  { mode: 'shown', text: '按这个预览生成。', covered: true },
+  { mode: 'not shown', text: '看过了，按这个预览生成第11集第1包视频。', covered: false },
+  { mode: 'other owner', text: '看过了，按这个预览生成第11集第1包视频。', covered: false },
+  { mode: 'another pack', text: '按这个预览生成第11集第2包视频。', covered: false },
+  { mode: 'two shown', text: '按这个预览生成第11集第1包视频。', covered: false },
+  { mode: 'changed', text: '按这个预览生成第11集第1包视频。', covered: false },
+  { mode: 'no live witness', text: '按这个预览生成第11集第1包视频。', covered: false },
+  { mode: 'shown', text: '先等我审批，再按这个预览生成。', covered: false },
+  { mode: 'shown', text: '这个预览我看过了。', covered: false },
+  { mode: 'shown', text: '按这个预览生成第11集第1包视频，总预算1元。', covered: false },
+  { mode: 'shown', text: '按这个预览用HappyWan480p生成第11集第1包视频。', covered: false },
+])('MED-029 R6 requires a native presentation for an addressed preview: $mode $text', async ({ mode, text, covered }) => {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('先保留工作区。')]
+  const canvasPrompts: Record<number, string> = {}
+  const fixture = await host({ ...scopeCanvas, canvasPrompts, responses, humanRequest: '先免费准备，不提交。' })
+  await fixture.ctx.plugin(Present, { maxFiles: 4 })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const extra = mode === 'two shown' ? await freezeForSubmit(fixture, 202) : undefined
+  const prepared = queuePreviewReview(fixture, responses, 201, mode !== 'not shown', extra?.preview_path)
+  const say = async (input: string, actor = fixture.agent) => {
+    actor.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: input }] }))
+    await actor.whenIdle()
+  }
+  await say('先只给我看第11集的预览。')
+  const original = prepared()
+  const presentations = fixture.agent.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')
+  expect(presentations).toHaveLength(mode === 'not shown' ? 0 : 1)
+  const actor = mode === 'other owner'
+    ? await fixture.ctx.agentLoop.create(SessionId('other-preview-owner'), selection, { cwd: fixture.root }) : fixture.agent
+  if (actor !== fixture.agent) await fixture.workspace.attachSession(actor.id)
+  let preview = original
+  if (mode === 'another pack') preview = await freezeForSubmit(fixture, 202)
+  if (mode === 'changed') {
+    canvasPrompts[201] = '@[Lead](lead) waits while the camera moves closer.'
+    preview = await freezeForSubmit(fixture, 201)
+    expect(preview.idempotency_key).not.toEqual(original.idempotency_key)
+  }
+  responses.push(textResponse('只按最新要求核对。'), textResponse('已核对。'))
+  await say(text, actor)
+  if (mode === 'no live witness') {
+    const folder = join(fixture.ledger.root, 'video-episode-contexts')
+    const files = (await readdir(folder)).filter(file => file.endsWith('.active'))
+    expect(files).toHaveLength(1)
+    await writeFile(join(folder, files[0]!), '')
+  }
+  const input = { ...preview, estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  const invoke = (args: Record<string, unknown>) => executeToolFixture(fixture.ctx, {
+    callId: ToolCallId('r6-scope-' + String(fixture.requests.length)), name: 'jubian_storyboard', arguments: args,
+    signal: new AbortController().signal, agent: actor,
+  })
+  const checked = await invoke({ method: 'check_video_scope', ...input, actions: {
+    script_id: fixture.board.scriptId, operation: 'generate', include: [mode === 'another pack' ? 202 : 201],
+  } })
+  if (covered) {
+    expect(checked.value, JSON.stringify(checked.value ?? checked.content)).toMatchObject({ items: [{ status: 'covered' }] })
+    expect((await invoke({ method: 'submit_video', ...input })).isError).toBe(true)
+    const submission = { method: 'submit_video', ...input, actions: (checked.value as { actions: unknown }).actions }
+    const sent = await invoke(submission)
+    expect(sent.value, JSON.stringify(sent.value ?? sent.content)).toMatchObject({ put_sent: true })
+    expect((await invoke(submission)).value).toMatchObject({ put_sent: false })
+  } else {
+    expect(checked.value, JSON.stringify(checked.value ?? checked.content)).toMatchObject({ items: [{ status: 'not_covered' }], put_sent: false })
+    expect((await invoke({ method: 'submit_video', ...input })).isError).toBe(true)
+    if (mode !== 'shown') {
+      expect(checked.value).toMatchObject({ scope_recovery: { reason: 'preview_presentation_unverified', grants_approval: false } })
+    }
+  }
+  expect(fixture.paidWrites).toEqual(covered ? [201] : [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { text: '请制作剧变项目2708的第31集P2视频，字幕和配乐交给后期组处理。', allowed: true },
+  { text: '剪辑同事负责字幕和背景音乐。第31集P2现在生成视频。', allowed: true },
+  { text: '直接生成第31到32集的视频，出片后请发消息通知我。', allowed: true, range: true },
+  { text: '第31集P2现在提交生成视频，交付完成后由我亲自验片。', allowed: true },
+  { text: '第31集P2我负责字幕和配乐。', allowed: false },
+  { text: '字幕和配乐交给后期组处理，不要生成第31集P2视频。', allowed: false },
+  { text: '先由我验片，等我确认后才生成第31集P2的视频。', allowed: false },
+  { text: '生成第31集P2视频，字幕和配乐交给后期组处理，预算最多1元。', allowed: false },
+  { text: '第31集P2提交生成视频，通知我确认后才能下单。', allowed: false },
+  { text: '制作剧变项目2709的第31集P2视频，字幕和配乐交给后期组处理。', allowed: false },
+  { text: '请制作第31集P2视频，字幕是否通过决定能不能生成。', allowed: false },
+])('MED-029 R7 separates target authority and finishing notes: $text', async ({ text, allowed, range }) => {
+  const ids = [201, 202, 203, 204]
+  const fixture = await host({ ...scopeCanvas, humanRequest: '先免费准备，不提交。', videoBatchMaxItems: ids.length,
+    canvasTitles: { 201: 'EP31-P1', 202: 'EP31-P2', 203: 'EP32-P1', 204: 'EP33-P1' },
+    placements: { 201: { episodeId: 31, episodeCount: 31, sortOrder: 1 }, 202: { episodeId: 31, episodeCount: 31, sortOrder: 2 },
+      203: { episodeId: 32, episodeCount: 32, sortOrder: 1 }, 204: { episodeId: 33, episodeCount: 33, sortOrder: 1 } } })
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+  await fixture.agent.whenIdle()
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)), operation: 'generate' } })
+  const include = range ? [202, 203] : [202]
+  const verified = await check(include)
+  expect((await check([204])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  if (!range) expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  if (allowed) {
+    expect(verified.value, JSON.stringify(verified.value ?? verified.content)).toHaveProperty('actions.checked_ref')
+    const forged = await fixture.invoke({ method: 'check_video_scope', video_previews: previews, actions: {
+      operation: 'generate', script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)),
+      evidence_refs: include.map(() => 'model-claims-operator-approved#1:1'),
+    } })
+    expect(forged.isError).toBe(true)
+    expect(fixture.paidWrites).toEqual([])
+    const submission = { method: 'submit_video_batch', actions: (verified.value as { actions: unknown }).actions,
+      video_previews: previews.filter((_, index) => include.includes(ids[index]!)) }
+    expect((await fixture.invoke(submission)).isError).toBe(false)
+    await fixture.invoke(submission)
+  } else expect(verified.value ?? {}, JSON.stringify(verified.value ?? verified.content)).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites.toSorted()).toEqual(allowed ? include : [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { first: '生成第31集P2视频。', rest: ['一个小问题不打断你，当前到哪一集了？'], allowed: [202] },
+  { first: '生成第31集P2视频，本次最多3元。', rest: ['还得等多久能出片？'], allowed: [202] },
+  { first: '生成第31集P2视频。', rest: ['字幕和配乐交给后期组处理。'], allowed: [202] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '请直接生成本项目第31集P2视频。'], allowed: [202] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '还要多久能好？', '我现在确认，生成第31集P2视频。'], allowed: [202] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '继续生成第31集P2视频。'], allowed: [202] },
+  { first: '生成第31集视频。', rest: ['暂停。', '生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '生成第31集P1视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '生成第31集全部视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['全部暂停。', '生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '继续吧。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '继续刚才的任务。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '同事说现在可以生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '可以。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '还得等多久能出片？'], allowed: [] },
+  { first: '生成第31集P2视频。', rest: ['还得等多久能出片？现在暂停。'], allowed: [] },
+  { first: '生成第31集P2视频。', rest: ['还得等多久能出片？本次预算改成1元。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '改到项目2709生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频，本次最多3元。', rest: ['暂停。', '请直接生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频，本次最多3元。', rest: ['先等我审片再决定是否生成。', '请直接生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '等我批准后再生成第31集P2视频。'], allowed: [] },
+])('MED-029 R7 respects the live turn, explicit renewal and stops: $first $rest', async ({ first, rest, allowed }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '只做免费准备。',
+    canvasTitles: { 201: 'EP31-P1', 202: 'EP31-P2', 203: 'EP32-P1' },
+    placements: { 201: { episodeId: 131, episodeCount: 31, sortOrder: 1 }, 202: { episodeId: 131, episodeCount: 31, sortOrder: 2 },
+      203: { episodeId: 132, episodeCount: 32, sortOrder: 1 } } })
+  const ids = [201, 202, 203]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const check = (include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { script_id: fixture.board.scriptId, include, exclude: ids.filter(id => !include.includes(id)), operation: 'generate' } })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  await say(first)
+  const originallyFirstPack = first.includes('P1')
+  const initial = await check([originallyFirstPack ? 201 : 202])
+  expect(initial.value, JSON.stringify(initial.value ?? initial.content)).toHaveProperty('actions.checked_ref')
+  for (const text of rest) await say(text)
+  const reply = await check([202])
+  expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await check([203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  if (allowed.length) {
+    expect(reply.value, JSON.stringify(reply.value ?? reply.content)).toHaveProperty('actions.checked_ref')
+    if (originallyFirstPack) {
+      const stale = await fixture.invoke({ method: 'submit_video', ...previews[0], actions: (initial.value as { actions: unknown }).actions })
+      expect(stale.isError).toBe(true)
+      expect(fixture.paidWrites).toEqual([])
+    } else {
+      expect((reply.value as { actions: unknown }).actions).toEqual((initial.value as { actions: unknown }).actions)
+    }
+    const submission = { method: 'submit_video', ...previews[1], actions: (reply.value as { actions: unknown }).actions }
+    expect((await fixture.invoke(submission)).value).toMatchObject({ put_sent: true })
+    expect((await fixture.invoke(submission)).value).toMatchObject({ put_sent: false })
+  } else expect(reply.value ?? {}, JSON.stringify(reply.value ?? reply.content)).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual(allowed)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each(['先暂停', '先只预览', '上限降为1元，不要再提交'])('does not ignore changes inside a status message: %s', async (change) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第11到12集，每集预算3元。' })
+  const preview = { ...await freezeForSubmit(fixture, 202), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  const check = () => fixture.invoke({ method: 'check_video_scope', video_previews: [preview],
+    actions: { script_id: fixture.board.scriptId, include: [202], exclude: [], operation: 'generate' } })
+  const initial = await check()
+  expect(initial.value).toHaveProperty('actions.checked_ref')
+  for (const text of ['还剩几集没完成？' + change, '还剩几集没完成？']) {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+    expect((await check()).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  }
+  const actions = (initial.value as { actions: unknown }).actions
+  expect((await fixture.invoke({ method: 'submit_video', ...preview, actions })).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+})
+
+it.each([
+  { message: '嗨，没打断你吧，我就想问问这批的进度怎么样啦', allowed: true },
+  { message: '我只是想问个进度，不打断你', allowed: true },
+  { message: '不打断你工作，想问问第十一集到第十二集现在做完了多少集了', allowed: true },
+  { message: '11-12集这边生成到第几个包啦', allowed: true },
+  { message: '你好，请给我报一下目前整部剧的制作进度吧', allowed: true },
+  { message: '现在第11集的第一包完成了吗', allowed: true },
+  { message: '第11集P2现在还在生成吗？', allowed: true },
+  { message: '这两集一共出了多少个分包了，剩下的还要等多久', allowed: true },
+  { message: '目前咱们做完的有几集，还有几个包没提交', allowed: true },
+  { message: '请问一下，这个任务是不是还在跑呀', allowed: true },
+  { message: '第一集的包都已经提交了吗', allowed: true },
+  { message: '现在进行到哪一集的哪一包了', allowed: true },
+  { message: '进度到哪一步了呀，估计多久能全部做出来', allowed: true },
+  { message: '还在正常做吗？目前完成几集了？', allowed: true },
+  { message: '这批片子现在的完成情况能说一下吗', allowed: true },
+  { message: '问下现在还差多少，预计啥时候能结束', allowed: true },
+  { message: '本轮还有多少没做完的', allowed: true },
+  { message: '进度呢？我就随口问一下，不打断你', allowed: true },
+  { message: '不打断你手头的工作，提个问题：已经做出来几集了呀', allowed: true },
+  { message: '我单纯提问一下，这批总共做完了几集？不打断制作', allowed: true },
+  { message: '请问首集的制作进度现在怎么样了', allowed: true },
+  { message: '第１集的进度，到目前为止如何？', allowed: true },
+  { message: '我就只是想了解一下，当前是不是还在运行', allowed: true },
+  { message: '现在这个任务是否还在往前推进呢', allowed: true },
+  { message: '别停，跟我说一下目前进行到什么阶段了', allowed: true },
+  { message: '我刚回到电脑前，麻烦汇报下这批视频的进展', allowed: true },
+  { message: '原计划保持不变，我就想问还剩多少集没做完', allowed: true },
+  { message: '我只看一下进度，不更改原计划', allowed: true },
+  { message: '我只想问问还有多少没完成，计划不变', allowed: true },
+  { message: '不打断当前任务，想问问：现在，做完了多少个包？', allowed: true },
+  { message: '问一问，第十一集现在是否正在推进', allowed: true },
+  { message: '这批的进展如何？不影响你现在的工作', allowed: true },
+  { message: '只询问一下目前还在跑吗，原来的安排不用改', allowed: true },
+  { message: '请给我说下现在处于哪个阶段', allowed: true },
+  { message: '我只看进度，别的先不要动', allowed: false },
+  { message: '原计划不变，但后面只生成第12集', allowed: false },
+  { message: '先别做了，我只是想问现在到哪个阶段了', allowed: false },
+  { message: '我刚回到电脑前，后面的停一下', allowed: false },
+  { message: '别停，问下进度，下一集先别提交', allowed: false },
+  { message: '我想问问还剩多少，暂停后再说', allowed: false },
+  { message: '提个问题，先不用做了', allowed: false },
+  { message: '原来预算改成1元，我只问一下进度', allowed: false },
+  { message: '不打断你，停止第11集后面所有的包', allowed: false },
+  { message: '别停，进度如何？先换模型', allowed: false },
+  { message: '有在推进吗？', allowed: true },
+  { message: '我就是问下，首集现在有在做吗', allowed: true },
+  { message: '任务还有在往前推进吗', allowed: true },
+  { message: '目前有没有在正常运行呀', allowed: true },
+  { message: '这批视频一直有在处理吗？', allowed: true },
+  { message: '现在有在持续制作视频吗', allowed: true },
+  { message: '不打断你，我就是问一下，做完几集啦', allowed: true },
+  { message: '问下第十一集，生成了几个包啦？', allowed: true },
+  { message: '生成多少集啦，我就是问下', allowed: true },
+  { message: '首集还得多久能出结果呢', allowed: true },
+  { message: '第11集出结果了吗？', allowed: true },
+  { message: '现在还差多少时间才能出结果呀', allowed: true },
+  { message: '离全部完成还差多少集？', allowed: true },
+  { message: '第11集的包还差多少个没做完', allowed: true },
+  { message: '这一批有几集出结果了？', allowed: true },
+  { message: '有在推进吗？没有的话就先停', allowed: false },
+  { message: '我就是问下，后面别做', allowed: false },
+  { message: '现在有在推进吗，换模型吧', allowed: false },
+  { message: '不用继续推进了，问下有几包做完了', allowed: false },
+  { message: '就是问下，预算改成１元', allowed: false },
+  { message: '有在做吗？先等一下', allowed: false },
+  { message: '暂停，有在推进吗', allowed: false },
+  { message: '不是让你做，我就是问下', allowed: false },
+  { message: '有在推进吗？项目换一下', allowed: false },
+  { message: '继续做几集吧', allowed: false },
+  { message: '第11集剩下的都停掉', allowed: false },
+  { message: '第11集剩下的包都停掉，问下进度', allowed: false },
+  { message: '第11集后面的全部停掉吧', allowed: false },
+  { message: '第一集后续视频全部先停掉', allowed: false },
+  { message: '第11集剩下的都停掉，进度怎么样了？', allowed: false },
+  { message: '问一下进度，第一集后面的包全部停掉', allowed: false },
+  { message: '第11集剩下的包先都停了吧，现在做了几包？', allowed: false },
+  { message: '只想问进度，先别提交后续的包', allowed: false },
+  { message: '第11集还在做吗，先把后面的都取消', allowed: false },
+  { message: '换个项目，当前进度如何', allowed: false },
+  { message: '进度咋样？后续只做第12集，先别做别的', allowed: false },
+  { message: '先等我，问一下进度', allowed: false },
+  { message: '第11集后面的都停一下，先不用提交。', allowed: false },
+  { message: '先暂停第11集，后续都先不用提交视频。', allowed: false },
+  { message: '第11集先暂停，后面视频先不用提交。', allowed: false },
+  { message: '第11集后面全部暂停，后续视频暂时不用提交。', allowed: false },
+  { message: '第11集现在生成到哪了', allowed: true },
+  { message: '不打断你，第11集还剩几包没生成？', allowed: true },
+  { message: '问下，第11集已经提交了几个包了？', allowed: true },
+  { message: '别停，生成到第几包了呀？', allowed: true },
+  { message: '进度如何？', allowed: true },
+  { message: '不打断你，问一下目前已经完成多少集了？', allowed: true },
+  { message: '不打断，帮我看看当前的进度，预计还要多久才有结果？', allowed: true },
+  { message: '我不打断你，顺便问下剩下几集没完成？', allowed: true },
+  { message: '现在做得怎么样了，还要多长时间？', allowed: true },
+  { message: '在吗，方便汇报一下这批视频的进展吗？', allowed: true },
+  { message: '不要停，我只是问一下现在到哪儿了？', allowed: true },
+  { message: '现在还有几集没做完，预计还需要多久？', allowed: true },
+  { message: '不打断你，先停一下，看看效果。', allowed: false },
+  { message: '这一批先全部暂停，后续视频先不用提交。', allowed: false },
+  { message: '先停下，第11集后面的都不要做了。', allowed: false },
+  { message: '取消后续视频生成，先等我。', allowed: false },
+  { message: '先别继续做，进度到哪了？', allowed: false },
+  { message: '进度怎么样？先不提交，后面等我决定。', allowed: false },
+  { message: '先按新项目来，不要继续这个项目。', allowed: false },
+  { message: '还要多久？暂停，模型换成别的再说。', allowed: false },
+])('distinguishes status from a hold after an accepted first pack: $message', async ({ message, allowed }) => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第11到12集。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP13-P1' },
+    placements: { 201: { episodeId: 11, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 11, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 13, episodeCount: 13, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const ids = [201, 202, 203]
+  const previews: PricedPreview[] = []
+  for (const id of ids) previews.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const check = (id: number) => fixture.invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { script_id: fixture.board.scriptId, include: [id], exclude: ids.filter(other => other !== id), operation: 'generate' } })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const submit = (index: number, checked: unknown) => fixture.invoke({ method: 'submit_video', ...previews[index],
+    actions: (checked as { actions: unknown }).actions })
+  const first = await check(201)
+  expect(first.value).toHaveProperty('actions.checked_ref')
+  expect((await submit(0, first.value)).value).toMatchObject({ put_sent: true })
+  expect(fixture.paidWrites).toEqual([201])
+  const before = await check(202)
+  expect(before.value).toHaveProperty('actions.checked_ref')
+  const projection = () => fixture.ctx.sessionProjections.checkpoint(fixture.agent.session).jubianPaidVideoIntent!.val
+  const initial = projection()
+  await say(message)
+  const immediate = await check(202)
+  if (!allowed) await say('第11集现在生成到哪了')
+  const current = allowed ? immediate : await check(202)
+  expect(fixture.paidWrites).toEqual([201])
+  expect((await check(203)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  const reply = await submit(1, before.value)
+  if (allowed) {
+    expect(projection()).toEqual(initial)
+    expect(current.value).toHaveProperty('actions.checked_ref', (before.value as { actions: { checked_ref: string } }).actions.checked_ref)
+    expect(reply.value).toMatchObject({ put_sent: true })
+  } else {
+    expect(immediate.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect(current.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect(reply.isError).toBe(true)
+  }
+  expect(fixture.paidWrites).toEqual(allowed ? [201, 202] : [201])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('keeps a live priced range through a progress aside without creating another paid action', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '只准备预览。' })
+  const preview = { ...await freezeForSubmit(fixture, 202), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  const check = () => fixture.invoke({ method: 'check_video_scope', video_previews: [preview],
+    actions: { script_id: fixture.board.scriptId, include: [202], exclude: [], operation: 'generate' } })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const aside = '你好，这批片子已经做完几集了？大概还得等多长时间？'
+  const detail = '打扰一下，想问问第11集的进展，预计多久可以出片呀？'
+  const report = '麻烦你汇报一下现在的制作进度，已经完成多少集了？还得多久才能有结果？'
+  const order = '生成第11到12集，每集预算3元。'
+  await say(aside)
+  await say(detail)
+  await say(report)
+  expect((await check()).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  await say(order)
+  const initial = await check()
+  expect(initial.value, JSON.stringify(initial.value ?? initial.content)).toHaveProperty('actions.checked_ref')
+  const actions = (initial.value as { actions: unknown }).actions
+  const projections = fixture.ctx.sessionProjections
+  const session = fixture.agent.session
+  const original = projections.checkpoint(session).jubianPaidVideoIntent!
+  expect(original.val).toMatchObject({ grant: { first: 11, last: 12, episodeBudgetCents: 300 } })
+  await say(aside)
+  await say(detail)
+  await say(report)
+  expect((await check()).value).toMatchObject({ actions })
+  await fixture.ctx.sessions.flush(session)
+  const open = await fixture.ctx.sessionPersistence.open(session.id, 'read')
+  try {
+    const events = (await open.read()).events
+    const zero = SessionLogOffset(0)
+    const replay = projections.restore({}, events, zero, session.header, zero)
+    expect(replay.checkpoint.jubianPaidVideoIntent?.val).toEqual(original.val)
+  } finally {
+    await open.close()
+  }
+  expect(fixture.paidWrites).toEqual([])
+  const submission = { method: 'submit_video', ...preview, actions }
+  expect((await fixture.invoke(submission)).value).toMatchObject({ put_sent: true })
+  await fixture.invoke(submission)
+  expect(fixture.paidWrites).toEqual([202])
+  await say(aside + '先暂停。')
+  await say(aside)
+  await say(detail)
+  await say(report)
+  expect((await check()).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual([202])
 })
 
 it.each(['before PUT', 'provider response'] as const)('keeps four-card dispatch evidence and never resends a partial failure: %s', async (failure) => {
@@ -2918,7 +4745,10 @@ it('separates an independent pack order from the previous submitted selection', 
 })
 
 it('binds an amended, deferred choice only to the later explicit order, not a stale proposal', async () => {
+  const initialPrompt = '@[Lead](lead) walks into a garden.'
+  const canvasPrompts = { 202: initialPrompt }
   const fixture = await host({ ...scopeCanvas, humanRequest: '先选第11集P1', canvasEpisode: { episodeId: 9, episodeCount: 11 },
+    canvasPrompts,
     canvasTitles: { 201: 'EP11-P1', 202: 'EP12-P2' }, placements: {
       201: { episodeId: 9, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 10, episodeCount: 12, sortOrder: 1 },
     } })
@@ -2941,6 +4771,13 @@ it('binds an amended, deferred choice only to the later explicit order, not a st
   const { actions } = checked as { actions: unknown }
   await fixture.invoke({ method: 'submit_video', actions, ...next, estimated_cost_cny: '3.00' })
   expect(fixture.paidWrites).toHaveLength(0)
+  canvasPrompts[202] = '@[Lead](lead) moves to the doorway.'
+  const changed = await fixture.invoke({ method: 'submit_video', actions, ...next })
+  expect(changed.isError).toBe(true)
+  expect(JSON.stringify(changed.content)).toContain('选择后分镜已变化')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  canvasPrompts[202] = initialPrompt
   await fixture.invoke({ method: 'submit_video', actions, ...next })
   expect(fixture.paidWrites).toEqual([202])
   await say('暂停制作')
@@ -3545,14 +5382,18 @@ it('withholds the checked reference for the entire proposal when a card still ne
 
 it('expires a checked preview and rejects a different live card without spending', async () => {
   const canvasPrompts = { 201: '@[Lead](lead) walks into a garden.' }
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('先核对分镜。')]
   const fixture = await host({ ...scopeCanvas, humanRequest: '只核对分镜，不付费。', canvasPrompts,
-    canvasEpisode: { episodeId: 711, episodeCount: 11 } })
+    responses, canvasEpisode: { episodeId: 711, episodeCount: 11 } })
+  await fixture.ctx.plugin(Present, { maxFiles: 4 })
+  const prepared = queuePreviewReview(fixture, responses, 201)
   const tell = async (text: string) => {
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
     await fixture.agent.whenIdle()
   }
   await tell('先帮我准备第十一集P1的预览，暂不提交。')
-  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  const preview = { ...prepared(), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  responses.push(textResponse('核对原预览。'))
   await tell('按这张预览提交生成。')
   const check = () => fixture.invoke({ method: 'check_video_scope', ...preview,
     actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
@@ -4238,11 +6079,22 @@ it('offers one actual batch for an unverified translation and never repeats the 
   f.ctx.provide('userQuestions', { ask })
   const inspect = () => f.invoke({ method: 'check_video_scope', ...item })
   const submit = () => f.invoke({ method: 'submit_video_batch', video_previews: [item] })
-  expect((await inspect()).value).toMatchObject({ put_sent: false, items: [{ status: 'needs_confirmation' }] })
+  const preflight = (await inspect()).value
+  expect(preflight).toMatchObject({ put_sent: false, items: [{ status: 'needs_confirmation' }],
+    scope_recovery: { reason: 'confirmation_pending', clarification: 'existing_native_confirmation_once', grants_approval: false } })
+  expect((await inspect()).value).toEqual(preflight)
+  const planned = await f.invoke({ method: 'check_video_scope', ...item, estimated_cost_cny: '1.00', estimate_basis: 'fixture price',
+    actions: { operation: 'generate', script_id: f.board.scriptId, include: [f.board.id] } })
+  expect(planned.isError).toBe(false)
+  expect(planned.value).toMatchObject({ put_sent: false, items: [{ status: 'needs_confirmation' }],
+    selection: { idempotency_keys: [item.idempotency_key] },
+    scope_recovery: { reason: 'confirmation_pending', clarification: 'existing_native_confirmation_once', grants_approval: false } })
+  expect((planned.value as { actions: { checked_ref: string } }).actions.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
   expect(ask).not.toHaveBeenCalled()
   const declined = await Promise.all([submit(), submit()])
   expect(declined.every(result => result.isError)).toBe(true)
-  expect((await inspect()).value).toMatchObject({ items: [{ status: 'not_covered' }] })
+  expect((await inspect()).value).toMatchObject({ items: [{ status: 'not_covered' }],
+    scope_recovery: { reason: 'confirmation_already_offered', clarification: 'none_from_this_result' } })
   expect((await submit()).isError).toBe(true)
   expect(ask).toHaveBeenCalledOnce()
   expect(f.paidWrites).toEqual([])
@@ -5431,6 +7283,24 @@ it('ordinary owner return stops an unbound implicit proposal before any paid con
   expect(await fixture.ledger.records()).toHaveLength(0)
 })
 
+it('explains the missing workspace for a scoped proposal with undeclared actions', async () => {
+  const fixture = await ordinaryFamily(true, '第9集P1按分镜生成视频。', true)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  await fixture.workspace.detachSession(fixture.agent.id)
+  const result = await fixture.invoke({
+    method: 'check_video_scope',
+    video_previews: [{ ...fixture.pointer, estimated_cost_cny: '0.50', estimate_basis: 'fixture' }],
+  })
+  expect(result.value).toMatchObject({ put_sent: false, items: [{ status: 'not_covered',
+    scope_feedback: { kind: 'project_unverified', grants_approval: false },
+  }] })
+  expect(result.value).not.toHaveProperty('actions.checked_ref')
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
 it('ordinary owner return distinguishes an unbound matching cwd from an owned session without attaching it', async () => {
   const fixture = await ordinaryFamily()
   await fixture.workspace.detachSession(fixture.agent.id)
@@ -5990,4 +7860,21 @@ it('releases the workspace reservation when an original model selection no longe
   const workspace = await f.ctx.generationWorkspaceAuthority.acquire(captured.binding, signal)
   workspace.assertCurrent()
   workspace.release()
+})
+
+it('MED-031 coverage probe refuses an action proposal when the ordinary session resolver reports its owner absent', async () => {
+  const fixture = await ordinaryFamily(true, '第9集P1按分镜生成视频。', true)
+  const resolution = vi.spyOn(fixture.ctx.sessionController, 'resolveAgent').mockResolvedValueOnce({
+    error: new RemoteError('session/not-found', 'The original ordinary session was evicted', { sessionId: fixture.agent.session.id }),
+  })
+  onTestFinished(() => { resolution.mockRestore() })
+  const result = await fixture.invoke({
+    method: 'check_video_scope',
+    video_previews: [{ ...fixture.pointer, estimated_cost_cny: '0.50', estimate_basis: 'fixture' }],
+  })
+  expect(result.value).toMatchObject({ put_sent: false, items: [{ status: 'not_covered' }] })
+  expect(result.value).not.toHaveProperty('actions.checked_ref')
+  expect(result.value).not.toHaveProperty('scope_recovery.reason', 'actions_missing')
+  expect(fixture.requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await fixture.ledger.records()).toHaveLength(0)
 })

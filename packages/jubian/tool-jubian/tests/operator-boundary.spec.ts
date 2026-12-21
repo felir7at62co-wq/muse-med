@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest'
-import { narrowPlan, operatorParts, operatorProof, operatorRequest, preparedSelection, proposalRelation, replacementPack,
-  revisePack, statusAside, withinSelection } from '../src/operator-boundary.ts'
+import { bindCollectiveCards, existingVideoUpscaleOnly, narrowPlan, operatorParts, operatorProof, operatorRequest, preparedSelection,
+  proposalRelation, replacementPack, revisePack, statusAside, videoProjectRedirect, videoProposalHasOtherPurpose, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
 import { uniqueShot } from '../src/ordered-cards.ts'
@@ -8,6 +8,91 @@ import { uniqueShot } from '../src/ordered-cards.ts'
 const select = (text: string) => operatorRequest(text.normalize('NFKC'), 'operator')
 const pack = { unit: 'pack' as const, episode: 8, include: [1], exclude: [] }
 const live = { source: 'operator', slices: [pack], missing: false }
+
+it('MED-042 distinguishes explicit upscale of existing results from generation and unrelated instructions', () => {
+  for (const text of ['给第6集的原片转高清。', '只把第18集现有视频都做高清。', '请对第7集已采用的正片升高清。',
+    '换到剧变项目2719，只把第7集的现有回片做高清。', '请给第3集的原成片升高清；第4集的已有视频都转高清。',
+    '第16集正片已经做好了，只将它转高清。', '第30集已有视频，都升高清就好。',
+    '第16集此前出过片，这次只做高清。', '这1集早就出片了，本轮只转高清。', '只给第30集转高清。', '只做高清。']) {
+    expect(existingVideoUpscaleOnly(text.normalize('NFKC')), text).toBe(true)
+  }
+  for (const text of ['第7集先生成视频，之后再转高清。', '按剧本制作第1到34集视频，用 HappyWan 480p，全部转高清。',
+    '先生成第7集视频再转高清。', '第7集原视频转高清的报价是多少？', '请把第7集的原视频封面转高清。',
+    '请看看“给第6集的原片转高清”。', '生成第7集1080p视频。', '第7集不要转高清。',
+    '只拿第7集原片的转高清说明给我看。', '目前第7集的原成片已经转高清。', '第4集已经有成片了。',
+    '第4集成片已经出了，先生成第5集视频再转高清。', '第4集成片生成，只转高清。', '第4集出片，只转高清。',
+    '第4集没出成片，只转高清。', '第4集成片出了吗？只转高清。', '转高清。', '　'.repeat(2049) + '只转高清。']) {
+    expect(existingVideoUpscaleOnly(text.normalize('NFKC')), text).toBe(false)
+  }
+})
+
+it('MED-042 notices an explicit new project without guessing a destination or reading quotes as a switch', () => {
+  expect(videoProjectRedirect('请切换到剧变项目2805，再做第8集的视频。')).toEqual({ scriptId: 2805 })
+  expect(videoProjectRedirect('转往别的项目生成第8集的视频。')).toEqual({ scriptId: null })
+  expect(videoProjectRedirect('改到项目2805，再改到项目2806。')).toEqual({ scriptId: null })
+  for (const text of ['请生成项目2805第8集的视频。', '不要切到项目2805。', '同事说“请切换到剧变项目2805”。',
+    '改到项目2805之前先等等。', '可以切到项目2805吗？', '切到项目2805.5。', '假如要改到项目2805，请告诉我。']) {
+    expect(videoProjectRedirect(text.normalize('NFKC')), text).toBeUndefined()
+  }
+})
+
+it('MED-037 lets a terminal sufficiency modifier close a concrete production object, not replace it', () => {
+  const order = '做第8集P1的视频'
+  for (const ending of ['就好', '就行吧', '就够了', '就可以了', '即可', '便可']) {
+    expect(select(order + ending), ending).toEqual(live)
+    expect(proposalRelation(order + ending, 'operator'), ending).toEqual(live)
+  }
+  for (const ending of ['封面就好', '成本就行', '策划即可', '说明就好', '字幕就行', '待审就可以',
+    '就好看', '就行吗？', '就够了吗？', '就可以的话再提交', '做好后才续', '就好，等我批准再发']) {
+    expect(select(order + ending), ending).toBeUndefined()
+    expect(proposalRelation(order + ending, 'operator'), ending).toBeUndefined()
+  }
+  expect(select('做视频就好')).toBeUndefined()
+  expect(select('第8集P1视频就好')).toBeUndefined()
+})
+
+it('MED-029 R3 never derives permission from reviewing completed work', () => {
+  const production = '剧变项目2708,按剧本无人值守制作第1到34集,用HappyWan480p,全部转高清'
+  const boundary = operatorProof(production, 'turn').boundary
+  expect(boundary).toMatchObject({ project: 2708, modelId: 'happywan', resolution: '480p' })
+  expect(boundary?.slices.map(row => row.episode)).toEqual(Array.from({ length: 34 }, (_, index) => index + 1))
+  expect(operatorProof(production + ',成片我自己逐集看', 'turn').boundary).toEqual(boundary)
+  expect(operatorProof('成片我自己逐集看', 'turn').boundary).toBeUndefined()
+  expect(operatorProof(production + ',先逐集看预览再同意生成', 'turn').boundary).toBeUndefined()
+  expect(operatorProof(production + ',成片我自己逐集看,等我决定是否购买', 'turn').boundary).toBeUndefined()
+})
+
+it('MED-029 R5 model treats a present acknowledgement as context without inheriting a prior selection', () => {
+  const request = '生成第8集P1视频,模型用HappyWan480p,本项目预算最多5元'
+  const direct = operatorProof(request, 'current').boundary
+  expect(direct).toMatchObject({ modelId: 'happywan', resolution: '480p', ceiling: 500, slices: [pack] })
+  expect(operatorProof('现在我同意:' + request, 'current').boundary).toEqual(direct)
+  const selection = preparedSelection('准备第8集P1的预览', 'prior')
+  expect(selection).toBeDefined()
+  expect(operatorProof('我现在确认,生成刚才那包视频', 'current', selection).boundary).toBeUndefined()
+  expect(operatorProof('我现在确认', 'current', selection).boundary).toBeUndefined()
+})
+
+it('MED-029 R5 model retains the concrete model and rejects competing settings', () => {
+  const request = '生成第8集P1视频,'
+  const explicit = operatorProof(request + '模型用HappyWan480p', 'current').boundary
+  expect(explicit).toMatchObject({ modelId: 'happywan', resolution: '480p' })
+  expect(operatorProof(request + '视频模型还是HappyWan480p', 'current').boundary).toEqual(explicit)
+  expect(operatorProof(request + '模型还是HappyWan480p,模型用Other720p', 'current').boundary).toBeUndefined()
+  expect(operatorProof(request + '模型还是当前选好的', 'current').boundary).toBeUndefined()
+})
+
+it('MED-029 treats a current-project demonstrative as a bound subject, not a platform budget', () => {
+  const base = '请生成当前项目的第8集P2视频,HappyWan480p'
+  const resolved = operatorProof(base + ',本项目预算最多5元', 'turn')
+  expect(resolved.boundary).toMatchObject({
+    slices: [{ episode: 8, unit: 'pack', include: [2] }], ceiling: 500, modelId: 'happywan', resolution: '480p',
+  })
+  expect(resolved.boundary).not.toHaveProperty('project')
+  expect(operatorProof(base + ',预算以平台限额为准', 'turn').boundary).toBeUndefined()
+  expect(operatorParts.readSettings(base + ',本项目预算最多5元,当前项目预算最多3元', true)).toBeUndefined()
+  expect(operatorProof('请生成非本项目的第8集P2视频,HappyWan480p', 'turn').boundary).toBeUndefined()
+})
 
 it('locates operator clauses and limits independently of the proposed card list', () => {
   const proof = operatorProof('第8集视频请生成,另列出涉及的道具素材清单,本次最多6元', 'turn')
@@ -228,4 +313,27 @@ it('uses the physical sequence and an independent single-shot proof, not pack nu
     expect(uniqueShot([{ ...card, modelConfig }], preview, [1])).toBeUndefined()
   }
   expect(uniqueShot([{ ...card, modelConfig: '{"prompt":"Shot #1"}' }], preview, [1])).toBe(1)
+})
+
+it('binds a counted set only after resolving the preceding episode operands', () => {
+  const standalone = '先核对价格,把2集的每张分镜记录下来。'
+  expect(bindCollectiveCards(standalone)).toBe(standalone)
+  expect(bindCollectiveCards('先核对价格,把这2集的每张分镜记录下来。')).toBeUndefined()
+  expect(bindCollectiveCards('第8集和第9集的字幕,把这2集的每张分镜记录下来。')).toBeUndefined()
+  expect(bindCollectiveCards('第8集和第9集,把这2集的每张分镜生成视频。')).toBe('第8集和第9集,把每张分镜生成视频。')
+})
+
+it('distinguishes an explicit production pack from references to an episode schedule', () => {
+  expect(select('单独把第8集P2的成片生成。')?.slices)
+    .toEqual([{ episode: 8, unit: 'pack', include: [2], exclude: [] }])
+  expect(select('单独把第8集的成片生成。')).toBeUndefined()
+  expect(select('第8集P2已经选好了，提交到剧变生成视频。')?.slices)
+    .toEqual([{ episode: 8, unit: 'pack', include: [2], exclude: [] }])
+  expect(videoProposalHasOtherPurpose(['第8集排期', '把它们做成视频'])).toBe(true)
+  expect(videoProposalHasOtherPurpose(['第8集排期', '这些先录入'])).toBe(false)
+  expect(proposalRelation('第8集P2已确认,直接提交到剧变生成。', 'operator')?.slices)
+    .toEqual([{ episode: 8, unit: 'pack', include: [2], exclude: [] }])
+  expect(select('第8集先暂停，生成第9集视频。')).toMatchObject({
+    heldEpisodes: [8], slices: [{ episode: 9, unit: 'episode' }],
+  })
 })

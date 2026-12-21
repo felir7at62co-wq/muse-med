@@ -1,6 +1,12 @@
 import { expect, it } from 'vitest'
 import { boardContext as context } from '../src/board-context.ts'
 
+it('requires a production action before treating an already shown preview as a submit request', () => {
+  expect(context.shownPreviewAction('按这张预览生成视频')).toBe('生成视频')
+  expect(context.shownPreviewAction('按这张预览')).toBeUndefined()
+  expect(context.shownPreviewAction('按这张预览核对分镜')).toBeUndefined()
+})
+
 it('distinguishes compulsory review from a waived wait and an output handoff', () => {
   expect(context.stage('先给我审核')).toBe('approval')
   expect(context.stage('不用再等我确认')).toBe('workflow')

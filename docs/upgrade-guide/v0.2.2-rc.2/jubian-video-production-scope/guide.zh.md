@@ -11,6 +11,8 @@ description: Muse 桌面版发送新的视频生成任务前会核对操作者�
 
 以前，即使用户要求手动改卡，Agent 也可能用已选模型、现有预览和可用预算提交视频。现在 Muse 桌面版会在提交时核对操作者的当前要求。改为只绑资产或预览后会停止新增生成，已受理的任务仍可查单。
 
+`check_video_scope` 的提案若只缺逐卡报价，以前返回工具错误，现在返回 `unavailable`，其中 `scope_recovery.reason` 为 `quote_missing`。非法提案和缺少必需报价的付费提交仍返回工具错误。
+
 ## 迁移
 
 1. 打开原项目目录，照常准备分镜卡。
@@ -22,3 +24,4 @@ description: Muse 桌面版发送新的视频生成任务前会核对操作者�
    ```
 
 4. 核对提交回执。只改卡或预览时应为零新增付费订单，重复查询沿用原任务。
+5. 更新 `jubian_storyboard.check_video_scope` 的调用方，先处理 `unavailable` 和 `quote_missing`，再读取核对引用。查阅实时价格，补齐回执列出的 `required_fields`，沿用原预览和原键重新免费核对。确认缺报价回执包含 `put_sent: false`，且没有 `actions.checked_ref`。

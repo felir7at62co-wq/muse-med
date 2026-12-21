@@ -1110,6 +1110,52 @@ def _preflight_shots(text: str, characters: set[str]) -> list[tuple[str, str | N
     return result
 
 
+def _anonymous_vo(line: str, characters: set[str]) -> tuple[str, str] | None:
+    prefix = _speech_prefix(line, characters)
+    if prefix is None:
+        return None
+    label, spoken = (part.strip() for part in prefix.groups())
+    if not re.search(r"[\u4e00-\u9fffA-Za-z0-9]", spoken) or re.search(r"[:：]", spoken):
+        return None
+    if label.upper() in {"VO", "画外音"}:
+        return label, spoken
+    parts = _speaker_parts(label)
+    if parts is None:
+        return None
+    base, notes, trailing = parts
+    if base.upper() not in {"VO", "画外音"} or trailing or len(notes) != 1:
+        return None
+    note = notes[0].strip()
+    if note in characters or not _performance_note(note):
+        return None
+    if not re.fullmatch(r"(?:轻声|低声|低沉|冷淡|低沉冷淡|小声|高声|急促|缓慢|平静)", note):
+        return None
+    return label, spoken
+
+
+def _pending_dialogue(line: str, characters: set[str]) -> tuple[str, str] | None:
+    prefix = _speech_prefix(line, characters)
+    if prefix is None:
+        return None
+    label, spoken = (part.strip() for part in prefix.groups())
+    parts = _speaker_parts(label)
+    mixed = parts is None
+    if mixed and re.fullmatch(r"[^()（）]+(?:（[^()（）]+\)|\([^()（）]+）)", label):
+        parts = _speaker_parts(label.translate(str.maketrans("（）", "()")))
+    if parts is None:
+        return None
+    base, notes, trailing = parts
+    if trailing or len(notes) != 1 or not re.fullmatch(r"[\u4e00-\u9fff]{1,12}", base):
+        return None
+    if base in SKIP_SPEAKER or PANEL_VOICE.match(base) or AMBIGUOUS_ANNOTATION.search(base):
+        return None
+    if not _performance_note(notes[0]) or notes[0].strip() in characters:
+        return None
+    if mixed:
+        return (base, spoken) if base in characters else None
+    return (label, spoken) if base not in characters else None
+
+
 def speech_preflight(project: Path | str, episode: str, script: Path | str,
                      *, source_file: Path | str | None = None) -> dict[str, Any]:
     """Compare ordered speech before writing cards, without signing full coverage.
@@ -1138,21 +1184,53 @@ def speech_preflight(project: Path | str, episode: str, script: Path | str,
     names = _source_characters(source)
     expected, actual = [], []
     pending, source_rows = [], []
+    anonymous_cues: set[str] = set()
+    explicit_vo_offsets: set[int] = set()
     for row in classify_source_lines(source):
         number, stripped, kind = row["source_line"], row["source_text"].strip(), row["kind"]
+        if kind is None or row.get("speaker") == "画外音":
+            cue = _anonymous_vo(stripped, names)
+            if cue is not None:
+                label, content = cue
+                anonymous_cues.add(label)
+                expected.extend((label, "anonymous_vo", char)
+                                for char in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", content))
+                pending.append({"line": number, "text": stripped,
+                                "reason": "未署名画外发声，仅比对原文和发声顺序；身份与声线仍待核对"})
+                continue
+            if row.get("speaker") == "画外音":
+                pending.append({"line": number, "text": stripped,
+                                "reason": "画外发声身份或发声标记需核对，不能据此确认角色"})
         if kind is None:
             pending.append({"line": number, "text": stripped, "reason": row["reason"]})
+            literal = _pending_dialogue(stripped, names)
+            if literal is not None:
+                label, content = literal
+                expected.extend((label, "dialogue", char)
+                                for char in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", content))
+                pending[-1]["reason"] = "原文署名未列入人物表或括号混用，仅比对字面发声，身份与括注仍待核对"
         if "speech_text" not in row:
             continue
         speaker, spoken = row["speaker"], row["speech_text"]
         source_rows.append({"line": number, "kind": "vo" if kind == "offscreen" else kind,
                             "speaker": speaker, "text": spoken})
+        start_offset = len(expected)
         expected.extend((speaker, "dialogue" if kind == "dialogue" else "vo", c)
                         for c in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", spoken))
+        if kind == "vo" and speaker in names:
+            explicit_vo_offsets.update(range(start_offset, len(expected)))
     shots = _preflight_shots(authored, names)
     for speech in shots:
         if speech is not None:
-            kind, _subtype, speaker, spoken = speech
+            kind, subtype, speaker, spoken = speech
+            if kind == "vo" and subtype == "vo" and speaker in anonymous_cues:
+                kind = "anonymous_vo"
+            elif kind == "vo" and subtype == "vo":
+                parts = _speaker_parts(speaker)
+                if parts and parts[0] in names and parts[1] == ["画外"] and not parts[2]:
+                    end_offset = len(actual) + len(re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", spoken))
+                    if all(offset in explicit_vo_offsets for offset in range(len(actual), end_offset)):
+                        speaker = parts[0]
             actual.extend((speaker, kind, c) for c in re.findall(r"[\u4e00-\u9fffA-Za-z0-9]", spoken))
     changes = []
     for tag, left, right, start, end in difflib.SequenceMatcher(None, expected, actual, autojunk=False).get_opcodes():

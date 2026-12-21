@@ -248,7 +248,7 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   const markers = physicalShots(config.prompt)
   const episode = previewEpisode(preview.payload)
   const provider = nativeEpisodeScope(preview.payload)
-  return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+  return { projectDir, previewPath: path, scriptId: preview.scriptId, key: preview.idempotencyKey,
     verifyVoice: async (name, receipt) => matchesAttachedVoice(preview, await readVoiceCharacters(projectDir), name, receipt),
     providerEpisodeId: provider.episodeCount === episode.episode ? provider.episodeId : null,
     ...(label ? { shotLabel: label, singleShot: markers.length === 1 && markers[0] === label } : {}),

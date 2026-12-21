@@ -11,6 +11,8 @@ English | [中文](guide.zh.md)
 
 Previously, a selected model, prepared storyboard and available budget allowed the Agent to submit a video even during a manual editing request. Muse Desktop now checks the operator's current request at submission. A later request to bind assets or preview cards stops new submissions. Accepted jobs remain available for status reads.
 
+A `check_video_scope` call that only lacks per-card quotes now returns an `unavailable` result with `scope_recovery.reason: quote_missing` where callers previously received a tool error. Invalid proposals and paid submissions without the required quote still return tool errors.
+
 ## Migration
 
 1. Open the original project directory and prepare the storyboard cards as usual.
@@ -22,3 +24,4 @@ Previously, a selected model, prepared storyboard and available budget allowed t
    ```
 
 4. Check the submission receipt. A manual editing or preview request should produce no new paid order. A repeated status check uses the original job.
+5. Update callers of `jubian_storyboard.check_video_scope` to handle `unavailable` and `quote_missing` before processing a checked reference. Read current pricing, fill in the returned `required_fields`, and rerun the free check with the original previews and keys. Verify that the missing-quote response has `put_sent: false` and no `actions.checked_ref`.

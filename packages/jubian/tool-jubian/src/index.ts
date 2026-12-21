@@ -36,12 +36,14 @@ import { orderedCards, uniqueShot } from './ordered-cards.ts'
 import { resolveBoard } from './board-intent.ts'
 import { neutralVideoAssignment } from './episode-order.ts'
 import { productionRows } from './project-inventory.ts'
-import { ProjectSelectionRequired, actionBudget, actionState, assertCompleteEpisode, assertPaidVideoIntent, captureEpisodeContext,
-  compoundRepairScopeFeedback, needsWholeEpisode,
+import { ActionRecordError, ProjectSelectionRequired, actionBudget, actionState, assertCompleteEpisode, assertPaidVideoIntent,
+  captureEpisodeContext, compoundRepairScopeFeedback, needsWholeEpisode,
   confirmImplicitVideoTargets, paidVideoIntent, pendingOperator, recordActionTurn, recordVideoInstruction,
-  sameVideoProjectDirectory, voiceInputRequired,
-  canOfferPreview, hasCurrentPreview, hasPreviewGroup, preparedVideoRecorder,
+  sameVideoProjectDirectory, voiceInputRequired, previewPresentationRequired,
+  canOfferPreview, hasCurrentPreview, hasPreviewGroup, missingActionContext, preparedVideoRecorder, VideoActionsRequired,
+  VideoProjectRedirectMismatch,
   type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+import { withinSelection } from './operator-boundary.ts'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
 import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
@@ -74,7 +76,8 @@ import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
 import { checkNativeEpisodeBudget, currentShotVersion, occupiedVideoCards, paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
-import { checkActionBudget, checkedVideoActions, videoActionArgument } from './video-actions.ts'
+import { checkActionBudget, checkedVideoActions, videoActionArgument, VideoEstimateRequired } from './video-actions.ts'
+import { NO_ALTERNATE_VIDEO_SUBMISSION, videoScopeRecovery } from './video-scope-recovery.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -574,7 +577,8 @@ function guarded<A = MethodArgs>(
   }
 }
 
-const PAID_ROUTE_STOP = '暂停受阻项的付费操作，保留已有预览与原键，通过 Muse 工具核对原单或解除阻塞。不得用终端、脚本、浏览器或供应商 API 代交。授权范围内的免费工作可继续。'
+const PAID_ROUTE_STOP = '暂停受阻项的付费操作，保留已有预览与原键，通过 Muse 工具核对原单或解除阻塞。'
+  + NO_ALTERNATE_VIDEO_SUBMISSION + '授权范围内的免费工作可继续。'
 
 function paidRouteRefusal(error: JubianError): JubianError {
   const detail = error.detail ? `${error.detail} ${PAID_ROUTE_STOP}` : PAID_ROUTE_STOP
@@ -832,6 +836,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const matches = inspected.get(selected.idempotency_key) ?? currentShotVersion(client, target)
           inspected.set(selected.idempotency_key, matches)
           if (!await matches) throw new JubianError('INVALID_ARGUMENT', '选择后分镜已变化。先查原单和当前版本，不能按旧预览重发。')
+        }
+        if (grant?.kind === 'prepared' && grant.presented && !await currentShotVersion(client, target)) {
+          throw new JubianError('INVALID_ARGUMENT', previewPresentationRequired)
         }
         if (state.boundary?.inventoryCount) {
           if (!counted) {
@@ -1600,6 +1607,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。'
       + '按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，'
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
+          + '用户只要求看预览时，在原会话用 present 展示待审的原生预览，明确未生成；已准备文件或文本声称看过不等于已展示，更不是付费授权。'
       + (config.requireVideoIntent
         ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
           + '按用户原话、真实卡与镜头提出 actions，用 check_video_scope 核对。evidence 按原句分段定位动作、对象、限制与缺项，不是许可。'
@@ -1608,6 +1616,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           + 'needs_confirmation 时仅对确实要求生成的预览按返回说明汇总确认。'
           + '仅指定张数时先收齐同项目的原预览和原键，再一次提交整批确认费用。缺项免费准备，不逐张索要口令。'
           + 'not_covered 或 unavailable 时暂停该项付费提交。此检查不提交、不代表订单或预算已通过。'
+          + 'scope_recovery 给出本地证据和下一步：别把未覆盖解释成平台拒单、账号缺权或必须由本人再次审批。'
+          + '若返回 unavailable 和 quote_missing，用同规格目录或原单补齐逐卡估价和依据，再用原预览与原键核对；这份回执没有提交凭证。'
+          + '先免费查核已识别对象、原单、原预览和真正缺项；报价由工具取得。不让用户复述、抄卡号或填写估价。'
+          + '仅在明确要求生成、候选已核实且返回原生一次确认时汇总确认；同一证据不重复问、不空重试。'
           + '批量改卡由 edit_batch_preview 预览，edits 仅传 storyboard_id 和 changes，不传整卡或生成标记。过长时按分集拆分。'
           + '用同一 project_dir、原 preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。范围或预算拒绝后，' + PAID_ROUTE_STOP
         : '')
@@ -1643,7 +1655,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
           + (config.requireVideoIntent
-            ? 'check_video_scope=只读核对当前会话对原冻结预览的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；' : '')
+            ? 'check_video_scope=只读核对当前会话的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；'
+              + '若返回 actions_missing，由 Agent 按原指令核对项目、include/exclude 与逐卡报价，补 actions 后只读重核一次；不找用户重授权。' : '')
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
           + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
@@ -1730,6 +1743,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const ensureCurrent = () => {
           if (!activeInstruction()) throw new JubianError('INVALID_ARGUMENT', '操作核对期间用户指令已更新，先处理新消息。')
         }
+        const recoveryEvidence = () => {
+          ensureCurrent()
+          return { state: projected, evidence }
+        }
         const ordinaryChild = ordinary && (submitting || method === 'erase_subtitle' || method === 'check_video_scope')
           && agent?.session.header.origin === 'subagent'
         if (ordinaryChild && method === 'erase_subtitle' && original.only_if_verified_free !== true) {
@@ -1796,15 +1813,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           throw new JubianError('INVALID_ARGUMENT', '本次只补缺。保留原预览、原键和逐卡报价，用 check_video_scope 的 actions.operation=fill_missing 核对真实卡 ID。'
             + '会查原单并只保留缺项，无需用户重说。')
         }
-        if (missingOnly && !ordinaryChild && (submitting || method === 'check_video_scope') && !proposedAction) {
-          return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
-            next: inventoryInput
+        if (!proposedAction && (submitting || method === 'check_video_scope') && (board || missingOnly && !ordinaryChild)) {
+          const next = !missingOnly
+            ? '先按原键查单，再用当前分镜 ID、预览和原报价调用 check_video_scope，附 actions 核对选择。无需用户重复指令。'
+            : inventoryInput
               ? '本次范围是当前分镜。用原预览和报价调用 check_video_scope，核对分镜 ID 与原单，只提交没有原单的卡。'
-              : '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。' }
-        }
-        if (board && !original.actions && (submitting || method === 'check_video_scope')) {
+              : '用户只要补缺。用原预览和报价调用 check_video_scope，actions.operation 选 fill_missing，自动查原单并只保留未生成卡。'
           return { put_sent: false, status: 'needs_inventory', required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
-            next: '先按原键查单，再用当前分镜 ID、预览和原报价调用 check_video_scope，附 actions 核对选择。无需用户重复指令。' }
+            ...(method === 'check_video_scope' ? { scope_recovery: videoScopeRecovery({ ...recoveryEvidence(), issue: 'inventory_unverified' }) } : {}),
+            next }
         }
         if (original.actions !== undefined) {
           if (!agent || !projected?.messageId || !activeInstruction() || historyReadOnly
@@ -1825,16 +1842,27 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           if (board && !match) {
             const reason = '本次选择与真实项目、卡序、数量或排除项无法一一核对。先查当前清单和原单，保留预览，不要换键或扩大范围。'
             if (submitting) throw new JubianError('INVALID_ARGUMENT', reason)
+            const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'inventory_unverified' })
             return { items: cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
-              status: 'not_covered', reason })), put_sent: false, next: reason }
+              status: 'not_covered', reason })), put_sent: false, scope_recovery, next: scope_recovery.next }
           }
           const actions = reconcileInventory ? { ...proposedAction, operation: 'fill_missing' } : proposedAction
-          actionPlan = await checkedVideoActions(actions, cards, origin, submitting,
-            selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
-            snapshot?.boundary?.source === projected.messageId ? snapshot.boundary : undefined, evidence, match)
+          try {
+            actionPlan = await checkedVideoActions(actions, cards, origin, submitting,
+              selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
+              snapshot?.boundary?.source === projected.messageId ? snapshot.boundary : undefined, evidence, match)
+          } catch (error) {
+            if (method !== 'check_video_scope' || !(error instanceof VideoEstimateRequired)) throw error
+            const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'quote_missing' })
+            if (scope_recovery.reason !== 'quote_missing') throw new JubianError('INVALID_ARGUMENT', scope_recovery.next)
+            return { status: 'unavailable', put_sent: false, required_fields: ['estimated_cost_cny', 'estimate_basis'],
+              scope_recovery, next: scope_recovery.next }
+          }
           if (match) {
             projected = actionState(projected, match)
             actionPlan.rows = rows
+          }
+          if (match || projected.grant?.kind === 'prepared' && projected.grant.presented) {
             const expires = boardChecks.get(agent.session)?.get(actionPlan.actions.checked_ref)
             if (submitting && (!expires || expires <= Date.now())) throw new JubianError('INVALID_ARGUMENT',
               '本会话的清单核对已失效。请按原键先查单，免费重新核对 check_video_scope，保留原始报价。')
@@ -1901,6 +1929,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           && agent.session.header.origin !== 'subagent' && proposedVideoTurns.get(agent.session) !== current.messageId
           && !!ctx.get('userQuestions') && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
         const checkedTargets = new Map<string, VideoPaymentTarget>()
+        const missingActionTargets = new Map<string, VideoPaymentTarget>()
+        const projectCeilings = new Map<number, number>()
         const relayOwner = () => {
           if (!ordinaryChild || !intent || !current || current.grant || current.clarify || current.interrupted) return
           const assignment = assignments.get(agent.session)
@@ -1947,7 +1977,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
               target = await resolve(target)
-              const ceiling = await assertPaidVideoIntent(ctx, intent, relay ?? agent, target, ledger.root, undefined, false, exec.signal)
+              const ceiling = await assertPaidVideoIntent(ctx, intent, relay ?? agent, target, ledger.root, undefined, false, exec.signal,
+                undefined, cents => projectCeilings.set(target.scriptId, Math.min(cents, projectCeilings.get(target.scriptId) ?? cents)))
               checkedTargets.set(pack.idempotency_key, target)
               if (route?.status === 'handoff_required') {
                 if (relay && relay !== relayOwner()) return { ...identity, ...ownerUnavailable, scope_status: 'not_covered' }
@@ -1961,18 +1992,40 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               return { ...identity, status: 'covered', ...(inspectOwner ? { can_submit_here: true } : {}),
                 ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
             } catch (error) {
+              if (error instanceof VideoActionsRequired && input.method === 'check_video_scope' && original.actions === undefined
+                && !ordinaryChild && !historyReadOnly) {
+                if (route?.status === 'workspace_required') return { ...identity, status: 'not_covered', reason: route.reason,
+                  scope_feedback: { kind: 'project_unverified', grants_approval: false } }
+                if (!route) missingActionTargets.set(pack.idempotency_key, target)
+              }
+              if (error instanceof JubianError && error.code === 'BUDGET_EXCEEDED') {
+                return { ...identity, status: 'unavailable', reason: error.detail }
+              }
               if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+                if (error instanceof ActionRecordError) {
+                  return { ...identity, status: 'not_covered', reason: error.detail,
+                    scope_feedback: { kind: error.reason, grants_approval: false } }
+                }
+                if (error instanceof VideoProjectRedirectMismatch) {
+                  return { ...identity, status: 'not_covered', reason: error.detail,
+                    scope_feedback: { kind: 'project_unverified', grants_approval: false } }
+                }
                 if (error.detail === voiceInputRequired) {
                   return { ...identity, status: 'unavailable', scope_status: 'covered', reason: voiceInputRequired }
+                }
+                if (error.detail === previewPresentationRequired) {
+                  return { ...identity, status: 'not_covered', reason: error.detail,
+                    scope_feedback: { kind: 'preview_presentation_unverified', grants_approval: false } }
                 }
                 if (route && (propose || chooseProject && error instanceof ProjectSelectionRequired)) {
                   return { ...identity, ...route, scope_status: 'not_covered' }
                 }
                 if (chooseProject && error instanceof ProjectSelectionRequired) {
-                  return { ...identity, status: 'needs_confirmation', reason: error.detail }
+                  return { ...identity, status: 'needs_confirmation', confirmation_kind: 'project' as const, reason: error.detail }
                 }
                 if (propose && shot) {
                   if (canOfferPreview(current, target)) return { ...identity, status: 'needs_confirmation',
+                    confirmation_kind: 'paid_previews' as const,
                     reason: '已核实当前卡含指定镜头，但提交会生成整张卡。先按原键查单，无单才用该预览进行一次整卡确认。' }
                   return { ...identity, status: 'not_covered',
                     reason: `${error.detail} 先按原键查单，回读本集卡片与镜头结构。按 shot_scope 核对，不能把镜号当成包号。`
@@ -1980,15 +2033,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
                 }
                 if (propose && typeof current.clarify === 'object' && (current.clarify.pack || current.clarify.filtered?.manifest)
                   && canOfferPreview(current, target)) {
-                  return { ...identity, status: 'needs_confirmation', reason: error.detail }
+                  return { ...identity, status: 'needs_confirmation', confirmation_kind: 'paid_previews' as const, reason: error.detail }
                 }
                 if (propose && !current.clarifyCount && canOfferPreview(current, target)) {
                   if (typeof current.clarify === 'object' && current.clarify.filtered) {
                     return { ...identity, status: 'needs_confirmation',
+                      confirmation_kind: 'paid_previews' as const,
                       reason: '已识别按条件筛选的生成请求，尚未付费。先核对原任务、同名卡版本和素材，收齐用户指定各集的候选原预览，附每卡预估费用和依据，用 submit_video_batch 一次展示整批清单。不要拆批试投或改为整集授权。' }
                   }
                   return { ...identity, status: 'needs_confirmation',
-                    reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
+                    confirmation_kind: 'paid_previews' as const,
+                    reason: '本地尚缺原生清单确认。只有确实要求生成时，才用 submit_video_batch 一次展示已核实的原预览与报价；拒绝或未答复即停止。' }
                 }
                 const pendingEpisode = evidence?.pending_episode
                 const continuation = current && !ordinaryChild && !relay && activeInstruction() && pendingEpisode
@@ -2094,7 +2149,73 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               recovered_from: evidence.missing, missing: [] }
             : evidence } : {}
           const covered = scopes.filter(item => item.status === 'covered')
+          const recovery = (issue?: Parameters<typeof videoScopeRecovery>[0]['issue']) => {
+            const live = activeInstruction()
+            const scope_recovery = videoScopeRecovery({ state: live ? current : undefined,
+              evidence: live ? trace.evidence : undefined, items: scopes, issue,
+              confirmationOffered: !!agent && live && proposedVideoTurns.get(agent.session) === current?.messageId })
+            return { scope_recovery, next: scope_recovery.next }
+          }
+          const diagnoseActions = async () => {
+            if (!agent || !current || !activeInstruction() || missingActionTargets.size !== items.length
+              || scopes.some(item => item.status !== 'not_covered' || 'scope_feedback' in item || item.prior_receipt === false)) return
+            const first = need(missingActionTargets.get(need(items[0]).idempotency_key))
+            const context = await missingActionContext(ledger.root, agent.id, current, first)
+            if (!context) return
+            const { scope, limit } = context
+            const prices: (number | undefined)[] = []
+            for (const item of items) {
+              const target = need(missingActionTargets.get(item.idempotency_key))
+              if (!target.providerEpisodeId || target.episode === null) return
+              const row = scope.slices.find(part => part.episode === target.episode)
+              if (!row || current.excluded.includes(target.episode)) continue
+              if (row.unit === 'pack' && target.pack === undefined) return
+              if (!withinSelection(row, target)) continue
+              if (scope.modelId && scope.modelId !== target.model?.modelId.toLowerCase()
+                || scope.resolution && scope.resolution !== target.model?.resolution.toLowerCase()) return 'configuration_unverified' as const
+              if (await ledger.find(item.idempotency_key)) return
+              if (!await hasCurrentPreview(ledger.root, agent.id, target) || !await currentShotVersion(client, target)) {
+                return 'preview_version_unverified' as const
+              }
+              const priced = item.estimated_cost_cny !== undefined && item.estimate_basis?.trim()
+              const price = priced ? estimatedCostReservation(item) : undefined
+              prices.push(price ? budgetCents(price.amount) : undefined)
+            }
+            if (!prices.length || !activeInstruction()) return
+            if (prices.some(price => price === undefined)) return 'actions_and_quote_missing' as const
+            try { await assertProposalExposure(ledger, first.scriptId, limit, prices) }
+            catch (error) {
+              if (!(error instanceof JubianError) || error.code !== 'BUDGET_EXCEEDED') throw error
+              return 'budget_unverified' as const
+            }
+            return 'actions_missing' as const
+          }
+          const actionIssue = await diagnoseActions().catch(() => undefined)
+          if (actionIssue && activeInstruction()) {
+            const report = recovery(actionIssue)
+            const reason = report.scope_recovery.reason
+            const required = reason === 'actions_missing' || actionIssue === 'actions_and_quote_missing' && reason === 'quote_missing'
+            return { items: scopes, put_sent: false, ...trace, ...report,
+              ...(required ? { required_fields: report.scope_recovery.unresolved } : {}) }
+          }
           const grant = current?.grant
+          for (const [scriptId, limit] of projectCeilings) {
+            const estimates = []
+            for (const item of items) {
+              if (checkedTargets.get(item.idempotency_key)?.scriptId !== scriptId || await ledger.find(item.idempotency_key)) continue
+              estimates.push(await previewEstimate(scriptId, item))
+            }
+            if (!estimates.length) continue
+            try { await assertProposalExposure(ledger, scriptId, limit, estimates) }
+            catch (error) {
+              if (!(error instanceof JubianError)) throw error
+              const missing = estimates.some(estimate => estimate === undefined)
+              return { items: scopes.map(item => item.script_id === scriptId && checkedTargets.has(item.idempotency_key)
+                ? { ...item, status: 'unavailable', reason: error.detail, ...('scope_status' in item ? { scope_status: 'not_covered' } : {}) }
+                : item), put_sent: false,
+              ...(missing ? { required_fields: ['estimated_cost_cny', 'estimate_basis'], ...recovery('quote_missing') } : { next: PAID_ROUTE_STOP }) }
+            }
+          }
           if (grant?.kind === 'episodes' && (grant.maxCents || grant.currentEpisodeCap) && covered.length) {
             const keys = new Set(covered.map(item => item.idempotency_key))
             const target = need(checkedTargets.get(need(covered[0]).idempotency_key))
@@ -2106,8 +2227,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             }
             if (estimates.length) {
               try {
-                await assertProposalExposure(ledger, target.scriptId, grant.maxCents ?? Number.MAX_SAFE_INTEGER,
-                  estimates.map(item => item.cents))
+                const limit = grant.maxCents ?? Number.MAX_SAFE_INTEGER
+                if ((projectCeilings.get(target.scriptId) ?? Infinity) > limit) {
+                  await assertProposalExposure(ledger, target.scriptId, limit, estimates.map(item => item.cents))
+                }
                 if (grant.currentEpisodeCap) {
                   if (current && needsWholeEpisode(current)) assertCompleteEpisode(target, covered.map(item => item.storyboard_id))
                   await checkNativeEpisodeBudget(ledger, target.scriptId, target.projectDir, estimates.map(({ card, cents }) => ({
@@ -2118,17 +2241,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               } catch (error) {
                 if (!(error instanceof JubianError)) throw error
                 const missing = estimates.some(item => item.cents === undefined)
-                const recovery = missing ? { required_fields: ['estimated_cost_cny', 'estimate_basis'],
-                  next: '请先查同规格报价，在每张原预览补上估价和计价依据，再整批调用 check_video_scope。不要拆单或换键。' }
+                const fallback = missing ? { required_fields: ['estimated_cost_cny', 'estimate_basis'], ...recovery('quote_missing') }
                   : { next: PAID_ROUTE_STOP }
                 return { items: scopes.map(item => item.status === 'covered'
-                  ? { ...item, status: 'unavailable', reason: error.detail } : item), put_sent: false, ...recovery }
+                  ? { ...item, status: 'unavailable', reason: error.detail } : item), put_sent: false, ...fallback }
               }
             }
           }
           if (actionPlan && activeInstruction() && scopes.every(item => item.status === 'covered'
             || item.status === 'needs_confirmation' || item.status === 'handoff_required' && 'scope_status' in item && item.scope_status === 'covered')) {
-            if (actionPlan.match && agent) {
+            if ((actionPlan.match || current?.grant?.kind === 'prepared' && current.grant.presented) && agent) {
               if (covered.length !== scopes.length) return { items: scopes, put_sent: false, ...trace }
               const checks = boardChecks.get(agent.session) ?? new Map<string, number>()
               for (const [ref, expiry] of checks) if (expiry <= Date.now() || checks.size >= 128) checks.delete(ref)
@@ -2137,7 +2259,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             }
             return { items: scopes, put_sent: false, ...trace, actions: actionPlan.actions,
               selection: { idempotency_keys: scopes.map(item => item.idempotency_key) },
-              next: '只按 selection 内的原键、原预览和原报价继续，带回 actions。子会话仅回传；状态不明先查单。' }
+              ...(scopes.some(item => item.status === 'needs_confirmation') ? recovery()
+                : { next: '只按 selection 内的原键、原预览和原报价继续，带回 actions。子会话仅回传；状态不明先查单。' }) }
           }
           if (grant?.kind === 'episodes' && typeof grant.pack === 'number' && grant.first === grant.last
             && covered.length === 1 && scopes.length > 1 && !scopes.some(item => item.status === 'unavailable')
@@ -2149,12 +2272,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           if (trace.evidence && scopes.some(item => item.status === 'not_covered')) {
             const missing = trace.evidence.missing.length ? trace.evidence.missing : ['card_or_receipt']
-            return { items: scopes, put_sent: false, evidence: { ...trace.evidence, missing },
-              next: PAID_ROUTE_STOP + '对照 evidence.clauses 的动作和对象，先核对版本、上轮回执和缺项。'
-                + '询价、引用、附条件、暂停或否定不得发单；确有生成要求且仍有歧义时只澄清缺项，不要求改口。' }
+            return { items: scopes, put_sent: false, evidence: { ...trace.evidence, missing }, ...recovery() }
           }
           return { items: scopes, put_sent: false, ...trace,
-            ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable') ? { next: PAID_ROUTE_STOP } : {}) }
+            ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable' || item.status === 'needs_confirmation'
+              || item.status === 'workspace_required') ? recovery() : {}) }
         }
         if (propose) {
           const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method

@@ -1,4 +1,6 @@
-import { conditionalDispatch, holdsOtherEpisodes, isOrder, modifierOnly } from './episode-order.ts'
+import { conditionalDispatch, holdsOtherEpisodes, isOrder, modifierOnly, productionDestination as destination,
+  preparedMaterialState as materialReady, productionDispatch as dispatch, productionFrameTerms,
+  productionTaskDirection } from './episode-order.ts'
 import { operatorParts, statusAside } from './operator-boundary.ts'
 
 const topic = {
@@ -19,8 +21,6 @@ const delivered = /^(?:成片|视频|出片|正片)?(?:转|升)?高清(?:完成)
 const handover = /^(?:每集|全部|所有)?(?:成片|视频|片子|成品|正片)?(?:统一|都|全)?(?:归|由|交给?|给|留给|让)?(?:我(?:们)?|人工)?(?:自己|统一|人工|负责|来|会|处理|把关|完成)*$/u
 const blockers = /[?？#@《》"'“”]|条件|假如|如果|取决|等我|才能|待我|审批|上限|预算|元|块钱|付款|扣款|扣费|限额|授权|撤销|取消/u
 const task = /(?:视频|成片|正片)(?:生成|制作)?的?(?:任务|工单|订单|单|队列)|(?:生成|制作)(?:视频)?的?(?:任务|工单|队列)/u
-const dispatch = /(?:派发|下发|投递?|提交|送交|送|推|放|交|插入)(?:出去)?|发起|下达|派出?去?|发出?去?|启动|开跑|开工|开始跑|(?<!1|看|等|(?<!直)接)下(?!班|次|1|轮|午|单)/u
-const destination = /^(?:出去|去)?(?:到|进|给|至|往|去|上)(?:剧变|(?=(?:视频)?生成队列))/u
 const decision = /问(?:过|清楚|明白|1?下)?|确认|回复|审核?|过目|看(?:完|过|好)|批准|同意|决定/u
 const prerequisite = /先|之前|事前|等|待|需|务必|必须|得|才|取决/u
 const reviewer = /(?:先|事先|提前|之前|等)(?:给|让|发|传|交|拿)(?:给)?(?:我|本人|领导|同事|客户|负责人)/u
@@ -31,7 +31,8 @@ const scheduled = /(?:下|上)(?:个)?(?:周|月|星期|礼拜)|稍后|日后|(?
 const attribution = /(?:下单|生成|提交|出片|开拍|制作|拍摄)(?:视频|正片|成片|任务)?(?:这件事)?(?:是|属于|只是)[^,;。!?]*(?:要求|指令|想法|意愿|原话|意见|建议|提议|计划|意图|设想|假设)/u
 const waivedWait = /(?:不(?:用|必|需要)|无[需须])(?:再)?等待?(?:我)?(?:的)?(?:答复|回复|回话|核准|批准|同意|确认|审核|过目|点头)/u
 const transfer = /文件|成品|之前的|曾经|现成|已完成|分享|转发|(?:发|交|送)给[我他她]|领取|状态|记录|明细|历史|截图|链接|下载/u
-const pendingReview = /(?:派发|派出|发出|下发|发起|下达|投递|提交|下单|生成|制作)(?:任务|订单|视频)?(?:之前|以前|前)|(?:先|须|要)(?:请|给|由|让我|让)?(?:我|他|她|人|人工)?(?:过目|审|确认|点头)/u
+const pendingReview = new RegExp(/(?:派发|派出|发出|下发|发起|下达|投递|提交|下单|生成|制作)(?:任务|订单|视频)?/.source
+  + /(?:之前|以前|前(?!\s*[1-9]\d{0,2}\s*集))|(?:先|须|要)(?:请|给|由|让我|让)?(?:我|他|她|人|人工)?(?:过目|审|确认|点头)/.source, 'u')
 const reviewVerb = /过目|审|验收|点头|签字|核准|批准|同意|确认|看(?:过|完|好|下|一下|一眼|看)?/u
 const ahead = /等|先|提前|事前|之前|(?<!刚)才|须|待|(?:审|看|确认|过目)(?:核|完|过|好)?了?(?:再|后|才)/u
 const finishedObject = /(?:生成|制作|拍|做|完成|出)(?:好|过|完|出来)了?的|已经?|现成|现有|成品|原来/u
@@ -344,6 +345,7 @@ const restSubject = `(?:${topic.untouched.source}|余下|后(?:面|续)的)的?(
 const remainderWait = new RegExp('^' + restSubject + '(?:都|先|暂(?:时|且))*等(?:[一1](?:下|会儿?)|(?:我|用户)(?:安排|通知|指示))$', 'u')
 
 function context(text: string) {
+  if (operatorParts.productionAside(text)) return 'finishing'
   if (workflowNote(text)) return 'workflow'
   if (completedAsset.test(text)) return 'modifier'
   if (remainderWait.test(text)) return 'others'
@@ -494,7 +496,6 @@ function subjectOnly(text: string, deliveryBrief: boolean) {
   })
 }
 
-const materialReady = /(?:已(?:经)?|都|早已)*(?:做|写|备|准备|建|排)好(?:了)?/u
 const preparedCard = new RegExp('(?:' + materialReady.source + '|现成|现有|已有)的?(?=分镜(?!头)|卡片?)', 'u')
 const productRoute = /(?:视频|正片|片子)(?:这次|这回|直接|现在|立即|就|马上)*(?:投递?)(?:出去|到剧变去?|给剧变|进生成队列)?(?=[◉◌]|吧?$)/u
 const issueTerms = lexicon({
@@ -505,11 +506,7 @@ const issueTerms = lexicon({
   material: /分镜(?:卡片?)?|卡片?/u,
   channel: /(?:在|向|往|到|给|至)剧变/u,
   direction: /出去|上去/u,
-  scope: /仅限?|只限?|就|全部|全都|所有|每集|各自?|都|整集/u,
-  manner: /直接|立即|现在|马上|正式|这次|这回|本次|本轮|先/u,
-  request: /请|麻烦|帮忙|帮我/u,
-  link: /[把将为给、与和及跟里的中_-]/u,
-  closing: /吧|就行|即可/u,
+  ...productionFrameTerms,
 })
 
 function issuedTask(input: string) {
@@ -572,7 +569,8 @@ function assignment(input: string) {
     } else if (prefix && !issueAnchor.test(prefix) || !/^(?:[◉◌\d]|第|EP|P\d|个?(?:视频|生成|制作|正片|成片))/iu.test(tail)) return noun
   }
   if (/^(?:来|一下|之前|之后|以后|的|了|过)/u.test(tail)) return noun
-  const route = destination.exec(tail)
+  const route = destination.exec(tail) ?? (action[0] === '提交' && action.index >= work.index + work[0].length
+    ? productionTaskDirection.exec(tail) : null)
   if (!route && /^(?:给|到|至|往|向|前|后|的|过|了|人)/u.test(tail)) return noun
   if (action[0] === '插入' && !work[0].endsWith('队列')) return input
   if (!route && /^(?:交|放|推|送|发)$/u.test(action[0]) && !/^出去/u.test(tail)) {
@@ -607,6 +605,7 @@ function held(message: string) {
   const original = message.split(',').filter(part => context(part) !== 'workflow')
   if (original.some((part, index) => remainderWait.test(part)
     && original.slice(0, index).some(schedulesProduction) && original.slice(index + 1).some(schedulesProduction))) return true
+  if (operatorParts.conflictingMaker(original)) return true
   if (original.some(part => returnResult.test(part) && !delivery(part) && !beforeDelivery(part))) return true
   if (original.some(part => /(?:让|委托|交由)(?!你|我|Muse|剧变)(?=[\p{Script=Han}a-z])/iu.test(part)
     && !delivery(part) && /提交|下单|制作|生成|出片|开拍|拍|做|视频|正片|片子/u.test(part))) return true
@@ -812,6 +811,21 @@ const sourcePointer = new RegExp('(?:' + singlePreview.source + '|[这那][版�
 const verified = new RegExp('^(?:' + sourceTime.source + '|已经?|已有|' + sourcePointer.source + '|[我你]|都|的)*'
   + /(?:(?:给我)?(?:确认|核实|核对|核|看|审|准备|备|做|排|定稿|出|生成)(?:过|好|完|了)?的(?:[这那]1?[张份个])?)?$/.source, 'u')
 const sourceFrame = new RegExp('(' + materialCue.source + ')(.{0,14}?)(' + material.source + ')', 'u')
+const shownPreview = /(?:就?按(?:照)?|照着?|用|使用)[这那]1?(?:个|张|份|版)?预览/u
+const inspectedPreview = /^(?:我)?(?:刚才|已经?|都)?(?:看|检查|核对|审)(?:过|完)了?$/u
+
+function shownPreviewAction(text: string) {
+  if (/[?？“”"'‘’「」『』<>\x60@]/u.test(text)) return
+  const clauses = text.split(/[,;。!\n]+/u).map(clause => clause.trim()).filter(Boolean)
+  const [first, second, extra] = clauses
+  const command = !extra && second && first && inspectedPreview.test(first) ? second : clauses.length === 1 ? first : undefined
+  const reference = command && shownPreview.exec(command)
+  if (!reference || !command) return
+  const lead = command.slice(0, reference.index)
+  if (!/^(?:请|麻烦|帮我|现在|就|直接|先)*$/u.test(lead)) return
+  const action = lead + command.slice(reference.index + reference[0].length).replace(/^(?:与指纹)?[:：]?/u, '')
+  if (action && /生成|制作|出片|提交|出(?:视频|正片|成片)/u.test(action)) return action
+}
 
 function previewTurn(text: string) {
   if (text.length > 4096) return
@@ -993,7 +1007,8 @@ function beforeDelivery(text: string) {
 const existingCardState = '(?:(?:当前|现在|目前)?(?:已有|现有|现成)|' + materialReady.source + ')的?'
 const storyboardCard = '(?:分镜(?:卡片?)?|卡片?)'
 const existingCardOperand = new RegExp('(?:◉的?' + existingCardState + '|' + existingCardState + '◉的?)' + storyboardCard, 'u')
-const wholeCardOperand = new RegExp('◉的?(?:(?:全部|所有)的?' + storyboardCard + '|' + storyboardCard + '(?:全都|全部|全|都))', 'u')
+const wholeCardOperand = new RegExp('◉的?(?:(?:全部|所有)的?(?:' + existingCardState + ')?' + storyboardCard
+  + '|' + storyboardCard + '(?:全都|全部|全|都))', 'u')
 const readyEpisodeInput = new RegExp('^((?:第?\\d+集|EP\\d+))的?' + storyboardCard + '◈$', 'iu')
 
 function narrowsReadyEpisode(label: string, action: string) {
@@ -1044,6 +1059,7 @@ function operandFrame(raw: string) {
 }
 
 function imperative(raw: string) {
+  raw = operatorParts.directedProduction(raw)
   if (!/^(?:请|先|麻烦|赶紧|直接|马上|帮我)+(?:把|将)/u.test(raw) || !/(?:正片|视频|成片)(?:做|拍|跑)了$/u.test(raw)) return raw
   const terms = raw.replace(/(?:第?\d+集|EP\d+)(?:的?P\d+)?/iu, '◉')
   return /(?:把|将)◉的?(?:正片|视频|成片)(?:做|拍|跑)了$/u.test(terms) ? raw.slice(0, -1) : raw
@@ -1085,4 +1101,5 @@ function collect(clauses: string[]) {
 export const boardContext = { collect, context, assignment, notImmediate, held, reserved, inspection, referent, stage, prerequisiteReview,
   accounting, pricedItems, orientation, lexicon, boundMaterial, parked, disposition, peripheral, imperative, accepted,
   subjectOnly, otherEpisode, nonPayment: noPay, inventory, standards, restatedPlan, revisionScope,
-  isolatedEpisode, pausedScope, directedText, modelReference, previewTurn, continuation, continuationReference }
+  isolatedEpisode, pausedScope, directedText, modelReference, previewTurn, shownPreview, shownPreviewAction,
+  continuation, continuationReference }

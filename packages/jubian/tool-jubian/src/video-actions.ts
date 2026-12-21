@@ -45,6 +45,14 @@ function invalid(detail: string): never {
   throw new JubianError('INVALID_ARGUMENT', detail + ' 请保留原键，先查原单，再按当前指令和原预览重新核对 check_video_scope。')
 }
 
+/** An otherwise valid selection lacks a per-card price or its basis. */
+export class VideoEstimateRequired extends JubianError {
+  constructor() {
+    super('INVALID_ARGUMENT', '缺少逐卡 estimated_cost_cny 和 estimate_basis，先免费查同规格报价。'
+      + ' 请保留原键，先查原单，再按当前指令和原预览重新核对 check_video_scope。')
+  }
+}
+
 function previewOrientation(raw: unknown) {
   if (typeof raw !== 'string') return
   let payload: unknown
@@ -110,16 +118,6 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   const selected = included.filter(({ preview }) => !occupied.has(preview.storyboardId))
   const ids = selected.map(item => item.preview.storyboardId)
   const omitted = [...exclude, ...include.filter(card => occupied.has(card))]
-  let total = 0
-  const facts = selected.map((item) => {
-    const quote = estimatedCostReservation(item)
-    if (!quote) invalid('缺少逐卡 estimated_cost_cny 和 estimate_basis，先免费查同规格报价。')
-    total += budgetCents(quote.amount)
-    return [item.preview_path, item.idempotency_key, quote.amount, item.estimate_basis]
-  })
-  if (!Number.isSafeInteger(total) || max_cents !== undefined && total > max_cents) {
-    throw new JubianError('BUDGET_EXCEEDED', '候选清单报价合计超出提案上限。仅保留预览，不拆单、不自动提高预算。')
-  }
   const derived = evidence?.source === source[1] ? evidence.relations : undefined
   const terms = boundary ?? derived ?? match?.boundary
   const scope = terms && operatorBoundary.parse(terms)
@@ -137,6 +135,20 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     ? locateActions(evidence, scope, refs) : undefined
   if (parsed.data.evidence_refs && JSON.stringify(parsed.data.evidence_refs) !== JSON.stringify(links)) {
     invalid('动作与对象没有对应当前用户事件，不能用旧引用或局部原话代替本轮要求。')
+  }
+  let total = 0
+  const facts = selected.map((item) => {
+    const quote = estimatedCostReservation(item)
+    if (!quote) return
+    total += budgetCents(quote.amount)
+    return [item.preview_path, item.idempotency_key, quote.amount, item.estimate_basis]
+  })
+  if (!Number.isSafeInteger(total) || max_cents !== undefined && total > max_cents) {
+    throw new JubianError('BUDGET_EXCEEDED', '候选清单报价合计超出提案上限。仅保留预览，不拆单、不自动提高预算。')
+  }
+  if (facts.includes(undefined)) {
+    if (checked_ref) invalid('核对回执缺少原报价，不能用旧引用代替本次核对。')
+    throw new VideoEstimateRequired()
   }
   const binding = { operation, script_id, include: ids, ...(omitted.length ? { exclude: omitted } : {}),
     ...(refs ? { target_refs: refs } : {}),
