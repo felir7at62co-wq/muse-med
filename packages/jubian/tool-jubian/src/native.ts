@@ -966,8 +966,8 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
       + 'existing_video_sources 保留原卡历史成片；提取或复用时先采用已核实来源，查询未完成不等于没有成片。'
       + 'prepare 只写 preview：不 PUT、不创建任务、不收费。用户最新请求若为只预览或先看，到此展示结果，'
       + '不沿用此前制作授权进入付费提交，也不因缺素材额外生图。'
-      + '用户要求生成时，按上下文核对分镜版本、历史订单和预算后直接调用 submit_video 或 submit_video_batch，'
-      + `并把它自己的 idempotency_key（${preview.idempotencyKey}）原样传入。无需另行索要授权口令。` }
+      + '仅当本次请求包含已授权生成时，按系统提示词中的固定自检清单核对后调用 submit_video 或 submit_video_batch，'
+      + `并把它自己的 idempotency_key（${preview.idempotencyKey}）原样传入。预算和预览指纹不代表提交授权。` }
 }
 
 async function selectionStage<T>(stage: string, recovery: string, run: () => Promise<T>): Promise<T> {

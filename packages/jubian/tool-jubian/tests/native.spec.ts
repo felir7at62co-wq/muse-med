@@ -1106,7 +1106,7 @@ describe('prepare_video', () => {
     const provider: FakeProvider = { calls: [], storyboard: structuredClone(STORYBOARD), tasks: [], subtasks: {} }
     const result = await prepareVideoMethod(clientFor(provider), ledger,
       { storyboard_id: 916953, project_dir: await project() })
-    expect(result.next).toContain('用户要求生成时，按上下文核对分镜版本、历史订单和预算后直接调用')
+    expect(result.next).toContain('仅当本次请求包含已授权生成时，按系统提示词中的固定自检清单')
     expect(result.next).not.toContain('角色/场景/道具/音频是否都已@引用')
     expect(result.next).toContain('submit_video 或 submit_video_batch')
     expect(provider.calls.every(call => call.method === 'GET')).toBe(true)

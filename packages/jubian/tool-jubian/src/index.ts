@@ -1612,7 +1612,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           + '用同一 project_dir、原 preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。范围或预算拒绝后，' + PAID_ROUTE_STOP
         : '')
       + (config.requireCompleteVideoHistory
-        ? '按用户原意选择分镜。保留原键，先排除已有、在途、未知和同包其他版本。只提交已核实的缺包。历史查询不完整时继续只读对账，其他独立项照常执行。无需用户复述口令。'
+        ? '按用户的自然语言和最新上下文确定项目、分集和分镜版本。只要求预览时不得提交。明确要求生成时核对费用和剩余预算后直接调用，无需固定口令或另行确认。'
+          + '保留原键，先排除已有、在途、未知和同包其他版本。只提交已核实的缺包。TASK_LIMIT、complete=false 或归属不清时继续只读对账，其他独立项照常执行。'
+          + '历史 not_covered 仅表示当次未获覆盖，会话仍可用。项目或版本确有歧义时再询问。'
         : '')
       + 'submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），'
       + 'PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），'
