@@ -73,6 +73,12 @@
     "src/generation-watch-delivery.ts",
     "src/video-session.ts",
     "src/episode-order.ts",
+    "src/ordered-cards.ts",
+    "src/board-context.ts",
+    "src/board-intent.ts",
+    "src/operator-boundary.ts",
+    "src/request-exposure.ts",
+    "src/video-actions.ts",
     "src/video-intent.ts",
     "src/video-series-scope.ts",
     "src/video-session-types.ts",
@@ -95,6 +101,7 @@
   ],
   "references": [
     { "path": "../../core/agent-loop" },
+    { "path": "../../subagent/subagent" },
     { "path": "../../workspace/workspace" },
     {
       "path": "../../host/webserver"

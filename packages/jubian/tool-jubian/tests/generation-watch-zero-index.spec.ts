@@ -32,6 +32,39 @@ async function fixture() {
   return { root, run, original, successor, first, records, v1, v2, legacy, primary, norun, result }
 }
 
+it.each(['unsent', 'paid', 'unverified', 'damaged-size'] as const)(
+  'checks a standalone preflight checkpoint alongside a paid run before restoring: %s', async (fault) => {
+    const f = await fixture()
+    await writeFile(f.v1, f.legacy)
+    await writeFile(f.v2, f.primary)
+    const original = new GenerationWatchStore(f.root)
+    const id = 'c'.repeat(64), key = 'd'.repeat(64)
+    const pack = { ...f.norun, key, previewPath: join(f.root, 'other.json') }
+    const pending = { ...f.run, id, packs: [pack] }
+    await original.create(pending)
+    await original.recordNoSend(id)
+    await original.finishInitialDispatch(id)
+    const bytes = await readFile(f.v2)
+    const damaged = Buffer.alloc(bytes.length + (fault === 'damaged-size' ? 1 : 0))
+    await writeFile(f.v2, damaged)
+    if (fault === 'paid') f.records.push({ ...f.records[0]!, idempotency_key: key, video_preview_path: pack.previewPath })
+    if (fault === 'unverified') await writeFile(join(f.root, id + '.json'), JSON.stringify({
+      ...pending, packs: [{ ...pack, outcome: { status: 'unverified', detail: 'unknown' } }] }))
+    const recovered = new GenerationWatchStore(f.root, async () => f.records)
+    const fresh = { ...f.run, id: 'e'.repeat(64), packs: [{ key: 'f'.repeat(64), previewPath: join(f.root, 'new.json') }] }
+    if (fault !== 'unsent') {
+      await expect(recovered.claimAndCreate(fresh)).rejects.toThrow('ownership is ambiguous')
+      expect(await readFile(f.v2)).toEqual(damaged)
+      expect(await recovered.load(fresh.id)).toBeUndefined()
+      return
+    }
+    expect(await recovered.hasNoSend(id)).toBe(true)
+    expect(JSON.parse(await readFile(f.v2, 'utf8'))).toEqual(JSON.parse(bytes.toString()))
+    expect(await recovered.claimAndCreate(fresh)).toBe(true)
+    const restarted = new GenerationWatchStore(f.root)
+    expect(await restarted.fencedKeys([key, f.first.key], new AbortController().signal)).toEqual(new Set([f.first.key]))
+  })
+
 it.each([true, false])('restores the paid owner once with an intact legacy index=%s', async (intact) => {
   const f = await fixture()
   if (intact) await writeFile(f.v1, f.legacy)

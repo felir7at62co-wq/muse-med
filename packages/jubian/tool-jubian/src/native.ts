@@ -21,8 +21,9 @@
  */
 import { sameVideoProjectDirectory, type AssertVideoPaymentIntent, type VideoPaymentTarget } from './video-intent.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
-import { hasPromptSpeech, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
+import { hasPromptSpeech, matchesAttachedVoice, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { assertAudioNotHeld } from './audio-source.ts'
+import { referenceAudioWarnings } from './audio-readback.ts'
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
@@ -149,8 +150,10 @@ export async function resolveGenerateMethod(ledger: JubianLedger, args: {
   return 'submit_video'
 }
 
+const replacementTitle = /^EP(\d+)[-_]P(\d+)(?:R|[-_]FIX)$/iu
+
 function revisedVideoPack(name: string) {
-  return /^EP(\d+)[-_]P(\d+)[-_][vr][1-9]\d*$/iu.exec(name)
+  return replacementTitle.exec(name) ?? /^EP(\d+)[-_]P(\d+)[-_][vr][1-9]\d*$/iu.exec(name)
     ?? /^EP(\d+)[-_][vr][1-9]\d*[-_]P(\d+)$/iu.exec(name)
 }
 
@@ -171,11 +174,26 @@ export function namedVideoPack(name: unknown): Pick<VideoPaymentTarget, 'episode
   return Number.isSafeInteger(pack) && pack > 0 ? { episode, pack } : { episode: null }
 }
 
-function previewEpisode(payload: Record<string, unknown>) {
+/**
+ * Read the episode without treating a pack number as an episode or a physical shot.
+ * @param payload - Frozen provider storyboard.
+ * @returns Episode identity and optional pack number, or a null episode when unresolved.
+ */
+export function previewEpisode(payload: Record<string, unknown>): { episode: number | null; pack?: number } {
   const name = payload.storyboardName
   if (typeof name !== 'string' || !/^分镜\s*0*[1-9]\d*$/u.test(name)) return namedVideoPack(name)
   const { episodeCount, episodeId } = nativeEpisodeScope(payload)
   return { episode: episodeId && episodeCount ? episodeCount : null }
+}
+
+/** Inspect numbered physical shots, not the pack suffix on a card title.
+ * @param prompt - Prompt read from a storyboard version.
+ * @returns The markers in the order they occur.
+ */
+export function physicalShots(prompt: unknown): number[] {
+  return typeof prompt === 'string'
+    ? Array.from(prompt.matchAll(/(?:第\s*(\d+)\s*镜(?:头)?|(?:镜头|shot)\s*#?\s*(\d+))/giu),
+      marker => Number(marker[1] ?? marker[2])) : []
 }
 
 /** Read the addressed video job identity from a validated frozen preview.
@@ -193,9 +211,19 @@ export function paymentTarget(path: string, preview: NativeVideoPreview, supplie
   const model = typeof config.modelId === 'string' && typeof config.resolution === 'string'
     ? { modelId: config.modelId, resolution: config.resolution,
       ...(typeof config.platformId === 'string' ? { platformId: config.platformId } : {}) } : undefined
+  const shot = /^(?:第\d+集[-_ ]?第(\d+)镜|分镜\s*(\d+))$/u.exec(String(preview.payload.storyboardName))
+  const label = shot && Number(shot[1] ?? shot[2])
+  const markers = physicalShots(config.prompt)
+  const episode = previewEpisode(preview.payload)
+  const provider = nativeEpisodeScope(preview.payload)
   return { projectDir, scriptId: preview.scriptId, key: preview.idempotencyKey,
+    verifyVoice: async (name, receipt) => matchesAttachedVoice(preview, await readVoiceCharacters(projectDir), name, receipt),
+    providerEpisodeId: provider.episodeCount === episode.episode ? provider.episodeId : null,
+    ...(label ? { shotLabel: label, singleShot: markers.length === 1 && markers[0] === label } : {}),
+    ...(markers.length ? { shotMarkers: markers } : {}),
+    ...(replacementTitle.test(String(preview.payload.storyboardName)) ? { replacement: true } : {}),
     ...(typeof preview.payload.scriptName === 'string' ? { scriptName: preview.payload.scriptName } : {}),
-    storyboardId: preview.storyboardId, ...previewEpisode(preview.payload), ...(model ? { model } : {}) }
+    storyboardId: preview.storyboardId, ...episode, ...(model ? { model } : {}) }
 }
 
 /** Read one paged envelope, refusing a page whose rows cannot be listed. */
@@ -514,6 +542,17 @@ async function videoCatalogue(client: JubianClient): Promise<unknown> {
   return Object.hasOwn(record, 'rows') || Object.hasOwn(record, 'list') ? record : [record]
 }
 
+/** Compare a proposed shot with a fresh native read, without changing the board.
+ * @param client - Project client.
+ * @param target - Validated frozen target.
+ * @returns Whether the live preview has the same identity, project and full version.
+ */
+export async function currentShotVersion(client: JubianClient, target: VideoPaymentTarget): Promise<boolean> {
+  if (!target.storyboardId || !target.key) return false
+  const live = await livePreview(client, target.storyboardId, new Date().toISOString())
+  return live.scriptId === target.scriptId && live.storyboardId === target.storyboardId && live.idempotencyKey === target.key
+}
+
 /** Build a read-only preview, retaining the pure builder's package-authored validation details. */
 async function livePreview(client: JubianClient, storyboardId: number, createdAt: string):
 Promise<NativeVideoPreview> {
@@ -617,6 +656,21 @@ async function hydrateRelated(client: JubianClient, records: Record<string, unkn
     hydrated.push({ taskId, task, children })
   }
   return hydrated
+}
+
+// Advisory lookups may be truncated even when they return zero results. Never turn that into a fresh order.
+async function checkNewVideoHistory(client: JubianClient, preview: NativeVideoPreview, options: VideoSourceOptions,
+  signal?: AbortSignal) {
+  const evidence = await readVideoSources(client,
+    { script_id: preview.scriptId, storyboard_id: preview.storyboardId }, options, signal)
+  signal?.throwIfAborted()
+  if (!evidence.complete || evidence.status === 'unknown') {
+    throw new JubianError('VIDEO_TASK_EVIDENCE_INVALID',
+      `分镜卡 ${preview.storyboardId} 的历史查询不完整（${evidence.issues.join('、')}），不能判为缺包。未发单，保留原键，只读核对原单。其他已核实项可继续。`)
+  }
+  if (evidence.status !== 'none_found' || evidence.tasks.length) {
+    throw priorCard(preview.storyboardId, '已有任务，请核对原任务和回片。')
+  }
 }
 
 function priorCard(card: number, detail: string): HarnessError {
@@ -896,6 +950,7 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => void): Promis
     ...promptRiskReview([{ storyboard_id: storyboardId,
       card_name: typeof preview.payload.storyboardName === 'string' ? preview.payload.storyboardName : null,
       prompt: String(modelConfig.prompt) }], review),
+    ...referenceAudioWarnings(modelConfig, audio, preview.warnings),
     audio_references: audio.map(material => ({ material_key: material.materialKey, material_url: material.materialUrl,
       duration_seconds: material.audioDuration ?? null,
       duration_basis: material.audioDuration === undefined || material.audioDuration === null
@@ -1231,8 +1286,16 @@ function assertUnchangedEpisodeCeiling(reserved: number | void, current: number 
   }
 }
 
-// Inside the shared ledger writer lock for both native submission paths.
-async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
+/**
+ * Check proposed base videos and repeat under the ledger writer lock before claiming new keys.
+ * @param ledger - Shared project ledger including outstanding reservations.
+ * @param scriptId - Verified project ID.
+ * @param directory - Bound project for recovering untagged original previews.
+ * @param claims - Fresh costs grouped by provider episode, with any operator ceiling.
+ * @param signal - Cancellation for historical preview reads.
+ * @returns Provider episode IDs whose reservations need an episode tag.
+ */
+export async function checkNativeEpisodeBudget(ledger: JubianLedger, scriptId: number, directory: string,
   claims: readonly EpisodeVideoClaim[], signal?: AbortSignal): Promise<ReadonlySet<number>> {
   const limits = (await readEpisodeVideoLimits(ledger))?.[String(scriptId)]
   const budgeted = new Map<number, number>()
@@ -1306,6 +1369,7 @@ export function recordedBudgetEpisode(directory: string, signal?: AbortSignal):
  * @param assertIntent - Current operator scope for a new job; recorded work stays readable.
  * @param warnings - Notices from reconciling historical provider data.
  * @param historicalVideoSourceVerification - Host opt-in for reconciling unusable samples in the configured voice project.
+ * @param historyCheck - Require complete source evidence before a fresh submission.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
@@ -1316,7 +1380,7 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
 }, assertModel?: (model: Record<string, unknown>) => void,
 reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
 warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent,
-historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
+historicalVideoSourceVerification = false, historyCheck?: VideoSourceOptions): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1349,9 +1413,10 @@ historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
   await assertAssetReferencesSettled(projectRootOfPreview(previewPath), live.storyboardId,
     String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => nativeEpisodeScope(live.payload).episodeCount, live)
 
+  if (historyCheck) await checkNewVideoHistory(client, preview, historyCheck, signal)
   const preflightRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const preflight = await hydrateRelated(client, preflightRecords, preview.scriptId,
-    preview.storyboardId, nativeEpisodeScope(preview.payload), signal, warnings)
+    preview.storyboardId, nativeEpisodeScope(preview.payload), signal, warnings, !!historyCheck)
   const expectation = expectationOf(preview, [])
   const existing = classifyExistingNativeMatches(preflight, expectation)
   if (existing.status === 'reconcile_conflict') {
@@ -1448,12 +1513,12 @@ historicalVideoSourceVerification = false): Promise<Record<string, unknown>> {
       return response
     }, () => quote, { scriptId: preview.scriptId,
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview, videoStoryboardId: preview.storyboardId },
-      async beforeReserve(intent) {
+      async beforeReserve(intent, budget) {
         await checkCardReservations(ledger, preview.scriptId, new Set([preview.storyboardId]), reviewed)
         await assertNoEpisodePaidHold(previewPath, preview, warnings)
         const voicePlan = await voiceDispatchPlan(ledger, voiceItems, excluded)
         if (voicePlan.waits.size) throw new VoicePaused(voicePlan.waits)
-        requestedLimit = target ? await assertIntent?.(target) : undefined
+        requestedLimit = target ? await assertIntent?.({ ...target, reservation: budget }) : undefined
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
         const episodeId = nativeEpisodeScope(live.payload).episodeId
         const budgeted = await checkNativeEpisodeBudget(ledger, live.scriptId, projectRootOfPreview(canonicalPreview),
@@ -1543,7 +1608,40 @@ VideoBatchOptions {
   return { concurrency, maxItems }
 }
 
-interface FrozenBatchItem extends VideoBatchItem { preview: NativeVideoPreview; beforeTaskIds: string[] }
+/** A canonical batch entry after validating the physical file, project and original key. */
+export interface FrozenBatchItem extends VideoBatchItem { preview: NativeVideoPreview; beforeTaskIds: string[] }
+
+/**
+ * Exclude any card with local exposure or related platform history, including inconclusive orders.
+ * @param client - Current provider connection.
+ * @param ledger - Original local write ledger.
+ * @param items - Distinct validated previews from one project.
+ * @param signal - Active read-only check.
+ * @param concurrency - Configured bound for task detail reads.
+ * @returns Occupied card IDs; absence here never replaces the final preflight.
+ */
+export async function occupiedVideoCards(client: JubianClient, ledger: JubianLedger, items: readonly FrozenBatchItem[],
+  signal: AbortSignal, concurrency: number): Promise<ReadonlySet<number>> {
+  const scriptId = need(items[0]).preview.scriptId
+  const occupied = new Set<number>()
+  for (const row of await ledger.records()) {
+    if (row.script_id !== scriptId || row.method !== 'storyboard_native_submit' || row.outcome === 'not_sent') continue
+    const card = localCard(row)
+    if (!Number.isSafeInteger(card) || card < 1) {
+      throw new JubianError('INVALID_ARGUMENT', '有原单尚不能归到具体分镜卡。先核对原单，再确定缺项；不把未知当作未生成。')
+    }
+    occupied.add(card)
+  }
+  const history = await listAllVideoTasks(client, scriptId, { signal })
+  const limited = readLimiter(concurrency)
+  await Promise.all(items.map(({ preview }) => limited(async () => {
+    if (occupied.has(preview.storyboardId)) return
+    const related = await hydrateRelated(client, history, scriptId, preview.storyboardId,
+      nativeEpisodeScope(preview.payload), signal, undefined, true)
+    if (related.length || await recordedLegacyKey(ledger, preview)) occupied.add(preview.storyboardId)
+  })))
+  return occupied
+}
 
 type VoiceItem = Pick<FrozenBatchItem, 'preview_path' | 'idempotency_key' | 'preview'>
 interface VoiceWait extends Record<string, unknown> {
@@ -1979,13 +2077,14 @@ Promise<FrozenBatchItem[]> {
  * @param assertIntent - Active operator permission for each new job.
  * @param warnings - Notices from reconciling historical provider data.
  * @param historicalVideoSourceVerification - Host opt-in for reconciling unusable samples in the configured voice project.
+ * @param historyCheck - Reject incomplete history before reserving the batch.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
   args: { items?: VideoBatchItem[] | undefined; signal?: AbortSignal | undefined }, options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
   beforeSend?: (key: string) => Promise<void>, warnings?: Set<string>, assertIntent?: AssertVideoPaymentIntent,
-  historicalVideoSourceVerification = false):
+  historicalVideoSourceVerification = false, historyCheck?: VideoSourceOptions):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const items = await readVideoBatchPreviews(args.items, options.maxItems)
@@ -1996,7 +2095,7 @@ Promise<VideoBatchReport> {
     return reconcileFrozenBatch(client, ledger, items, recorded, options, undefined, warnings)
   }
 
-  assertDistinctVideoSlots(items, false)
+  assertDistinctVideoSlots(items, !!historyCheck)
   args.signal?.throwIfAborted()
   for (const item of items) await assertIntent?.(paymentTarget(item.preview_path, item.preview))
   const limitedRead = readLimiter(options.concurrency)
@@ -2011,12 +2110,13 @@ Promise<VideoBatchReport> {
     const episode = nativeEpisodeScope(live.payload)
     await assertAssetReferencesSettled(projectRootOfPreview(item.preview_path), live.storyboardId,
       String(object(JSON.parse(String(live.payload.modelConfig))).prompt), () => episode.episodeCount, live)
+    if (historyCheck) await checkNewVideoHistory(client, item.preview, historyCheck, args.signal)
     return episode.episodeId
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
     const related = await hydrateRelated(client, firstRecords, item.preview.scriptId,
-      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings)
+      item.preview.storyboardId, nativeEpisodeScope(item.preview.payload), undefined, warnings, !!historyCheck)
     const existing = classifyExistingNativeMatches(related, expectationOf(item.preview, []))
     if (existing.status !== 'none') {
       const receipt = { status: 'not_sent', put_sent: false, reason: 'prior_or_ambiguous_task',
@@ -2063,8 +2163,12 @@ Promise<VideoBatchReport> {
       scriptId: first.preview.scriptId, quote: { amount: (total / 100).toFixed(2), unit: firstBudget.unit } })
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
     await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview, warnings)))
+    const reservedCards = items.map(item => item.preview.storyboardId)
+    const reservedPacks = items.map(item => previewEpisode(item.preview.payload).pack)
     for (const item of items) {
-      requestedLimits.set(item.idempotency_key, await assertIntent?.(paymentTarget(item.preview_path, item.preview)))
+      requestedLimits.set(item.idempotency_key, await assertIntent?.({
+        ...paymentTarget(item.preview_path, item.preview), reservation: aggregate, reservedCards, reservedPacks,
+      }))
       assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
     }
     const episodeClaims = liveEpisodeIds.map((episodeId, index) => ({
@@ -2090,7 +2194,7 @@ Promise<VideoBatchReport> {
       const ready = items.filter(item => !error.waits.has(item.idempotency_key))
       const continued = ready.length
         ? await submitVideoBatchMethod(client, ledger, { items: ready, signal: args.signal }, options,
-          assertModel, beforeSend, warnings, assertIntent, historicalVideoSourceVerification)
+          assertModel, beforeSend, warnings, assertIntent, historicalVideoSourceVerification, historyCheck)
         : undefined
       const results = new Map(continued?.results.map(result => [result.idempotency_key, result]))
       return videoBatchReport(items.map(item => need(error.waits.get(item.idempotency_key) ?? results.get(item.idempotency_key))))

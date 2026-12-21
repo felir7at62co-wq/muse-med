@@ -20,6 +20,8 @@ import * as Jubian from '../src/index.ts'
 
 it.each([
   { text: '每集预算100元', approved: false },
+  { text: '这集预算100元', approved: false },
+  { text: '本批预算100元', approved: false },
   { text: '项目2708预算100元用于第11集', approved: false },
   { text: '项目2708总预算100元，制作第11至15集', approved: true },
   { text: '项目2708总预算100元，每集预算20元', approved: true },

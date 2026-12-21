@@ -644,6 +644,25 @@ Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/suba
 
 ### `subagent/*` events
 
+<a id="subagentassigned--emit"></a>
+
+#### `subagent/assigned` — emit
+
+A new local child accepted its creator's initial prompt and joined the catalog.
+
+```ts cordis-catalog
+/**
+ * A new local child accepted its creator's initial prompt and joined the catalog.
+ * @param info - Inbox identity and original block count before delivery guidance.
+ * @mode emit
+ */
+'subagent/assigned'(this: Scoped<SubagentRuntime>, info: SubagentAssignmentInfo): void
+```
+
+Types: [Scoped](scope.zh.md)
+
+Source: [`packages/subagent/subagent/src/index.ts`](../../packages/subagent/subagent/src/index.ts)
+
 <a id="subagentend--emit"></a>
 
 #### `subagent/end` — emit
