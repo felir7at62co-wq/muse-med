@@ -2971,7 +2971,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:54`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:56`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3033,6 +3033,8 @@ export interface Config {
   readonly feedbackExcerptChars: number
   /** Register explicit feedback submission and owner-scoped status tools. */
   readonly feedbackTools: boolean
+  /** Show account-scoped Console cards and user-confirmed task edits. */
+  readonly consoleCards: boolean
   /** Register deferred company media tools using the current private Muse login. */
   readonly mediaTools: boolean
   /** Deadline for a company media metadata or receipt request. */
@@ -4512,7 +4514,7 @@ export type JournalMode = 'wal' | 'delete' | 'truncate' | 'persist'
 
 - `inject`: `workingDirectory` · `sessionProjections`
 - `refs`: `Volatile` (`@deepseek-ai/cordis`)
-- `source`: [`packages/subagent/subagent/src/index.ts:187`](../packages/subagent/subagent/src/index.ts)
+- `source`: [`packages/subagent/subagent/src/index.ts:194`](../packages/subagent/subagent/src/index.ts)
 
 ```ts config-catalog
 /** Host configuration for continuable subagent capacity. */
@@ -5473,7 +5475,7 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:116`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:125`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
@@ -5539,6 +5541,8 @@ export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDe
   watchTimeoutMs?: number
   /** Enforce the direct operator's project/episode scope before a new video submission. */
   requireVideoIntent?: boolean
+  /** Verify provider evidence before new video writes, independently of operator wording. */
+  requireCompleteVideoHistory?: boolean
   /** Keep native video submissions under Host observation across session idle and Host restart. */
   generationWatch?: boolean
   /** Private directory holding unfinished generation watches and completion notices. */

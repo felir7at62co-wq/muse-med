@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
+import { generationSessionBindingSchema } from '../src/generation-binding.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 import { createGenerationWatchNotice } from '../src/generation-watch-delivery.ts'
-import { GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
+import { GenerationWatchOwnershipConflict, GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
 import { reconcileRecordedVideo } from '../src/native.ts'
 import { observeWatchTask } from '../src/watch.ts'
 
@@ -172,6 +173,265 @@ it('preserves rejected preflight receipts while allocating a corrected unpaid di
   expect(await f.store.load(retry.id)).toMatchObject({ packs: f.packs })
   expect(await f.ledger.records()).toEqual([])
   expect(f.fetch).not.toHaveBeenCalled()
+})
+
+async function rejectedBatch() {
+  const setup = await fixture()
+  const batch = [...setup.packs, { key: secondKey, previewPath: join(setup.root, 'second.preview.json') },
+    { key: 'c'.repeat(64), previewPath: join(setup.root, 'third.preview.json') }]
+  const runtime = setup.runtime({ withoutInitiator: async () => {} })
+  const original = await runtime.enroll(owner, batch)
+  await expect(runtime.executeDispatch(original.id, async () => { throw new Error('Over batch limit') }))
+    .rejects.toThrow('Over batch limit')
+  await runtime.close()
+  const receipt = await setup.store.load(original.id)
+  if (!receipt) throw new Error('Missing batch preflight receipt')
+  return { ...setup, batch, receipt }
+}
+
+it.each([false, true])('transfers only the corrected unpaid subset after restart (notice delivered: %s)', async (delivered) => {
+  const setup = await rejectedBatch()
+  const { batch, receipt, ledger } = setup
+  const original = delivered ? { ...receipt, notice: { ...createGenerationWatchNotice('Preflight refused'), deliveredAt: 1 } } : receipt
+  if (delivered) await setup.store.put(original)
+  const store = new GenerationWatchStore(join(setup.root, 'watches'))
+  const runtime = setup.runtime({ store })
+  const subset = batch.slice(0, 2)
+  const corrected = await runtime.enroll(owner, subset)
+  expect(corrected.initial).toBe(true)
+  expect(await store.load(corrected.id)).toMatchObject({ packs: subset })
+  expect(await store.mayObserve(original.id)).toBe(false)
+  expect(await store.isRetired(original.id)).toBe(true)
+  expect(await ledger.records()).toEqual([])
+  await runtime.executeDispatch(corrected.id, async (beforeSend) => {
+    for (const pack of subset) {
+      await ledger.begin({ idempotencyKey: pack.key, method: 'storyboard_native_submit', scriptId: 5933,
+        requestSha256: 'd'.repeat(64) })
+      await beforeSend(pack.key, 5933)
+    }
+    return { results: subset.map((pack, index) => ({ idempotency_key: pack.key, status: 'submitted', task_id: index + 1 })) }
+  })
+  await runtime.close()
+  const restarted = setup.runtime()
+  await expect(restarted.enroll(owner, subset)).resolves.toEqual({ id: corrected.id, initial: false })
+  expect(await store.fencedKeys(batch.map(pack => pack.key), new AbortController().signal)).toEqual(new Set([key, secondKey]))
+  await expect(restarted.enroll(SessionId('other-owner'), batch.slice(2))).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  await expect(restarted.enroll(owner, batch.slice(2))).resolves.toMatchObject({ initial: true })
+  expect(await store.load(original.id)).toEqual(original)
+  expect(await store.unpricedVideoKeys(5933, [], vi.fn())).toEqual([key, secondKey])
+  expect(setup.fetch).not.toHaveBeenCalled()
+})
+
+it('serializes competing corrections and retains the unpaid predecessor through another failed preflight', async () => {
+  const setup = await rejectedBatch()
+  const { batch, receipt, store } = setup
+  const first = setup.runtime()
+  const retry = await first.enroll(owner, batch)
+  await expect(first.executeDispatch(retry.id, async () => { throw new Error('Still too large') })).rejects.toThrow('Still too large')
+  await first.close()
+  const claims = await Promise.allSettled([setup.runtime().enroll(owner, batch.slice(0, 2)),
+    setup.runtime({ store: new GenerationWatchStore(join(setup.root, 'watches')) }).enroll(owner, batch.slice(1))])
+  expect(claims.filter(result => result.status === 'fulfilled' && result.value.initial)).toHaveLength(1)
+  expect(claims.filter(result => result.status === 'rejected')).toHaveLength(1)
+  expect(await store.isRetired(retry.id)).toBe(true)
+  expect(await store.load(receipt.id)).toEqual(receipt)
+  expect(await store.listAll()).toHaveLength(3)
+  expect(await setup.ledger.records()).toEqual([])
+})
+
+it.each(['reservation', 'retained reservation', 'task', 'review', 'different preview', 'mixed keys', 'other session', 'binding'] as const)(
+  'refuses to narrow a preflight with conflicting evidence: %s', async (fault) => {
+    const { batch, receipt, root, store, ledger, runtime, fetch } = await rejectedBatch()
+    const subset = batch.slice(0, 2)
+    if (fault === 'reservation' || fault === 'retained reservation') {
+      await ledger.begin({ idempotencyKey: batch[2]!.key, method: 'storyboard_native_submit', scriptId: 5933,
+        requestSha256: 'd'.repeat(64) })
+      if (fault === 'retained reservation') for (const file of await ledger.files()) await rm(file)
+    }
+    if (fault === 'task') await store.put({ ...receipt, packs: receipt.packs.map((pack, index) =>
+      index === 2 ? { ...pack, taskId: 42 } : pack) })
+    if (fault === 'review') await store.put({ ...receipt, reviewRequired: true })
+    if (fault === 'different preview') subset[0] = { key, previewPath: batch[2]!.previewPath }
+    if (fault === 'mixed keys') subset[0] = { ...batch[0]!, key: 'e'.repeat(64) }
+    const binding = fault === 'binding' ? generationSessionBindingSchema.parse({
+      version: 1, authorityId: 'da53683d-0b87-4d77-9377-b2ae59c13661', membershipEpoch: 'bcf7655e-24c8-4906-892b-e474ac10a1c9',
+      workspaceId: 'new', workspaceCreatedAt: 'now', workspacePath: root, workingDirectory: root,
+      sessionId: owner, model: { provider: 'offline', model: 'test' },
+    }) : undefined
+    const before = await store.listAll()
+    await expect(runtime().enroll(fault === 'other session' ? SessionId('other-owner') : owner, subset, undefined, binding))
+      .rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await store.listAll()).toEqual(before)
+    expect(await store.isRetired(receipt.id)).toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+it.each(['fence', 'sent', 'pending', 'ambiguous', 'reconcile_required', 'unknown'] as const)(
+  'keeps every key when another pack has %s evidence but no ledger', async (evidence) => {
+    const setup = await fixture(), runtime = setup.runtime()
+    const batch = [...setup.packs, { key: secondKey, previewPath: join(setup.root, 'second.preview.json') }]
+    const original = await runtime.enroll(owner, batch)
+    await runtime.executeDispatch(original.id, async (beforeSend) => {
+      if (evidence === 'fence') await beforeSend(secondKey, 5933)
+      if (evidence === 'unknown') return { outcome: 'unknown' }
+      return { results: [{ idempotency_key: secondKey, status: evidence === 'reconcile_required' ? evidence : undefined,
+        put_sent: evidence === 'sent', paid_request_pending: evidence === 'pending', put_ambiguous: evidence === 'ambiguous' }] }
+    })
+    await runtime.close()
+    expect(await setup.ledger.records()).toEqual([])
+    expect(await setup.store.hasNoSend(original.id)).toBe(false)
+    await expect(setup.runtime().enroll(owner, setup.packs)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await setup.store.listAll()).toHaveLength(1)
+    expect(setup.fetch).not.toHaveBeenCalled()
+  })
+
+it.each(['unfinished', 'recovered', 'billing project', 'missing marker'] as const)(
+  'does not transfer keys from an incomplete no-send index: %s', async (fault) => {
+    const { root, receipt, packs, runtime, store } = await rejectedBatch()
+    const path = join(root, 'watches', 'ownership.v2.json')
+    const index = JSON.parse(await readFile(path, 'utf8')) as { runs: Record<string, Record<string, unknown>> }
+    const previous = index.runs[receipt.id]!
+    if (fault === 'unfinished') previous.dispatchFinished = false
+    if (fault === 'recovered') previous.recovered = true
+    if (fault === 'billing project') previous.paidProjects = { [secondKey]: 5933 }
+    if (fault === 'missing marker') previous.noSend = false
+    await writeFile(path, JSON.stringify(index))
+    await expect(runtime().enroll(owner, packs)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+    expect(await store.listAll()).toEqual([receipt])
+  })
+
+it.each(['duplicate', 'owner', 'cycle', 'missing', 'wrong session'] as const)('rejects a damaged subset transfer after restart: %s', async (fault) => {
+  const { root, receipt, packs, runtime } = await rejectedBatch()
+  const child = await runtime().enroll(owner, packs)
+  const path = join(root, 'watches', 'ownership.v2.json')
+  const index = JSON.parse(await readFile(path, 'utf8')) as {
+    runs: Record<string, { successor?: string }>
+    keys: Record<string, { runId: string; sessionId: string }>
+  }
+  if (fault === 'duplicate') await writeFile(join(root, 'watches', receipt.id + '.json'), JSON.stringify(receipt))
+  if (fault === 'owner') index.keys[key]!.runId = receipt.id
+  if (fault === 'cycle') index.runs[receipt.id]!.successor = receipt.id
+  if (fault === 'missing') Reflect.deleteProperty(index.runs, receipt.id)
+  if (fault === 'wrong session') index.keys[key]!.sessionId = 'elsewhere'
+  await writeFile(path, JSON.stringify(index))
+  const restarted = new GenerationWatchStore(join(root, 'watches'))
+  await expect(restarted.markDispatchStarted(child.id, key)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  expect(await readFile(path, 'utf8')).toBe(JSON.stringify(index))
+})
+
+async function readLegacyIndex(root: string) {
+  const directory = join(root, 'watches')
+  const primary = JSON.parse(await readFile(join(directory, 'ownership.v2.json'), 'utf8')) as {
+    version: number
+    runs: Record<string, { sessionId: string; successor?: string; noSend: boolean; packs: { key: string; previewPath: string }[] }>
+    keys: Record<string, { runId: string; sessionId: string; previewPath: string }>
+  }
+  expect(Object.keys(primary).sort()).toEqual(['keys', 'runs', 'version'])
+  expect(primary.version).toBe(2)
+  expect(JSON.parse(await readFile(join(directory, 'ownership.v1.json'), 'utf8'))).toEqual({ version: 1, keys: primary.keys })
+  for (const file of (await readdir(directory)).filter(name => /^[a-f0-9]{64}\.json$/u.test(name))) {
+    const run = JSON.parse(await readFile(join(directory, file), 'utf8')) as GenerationWatchRun
+    expect(primary.runs[run.id]?.packs).toEqual(run.packs.map(({ key, previewPath }) => ({ key, previewPath })))
+  }
+  for (const [id, entry] of Object.entries(primary.runs)) {
+    const visited = new Set<string>()
+    let target = id
+    while (primary.runs[target]!.successor !== undefined) {
+      expect(visited.has(target)).toBe(false)
+      visited.add(target)
+      expect(primary.runs[target]!.noSend).toBe(true)
+      target = primary.runs[target]!.successor!
+      expect(target).toMatch(/^[a-f0-9]{64}$/u)
+      expect(primary.runs[target]!.packs).toEqual(entry.packs)
+    }
+    for (const pack of entry.packs) {
+      expect(primary.keys[pack.key]).toEqual({ runId: target, sessionId: entry.sessionId, previewPath: pack.previewPath })
+    }
+  }
+  return primary
+}
+
+it('keeps rolled-back v2 readers usable for unrelated projects and the untouched single preflight', async () => {
+  const { root, receipt, runtime, batch, store, ledger } = await rejectedBatch()
+  const solo = [{ key: 'e'.repeat(64), previewPath: join(root, 'solo.json') }]
+  const single = runtime({ withoutInitiator: async () => {} })
+  const rejected = await single.enroll(owner, solo)
+  await expect(single.executeDispatch(rejected.id, async () => { throw new Error('Local refusal') })).rejects.toThrow('Local refusal')
+  await single.close()
+  const singlePath = join(root, 'watches', rejected.id + '.json')
+  const singleBefore = await readFile(singlePath)
+  const originalBytes = await readFile(join(root, 'watches', receipt.id + '.json'))
+  const correction = await runtime().enroll(owner, batch.slice(0, 2))
+  const index = await readLegacyIndex(root)
+  expect(index.runs[receipt.id]!.packs).toEqual(batch.slice(2))
+  expect(await readFile(join(root, 'watches', receipt.id + '.preflight.json'))).toEqual(originalBytes)
+  expect(await store.listActive()).not.toContainEqual(receipt)
+  await expect(store.put(receipt)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  await expect(store.claimOwnership(receipt)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  const remaining = batch[2]!
+  expect(await store.resolveVerifiedOwner(remaining.key, remaining.previewPath, root, async () => true)).toBeUndefined()
+  await store.markDispatchStarted(correction.id, key, 5933)
+  const restored = new GenerationWatchStore(join(root, 'watches'))
+  expect(await restored.unpricedVideoKeys(5933, [], vi.fn())).toEqual([key])
+  expect(await restored.unpricedVideoKeys(8742, [], vi.fn())).toEqual([])
+  expect(await restored.fencedKeys([solo[0]!.key, remaining.key], new AbortController().signal)).toEqual(new Set())
+  const other = runtime({ store: restored })
+  await expect(other.enroll(SessionId('unrelated'), [{ key: 'd'.repeat(64), previewPath: join(root, 'other.json') }]))
+    .resolves.toMatchObject({ initial: true })
+  const retry = await other.enroll(owner, solo)
+  expect(retry.initial).toBe(true)
+  expect((await readLegacyIndex(root)).runs[rejected.id]!.successor).toBe(retry.id)
+  expect(await readFile(singlePath)).toEqual(singleBefore)
+  expect(await ledger.records()).toEqual([])
+})
+
+it('resumes a split after archival before index publication without losing a previous exact retry', async () => {
+  const { root, receipt, runtime, batch, store } = await rejectedBatch()
+  const retry = runtime({ withoutInitiator: async () => {} })
+  const second = await retry.enroll(owner, batch)
+  await expect(retry.executeDispatch(second.id, async () => { throw new Error('Local refusal') })).rejects.toThrow()
+  await retry.close()
+  const directory = join(root, 'watches')
+  await rename(join(directory, receipt.id + '.json'), join(directory, receipt.id + '.preflight.json'))
+  expect((await readLegacyIndex(root)).runs[receipt.id]!.successor).toBe(second.id)
+  const restarted = runtime({ store: new GenerationWatchStore(directory) })
+  const firstSubset = await restarted.enroll(owner, batch.slice(0, 1))
+  const rest = await restarted.enroll(owner, batch.slice(1))
+  const disk = await readLegacyIndex(root)
+  expect(disk.keys[key]!.runId).toBe(firstSubset.id)
+  expect(disk.runs[second.id]!.successor).toBe(rest.id)
+  expect(await store.load(receipt.id)).toEqual(receipt)
+  expect(await store.listAll()).toHaveLength(4)
+})
+
+it('does not bypass an intermediate single-key rejection when reusing the legacy exact successor chain', async () => {
+  const { store, run, root } = await fixture()
+  const second = { ...run, id: 'c'.repeat(64) }, third = { ...run, id: 'd'.repeat(64) }
+  await store.create(run)
+  await store.recordNoSend(run.id)
+  await store.retryUnsent(run.id, second)
+  await store.recordNoSend(second.id)
+  await store.finishInitialDispatch(second.id)
+  await store.retryUnsent(second.id, third)
+  await expect(store.retryUnsent(run.id, third)).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  const index = await readLegacyIndex(root)
+  expect(index.runs[run.id]!.successor).toBe(second.id)
+  expect(index.runs[second.id]!.successor).toBe(third.id)
+})
+
+it('refuses a partial correction if an earlier no-send receipt is missing, without moving the other receipts', async () => {
+  const { root, runtime, batch, receipt, store } = await rejectedBatch()
+  const first = runtime({ withoutInitiator: async () => {} })
+  const retry = await first.enroll(owner, batch)
+  await expect(first.executeDispatch(retry.id, async () => { throw new Error('Preflight refused') })).rejects.toThrow()
+  await first.close()
+  const directory = join(root, 'watches')
+  await rm(join(directory, receipt.id + '.json'))
+  const index = await readLegacyIndex(root)
+  await expect(runtime().enroll(owner, batch.slice(1))).rejects.toBeInstanceOf(GenerationWatchOwnershipConflict)
+  expect(await readLegacyIndex(root)).toEqual(index)
+  expect(await store.isRetired(retry.id)).toBe(false)
+  expect(await readdir(directory)).not.toContain(retry.id + '.preflight.json')
 })
 
 it('persists a voice wait found during the atomic reservation without polling an unsent shot after restart', async () => {

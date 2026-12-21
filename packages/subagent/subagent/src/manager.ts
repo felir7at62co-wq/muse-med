@@ -440,9 +440,12 @@ export class SubagentManager {
             : spec.prompt,
           { source: { kind: 'user' }, signal, delivery: 'queue', authorize: () => { this.assertAdmitting(parent) } },
           ancestry.root,
-          () => {
+          (initialId) => {
             this.assertAdmitting(parent)
             establishCatalogChild(parent.session, childHeader, descriptor, reservation.name)
+            this.host.emitLifecycle('subagent/assigned', {
+              ...this.runInfo(activation), messageId: initialId, promptParts: spec.prompt.length,
+            }, ancestry.root)
           },
         )
       })
@@ -1297,7 +1300,7 @@ export class SubagentManager {
     content: ContentBlock[],
     options: ChildDeliveryOptions,
     parent: Agent,
-    commit?: () => void,
+    commit?: (messageId: MessageId) => void,
   ): Promise<MessageId> {
     try {
       if (contentHasImage(content)) {
@@ -1307,7 +1310,7 @@ export class SubagentManager {
         }
       }
       const messageId = this.submitAdmitted(activation, content, options, parent)
-      commit?.()
+      commit?.(messageId)
       this.accept(activation)
       return messageId
     } catch (error: unknown) {

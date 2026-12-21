@@ -960,6 +960,62 @@ async function ready(promise: Promise<void>): Promise<void> {
 }
 
 describe('prepare_video', () => {
+  const happyWan = { ...MODEL_CONFIG, platformId: 'HH', modelId: 'happywan', standardId: 121,
+    modelGenerationTypeId: 182, videoStandardId: 630, resolution: '480p', duration: 21 }
+
+  function audioProvider(model: typeof MODEL_CONFIG, durations: number[], channelGap = false): FakeProvider {
+    const audio = durations.map((audioDuration, index) => ({ materialType: 'audio', materialKey: `voice-${index}`,
+      materialUrl: `https://media.example/voice-${index}.wav`, sortOrder: index + 1, audioDuration }))
+    const prompt = [PROMPT, ...audio.map(row => `@[声线](${row.materialKey})`)].join(' ')
+    const materialList = channelGap ? MATERIALS.map(row => ({ ...row, extAssetId: row.assetId })) : []
+    const storyboard = { ...STORYBOARD, storyboardMaterialList: [...MATERIALS, ...audio],
+      modelConfig: JSON.stringify({ ...model, prompt, materialList }) }
+    return { calls: [], tasks: [], subtasks: {}, storyboard,
+      rawCatalogue: { code: 200, data: [...CATALOGUE, { id: 121, standardId: 121, modelId: 'happywan', platformId: 'HH',
+        genTypes: [{ id: 182, type: 3 }], videoStandards: [{ id: 630, ratio: '9:16', resolution: '480p' }] }] } }
+  }
+
+  it('adds the HH 480p short audio warning without replacing channel warnings or changing the frozen preview', async () => {
+    const provider = audioProvider(happyWan, [1.85], true)
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: await project() })
+    expect(result).toMatchObject({ status: 'prepared', storyboard_duration_seconds: 21,
+      audio_references: [{ duration_seconds: 1.85, duration_basis: 'saved_metadata', duration_verified: false }] })
+    const saved = JSON.parse(await readFile(String(result.preview_path), 'utf8')) as NativeVideoPreview
+    expect(saved.warnings).toEqual([expect.stringContaining('通道 ID 不齐')])
+    expect(result.warnings).toEqual([...(saved.warnings ?? []),
+      expect.stringContaining('REFERENCE_AUDIO_DURATION_RISK：HappyWan 480p 参考音频第1条标注1.85秒')])
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+
+  it.each([
+    { model: MODEL_CONFIG, durations: [1.85] },
+    { model: happyWan, durations: [2] },
+    { model: happyWan, durations: [15] },
+    { model: happyWan, durations: [7.5, 7.5] },
+  ])('prepares $model.modelId audio $durations without a duration warning', async ({ model, durations }) => {
+    const provider = audioProvider(model, durations)
+    const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: await project() })
+    expect(result.status).toBe('prepared')
+    expect(result).not.toHaveProperty('warnings')
+    expect(putCalls(provider)).toEqual([])
+  })
+
+  it.each([
+    { durations: [15.001], code: 'CONTRACT_CHANGED', detail: 'prepare_video stage=preview_validation; paid_request_sent=false; '
+      + 'Reference audio duration must be greater than 0 and at most 15 seconds' },
+    { durations: [7.5, 7.501], code: 'INVALID_ARGUMENT',
+      detail: 'Total reference audio duration exceeds 15 seconds; use short speech samples (normally 2 seconds per character)' },
+  ])('keeps the 15-second audio limit for HH 480p at $durations', async ({ durations, code, detail }) => {
+    const provider = audioProvider(happyWan, durations)
+    const directory = await project()
+    await expect(prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953, project_dir: directory }))
+      .rejects.toMatchObject({ code, detail })
+    expect(await readdir(directory)).toEqual(['project_config.json'])
+    expect(await ledger.records()).toEqual([])
+    expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
+  })
+
   it('returns an older successful video as extraction evidence without changing the frozen preview', async () => {
     const taskId = 335343
     const provider: FakeProvider = { calls: [], storyboard: structuredClone(STORYBOARD),

@@ -37,7 +37,7 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'jubian_manuscript', 'jubian_media', 'jubian_model', 'jubian_organize', 'jubian_project', 'jubian_snatch', 'jubian_storyboard',
       'jubian_video', 'jubian_video_model', 'jubian_video_review', 'jubian_watch', 'list_agents',
       'list_mcp_resource_templates', 'list_mcp_resources', 'list_subagent_models', 'load_workspace_dependencies', 'lsp',
-      'muse_feedback_status', 'muse_feedback_submit', 'muse_production', 'office_convert', 'office_recalculate',
+      'muse_console_card', 'muse_feedback_status', 'muse_feedback_submit', 'muse_production', 'office_convert', 'office_recalculate',
       'office_render', 'plugin_manager', 'plugin_market', 'present', 'propose_action',
       'pwsh', 'pwsh', 'ralph', 'read', 'read_image',
       'read_mcp_resource', 'run_code', 'schedule_create', 'schedule_edit', 'schedule_list',
