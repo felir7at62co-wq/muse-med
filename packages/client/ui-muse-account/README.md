@@ -43,6 +43,8 @@ Existing Desktop compositions continue to supply the required `feedbackUrl` sett
 
 In Muse Desktop this plugin also provides delivery for the existing message and task feedback dialogs through `museAccount.feedback`. Their submissions use the saved Desktop login and arrive in the account opinion inbox. The [dialog package](../ui-message-feedback/README.md) owns the optional excerpt choice, retained drafts, and receipt acknowledgement. Missing Muse delivery never becomes a local-only success; other profiles retain their local feedback behavior.
 
+When Muse presents a Console card in a conversation, it reads the latest results using your signed-in account. **Open task board** and **Open in Console** keep the conversation open. If the Console grants edit access to a task, use **Edit** to change its note or due date and **Save** to update the Console. The card reloads the task after a save or a version conflict. Review the current row before editing again.
+
 The sidebar shows one account button beside connection and update status. The expanded button includes its label; the collapsed button uses a compact icon with a tooltip.
 
 -----
@@ -53,6 +55,8 @@ The sidebar shows one account button beside connection and update status. The ex
 The Host and Client compile through `tsconfig.host.json` and `tsconfig.client.json`; the package root config only combines these programs. The browser bundle mounts the generated `museAccount` Remote contribution, then registers locale copy, the Settings section, the sidebar launcher, and the first-run sign-in panel. It only exposes bounded status and error codes from the Host; saved cookies remain in the Host process. No runtime invariant companion is published because these registrations are visible through their owning slot and Remote registries, with no separate state to reconcile.
 
 The sidebar account button exposes `data-muse-account-launcher` for native controls to open Settings without depending on its localized label.
+
+The conversation renderer recognizes successful `muse_console_card` results carrying the card kind and request fields. The Session records the requested section and filter. Reopening the conversation fetches current rows and edit grants from the Console through the authenticated Host.
 
 -----
 

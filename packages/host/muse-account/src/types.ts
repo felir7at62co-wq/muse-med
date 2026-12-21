@@ -24,6 +24,54 @@ export type MuseAccountUsageId = Branded<'MuseAccountUsageId'>
 /** Department identifier returned by Feishu organization authorization. */
 export type MuseFeishuDepartmentId = Branded<'MuseFeishuDepartmentId'>
 
+/** Console pages with a live preview in the conversation. */
+export type MuseConsoleBoard = 'tasks' | 'candidates' | 'scripts' | 'projects' | 'usage' | 'quota' | 'records' | 'feedback'
+
+/** A login-bound edit handle. It carries no account credential and changes on sign-in. */
+export type MuseConsoleViewer = Branded<'MuseConsoleViewer'>
+
+/** Select a management page and optionally a task number or a name to find. */
+export interface MuseConsoleCardRequest {
+  readonly board: MuseConsoleBoard
+  readonly taskId?: number
+  readonly query?: string
+}
+
+/** A task visible to the current account, with its current save version and edit permission. */
+export interface MuseConsoleTaskRow {
+  readonly id: number
+  readonly version: number
+  readonly title: string
+  readonly stage: string
+  readonly note: string
+  readonly due: string | null
+  readonly canEdit: boolean
+}
+
+/** The visible preview and its full management page. */
+export type MuseConsoleCardValue =
+  | {
+    readonly board: 'tasks'
+    readonly pageUrl: string
+    readonly viewer: MuseConsoleViewer
+    readonly rows: readonly MuseConsoleTaskRow[]
+    readonly total: number
+  }
+  | {
+    readonly board: Exclude<MuseConsoleBoard, 'tasks'>
+    readonly pageUrl: string
+    readonly items: readonly { readonly label: string; readonly detail?: string }[]
+    readonly total: number
+  }
+
+/** Fields explicitly saved by the user against the version they saw. A null due date clears it. */
+export interface MuseConsoleTaskUpdate {
+  readonly viewer: MuseConsoleViewer
+  readonly id: number
+  readonly version: number
+  readonly fields: { readonly note?: string; readonly due?: string | null }
+}
+
 /** Time range and page for the current account's usage; omissions select 30 days and the first 50 requests. */
 export interface MuseAccountDetailsRequest {
   readonly period?: 'all' | 'today' | '7d' | '30d'
@@ -311,6 +359,13 @@ export interface MuseAccountLoginResult {
 
 declare module '@deepseek-ai/dsh-typert-protocol' {
   interface RemoteErrorDetailsMap {
+    'muse-console/sign-in-required': {}
+    'muse-console/forbidden': {}
+    'muse-console/conflict': {}
+    'muse-console/invalid': {}
+    'muse-console/unavailable': {}
+    'muse-console/unconfirmed': {}
+    'muse-console/account-changed': {}
     'muse-feedback/sign-in-required': {}
     'muse-feedback/account-changed': {}
     'muse-feedback/unconfirmed': {}

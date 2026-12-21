@@ -15,7 +15,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `douyin_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `Douyin download queue entries on the data station` | - | Muse Desktop keeps submission and receipt status resident. Only the signed-in account can submit or inspect its own feedback; no administrator capability is exposed. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. |
+| `@deepseek-ai/dsh-muse-account` | `douyin_download`, `muse_console_card`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `Douyin download queue entries on the data station` | - | Muse Desktop keeps feedback submission and receipt status resident, scoped to the signed-in account. muse_console_card records a page reference for an account-filtered live preview. Desktop enables douyin_download as a deferred tool; it queues Douyin video downloads at the data station, which returns public storage addresses. |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -114,6 +114,44 @@ This table connects model-visible tool names to the plugin package and service s
 
 Source: [`packages/host/muse-account/src/douyin-tools.ts`](../packages/host/muse-account/src/douyin-tools.ts)
 
+### `muse_console_card`
+
+Show a live Muse Console (Muse 管理台) card when the user asks about its tasks, candidates, script library, projects, usage, quota, generation records or feedback. Use tasks when the user asks to open the Console without naming a page. For a task, select its known task number or a short title fragment. Let the user review and save changes in the card. Do not claim to have seen private records or changed them.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "board": {
+      "type": "string",
+      "enum": [
+        "tasks",
+        "candidates",
+        "scripts",
+        "projects",
+        "usage",
+        "quota",
+        "records",
+        "feedback"
+      ]
+    },
+    "taskId": {
+      "type": "integer",
+      "description": "Exact task number, only for the task table."
+    },
+    "query": {
+      "type": "string",
+      "description": "Name or title fragment for tasks, candidates, scripts or projects, up to 120 characters."
+    }
+  },
+  "required": [
+    "board"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/console-card-tool.ts`](../packages/host/muse-account/src/console-card-tool.ts)
+
 ### `muse_feedback_status`
 
 Read the current status and maintainer reply for a Muse feedback receipt owned by the signed-in account. This does not submit feedback, change its state, or access other users' reports. Resolved describes the inbox status; report the maintainer reply without inventing a released version.
@@ -180,7 +218,7 @@ Submit a product problem or suggestion to the Muse feedback inbox when the user 
 
 Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse Desktop keeps submission and receipt status resident. Only the signed-in account can submit or inspect its own feedback; no administrator capability is exposed. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files.
+Muse Desktop keeps feedback submission and receipt status resident, scoped to the signed-in account. muse_console_card records a page reference for an account-filtered live preview. Desktop enables douyin_download as a deferred tool; it queues Douyin video downloads at the data station, which returns public storage addresses.
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

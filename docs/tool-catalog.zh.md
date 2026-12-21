@@ -19,7 +19,7 @@
 
 | 工具包 | 模型可见名称 | 依赖 | 写入／影响 | 随产品发布的别名 | 部署说明 |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `douyin_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download 所需的账号源站数据站 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、数据站上的抖音下载队列记录 | - | Muse 桌面端常驻提供反馈提交和回执状态查询。仅支持当前登录账号提交和查看本人反馈，不开放管理员能力。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。 |
+| `@deepseek-ai/dsh-muse-account` | `douyin_download`, `muse_console_card`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`、执行时已登录的 Muse 账号、douyin_download 所需的账号源站数据站 | `tool/call`、`tool/result`、向中心意见箱显式提交反馈、数据站上的抖音下载队列记录 | - | Muse 桌面端常驻提供当前登录账号的反馈提交和回执状态查询。`muse_console_card` 记录管理台页面引用，卡片按账号权限读取最新内容。延迟加载的 `douyin_download` 在数据站排队下载抖音视频并返回公开存储地址。 |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -118,6 +118,44 @@
 
 来源：[`packages/host/muse-account/src/douyin-tools.ts`](../packages/host/muse-account/src/douyin-tools.ts)
 
+### `muse_console_card`
+
+用户需要查看任务、候选单、剧本库、项目、用量、额度、生成记录或意见箱时，在对话中显示对应的 Muse 管理台卡片。用户只说打开管理台时，显示任务表。可用任务编号或标题片段定位任务。用户在卡片里核对并保存修改。模型仅记录页面引用。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "board": {
+      "type": "string",
+      "enum": [
+        "tasks",
+        "candidates",
+        "scripts",
+        "projects",
+        "usage",
+        "quota",
+        "records",
+        "feedback"
+      ]
+    },
+    "taskId": {
+      "type": "integer",
+      "description": "Exact task number, only for the task table."
+    },
+    "query": {
+      "type": "string",
+      "description": "Name or title fragment for tasks, candidates, scripts or projects, up to 120 characters."
+    }
+  },
+  "required": [
+    "board"
+  ]
+}
+```
+
+来源：[`packages/host/muse-account/src/console-card-tool.ts`](../packages/host/muse-account/src/console-card-tool.ts)
+
 ### `muse_feedback_status`
 
 读取当前登录账号本人反馈回执的处理状态与维护者回复。不会提交反馈、改变状态或访问其他用户的反馈。resolved 仅表示意见箱中的状态；应转述维护者回复，不得编造已发布的版本。
@@ -184,7 +222,7 @@
 
 来源：[`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse 桌面端常驻提供反馈提交和回执状态查询。仅支持当前登录账号提交和查看本人反馈，不开放管理员能力。桌面端以延迟加载方式启用 douyin_download；它是唯一的抖音视频下载工具，在数据站排队下载，返回公开存储地址而非本地文件。
+Muse 桌面端常驻提供当前登录账号的反馈提交和回执状态查询。`muse_console_card` 记录管理台页面引用，卡片按账号权限读取最新内容。延迟加载的 `douyin_download` 在数据站排队下载抖音视频并返回公开存储地址。
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 
