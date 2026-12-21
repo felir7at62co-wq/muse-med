@@ -886,11 +886,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     chooseProject?: (labels: string[]) => Promise<string | undefined>, plan?: CheckedPlan) => {
     if (!config.requireVideoIntent) {
       if (!config.requireCompleteVideoHistory || !agent) return
-      return async () => {
+      return () => {
         signal.throwIfAborted()
         if ([...agent.inbox.nextStep, ...agent.inbox.nextTurn].some(input => input.source.kind === 'user')) {
           throw new JubianError('INVALID_ARGUMENT', '收到新消息，先处理最新要求再继续。保留原预览和原键。')
         }
+        return Promise.resolve()
       }
     }
     const message = agent && operatorIntent()?.stateOf(agent.session).messageId
