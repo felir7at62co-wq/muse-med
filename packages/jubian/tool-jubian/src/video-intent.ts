@@ -155,8 +155,21 @@ export function recordVideoInstruction(root: string, sessionId: string, state: S
 
 function assertLatestInstruction(root: string, sessionId: string, messageId: string | null): void {
   const file = instructionFile(root, sessionId)
-  if (!lstatSync(file, { throwIfNoEntry: false })) return
-  if (!messageId || readFileSync(file, 'utf8') !== instructionDigest(messageId)) {
+  let recorded: string
+  try {
+    for (const directory of [root, contextDirectory(root)]) {
+      const parent = statSync(directory, { throwIfNoEntry: false })
+      if (!parent) return
+      if (!parent.isDirectory()) throw new Error('invalid instruction directory')
+    }
+    const entry = lstatSync(file, { throwIfNoEntry: false })
+    if (!entry) return
+    if (!entry.isFile()) throw new Error('invalid instruction record')
+    recorded = readFileSync(file, 'utf8')
+  } catch {
+    throw new JubianError('INVALID_ARGUMENT', '无法核实最新制作指令的原始记录。请保留原预览，核对已有订单，不要重发。')
+  }
+  if (!messageId || recorded !== instructionDigest(messageId)) {
     throw new JubianError('INVALID_ARGUMENT', '本机记录了更新的制作指令或无法核实最新记录。请先核对当前任务和已有订单，不得按旧记录补发。')
   }
 }

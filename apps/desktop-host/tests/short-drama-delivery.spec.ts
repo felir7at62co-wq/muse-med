@@ -1,6 +1,6 @@
 /** Formal episode deliveries cannot bypass the current render/draft artifact binding. */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -39,6 +39,7 @@ const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).diges
 const verifiedContent: ContentReviewVerifier = async () => {}
 const fileFailure = vi.hoisted(() => ({ path: undefined as string | undefined,
   resolveFailure: undefined as { path: string; reason: unknown } | undefined,
+  redirectedRealpath: undefined as { path: string; target: string } | undefined,
   rewriteBeforeRead: undefined as string | undefined, invalidStream: undefined as string | undefined,
   stringStream: undefined as string | undefined, readPaths: [] as string[] }))
 vi.mock('node:fs/promises', async () => {
@@ -48,6 +49,7 @@ vi.mock('node:fs/promises', async () => {
     return await actual.lstat(...args)
   }, realpath: async (...args: Parameters<typeof actual.realpath>) => {
     if (fileFailure.resolveFailure?.path === args[0]) throw fileFailure.resolveFailure.reason
+    if (fileFailure.redirectedRealpath?.path === args[0]) return fileFailure.redirectedRealpath.target
     return await actual.realpath(...args)
   }, readFile: async (...args: Parameters<typeof actual.readFile>) => {
     if (args[0] === fileFailure.rewriteBeforeRead) {
@@ -70,6 +72,7 @@ vi.mock('node:fs', async () => {
 let serial = 0
 afterEach(async () => {
   fileFailure.resolveFailure = undefined
+  fileFailure.redirectedRealpath = undefined
   fileFailure.readPaths.length = 0
   vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -81,6 +84,7 @@ interface FixtureSource {
     videos: Array<{ shot: number; sha256: string }>
     source_qa_sha256?: string
     subtitle_visual_verification?: {
+      report_path: string
       report_sha256: string
       delivery: { width: number; height: number; fps: number }
       visual: Record<string, number | string>
@@ -104,8 +108,9 @@ const subtitleStyle = (font_family: string) => ({ schema_version: 1, reference_w
 async function fixture(videoCount = 1, episodeParent = '视频',
   fonts: { project?: string; timeline?: string; render?: string; draft?: string } = {},
   canvas = { width: 480, height: 854, fps: 24 },
+  parent = tmpdir(),
 ) {
-  const root = await mkdtemp(join(tmpdir(), 'muse-short-drama-delivery-'))
+  const root = await mkdtemp(join(parent, 'muse-short-drama-delivery-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const project = join(root, 'short-drama'), episode = join(project, episodeParent, '第41集')
   const video = join(episode, '01_可交付视频', '第41集.mp4'), working = join(project, 'exports', '41.mp4')
@@ -279,6 +284,53 @@ async function expectCandidateIssue(check: Promise<unknown>, message: RegExp) {
   await expect(check).rejects.toMatchObject({ name: 'CandidateEvidenceError' })
   await expect(check).rejects.toThrow(message)
 }
+
+it('accepts both spellings of the assigned project while refusing paths outside it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-short-drama-alias-'))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const directory = join(root, 'physical')
+  const alias = join(root, 'declared')
+  const linkKind = process.platform === 'win32' ? 'junction' : 'dir'
+  await mkdir(directory)
+  await symlink(directory, alias, linkKind)
+  const files = await fixture(1, '视频', {}, { width: 1080, height: 1920, fps: 30 }, alias)
+  const host = await formalHost(files)
+  const entry = { episode: 41, video: files.working, draft: join(files.draft, 'draft_content.json') }
+  const verify = (candidate = entry) => host.ctx.serial('deliverables/verify-human-candidate', candidate, files.project, 5933, signal)
+  expect(await realpath(files.project)).not.toBe(files.project)
+  await expect(verify()).resolves.toBe(true)
+
+  const source = await readFixture<FixtureSource>(files.sourcePath)
+  const subtitle = source.input_files.find(row => row.path === files.subtitle)!
+  subtitle.path = await realpath(subtitle.path)
+  source.delivery_inputs.subtitle_visual_verification!.report_path = await realpath(files.layout)
+  await files.json(files.sourcePath, source)
+  await expect(verify({ ...entry, video: await realpath(entry.video), draft: await realpath(entry.draft) })).resolves.toBe(true)
+  await expect(verify({ ...entry, video: files.video })).resolves.toBeUndefined()
+
+  const draft = await readFixture<FixtureDraft & { subtitle_font: { review_path: string } }>(files.draftSource)
+  const reviewPath = draft.subtitle_font.review_path
+  draft.subtitle_font.review_path = join(files.project, 'other-draft', 'muse-review.json')
+  await files.json(files.draftSource, draft)
+  await expect(verify()).rejects.toThrow('字体文件、许可证')
+  draft.subtitle_font.review_path = reviewPath
+  await files.json(files.draftSource, draft)
+
+  fileFailure.redirectedRealpath = { path: entry.video, target: await realpath(files.video) }
+  await expect(verify()).rejects.toThrow('候选文件不在当前项目内')
+  fileFailure.redirectedRealpath = undefined
+
+  const sibling = files.project + '-outside'
+  await mkdir(sibling)
+  const foreign = join(sibling, '41.mp4')
+  await writeFile(foreign, await readFile(files.working))
+  const escape = join(files.project, 'redirected')
+  await symlink(sibling, escape, linkKind)
+  for (const video of [foreign, join(escape, '41.mp4')]) {
+    await expect(verify({ ...entry, video })).rejects.toThrow('候选文件不在当前项目内')
+  }
+  expect(host.sent).toEqual([])
+})
 
 it('matches consumed shots to prepared sources without treating a working pair as formal source QA', async () => {
   const files = await fixture(2, '视频', {}, { width: 1080, height: 1920, fps: 30 })

@@ -127,15 +127,18 @@ async function shippedCandidateEnding(path: string, sha256: string, signal: Abor
   return await digest(bundled, signal) === asset.sha256
 }
 
-async function checkProductEvidence(project: string, source: z.infer<typeof renderRecord>, signal: AbortSignal, workingPair = false) {
+async function checkProductEvidence(project: string, source: z.infer<typeof renderRecord>, signal: AbortSignal,
+  workingPair?: { matchesPath: typeof samePath; readBound: typeof boundJson }) {
   const render = source.delivery_inputs, visual = render.subtitle_visual_verification
+  const matchesPath = workingPair?.matchesPath ?? samePath
+  const readBound = workingPair?.readBound ?? boundJson
   if (render.source_qa_sha256 === undefined ? !workingPair : !source.inputs.includes(render.source_qa_sha256)) {
     throw Error('short_drama_delivery_evidence: 正式短剧缺少当前选源检查证据。请按当前 Muse 配置重新 prepare、render 和 stage_delivery；旧候选或关闭项目检查不能代替。')
   }
   const timelineFile = source.input_files.find(file => file.sha256 === render.timeline_sha256
     && extname(file.path).toLowerCase() === '.json')
   if (timelineFile === undefined) throw Error('short_drama_delivery_evidence: 缺少已绑定的实际时间线，请重新 prepare 和渲染归档。')
-  const timeline = preparedTimeline.parse(await boundJson(timelineFile.path, render.timeline_sha256, signal))
+  const timeline = preparedTimeline.parse(await readBound(timelineFile.path, render.timeline_sha256, signal))
   if (render.videos.map(video => video.shot).join(',') !== timeline.clips.map(clip => clip.shot).join(',')) {
     throw Error('short_drama_delivery_evidence: 渲染选源与已绑定时间线的镜头数量或顺序不符。')
   }
@@ -147,14 +150,14 @@ async function checkProductEvidence(project: string, source: z.infer<typeof rend
     || visual.delivery.fps !== timeline.delivery.fps
     || DISPLAY_CHECKS.some(id => !visual.checks.some(check => check.id === id && check.ok))
     || visual.checks.some(check => DISPLAY_CHECKS.includes(check.id) && !check.ok)
-    || !source.input_files.some(file => samePath(file.path, visual.report_path) && file.sha256 === visual.report_sha256)) {
+    || !source.input_files.some(file => matchesPath(file.path, visual.report_path) && file.sha256 === visual.report_sha256)) {
     throw Error('short_drama_delivery_evidence: 正式短剧缺少当前产品字幕格式及选源检查证据。请按当前 Muse 配置重新 prepare、render 和 stage_delivery；旧候选或关闭项目检查不能代替。')
   }
   const report = z.object({ schema_version: z.literal(1), status: z.literal('measured'), requested_font: z.string(),
     delivery_size: z.object({ width: z.number().int().positive(), height: z.number().int().positive() }),
     entries: z.array(z.object({ status: z.literal('measured'), fits_available_width: z.literal(true),
       selected_fonts: z.array(z.string()).min(1), fontselect_trace: z.array(z.string()).min(1) })) })
-    .parse(await boundJson(visual.report_path, visual.report_sha256, signal))
+    .parse(await readBound(visual.report_path, visual.report_sha256, signal))
   if (report.delivery_size.width !== timeline.delivery.width || report.delivery_size.height !== timeline.delivery.height
     || report.requested_font !== visual.requested_font) throw Error('short_drama_delivery_evidence: 字幕实测画布或字体与本集时间线及渲染记录不符。')
   if (!portrait) return { timeline }
@@ -473,7 +476,13 @@ function candidateIssue(message: string) {
 async function verifyHumanCandidate(
   entry: { episode: number; video: string; draft: string }, cwd: string, scriptId: string, signal: AbortSignal,
 ): Promise<true | undefined> {
-  const project = await realpath(cwd)
+  const declaredProject = resolve(cwd)
+  const project = await realpath(declaredProject)
+  const projectPath = (path: string) => {
+    const file = resolve(project, path)
+    return inside(declaredProject, file) ? resolve(project, relative(declaredProject, file)) : file
+  }
+  const matchesPath = (left: string, right: string) => samePath(projectPath(left), projectPath(right))
   const stamps = new Map<string, string>()
   const stamp = async (path: string) => {
     const info = await lstat(path, { bigint: true })
@@ -482,32 +491,38 @@ async function verifyHumanCandidate(
   }
   const scopedFile = async (path: string) => {
     const file = resolve(project, path)
-    if (!inside(project, file) || !inside(project, await realpath(file))) throw Error('候选文件不在当前项目内。')
+    const equivalent = projectPath(file)
+    if (!inside(project, equivalent)) throw Error('候选文件不在当前项目内。')
+    const physical = await realpath(file)
+    if (!inside(project, physical) || (!samePath(file, equivalent) && !samePath(physical, await realpath(equivalent)))) {
+      throw Error('候选文件不在当前项目内。')
+    }
     if (!stamps.has(file)) stamps.set(file, await stamp(file))
     return file
   }
-  const json = async (file: string) => {
+  const json = async (file: string): Promise<unknown> => {
     const path = await scopedFile(file)
     const info = await lstat(path)
     if (!info.isFile() || info.isSymbolicLink() || info.size > 8 * 1024 * 1024) throw Error('候选证据不是有效的本地 JSON 文件。')
-    return JSON.parse((await readFile(path, { encoding: 'utf8', signal })).replace(/^\uFEFF/u, '')) as unknown
+    return JSON.parse((await readFile(path, { encoding: 'utf8', signal })).replace(/^\uFEFF/u, ''))
   }
   const config = z.object({ jubian_script_id: z.union([z.string(), z.number()]) }).parse(await json('project_config.json'))
   if (String(config.jubian_script_id) !== scriptId) return
   const video = await scopedFile(entry.video), native = await scopedFile(entry.draft)
   if (extname(video).toLowerCase() !== '.mp4' || basename(native) !== 'draft_content.json'
-    || ['01_可交付视频', '00-交付上传', '交付视频'].some(folder => relative(project, video).split(sep).includes(folder))) return
+    || ['01_可交付视频', '00-交付上传', '交付视频'].some(folder => relative(project, projectPath(video)).split(sep).includes(folder))) return
   const folder = dirname(native), record = renderRecord.safeParse(await json(video + '.source-record.json'))
   if (!record.success) throw candidateIssue('请先找本集已有完整 render 回执（delivery_inputs、input_files）。不要改写旧回执或重新下单。')
   const source = record.data
   const rawDraft = await json(resolve(folder, 'muse-episode-source.json')), draft = draftRecord.parse(rawDraft)
   const render = source.delivery_inputs
-  if (Number(source.episode) !== entry.episode || draft.episode !== source.episode || !samePath(source.output.path, video)
+  if (Number(source.episode) !== entry.episode || draft.episode !== source.episode || !matchesPath(source.output.path, video)
     || draft.timeline_sha256 !== render.timeline_sha256 || draft.subtitle_sha256 !== render.subtitle_sha256
     || draft.audio_mode !== 'independent' || draft.master_audio_sha256 !== render.master_audio_sha256
     || JSON.stringify(draft.videos) !== JSON.stringify(render.videos)) return
   const tracks = z.object({ track_verification: z.literal('independent-v1'), material_scope: z.string().optional(),
-    picture_clock: z.unknown().optional(), rendered_mix: z.unknown().optional() }).safeParse(rawDraft)
+    picture_clock: z.unknown().optional(), rendered_mix: z.unknown().optional(),
+    subtitle_font: z.object({ review_path: absolute }).optional().catch(undefined) }).safeParse(rawDraft)
   if (!tracks.success) throw candidateIssue('缺独立音轨核查。请用本集原声和当前字幕补本地草稿证据。')
   if (render.picture_clock !== undefined || tracks.data.picture_clock !== undefined) {
     const output = deliveryPictureClockSchema.safeParse(render.picture_clock)
@@ -519,7 +534,7 @@ async function verifyHumanCandidate(
   if (tracks.data.rendered_mix !== undefined) {
     const mix = renderedDraftMixSchema.safeParse(tracks.data.rendered_mix).data
     if (!mix || !isAbsolute(mix.path) || mix.source_mp4_sha256 !== source.output.sha256 || extname(mix.path).toLowerCase() !== '.wav'
-      || !draft.materials.some(row => samePath(row.path, mix.path) && row.sha256 === mix.sha256)) {
+      || !draft.materials.some(row => matchesPath(row.path, mix.path) && row.sha256 === mix.sha256)) {
       throw candidateIssue('草稿混音未绑定当前成片。请先查找同版草稿，缺失时用已有成片补本地混音草稿，不重购、不重渲成片。')
     }
   }
@@ -530,23 +545,23 @@ async function verifyHumanCandidate(
     throw candidateIssue('请核对渲染实际使用的镜头和草稿保留的时间线、字幕、原声、镜头，只补缺失或变化的本集素材。')
   }
   const bound = (name: string, value: string) => {
-    const files = source.input_files.filter(file => samePath(file.path, resolve(project, name)))
+    const files = source.input_files.filter(file => matchesPath(file.path, name))
     return files.length > 0 && files.every(file => file.sha256 === value)
   }
   const episode = source.episode
   const original = resolve(project, 'editing', episode + '.srt')
   const subtitleFiles = source.input_files.filter(file => extname(file.path).toLowerCase() === '.srt')
-  const originalHash = subtitleFiles.find(file => samePath(file.path, original))?.sha256
+  const originalHash = subtitleFiles.find(file => matchesPath(file.path, original))?.sha256
   if (!originalHash || !bound(original, originalHash)) {
     throw candidateIssue(`缺少 editing/${episode}.srt 原字幕摘要绑定。请找本集保留原字幕的完整本地回执，不能用临时显示字幕替代或覆盖修订。`)
   }
   if (render.subtitle_display !== undefined && render.subtitle_display !== 'external') {
     throw candidateIssue('覆盖字幕需要单独核对原字幕、覆盖方案与实际显示版本，不可按普通规范化放行。请保留现有成片并复核本地覆盖记录。')
   }
-  const displays = subtitleFiles.filter(file => !samePath(file.path, original))
+  const displays = subtitleFiles.filter(file => !matchesPath(file.path, original))
   const [display] = displays
   if (displays.length > 1 || (display && (display.sha256 !== render.subtitle_sha256
-    || !samePath(dirname(dirname(display.path)), resolve(project, 'exports', '.render_cache', episode))
+    || !matchesPath(dirname(dirname(display.path)), resolve(project, 'exports', '.render_cache', episode))
     || !basename(dirname(display.path)).startsWith('subtitle-display-') || basename(display.path) !== episode + '.srt'))
     || (!display && originalHash !== render.subtitle_sha256)) {
     throw candidateIssue('缺少唯一且同集的实际显示字幕回执。请找本次渲染保留的显示 SRT 与同版草稿，不要用其他集或临时字幕顶替。')
@@ -577,20 +592,21 @@ async function verifyHumanCandidate(
   const verified = new Map<string, string>()
   for (const input of source.input_files) {
     if (input.sha256 === null) continue
-    if (!inside(project, input.path) && await shippedCandidateEnding(input.path, input.sha256, signal)) continue
+    if (!inside(project, projectPath(input.path)) && await shippedCandidateEnding(input.path, input.sha256, signal)) continue
     const path = await scopedFile(input.path)
     if (selected.includes(input.sha256) || input.sha256 === render.master_audio_sha256 || extname(path).toLowerCase() === '.wav') {
       if (await digest(path, signal) !== input.sha256) return
       verified.set(pathKey(path), input.sha256)
     }
   }
-  const { timeline, expectedFamily } = await checkProductEvidence(project, source, signal, true)
+  const readBound: typeof boundJson = async (path, expected, signal) => boundJson(await scopedFile(path), expected, signal)
+  const { timeline, expectedFamily } = await checkProductEvidence(project, source, signal, { matchesPath, readBound })
   if (!render.source_qa_sha256) {
     const path = resolve(project, 'editing', episode + '-sources.json')
-    const manifest = source.input_files.find(file => samePath(file.path, path))
+    const manifest = source.input_files.find(file => matchesPath(file.path, path))
     if (!manifest?.sha256) throw candidateIssue('缺同版选源清单绑定。先查本集已有的同版完整回执、选源依据和原项目交付要求。未要求声文覆盖且无选源复核时，单独重复 prepare 无效。不要改项目、手填回执或重购。')
     const selection = z.object({ shots: z.array(videoDigest), master_audio_sha256: hash,
-      timeline_clips: preparedTimeline.shape.clips }).parse(await boundJson(path, manifest.sha256, signal))
+      timeline_clips: preparedTimeline.shape.clips }).parse(await readBound(manifest.path, manifest.sha256, signal))
     if (selection.master_audio_sha256 !== render.master_audio_sha256
       || JSON.stringify(selection.timeline_clips) !== JSON.stringify(timeline.clips)
       || JSON.stringify(selection.shots) !== JSON.stringify(render.videos)) {
@@ -603,7 +619,9 @@ async function verifyHumanCandidate(
   const captions: Array<{ text: unknown; start: number; duration: number }> = []
   const span = z.object({ start: z.number().int().nonnegative(), duration: z.number().int().positive() })
   let frameUs = Math.ceil(1_000_000 / fps)
-  await verifyDraftSubtitleFont({ draft: folder, source: rawDraft, fontsDir: process.env.MUSE_FONTS_DIR,
+  const reviewPath = tracks.data.subtitle_font?.review_path
+  const fontFolder = reviewPath && matchesPath(dirname(reviewPath), folder) ? dirname(reviewPath) : folder
+  await verifyDraftSubtitleFont({ draft: fontFolder, source: rawDraft, fontsDir: process.env.MUSE_FONTS_DIR,
     onNativeMismatch() {
       throw candidateIssue('剪映草稿留档后内容与原回执不一致。先保留手改稿，找同版原稿或另存副本再核对；不覆盖修订、不手填回执、不重新生成视频或转高清。')
     },
@@ -621,6 +639,7 @@ async function verifyHumanCandidate(
         throw error
       })
       if (!info.isFile() || info.isSymbolicLink() || info.size > 64 * 1024 * 1024) throw Error('候选字体证据不是有效的本地文件。')
+      if (inside(project, projectPath(path))) await scopedFile(path)
       return await readFile(path, { signal })
     } })
   captions.sort((left, right) => left.start - right.start)

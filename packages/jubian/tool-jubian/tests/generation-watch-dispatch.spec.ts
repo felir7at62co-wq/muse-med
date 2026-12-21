@@ -1,6 +1,6 @@
 /** Ordinary Host routing preserves the original watch and never repeats an unknown paid submission. */
 import { execFileSync } from 'node:child_process'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { once } from 'node:events'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createRequire, syncBuiltinESMExports } from 'node:module'
@@ -280,6 +280,37 @@ it('invalidates the durable paid instruction when the session changes directory 
   expect(await readFile(witness, 'utf8')).toBe('')
   expect(fixture.paidWrites).toEqual([])
   expect(await fixture.ledger.records()).toHaveLength(0)
+})
+
+it.each(['directory', 'parent-file'])('keeps the preview and prevents payment when the latest instruction has a %s', async (kind) => {
+  const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成第9集', loopback: true })
+  const directory = join(fixture.ledger.root, 'video-episode-contexts')
+  const witnesses = (await readdir(directory)).filter(name => name.endsWith('.latest'))
+  expect(witnesses).toHaveLength(1)
+  const witness = join(directory, witnesses[0]!)
+  expect(await readFile(witness, 'utf8')).toMatch(/^[a-f0-9]{64}$/u)
+  const original = await readFile(fixture.plan.preview_path)
+  if (kind === 'directory') {
+    await rm(witness)
+    await mkdir(witness)
+  } else {
+    await rename(directory, directory + '-saved')
+    await writeFile(directory, 'not a directory')
+  }
+
+  const result = await fixture.invoke({ method: 'submit_video', preview_path: fixture.plan.preview_path,
+    idempotency_key: fixture.plan.idempotencyKey, estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })
+  expect(fixture.paidWrites).toEqual([])
+  expect(result.isError).toBe(true)
+  const feedback = JSON.stringify(result.content)
+  expect(feedback).toContain('无法核实最新制作指令的原始记录')
+  expect(feedback).toContain('保留原预览')
+  expect(feedback).toContain('核对已有订单')
+  expect(feedback).toContain('不要重发')
+  expect(feedback).not.toContain(JSON.stringify(fixture.ledger.root).slice(1, -1))
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(await readFile(fixture.plan.preview_path)).toEqual(original)
 })
 
 it.each(['approve', 'decline', 'stop', 'unattended'])('reviews a changed same-card order once: %s', async (mode) => {
