@@ -341,12 +341,17 @@ describe('AgentRegistry factory seam', () => {
     const ctx = new Context()
     await ctx.plugin(SessionProjectionRegistry)
     await ctx.plugin(AgentRegistry)
+    const ready: boolean[] = []
+    ctx.on('agents/factory-ready', () => { ready.push(ctx.agents.acceptsNewAgents) })
+    expect(ctx.agents.acceptsNewAgents).toBe(false)
     const owner = await ctx.plugin(Object.assign((inner: Context) => {
       inner.agents.setFactory(stubFactory().factory)
       expect(() => inner.agents.setFactory(stubFactory().factory)).toThrow(/already registered/)
     }, { inject: ['agents'] }))
+    expect(ready).toEqual([true])
     await expect(ctx.agents.create({ sessionId: SessionId('before-s') })).resolves.toBeDefined()
     await owner.dispose()
+    expect(ctx.agents.acceptsNewAgents).toBe(false)
     await expect(ctx.agents.create({ sessionId: SessionId('after-s') })).rejects.toThrow(/no agent factory/)
   })
 

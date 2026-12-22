@@ -1254,4 +1254,24 @@ One session committed a different agent preset to its durable log. Consumers inv
 ```
 
 Source: [`packages/preset/agent-preset-registry/src/types.ts`](../../packages/preset/agent-preset-registry/src/types.ts)
+
+<a id="agents-events"></a>
+
+### `agents/*` events
+
+<a id="agentsfactory-ready--emit"></a>
+
+#### `agents/factory-ready` — emit
+
+An Agent factory registered and can accept new lifecycle requests.
+
+```ts cordis-catalog
+/**
+ * An Agent factory registered and can accept new lifecycle requests.
+ * @mode emit
+ */
+'agents/factory-ready'(): void
+```
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 <!-- END GENERATED cordis-surface -->
