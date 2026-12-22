@@ -33,7 +33,7 @@ export type ProductionManifestResult = {
  * @param plan - Current production plan, whose package order determines source numbers.
  * @returns The manifest path in the plan's project.
  */
-export function productionManifestPath(plan: ProductionPlan): string {
+export function productionManifestPath(plan: Pick<ProductionPlan, 'project_dir' | 'episode'>): string {
   return join(plan.project_dir, 'episode_packages', String(plan.episode).padStart(2, '0'), 'package.json')
 }
 
@@ -55,6 +55,46 @@ export async function publishProductionManifest(plan: ProductionPlan, planPath: 
     || pack.shots.length === 0 || pack.shots.some(shot => !Number.isSafeInteger(shot) || shot < 1))) {
     return refuse('package_plan_invalid')
   }
+  return publishProductionManifestDocument(plan, async () => {
+    const cards = new Set<number>()
+    const tasks = []
+    for (const pack of plan.packages) {
+      signal.throwIfAborted()
+      const receipt = receipts[String(pack.index)]
+      if (receipt === undefined || cards.has(receipt.storyboard_id)) return { reason: 'package_receipts_incomplete' }
+      cards.add(receipt.storyboard_id)
+      const current = await readCard(receipt.storyboard_id)
+      if (current.sha256 !== receipt.snapshot_sha256) return { reason: 'current_card_changed' }
+      if (current.card.script_id !== plan.script_id || Number(current.card.snapshot.episodeId) !== plan.episode_id
+        || Number(current.card.snapshot.episodeCount) !== plan.episode) return { reason: 'card_project_changed' }
+      if (typeof current.card.model_config.prompt !== 'string') return { reason: 'card_prompt_unavailable' }
+      const materialFields = ['materialAssetId', 'assetId', 'materialKey', 'materialType', 'materialUrl', 'fileName', 'sortOrder', 'audioDuration']
+      tasks.push({ index: pack.index, name: pack.name, shots: pack.shots, requested_duration: pack.duration,
+        prompt: current.card.model_config.prompt, storyboard_id: receipt.storyboard_id, snapshot_sha256: current.sha256,
+        material_bindings: storyboardMaterials(current.card.snapshot).materials.map(item => Object.fromEntries(materialFields
+          .filter(field => item[field] !== undefined).map(field => [field, item[field]]))) })
+    }
+    return { document: { version: 1, operation: 'muse_production', mode: 'advisory', media_acceptance: false,
+      episode: String(plan.episode).padStart(2, '0'), script_id: plan.script_id, episode_id: plan.episode_id,
+      plan_path: planPath, plan_fingerprint: plan.fingerprint, source_path: plan.source_path,
+      source_sha256: plan.source_sha256, model: plan.model, video_tasks: tasks } }
+  }, checkInputs, signal)
+}
+
+/**
+ * Publish all verified package facts atomically while retaining an existing version on input or target drift.
+ * @param plan - Exact project and display episode that own the local manifest.
+ * @param build - Verify every package before returning a document, or an explicit refusal.
+ * @param checkInputs - Final source and binding check after all readbacks.
+ * @param signal - Cancellation before the atomic write starts.
+ * @param preserveExisting - Refuse to replace a different manifest when adopting historical submissions.
+ * @returns The published manifest identity or refusal; no provider state or media review is changed.
+ */
+export async function publishProductionManifestDocument(plan: Pick<ProductionPlan, 'project_dir' | 'episode'>,
+  build: () => Promise<{ document: Record<string, unknown> } | { reason: string }>,
+  checkInputs: () => Promise<string | undefined>, signal: AbortSignal, preserveExisting = false): Promise<ProductionManifestResult> {
+  const path = productionManifestPath(plan)
+  const refuse = (reason: string): ProductionManifestResult => ({ status: 'not_published', path, reason })
   signal.throwIfAborted()
   const root = await realpath(plan.project_dir)
   const parent = join(root, 'episode_packages'), directory = join(parent, String(plan.episode).padStart(2, '0'))
@@ -79,40 +119,22 @@ export async function publishProductionManifest(plan: ProductionPlan, planPath: 
   }
   const before = await inspect()
   const original = await readTargetHash()
-  const cards = new Set<number>()
-  const tasks = []
-  for (const pack of plan.packages) {
-    signal.throwIfAborted()
-    const receipt = receipts[String(pack.index)]
-    if (receipt === undefined || cards.has(receipt.storyboard_id)) return refuse('package_receipts_incomplete')
-    cards.add(receipt.storyboard_id)
-    const current = await readCard(receipt.storyboard_id)
-    if (current.sha256 !== receipt.snapshot_sha256) return refuse('current_card_changed')
-    if (current.card.script_id !== plan.script_id || Number(current.card.snapshot.episodeId) !== plan.episode_id
-      || Number(current.card.snapshot.episodeCount) !== plan.episode) return refuse('card_project_changed')
-    if (typeof current.card.model_config.prompt !== 'string') return refuse('card_prompt_unavailable')
-    const materialFields = ['materialAssetId', 'assetId', 'materialKey', 'materialType', 'materialUrl', 'fileName', 'sortOrder', 'audioDuration']
-    tasks.push({ index: pack.index, name: pack.name, shots: pack.shots, requested_duration: pack.duration,
-      prompt: current.card.model_config.prompt, storyboard_id: receipt.storyboard_id, snapshot_sha256: current.sha256,
-      material_bindings: storyboardMaterials(current.card.snapshot).materials.map(item => Object.fromEntries(materialFields
-        .filter(field => item[field] !== undefined).map(field => [field, item[field]]))) })
-  }
+  const built = await build()
+  if ('reason' in built) return refuse(built.reason)
   const issue = await checkInputs()
   if (issue !== undefined) return refuse(issue)
   signal.throwIfAborted()
   if (await realpath(plan.project_dir) !== root) return refuse('manifest_target_changed')
   const after = await inspect()
   if ([...before].some(([entry, identity]) => after.get(entry) !== identity)) return refuse('manifest_target_changed')
-  const content = JSON.stringify({ version: 1, operation: 'muse_production', mode: 'advisory', media_acceptance: false,
-    episode: String(plan.episode).padStart(2, '0'), script_id: plan.script_id, episode_id: plan.episode_id,
-    plan_path: planPath, plan_fingerprint: plan.fingerprint, source_path: plan.source_path,
-    source_sha256: plan.source_sha256, model: plan.model, video_tasks: tasks }, null, 2) + '\n'
+  const content = JSON.stringify(built.document, null, 2) + '\n'
   await mkdir(directory, { recursive: true, mode: 0o700 })
   signal.throwIfAborted()
   const previous = await readTargetHash()
   signal.throwIfAborted()
   if (previous !== original) return refuse('manifest_target_changed')
   if (previous === productionHash(content)) return { status: 'unchanged', path, sha256: previous }
+  if (preserveExisting && previous !== undefined) return refuse('existing_manifest_differs')
   await writeFileAtomic(target, content, { mode: 0o600, dirMode: 0o700 })
   return { status: 'published', path, sha256: productionHash(content) }
 }

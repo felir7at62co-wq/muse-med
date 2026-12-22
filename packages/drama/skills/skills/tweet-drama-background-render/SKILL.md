@@ -64,6 +64,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 ## 审核证据绑定
 
+续做已受理的剧变原卡却缺本地分包清单时，按当前工具schema使用 `muse_production adopt_existing`：提供完整原镜头脚本和全部有序包的创作镜号、卡／任务ID、冻结预览路径与原键。工具只核对原生受理回执并登记本地清单，不重新写卡、编译、生成或批准媒体。缺原始证据时保留待核，不用包号替代创作镜号，不手写通过清单，也不重跑 `apply` 覆盖已受理原卡。
+
 复用剧变生成分包时，一包完整成片对应 `shots` 的一个输入，填实际的 `package`。包内分镜用原片时钟核对，不为了字幕把已验的包拆成多份新源。确实要剪片时用现有局部裁切工具保留原片和正式回执。首次下载即用 `jubian_media download resume=true`，以返回的实际文件和下载回执为准。原片和供体先落实路径，再修音、转写和审看。
 
 使用当前渲染工具前读取 schema 和 prepare 输出。prepare 的 `shots[]` 每行在有显式 package 映射且 `episode_packages/NN/package.json` 存在时记录 `package_sha256`（不是顶层字段）。审核记录的 `package_sha256`、该选源行的值与当前 package 文件字节 SHA256 必须一致；`video_sha256` 独立匹配实际选用视频，并保留内容、字幕清理及抽帧证据。审核者须对照当前 package 检查实际视频，不能机械复制新哈希来批准旧视频。package 任何字节变化（含格式化、同镜头数重编译）都保守要求重新核验证据；缺证据保持 review，不标 completed。

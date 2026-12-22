@@ -19,6 +19,8 @@ import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
 import { productionManifestPath, publishProductionManifest } from './production-manifest.ts'
 import type { ProductionManifestResult } from './production-manifest.ts'
 import type { ProductionChoice, ProductionPlan, ProductionRequirement } from './production-types.ts'
+import { adoptExistingProduction, existingProductionPackageSchema } from './production-adoption.ts'
+import type { ExistingProductionPackage } from './production-adoption.ts'
 
 /** Deployment limits and the same account ledger root used by the native Jubian tools. */
 export interface ProductionConfig {
@@ -81,7 +83,7 @@ const planSchema = z.object({ version: z.literal(1), operation: z.literal('muse_
     maxDurationSeconds: z.number().nullable(), revision: z.number() }), fingerprint: z.string().regex(/^[a-f0-9]{64}$/u) })
 
 interface ProductionArgs {
-  method: 'preview' | 'read' | 'update' | 'apply'
+  method: 'preview' | 'read' | 'update' | 'apply' | 'adopt_existing'
   project_dir?: string
   script?: string
   episode?: number
@@ -91,6 +93,7 @@ interface ProductionArgs {
   requirements?: ProductionRequirement[]
   choices?: ProductionChoice[]
   targets?: { index: number; storyboard_id: number | null }[]
+  packages?: ExistingProductionPackage[]
   section?: 'matches' | 'packages' | 'warnings' | 'assets'
   offset?: number
   limit?: number
@@ -322,13 +325,14 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
     description: 'Muse自有批量制作：preview读取完整分镜脚本、当前会话视频模型和剧变库存，按完整镜头自动分包，逐镜给出人物／服装、场景、道具、音频候选和依据；保存本地方案，不写剧变、不收费。'
       + 'read分页查看matches/packages/warnings；update只提交要调整的逐镜choices或requirements，刷新库存与模型后重新预览。'
       + 'apply将方案免费批量写入剧变并真实回读，已有同名同集卡原位更新；不提交生成。所有创作、匹配和时长问题为提示，不要求清零，也不需要用户逐包批准。'
+      + '续做既有原单可用adopt_existing：提供完整镜头脚本和显式包序／镜号／卡／原任务／冻结预览／原键，核对原生受理回执后只登记本地来源，不改卡、不生成、不批准媒体。缺原始证据时不猜补映射或手写通过清单。'
       + '预览结果须实际交回你看图／听音核对，不能在同一脚本里直接把未审候选连到apply。保留用户当前稿、原台词、说话人和换装节点；不要用一个全局人物映射覆盖不同镜头。'
       + '缺声线看voice_follow_up：按已有制作授权先生成首个清晰讲话包，再核对和抽取、上传登记共享声线；换装不换声线时期。',
     parameters: {
-      method: { type: 'string', required: true, enum: ['preview', 'read', 'update', 'apply'] },
-      project_dir: { type: 'string', description: 'preview必填：已有project_config.json且绑定剧变项目的本地根目录。' },
-      script: { type: 'string', description: 'preview必填：本集完整导演分镜脚本UTF-8文件；使用【镜头N】和本镜人物、场景、道具字段。' },
-      episode: { type: 'integer', description: 'preview必填：真实显示集号，工具查询远端episode_id。' },
+      method: { type: 'string', required: true, enum: ['preview', 'read', 'update', 'apply', 'adopt_existing'] },
+      project_dir: { type: 'string', description: 'preview/adopt_existing必填：已有project_config.json且绑定剧变项目的本地根目录。' },
+      script: { type: 'string', description: 'preview/adopt_existing必填：本集完整导演分镜脚本UTF-8文件；使用【镜头N】和本镜人物、场景、道具字段。' },
+      episode: { type: 'integer', description: 'preview/adopt_existing必填：真实显示集号，不把集号当远端episode_id。' },
       ratio: { type: 'string', description: '首次preview必填：项目已确认画幅，如16:9，不改变项目风格。' },
       gen_type: { type: 'integer', description: '首次preview必填：当前模型支持且本项目采用的生成类型。' },
       plan_path: { type: 'string', description: 'read/update/apply必填：上次返回的完整本地方案路径。' },
@@ -343,6 +347,11 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
       targets: { type: 'array', description: '可选原卡选择：index是方案包序号，storyboard_id是实际原卡ID；null明确新建。默认复用同集同名唯一原卡，重名时按target_candidates核对，不猜、不重复建卡。', items: {
         type: 'object', additionalProperties: false, properties: { index: { type: 'integer', required: true },
           storyboard_id: { required: true, oneOf: [{ type: 'integer' }, { type: 'null' }] } } } },
+      packages: { type: 'array', description: 'adopt_existing必填：完整有序原包；shots须按完整脚本覆盖全部创作镜号，不从文件名或任务顺序猜。', items: {
+        type: 'object', additionalProperties: false, properties: { index: { type: 'integer', required: true },
+          shots: { type: 'array', required: true, items: { type: 'integer' } }, storyboard_id: { type: 'integer', required: true },
+          task_id: { type: 'integer', required: true }, preview_path: { type: 'string', required: true },
+          idempotency_key: { type: 'string', required: true } } } },
       section: { type: 'string', enum: ['matches', 'packages', 'warnings', 'assets'] }, offset: { type: 'integer' }, limit: { type: 'integer' },
     },
     output: { schema: { type: 'object', additionalProperties: true }, presentationMeta: reviewPresentationMeta,
@@ -356,6 +365,22 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
       if (request.requirements) request.requirements = z.array(requirementSchema).parse(request.requirements)
       if (request.choices) request.choices = z.array(choiceSchema).parse(request.choices)
       if (request.targets) request.targets = z.array(targetSchema).parse(request.targets)
+      if (request.method === 'adopt_existing') {
+        const episode = request.episode
+        if (!exec.agent || !request.project_dir || !request.script || typeof episode !== 'number'
+          || !Number.isSafeInteger(episode) || episode < 1) {
+          throw new Error('adopt_existing需要当前制作会话、project_dir、完整script、真实episode和全部原包packages。')
+        }
+        const workspace = exec.agent.session.header.cwd ?? process.cwd()
+        const project = resolve(workspace, request.project_dir)
+        const packages = z.array(existingProductionPackageSchema).min(1).max(config.maxPackages).parse(request.packages)
+        const sourceManifest = await adoptExistingProduction({ workspace, project_dir: project, script: request.script,
+          episode, packages }, { ...config, actionShotSeconds }, client, ledger, exec.signal)
+        return { method: 'adopt_existing', paid_requests: 0, media_acceptance: false, source_manifest: sourceManifest,
+          next: sourceManifest.status === 'published' || sourceManifest.status === 'unchanged'
+            ? '本地原包来源已登记，原卡和原单未改动。prepare须显式使用实际package和下载回执，再补本集选源审核与source_qa；登记不代表媒体通过。'
+            : '本地来源尚未登记；保留原卡、预览和键，只读核对缺项，不重跑apply或生成。' }
+      }
       const path = request.plan_path ?? ''
       if (request.method !== 'preview' && !path) throw new Error('read、update和apply需要上次返回的plan_path。')
       if (request.method === 'preview') {
