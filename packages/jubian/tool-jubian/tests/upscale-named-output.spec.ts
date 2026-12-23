@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -67,3 +68,25 @@ it.each(['replayed', 'uncertain', 'other-key', 'other-step', 'stopped', 'lost'])
     expect(upscaleIntent.apply(current, result).choice?.submitted ?? []).toEqual([])
   },
 )
+
+it('retains only the matching accepted card and consumes the call receipt once during history replay', () => {
+  const { session, state } = selection()
+  const callId = ToolCallId('accepted-original')
+  const key = 'a'.repeat(64)
+  const digest = 'b'.repeat(64)
+  const preview = 'synthetic-preview.json'
+  const resultUrl = 'https://media.example.test/original.mp4'
+  const call = session.append('tool/call', { turn: 2, step: 1, callId, name: 'jubian_storyboard',
+    arguments: JSON.stringify({ method: 'submit_video', storyboard_id: 41, idempotency_key: key }) })
+  const receipt = { status: 'submitted', outcome: 'accepted', task_id: '91', preview_path: preview, put_sent: true,
+    replayed: false, response_sha256: digest, idempotency_key: key, result_urls: [resultUrl] }
+  const result = session.append('tool/result', { turn: 2, step: 1, message: createToolResultMessage({ callId,
+    isError: false, content: [{ type: 'text', text: JSON.stringify({ results: [
+      { ...receipt, task_id: '92', storyboard_id: 42 }, receipt,
+    ] }) }],
+  }) }, { surfaceOp: 'append' })
+  const projected = upscaleIntent.apply(upscaleIntent.apply(state, call), result)
+  expect(projected.choice).toMatchObject({ sending: {}, submitted: [{ task: 91, card: 41, key, returned: true,
+    receipt: createHash('sha256').update(JSON.stringify([preview, digest, resultUrl])).digest('hex') }] })
+  expect(upscaleIntent.apply(projected, result)).toBe(projected)
+})

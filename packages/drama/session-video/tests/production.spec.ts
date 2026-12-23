@@ -163,6 +163,26 @@ it('rejects mismatched generated-source cards and retains observed timing withou
   ])).toEqual({ scriptId: 10, taskId: 17, storyboardId: 51 })
 })
 
+it('keeps only identified cards in identified episode groups when replaying a complete storyboard list', () => {
+  const card = { script_id: 10, episode_id: 131, storyboard_id: 51 }
+  const state = fold([
+    ...tool('jubian_video', { method: 'sources', script_id: 10, storyboard_id: 51 }, {
+      sources: { script_id: 10, storyboard_id: 51, sources: [
+        { task_id: 17, subtask_id: 170, status: 'succeeded', video_url: 'https://101.aigc.jubianai.net/clip.mp4' },
+      ] },
+    }, 1),
+    ...tool('jubian_storyboard', { method: 'list', script_id: 10 }, { script_id: 10, complete: true, episodes: [
+      { episode_id: null, storyboards: [{ ...card, episode_id: 132 }] },
+      { episode_id: 131, storyboards: [{ ...card, storyboard_id: 0 }, card] },
+    ] }, 3),
+  ])
+  expect(state.productionFacts).toEqual([
+    { scriptId: 10, storyboardId: 51, taskId: 17 },
+    { scriptId: 10, storyboardId: 51, episodeId: 131 },
+  ])
+  expect(output(state)).toEqual({ scriptId: 10, storyboardId: 51, taskId: 17, subtaskId: 170, episodeId: 131 })
+})
+
 it('joins native storyboard get and list results to catalog episodes without inferring package order', () => {
   const catalog = { name: 'jubian_catalog', method: 'episodes', scriptId: 10, taskId: null }
   const episodes = productionFacts(catalog, { episodes: { rows: [{ episode_id: 131, episode_count: 24 }] } })

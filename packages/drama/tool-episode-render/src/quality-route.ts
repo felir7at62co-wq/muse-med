@@ -136,9 +136,7 @@ async function inspect(job: Job, settings: RenderSettings, signal: AbortSignal):
     const frames: number[] = []
     for (const point of decodeProbePoints(job.duration)) {
       signal.throwIfAborted()
-      const probe = await decodeAt(toolkit, job.file, point)
-      if (probe.error) return 'unknown'
-      frames.push(probe.frames)
+      frames.push((await decodeAt(toolkit, job.file, point)).frames)
     }
     if (!await current()) return 'unknown'
     await assertRenderResumeDirectory(job.root, directory)
@@ -148,8 +146,10 @@ async function inspect(job: Job, settings: RenderSettings, signal: AbortSignal):
 }
 
 function deleteOldest(entries: Map<string, unknown>) {
-  const oldest = entries.keys().next()
-  if (!oldest.done) entries.delete(oldest.value)
+  for (const key of entries.keys()) {
+    entries.delete(key)
+    break
+  }
 }
 
 function requiredEntry<Entry>(entries: readonly Entry[], index: number): Entry {
@@ -161,7 +161,28 @@ function requiredEntry<Entry>(entries: readonly Entry[], index: number): Entry {
 function observationKey(script: number, source: ShotSource, durationUs: number, audioHash: string) {
   return digest(JSON.stringify([script, source.shot, source.package, source.video, source.audio, durationUs, audioHash]))
 }
-export function sourceChecks(ctx: Context, settings: RenderSettings, percent: number) {
+/**
+ * Collect source QA observations for an episode without recording unevaluated shots as inspected.
+ * @param ctx - Host services used to register the observation lifecycle.
+ * @param settings - Render settings for the selected episode.
+ * @param percent - Technical sampling percentage.
+ * @returns A report collector that returns the observed sampling counts, or undefined when no report is available.
+ */
+export function sourceChecks(ctx: Context, settings: RenderSettings, percent: number): (
+  report: DramaRenderReport, prepared?: PreparedEpisode, coverage?: SpeechCoverageReport, subtitles?: BuiltCues,
+) => Promise<{
+  technical: number
+  priority: number
+  speaker_map: boolean
+  speaker_shots: number[]
+  signal_shots: number[]
+  selected: number
+  sampled: number
+  inspected: number
+  pending: number
+  unchecked: number
+  findings: number[]
+} | undefined> {
   const owner = new AbortController()
   const queued = new Map<string, Job>()
   const observations = new Map<string, Set<string>>()
@@ -169,7 +190,7 @@ export function sourceChecks(ctx: Context, settings: RenderSettings, percent: nu
   let running: Promise<void> | undefined
 
   async function drain() {
-    while (queued.size && !owner.signal.aborted) {
+    while (!owner.signal.aborted) {
       const job = [...queued.values()].find(item => item.priority) ?? queued.values().next().value
       if (!job) return
       const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(30_000)])

@@ -1,15 +1,16 @@
 /** Unattended routing through the native loop: automatic re-dispatch, attention marks, schedule input and task folders. */
-import { mkdir, mkdtemp, realpath, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { createUserMessage, MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-schedule'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SESSION_FORMAT_VERSION, SessionId } from '@deepseek-ai/dsh-session'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { generationLogPath } from '../../session-persistence-jsonl/src/format.ts'
 import Goals from '../../../goal/goal/src/index.ts'
 import Coordinator, { type Config } from '../src/index.ts'
 import { latest, revise } from '../src/ledger.ts'
@@ -259,7 +260,8 @@ describe('unattended Main Session', () => {
   })
 
   const queuedInputs = ['progress', 'pause', 'directory', 'handoff', 'budget', 'wait', 'mixed', 'video', 'model', 'goal',
-    'pending', 'worker', 'worker directory', 'late pause', 'cloud', 'project', 'new session', 'preview', 'amount']
+    'pending', 'worker', 'worker directory', 'late pause', 'cloud', 'project', 'new session', 'preview', 'amount',
+    'pending schedule', 'late archive', 'pause after worker read']
   it.each(queuedInputs)('checks queued stage input after a progress question: %s', async (scenario) => {
     vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
     onTestFinished(() => { vi.unstubAllEnvs() })
@@ -302,6 +304,9 @@ describe('unattended Main Session', () => {
       if (scenario === 'pending') test.main.send(createUserMessage({
         source: { kind: 'user' }, content: [{ type: 'text', text: '先暂停' }],
       }), 'next-turn', false)
+      if (scenario === 'pending schedule') test.main.send(createUserMessage({
+        source: { kind: 'schedule' }, content: [{ type: 'text', text: '请先核原制作计划。' }],
+      }), 'next-turn', false)
       if (scenario === 'worker directory') worker.session.append('working-directory/change', { cwd: join(test.root, 'other') })
       if (scenario === 'worker') {
         worker.followup(direct)
@@ -322,6 +327,29 @@ describe('unattended Main Session', () => {
           return resolved
         })
       }
+      if (scenario === 'late archive' || scenario === 'pause after worker read') {
+        let reachedWorker = false
+        let changed = false
+        const read = test.ctx.sessionQuery.readSession.bind(test.ctx.sessionQuery)
+        const intercept = vi.spyOn(test.ctx.sessionQuery, 'readSession').mockImplementation(async (...args) => {
+          const snapshot = await read(...args)
+          const queued = test.ctx.sessionCoordinator.list(test.main.id).find(item => item.id === first.id)
+          const attempt = queued === undefined ? undefined : latest(queued)
+          if (attempt?.production?.started !== undefined && args[0] === worker.id) {
+            if (scenario === 'late archive' && attempt.queuedForWorker && !changed) {
+              changed = true
+              await test.ctx.workspaceRegistry.archiveSession(worker.id)
+            }
+            if (scenario === 'pause after worker read' && !attempt.queuedForWorker) reachedWorker = true
+          }
+          if (scenario === 'pause after worker read' && reachedWorker && !changed && args[0] === test.main.id) {
+            changed = true
+            await say('暂停制作，保留原进度。')
+          }
+          return snapshot
+        })
+        onTestFinished(() => { intercept.mockRestore(); expect(changed).toBe(true) })
+      }
     } finally {
       held.resolve({ status: 'completed' })
       await test.ctx.jobs.wait(job, 15000, worker.id)
@@ -337,6 +365,130 @@ describe('unattended Main Session', () => {
     expect(log.events.filter(event => event.type === 'user/message' && event.data.id === latest(result).briefId))
       .toHaveLength(scenario === 'progress' ? 1 : 0)
     expect(test.ctx.sessionCoordinator.list(test.main.id)).toHaveLength(1)
+  })
+
+  it('routes a new queued check past an older blocked check that never enrolled a watch', async () => {
+    vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const test = await fixture({ unattended: true, maxWorkers: 1, redispatchLimit: 0 }, reporting('completed', '只读核对完成'), undefined, true)
+    const worker = await test.makeAgent('queued-free-check', 'short-drama', test.root)
+    const say = async (text: string) => {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await test.main.whenIdle()
+    }
+    const queued = (key: string, episode: number) => ({ ...request, key, sessionId: worker.id,
+      production: { episode, stage: 'check' as const, unit: 'caption', after: [] } })
+    const hold = async (work: () => Promise<CoordinationTask>) => {
+      const gate = Promise.withResolvers<JobOutcome>()
+      const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'Waiting for existing local read',
+        run: () => ({ done: gate.promise, cancel() { gate.resolve({ status: 'killed' }) } }) })
+      try { return await work() }
+      finally {
+        gate.resolve({ status: 'completed' })
+        await test.ctx.jobs.wait(job, 15000, worker.id)
+      }
+    }
+    const original = await hold(async () => {
+      await say('请启动一次无人值守制作。')
+      const assigned = await test.service.dispatch(test.main, queued('original-check', 1))
+      expect(latest(assigned).queuedForWorker).toBe(true)
+      await say('暂停制作，等我确认。')
+      return assigned
+    })
+    const blocked = await waitTask(test, item => item.id === original.id && latest(item).notifiedStatus === 'blocked')
+    expect(latest(blocked).unattendedProduction).toBe(true)
+    expect(latest(blocked).production?.watchPending).not.toBe(true)
+    expect(await forwarded(test, worker.id)).toEqual([])
+    const nextInput = '请启动一次无人值守制作。'
+    const replacement = await hold(async () => {
+      await say(nextInput)
+      const assigned = await test.service.dispatch(test.main, queued('separate-check', 2))
+      expect(latest(assigned).queuedForWorker).toBe(true)
+      await say('进度怎么样？')
+      return assigned
+    })
+    const complete = await waitTask(test, item => item.id === replacement.id && latest(item).notifiedStatus === 'completed')
+    expect(latest(complete)).toMatchObject({ sessionId: worker.id, status: 'completed', sourceSeq: latest(replacement).sourceSeq })
+    expect((await forwarded(test, worker.id)).map(message => message.content)).toEqual([[{ type: 'text', text: nextInput }]])
+    expect(test.service.list(test.main.id).find(item => item.id === original.id)?.attempts).toEqual(blocked.attempts)
+  })
+
+  it('keeps an older accepted watch from being displaced after the worker loses its assignment log', async () => {
+    vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const originalInput = '请启动一次无人值守制作。'
+    const config = { unattended: true, maxWorkers: 1, redispatchLimit: 0 }
+    let writes = 0
+    let reported = false
+    const watchId = 'a'.repeat(64)
+    const script: Script = Array.from({ length: 24 }, () => (options) => {
+      const assignment = options.messages.findLast(message => message.role === 'user'
+        && message.source?.kind === 'muse-coordination' && message.source.purpose === 'assignment')
+      if (assignment?.source?.kind !== 'muse-coordination' || reported) return textResponse('已记录')
+      if (writes === 0) return toolCallResponse('original-watch', 'jubian_storyboard', { method: 'submit_video' })
+      reported = true
+      return toolCallResponse('original-blocked', 'coordinator_report', {
+        task_id: assignment.source.taskId, revision: assignment.source.revision, outcome: 'blocked', summary: '旧单已受理，仍等回片。',
+      })
+    })
+    const test = await fixture(config, script, undefined, true)
+    test.ctx.tools.register(defineTool({
+      name: 'jubian_storyboard', description: 'Simulate the original provider receipt without network',
+      parameters: { method: { type: 'string', required: true } },
+      output: { schema: { type: 'string' }, render: (_args, output) => [{ type: 'text', text: output }],
+        preserveBodyMeta: true, presentationMeta: args => ({ generationWatchId: watchId, submission: { method: args.method } }) },
+      async execute() { writes++; return '原单已受理' },
+    }))
+    const worker = await test.makeAgent('accepted-watch-worker', 'short-drama', test.root)
+    await test.ctx.sessions.flush(worker.session)
+    const workerLog = await realpath(generationLogPath(test.root, worker.session.header.cwd, worker.id, SESSION_FORMAT_VERSION, 'zstd'))
+    const localLog = relative(await realpath(test.root), workerLog)
+    if (!localLog || localLog.startsWith('..')) throw new Error('Fixture session log is outside its test directory')
+    const beforeAssignment = await readFile(workerLog)
+    const say = async (agent: typeof test.main, text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    await say(test.main, originalInput)
+    const original = await test.service.dispatch(test.main, { ...request, key: 'old-watch', sessionId: worker.id,
+      production: { episode: 1, stage: 'cloud', unit: 'P1', after: [] } })
+    const watching = await waitTask(test, item => item.id === original.id && latest(item).notifiedStatus === 'blocked')
+    expect(latest(watching).production?.watchPending).toBe(true)
+    expect(await forwarded(test, worker.id)).toHaveLength(1)
+    await test.ctx.sessions.flush(worker.session)
+    await test.ctx.sessions.flush(test.main.session)
+    await test.ctx.fiber.dispose()
+    await writeFile(workerLog, beforeAssignment)
+
+    const boot = await setup(test.root, reporting('completed', '不应收到新派工'), test.pool, config)
+    const release = Promise.withResolvers<JobOutcome>()
+    try {
+      const main = (await boot.ctx.agents.resume({ resumeSessionId: test.main.id })).agent
+      const originalWorker = (await boot.ctx.agents.resume({ resumeSessionId: worker.id })).agent
+      const cold = { ...test, ...boot, main }
+      expect(await forwarded(cold, originalWorker.id)).toEqual([])
+      const held = boot.ctx.jobs.start({ owner: originalWorker.id, kind: 'bash', label: 'Original worker recovery',
+        run: () => ({ done: release.promise, cancel() { release.resolve({ status: 'killed' }) } }) })
+      let next: CoordinationTask
+      try {
+        await say(main, originalInput)
+        next = await boot.service.dispatch(main, { ...request, key: 'queued-check', sessionId: originalWorker.id,
+          production: { episode: 2, stage: 'check', unit: 'caption', after: [] } })
+        expect(latest(next).queuedForWorker).toBe(true)
+        await say(main, '进度怎么样？')
+      } finally {
+        release.resolve({ status: 'completed' })
+        await boot.ctx.jobs.wait(held, 15000, originalWorker.id)
+      }
+      const blocked = await waitTask(cold, item => item.id === next.id && latest(item).notifiedStatus === 'blocked')
+      expect(latest(blocked)).toMatchObject({ status: 'blocked', issue: '主会话指令已变更，保留已有进度，不执行旧队列。' })
+      expect(await forwarded(cold, originalWorker.id)).toEqual([])
+      expect(boot.service.list(main.id).find(item => item.id === original.id)?.attempts).toEqual(watching.attempts)
+      expect(writes).toBe(1)
+    } finally {
+      release.resolve({ status: 'completed' })
+      await boot.ctx.fiber.dispose()
+    }
   })
 
   it.each(['disabled', 'new instruction'])('holds queued stages on %s without starting work', async (scenario) => {

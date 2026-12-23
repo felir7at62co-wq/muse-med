@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, onTestFinished } from 'vitest'
 import { strFromU8, unzipSync } from 'fflate'
+import { Context } from '@deepseek-ai/cordis'
+import { AttachmentStore, type ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionPersistence } from '@deepseek-ai/dsh-session-persistence'
+import { SessionQueryEngine } from '@deepseek-ai/dsh-session-query'
 import { streamSessionLogZip } from '../src/archive.ts'
 import type { SessionLogExportReady } from '../src/archive.ts'
 import { phaseReport } from '../src/phases.ts'
@@ -31,7 +35,34 @@ describe('root export turn timing', () => {
     const attachment = { attachmentId: 'sample', mediaType: 'image/png', width: 1, height: 1, bytes: size }
     const image = { type: 'user/message', time: 0, data: { content: [{ type: 'image', attachment }] } }
     const source = [start, image, step, context, message].map(row => JSON.stringify(row)).join('\n')
-    const deps = { attachments: { readImage: async () => ({ data }) } } as unknown as SessionLogExportReady
+    const unused = (): never => { throw new Error('Root export used an unrelated service method') }
+    class RootQuery extends SessionQueryEngine {
+      override searchSessions = unused
+      override searchEvents = unused
+    }
+    class RootPersistence extends SessionPersistence {
+      override create = unused
+      override open = unused
+      override flush = unused
+      override stat = unused
+      override list = unused
+    }
+    class ImageStore extends AttachmentStore {
+      override readonly imageLimits: AttachmentStore['imageLimits'] = {
+        maxImageBytes: size, maxImagesPerMessage: 1, maxMessageImageBytes: size,
+        maxImagePixels: 1, maxImageDimension: 1, mediaTypes: ['image/png'],
+      }
+
+      override validateImage = unused
+      override saveImage = unused
+      override readImage(ref: ImageAttachmentRef) { return Promise.resolve({ ref, data }) }
+    }
+    const ctx = new Context()
+    onTestFinished(() => ctx.fiber.dispose())
+    const deps: SessionLogExportReady = {
+      sessionQuery: new RootQuery(ctx), sessionPersistence: new RootPersistence(ctx),
+      attachments: new ImageStore(ctx), sessions: undefined,
+    }
     const stream = streamSessionLogZip(deps, source, SessionId('fake'), false, 6, new AbortController().signal)
     const files = unzipSync(new Uint8Array(await new Response(stream).arrayBuffer()))
     expect(files['media/sample.png']).toEqual(data)
@@ -89,6 +120,39 @@ describe('root export turn timing', () => {
       toolUnionMs: 19, askUserQuestionUnionMs: 14, compactionUnionMs: 10,
     })
     expect(JSON.stringify(summary)).not.toContain('hidden')
+  })
+
+  it('keeps incomplete interactions unknown and ignores malformed or premature completion events', () => {
+    const question = { type: 'tool/call', time: 60, data: { callId: 'pending', name: 'ask_user_question' } }
+    const action = { type: 'compaction/start', time: 60, data: { compactionId: 'running' } }
+    const artifacts = [
+      { type: 'tool/call', time: 50, data: { callId: 42 } },
+      { type: 'compaction/start', time: 51, data: {} },
+      question, action,
+      { type: 'tool/result', time: 70, data: {} },
+      { type: 'tool/result', time: 70, data: { message: { toolCallId: 'other' } } },
+      { type: 'tool/result', time: 59, data: { message: { toolCallId: 'pending' } } },
+      { type: 'compaction/end', time: 70, data: { compactionId: 42 } },
+      { type: 'compaction/end', time: 70, data: { compactionId: 'other' } },
+      { type: 'compaction/end', time: 59, data: { compactionId: 'running' } },
+    ]
+    const partial = report(start, step, context, message, ...artifacts, { type: 'turn/end', time: 80, data: {} })
+    expect(partial.turns?.[0]).toMatchObject({
+      toolUnionMs: null, askUserQuestionUnionMs: null, compactionUnionMs: null, aborted: null,
+    })
+    const complete = report(start, step, context, message, ...artifacts,
+      { type: 'tool/result', time: 72, data: { message: { toolCallId: 'pending' } } },
+      { type: 'compaction/end', time: 75, data: { compactionId: 'running' } })
+    expect(complete.turns?.[0]).toMatchObject({ toolUnionMs: 12, askUserQuestionUnionMs: 12, compactionUnionMs: 15 })
+  })
+
+  it('does not bridge an ended step or add a missing context duration as zero', () => {
+    const following = { type: 'assistant/message', time: 90,
+      data: { ...step.data, stream: [{ type: 'chunk', time: 70, chunk: { type: 'text-delta' } }] } }
+    const result = report(context, start, step, context, message, { type: 'step/end', time: 55, data: step.data },
+      { ...context, time: 60 }, { ...step, time: 61 }, { ...context, time: 63, data: {} }, following)
+    expect(result.turns).toHaveLength(1)
+    expect(result.turns?.[0]).toMatchObject({ completedMessages: 2, contextToFirstStreamMs: null, remainingStreamMs: 40 })
   })
 
   it('counts explicit timeout only and separates cancellation', () => {

@@ -740,6 +740,7 @@ async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolki
  * @param contentReviewVerifier - Optional Host-only observation and listening-answer validation for delivery.
  * @param verifyOfflineWords - Validate local word timing against the originating Session's native result.
  * @param sourceSubtitleScan - Host-only local OCR access for unattended candidates and blocked staging.
+ * @param quality - Prepared speech coverage and subtitle review inputs reused by the render.
  * @returns The canonical result; `ok` is false when a delivery check failed.
  * @throws {Error} When an argument is missing, an input is unusable, or a media command fails.
  */

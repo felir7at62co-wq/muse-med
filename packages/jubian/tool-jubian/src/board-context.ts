@@ -249,6 +249,7 @@ function adjunct(text: string) {
 }
 
 const planDecision = /决定|定/u
+const discussed = new RegExp(/讨论过?|说过?|提过?|讲过?|想|考虑/.source + '|' + planDecision.source, 'u')
 
 const discourse = lexicon({
   result: /成片|正片|成品|片子|结果|效果|视频|片/u,
@@ -271,7 +272,7 @@ const discourse = lexicon({
   region: /集数|集号|编号|范围|片段|包号|卡号/u,
   agreement: /交付(?:要求|标准)?|约定|标准|习惯|做法|惯例|样子/u,
   consistent: /照着?|还是|按(?:照)?|那样|这样|一样|沿用|保持/u,
-  topic: new RegExp(/讨论过?|说过?|提过?|讲过?|想|考虑/.source + '|' + planDecision.source, 'u'),
+  topic: discussed,
   aside: /别的|其[他它余]|剩下/u,
   skip: /不(?:用|必|再)?(?:管|做|动|处理|碰|理|考虑)|不用/u,
   positive: /没(?:有|啥|什么)?(?:问题|毛病|疑问|意见)|正确|清楚|明白|定了|好了|可以|行|说定/u,
@@ -912,6 +913,7 @@ const gapObject = /(?:还?没(?:有)?|尚?未)(?:生成(?:完|过)?(?:视频|成
 const partName = /^(?:视频包|分包|分镜(?:卡片?)?(?!头)|卡片?|包|视频|成片|部分)/u
 const speaker = /(?:请|让|帮忙|麻烦)?Muse(?=按|把|将|给|做|提|生|出|拍|制|用|在|第|EP|◉|◌)/iu
 const saved = /^(?:先|暂时)?(?:存|保存|记)(?:好|下|住)(?:了|吧)?$/u
+/** Recognizes pricing references that require quote-specific interpretation. */
 export const priceSubject = /(?:报价|价钱|价格|费用)/u
 const accepted = new RegExp(/^(上次|刚才|这次|这个)?/.source + priceSubject.source
   + /(?:我)?(?:已经?|能|可以)?(?:同意|接受|合适|没问题|可以|了解了)了?$/.source, 'u')
@@ -1461,6 +1463,43 @@ function videoPredicate(value: string) {
   return value.replace(/做成(?=视频|成片)|制作成(?=视频|成片)/gu, '制作').replace(/[一1]下$/u, '')
 }
 
+const pacedInput = new RegExp('^(?:' + productionFrameTerms.request.source + ')?(?:' + productionFrameTerms.manner.source
+  + ')?[把将](?:第?(\\d+)集|EP(\\d+))的?', 'iu')
+const namedCards = new RegExp('^' + storyboardCard, 'u')
+const productionAdverb = lexicon({
+  urgency: /抓紧(?:时间)?/u,
+  uninterrupted: /一口气|一鼓作气/u,
+})
+
+function productionPace(raw: string) {
+  const input = pacedInput.exec(raw)
+  if (!input) return
+  const subject = raw.slice(input[0].length)
+  const count = operatorParts.bareTotal.exec(subject)?.[0]
+  const noun = count ?? namedCards.exec(subject)?.[0]
+  if (!noun || count && !count.endsWith('包')) return
+  const offset = input[0].length + noun.length
+  const predicate = videoPredicate(raw.slice(offset))
+  const [product, extra] = predicate.matchAll(operatorParts.productName)
+  if (!product || extra || !predicate.endsWith(product[0])) return
+  let modifiers = ''
+  if (!operatorParts.completeProductPredicate(predicate, (before) => {
+    modifiers = before
+    return explicitVideoAction(predicate.slice(before.length))
+  })) return
+  const extent = operatorParts.coverAll.exec(modifiers)
+  if (!extent && !count || extent && extent.index !== 0 && extent.index + extent[0].length !== modifiers.length) return
+  const phrase = modifiers.replace(operatorParts.coverAll, '')
+  const timing = productionFrameTerms.manner.exec(phrase)
+  const prefix = timing?.index === 0 ? timing[0].length : 0
+  const adjunct = phrase.slice(prefix)
+  const role = continuationAside(adjunct)?.roles.join(':') ?? productionAdverb(adjunct)?.roles.join(':')
+  if (role !== 'pace:degree' && role !== 'urgency' && !(extent && role === 'uninterrupted')) return
+  const start = offset + prefix + (extent?.index === 0 ? extent[0].length : 0)
+  return { episode: Number(input[1] ?? input[2]), count: count === undefined ? undefined : Number.parseInt(count, 10),
+    start, end: start + adjunct.length }
+}
+
 function episodeCardInventoryOrder(raw: string, allowBasis: boolean) {
   const parsed = singleEpisodeOperand(raw)
   if (!parsed) return
@@ -1538,14 +1577,15 @@ function collect(clauses: string[], allowBasis = clauses.filter(clause => clause
     if (inventory(raw)) return { raw, text: raw, note: 'inventory' as const }
     if (saved.test(raw)) return { raw, text: raw, note: 'store' as const }
     if (accepted.test(raw)) return { raw, text: raw, note: 'quote' as const }
-    if (index === 1 && clauses.slice(2).every(clause => !clause.trim()) && wholeShotBasis(raw, clauses[0] ?? '')) {
+    if (index === 1 && clauses[0] && clauses.slice(2).every(clause => !clause.trim()) && wholeShotBasis(raw, clauses[0])) {
       return { raw, text: '', inventoryInput: true, completeInput: true }
     }
     const unchanged = recall.test(raw) && !conditionalDispatch(raw)
     const frame = operandFrame(mainClause(imperative(raw)), allowBasis)
     let text = frame.text.replace(speaker, '').replace(/另1位(?=同事)/gu, '另位')
     if (unchanged) text = text.replace(recall, ' ')
-    return { raw, text: text.trim(), note, unchanged, missing: frame.missing, frozen: frame.frozen,
+    const pace = raw === text ? productionPace(raw) : undefined
+    return { raw, text: text.trim(), note, unchanged, missing: frame.missing, frozen: frame.frozen, pace,
       inventoryInput: frame.inventoryInput, completeInput: frame.completeInput }
   })
 }
@@ -1554,12 +1594,12 @@ function collect(clauses: string[], allowBasis = clauses.filter(clause => clause
 export const boardContext = { collect, context, assignment, notImmediate, held, reserved, inspection, referent, stage, prerequisiteReview,
   accounting, pricedItems, orientation, modelLabel, lexicon, boundMaterial, inventoryTopic, materialCue, finalizedStoryboards, no,
   parked, disposition, peripheral, imperative, accepted, reviewHandoff, personalReview, personalApproval, ownEdit, separateEditor,
-  preparedCards, videoPredicate,
-  subjectOnly, otherEpisode, nonPayment: noPay, inventory, skipsExisting, standards, restatedPlan, revisionScope, taskTransition,
+  preparedCards, videoPredicate, discussed,
+  subjectOnly, otherEpisode, nonPayment: noPay, inventory, skipsExisting, standards, restatedPlan, revisionScope, taskTransition, speaker,
   isolatedEpisode, pausedScope, productionStopPart, stoppedProduction, directedText, modelReference, menuModelReference, retainedStyle,
-  previewTurn, previewDecision, shownPreview, shownPreviewAction, revisesScope, heldWork, sourceTime, reviewed,
+  previewTurn, previewDecision, shownPreview, shownPreviewAction, revisesScope, heldWork, sourceTime, reviewed, previewRoute,
   batchDisposition, division, replacement, singularLimit, preparedCardAction,
   unchangedRequirements, discardedPlan: revisionTerms.discard,
   continuation, continuationReference, neutralContinuation, continuationRole, remainderContinuation, samePlanMotion, ongoingPlan,
-  review, unresolvedDecision,
+  review, prerequisite, unresolvedDecision,
   repeat: signals.repeat, voiceWorkflowContinuation }

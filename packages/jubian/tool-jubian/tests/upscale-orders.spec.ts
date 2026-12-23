@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto'
 import { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { describe, expect, it } from 'vitest'
-import { existingUpscaleOrders, readUpscaleCharges } from '../src/upscale-orders.ts'
+import { existingUpscaleOrders, readUpscaleBudgetProposal, readUpscaleCharges } from '../src/upscale-orders.ts'
 
 const source = { id: 42, taskType: 1, episodeId: 2, scriptId: 7 }
 const sub = { id: 38, aigcVideoTaskId: 42, firstResultId: 71, parentResultId: 72 }
@@ -101,5 +102,104 @@ describe('native conversion-order identity and spend', () => {
       await expect(existingUpscaleOrders(inventory({ details: detail, outputs }), 7, 42, selected, target))
         .rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
     }
+  })
+})
+
+const catalogue = { id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', unitPrice: 0.375, unit: '元/分钟(1系数)',
+  videoStandards: [{ id: 165, resolution: '1080p', height: 4, width: 0 }] }
+const originalUrl = 'https://media.example.test/original.mp4'
+const readyTask = { ...source, episodeCount: 11, taskName: 'EP11-P1', taskStatus: 'succeeded' }
+const readyResult = { ...sub, taskStatus: 'succeeded', duration: 16, resultList: [{ tosVideoUrl: originalUrl }] }
+
+function budgetInventory(options: {
+  tasks?: Record<number, object>
+  results?: Record<number, { rows: unknown[]; total: number }>
+  existing?: boolean
+  unpriced?: boolean
+} = {}) {
+  const reads: string[] = []
+  const client = new JubianClient({ credential: async () => 'fixture', baseUrl: 'https://provider.test', fetch: async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input)
+    expect(url.origin).toBe('https://provider.test')
+    const method = init?.method ?? 'GET'
+    const endpoint = url.pathname
+    reads.push(`${method} ${endpoint}`)
+    let data: unknown
+    if (method === 'GET' && endpoint.endsWith('/task/list')) {
+      expect(url.searchParams.get('scriptId')).toBe('7')
+      expect(url.searchParams.get('taskType')).toBe('20')
+      data = options.existing ? list(order) : list()
+    } else if (method === 'POST' && endpoint.endsWith('/task/sub/list')) {
+      if (typeof init?.body !== 'string') throw new Error('Expected a JSON query')
+      const body = JSON.parse(init.body) as { aigcVideoTaskId: number }
+      data = options.results?.[body.aigcVideoTaskId] ?? (body.aigcVideoTaskId === source.id ? list(readyResult) : undefined)
+    } else if (method === 'GET' && endpoint.endsWith('/model/charge/getSelectList')) {
+      expect(url.searchParams.get('taskType')).toBe('20')
+      data = [options.unpriced ? { ...catalogue, unitPrice: undefined } : catalogue]
+    } else if (method === 'GET' && endpoint.includes('/video/task/')) {
+      const taskId = Number(endpoint.split('/').at(-1))
+      data = options.tasks?.[taskId] ?? (taskId === source.id ? readyTask : undefined)
+        ?? (options.existing && taskId === order.id ? { ...order, taskStatus: 'processing', estimatedCost: 2 } : undefined)
+    }
+    if (data === undefined) throw new Error(`Unexpected provider request: ${method} ${endpoint}`)
+    return Response.json({ code: 200, data })
+  } })
+  return { client, reads }
+}
+
+describe('native HD budget evidence', () => {
+  const verify = (client: JubianClient, tasks: number[] = [source.id]) =>
+    readUpscaleBudgetProposal(client, source.scriptId, tasks, new AbortController().signal)
+
+  it('quotes exactly the sorted original slots, preserving first and parent result identity', async () => {
+    const otherTask = { ...readyTask, id: 43, taskName: 'EP11-P2' }
+    const otherUrl = 'https://media.example.test/another-original.mp4'
+    const otherResult = { ...readyResult, id: 39, aigcVideoTaskId: 43, firstResultId: 73, parentResultId: null,
+      duration: 61, resultList: [{ tosVideoUrl: otherUrl }] }
+    const { client } = budgetInventory({ tasks: { 43: otherTask }, results: { 43: list(otherResult) } })
+    expect(await verify(client, [43, 42])).toEqual({ status: 'verified', standardId: 27, videoStandardId: 165,
+      sources: [
+        { task_id: 42, episode: 11, pack: 1, result_id: 71, parent_result_id: 72, duration: 16,
+          media_identity: createHash('sha256').update(originalUrl).digest('hex'), quote_cny: '1.50' },
+        { task_id: 43, episode: 11, pack: 2, result_id: 73, parent_result_id: 73, duration: 61,
+          media_identity: createHash('sha256').update(otherUrl).digest('hex'), quote_cny: '3.00' },
+      ] })
+  })
+
+  it.each([{ ids: [] }, { ids: [42, 42] }, { ids: [0] }, { ids: [1.5] }])(
+    'refuses invalid task set $ids before any provider read', async ({ ids }) => {
+      const { client, reads } = budgetInventory()
+      await expect(verify(client, ids)).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      expect(reads).toEqual([])
+    },
+  )
+
+  it('returns the existing pending order and its reservation before fetching a new quote', async () => {
+    const { client, reads } = budgetInventory({ existing: true })
+    expect(await verify(client)).toEqual({ status: 'existing_order', charges: [
+      { source_task_id: 42, order_id: '85', actual_cny: null, reserved_cny: '2' },
+    ] })
+    expect(reads).not.toContain('GET /model/charge/getSelectList')
+  })
+
+  it.each([
+    { label: 'unfinished generation', options: { tasks: { 42: { ...readyTask, taskStatus: 'running' } } } },
+    { label: 'task episode and label disagree', options: { tasks: { 42: { ...readyTask, episodeCount: 12 } } } },
+    { label: 'task label has no pack', options: { tasks: { 42: { ...readyTask, taskName: 'episode only' } } } },
+    { label: 'selection still has two successful results', options: { results: { 42: list(readyResult,
+      { ...readyResult, id: 39, firstResultId: 73, parentResultId: 73 }) } } },
+    { label: 'selected result has not returned', options: { results: { 42: list({ ...readyResult, taskStatus: 'running' }) } } },
+    { label: 'selected result has no video', options: { results: { 42: list({ ...readyResult, resultList: [] }) } } },
+    { label: 'selected source has no duration', options: { results: { 42: list({ ...readyResult, duration: null }) } } },
+    { label: 'selected source has zero duration', options: { results: { 42: list({ ...readyResult, duration: 0 }) } } },
+    { label: 'catalogue has no live price', options: { unpriced: true } },
+  ])('refuses a new budget proposal when $label', async ({ options }) => {
+    await expect(verify(budgetInventory(options).client)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  })
+
+  it('rejects two distinct source tasks that both claim the same episode and pack', async () => {
+    const { client } = budgetInventory({ tasks: { 43: { ...readyTask, id: 43 } },
+      results: { 43: list({ ...readyResult, id: 39, aigcVideoTaskId: 43, firstResultId: 73, parentResultId: 73 }) } })
+    await expect(verify(client, [42, 43])).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
   })
 })

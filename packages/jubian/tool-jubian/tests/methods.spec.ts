@@ -739,6 +739,28 @@ describe('jubian_video upscale', () => {
     })
   })
 
+  it('does not certify a child missing its own status as an original upscale source', async () => {
+    const { client, calls } = stubClient((request) => {
+      if (request.path.includes('/task/list')) return { total: 0, rows: [] }
+      if (request.path.includes('/sub/list')) return { total: 1, rows: [{
+        id: 990, aigcVideoTaskId: 42, duration: 8, firstResultId: 123, parentResultId: 456,
+        resultList: [{ tosVideoUrl: 'https://example.test/unconfirmed.mp4' }],
+      }] }
+      if (request.path.includes('getSelectList')) return UPSCALE_CATALOGUE
+      if (request.method === 'GET') return { id: 42, scriptId: 2708, episodeId: 46744, taskType: 1, taskStatus: 'succeeded' }
+      throw new Error('unexpected write')
+    })
+    await expect(videoMethod(client, ledger, { method: 'upscale', task_id: 42, idempotency_key: 'unknown-status' }, {
+      checkUpscale: { result: undefined, verify: async (_account, _client, source) => {
+        expect(source.original).toBe(false)
+        expect(source.slot.status).toBeNull()
+        throw new Error('source unconfirmed')
+      } },
+    })).rejects.toThrow('source unconfirmed')
+    expect(calls.some(call => call.path.includes('hdConversion'))).toBe(false)
+    expect(await ledger.find('unknown-status')).toBeUndefined()
+  })
+
   it('does not buy an upscale when every URL-bearing result is unfinished or failed', async () => {
     const { client, calls } = stubClient(request => request.method === 'GET'
       ? { id: 42, scriptId: 2708, episodeId: 46744 }

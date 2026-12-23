@@ -15,12 +15,14 @@ const estimate = z.object({
   resolution: z.string(), ratio: z.string(), seconds: positive, episode: positive.nullable(),
 })
 const card = z.object({ scriptId: positive, storyboardId: positive, idempotencyKey: z.string().min(1), video_estimate: estimate })
+/** Schema for binding a video price estimate to its model, duration and episode. */
 export const videoQuote = z.object({
   turn: z.number(), pending: z.array(z.string()).max(100), cards: z.array(card).max(100), total: positive.optional(),
   completed: z.literal(true).optional(),
 }).nullable()
 type Quote = z.infer<typeof videoQuote>
 type Estimate = z.infer<typeof estimate>
+/** Verification callback comparing a current quote with the original scoped estimate. */
 export type CheckVideoQuote = (key: string, current: Estimate | undefined) => void
 
 const productFields = new Set(['id', 'standardId', 'modelId', 'modelName', 'platformId', 'seriesId', 'seriesName',
@@ -28,6 +30,13 @@ const productFields = new Set(['id', 'standardId', 'modelId', 'modelName', 'plat
 const standardFields = new Set(['id', 'modelId', 'resolution', 'ratio', 'quality', 'height', 'width', 'frames',
   'genNum', 'unit', 'price'])
 
+/**
+ * Compute one stable price estimate from the frozen preview and matching catalogue row.
+ * @param preview - Frozen video preview carrying the selected input and model.
+ * @param catalogue - Provider pricing response for that model.
+ * @param episode - Bound episode number, if known.
+ * @returns A price estimate when the preview and catalogue can be matched unambiguously.
+ */
 export function videoEstimate(preview: NativeVideoPreview, catalogue: unknown, episode: number | null): Estimate | undefined {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Record<string, unknown>
   if (config.genNum !== 1 || !Array.isArray(config.backupModelList) || config.backupModelList.length
@@ -69,7 +78,13 @@ async function previousEstimate(file: string) {
   throw new JubianError('INVALID_ARGUMENT', '无法核实原卡目录估价记录。保留原键，只读核对原单。')
 }
 
-export async function noteVideoEstimate(root: string, key: string, current: Estimate) {
+/**
+ * Record the observed quote under the original order key with the quotation file lock held.
+ * @param root - Root containing the quote evidence.
+ * @param key - Original order key that identifies the preview.
+ * @param current - Verified estimate available for that key.
+ */
+export async function noteVideoEstimate(root: string, key: string, current: Estimate): Promise<void> {
   const file = observation(root, key)
   await mkdir(dirname(file), { recursive: true, mode: 0o700 })
   await withFileLock(file, async () => {
@@ -80,13 +95,23 @@ export async function noteVideoEstimate(root: string, key: string, current: Esti
   })
 }
 
+/**
+ * Report a live quote change that prevents reusing the original estimate.
+ * @param root - Root containing the original quote evidence.
+ * @param key - Original order key used to load the recorded estimate.
+ * @param amount - Previously offered amount, if available.
+ * @param source - Current preview estimate, or a reader invoked only after finding prior evidence.
+ * @returns The updated evidence and reason when the original estimate cannot be reused.
+ */
 export async function increasedVideoEstimate(root: string, key: string, amount: string | undefined,
-  read: () => Estimate | undefined | Promise<Estimate | null | undefined>) {
+  source: Estimate | undefined | (() => Estimate | undefined | Promise<Estimate | null | undefined>),
+): Promise<{ video_estimate: Estimate | null; reason: string } | undefined> {
   const offered = centsOf(amount)
   if (offered === null) return
+  if (typeof source !== 'function' && source && offered >= source.cents) return
   const prior = await previousEstimate(observation(root, key))
   if (!prior) return
-  const current = await read()
+  const current = await (typeof source === 'function' ? source() : source)
   if (current === null) return
   if (current && current.cents !== prior.latest) await noteVideoEstimate(root, key, current)
   const price = current?.cents ?? prior.latest
@@ -131,6 +156,13 @@ function shownTotal(text: string, cards: NonNullable<Quote>['cards']): number | 
   if (!subject) return total
 }
 
+/**
+ * Fold one session event into the quote evidence for the current request.
+ * @param previous - Quote state before applying the event.
+ * @param event - Ordered session event to process.
+ * @param parse - Parses a recorded tool response without trusting its contents.
+ * @returns The updated quote state, with incomplete or invalidated evidence kept conservative.
+ */
 export function quoteEvent(previous: Quote | undefined, event: SessionEvent, parse: (text: string) => unknown): Quote | undefined {
   if (previous === null) return null
   if (event.type === 'turn/end' && previous && previous.turn === event.data.turn) {
@@ -168,12 +200,20 @@ export function quoteEvent(previous: Quote | undefined, event: SessionEvent, par
   return total ? { ...previous, total } : null
 }
 
+/** Reports that the current video order cannot use the original quote. */
 export class VideoQuoteMismatch extends JubianError {}
 
 function mismatch(): never {
   throw new VideoQuoteMismatch('INVALID_ARGUMENT', '无法核实原报价与本次整组原卡、规格和金额一致。仅保留预览，核对原单和原报价，不能拆单或按改价提交。')
 }
 
+/**
+ * Build a quote verifier for the exact previews and cards covered by the original request.
+ * @param quote - Recorded quote including the original task and per-card estimates.
+ * @param ids - Storyboard identifiers expected for this scope.
+ * @param selected - Frozen previews proposed for submission.
+ * @returns The callback that checks live estimates against the recorded quote.
+ */
 export function checkedQuote(quote: Quote, ids: number[] | undefined, selected: FrozenBatchItem[]): CheckVideoQuote {
   if (!quote?.completed || !quote.total || quote.pending.length || selected.length !== ids?.length
     || quote.cards.length !== selected.length) mismatch()

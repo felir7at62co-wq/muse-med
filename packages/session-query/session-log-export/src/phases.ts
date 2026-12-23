@@ -11,7 +11,13 @@ function elapsed(start: unknown, end: unknown): number | null {
 }
 
 function total(values: (number | null)[]): number | null {
-  return values.length === 0 || values.includes(null) ? null : values.reduce<number>((sum, value) => sum + (value ?? 0), 0)
+  if (!values.length) return null
+  let sum = 0
+  for (const value of values) {
+    if (value === null) return null
+    sum += value
+  }
+  return sum
 }
 
 function union(spans: Span[]): number | null {
@@ -71,7 +77,11 @@ function summarize(turn: ReturnType<typeof newTurn>) {
   }
 }
 
-export function phaseReport() {
+/**
+ * Collect phase observations for the exported session's timing report.
+ * @returns An observer and a formatter that omits the report when no observations are available.
+ */
+export function phaseReport(): { observe(this: void, value: unknown): void; content(): string | undefined } {
   const turns: ReturnType<typeof summarize>[] = []
   let current: ReturnType<typeof newTurn> | undefined
   let step: Record<string, unknown> | undefined

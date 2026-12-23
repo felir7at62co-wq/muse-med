@@ -20,12 +20,13 @@ import { Session, SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions/types'
 import { assertPaidVideoIntent, captureEpisodeContext, paidVideoIntent, recordActionTurn, type VideoPaymentTarget } from '../src/video-intent.ts'
 import { bodyHash } from '../src/write.ts'
+import { increasedVideoEstimate, noteVideoEstimate, videoEstimate } from '../src/video-quote.ts'
 import { generatedVoice } from '../src/generated-voice.ts'
 import * as uploads from '../src/reference.ts'
 import * as episodeReads from '../src/episode-delivery.ts'
 import { assertNewNativeDispatchAllowed, paymentTarget, positiveInteger, prepareVideoMethod, reconcileRecordedVideo, recoverVideoSubmission,
   planFreshVideoVoices, readVideoBatchPreviews, recordedBudgetEpisode, resolveVideoBatchOptions, selectAssetsMethod,
-  submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from '../src/native.ts'
+  submitVideoBatchMethod, submitVideoMethod, unusedCanvasPlaceholders, validateProjectBinding } from '../src/native.ts'
 
 const previewReadErrors = vi.hoisted(() => new Map<string, Error>())
 vi.mock('node:fs/promises', async () => {
@@ -1639,7 +1640,55 @@ describe('prepare_video', () => {
   })
 })
 
+it.each(['no total', 'foreign project', 'unrelated reservation'] as const)('proves placeholder history before reuse: %s', async (scenario) => {
+  const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, subtasks: {}, tasks: [],
+    taskPage: () => scenario === 'no total' ? { rows: [] } : scenario === 'foreign project'
+      ? { total: 1, rows: [{ id: 42, scriptId: 2709, taskType: 1 }] } : { total: 0, rows: [] } }
+  await ledger.begin({ idempotencyKey: 'other-project', method: 'storyboard_native_submit', scriptId: 2709,
+    videoStoryboardId: 916953, requestSha256: 'a'.repeat(64), beforeTaskIds: [] })
+  const records = await ledger.records()
+  const result = unusedCanvasPlaceholders(clientFor(provider), ledger, 2708,
+    [{ id: 916953, episodeId: 441, episodeCount: 1 }], new AbortController().signal, 1)
+  if (scenario === 'no total') await expect(result).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+  else await expect(result).resolves.toBe(scenario === 'unrelated reservation')
+  expect(await ledger.records()).toEqual(records)
+  expect(putCalls(provider)).toEqual([])
+})
+
 describe('submit_video', () => {
+  it.each(['linked', 'limit', 'conflict'] as const)('checks unresolved card evidence before reserving: %s', async (scenario) => {
+    const identity = { scriptId: 2708, episodeId: 441, episodeCount: 1 }
+    const task = { ...identity, id: 335343, taskType: 1, taskStatus: 'submit' }
+    const provider: FakeProvider = { calls: [], storyboard: { ...STORYBOARD, ...identity }, tasks: [], subtasks: {} }
+    const file = await prepared(provider)
+    if (scenario === 'limit') {
+      provider.tasks = Array.from({ length: 101 }, (_, index) => ({ ...task, id: task.id + index, storyboardId: 10000 + index }))
+    } else if (scenario === 'linked') {
+      provider.tasks = [task]
+    } else {
+      const preview = JSON.parse(await readFile(file.previewPath, 'utf8')) as NativeVideoPreview
+      provider.tasks = [{ ...task, storyboardId: 916953, subTaskList: [{ storyboardId: 916953 }] }]
+      provider.subtasks['335343'] = [childOf(preview.payload, { ...identity, aigcVideoTaskId: 335344 })]
+    }
+    const signal = new AbortController().signal
+    const client = clientFor(provider)
+    const transport = transportFor(provider)
+    const linked = new JubianClient({ credential: async () => 'fixture', fetch: async (url, init) => {
+      const href = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
+      if (href.endsWith('/aigc/storyboard/byStoryboard/916953')) {
+        expect(init?.signal?.aborted).toBe(false)
+        return Response.json({ code: 200, data: { list: [{ ...task, storyboardId: 916953 }] } })
+      }
+      return transport(url, init)
+    } })
+    const result = submitVideoMethod(scenario === 'linked' ? linked : client, ledger, {
+      preview_path: file.previewPath, idempotency_key: file.idempotencyKey }, undefined, false, signal)
+    if (scenario === 'conflict') await expect(result).resolves.toMatchObject({ status: 'reconcile_conflict', task_id: null })
+    else await expect(result).rejects.toThrow(scenario === 'linked' ? '原卡关联' : 'VIDEO_TASK_SCAN_LIMIT')
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.find(file.idempotencyKey)).toBeUndefined()
+  })
+
   it('forwards the recovery lifetime through every original-key provider read', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD,
       tasks: [{ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1, taskStatus: 'submit' }],
@@ -1948,6 +1997,63 @@ describe('submit_video', () => {
     return { directory, previewPath: String(preview.preview_path),
       idempotencyKey: String(preview.idempotencyKey) }
   }
+
+  it.each(['2.00', '2.01'])('keeps the same key through a price rise and one covered charge at %s', async (amount) => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
+    const transport = transportFor(provider)
+    let price = 1
+    const catalogue = () => [
+      { id: 11, standardId: 11, modelId: MODEL_CONFIG.modelId, platformId: MODEL_CONFIG.platformId,
+        genTypes: [{ id: 7, type: 3 }], unit: '元/条',
+        videoStandards: [{ id: 91, modelId: MODEL_CONFIG.modelId, ratio: '9:16', resolution: '720p', price }] },
+    ]
+    const client = new JubianClient({ credential: async () => 'fixture', fetch: async (url, init) => {
+      const address = url instanceof Request ? url.url : url instanceof URL ? url.href : url
+      if (!address.includes('/model/charge/getSelectList')) return transport(url, init)
+      return Response.json({ code: 200, data: catalogue() })
+    } })
+    const preview = await prepareVideoMethod(client, ledger, { storyboard_id: 916953, project_dir: await project() })
+    const key = String(preview.idempotencyKey)
+    const submit = (offer: string) => submitVideoMethod(client, ledger, { preview_path: String(preview.preview_path),
+      idempotency_key: key, estimated_cost_cny: offer, estimate_basis: 'Current per-video rate' })
+    price = 2
+    await expect(submit('1.99')).rejects.toThrow('原卡目录估算已升至 2.00 元')
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+    let reads = 0
+    const read = async () => {
+      reads++
+      return await ledger.find(key) ? null : undefined
+    }
+    expect(await increasedVideoEstimate(ledger.root, key, 'invalid', read)).toBeUndefined()
+    expect(reads).toBe(0)
+    const [pack] = await readVideoBatchPreviews([{ preview_path: String(preview.preview_path), idempotency_key: key }], 1)
+    if (!pack) throw new Error('missing prepared card')
+    price = 1
+    const lower = videoEstimate(pack.preview, catalogue(), 1)
+    expect(lower?.cents).toBe(100)
+    expect(await increasedVideoEstimate(ledger.root, key, amount, lower)).toBeUndefined()
+    const reason: unknown = expect.stringContaining('当前价格无法核实')
+    expect(await increasedVideoEstimate(ledger.root, key, '1.99', read)).toMatchObject({ video_estimate: null, reason })
+    expect(reads).toBe(1)
+    expect(await increasedVideoEstimate(ledger.root, key, amount, () => lower)).toBeUndefined()
+    expect(await increasedVideoEstimate(ledger.root, key, '1.99', read)).toBeUndefined()
+    expect(reads).toBe(2)
+    price = 2
+    await expect(submit('1.99')).rejects.toThrow('原卡目录估算已升至 2.00 元')
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+    provider.onPut = (payload) => {
+      provider.tasks = [{ id: 335343, scriptId: 2708, storyboardId: 916953, taskType: 1 }]
+      provider.subtasks['335343'] = [childOf(payload)]
+    }
+    expect(await submit(amount)).toMatchObject({ status: 'submitted', task_id: '335343' })
+    expect(await submit(amount)).toMatchObject({ status: 'submitted', task_id: '335343', replayed: true })
+    expect(await increasedVideoEstimate(ledger.root, key, '1.99', read)).toBeUndefined()
+    expect(reads).toBe(3)
+    expect(putCalls(provider)).toHaveLength(1)
+    expect(await ledger.records()).toMatchObject([{ idempotency_key: key, quoted_amount: amount }])
+  })
 
   it('checks an unlinked canonical preview without dispatching and then honors its manual hold', async () => {
     const provider: FakeProvider = { calls: [], storyboard: { ...STORYBOARD, episodeId: 130221, episodeCount: 1 },
@@ -2877,6 +2983,40 @@ describe('submit_video_batch', () => {
     return { provider, directory, items: previews.map(preview => ({ preview_path: String(preview.preview_path),
       idempotency_key: String(preview.idempotencyKey) })) }
   }
+
+  it.each(['unavailable', 'rechecked'] as const)('refreshes inconsistent rates for a batch before reservation: %s', async (scenario) => {
+    const { provider, items } = await batch(3)
+    const transport = transportFor(provider)
+    const rates = [undefined, 1, 2, scenario === 'unavailable' ? undefined : 3]
+    const catalogue = (price: number | undefined) => price === undefined ? CATALOGUE : [
+      { id: 11, standardId: 11, modelId: MODEL_CONFIG.modelId, platformId: MODEL_CONFIG.platformId,
+        genTypes: [{ id: 7, type: 3 }], unit: '元/条',
+        videoStandards: [{ id: 91, modelId: MODEL_CONFIG.modelId, ratio: '9:16', resolution: '720p', price }] }]
+    const frozen = await readVideoBatchPreviews(items, 3)
+    const prior = videoEstimate(frozen[1]!.preview, catalogue(1), 1)
+    if (!prior) throw new Error('missing original catalogue estimate')
+    await noteVideoEstimate(ledger.root, items[1]!.idempotency_key, prior)
+    const client = new JubianClient({ credential: async () => 'fixture', fetch: async (url, init) => {
+      const href = typeof url === 'string' ? url : url instanceof URL ? url.href : url.url
+      if (href.includes('/model/charge/getSelectList')) {
+        return Response.json({ code: 200, data: catalogue(rates.shift()) })
+      }
+      return transport(url, init)
+    } })
+    const observed: [string, number | undefined][] = []
+    const checkQuote = (key: string, estimate: { cents: number } | undefined) => {
+      observed.push([key, estimate?.cents])
+    }
+    const result = submitVideoBatchMethod(client, ledger, { items }, { concurrency: 1, maxItems: 3 },
+      undefined, undefined, undefined, Object.assign(async () => {}, { checkQuote }))
+    await expect(result).rejects.toThrow(scenario === 'unavailable' ? '同批同规格目录价格不一致' : '原卡目录估算已升至 3.00 元')
+    expect(rates).toEqual([])
+    expect(observed).toEqual([[items[0]!.idempotency_key, undefined], [items[1]!.idempotency_key, 100],
+      [items[2]!.idempotency_key, 200], ...(scenario === 'rechecked' ? [[items[1]!.idempotency_key, 300],
+        [items[2]!.idempotency_key, 300]] : [])])
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
 
   it('returns the exact preview path and original key as a copyable batch item', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }

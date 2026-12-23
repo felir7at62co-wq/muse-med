@@ -152,8 +152,11 @@ async function candidateMusicInputs(input: RenderInput, music: NonNullable<Deliv
     hashes.set(path, createHash('sha256').update(bytes).digest('hex'))
     return bytes.toString('utf8')
   }
-  const bedSha = bed === undefined ? undefined : await fileSha256(await requireProjectAudioFile(input.project, bed), signal)
-  if (bed !== undefined && bedSha !== undefined) hashes.set(bed, bedSha)
+  let bedSha: string | undefined
+  if (bed !== undefined) {
+    bedSha = await fileSha256(await requireProjectAudioFile(input.project, bed), signal)
+    hashes.set(bed, bedSha)
+  }
   checkMusicDecision({ project: input.project, episode: input.episode, timelinePath: input.timelinePath, bodyEnd,
     mode: music.mode, gain: music.gain, planPath: plan, planText: await text(plan),
     ...(bedSha === undefined ? {} : { bedSha }),
@@ -634,7 +637,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   if (expectedPictureClock !== undefined) await requireRenderedPicturePts(toolkit, base, expectedPictureClock)
 
   const ass = resolve(cacheDir, 'display.ass')
-  await writeFile(ass, `\ufeff${buildAssDocument(cues, settings, policy)}`, 'utf8')
+  const burnDocument = `\ufeff${buildAssDocument(cues, settings, policy)}`
+  await writeFile(ass, burnDocument, 'utf8')
   const subtitled = resolve(cacheDir, 'subtitled.mp4')
   await runFfmpeg(toolkit, [
     '-y', '-v', 'error', '-i', base,
@@ -642,6 +646,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     '-vf', subtitleBurnFilter(ass, settings.fontsDir, policy.delivery),
     '-an', '-r', String(policy.delivery.fps), '-c:v', choice.encoder, ...choice.args, subtitled,
   ])
+  const sameDisplay = await readFile(ass, 'utf8').then(text => text === burnDocument, () => false)
 
   const silentPicture = await probeMedia(toolkit, subtitled)
   const pictureTrack = firstStreamOfType(silentPicture, 'video')
@@ -671,6 +676,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     const request = publicationRequest
     return buildSourceRecord({
       episode: input.episode, output, outputSha256, sizeBytes: media.sizeBytes, durationSeconds: media.durationSeconds,
+      ...(sameDisplay && { burnedCues: cues }),
       inputs: [...consumedHashes, ...(overlay === undefined ? [] : [overlay.report.plan_sha256,
         overlay.report.original_srt_sha256, overlay.report.resolved_srt_sha256]),
       ...(sourceQa === undefined ? [] : [sourceQa.sha256, ...sourceQa.files.map(file => file.sha256)])],
@@ -695,6 +701,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     })
   }
   let measured: { media: MediaFacts; checks: RenderCheck[] } | undefined
+  let stagedSha256: string
   try {
     await runFfmpeg(toolkit, [
       '-y', '-v', 'error', '-i', subtitled, '-i', paths.masterAudio,
@@ -706,19 +713,19 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
       '-movie_timescale', String(DELIVERY_AUDIO_SAMPLE_RATE), '-movflags', '+faststart', stagedOutput,
       ...(musicStem ? ['-map', '[musicstem]', '-c:a', 'pcm_s16le', '-ar', String(DELIVERY_AUDIO_SAMPLE_RATE), '-ac', '2', stagedStem] : []),
     ])
-    const outputSha256 = await fileSha256(stagedOutput)
+    stagedSha256 = await fileSha256(stagedOutput)
     if (expectedPictureClock !== undefined) {
       await requireRenderedPicturePts(toolkit, stagedOutput, expectedPictureClock)
-      if (await fileSha256(stagedOutput) !== outputSha256) {
+      if (await fileSha256(stagedOutput) !== stagedSha256) {
         throw new HarnessError('核对画面时间戳时成片已变化，请重新渲染。', 'RENDER_FRAME_CLOCK')
       }
     }
-    consumedHashes.push(outputSha256)
+    consumedHashes.push(stagedSha256)
     if (resumeRequest !== undefined) {
       const media = await measure(toolkit, stagedOutput)
       const checks = deliveryChecks(media, expectedDurationSeconds, policy.delivery)
       measured = { media, checks }
-      await writeSourceRecord(stagedReceipt, receipt(media, checks, outputSha256, musicStem ? await fileSha256(stagedStem) : undefined))
+      await writeSourceRecord(stagedReceipt, receipt(media, checks, stagedSha256, musicStem ? await fileSha256(stagedStem) : undefined))
     }
     await withFileLock(resolve(input.project, 'video-bans.json'), async () => {
       await assertVideoHashesAllowed(input.project, consumedHashes)
@@ -769,7 +776,12 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   // output's own digest beside the digests consumed, so replacing the delivery at the
   // same path leaves this record describing bytes that are no longer there — and
   // `verify` reports that instead of letting these checks stand in for a newer file.
-  if (resumeRequest === undefined) await writeSourceRecord(sourceRecordPath, receipt(media, checks, await fileSha256(output)))
+  if (resumeRequest === undefined) {
+    if (await fileSha256(output) !== stagedSha256) {
+      throw new HarnessError('成片发布后已被替换，未写入来源清单。请保留现有文件并核对输出路径。', 'RENDER_OUTPUT_CHANGED')
+    }
+    await writeSourceRecord(sourceRecordPath, receipt(media, checks, stagedSha256))
+  }
   if (resumeRequest !== undefined) {
     const intermediates = [concatFile, base, subtitled, ass, ...segments,
       ...clips.map(clip => resolve(cacheDir, `${shotFileName(clip.shot)}.identity`))]

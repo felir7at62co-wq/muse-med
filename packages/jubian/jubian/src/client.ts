@@ -283,6 +283,11 @@ export class JubianClient {
     return snapshot
   }
 
+  /**
+   * Check whether two clients currently resolve the same credential for the same endpoint.
+   * @param other - Client whose endpoint and resolved credential are compared.
+   * @returns Whether both clients share the endpoint and credential.
+   */
   async sharesCredentialWith(other: JubianClient): Promise<boolean> {
     if (this.baseUrl !== other.baseUrl) return false
     const [current, compared] = await Promise.all([this.resolveToken(), other.resolveToken()])

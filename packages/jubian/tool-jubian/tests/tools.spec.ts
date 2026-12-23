@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -570,8 +570,17 @@ describe('tool-jubian registration', () => {
       .toEqual(['method', 'project_dir', 'script_id'])
 
     const media = byName.get('jubian_media')!
-    expect((media.properties as Record<string, { enum?: string[] }>).media_kind!.enum).toEqual(['image', 'video'])
-    expect([...(media.required as string[])].sort()).toEqual(['media_kind', 'media_url', 'method', 'output_path'])
+    expect(media).toMatchObject({
+      required: ['method'],
+      properties: {
+        method: { enum: ['download', 'download_batch'] },
+        media_kind: { enum: ['image', 'video'] },
+        script_id: { type: 'number' },
+        project_dir: { type: 'string' },
+        downloads: { type: 'array',
+          items: { type: 'object', additionalProperties: false, required: ['storyboard_id', 'media_url', 'output_path'] } },
+      },
+    })
 
     const storyboard = byName.get('jubian_storyboard')!
     const subtitleBox = (storyboard.properties as Record<string, Record<string, unknown>>).subtitle_box!
@@ -596,6 +605,45 @@ describe('tool-jubian registration', () => {
     const videoParameters = byName.get('jubian_video')!.properties as Record<string, Record<string, unknown>>
     expect((videoParameters.asset_category as { enum?: string[] }).enum).toEqual(['角色', '场景', '道具'])
     expect(videoParameters.episode).toMatchObject({ type: 'string' })
+  })
+
+  it('keeps the original media fields required when only single download is registered', async () => {
+    const { registered } = await mount({ config: { historicalVideoSourceVerification: true } })
+    const media = registered.find(tool => tool.name === 'jubian_media')!.parameters
+    expect(media.properties).toMatchObject({ method: { enum: ['download'] } })
+    expect((media.properties as Record<string, { enum?: string[] }>).media_kind!.enum).toEqual(['image', 'video'])
+    expect([...(media.required as string[])].sort()).toEqual(['media_kind', 'media_url', 'method', 'output_path'])
+  })
+
+  it('rejects incomplete and unverified ordinary media requests before fetching or writing', async () => {
+    const { registered, root } = await mount()
+    const media = registered.find(tool => tool.name === 'jubian_media')!
+    const projectDir = await realpath(root)
+    const output = join(projectDir, 'invalid-media')
+    await mkdir(output)
+    await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: 1 }))
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected media fetch'))
+    onTestFinished(() => { fetch.mockRestore() })
+    const mediaUrl = 'https://jubian-aigc.tos-cn-beijing.volces.com/offline/clip.mp4'
+    const outputPath = join(output, 'clip.mp4')
+    const exec = { agent: { session: { header: {} } }, signal: new AbortController().signal }
+    const single = { method: 'download', media_url: mediaUrl, media_kind: 'video', output_path: outputPath }
+    for (const field of ['media_url', 'media_kind', 'output_path'] as const) {
+      const incomplete = Object.fromEntries(Object.entries(single).filter(([key]) => key !== field))
+      await expect(media.execute(incomplete, exec))
+        .rejects.toThrow(`jubian_media download requires ${field}`)
+    }
+    const batch = { method: 'download_batch', script_id: 1, project_dir: projectDir,
+      downloads: [{ storyboard_id: 2, media_url: mediaUrl, output_path: outputPath }] }
+    await expect(media.execute({ ...batch, downloads: [] }, exec))
+      .rejects.toThrow('批量下载只支持当前普通会话中已核原卡的免费视频')
+    await expect(media.execute({ ...batch, downloads: [{ storyboard_id: 2, media_url: mediaUrl }] }, exec))
+      .rejects.toThrow('output_path')
+    await expect(media.execute({ ...single, ...batch }, exec))
+      .rejects.toThrow('批量下载只支持当前普通会话中已核原卡的免费视频')
+    await expect(media.execute(batch, exec)).rejects.toThrow('缺少当前会话原卡来源')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await readdir(output)).toEqual([])
   })
 
   it('routes the three organization writes and the index view without touching the network', async () => {

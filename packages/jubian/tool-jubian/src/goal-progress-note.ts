@@ -5,6 +5,7 @@ import { z as schema } from 'zod'
 import { paymentTarget, readVideoBatchPreviews } from './native.ts'
 import { actionState, hasCurrentPreview, type paidVideoIntent, pendingOperator, sameVideoProjectDirectory } from './video-intent.ts'
 import { recoveryProject } from './video-recovery-project.ts'
+import { need } from './write.ts'
 
 type Scope = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const heldRow = schema.object({ status: schema.literal('waiting_for_voice_reference'), put_sent: schema.literal(false),
@@ -20,16 +21,29 @@ const reconciledVideo = submittedVideo.extend({
   outcome: schema.literal('unknown'), put_sent: schema.literal(false), replayed: schema.literal(true),
 })
 type Replacement = schema.infer<typeof videoPreparation> & { confirmed: boolean }
-
-function objectFromText(text: string) {
-  if (text.length > 128 * 1024) return undefined
-  try { return JSON.parse(text) as unknown } catch { return undefined }
+type HeldWait = {
+  receipt: schema.infer<typeof heldRow>
+  observedAt: SessionEvent['seq']
 }
 
-export function outstandingWaits(events: readonly SessionEvent[]) {
+function objectFromText(text: string): unknown {
+  if (text.length > 128 * 1024) return undefined
+  try { return JSON.parse(text) } catch { return undefined }
+}
+
+/**
+ * Fold recorded storyboard calls into unresolved voice waits and the evidence available to reconcile them.
+ * @param events - Ordered session events for the current goal observation.
+ * @returns The remaining waits with their receipt sequence and related evidence, or undefined after a directory or model switch.
+ */
+export function outstandingWaits(events: readonly SessionEvent[]): {
+  waits: HeldWait[]
+  replacements: Map<number, Replacement>
+  pending: Set<string>
+  readbacks: Map<string, schema.infer<typeof reconciledVideo> | null>
+} | undefined {
   const calls = new Map<string, { keys: Set<string>; preparing?: number; reconcileOnly?: true }>()
-  const waits = new Map<number, schema.infer<typeof heldRow>>()
-  const lastHeld = new Map<number, number>()
+  const waits = new Map<number, HeldWait>()
   const replacements = new Map<number, Replacement>()
   const readbacks = new Map<string, schema.infer<typeof reconciledVideo> | null>()
   const unconfirmedReadbacks = new Set<string>()
@@ -63,7 +77,7 @@ export function outstandingWaits(events: readonly SessionEvent[]) {
     const payload = !message.isError && !extra && body?.type === 'text' ? objectFromText(body.text) : undefined
     if (requested.preparing) {
       const prepared = videoPreparation.safeParse(payload)
-      const prior = waits.get(requested.preparing)
+      const prior = waits.get(requested.preparing)?.receipt
       if (prior && prepared.success && prepared.data.storyboardId === prior.storyboard_id) {
         replacements.delete(prior.storyboard_id)
         if (prepared.data.idempotencyKey !== prior.idempotency_key) {
@@ -92,7 +106,7 @@ export function outstandingWaits(events: readonly SessionEvent[]) {
     }
     if (requested.reconcileOnly) continue
     const outcomes = rows.map(row => nativeOutcome.safeParse(row))
-    for (const [card, prior] of waits) {
+    for (const [card, { receipt: prior }] of waits) {
       const replacement = replacements.get(card)
       if (replacement && requested.keys.has(replacement.idempotencyKey)) {
         replacement.confirmed = rows.some((row) => {
@@ -107,7 +121,6 @@ export function outstandingWaits(events: readonly SessionEvent[]) {
         || row.data.idempotency_key === prior.idempotency_key))
       if (matching || requested.keys.has(prior.idempotency_key)) {
         waits.delete(card)
-        lastHeld.delete(card)
         replacements.delete(card)
       }
     }
@@ -116,8 +129,7 @@ export function outstandingWaits(events: readonly SessionEvent[]) {
       if (current.success && requested.keys.has(current.data.idempotency_key)) {
         const card = current.data.storyboard_id
         replacements.delete(card)
-        waits.set(card, current.data)
-        lastHeld.set(card, event.seq)
+        waits.set(card, { receipt: current.data, observedAt: event.seq })
       }
     }
   }
@@ -125,10 +137,18 @@ export function outstandingWaits(events: readonly SessionEvent[]) {
   const pending = new Set(unfinished.filter(call => !call.reconcileOnly).flatMap(call => [...call.keys]))
   for (const call of unfinished) for (const orderKey of call.keys) unconfirmedReadbacks.add(orderKey)
   for (const orderKey of unconfirmedReadbacks) readbacks.delete(orderKey)
-  return { waits: [...waits.values()].reverse(), replacements, pending, lastHeld, readbacks }
+  return { waits: [...waits.values()].reverse(), replacements, pending, readbacks }
 }
 
-export function goalReadObservationSource(agent: Agent, events: readonly SessionEvent[], state: Scope | undefined) {
+/**
+ * Identify the original operator grant eligible for a goal progress observation.
+ * @param agent - Agent whose session owns the goal.
+ * @param events - Session events containing the original grant.
+ * @param state - Current production scope.
+ * @returns The operator message ID if the scope is still current and owned by this session.
+ */
+export function goalReadObservationSource(agent: Agent, events: readonly SessionEvent[],
+  state: Scope | undefined): Extract<SessionEvent, { type: 'user/message' }>['data']['id'] | undefined {
   if (!state?.human || !state.cwd || state.menuOwner !== agent.session.id || state.inherited
     || !state.grantId || state.grantId !== state.messageId || state.interrupted || state.clarify || state.previewRequest
     || state.scopeNote || state.pausedBudget || state.conditions || state.projectRedirect || state.parkedEpisodes || state.parkedPack
@@ -142,6 +162,16 @@ export function goalReadObservationSource(agent: Agent, events: readonly Session
   return owner.data.id
 }
 
+/**
+ * Report free work that can proceed while a voice dependency remains unresolved.
+ * @param agent - Agent whose live session owns the goal.
+ * @param ownerInput - Original operator grant message ID.
+ * @param after - Session events after that grant.
+ * @param scope - Getter for the latest effective task scope.
+ * @param ledger - Ledger used to check the original tasks and budget reservations.
+ * @param signal - Cancellation for local reads.
+ * @returns A read-only continuation note when scope, identity and budget evidence still match.
+ */
 export async function goalProgressNote(agent: Agent, ownerInput: string, after: readonly SessionEvent[], scope: () => Scope | undefined,
   ledger: JubianLedger, signal: AbortSignal): Promise<string | undefined> {
   const through = agent.session.seq
@@ -170,20 +200,19 @@ export async function goalProgressNote(agent: Agent, ownerInput: string, after: 
   }
   const accepted = new Map(records.filter(record => record.method === 'storyboard_native_submit' && record.outcome === 'accepted')
     .map(record => [record.idempotency_key, record]))
-  const waiting = progress.waits.find((wait) => {
+  const waiting = progress.waits.find(({ receipt: wait }) => {
     const replacement = progress.replacements.get(wait.storyboard_id)
     if (!replacement?.confirmed || progress.pending.has(wait.idempotency_key)
       || progress.pending.has(replacement.idempotencyKey)) return true
     const record = accepted.get(replacement.idempotencyKey)
     return record?.video_storyboard_id !== wait.storyboard_id || record.video_preview_path !== replacement.preview_path
-  })
+  })?.receipt
   if (!waiting) return
   const replacement = progress.replacements.get(waiting.storyboard_id)
   if (progress.pending.has(waiting.idempotency_key) || replacement && progress.pending.has(replacement.idempotencyKey)
     || records.some(record => record.outcome !== 'not_sent'
       && (record.idempotency_key === waiting.idempotency_key || record.video_storyboard_id === waiting.storyboard_id))) return
-  const [item] = await readVideoBatchPreviews([waiting], 1)
-  if (!item) return
+  const item = need((await readVideoBatchPreviews([waiting], 1))[0], 'preview_path')
   const target = paymentTarget(item.preview_path, item.preview)
   if (target.scriptId !== project.scriptId || target.storyboardId !== waiting.storyboard_id
     || !target.episode || !target.providerEpisodeId

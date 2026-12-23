@@ -1,7 +1,8 @@
 /** Project-scoped operator intent at the point where a new provider video job can start. */
-import { createHash } from 'node:crypto'
-import { closeSync, lstatSync, readdirSync, readFileSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from 'node:fs'
-import { mkdir, readdir, readFile } from 'node:fs/promises'
+import { createHash, randomUUID } from 'node:crypto'
+import { appendFileSync, closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
+  statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { mkdir, readdir, readFile, stat } from 'node:fs/promises'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import { basename, dirname, isAbsolute, join, relative, sep, win32 } from 'node:path'
@@ -11,14 +12,15 @@ import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-se
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { episodeNumber, nativeEpisodeScope, stableJson, validateNativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
-import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianError, type BudgetDecision, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { assertProposalExposure, assertRequestReservation } from './request-exposure.ts'
-import { existingCardVersion } from './ordered-cards.ts'
+import { existingCardVersion, readObjectBoard } from './ordered-cards.ts'
 import { readEpisodeBytes } from './episode-delivery.ts'
 import { inventoryVideoPack } from './native.ts'
 import { assignedOrder, boardContext, boardEvidence, boardMention, boardRequest, collectionBoardMatch, collectionMembership,
-  currentInventoryCount, deictic,
-  displayInquiry, nextBoardOrder, postProductionOrder, previewHandoff, previewInquiry, protectedEpisodeOrder, qualifiedPackOrder,
+  countedVideoHandoff, currentInventoryCount, deictic,
+  displayInquiry, nextBoardOrder, postProductionOrder, previewGroupSelection, previewHandoff, previewInquiry,
+  protectedEpisodeOrder, qualifiedPackOrder,
   reconciledOrder, reduceBatch, reviewedSelection, reviewLimit, reviewTargetsPreview, singlePackLabel,
   resolveBoard, resolveCollectionMembership, splitAssignments, unboundPreparation, wholeMenuBoardRequest, type BoardMatch } from './board-intent.ts'
 import { z } from 'zod'
@@ -35,7 +37,8 @@ import { bindCollectiveCards, deliveryNote, existingVideoUpscaleOnly, explicitPr
 import { activePlanAside, progressAside, reportOnly } from './progress-aside.ts'
 import { generationSessionBindingSchema } from './generation-binding.ts'
 import { videoSelectionSchema } from './video-session-types.ts'
-import { assertVideoConditions, retainVideoConditions, videoConditions } from './video-conditions.ts'
+import { assertVideoConditions, originalReferences, retainVideoConditions, shotReference, VideoConditionError,
+  videoConditions } from './video-conditions.ts'
 import { sameVideoProjectDirectory } from './video-submit-paths.ts'
 import type { CoordinatedVideoFence } from './coordinated-video-control.ts'
 
@@ -115,6 +118,7 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   verifiedReviewPaths: boardEvidence.shape.reviewPaths,
   boundaryPreviewGroup: boardEvidence.pick({ reviewPaths: true, directPreviewGroup: true, choice: true }).extend({
     round: z.string(), slices: operatorBoundary.shape.slices,
+    selection: z.union([z.literal('prepared'), z.literal('whole'), boardEvidence.shape.objects.shape.counts.nonempty()]).optional(),
   }).optional(),
   presentationConflict: z.literal(true).optional(),
   reviewRequested: z.boolean().optional(),
@@ -123,7 +127,8 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   conditions: videoConditions.optional(),
   choiceStep: z.enum(['setup', 'selected', 'omission']).optional(),
   evidence: operatorEvidence.optional(),
-  prepared: operatorSelection.optional(), board: boardEvidence.optional(), interrupted: z.boolean().optional(),
+  prepared: operatorSelection.extend({ perCard: z.literal(true).optional() }).optional(),
+  board: boardEvidence.optional(), interrupted: z.boolean().optional(),
   trialOrigin: boardEvidence.optional(),
   parkedEpisodes: z.array(z.number().int().positive()).nonempty().optional(),
   parkedPack: z.object({ pack: z.number().int().positive(), source: z.string(), selection: z.string() }).optional(),
@@ -171,10 +176,22 @@ const stageSubcall = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool/ptc-dispatch'), data: stageDispatch.extend({ content: z.unknown(), isError: z.boolean() }) }),
 ])
 const contextDirectory = (root: string) => join(root, 'video-episode-contexts')
-export const contextPath = (root: string, sessionId: string, messageId: string) =>
+/**
+ * Locate the local evidence associated with a session and grant message.
+ * @param root - Local evidence directory.
+ * @param sessionId - Session owning the grant.
+ * @param messageId - Identifier of the grant or evidence entry.
+ * @returns The resolved context path for that identity.
+ */
+export const contextPath = (root: string, sessionId: string, messageId: string): string =>
   join(contextDirectory(root), createHash('sha256').update(JSON.stringify([sessionId, messageId])).digest('hex') + '.json')
 
-export function readVideoProject(cwd: string) {
+/**
+ * Read the bounded local project configuration used by video intent checks.
+ * @param cwd - Project directory containing the configuration.
+ * @returns The parsed project identifier and available project title when the configuration can be read.
+ */
+export function readVideoProject(cwd: string): z.infer<typeof projectConfig> | undefined {
   const fd = openSync(join(cwd, 'project_config.json'), 'r'), bytes = Buffer.alloc(1024 * 1024)
   let length: number
   try { length = readSync(fd, bytes, 0, bytes.length, 0) } finally { closeSync(fd) }
@@ -379,8 +396,10 @@ async function verifyChildProject(file: string, directory: string, target: Video
  * @param sessionId - Session receiving the operator's instruction.
  * @param state - Newly folded operator message with an active grant, episode start or count.
  * @param registered - Existing workspace roots known to the Host before the request.
+ * @param request - Text of the single live human message, never a replay or relay.
  */
-export function captureEpisodeContext(root: string, sessionId: string, state: State, registered: readonly string[] = []): void {
+export function captureEpisodeContext(root: string, sessionId: string, state: State, registered: readonly string[] = [],
+  request?: string): void {
   const name = typeof state.clarify === 'object' && state.clarify.filtered?.manifest
   if (name && state.cwd && state.messageId) {
     try {
@@ -463,6 +482,9 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
       writeFileSync(original + '.episode', JSON.stringify(projectId), { flag: 'wx', mode: 0o600 })
     }
     if (state.grant?.kind === 'project') frozenSeriesBounds(root, sessionId, state.grantId, projectId, state.cwd, state.grant.last)
+    const subject = request && state.conditions && requestedObject(state, request)
+    if (subject) writeFileSync(original + '.object', JSON.stringify({ script: projectId, ...subject }),
+      { flag: 'wx', mode: 0o600, flush: true })
   } catch { /* An absent original snapshot keeps any dependent paid request closed. */ }
 }
 
@@ -472,27 +494,52 @@ declare module '@deepseek-ai/dsh-session-projection/types' {
 
 // Recognize complete, scoped commands, not verbs found in quoted scripts, questions, budget amounts or stage descriptions.
 // Unrecognized instructions leave the prepared previews available, and a direct scoped command can authorize the batch.
+const productionNumerals = /[零〇一二两三四五六七八九十百千]+/gu
+
+function normalizedProductionNumber(token: string, start: number, message: string): string {
+  if (/\d/u.test(message.charAt(start - 1))) {
+    return token === '两' && /^个整集/u.test(message.slice(start + 1, start + 5)) ? '集共2' : token
+  }
+  const after = message.slice(start + token.length, start + token.length + 6)
+  if (token === '两' && /^集/u.test(after)) {
+    const before = message.slice(0, start).trimEnd()
+    const child = /^集\s*[-_的]?\s*(?:P\d|第)/iu.test(after)
+    const relative = /[这那前后共计第集]$/u.test(before) || !child && /(?:的|做|制作|生成)$/u.test(before)
+    if (!relative) return '共2'
+  }
+  if (token.length > 1 && token.endsWith('两') && /^个(?:整|完整的?)集/u.test(after)
+    && /[、,与和及]/u.test(message.charAt(start - 1))) {
+    const last = episodeNumber(token.slice(0, -1))
+    if (last) return String(last) + '集共2'
+  }
+  // In conversation "五六集" is an estimate, even though a manuscript may label episode 56 that way.
+  if (token.length > 1 && !/[十百千]/u.test(token)) return token
+  return String(episodeNumber(token) ?? token)
+}
+
+function residualProductionNumeral(token: string, start: number, message: string): boolean {
+  const delimiter = /[,;。!\n]/u
+  const [tail = ''] = message.slice(start + token.length).split(delimiter, 1)
+  const collective = operatorParts.coverAll.exec(tail)
+  if (token.length !== 1 || !collective) return false
+  const fragment = tail.slice(0, collective.index)
+  if (!/^\p{Script=Han}+$/u.test(fragment) || operatorParts.unbound.test(fragment)
+    || /^(?:个|组|批|段|部|份|半|次|遍|点|分|角|成|倍|小时|天|秒)/u.test(fragment)
+    || operatorParts.groupsOf('第1' + fragment, true)) return false
+  const action = tail.slice(collective.index + collective[0].length)
+  if (!action.match(operatorParts.productName) || !operatorParts.completeProductPredicate(action)) return false
+  const before = message.slice(0, start).split(delimiter).at(-1)?.replace(productionNumerals, normalizedProductionNumber)
+  const parsed = before && operatorParts.groupsOf(before, true)
+  if (!parsed || parsed.groups.length !== 1 || parsed.groups[0]?.values.length !== 1) return false
+  const operand = parsed.rest.indexOf('◉')
+  const material = parsed.rest.slice(operand)
+  return operand >= 0 && modifierOnly(parsed.rest.slice(0, operand)) && operatorParts.storyboardHead.exec(material)?.[0] === material
+}
+
 function productionText(text: string): string {
-  return text.normalize('NFKC').trim().replace(/[零〇一二两三四五六七八九十百千]+/gu, (token, start: number, message: string) => {
-    if (/\d/u.test(message.charAt(start - 1))) {
-      return token === '两' && /^个整集/u.test(message.slice(start + 1, start + 5)) ? '集共2' : token
-    }
-    const after = message.slice(start + token.length, start + token.length + 6)
-    if (token === '两' && /^集/u.test(after)) {
-      const before = message.slice(0, start).trimEnd()
-      const child = /^集\s*[-_的]?\s*(?:P\d|第)/iu.test(after)
-      const relative = /[这那前后共计第集]$/u.test(before) || !child && /(?:的|做|制作|生成)$/u.test(before)
-      if (!relative) return '共2'
-    }
-    if (token.length > 1 && token.endsWith('两') && /^个(?:整|完整的?)集/u.test(after)
-      && /[、,与和及]/u.test(message.charAt(start - 1))) {
-      const last = episodeNumber(token.slice(0, -1))
-      if (last) return String(last) + '集共2'
-    }
-    // In conversation "五六集" is an estimate, even though a manuscript may label episode 56 that way.
-    if (token.length > 1 && !/[十百千]/u.test(token)) return token
-    return String(episodeNumber(token) ?? token)
-  })
+  return text.normalize('NFKC').trim().replace(productionNumerals, (token: string, start: number, message: string) => (
+    residualProductionNumeral(token, start, message) ? token : normalizedProductionNumber(token, start, message)
+  ))
 }
 
 function assetCardProposal(text: string): z.infer<typeof proposalLimit> | undefined {
@@ -921,6 +968,11 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
     ...(dispatch ? { nativeTask: true, boundProjectRequired: true } : {}) } }
 }
 
+/**
+ * Parse a bounded stored tool value without accepting undecodable data as evidence.
+ * @param text - Serialized local evidence to parse.
+ * @returns The parsed value, or undefined for oversized or invalid JSON.
+ */
 export function stageJson(text: string): unknown {
   if (text.length > 256 * 1024) return undefined
   try { return JSON.parse(text) }
@@ -1115,7 +1167,12 @@ function boardTaskScope(state: State) {
   return scope
 }
 
-export function scopeWitness(state: State) {
+/**
+ * Derive a witness for the current grant and its frozen task scope.
+ * @param state - Current paid-video intent state.
+ * @returns The scope digest used to check recorded task ownership.
+ */
+export function scopeWitness(state: State): string {
   const board = boardTaskScope(state)
   if (board) return createHash('sha256').update(JSON.stringify([state.grantId, boardEvidence.parse(board),
     ...(state.trialOrigin && state.trialOrigin.source !== state.messageId ? [boardEvidence.parse(state.trialOrigin)] : [])])).digest('hex')
@@ -1129,7 +1186,13 @@ export function scopeWitness(state: State) {
     ...(state.boundaryPreviewGroup ? [state.boundaryPreviewGroup] : [])])).digest('hex')
 }
 
-const actionPointer = (root: string, sessionId: string) => contextPath(root, sessionId, 'latest-action') + '.active'
+/**
+ * Locate the active action witness for one session.
+ * @param root - Local evidence directory.
+ * @param sessionId - Session owning the witness.
+ * @returns The path to the current action pointer.
+ */
+const actionPointer = (root: string, sessionId: string): string => contextPath(root, sessionId, 'latest-action') + '.active'
 
 function isNativeTask(state: State): boolean {
   return state.grant?.kind === 'episodes' && state.grant.nativeTask === true
@@ -1144,6 +1207,13 @@ function taskRecord(sessionId: string, state: State): string {
     excluded: state.excluded, status: 'active', scope, witness: scopeWitness(state) })
 }
 
+/**
+ * Verify that a stored action record belongs to the current production scope.
+ * @param record - Stored witness content, or null if missing.
+ * @param sessionId - Session that owns the scope.
+ * @param state - Current paid-video intent state.
+ * @returns Whether the record matches the current native task or supported older witness.
+ */
 function matchesTaskRecord(record: string | null, sessionId: string, state: State): boolean {
   return record === taskRecord(sessionId, state) || !isNativeTask(state) && record === scopeWitness(state)
 }
@@ -1151,7 +1221,8 @@ function matchesTaskRecord(record: string | null, sessionId: string, state: Stat
 export { actionPointer, matchesTaskRecord }
 
 async function acceptedCollectionVersion(root: string, sessionId: string, target: VideoPaymentTarget,
-  group: z.infer<typeof collectionMembership>[number], id: string, records: Awaited<ReturnType<JubianLedger['records']>>) {
+  group: z.infer<typeof collectionMembership>[number], id: string, version: string,
+  records: Awaited<ReturnType<JubianLedger['records']>>) {
   for (const record of records) {
     if (record.method !== 'storyboard_native_submit' || record.outcome !== 'accepted' || record.retained_video_reservation
       || record.script_id !== target.scriptId || record.video_storyboard_id !== Number(id) || !record.video_preview_path) continue
@@ -1163,7 +1234,7 @@ async function acceptedCollectionVersion(root: string, sessionId: string, target
       const episode = nativeEpisodeScope(preview.payload)
       if (preview.scriptId !== target.scriptId || preview.storyboardId !== Number(id) || preview.idempotencyKey !== record.idempotency_key
         || preview.payload.storyboardName !== group.labels[id] || episode.episodeCount !== group.episode
-        || episode.episodeId !== group.episodeId || existingCardVersion(preview.payload) !== group.versions?.[id]) continue
+        || episode.episodeId !== group.episodeId || existingCardVersion(preview.payload) !== version) continue
       if (await hasCurrentPreview(root, sessionId, { projectDir: target.projectDir, scriptId: preview.scriptId,
         storyboardId: preview.storyboardId, episode: group.episode, key: preview.idempotencyKey })) return true
     } catch { continue }
@@ -1171,6 +1242,18 @@ async function acceptedCollectionVersion(root: string, sessionId: string, target
   return false
 }
 
+/**
+ * Verify that the requested card belongs to the original non-positional production collection.
+ * @param root - Directory containing the original task evidence.
+ * @param sessionId - Session holding that evidence.
+ * @param state - Current paid-video intent state.
+ * @param target - Exact provider project and card to match.
+ * @param signal - Cancellation for source and evidence reads.
+ * @param rows - Optional verified provider inventory already available to the caller.
+ * @param allowCreate - Whether the caller may record a missing collection witness.
+ * @param ledger - Optional original order ledger used to verify project exposure.
+ * @returns The current board match when the original grant and card evidence agree.
+ */
 export async function taskCollectionMatch(root: string, sessionId: string, state: State, target: VideoPaymentTarget, signal: AbortSignal,
   rows?: readonly Record<string, unknown>[], allowCreate = true, ledger?: Pick<JubianLedger, 'records'>): Promise<BoardMatch | undefined> {
   const board = state.board
@@ -1191,25 +1274,29 @@ export async function taskCollectionMatch(root: string, sessionId: string, state
   const existing = currentInventoryCount(board) !== undefined
   if (existing && !rows) return
   const current = existing && rows ? resolveCollectionMembership(board, scriptId, rows) : undefined
-  const matchRecorded = async (recorded: z.infer<typeof collectionMembership>) => {
-    if (existing && (!current || stableJson(current) !== stableJson(recorded))) {
+  const path = context + '.collection'
+  const matchCollection = async (collection: z.infer<typeof collectionMembership>, publish = false) => {
+    if (existing && current !== collection && (!current || stableJson(current) !== stableJson(collection))) {
       const mismatch = () => new JubianError('INVALID_ARGUMENT',
         '原有分镜的完整清单或版本已变化。先核对原卡、原键和已有订单，不补空位或扩大范围。')
       if (!current || !ledger || stableJson(current.map(({ versions: _versions, ...group }) => group))
-        !== stableJson(recorded.map(({ versions: _versions, ...group }) => group))) throw mismatch()
+        !== stableJson(collection.map(({ versions: _versions, ...group }) => group))) throw mismatch()
       const records = await ledger.records()
       for (const [index, group] of current.entries()) {
-        for (const [id, version] of Object.entries(group.versions ?? {})) {
-          if (recorded[index]?.versions?.[id] !== version
-            && !await acceptedCollectionVersion(root, sessionId, target, group, id, records)) {
+        const recorded = collection[index]
+        for (const id of Object.keys(group.labels)) {
+          const version = group.versions?.[id]
+          if (!version || (recorded?.versions?.[id] !== version
+            && !await acceptedCollectionVersion(root, sessionId, target, group, id, version, records))) {
             throw mismatch()
           }
         }
       }
     }
-    return collectionBoardMatch(board, sessionId, scriptId, recorded)
+    const match = collectionBoardMatch(board, sessionId, scriptId, collection)
+    if (match && publish) await writeFileAtomic(path, JSON.stringify(collection), { mode: 0o600 })
+    return match
   }
-  const path = context + '.collection'
   const read = async () => {
     let raw: string
     try { raw = await readFile(path, 'utf8') }
@@ -1220,19 +1307,16 @@ export async function taskCollectionMatch(root: string, sessionId: string, state
     return collectionMembership.parse(JSON.parse(raw))
   }
   const loaded = await read()
-  if (loaded) return matchRecorded(loaded)
+  if (loaded) return matchCollection(loaded)
   if (!rows || !allowCreate) return
   return await withFileLock(path, async () => {
     if (!await bound()) return
     const recorded = await read()
-    if (recorded) return matchRecorded(recorded)
+    if (recorded) return matchCollection(recorded)
     const collection = existing ? current : resolveCollectionMembership(board, scriptId, rows)
     if (!collection?.some(group => group.episode === target.episode && group.episodeId === target.providerEpisodeId
       && target.storyboardId && Object.hasOwn(group.labels, target.storyboardId))) return
-    const match = collectionBoardMatch(board, sessionId, scriptId, collection)
-    if (!match) return
-    await writeFileAtomic(path, JSON.stringify(collection), { mode: 0o600 })
-    return match
+    return matchCollection(collection, true)
   }, { signal })
 }
 
@@ -1257,7 +1341,7 @@ export function recordActionTurn(root: string, sessionId: string, state: State):
       grant: { kind: 'episodes', first: Math.min(...episodes), last: Math.max(...episodes), pack: null } }
     try {
       const original = readFileSync(contextPath(root, sessionId, state.grantId), 'utf8')
-      const project = state.cwd ? Number(readVideoProject(state.cwd)?.jubian_script_id) : 0
+      const project = Number(state.cwd && readVideoProject(state.cwd)?.jubian_script_id)
       current = state.menuOwner === sessionId && Number.isSafeInteger(project) && project > 0
         && original === JSON.stringify(String(project))
         && readFileSync(file, 'utf8') === (resumed ? '' : taskRecord(sessionId, prior))
@@ -1312,9 +1396,153 @@ export function actionState(state: State, match?: BoardMatch): State {
   } }
 }
 
-export function productionInstruction(text: string) {
+/**
+ * Normalize episode and per-episode wording for production evidence extraction.
+ * @param text - Original operator instruction.
+ * @returns Normalized wording with the same requested scope.
+ */
+export function productionInstruction(text: string): string {
   const episode = text.replace(/([把将])(\d{2,4})整集/gu, '$1第$2集整集')
   return productionText(episode).replace(/每\s*1\s*(?=集|张|包|个(?:包|分包|分镜卡))/gu, '每')
+}
+
+const objectDigest = z.string().regex(/^[a-f0-9]{64}$/u)
+const objectRecord = z.strictObject({
+  script: z.number().int().positive(), label: z.string().min(1), exclude: z.literal(true).optional(),
+  original: objectDigest.nullish(), adoption: objectDigest.optional(),
+  frozen: z.strictObject({ matches: z.array(z.number().int().positive()), unresolved: z.array(z.number().int().positive()),
+    digest: objectDigest, remaining: z.array(z.number().int().positive()).optional() }).nullish(),
+})
+
+function requestedObject(state: State, text: string): { label: string; exclude?: true } | undefined {
+  const { board, boundary, conditions, evidence, messageId } = state
+  const exclusion = boundary?.exclusion
+  if (!state.human || state.inherited || state.interrupted || state.clarify || state.scopeSourceId
+    || state.grantId !== messageId || state.excluded.length || state.trialOrigin || state.stoppedOrder
+    || !conditions || conditions.order || evidence?.source !== messageId || evidence.prior_round
+    || !evidence.clauses[(exclusion?.action ?? 1) - 1]?.roles.includes('action')
+    || evidence.missing.some(reason => reason !== 'object_limit')) return
+  if (exclusion) {
+    if (board || conditions.include || conditions.exclude?.source !== messageId || conditions.exclude.clause !== exclusion.clause
+      || evidence.clauses.length !== 2 || !evidence.clauses[exclusion.clause - 1]?.roles.includes('restriction')) return
+  } else if (conditions.include?.source !== messageId || conditions.include.clause !== 1 || conditions.exclude
+    || evidence.clauses.length !== 1) return
+  if (board) {
+    const [point, extra] = board.objects.points
+    if (board.mode !== 'execute' || board.source !== messageId || state.grant || board.objects.counts.length
+      || board.terms.priorRound || board.terms.choiceRound || board.choice || board.spendingRound
+      || extra || point?.unit !== 'episode' || !point.whole || point.negative || point.values.length !== 1) return
+  } else {
+    if (state.grant?.kind !== 'episodes' || !state.grant.actionOnly || boundary?.source !== messageId
+      || boundary.priorRound || boundary.choiceRound || boundary.slices.length !== 1
+      || boundary.slices[0]?.unit !== 'episode' || boundary.slices[0].include.length || boundary.slices[0].exclude.length
+      || !exclusion && evidence.missing.length) return
+  }
+  if (exclusion) return text.includes(exclusion.label) ? { label: exclusion.label, exclude: true } : undefined
+  const clause = productionInstruction(text).trim().replace(/[。!]$/u, '')
+  const label = shotReference(clause)
+  if (label && text.includes(label)) return { label }
+}
+
+/**
+ * Pin a fresh operator subject on first board access, before any model sync or edits.
+ * @param client - Project transport.
+ * @param root - Host ledger directory.
+ * @param owner - Original session.
+ * @param state - Active operator request.
+ * @param limits - Existing paging bounds.
+ * @param signal - Cancellation of this operation.
+ * @param stage - Only preparation may acquire an original inventory; a free check can resume it.
+ * @returns A live verifier for the frozen card, never an independent grant.
+ */
+export async function originalObject(client: JubianClient, root: string, owner: string, state: State,
+  limits: { pageSize: number; pageLimit: number; concurrency: number }, signal: AbortSignal, stage: 'prepare' | 'check' | 'submit') {
+  const source = state.messageId
+  const episode = state.board?.objects.points[0]?.values[0] ?? state.boundary?.slices[0]?.episode
+  const exclusion = state.boundary?.exclusion
+  const filter = exclusion ? state.conditions?.exclude : state.conditions?.include
+  if (!source || !episode || !state.cwd || state.menuOwner !== owner || filter?.source !== source
+    || exclusion && (filter.clause !== exclusion.clause || state.conditions?.include || state.interrupted)) return
+  const file = contextPath(root, owner, source) + '.object'
+  try {
+    const stored = (await readEpisodeBytes(file, 2 * 1024 * 1024, signal))?.toString('utf8')
+    if (stored === undefined) return
+    let record = objectRecord.parse(JSON.parse(stored))
+    const { script, label, original, exclude } = record
+    if (exclude ? exclusion?.label !== label : exclusion) return
+    if (Number(readVideoProject(state.cwd)?.jubian_script_id) !== script) throw new VideoConditionError('object_filter_unverified')
+    const scope = { script, episode, label, owner, source, cwd: state.cwd, witness: scopeWitness(state), ...(exclude ? { exclude } : {}) }
+    const save = async (next: typeof record) => {
+      await writeFileAtomic(file, JSON.stringify(next), { mode: 0o600 })
+      record = next
+    }
+    const acquisition: { observed?: string; rows?: Record<string, unknown>[] } = {}
+    if (record.frozen === undefined && original !== null && (stage === 'prepare' || stage === 'check' && original)) {
+      await withFileLock(file, async () => {
+        if (await readFile(file, 'utf8') !== stored) return
+        if (!original) await save({ ...record, original: null })
+        let resume: typeof record | undefined
+        try {
+          const inventory = await readObjectBoard(client, scope, limits, signal, {
+            checkpoint: async (version, rows) => {
+              acquisition.observed = version
+              acquisition.rows = rows
+              if (original && original !== version) return false
+              const checkpoint = { ...record, original: version }
+              await save({ ...checkpoint, frozen: null })
+              resume = checkpoint
+              return true
+            },
+            adopted: (adoption) => {
+              if (!resume || resume.adoption && resume.adoption !== adoption) return false
+              resume.adoption = adoption
+              return true
+            },
+          })
+          if (inventory && record.original && record.original === acquisition.observed) {
+            await save({ ...record, frozen: originalReferences(label, inventory, exclude) })
+          }
+        } catch (error) {
+          if (resume) await save(resume)
+          throw error
+        }
+      }, { signal }).catch(() => { signal.throwIfAborted() })
+      if (record.original === undefined) throw new VideoConditionError('object_filter_unverified')
+    }
+    const pinned = record.frozen
+    const changed = acquisition.observed && acquisition.observed !== record.original
+    const facts = { script_id: script, episode, reference: label, original_matches: pinned?.matches ?? [],
+      ...(exclude ? { direction: 'exclude', remaining: pinned?.remaining ?? [] } : {}),
+      unresolved: pinned?.unresolved ?? [], status: pinned ? 'frozen' : changed ? 'changed'
+        : !record.original ? 'no_original' : pinned === null ? 'unverified_assets' : 'retry_read' }
+    const candidates = exclude ? pinned?.remaining : pinned?.matches
+    const id = pinned?.matches.length && !pinned.unresolved.length && candidates?.length === 1 ? candidates[0] : undefined
+    const proof = (rows: Record<string, unknown>[], preview: { scriptId: number; storyboardId: number }) => {
+      if (!pinned || id !== preview.storyboardId || script !== preview.scriptId) return
+      const receipt = JSON.stringify(record)
+      let first: typeof rows | undefined = rows
+      let selected: Record<string, unknown> | undefined
+      let parents: typeof rows = []
+      const inspected = (row: Record<string, unknown>, assets: typeof rows) => {
+        selected = row
+        parents = assets
+      }
+      return { id, digest: pinned.digest, inspected, ...(exclude ? { excluded: pinned.matches } : {}),
+        current: async () => {
+          const review = first && { rows: first, selected, parents }
+          first = undefined
+          const live = await readObjectBoard(client, scope, limits, signal, review)
+          const same = live?.digest === pinned.digest && await readFile(file, 'utf8') === receipt
+          if (!same) facts.status = 'changed'
+          return same
+        } }
+    }
+    return { id, facts, proof, inventory: acquisition.rows }
+  } catch (error) {
+    signal.throwIfAborted()
+    if (error instanceof VideoConditionError) throw error
+    throw new VideoConditionError('object_filter_unverified')
+  }
 }
 
 function preparesAssetsOnly(text: string) {
@@ -1331,6 +1559,7 @@ const materialObject = new RegExp('(?:下面的?)?' + quotedContent.source + '(?
 const reviewPredicate = new RegExp('(?:' + boardContext.review.source + '|' + commentary.source + '|[阅读])(?:1?下|1眼)?$', 'u')
 
 const transcription = /(?:抄写?|摘录|誊写|转写|复制|逐字记录)/u
+const completedWriting = new RegExp('(?:已经?)?(?:写|' + transcription.source + ')(?:完成?|好)了?$', 'u')
 const textMention = /(?:[这那下](?:1)?(?:句(?:话)?|行(?:文字)?|[条段](?:话|文字|内容|指令|消息))|下文|原文|台词)/u
 const textResult = /成[\p{Script=Han}]{1,5}(?:文|语)$/u
 const displayOfText = /(?:原文|台词)(?:如下|是|为)?$/u
@@ -1338,14 +1567,15 @@ const copyDestination = /(?:进|到|至|入|在)(?:文档|文本|笔记|记录|�
 
 function literalCommandOwner(text: string): number | undefined {
   const parts = text.split(/([,;。!?\n])/u)
-  for (let index = 0; index < parts.length; index += 2) {
-    const part = (parts[index] ?? '').replace(/[ \t\r]+/gu, '')
+  for (const [index, fragment] of parts.entries()) {
+    if (index % 2 !== 0) continue
+    const part = fragment.replace(/[ \t\r]+/gu, '')
     const divider = part.indexOf(':')
     const separator = parts[index + 1]
     if (divider < 0 && separator !== '\n' && separator !== ',') continue
     const head = divider >= 0 ? part.slice(0, divider) : part
     let next = index + 2
-    while (parts[next] !== undefined && !parts[next]?.trim() && parts[next + 1] === '\n') next += 2
+    while (parts[next]?.trim() === '' && parts[next + 1] === '\n') next += 2
     const body = (divider >= 0 ? part.slice(divider + 1) : '') || parts[next] || ''
     if (!head || !operatorParts.production(body)) continue
     const mention = textMention.exec(head)
@@ -1403,7 +1633,10 @@ function describesOrder(text: string, exclusions: readonly number[] = [], boundS
     if (excluded !== undefined && exclusions.includes(excluded)) return false
     const handover = part.replace(operatorParts.afterWork, '')
     return part === handover || !operatorParts.reviewOwner.test('成片' + handover)
-  }).map(boardContext.imperative).join(',')
+  }).map((part) => {
+    const clause = boardContext.imperative(part)
+    return countedVideoHandoff(clause) ?? clause
+  }).join(',')
   if (boardContext.held(message) || /每(?:隔)?\d+集/u.test(message)) return true
   if (/(?:转述|原话|写的是|举例|比如|例如|例句|示例|示范|演示)/u.test(message)) return true
   if (message.split(',').some(part => /(?:让|叫|要求|嘱咐|安排)(?:我(?!看)|我们|他|她|别人|第三方)/u
@@ -1486,10 +1719,9 @@ function productionSupplement(text: string) {
     if (completedOutputDestination(parts[0] ?? '')) parts.shift()
     else if (completedOutputDestination(parts.at(-1) ?? '')) parts.pop()
     else return false
-    if (!parts.length) return true
   }
   const [status, check, extra] = parts
-  if (!status) return false
+  if (!status) return folder !== null
   const fact = signedIn.exec(status)
   if (!fact || extra) return false
   const suffix = status.slice(fact[0].length)
@@ -1504,6 +1736,36 @@ function followsActivePlan(text: string) {
   return !!motion && !extra && boardContext.samePlanMotion(motion)
 }
 
+function restatesScopeWithCompletedWriting(clauses: string[], original: string, scope: Extract<State['grant'], { kind: 'episodes' }>) {
+  const [first, second, extra] = clauses
+  if (!first || !second || extra || original.length > 2048
+    || conditionalDispatch(original) || operatorParts.nonOrder.test(original)) return false
+  const writing = clauses.find(part => completedWriting.test(part) && !operatorParts.production(part)
+    && !operatorParts.transferredProduction(part) && !part.match(operatorParts.productName)
+    && !operatorParts.reported.test(part.replace(completedWriting, ''))
+    && productionFrameTerms.scope.exec(part)?.index !== 0
+    && ![boardContext.prerequisite, productionFrameTerms.request,
+      operatorParts.veto, operatorParts.deferred, operatorParts.prospective, operatorParts.unbound].some(rule => rule.test(part)))
+  if (!writing) return false
+  const action = writing === first ? second : first
+  const parsed = operatorParts.groupsOf(action, true)
+  if (!parsed) return false
+  let instruction = ''
+  const complete = operatorParts.completeProductPredicate(parsed.rest, (prefix) => {
+    if (!action.startsWith(prefix) || boardContext.ongoingPlan(prefix) !== 'basis') return false
+    instruction = action.slice(prefix.length)
+    return true
+  })
+  if (!complete) return false
+  const pack = operatorParts.directPackProduct(instruction)
+  const requested = pack ? { first: pack.episode, last: pack.episode, pack: pack.pack, only: undefined }
+    : packIntervalOrder(instruction) ?? episodeOrder(instruction)
+  if (!requested || requested.first !== scope.first || requested.last !== scope.last
+    || stableJson(requested.only ?? []) !== stableJson(scope.only ?? [])) return false
+  if (requested.pack === null || scope.pack === null) return requested.pack === scope.pack
+  return includesSelection(scope.pack, requested.pack) && includesSelection(requested.pack, scope.pack)
+}
+
 function retainsLiveScope(state: State, text: string, established: boolean, original: string, nativeTask: boolean) {
   if (!state.human || !state.cwd || !state.messageId) return false
   const clauses = text.split(/[,;。!\n]+/u).map(clause => clause.trim()).filter(Boolean)
@@ -1515,12 +1777,17 @@ function retainsLiveScope(state: State, text: string, established: boolean, orig
     if (!state.grantId || state.clarify || !established
       || state.grantId !== state.messageId && !liveTerms(state)) return false
     if (boardContext.neutralContinuation(text) || statusAside(text, true)) return true
+    if (progressAside(original, boardContext.neutralContinuation, 'report')) return 'original'
     if (clauses.length > 0 && clauses.every(clause => finishingRole(clause))) return true
   }
   if (text !== original || state.prepared || state.previewRequest) {
     return !state.interrupted && progressAside(original, boardContext.neutralContinuation)
   }
   const active = !state.interrupted && !state.scopeNote && state.grantId === state.messageId && isAbsolute(state.cwd)
+  if (active && nativeTask && state.menuOwner && !state.inherited && !state.stoppedOrder && !state.projectRedirect
+    && !state.previewApproval && !state.pausedBudget && !state.trialOrigin && !state.conditions && !state.excluded.length
+    && state.grant?.kind === 'episodes' && !state.grant.ordinal && !state.grant.actionOnly && !state.grant.missingOnly
+    && restatesScopeWithCompletedWriting(clauses, original, state.grant)) return 'original'
   const current = active && nativeTask && established && state.menuOwner && !state.inherited && !state.stoppedOrder
     && !state.projectRedirect && !state.previewApproval && !state.pausedBudget && !state.trialOrigin && original.length <= 2048
     && (liveTerms(state) || state.board?.mode === 'execute' && state.board.source === state.messageId)
@@ -1559,7 +1826,6 @@ function plainPauseSource(state: State) {
 function partitionEpisodes(text: string, evidence: z.infer<typeof operatorEvidence>, prior: { first: number; last: number }) {
   if (prior.last - prior.first >= 500) return
   const parts = text.split(/[,;。!\n]+/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
-  if (parts.length !== evidence.clauses.length) return
   const heldEpisodes: number[] = []
   let selected: State['boundary']
   let revised = false
@@ -1581,7 +1847,12 @@ function partitionEpisodes(text: string, evidence: z.infer<typeof operatorEviden
       if (group.negative ? !/^[◉◍](?:的?视频)?$/u.test(rest) : !boardContext.heldWork.test(rest)) return
       heldEpisodes.push(...group.values)
     } else {
-      if (selected || !clause.roles.includes('action') || !explicitVideoAction(rest.replace('◉', ''))) return
+      const operand = rest.indexOf('◉')
+      if (selected || operand < 0) return
+      const before = rest.slice(0, operand)
+      const after = rest.slice(operand + 1)
+      if (!explicitVideoAction(before + ' ' + after) || [before, after].some(fragment =>
+        [...fragment.matchAll(/的/gu)].some(link => isOrder(fragment.slice(0, link.index), '')))) return
       selected = operatorProof(part, evidence.source).boundary
       if (!selected || selected.missing || selected.slices.length !== group.values.length
         || selected.slices.some(row => row.unit !== 'episode' || !group.values.includes(row.episode))) return
@@ -1654,6 +1925,45 @@ function wholeTaskEpisodes(order: z.infer<typeof boardEvidence>): number[] | und
   return points.filter(point => !point.negative).flatMap(point => point.values).filter(episode => !excluded.has(episode))
 }
 
+function filterEpisodes(state: State) {
+  if (!state.messageId) return []
+  const current = stopRecord(state, state.messageId, false)?.episodes
+  if (current?.length) return current
+  return state.evidence?.source === state.messageId
+    ? state.evidence.clauses.flatMap(clause => clause.roles.includes('action')
+      ? clause.objects.flatMap(point => point.unit === 'episode' && !point.negative ? point.values : []) : [])
+    : []
+}
+
+function narrowedObjectConditions(previous: State, next: State): State['conditions'] {
+  const { include, exclude } = previous.conditions ?? {}
+  if ((!include && !exclude) || !sameFilterProject(previous, next) || !hasEstablishedScope(next)) return
+  const target = filterEpisodes(next)
+  const prior = filterEpisodes(previous)
+  const selection = !previous.interrupted && !previous.clarify && !previous.stoppedOrder
+    && target.length && target.every(episode => prior.includes(episode)) ? include : undefined
+  const omitted = exclude && target.some(episode => (exclude.episodes ?? prior).includes(episode)) ? exclude : undefined
+  if (selection || omitted) return { include: selection, exclude: omitted }
+}
+
+function sameFilterProject(previous: State, next: State) {
+  return !previous.projectRedirect && !next.projectRedirect && !!previous.cwd && previous.cwd === next.cwd
+    && previous.projectId === next.projectId
+}
+
+function bindExcludedEpisodes(conditions: NonNullable<State['conditions']>, state: State): NonNullable<State['conditions']> {
+  const exclude = conditions.exclude
+  if (!exclude || exclude.episodes) return conditions
+  const [first, ...rest] = filterEpisodes(state)
+  return first === undefined ? conditions : { ...conditions, exclude: { ...exclude, episodes: [first, ...rest] } }
+}
+
+function withdrawsExclusion(text: string) {
+  const clause = text.replace(/[。!]+$/u, '').replace(/\s+/gu, '')
+  const revision = clause.replace(/排除(?:条件|限制|要求)/u, '计划')
+  return revision !== clause && boardContext.revisionScope(revision) === 'plan'
+}
+
 function retainedOrderSource(state: State, order: z.infer<typeof boardEvidence>, replacement: boolean): string | undefined {
   const targets = wholeTaskEpisodes(order)
   if (!targets?.length || !state.human || !state.cwd || state.clarify || state.pausedBudget || hasSpendLimit(state)) return
@@ -1698,21 +2008,22 @@ function wholeSeries(order: z.infer<typeof boardEvidence>, minimum = 2) {
   if (order.mode !== 'execute' || order.choice || order.partialEpisode || order.uniquePreview || order.objects.counts.length
     || order.terms.priorRound || order.terms.choiceRound || !episodes || extra || episodes.unit !== 'episode'
     || episodes.negative || !episodes.whole || episodes.values.length < minimum
-    || episodes.values.some((episode, index) => episode !== (episodes.values[0] ?? 0) + index)) return
+    || episodes.values.some((episode, index) => episode - index !== episodes.values[0])) return
   return episodes.values
 }
 
 type PackOmission = NonNullable<ReturnType<typeof operatorParts.packOmission>>
 
-function packOmissionShape(order: z.infer<typeof boardEvidence>) {
+function packOmissionShape(order: z.infer<typeof boardEvidence>, initialInventory = false) {
   const { points, counts } = order.objects
-  if (order.mode !== 'execute' || order.choice || order.partialEpisode || order.uniquePreview || order.checkQuantity
-    || order.numberedInventory || order.inventoryFacts || counts.length || order.terms.priorRound || order.terms.choiceRound) return
+  if (order.mode !== 'execute' || !points.length || order.choice || order.partialEpisode || order.uniquePreview || order.checkQuantity
+    || order.numberedInventory || order.inventoryFacts || order.terms.priorRound || order.terms.choiceRound
+    || counts.length && !(initialInventory && counts.length === 1 && counts[0]?.unit === 'inventory')) return
   const episodes = new Set<number>()
   const subtractions: PackOmission[] = []
   for (let index = 0; index < points.length; index++) {
     const point = points[index]
-    if (!point || point.unit !== 'episode' || point.negative) return
+    if (!point || point.unit !== 'episode' || point.negative || !point.values.length) return
     if (point.whole) {
       for (const episode of point.values) episodes.add(episode)
       continue
@@ -1725,14 +2036,15 @@ function packOmissionShape(order: z.infer<typeof boardEvidence>) {
     subtractions.push({ episode, unit: following.unit, values: following.values })
     index++
   }
-  if (episodes.size) return { episodes, subtractions }
+  return { episodes, subtractions }
 }
 
-function priorPackOmissionOrder(state: State, source: string): z.infer<typeof boardEvidence> | undefined {
+function priorPackOmissionOrder(state: State): z.infer<typeof boardEvidence> | undefined {
   if (!state.messageId || !state.grantId || state.grantId !== state.messageId || state.interrupted
     || state.conditions || state.clarify || state.excluded.length || state.retainBoundGrant
     || state.startEpisode || state.episodeCount) return
   if (state.board?.source === state.messageId) return state.board
+  const source = state.grantId
   const boundary = liveTerms(state)
   if (boundary) {
     const { source: _source, slices, heldEpisodes, inventoryCount, ...terms } = boundary
@@ -1770,6 +2082,7 @@ function countedPackComplement(order: z.infer<typeof boardEvidence>, omission: P
 const choiceFrame = boardContext.lexicon({
   ...productionFrameTerms,
   reference: new RegExp('(?:按照?)?(?:' + deictic.source + ')(?:\\d*包)?', 'u'),
+  card: new RegExp('(?:按照?)?(?:' + boardContext.sourceTime.source + ')?[这那]1?张', 'u'),
 })
 
 function selectionClause(state: State, text: string | undefined) {
@@ -1786,7 +2099,9 @@ function selectionClause(state: State, text: string | undefined) {
   if (!link || link.named || link.frozen || link.whole) return
   if (operatorParts.completeProductPredicate(link.text, (prefix) => {
     const roles = choiceFrame(prefix)?.roles
-    return roles?.at(-1) === 'reference' && roles.indexOf('reference') === roles.length - 1
+    if (!roles || roles.slice(0, -1).some(role => role === 'reference' || role === 'card')) return false
+    return roles.at(-1) === 'reference' || roles.at(-1) === 'card' && state.choiceStep === 'selected'
+      && state.board?.mode === 'select' && state.board.source === state.messageId && !!singlePackLabel(state.board.objects.points)
   })) return parts.indexOf(action) + 1
 }
 
@@ -1794,10 +2109,13 @@ function selectionOnly(text: string) {
   return !text.includes('们') && !operatorParts.production(text)
 }
 
-function initialChoice(state: State) {
+function initialChoice(state: State, allowEmptyPreparation = false) {
   return !!state.menuOwner && !state.inherited && !state.interrupted && !state.conditions && !state.stoppedOrder
     && !state.paidScopeSeen && !state.projectRedirect && !state.previewApproval && !state.previewRequest
-    && (!state.human && !state.messageId || state.choiceStep === 'setup')
+    && (!state.human && !state.messageId || state.choiceStep === 'setup'
+      || allowEmptyPreparation && !!state.messageId && !state.scopeNote && !hasSpendLimit(state)
+      && state.evidence?.source === state.messageId && state.evidence.missing.length === 1
+      && state.evidence.missing[0] === 'preparation_only' && state.evidence.clauses.every(clause => !clause.objects.length))
 }
 
 function wholeOrderWithPackOmissions(state: State, text: string, source: string): z.infer<typeof boardEvidence> | false | undefined {
@@ -1811,30 +2129,35 @@ function wholeOrderWithPackOmissions(state: State, text: string, source: string)
   if (!omissions.length) return
   if (!state.cwd || !isAbsolute(state.cwd) || state.interrupted || state.clarify || state.excluded.length) return false
   const active = hasEstablishedScope(state)
-  const prior = active ? priorPackOmissionOrder(state, state.grantId ?? source) : undefined
+  const prior = active ? priorPackOmissionOrder(state) : undefined
   const earlier = prior && packOmissionShape(prior)
   if (active && !earlier) return false
   const firstOrder = !active && !state.paidScopeSeen && !state.scopeSourceId && !state.board && !state.prepared
     && !state.previewRequest && !state.startEpisode && !state.episodeCount && !state.retainBoundGrant
   const [omission, another] = omissions
   const combined = omission && !another && positive.length ? boardRequest(text, source, { round: null }) : undefined
-  if (omission && firstOrder && initialChoice(state) && combined?.mode === 'select' && !combined.inquiry && selectionOnly(text)
+  const independent = firstOrder && initialChoice(state, true) && omission?.unit === 'pack' && combined?.mode === 'execute'
+    && !combined.choice && !combined.terms.priorRound && !combined.terms.choiceRound && sameProject(state, combined.terms.project)
+    && !conditionalDispatch(text) && !describesOrder(text)
+  if (omission && firstOrder && combined && !combined.inquiry
     && !combined.objects.counts.length && !combined.checkQuantity) {
     const points = combined.objects.points
-    const selection = boardMention(text, source, { round: null })
-    if (selection && selection !== 'conflict' && !selection.inquiry
-      && points[0]?.unit === 'episode'
+    if (points[0]?.unit === 'episode'
       && points.some(point => point.unit === omission.unit && !point.negative)
       && omission.values.every(value => points.some(point =>
         point.unit === omission.unit && point.negative && point.values.includes(value)))
       && points.every(point => point.unit === 'episode' ? !point.negative && point.values.length === 1 && point.values[0] === omission.episode
         : point.unit === omission.unit && !point.edge && point.values.every(value => point.negative === omission.values.includes(value)))) {
-      return { ...selection, objects: combined.objects }
+      if (combined.mode === 'select' && initialChoice(state) && selectionOnly(text)) {
+        const selection = boardMention(text, source, { round: null })
+        if (selection && selection !== 'conflict' && !selection.inquiry) return { ...selection, objects: combined.objects }
+      }
+      if (independent && points.every(point => !point.whole && !point.labels && !point.additive && !point.each)) return combined
     }
   }
   const complement = omission && combined ? countedPackComplement(combined, omission) : undefined
   const base = complement?.order ?? (positive.length ? explicitSeriesOrder(positive.join(','), source, firstOrder) : prior)
-  const shape = complement?.shape ?? (base && packOmissionShape(base))
+  const shape = complement?.shape ?? (base && packOmissionShape(base, independent))
   if (!base || !shape || !sameProject(state, base.terms.project)
     || earlier && [...shape.episodes].some(episode => !earlier.episodes.has(episode))
     || omissions.some(({ episode }) => !shape.episodes.has(episode))) return false
@@ -1946,6 +2269,11 @@ function restartPausedScope(state: State, text: string, source: string): State |
   const { pausedPlainSource: _paused, parkedEpisodes: _holds, parkedPack: _pack, ...held } = state
   return { ...held, messageId: source, grantId: source, projectId: boundary.project ?? state.projectId,
     boundary: { ...boundary, choiceRound: anchor }, evidence: proof.evidence, interrupted: false }
+}
+
+function restartedOrder(state: State) {
+  const { stoppedOrder: _stop, scopeNote: _note, ...active } = state
+  return active
 }
 
 function stopRecord(state: State, source: string, gated: boolean): State['stoppedOrder'] {
@@ -2081,16 +2409,15 @@ function resumeEpisodePlan(state: State, text: string, source: string) {
     || describesOrder(text) || videoProjectRedirect(text)) return
   const body = text.replace(/[ \t]+/gu, '').replace(/[。!]$/u, '')
   const label = /(?:第[1-9]\d{0,3}集|EP[1-9]\d{0,3})/iu.exec(body)
-  if (!label) return
+  const [request, limit, remainder] = body.split(/[,;。!\n]+/u)
+  if (!label || !request) return
   const offset = label.index === 0 ? label[0].length : 0
   const basis = boardContext.unchangedRequirements.exec(body.slice(offset))
-  const [request, limit, remainder] = body.split(/[,;。!\n]+/u)
-  const narrowed = !basis && request && request.includes(label[0]) && limit && remainder === undefined
+  const narrowed = !basis && request.includes(label[0]) && limit && remainder === undefined
     && state.pausedBatch?.source === anchor && state.pausedBatch.episodes.length > 1
     && !stopped.fillOnly && boardContext.singularLimit(limit, 'episode')
   if (!basis && !narrowed) return
   const command = basis ? body.slice(0, offset) + body.slice(offset + basis[0].length) : request
-  if (!command) return
   const predicate = operatorParts.groupsOf(command)?.rest.replace('◉', '')
   if (!predicate || !explicitVideoAction(predicate)) return
   const proof = operatorProof(command, source)
@@ -2127,9 +2454,10 @@ function independentOrderAfterStop(state: State, text: string, source: string) {
   const [count, anotherCount] = board.objects.counts
   if (!episode || episode.unit !== 'episode' || episode.negative || episode.values.length !== 1 || extra) return
   if (count && (pack || anotherCount || count.unit !== 'selected')) return
+  const wasStopped = episode.values.some(value => stopped.episodes.includes(value))
   if (pack ? pack.unit !== 'pack' || pack.negative || pack.values.length !== 1 || pack.edge || pack.labels
-    : !episode.whole || stopped.episodes.includes(episode.values[0] ?? 0)) return
-  if (stopped.fillOnly && stopped.episodes.includes(episode.values[0] ?? 0) && !board.terms.missing) return
+    : !episode.whole || wasStopped) return
+  if (stopped.fillOnly && wasStopped && !board.terms.missing && !reservation?.singleRetake) return
   return board
 }
 
@@ -2159,8 +2487,7 @@ function previewChoice(focus: z.infer<typeof boardEvidence.shape.objects>): { ep
 function presentedOperatorChoice(text: string, source: string, round: string,
   focus: NonNullable<State['previewRequest']>, files: string[] | undefined) {
   const [path, another] = files ?? []
-  if (!path || focus === true) return
-  const target = previewChoice(focus)
+  const target = path && focus !== true && previewChoice(focus)
   if (!target) return
   const order = boardRequest(text, source, {
     round, board: { source: round, mode: 'select', objects: focus, terms: { missing: false }, inquiry: 'preview' },
@@ -2206,13 +2533,14 @@ class TaskReviewTurn {
   }
 
   static finish(state: State, turn: number): State {
-    return state instanceof TaskReviewTurn && turn === state.reviewTurn
-      ? state.#original : { ...state, reviewTurn: undefined, reviewCalls: undefined }
+    if (state instanceof TaskReviewTurn && turn === state.reviewTurn) return state.#original
+    const { reviewTurn: _turn, reviewCalls: _calls, ...finished } = state
+    return finished
   }
 }
 
 const scopeProjection = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 137,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 138,
   onHistoryLoss: (state, initial): State => ({
     ...initial, cwd: state.cwd, human: true, interrupted: true,
     ...(state.paidScopeSeen || hasEstablishedScope(state) ? { paidScopeSeen: true } : {}),
@@ -2233,20 +2561,25 @@ const scopeProjection = {
       if (state.submissionCheck) state = { ...state, submissionCheck: undefined }
       const choice = state.menuOwner && event.data.menuSession === state.menuOwner
         ? videoSelectionSchema.safeParse(event.data.selection).data : undefined
-      const menuSetting = choice && choice.modelId && choice.resolution && choice.platformId
+      const setting = choice && choice.modelId && choice.resolution && choice.platformId
         && Number.isSafeInteger(choice.revision) && choice.revision > 0 && Number.isSafeInteger(choice.standardId)
         && choice.standardId > 0 && choice.key === `${choice.standardId}:${choice.resolution}`
-        ? { modelId: choice.modelId.toLowerCase(), resolution: choice.resolution.toLowerCase() } : undefined
-      if (state.menuBound || isResumedPlan(state)) return { ...state, menuSetting, menuBound: undefined, boundary: undefined,
-        evidence: undefined, grantId: null, interrupted: true, clarify: false }
-      return { ...state, menuSetting, planRound: undefined }
+        ? { menuSetting: { modelId: choice.modelId.toLowerCase(), resolution: choice.resolution.toLowerCase() } } : {}
+      const { menuSetting: _previous, ...current } = state
+      if (state.menuBound || isResumedPlan(state)) {
+        const { menuBound: _bound, boundary: _boundary, evidence: _evidence, ...held } = current
+        return { ...held, ...setting, grantId: null, interrupted: true, clarify: false }
+      }
+      const { planRound: _round, ...unbound } = current
+      return { ...unbound, ...setting }
     }
     if (event.type === 'turn/start') {
       const review = { reviewTurn: event.data.turn, reviewCalls: undefined }
       if (state.reviewTurn === undefined && !state.reviewCalls && hasEstablishedScope(state)) {
         return Object.assign(new TaskReviewTurn(state), state, review)
       }
-      return { ...state, ...review }
+      const { reviewCalls: _calls, ...current } = state
+      return { ...current, reviewTurn: event.data.turn }
     }
     if (event.type === 'turn/end' && state.reviewTurn !== undefined) state = TaskReviewTurn.finish(state, event.data.turn)
     if (event.type === 'tool/call' && event.data.name === 'present' && event.data.turn === state.reviewTurn
@@ -2262,11 +2595,13 @@ const scopeProjection = {
       projectRedirect: _projectRedirect, conditions: _conditions, choiceStep: _choiceStep,
       evidence: _evidence, board: _board, trialOrigin: _trialOrigin, parkedEpisodes: _parkedEpisodes,
       parkedPack: _parkedPack, pausedBatch: _pausedBatch, planRound: _planRound, ...reset } = state
-    if (event.type === 'working-directory/change') return { ...reset, cwd: event.data.cwd, human: false, grant: null, interrupted: false,
-      stoppedOrder: undefined, menuSetting: undefined,
-      projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
-      startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
-      retainBoundGrant: false }
+    if (event.type === 'working-directory/change') {
+      const { stoppedOrder: _stop, menuSetting: _setting, ...moved } = reset
+      return { ...moved, cwd: event.data.cwd, human: false, grant: null, interrupted: false,
+        projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
+        startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
+        retainBoundGrant: false }
+    }
     if (state.grant?.kind === 'episodes' && state.grant.serialDelivery === 'candidate') {
       const next = candidateStageEvent(state, event, state.grant.first, state.grant.last)
       if (next !== state) return next
@@ -2348,10 +2683,9 @@ const scopeProjection = {
         evidence: { source, clauses: [{ index: reviewed, roles: ['read_or_quote'], objects: [] }], missing: ['unsafe_context'] } }
     }
     if (native && !note && !pause && !upscaleOnly) {
-      if (existingScope && reportOnly(nativeInstruction)) return { ...reset, messageId: event.data.id, grantId: null, grant: null,
-        interrupted: true, clarify: false, ...(budgetHold ? { pausedBudget: true } : {}) }
-      if (boardContext.voiceWorkflowContinuation(original)) {
-        if (!state.clarify && !state.prepared && !state.previewRequest
+      const onlyReport = existingScope && reportOnly(nativeInstruction)
+      if (onlyReport || boardContext.voiceWorkflowContinuation(original)) {
+        if (!onlyReport && !state.clarify && !state.prepared && !state.previewRequest
           && (!existingScope || !budgetHold && !state.interrupted && !state.stoppedOrder && !state.scopeNote && !state.projectRedirect
             && state.human && state.menuOwner && !state.inherited && state.cwd && isAbsolute(state.cwd)
             && state.grantId && state.grantId === state.messageId)) return state
@@ -2418,17 +2752,17 @@ const scopeProjection = {
           scopeSourceId: episodeBatchScope.source, excluded: partition.heldEpisodes, boundary: partition,
           evidence: { ...proof.evidence, missing: [] }, requireOriginalProject: true }
       }
-      if (revised) return { ...reset, ...revised, messageId: event.data.id, grant: null, interrupted: false,
-        stoppedOrder: undefined, scopeNote: undefined, clarifyCount: null }
+      if (revised) return { ...restartedOrder(reset), ...revised, messageId: event.data.id,
+        grant: null, interrupted: false, clarifyCount: null }
     }
     if (native && !note && !pause && !assetPreparation && state.stoppedOrder) {
       const resumed = original === text && resumeEpisodePlan(state, original, event.data.id)
-      if (resumed) return { ...reset, ...resumed, messageId: event.data.id, grant: null, interrupted: false,
-        stoppedOrder: undefined, scopeNote: undefined, clarifyCount: null }
+      if (resumed) return { ...restartedOrder(reset), ...resumed, messageId: event.data.id,
+        grant: null, interrupted: false, clarifyCount: null }
       const renewed = independentOrderAfterStop(state, original, event.data.id)
       const verifiedPrefix = renewed && state.stoppedOrder.priorPrefix && restartPausedScope(state, original, event.data.id)
-      if (verifiedPrefix) return { ...verifiedPrefix, stoppedOrder: undefined, scopeNote: undefined }
-      if (renewed) return { ...reset, stoppedOrder: undefined, scopeNote: undefined, human: true,
+      if (verifiedPrefix) return restartedOrder(verifiedPrefix)
+      if (renewed) return { ...restartedOrder(reset), human: true,
         messageId: event.data.id, grantId: event.data.id, grant: null, board: renewed,
         projectId: renewed.terms.project ?? state.projectId, interrupted: false, clarify: false, clarifyCount: null }
       if (state.stoppedOrder.restricted) return state
@@ -2647,7 +2981,8 @@ const scopeProjection = {
         && !pause.episode && !/全部|都|所有|整集/u.test(text)
         ? { pack: prior.pack, source: independent, selection: state.messageId } : undefined
       return { ...reset, human: true, messageId: event.data.id, grantId: null, grant: null,
-        interrupted: true, clarify: false, clarifyCount: null, ...(parkedEpisodes ? { parkedEpisodes, parkedPack } : {}),
+        interrupted: true, clarify: false, clarifyCount: null,
+        ...(parkedEpisodes ? { parkedEpisodes, ...(parkedPack ? { parkedPack } : {}) } : {}),
         ...(pausedPlainSource ? { pausedPlainSource } : {}), ...(pausedBudget ? { pausedBudget: true } : {}),
         ...(pausedPlainSource && state.planRound && stoppedProduction?.gated === false && record && !record.restricted
           && !boardContext.discardedPlan.test(original)
@@ -3119,7 +3454,10 @@ const scopeProjection = {
       const { evidence } = proof
       const priorEpisode = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
         ? prior.first : undefined
-      const boundary = proof.boundary ?? proposalRelation(language, event.data.id, prepared, state.messageId, priorEpisode)
+      const boundary = proof.qualified
+        ? initial && !state.conditions && !state.stoppedOrder && !state.projectRedirect && language === nativeInstruction
+          ? proof.qualified : undefined
+        : proof.boundary ?? proposalRelation(language, event.data.id, prepared, state.messageId, priorEpisode)
       if (boundary && (!countToReview || boundary.priorRound || boundary.choiceRound)
         && sameProject(state, boundary.project)
         && (!state.interrupted || freshInterruptedOrder || prepared && boundary.priorRound === prepared.round)
@@ -3137,7 +3475,9 @@ const scopeProjection = {
         }
         const replacement = priorEpisode && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(priorEpisode)
         if (!scope && (!prior || replacement || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
-          const terms = proof.boundary ? { boundary, evidence, ...(boundary.selectedModel ? { menuBound: true as const } : {}) } : {
+          const terms = proof.boundary || proof.qualified ? {
+            boundary, evidence, ...(boundary.selectedModel ? { menuBound: true as const } : {}),
+          } : {
             evidence: { ...evidence, relations: boundary, ...(boundary.priorRound ? { prior_round: boundary.priorRound } : {}) },
           }
           return { ...reset, ...terms, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
@@ -3201,7 +3541,7 @@ const scopeProjection = {
       excluded: production?.excluded ?? (scope ? [] : state.excluded), retainBoundGrant: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       messageId: event.data.id, grantId: event.data.id, clarifyCount: shot ? shot.shot.length : countToReview,
-      ...(!scope && !countToReview && /[这那]1?(?:个)?(?:镜|卡|包|段)/u.test(text) ? { singleCandidate: true as const } : {}),
+      ...(!scope && !countToReview && singleCandidateReference.test(text) ? { singleCandidate: true as const } : {}),
       clarify: board || !scope && (state.board?.mode === 'select' || state.prepared?.choiceOnly || /排期|日程|通知(?:里|中|书|稿|内容)/u.test(text)
         || unboundReference || assetPreparation
         || /停(?:下|住|掉|止)?(?:1下|了)?(?:吧|啊|呀|啦)?(?:$|[,。;!?\n])/u.test(text)
@@ -3210,15 +3550,38 @@ const scopeProjection = {
         : shot || (resume !== undefined && !scope
           ? { kind: 'episodes', first: resume, last: resume, pack: null, continuation: true }
           : !scope && (batch?.limit ?? filtered
-            ?? (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit')
+            ?? (countToReview !== null || canProposeVideoBatch(text) && proposedOutputFitsReference(clauses) && (episodeOrder(text, 'limit')
               ?? !clauses.some(withdrawsProduction))))) }
   },
 } satisfies ProjectionDefinition<'jubianPaidVideoIntent', State>
 
+const singleCandidateReference = /[这那]1?(?:个)?(?:镜|卡|包|段)/u
+const relativeProposalTarget = new RegExp('(?:' + deictic.source + ')'
+  + /\d*(?:张(?:分镜卡片?|卡片?)?|个?(?:视频包|分包|包)|集|个)?/.source, 'gu')
+
+function proposalEpisodePredicate(predicate: string) {
+  const scope = episodeOrder(predicate, 'limit')
+  if (!scope || scope.first !== scope.last || scope.only) return
+  const compact = operatorParts.groupsOf(predicate.replace(/\s*(#?\d+)\s*/gu, '$1'), true)
+  if (!compact) return
+  const [episode, extra] = compact.groups
+  if (episode?.unit === 'episode' && !extra && !episode.negative && episode.values.length === 1
+    && episode.values[0] === scope.first) return compact.rest
+}
+
+function proposedOutputFitsReference(clauses: readonly string[]) {
+  return clauses.every((clause) => {
+    const predicate = clause.replace(relativeProposalTarget, '◌').replace(singleCandidateReference, '◌')
+    if (predicate === clause || !operatorParts.production(predicate)) return true
+    const action = operatorParts.groupsOf(predicate, true)?.rest ?? proposalEpisodePredicate(predicate) ?? predicate
+    return operatorParts.completeProductPredicate(action)
+  })
+}
+
 function reviewProof(state: State, text: string, referenced: boolean, original: boolean, quoted = false) {
   const reviewed = reviewedSelection(text, quoted)
   const preparedOnly = original && state.reviewRequested === false
-  const review = preparedOnly ? reviewTargetsPreview(text) : boardContext.review.test(text)
+  const review = original && state.reviewRequested !== undefined ? reviewTargetsPreview(text) : boardContext.review.test(text)
   const requested = referenced && (state.displayRequested || state.presentationConflict || state.presentedPreviews?.length)
     || (referenced || text.includes('预览')) && (review || state.reviewRequested && reviewed)
   if (!(quoted ? reviewed : requested)) return
@@ -3272,6 +3635,12 @@ export const paidVideoIntent = {
             ...(proof ? { choice, ...proof } : {}) } }
         }
       }
+      if (text && next.prepared?.targets?.source === event.data.id && !next.prepared.choiceOnly && !order
+        && next.evidence?.source === event.data.id && !reviewTargetsPreview(text)
+        && previewGroupSelection(text, next.evidence, next.prepared.targets) === 'prepared'
+        && next.prepared.targets.slices.every(slice => slice.unit === 'pack' && slice.include.length && !slice.exclude.length)) {
+        next = { ...next, prepared: { ...next.prepared, perCard: true } }
+      }
       const boundary = next.boundary ?? (state.reviewRequested !== undefined ? liveTerms(next) : undefined)
       if (text && !order && boundary?.priorRound && !next.interrupted) {
         const round = boundary.priorRound
@@ -3282,9 +3651,20 @@ export const paidVideoIntent = {
           next = { ...next, boundaryPreviewGroup: { round, slices: state.prepared?.targets?.slices ?? boundary.slices,
             ...(choice ? { choice } : {}), ...reviewProof(state, text, true, true) } }
         }
+        const group = next.boundaryPreviewGroup
+        if (group && !group.reviewPaths && !group.choice && !state.reviewRequested && !state.board
+          && next.evidence?.source === event.data.id
+          && (group.selection === 'prepared' || state.prepared?.perCard && state.prepared.round === round)) {
+          const selection = previewGroupSelection(text, next.evidence, boundary)
+          next = { ...next, boundaryPreviewGroup: { ...group, selection } }
+        }
       }
       const redirect = text && videoProjectRedirect(text)
       if (redirect) next = { ...next, projectRedirect: { source: event.data.id, ...redirect } }
+      if (text && state.conditions?.exclude && !hasEstablishedScope(next) && sameFilterProject(state, next) && withdrawsExclusion(text)) {
+        const { include, order } = state.conditions
+        return { ...next, conditions: include || order ? { include, order } : undefined }
+      }
       if (!state.human && !state.inherited && !state.messageId && !state.interrupted && !state.paidScopeSeen
         && text && text.length <= 2048 && text.includes('预览') && !text.includes('付费')
         && next.evidence?.source === event.data.id && next.evidence.clauses.every(clause => !clause.objects.length)
@@ -3299,10 +3679,40 @@ export const paidVideoIntent = {
           || next.boundary?.choiceRound || next.boundary?.priorRound)
         const linked = reference && order?.mode === 'execute' && order.source === event.data.id && order.choice?.source === state.messageId
           && !order.objects.points.length && !order.terms.priorRound && !order.terms.choiceRound
-        const conditions = retainVideoConditions(text, event.data.id, next, related ? state.conditions : undefined,
-          turn?.existingOutput, linked ? reference : undefined)
-        if (conditions) next = { ...next, conditions }
+        let prior = related ? state.conditions : narrowedObjectConditions(state, next)
+        if (prior?.exclude?.episodes) {
+          const episodes = filterEpisodes(next)
+          const excluded = prior.exclude.episodes
+          if (!sameFilterProject(state, next) || episodes.length && !episodes.some(episode => excluded.includes(episode))) {
+            prior = { ...prior, exclude: undefined }
+          }
+        }
+        const conditions = retainVideoConditions(text, event.data.id, next, prior, turn?.existingOutput, linked ? reference : undefined)
+        if (conditions) next = { ...next, conditions: bindExcludedEpisodes(conditions, next) }
+        else if (state.choiceStep === 'selected' && state.prepared?.choiceOnly && state.prepared.round === state.messageId
+          && state.grantId === state.messageId && !state.interrupted && !state.paidScopeSeen && !next.interrupted && !next.clarify
+          && !state.conditions && !state.projectRedirect && !state.stoppedOrder && !state.previewApproval && !state.inherited
+          && order?.mode === 'select' && !order.mention && !order.inquiry && !order.objects.counts.length
+          && order.source === event.data.id && next.grantId === order.source && singlePackLabel(order.objects.points)) {
+          next = { ...next, choiceStep: 'selected' }
+        }
+      } else if (text && !next.projectRedirect && next.evidence?.source === event.data.id
+        && (!next.interrupted || hasEstablishedScope(state))) {
+        const pending = retainVideoConditions(text, event.data.id, next)
+        if (pending?.exclude && !pending.include && !pending.order) {
+          const [clause, extra] = next.evidence.clauses
+          if (clause && !extra && !clause.objects.length && clause.roles.length === 1 && clause.roles[0] === 'restriction'
+            && !next.interrupted && !state.interrupted && !state.pausedBudget && !state.clarify && !state.stoppedOrder
+            && sameFilterProject(state, next) && hasEstablishedScope(state)) {
+            const conditions = bindExcludedEpisodes({ ...state.conditions, exclude: pending.exclude }, state)
+            if (conditions.exclude?.episodes) return { ...state, conditions }
+          }
+          const conditions = bindExcludedEpisodes(pending, next)
+          if (conditions.exclude?.episodes) next = { ...next, conditions }
+        }
       }
+      if (!hasEstablishedScope(next) && !next.conditions?.exclude && state.conditions?.exclude?.episodes
+        && sameFilterProject(state, next)) next = { ...next, conditions: { ...next.conditions, exclude: state.conditions.exclude } }
     }
     if (humanTurn && next.messageId === event.data.id && !next.interrupted && hasEstablishedScope(next)) {
       const [part, extra] = event.data.content
@@ -3321,9 +3731,13 @@ export const paidVideoIntent = {
     }
     const scoped = !next.paidScopeSeen && !hasEstablishedScope(next) && (state.paidScopeSeen || hasEstablishedScope(state))
       ? { ...next, paidScopeSeen: true as const } : next
-    const stopped = humanTurn && scoped.stoppedOrder && hasEstablishedScope(scoped)
-      ? { ...scoped, stoppedOrder: undefined } : humanTurn && scoped.stoppedOrder
-        ? { ...scoped, grantId: null, interrupted: true, clarify: false, clarifyCount: null } : scoped
+    let stopped = scoped
+    if (humanTurn && scoped.stoppedOrder) {
+      if (hasEstablishedScope(scoped)) {
+        const { stoppedOrder: _stop, ...active } = scoped
+        stopped = active
+      } else stopped = { ...scoped, grantId: null, interrupted: true, clarify: false, clarifyCount: null }
+    }
     const fenced = !stopped.pausedBudget && !hasEstablishedScope(stopped) && hasSpendLimit(state) && humanTurn
       ? { ...stopped, pausedBudget: true as const, interrupted: true } : stopped
     if (event.type !== 'user/message' || event.data.source.kind !== 'user' || 'principal' in event.data.source
@@ -3410,6 +3824,13 @@ export interface VideoPaymentTarget {
     source: string
     operation: 'generate' | 'fill_missing'
     match?: BoardMatch | undefined
+    object?: {
+      id: number
+      digest: string
+      excluded?: readonly number[]
+      inspected: (row: Record<string, unknown>, parents: Record<string, unknown>[]) => void
+      current: () => Promise<boolean>
+    }
     trial?: {
       ledger: Pick<JubianLedger, 'root' | 'find'>
       rows: readonly Record<string, unknown>[]
@@ -3683,11 +4104,62 @@ function previewRound(root: string, session: string, round: string): string {
   return join(root, 'video-prepared-receipts', createHash('sha256').update(JSON.stringify([session, round])).digest('hex'))
 }
 
+function pendingPreparation(root: string, group: string): string {
+  return join(root, 'video-prepared-' + basename(group) + '.pending')
+}
+
 const roundPreviewMember = z.strictObject({ directory: z.string().min(1), project: z.number().int().positive(),
   card: z.number().int().positive(), key: z.string().min(1), episode: z.number().int().positive().nullable(),
-  pack: z.number().int().positive().optional() })
+  pack: z.number().int().positive().optional(), revision: z.string().regex(/^[0-9a-f]{64}$/u).optional() })
 
 type RoundPreviewMember = z.infer<typeof roundPreviewMember>
+
+const previewGroupPointer = z.tuple([z.string(), z.string().min(1).brand<'PreviewReceiptKey'>()])
+
+type CurrentPreviewGroupMember = VideoPaymentTarget & { storyboardId: number; key: z.infer<typeof previewGroupPointer>[1] }
+
+const previewCursor = z.strictObject({ pointer: z.string(), changes: z.number().int().nonnegative(), revision: z.uuid() })
+
+function previewRecord(file: string) {
+  const entry = lstatSync(file, { throwIfNoEntry: false })
+  if (!entry) return
+  if (!entry.isFile()) throw new Error('Invalid preview receipt')
+  return readFileSync(file, 'utf8')
+}
+
+function previewVersion(pointer: string) {
+  const saved = previewRecord(pointer + '.cursor')
+  return saved === undefined ? undefined : previewCursor.parse(JSON.parse(saved))
+}
+
+function advancePreview(pointer: string, value: string) {
+  const previous = previewRecord(pointer)
+  const cursor = previewVersion(pointer)
+  if (cursor?.pointer === value && previous === value) return fileIdentity(JSON.stringify(cursor))
+  const changes = cursor ? cursor.changes + 1 : Number(previous !== undefined && previous !== value)
+  const next = JSON.stringify({ pointer: value, changes, revision: randomUUID() })
+  writeFileSync(pointer + '.cursor', next, { mode: 0o600, flush: true })
+  writeFileSync(pointer, value, { mode: 0o600 })
+  return fileIdentity(next)
+}
+
+function preparedWindow(root: string, owner: string, round: string, group: string) {
+  const contents = previewRecord(group + '.window')
+  const seal = previewRecord(group + '.seal')
+  if (contents === undefined && seal === undefined) return
+  if (!contents?.endsWith('\n')) throw new Error('Incomplete preparation record')
+  const index = new Map<string, RoundPreviewMember>()
+  let digest = ''
+  for (const line of contents.slice(0, -1).split('\n')) {
+    const member = roundPreviewMember.parse(JSON.parse(line))
+    if (!member.revision) throw new Error('Missing preparation revision')
+    digest = fileIdentity(digest + line)
+    const file = receiptPath(root, owner, round, { scriptId: member.project, storyboardId: member.card, key: member.key })
+    index.set(basename(file), member)
+  }
+  if (digest !== seal) throw new Error('Unverified preparation index')
+  return index
+}
 
 /**
  * Validate a count against the complete preview group, even when the proposal contains only one card.
@@ -3699,31 +4171,54 @@ type RoundPreviewMember = z.infer<typeof roundPreviewMember>
  */
 export async function hasPreviewGroup(root: string, match: BoardMatch, directory: string, context?: {
   rows: readonly Record<string, unknown>[]
-  current: (target: VideoPaymentTarget) => Promise<boolean>
+  current: (target: CurrentPreviewGroupMember) => Promise<boolean>
+  prepared?: { slices: NonNullable<State['boundaryPreviewGroup']>['slices']; targets: readonly number[] }
 }): Promise<boolean> {
   const { project, priorRound } = match.boundary
   if (!project || !priorRound || !match.receiptCards?.length) return false
   const projectDir = realpathSync.native(directory)
   const shown = match.reviewPaths && new Set(match.reviewPaths)
   const others = new Map(match.otherReviews?.map(row => [row.id, row]))
-  const cards = match.receiptCards
+  const group = previewRound(root, match.owner, priorRound)
+  let originals: ReturnType<typeof preparedWindow>
+  try {
+    const active = previewRound(root, match.owner, match.boundary.source)
+    if (lstatSync(pendingPreparation(root, active), { throwIfNoEntry: false })
+      || lstatSync(pendingPreparation(root, group), { throwIfNoEntry: false })) return false
+    originals = preparedWindow(root, match.owner, priorRound, group)
+  } catch { return false }
+  let cards = match.receiptCards
+  const selection = context?.prepared
+  if (originals && selection && !shown && match.priceLink === undefined) {
+    const selected = new Set<number>()
+    for (const member of originals.values()) {
+      const chosen = selection.slices.some(slice => slice.episode === member.episode
+        && member.pack !== undefined && slice.include.includes(member.pack))
+      if (chosen !== cards.includes(member.card)) return false
+      if (chosen) selected.add(member.card)
+    }
+    if (!selected.size || selection.targets.some(id => !selected.has(id))) return false
+    cards = [...selected]
+  }
   if (shown && shown.size !== (match.otherEpisodesOnly ? 0 : cards.length) + others.size) return false
-  const expected = new Map<string, VideoPaymentTarget>()
+  const expected = new Map<string, CurrentPreviewGroupMember>()
   const members = new Map<number, RoundPreviewMember>()
   for (const storyboardId of cards) {
     const path = latestPreview(root, match.owner, project, storyboardId)
-    const record = await readFile(path, 'utf8').then<unknown>(value => JSON.parse(value)).catch(() => null)
-    if (!Array.isArray(record) || record.length !== 2 || record[0] !== projectDir || typeof record[1] !== 'string') return false
-    const file = receiptPath(root, match.owner, priorRound, { scriptId: project, storyboardId, key: record[1] })
+    const data = await readFile(path, 'utf8').then<unknown>(value => JSON.parse(value)).catch(() => null)
+    const record = previewGroupPointer.safeParse(data)
+    if (!record.success || record.data[0] !== projectDir) return false
+    const [, key] = record.data
+    const file = receiptPath(root, match.owner, priorRound, { scriptId: project, storyboardId, key })
     if (await readFile(file, 'utf8').catch(() => null) !== 'prepared') return false
-    expected.set(basename(file), { projectDir, scriptId: project, storyboardId, key: record[1], episode: null })
+    expected.set(basename(file), { projectDir, scriptId: project, storyboardId, key, episode: null })
     if (shown && !match.otherEpisodesOnly) {
-      const preview = join(projectDir, 'video_tasks', `storyboard-${storyboardId}-${record[1].slice(0, 12)}.storyboard-native.prepared.json`)
+      const preview = join(projectDir, 'video_tasks', `storyboard-${storyboardId}-${key.slice(0, 12)}.storyboard-native.prepared.json`)
       if (!shown.delete(preview)) return false
       try {
         if (realpathSync.native(preview) !== preview || !lstatSync(preview).isFile()) return false
         const frozen = validateNativeVideoPreview(JSON.parse(await readFile(preview, 'utf8')))
-        if (frozen.scriptId !== project || frozen.storyboardId !== storyboardId || frozen.idempotencyKey !== record[1]) return false
+        if (frozen.scriptId !== project || frozen.storyboardId !== storyboardId || frozen.idempotencyKey !== key) return false
       } catch { return false }
     }
   }
@@ -3743,7 +4238,6 @@ export async function hasPreviewGroup(root: string, match: BoardMatch, directory
       shown.delete(preview)
     } catch { return false }
   }
-  const group = previewRound(root, match.owner, priorRound)
   let entries: string[]
   try { entries = await readdir(group) } catch (error) {
     if (!match.priceLink || !error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') return false
@@ -3751,18 +4245,24 @@ export async function hasPreviewGroup(root: string, match: BoardMatch, directory
   }
   const legacy = new Set<string>()
   const extras: RoundPreviewMember[] = []
+  if (originals && (originals.size !== entries.length || entries.some(name => !originals.has(name)))) return false
   if (entries.length || !match.priceLink) {
     if ([...expected.keys()].some(name => !entries.includes(name))) return false
     for (const name of entries) {
       const path = join(group, name)
       if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return false
       const content = await readFile(path, 'utf8').catch(() => null)
+      const original = originals?.get(name)
+      if (original && (original.directory !== projectDir || original.project !== project
+        || await readFile(join(dirname(group), name), 'utf8').catch(() => null) !== 'prepared')) return false
       if (content === '') {
+        if (selection && cards.length !== match.receiptCards.length) return false
         if (!expected.has(name)) legacy.add(name)
         continue
       }
       try {
         const member = roundPreviewMember.parse(JSON.parse(content ?? 'null'))
+        if (original ? JSON.stringify(original) !== JSON.stringify(member) : member.revision !== undefined) return false
         if (member.project !== project || member.directory !== projectDir
           || basename(receiptPath(root, match.owner, priorRound,
             { scriptId: member.project, storyboardId: member.card, key: member.key })) !== name) return false
@@ -3808,7 +4308,7 @@ export async function hasPreviewGroup(root: string, match: BoardMatch, directory
     }
   }
   if (context) for (const target of expected.values()) {
-    if (target.storyboardId === undefined || target.key === undefined || members.has(target.storyboardId)) continue
+    if (members.has(target.storyboardId)) continue
     const row = context.rows.find(current => Number(current.id) === target.storyboardId)
     if (!row) return false
     const pack = inventoryVideoPack(row.storyboardName).pack
@@ -3820,6 +4320,15 @@ export async function hasPreviewGroup(root: string, match: BoardMatch, directory
     || [...members.values()].some(original => original.episode === member.episode
       && (original.pack === undefined || member.pack === undefined || original.pack === member.pack)))) return false
   if (context) for (const target of expected.values()) if (!await context.current(target)) return false
+  try {
+    for (const [name, target] of expected) {
+      const pointer = latestPreview(root, match.owner, project, target.storyboardId)
+      const value = JSON.stringify([projectDir, target.key])
+      const cursor = previewVersion(pointer)
+      if (previewRecord(pointer) !== value || cursor && cursor.pointer !== value
+        || (originals ? !cursor || fileIdentity(JSON.stringify(cursor)) !== originals.get(name)?.revision : cursor?.changes)) return false
+    }
+  } catch { return false }
   return true
 }
 
@@ -3936,26 +4445,38 @@ export function preparedVideoRecorder(ctx: Context, projection: IntentReader | u
     for (const { actor, initial } of scopes) {
       if (!initial.messageId || !initial.cwd || pendingOperator(actor)
         || projection.stateOf(actor.session).messageId !== initial.messageId) continue
-      const path = receiptPath(root, actor.id, initial.messageId, target)
+      const group = previewRound(root, actor.id, initial.messageId)
+      const pending = pendingPreparation(root, group)
       try {
+        mkdirSync(root, { recursive: true })
+        if (!target.storyboardId || !target.key) throw new Error('Incomplete native preview')
+        const path = receiptPath(root, actor.id, initial.messageId, target)
+        const directory = realpathSync.native(target.projectDir)
+        const local = sameVideoProjectDirectory(initial.cwd, target.projectDir)
+        if (local) writeFileSync(pending, basename(path), { flag: 'wx', mode: 0o600, flush: true })
         mkdirSync(dirname(path), { recursive: true })
-        if (target.storyboardId && target.key) {
-          const pointer = [realpathSync.native(target.projectDir), target.key]
-          writeFileSync(latestPreview(root, actor.id, target.scriptId, target.storyboardId), JSON.stringify(pointer), { mode: 0o600 })
-        }
-        if (sameVideoProjectDirectory(initial.cwd, target.projectDir)) {
-          if (target.storyboardId && target.key) {
-            const group = previewRound(root, actor.id, initial.messageId)
+        const pointer = latestPreview(root, actor.id, target.scriptId, target.storyboardId)
+        const revision = advancePreview(pointer, JSON.stringify([directory, target.key]))
+        if (local) {
+          const member: RoundPreviewMember = { directory, project: target.scriptId,
+            card: target.storyboardId, key: target.key, episode: target.episode, pack: target.pack, revision }
+          const record = JSON.stringify(member)
+          const file = join(group, basename(path))
+          if (previewRecord(file) !== record) {
+            const seal = fileIdentity((previewRecord(group + '.seal') ?? '') + record)
+            appendFileSync(group + '.window', record + '\n', { mode: 0o600, flush: true })
+            writeFileSync(group + '.seal', seal, { mode: 0o600, flush: true })
             mkdirSync(group, { recursive: true })
-            const member: RoundPreviewMember = { directory: realpathSync.native(target.projectDir), project: target.scriptId,
-              card: target.storyboardId, key: target.key, episode: target.episode,
-              ...(target.pack === undefined ? {} : { pack: target.pack }) }
-            writeFileSync(join(group, basename(path)), JSON.stringify(member), { mode: 0o600 })
+            writeFileSync(file, record, { mode: 0o600 })
           }
           writeFileSync(path, 'prepared', { mode: 0o600 })
+          unlinkSync(pending)
           if (actor === agent && initial.board?.inquiry === 'quote' && initial.board.source === initial.messageId) quote = true
         }
-      } catch { warnings.add('预览已保留；本机未能保存本轮预览回执。按原键只读核对原单与预览记录，不补写授权。') }
+      } catch {
+        warnings.add('预览已保留；本机未能保存本轮预览回执。按原键只读核对原单与预览记录，不补写授权。')
+        try { writeFileSync(pending, 'unknown', { flag: 'wx', mode: 0o600, flush: true }) } catch { continue }
+      }
     }
     return quote
   }
@@ -3968,9 +4489,10 @@ async function verifiedTrial(state: State, identity: string, target: VideoPaymen
     || !target.pack || !state.board || target.pack !== previewChoice(state.board.objects)?.pack) return false
   const original = resolveBoard(origin, identity, target.scriptId, trial.rows)
   const slice = original?.boundary.slices[0]
-  const priorId = original?.inventory[0]?.[(slice?.include[0] ?? 0) - 1]
+  const position = slice?.include[0]
+  const priorId = position && original?.inventory[0]?.[position - 1]
   const pack = previewChoice(origin.objects)?.pack
-  if (!priorId || !pack || slice?.episode !== target.episode || (target.pack === pack) !== (target.storyboardId === priorId)) return false
+  if (!priorId || !pack || slice.episode !== target.episode || (target.pack === pack) !== (target.storyboardId === priorId)) return false
   const root = trial.ledger.root
   const { choiceRound, ...terms } = origin.terms
   const instructions = choiceRound ? [origin, { ...origin, source: choiceRound, terms }] : [origin]
@@ -4033,13 +4555,15 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     return fence
   }
   const assignmentFence = await readFence()
+  const object = target.checkedAction?.object
+  if (object && !await object.current()) throw new VideoConditionError('object_filter_unverified')
   const permits = (state: State) => {
     if (!state.cwd
       || wrongRedirectedProject(state, target.scriptId)
       || state.requireOriginalProject && !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
       || (state.excluded.length && (target.episode === null || state.excluded.includes(target.episode)))) return false
-    if (state.conditions) assertVideoConditions(state, target)
+    if (state.conditions || state.boundary?.exclusion || object?.excluded) assertVideoConditions(state, target)
     if (state.boundary?.source === state.messageId) {
       if (state.board && (state.boundary.project !== target.scriptId || !target.checkedAction?.match)) return false
       const selection = state.boundary.slices.find(row => row.episode === target.episode)
@@ -4217,38 +4741,35 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
     const key = createHash('sha256').update(JSON.stringify([identity, state.grantId])).digest('hex')
     const folder = join(ledgerRoot, 'video-intent-projects'), path = join(folder, key + '.json')
+    const unreadable = () => new JubianError('JUBIAN_LEDGER_INTEGRITY', '无法读取项目制作授权目录。保留原预览和原键，先只读核对原单。')
+    const missing = (error: unknown) => {
+      signal.throwIfAborted()
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+      throw unreadable()
+    }
+    const readPin = async (file: string) => {
+      const value = await readFile(file, 'utf8').catch(missing)
+      if (value === undefined && (await stat(folder).catch(missing))?.isDirectory() === false) throw unreadable()
+      return value
+    }
     if (state.grant?.kind === 'episodes' && target.pack && target.key && target.storyboardId) {
       const slot = join(folder, key + '.' + String(target.episode) + '.' + String(target.pack))
       const frozen = JSON.stringify([target.scriptId, target.storyboardId, target.key])
-      try {
-        if (await readFile(slot, 'utf8') !== frozen) throw new JubianError('INVALID_ARGUMENT',
-          '同一集包已有其他分镜卡或预览指纹占用，请先查原单。不会自动提交同名替代卡或换键重发。')
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-        if (persist && target.reservation) {
-          await mkdir(folder, { recursive: true })
-          await writeFileAtomic(slot, frozen, { mode: 0o600 })
-        }
+      const prior = await readPin(slot)
+      if (prior !== undefined && prior !== frozen) throw new JubianError('INVALID_ARGUMENT',
+        '同一集包已有其他分镜卡或预览指纹占用，请先查原单。不会自动提交同名替代卡或换键重发。')
+      if (prior === undefined && persist && target.reservation) {
+        await mkdir(folder, { recursive: true })
+        await writeFileAtomic(slot, frozen, { mode: 0o600 })
       }
     }
     const checkBinding = async () => {
-      try {
-        if (Number(await readFile(path, 'utf8')) !== target.scriptId) {
-          throw new JubianError('INVALID_ARGUMENT', '项目绑定已改变，原制作指令仅适用于原项目。')
-        }
-      } catch (error) {
-        if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
-        return false
-      }
+      const binding = await readPin(path)
+      if (binding === undefined) return false
+      if (Number(binding) !== target.scriptId) throw new JubianError('INVALID_ARGUMENT', '项目绑定已改变，原制作指令仅适用于原项目。')
       return true
     }
-    if (!persist) {
-      // Windows may report ENOENT for a child of a regular file. A damaged ledger is not a new binding.
-      if (statSync(folder, { throwIfNoEntry: false })?.isDirectory() === false) throw new Error('无法读取项目制作授权目录。')
-      await checkBinding()
-      return
-    }
-    if (await checkBinding()) return
+    if (await checkBinding() || !persist) return
     await mkdir(folder, { recursive: true })
     await withFileLock(path, async () => {
       if (!await checkBinding()) await writeFileAtomic(path, String(target.scriptId), { mode: 0o600 })
@@ -4270,9 +4791,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
     const approved = scopes()
     if (approved.length) {
-      const verifyReference = async (actor: Agent, state: State) => {
-        const sequence = state.boundary?.menuReferenceSeq
-        if (sequence === undefined) return
+      const verifyReference = async (actor: Agent, sequence: number) => {
         const service = ctx.get('jubianVideoSelection')
         const choice = service?.selectionFor(actor.session)
         if (actor !== agent || !choice || choice.modelId !== target.model?.modelId
@@ -4282,7 +4801,8 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         }
       }
       for (const { actor, state } of approved) {
-        if (state.boundary?.menuReferenceSeq !== undefined) await verifyReference(actor, state)
+        const sequence = state.boundary?.menuReferenceSeq
+        if (sequence !== undefined) await verifyReference(actor, sequence)
         if (actor !== agent && (state.board?.reviewPaths || state.boundaryPreviewGroup?.reviewPaths
           || state.grant?.kind === 'prepared' && state.grant.presented)) {
           throw new JubianError('INVALID_ARGUMENT', previewPresentationRequired)
@@ -4293,7 +4813,10 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         await assertSerialEpisode(ctx, actor, state, target, signal)
         await pin(actor.id, state)
       }
-      for (const { actor, state } of approved) if (state.boundary?.menuReferenceSeq !== undefined) await verifyReference(actor, state)
+      for (const { actor, state } of approved) {
+        const sequence = state.boundary?.menuReferenceSeq
+        if (sequence !== undefined) await verifyReference(actor, sequence)
+      }
       signal.throwIfAborted()
       const freshFence = await readFence()
       if (JSON.stringify(freshFence) !== JSON.stringify(assignmentFence)) {

@@ -37,6 +37,8 @@ import { configurationFixture } from '../../../settings/settings/tests/configura
 import * as Jubian from '../src/index.ts'
 import { paidVideoIntent, assertPaidVideoIntent } from '../src/video-intent.ts'
 import * as scopeEvidence from '../src/video-intent.ts'
+import { boardContext } from '../src/board-context.ts'
+import { progressAside } from '../src/progress-aside.ts'
 import { checkActionBudget, checkedVideoActions } from '../src/video-actions.ts'
 import { boardMention } from '../src/board-intent.ts'
 import * as exposure from '../src/request-exposure.ts'
@@ -184,12 +186,15 @@ async function host(options: {
   canvasRows?: Record<number, Record<string, unknown>>
   canvasRemainder?: Record<string, unknown>[]
   episodeInventory?: { id: number; episodeCount: number }[]
+  providerTaskRows?: ReadonlyMap<number, Record<string, unknown>>
+  incompleteTaskInventory?: boolean
   sourceEpisodes?: number
   scriptReadback?: { id: number; scriptName: string }
   projectTitle?: string
   upscaleAllowanceReview?: boolean
   restorable?: boolean
   coordinated?: boolean
+  persistAttachments?: boolean
 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
   const project = options.nestedProject === 'managed' ? join(root, 'short-drama', 'projects', 'current-project')
@@ -226,6 +231,9 @@ async function host(options: {
     let data: unknown
     if (path === '/admin/aigc/video/task/42') data = { id: 42, scriptId, episodeCount: 9, taskType: 1, taskStatus: 'failed', realCost: '0.0' }
     else if (path === '/admin/aigc/video/task/47') data = historicalTasks[0]
+    else if (path.startsWith('/admin/aigc/video/task/') && options.providerTaskRows?.has(Number(path.split('/').at(-1)))) {
+      data = options.providerTaskRows.get(Number(path.split('/').at(-1)))
+    }
     else if (path === `/aigc/script/${scriptId}` && options.scriptReadback) data = options.scriptReadback
     else if (path === '/aigc/episode/list' && options.episodeInventory) {
       data = { total: options.episodeInventory.length, rows: options.episodeInventory }
@@ -279,7 +287,7 @@ async function host(options: {
     else if (path === '/admin/aigc/video/task/list') {
       const rows = options.upscaleAllowanceReview && params?.get('taskType') === '20'
         ? historicalTasks.filter(task => task['taskType'] === 20) : historicalTasks
-      data = { total: rows.length, rows }
+      data = options.incompleteTaskInventory ? { rows } : { total: rows.length, rows }
     }
     else throw new Error(`Unexpected offline route: ${method} ${path}`)
     return Response.json({ code: 200, data })
@@ -363,6 +371,10 @@ async function host(options: {
   resources.ctx = configured.ctx
   const current = configured.ctx
   for (const entry of current.loader.entries()) await entry.fiber?.await()
+  if (options.persistAttachments) {
+    const { default: LocalAttachmentStore } = await import('../../../attachment/attachment-local/src/index.ts')
+    await current.plugin(LocalAttachmentStore, { dshHome: root })
+  }
   current.llm.registerAdapter(['mock'], new MockAdapter(options.responses ?? Array.from({ length: 4 }, () => textResponse('Keep the original operation.')),
     options.reasoningEffort === undefined ? undefined : { efforts: [{ id: options.reasoningEffort, name: 'High' }] }))
   await current.plugin(LocalFileSystem, { cwd: root })
@@ -412,8 +424,10 @@ async function host(options: {
   }
   if (options.coordinated) {
     const profileRoot = process.env.MED_ROOT
-    if (!profileRoot) throw new Error('Missing isolation root')
-    const rows = parseYaml(await readFile(join(profileRoot, 'profile', 'defaults.cordis.patch.yml'), 'utf8')) as {
+    const profilePath = profileRoot
+      ? join(profileRoot, 'profile', 'defaults.cordis.patch.yml')
+      : fileURLToPath(new URL('../../../../apps/desktop-host/config/defaults.cordis.patch.yml', import.meta.url))
+    const rows = parseYaml(await readFile(profilePath, 'utf8')) as {
       insert?: { id: string; name: string; config?: CoordinatorConfig }[]
     }[]
     const row = rows.flatMap(entry => entry.insert ?? []).find(entry => entry.id === 'muse-session-coordinator')
@@ -893,9 +907,34 @@ it('submits each of the fifty explicitly requested source episodes once and leav
   }
 }, fullSeriesTimeout)
 
-it('executes a trial, recovers its original receipt and switches only one pack without asking for a password', async () => {
+it('keeps a trial without inventory, actions or estimates read-only after a progress question', async () => {
   const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true,
     humanRequest: '先生成ep9-p1给我看看', sharedCanvas: true, videoBatchMaxItems: 3 })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const previews = []
+  for (const id of [1, 2, 201]) previews.push(await freezeForSubmit(fixture, id))
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '进度怎么样？' }] }))
+  await fixture.agent.whenIdle()
+  const result = await fixture.invoke({ method: 'check_video_scope', video_previews: previews })
+  expect(result.value).toMatchObject({ status: 'needs_inventory', put_sent: false,
+    required_fields: ['actions', 'estimated_cost_cny', 'estimate_basis'],
+    scope_recovery: { reason: 'actions_missing', grants_approval: false, clarification: 'none_from_this_result' } })
+  expect(result.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('executes a trial, recovers its original receipt and switches only one pack without asking for a password', async () => {
+  const minuteRate = () => 7.5
+  const fixture = await host({ requireVideoIntent: true, recorded: false, loopback: true,
+    humanRequest: '先生成ep9-p1给我看看', sharedCanvas: true, videoBatchMaxItems: 3, minuteRate,
+    canvasTitles: { 1: 'EP09-P1', 2: 'EP09-P2', 201: 'EP26-P1' },
+    placements: { 1: { episodeId: 9, episodeCount: 9, sortOrder: 1 }, 2: { episodeId: 9, episodeCount: 9, sortOrder: 2 },
+      201: { episodeId: 26, episodeCount: 26, sortOrder: 1 } } })
+  Object.assign(fixture.board, { episodeCount: 9 })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
   const say = async (text: string) => {
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
     await fixture.agent.whenIdle()
@@ -903,23 +942,61 @@ it('executes a trial, recovers its original receipt and switches only one pack w
   const one = await freezeForSubmit(fixture, 1)
   const two = await freezeForSubmit(fixture, 2)
   const next = await freezeForSubmit(fixture, 201)
-  const submit = (item: typeof one) => fixture.invoke({ method: 'submit_video', ...item })
-  const scopes = async () => (await fixture.invoke({ method: 'check_video_scope', video_previews: [one, two, next] })).value
+  const cards = await nativeVideo.readVideoBatchPreviews([one, two, next], 3)
+  expect(cards.map(card => card.preview.storyboardId)).toEqual([1, 2, 201])
+  for (const card of cards) {
+    expect(JSON.parse(String(card.preview.payload.modelConfig))).toMatchObject({
+      standardId: 11, videoStandardId: 91, duration: 8, genNum: 1, resolution: '720p', ratio: '9:16' })
+  }
+  const quote = { estimated_cost_cny: (minuteRate() * 8 / 60).toFixed(2), estimate_basis: `目录标准 11/91，${minuteRate()}元/分钟，8秒` }
+  const check = async (item: typeof one, id: number) => {
+    const result = await fixture.invoke({ method: 'check_video_scope', video_previews: [{ ...item, ...quote }],
+      actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [id] } })
+    return result.value as { actions?: { checked_ref?: string }; items: { status: string }[] }
+  }
+  const scopes = async () => {
+    const results = [await check(one, 1), await check(two, 2), await check(next, 201)]
+    for (const result of results) {
+      if (result.items[0]?.status === 'covered') expect(result.actions?.checked_ref).toBeDefined()
+      else expect(result.actions).toBeUndefined()
+    }
+    return { items: results.flatMap(result => result.items), actions: results.map(result => result.actions) }
+  }
+  const submit = (item: typeof one, actions: unknown, amount = quote.estimated_cost_cny) =>
+    fixture.invoke({ method: 'submit_video', ...item, ...quote, estimated_cost_cny: amount, actions })
   await say('进度怎么样？')
-  expect(await scopes()).toMatchObject({ items: [{ status: 'covered' }, { status: 'not_covered' }, { status: 'not_covered' }] })
-  expect((await submit(two)).isError).toBe(true)
+  const initial = await scopes()
+  expect(initial).toMatchObject({ items: [{ status: 'covered' }, { status: 'not_covered' }, { status: 'not_covered' }] })
+  expect((await submit(two, initial.actions[0])).isError).toBe(true)
+  expect((await submit(next, initial.actions[0])).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
   await say('生成剧变项目 2708 的 EP09-P01（storyboard 1），按现有预览与指纹提交，只做这一条')
-  expect((await submit(one)).isError).toBe(false)
+  const first = await check(one, 1)
+  expect(first.actions?.checked_ref).toBeDefined()
+  const accepted = await submit(one, first.actions)
+  expect(accepted.isError).toBe(false)
+  expect(accepted.value).toMatchObject({ put_sent: true, idempotency_key: one.idempotency_key })
   await say('再重试一次')
-  await submit(one)
+  const retry = await check(one, 1)
+  expect(retry.actions?.checked_ref).toBeDefined()
+  expect((await submit(one, retry.actions)).value).toMatchObject({ replayed: true, put_sent: false, idempotency_key: one.idempotency_key })
   expect(fixture.paidWrites).toEqual([1])
   await say('换 EP09-P02')
-  expect(await scopes()).toMatchObject({ items: [{ status: 'not_covered' }, { status: 'covered' }, { status: 'not_covered' }] })
-  expect((await submit(two)).isError).toBe(false)
+  const switched = await scopes()
+  expect(switched).toMatchObject({ items: [{ status: 'not_covered' }, { status: 'covered' }, { status: 'not_covered' }] })
+  expect(switched.actions[1]?.checked_ref).not.toEqual(first.actions?.checked_ref)
+  await submit(two, first.actions)
+  await submit(two, switched.actions[1], '1.01')
+  expect(fixture.paidWrites).toEqual([1])
+  const second = await submit(two, switched.actions[1])
+  expect(second.isError).toBe(false)
+  expect(second.value).toMatchObject({ put_sent: true, idempotency_key: two.idempotency_key })
   await say('先暂停')
   await say('继续')
   expect(await scopes()).toMatchObject({ items: [{ status: 'not_covered' }, { status: 'not_covered' }, { status: 'not_covered' }] })
+  await submit(next, switched.actions[1])
   expect(fixture.paidWrites).toEqual([1, 2])
+  expect(ask).not.toHaveBeenCalled()
 }, 60_000)
 
 it('bounds a compound order under the ledger lock without changing the project budget', async () => {
@@ -1576,6 +1653,23 @@ it.each(['submit_video', 'submit_video_batch'] as const)('MED-232 requires free 
   expect((await submit(latest)).isError).toBe(false)
   expect(fixture.requests.filter(request => request.method === 'PUT')).toHaveLength(1)
   expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-434 refuses a checked preview when a credential change cannot be persisted', async () => {
+  const fixture = await host({ ...selectedPackCanvas, humanRequest: selectedPackDispatch })
+  const preview = { ...await freezeForSubmit(fixture, 202), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
+  const proposal = { operation: 'generate', script_id: fixture.board.scriptId, include: [202] }
+  const checked = await fixture.invoke({ method: 'check_video_scope', ...preview, actions: proposal })
+  expect(checked.value).toHaveProperty('actions.checked_ref')
+  await mkdir(join(fixture.ledger.root, 'video-order-context'))
+  const { credentialRef } = await import('@deepseek-ai/dsh-credentials')
+  const { JUBIAN_TOKEN_REF } = await import('@deepseek-ai/dsh-jubian')
+  fixture.ctx.emit('credentials/reference-updated', credentialRef(JUBIAN_TOKEN_REF))
+  const submit = await fixture.invoke({ method: 'submit_video', ...preview, actions: (checked.value as { actions: unknown }).actions })
+  expect(submit.isError).toBe(true)
+  expect(JSON.stringify(submit.content)).toContain('结算配置变更记录无法核实')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
 })
 
 it.each([
@@ -2411,7 +2505,7 @@ const nestedEmptyCanvasRow = {
 
 async function defaultCanvasFixture(start: number, placeholder: Record<string, unknown> = emptyCanvasRow,
   humanRequest = '请按剧本生成第1集的视频，不重复下单。', authored: Record<string, unknown> = {},
-  canvasRemainder?: Record<string, unknown>[]) {
+  canvasRemainder?: Record<string, unknown>[], incompleteTaskInventory = false) {
   const fixture = await host({ ...scopeCanvas, videoBatchMaxItems: 4, referenceModel: true, humanRequest,
     canvasEpisode: { episodeId: 301, episodeCount: 1 },
     canvasTitles: { 201: 'EP01-P1', 202: 'EP01-P2', 203: 'EP01-P3', 204: 'EP01-P4',
@@ -2427,7 +2521,7 @@ async function defaultCanvasFixture(start: number, placeholder: Record<string, u
       208: { episodeId: 301, episodeCount: 1, sortOrder: 4 },
     }, canvasRows: { 204: authored, 205: placeholder, 206: { ...emptyCanvasRow, videoSubTaskList: undefined },
       207: { ...emptyCanvasRow, modelConfig: null, prompt: null }, 208: emptyCanvasRow },
-    ...(canvasRemainder ? { canvasRemainder } : {}) })
+    incompleteTaskInventory, ...(canvasRemainder ? { canvasRemainder } : {}) })
   const item = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.50', estimate_basis: 'fixture' }
   const inspect = () => fixture.invoke({ method: 'check_video_scope', ...item,
     actions: { script_id: fixture.board.scriptId, operation: 'fill_missing', include: [201] } })
@@ -2450,6 +2544,15 @@ it('MED-054 R2 accepts omitted top-level fields only with explicit empty model f
   const check = await inspect()
   expect(check.value, JSON.stringify(check.value ?? check.content)).toHaveProperty('actions.checked_ref')
   expect(fixture.paidWrites).toEqual([])
+})
+
+it('MED-434 does not infer unused placeholders from an incomplete provider history', async () => {
+  const { fixture, inspect } = await defaultCanvasFixture(0, emptyCanvasRow, undefined, {}, undefined, true)
+  const result = await inspect()
+  expect(result.value).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.requests.some(request => request.path === '/admin/aigc/video/task/list')).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
 })
 
 it.each([
@@ -2621,15 +2724,70 @@ it.each([
   expect(ask).not.toHaveBeenCalled()
 })
 
-it('MED-045 keeps an existing exact-preview question distinct from paid approval', async () => {
+it('MED-045 generates only the requested source cards before a separate upscale', async () => {
   const { fixture, say, check, submit, ask } = await postProductionFixture()
   await say('生成第7集视频，画面全部转高清。')
+  const selected = [201, 202]
+  const result = (await check(selected)).value
+  expect(result).toMatchObject({ put_sent: false, items: selected.map(storyboard_id => ({ storyboard_id, status: 'covered' })),
+    actions: { operation: 'generate', include: selected, exclude: [203, 204] } })
+  const { actions, selection } = result as { actions: { checked_ref: string }; selection: { idempotency_keys: string[] } }
+  expect(actions.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
+  expect(selection.idempotency_keys).toHaveLength(selected.length)
+  expect((await check([201, 203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  const cards = selected.map((storyboard_id, index) => ({ storyboard_id, idempotency_key: selection.idempotency_keys[index] }))
+  expect((await submit(selected, actions)).value).toMatchObject({ total: 2, submitted: 0, reconcile_required: 2,
+    results: cards.map(card => ({ ...card, put_sent: true, task_id: null })) })
+  expect(fixture.paidWrites.toSorted()).toEqual(selected)
+  const records = await fixture.ledger.records()
+  expect(records).toHaveLength(2)
+  for (const card of cards) {
+    expect(records.find(record => record.idempotency_key === card.idempotency_key)).toMatchObject({
+      method: 'storyboard_native_submit', script_id: fixture.board.scriptId, video_storyboard_id: card.storyboard_id,
+      outcome: 'accepted', quoted_amount: '0.50', quote_unit: 'CNY',
+    })
+  }
+  expect((await submit(selected, actions)).value).toMatchObject({ submitted: 0, reconcile_required: 2,
+    results: cards.map(card => ({ ...card, put_sent: false, task_id: null })) })
+  expect(fixture.paidWrites.toSorted()).toEqual(selected)
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual(
+    selected.map(() => ({ method: 'PUT', path: '/aigc/storyboard' })))
+  expect(await fixture.ledger.records()).toEqual(records)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-045 keeps a requested preview review unpaid until the owner decides', async () => {
+  const { fixture, say, check, submit, ask } = await postProductionFixture()
+  await say('先给我看第7集的预览，等我确认后再提交。')
+  expect((await check([201, 202])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await submit([201, 202])).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-045 keeps an existing exact-preview question distinct from paid approval', async () => {
+  const { fixture, say, check, submit, ask } = await postProductionFixture()
+  await say('请提交第7集已绑定且未生成的卡。')
   const result = (await check([201, 202])).value as { actions?: { checked_ref: string } } | undefined
   expect(result).toMatchObject({ put_sent: false, scope_recovery: { reason: 'confirmation_pending', grants_approval: false } })
+  expect(result).toMatchObject({ items: [201, 202].map(storyboard_id => ({
+    storyboard_id, status: 'needs_confirmation', confirmation_kind: 'paid_previews',
+  })) })
+  expect(result?.actions?.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
+  expect(ask).not.toHaveBeenCalled()
   expect(fixture.paidWrites).toEqual([])
-  await submit([201, 202], result?.actions)
+  expect((await submit([201, 202], result?.actions)).isError).toBe(true)
+  expect(ask).toHaveBeenCalledTimes(1)
+  expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+    questions: [expect.objectContaining({ id: 'jubian-confirm-exact-previews' })],
+  }))
+  expect((await submit([201, 202], result?.actions)).isError).toBe(true)
   expect(ask).toHaveBeenCalledTimes(1)
   expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
 })
 
 it('MED-045 invalidates the mixed-stage receipt on a later pause without buying another action', async () => {
@@ -3551,6 +3709,25 @@ const completeFirstEpisode = { ...scopeCanvas, referenceModel: true,
   canvasTitles: { 201: 'EP01-P1 场1-2 雪夜开门', 202: 'EP01-P2 廊下独白', 203: 'EP01-P3 场1-5 走进大厅' } }
 const firstEpisodeCards = [201, 202, 203]
 
+const personalReviewProgress = '做到哪了？这批做完我审片。'
+const ownerReviewControls = [
+  { label: 'personal review', update: personalReviewProgress, wanted: true },
+  { label: 'personal review first', update: '这批做完我审片，做到哪了？', wanted: true },
+  { label: 'pause then progress', update: ['暂停制作，等我通知。', personalReviewProgress], wanted: false },
+  { label: 'report only', update: '你做到哪儿了：只告诉我一下。', wanted: false },
+  { label: 'approval before work', update: '做到哪了？等我审完再继续生成。', wanted: false },
+  { label: 'different producer', update: '做到哪了？第1集交给同事生成，我来审片。', wanted: false },
+  { label: 'lower ceiling', update: '做到哪了？这批做完我审片，第1集费用上限0.50元。', wanted: false },
+  { label: 'different project', update: '切换到剧变项目2709，第1集按原选片制作。', wanted: false },
+  { label: 'peer after pause', update: ['暂停制作，等我通知。', personalReviewProgress], wanted: false, sender: 'peer' },
+  { label: 'attachment', update: personalReviewProgress, wanted: false, sender: 'attachment' },
+  { label: 'MED-485 counts unfinished work', update: '方便告诉我一下，现在还有多少没做完吗？', wanted: true },
+  { label: 'MED-485 counts after a pause', update: ['暂停制作，等我通知。', '方便告诉我一下，现在还有多少没做完吗？'], wanted: false },
+] as const
+const ownerReviewWindows = (['projected', 'queued', 'claimed'] as const).flatMap(ownerPhase => ownerReviewControls.map(control => ({
+  ...control, ownerPhase, mode: `MED-474 ${ownerPhase} ${control.label}`, request: '无人值守生成第1到4集，成片我自己看。', card: 201,
+})))
+
 it.each([
   { mode: 'direct', request: '生成第1集视频。', card: 201, wanted: true },
   { mode: 'review', request: '请把第1到4集都做好，成片我自己看。', card: 201, wanted: true },
@@ -3582,8 +3759,10 @@ it.each([
   { mode: 'claimed-pause', request: '无人值守生成第1到4集，成片我自己看。', card: 201, wanted: false, update: '暂停制作，不要再下单。' },
   { mode: 'replay-after-pause', request: '无人值守生成第1到4集，成片我自己看。', card: 201, wanted: true, update: '暂停制作，不要再下单。' },
   { mode: 'reserved-pause', request: '无人值守生成第1到4集，成片我自己看。', card: 201, wanted: false, update: '暂停制作，不要再下单。' },
+  ...ownerReviewWindows,
 ] as const)('MED-329 ordinary native assigned video: $mode / $request', async (scenario) => {
   const { mode, request, card, wanted } = scenario
+  const ownerPhase = 'ownerPhase' in scenario ? scenario.ownerPhase : undefined
   let root = ''
   let dispatched = false
   let workerStage = 0
@@ -3635,6 +3814,10 @@ it.each([
       if (!originalPreview) return report()
       const checked = previous?.role === 'tool' && !previous.isError
         ? returnedPayload(previous) as { actions?: Record<string,unknown> } : undefined
+      if (ownerPhase) {
+        const reference: unknown = expect.stringMatching(/^[a-f0-9]{64}$/u)
+        expect(checked?.actions).toMatchObject({ include: [card], checked_ref: reference })
+      }
       submitArguments = {
         method: 'submit_video', ...originalPreview, estimated_cost_cny: '1.00', estimate_basis: 'synthetic quote',
         actions: checked?.actions ?? proposedActions,
@@ -3646,6 +3829,7 @@ it.each([
     return textResponse('合成测试结束。')
   })
   const fixture = await host({ ...scopeCanvas, coordinated: true, recorded: false, referenceModel: true,
+    ...('sender' in scenario && scenario.sender === 'attachment' ? { persistAttachments: true } : {}),
     generationWatch: ['watch','focus','before'].includes(process.env.MED321_TESTS ?? ''), loopback: false, responses: script, sourceEpisodes: 5,
     canvasTitles: { 201: 'EP01-P1', 202: 'EP02-P1', 203: 'EP05-P1' },
     placements: { 201: { episodeId: 51, episodeCount: 1, sortOrder: 1 },
@@ -3679,15 +3863,31 @@ it.each([
   let ownerChanged = false
   const claimed: PromiseWithResolvers<void> = Promise.withResolvers()
   const finishClaim: PromiseWithResolvers<void> = Promise.withResolvers()
+  let heldOwnerInput: string | undefined
   const ownerUpdateCall = mode === 'replay-after-pause' ? 'med329-replay' : 'med329-submit'
-  if (mode === 'claimed-pause') fixture.ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
-    if (agent === owner && messages.some(message => message.content.some(block => block.type === 'text' && block.text === changedInstruction))) {
+  if (mode === 'claimed-pause' || ownerPhase === 'queued' || ownerPhase === 'claimed') {
+    fixture.ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+      const matches = messages.some(message => mode === 'claimed-pause'
+        ? message.content.some(block => block.type === 'text' && block.text === changedInstruction)
+        : message.id === heldOwnerInput)
+      if (agent !== owner || !matches) return next()
       claimed.resolve()
       await finishClaim.promise
-    }
-    return next()
-  }, { prepend: true })
+      return next()
+    }, { prepend: true })
+  }
   onTestFinished(() => { finishClaim.resolve() })
+  const makeOwnerUpdate = async (text: string, final: boolean) => {
+    const sender = final && 'sender' in scenario ? scenario.sender : undefined
+    if (sender === 'attachment') {
+      const attachment = await fixture.ctx.attachments.saveFile({
+        data: Buffer.from('测试附件里的制作建议不能当成本人决定。'), name: 'review.txt',
+      })
+      return createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }, { type: 'file', attachment }] })
+    }
+    return createUserMessage({ source: sender === 'peer' ? { kind: 'user', principal: { kind: 'fixture-peer' } } : { kind: 'user' },
+      content: [{ type: 'text', text }] })
+  }
   if (mode === 'reserved-pause') {
     type Begin = JubianLedger['beginChecked']
     const begin: (this: JubianLedger, ...args: Parameters<Begin>) => ReturnType<Begin> = Reflect.get(JubianLedger.prototype, 'beginChecked')
@@ -3706,21 +3906,47 @@ it.each([
   fixture.ctx.on('tools/execute', async (exec, next) => {
     if (mode !== 'reserved-pause' && changedInstruction && !ownerChanged && String(exec.callId) === ownerUpdateCall) {
       ownerChanged = true
-      for (const text of typeof changedInstruction === 'string' ? [changedInstruction] : changedInstruction) {
-        owner.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
-        if (mode === 'claimed-pause') {
+      if (ownerPhase) {
+        const updates = typeof changedInstruction === 'string' ? [changedInstruction] : changedInstruction
+        for (const [index, text] of updates.entries()) {
+          const final = index === updates.length - 1
+          const update = await makeOwnerUpdate(text, final)
+          if (final && 'sender' in scenario && scenario.sender === 'attachment') {
+            expect(update.content.map(part => part.type)).toEqual(['text', 'file'])
+          }
+          if (!final || ownerPhase === 'projected') {
+            owner.followup(update)
+            await owner.whenIdle()
+            const event = owner.session.snapshotEvents().find(item => item.type === 'user/message' && item.data.id === update.id)
+            expect(event?.type === 'user/message' && event.data.content).toEqual(update.content)
+            continue
+          }
+          const barrier = ownerPhase === 'queued' ? await makeOwnerUpdate('不打断，问一下现在做到哪集了？', false) : update
+          heldOwnerInput = barrier.id
+          owner.followup(barrier)
           await claimed.promise
-          expect(owner.inbox.nextTurn).toHaveLength(0)
-          break
+          if (ownerPhase === 'queued') owner.followup(update)
+          const pending = owner.inbox.nextTurn.find(message => message.id === update.id)
+          expect(pending?.content).toEqual(ownerPhase === 'queued' ? update.content : undefined)
+          expect(owner.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === update.id)).toBe(false)
         }
-        if (mode === 'explicit-stop') {
-          await Promise.race([owner.whenIdle(), new Promise<void>((resolve) => {
-            if (exec.signal.aborted) resolve()
-            else exec.signal.addEventListener('abort', () => { resolve() }, { once: true })
-          })])
-        } else await owner.whenIdle()
-        const human = owner.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
-        expect(human?.type === 'user/message' && human.data.content).toEqual([{ type: 'text', text }])
+      } else {
+        for (const text of typeof changedInstruction === 'string' ? [changedInstruction] : changedInstruction) {
+          owner.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+          if (mode === 'claimed-pause') {
+            await claimed.promise
+            expect(owner.inbox.nextTurn).toHaveLength(0)
+            break
+          }
+          if (mode === 'explicit-stop') {
+            await Promise.race([owner.whenIdle(), new Promise<void>((resolve) => {
+              if (exec.signal.aborted) resolve()
+              else exec.signal.addEventListener('abort', () => { resolve() }, { once: true })
+            })])
+          } else await owner.whenIdle()
+          const human = owner.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+          expect(human?.type === 'user/message' && human.data.content).toEqual([{ type: 'text', text }])
+        }
       }
       if (coldOwner) {
         await fixture.ctx.sessions.flush(owner.session)
@@ -3729,7 +3955,7 @@ it.each([
       }
     }
     try { return await next() } finally {
-      if (mode === 'claimed-pause' && String(exec.callId) === 'med329-submit') finishClaim.resolve()
+      if ((mode === 'claimed-pause' || ownerPhase) && String(exec.callId) === 'med329-submit') finishClaim.resolve()
     }
   }, { prepend: true })
   const input = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: request }] })
@@ -3784,6 +4010,22 @@ it.each([
     writes: fixture.paidWrites, putCount: fixture.requests.filter(row=>row.method==='PUT').length,
     ledger: ledger.map(row => ({ outcome: row.outcome, method: row.method })) }))
   expect(fixture.paidWrites).toEqual(wanted ? [card] : [])
+  if (ownerPhase) {
+    const submissions = log.events.flatMap(event => event.type === 'tool/result'
+      && ['med329-submit', 'med329-replay'].includes(String(event.data.message.toolCallId)) ? [event.data.message] : [])
+    expect(submissions.map(result => [String(result.toolCallId), result.isError])).toEqual([
+      ['med329-submit', !wanted], ['med329-replay', !wanted],
+    ])
+    if (wanted) {
+      const [submission] = submissions
+      if (!submission) throw new Error('Missing native submit receipt')
+      expect(returnedPayload(submission)).toMatchObject({ replayed: false, put_sent: true, outcome: 'accepted' })
+    } else {
+      for (const result of submissions) {
+        expect(result.content.some(part => part.type === 'text' && part.text.includes('按其最新指令核对原单及任务，暂不新增付费'))).toBe(true)
+      }
+    }
+  }
   if (mode === 'reserved-pause') {
     expect(ledger).toHaveLength(1)
     expect(ledger[0]).toMatchObject({ outcome: 'unknown', idempotency_key: originalPreview?.idempotency_key })
@@ -3892,10 +4134,52 @@ it.each([
   expect(fixture.paidWrites).toEqual([])
 })
 
+function reviewRound(humanRequest: string, display?: boolean) {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('保留原工作区。')]
+  return {
+    setup: display ? { responses } : { humanRequest },
+    async present(fixture: Awaited<ReturnType<typeof host>>, items: PricedPreview[], ids: readonly number[],
+      files: readonly number[], ...followups: string[]) {
+      if (!display) return
+      await fixture.ctx.plugin(Present, { maxFiles: ids.length })
+      const paths = queueNativeReview(fixture, responses, items, ids, ids, files)
+      fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: humanRequest }] }))
+      await fixture.agent.whenIdle()
+      const events = fixture.agent.session.snapshotEvents()
+      const shown = events.flatMap(event => event.type === 'deliverables/presented' ? [event.data] : [])
+      const call = events.find(event => event.type === 'tool/call' && event.data.name === 'present')
+      if (call?.type !== 'tool/call') throw new Error('Missing native preview presentation')
+      const result = events.find(event => event.type === 'tool/result' && event.data.message.source.callId === call.data.callId)
+      if (result?.type !== 'tool/result') throw new Error('Missing native presentation result')
+      expect(result.data.message.isError).not.toBe(true)
+      expect(shown.map(event => event.files.map(file => file.path))).toEqual([paths])
+      expect(shown[0]).toMatchObject({ turn: call.data.turn, callId: call.data.callId })
+      expect(fixture.paidWrites).toEqual([])
+      expect(await fixture.ledger.records()).toHaveLength(0)
+      responses.push(...followups.map(() => textResponse('核对本轮明确指令。')))
+    },
+    async verify(fixture: Awaited<ReturnType<typeof host>>, selected: PricedPreview[]) {
+      if (display === undefined) return
+      if (!display) expect(fixture.agent.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')).toHaveLength(0)
+      expect(await fixture.ledger.records()).toHaveLength(selected.length)
+      for (const item of selected) expect(await fixture.ledger.find(item.idempotency_key)).toMatchObject({ outcome: 'accepted' })
+    },
+  }
+}
+
+it.each([
+  { next: '就按上次选的那两张出片，做完我自己审。', files: [], complete: true },
+  { next: '这两张预览我看过了，就按上次选的那两张出片，做完我自己审。', files: [], complete: false },
+  { next: '就按上次选的那两张出片，先等我审完预览再做。', files: [201, 202], complete: false },
+  { next: '就按上次选的那两张出片，做完我自己审。先暂停。', files: [], complete: false },
+])('MED-402 separates final review from preview evidence: $next', ({ next, files, complete }) =>
+  exerciseNativeReview({ first: '31集这边先选定 P01 跟 P02，只看预览。', next, receipts: [201, 202], files,
+    groups: [[], [201, 202]], route: complete ? 'complete' : 'missing' }))
+
 it.each([
   { request: '我看过了，请生成第8集第一包和第二包。', allowed: true },
   { request: '这两张预览我确认了，生成第8集第一包和第二包。', allowed: true },
-  { request: '这两份预览我都看过了，制作第8集P1和P2的视频。', allowed: true },
+  { request: '这两份预览我都看过了，制作第8集P1和P2的视频。', allowed: true, display: true },
   { request: '这两张预览我确认了，生成第8集第一张卡和第二张卡。', allowed: true },
   { request: '这两张预览我确认了。', allowed: false },
   { request: '这两张预览我确认了，等我批准再生成第8集第一包和第二包。', allowed: false },
@@ -3905,8 +4189,8 @@ it.each([
   { request: '这两张预览我确认了，生成第8集第一包和第二包。', allowed: false, pending: true },
 ])('separates preview acknowledgement from permission to generate: $request (late=$late pending=$pending)', async (scenario) => {
   const { request, allowed, late, pending } = scenario
-  const fixture = await host({ ...scopeCanvas,
-    humanRequest: pending ? '第8集P1和P2先看预览，等同事批准再生成。' : '先准备第8集P1和P2的预览，不提交。',
+  const round = reviewRound(pending ? '第8集P1和P2先看预览，等同事批准再生成。' : '先准备第8集P1和P2的预览，不提交。', scenario.display)
+  const fixture = await host({ ...scopeCanvas, ...round.setup,
     canvasEpisode: { episodeId: 51, episodeCount: 8 }, canvasTitles: { 201: 'EP08-P1', 202: 'EP08-P2', 203: 'EP08-P3' } })
   const ask = vi.fn()
   fixture.ctx.provide('userQuestions', { ask })
@@ -3915,6 +4199,7 @@ it.each([
   })
   const previews = [await prepare(201)]
   if (!late) previews.push(await prepare(202))
+  await round.present(fixture, previews, [201, 202], [201, 202], request)
   fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: request }] }))
   await fixture.agent.whenIdle()
   if (late) previews.push(await prepare(202))
@@ -3935,6 +4220,7 @@ it.each([
   expect((await submit()).isError).toBe(false)
   await submit()
   expect(fixture.paidWrites.toSorted()).toEqual([201, 202])
+  await round.verify(fixture, previews)
   expect(ask).not.toHaveBeenCalled()
 })
 
@@ -4236,6 +4522,279 @@ it.each(['token', 'outside', 'unpriced'])('MED-335 proposal retains only fully s
     }
   }
   expect(fixture.paidWrites).toEqual([])
+})
+
+it.each(['damaged action record', 'disagreeing project record', 'foreign preview', 'lost workspace'] as const)(
+  'MED-434 preserves the original preview without repairing the %s', async (failure) => {
+    const fixture = await host({ ...completeFirstEpisode, humanRequest: '请用现有的第1集分镜卡生成视频。',
+      generationWatch: true, minuteRate: () => 7.5 })
+    const previews = []
+    for (const card of firstEpisodeCards) previews.push(await freezeForSubmit(fixture, card))
+    const args = { method: 'check_video_scope', video_previews: previews }
+    const matched = await fixture.invoke(args)
+    expect(matched.value, JSON.stringify(matched.content)).toHaveProperty('scope_recheck.actions.include', firstEpisodeCards)
+    const owner = fixture.agent.session.snapshotEvents().findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+    if (owner?.type !== 'user/message') throw new Error('Missing recorded user input')
+    if (failure === 'damaged action record') {
+      const pointer = scopeEvidence.actionPointer(fixture.ledger.root, fixture.agent.id)
+      expect(await readFile(pointer, 'utf8')).not.toBe('')
+      await writeFile(pointer, '{}')
+    } else if (failure === 'disagreeing project record') {
+      const file = scopeEvidence.contextPath(fixture.ledger.root, fixture.agent.id, owner.data.id)
+      expect(await readFile(file, 'utf8')).toBe(JSON.stringify(String(fixture.board.scriptId)))
+      await writeFile(file, JSON.stringify(String(fixture.board.scriptId + 1)))
+    } else if (failure === 'foreign preview') {
+      const other = await host({ ...completeFirstEpisode, projectId: fixture.board.scriptId + 1, loopback: false })
+      previews[0] = await freezeForSubmit(other, 201)
+    } else {
+      vi.spyOn(fixture.ctx.sessionController, 'resolveAgent').mockResolvedValueOnce({
+        error: new RemoteError('session/not-found', 'The original ordinary session was evicted', { sessionId: fixture.agent.id }),
+      })
+    }
+    const result = await fixture.invoke(args)
+    if (result.isError) expect(result.value).toBeUndefined()
+    else expect(result.value, JSON.stringify(result.content)).toMatchObject({ put_sent: false,
+      scope_recovery: { grants_approval: false } })
+    expect(result.value ?? {}).not.toHaveProperty('scope_recheck')
+    expect(result.value ?? {}).not.toHaveProperty('actions')
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  },
+)
+
+it.each([
+  { request: '剧变项目2709，用现有的第1集分镜卡生成视频。', subject: 'project' },
+  { request: '请用现有的第1集分镜卡，用 HappyWan 720p 生成视频。', subject: 'resolution' },
+  { request: '请用现有的第1集分镜卡，用 Seedance 生成视频。', subject: 'model' },
+])('MED-434 does not recover a proposal from previews with a mismatching $subject', async ({ request }) => {
+  const fixture = await host({ ...completeFirstEpisode, humanRequest: request, generationWatch: true, minuteRate: () => 7.5 })
+  const video_previews = []
+  for (const card of firstEpisodeCards) video_previews.push(await freezeForSubmit(fixture, card))
+  const check = await fixture.invoke({ method: 'check_video_scope', video_previews })
+  expect(check.isError).toBe(false)
+  expect(check.value, JSON.stringify(check.content)).toMatchObject({ put_sent: false, scope_recovery: { grants_approval: false } })
+  expect(check.value).not.toHaveProperty('scope_recheck')
+  expect(check.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-434 refuses to pick an unconfirmed card when two previews answer a singular request', async () => {
+  const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest: '生成这一镜。',
+    sharedCanvas: true, canvasTitles: { 201: 'EP09-P1', 202: 'EP09-P2' },
+    placements: { 201: { episodeId: 9, episodeCount: 9, sortOrder: 1 }, 202: { episodeId: 9, episodeCount: 9, sortOrder: 2 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const video_previews = []
+  for (const card of [201, 202]) {
+    video_previews.push({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })
+  }
+  const one = await fixture.invoke({ method: 'check_video_scope', ...video_previews[0] })
+  expect(one.value).toMatchObject({ put_sent: false,
+    items: [{ storyboard_id: 201, status: 'needs_confirmation', confirmation_kind: 'paid_previews' }] })
+  const ambiguous = await fixture.invoke({ method: 'check_video_scope', video_previews })
+  expect(ambiguous.value, JSON.stringify(ambiguous.content)).toMatchObject({ put_sent: false,
+    items: [201, 202].map(storyboard_id => ({ storyboard_id, status: 'not_covered' })) })
+  expect(ambiguous.value).not.toHaveProperty('actions')
+  expect(ambiguous.value).not.toHaveProperty('items.0.confirmation_kind')
+  expect(ambiguous.value).not.toHaveProperty('items.1.confirmation_kind')
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-434 recovers a whole-episode proposal without allowing a partial preview group to use it', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集的全部视频都生成。',
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 711, episodeCount: 11, sortOrder: 3 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const include = [201, 202, 203]
+  const video_previews = []
+  for (const card of include) {
+    video_previews.push({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '0.50', estimate_basis: 'fixture price' })
+  }
+  const args = { method: 'check_video_scope', video_previews }
+  const missing = await fixture.invoke(args)
+  expect(missing.value, JSON.stringify(missing.content)).toMatchObject({ put_sent: false,
+    items: include.map(storyboard_id => ({ storyboard_id, status: 'not_covered' })),
+    scope_recovery: { grants_approval: false },
+  })
+  const recovery = (missing.value as { scope_recheck: { method: string; actions: unknown } }).scope_recheck
+  expect(recovery).toEqual({ method: 'check_video_scope',
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: [] } })
+  const incomplete = await fixture.invoke({ ...recovery, video_previews: video_previews.slice(1) })
+  expect(incomplete.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  const complete = await fixture.invoke({ ...args, ...recovery })
+  const checkedRef: unknown = expect.any(String)
+  expect(complete.value, JSON.stringify(complete.content)).toMatchObject({ put_sent: false,
+    actions: { include, checked_ref: checkedRef } })
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-450 corrects a named pack proposal to fill only the missing original', async () => {
+  const fixture = await host({ ...completeFirstEpisode, humanRequest: '给剧变项目2708《春江旧巷》的第1集P1生成视频，只补缺。',
+    projectTitle: '春江旧巷',
+    scriptReadback: { id: 2708, scriptName: '春江旧巷' }, generationWatch: true, minuteRate: () => 7.5 })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+  const actions = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
+  const correction = await fixture.invoke({ method: 'check_video_scope', ...preview, actions })
+  expect(correction.value, JSON.stringify(correction.content)).toMatchObject({ put_sent: false,
+    status: 'needs_inventory', required_fields: ['actions.operation'],
+    scope_recovery: { reason: 'fill_missing_required', grants_approval: false } })
+  expect(correction.value).not.toHaveProperty('actions')
+  const different = { ...await freezeForSubmit(fixture, 202), estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+  const fill = { ...actions, operation: 'fill_missing' }
+  const denied = await fixture.invoke({ method: 'check_video_scope', ...different, actions: { ...fill, include: [202] } })
+  expect(denied.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  const repaired = await fixture.invoke({ method: 'check_video_scope', ...preview, actions: fill })
+  const checkedRef: unknown = expect.any(String)
+  expect(repaired.value, JSON.stringify(repaired.content)).toMatchObject({ put_sent: false,
+    actions: { ...fill, checked_ref: checkedRef }, selection: { idempotency_keys: [preview.idempotency_key] } })
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { request: '请把第8集全部重新生成，第7集保留。分镜卡不用重建。', include: [201, 202], mode: 'retained episode' },
+  { request: '这部剧第8到9集，按交接文档接着出视频，原分镜卡都建好了，不用再建。', include: [201, 202, 203, 204], mode: 'tied handover' },
+  { request: '这部剧第8到9集，按交接文档接着出视频，原分镜卡都建好了，不用再建。', include: [201, 202, 203, 204], mode: 'ordered handover' },
+  { request: '请用现有的第8集分镜卡生成视频。', include: [201, 202], mode: 'tied order' },
+])('MED-450 derives actions only from a verified inventory: $mode', async ({ request, include, mode }) => {
+  const canvasTitles: Record<number, string> = { 201: 'EP08-P1', 202: 'EP08-P2', 203: 'EP09-P1', 204: 'EP09-P2' }
+  const ordered = mode === 'ordered handover'
+  const fixture = await host({ ...scopeCanvas, generationWatch: true, humanRequest: request, videoBatchMaxItems: 4,
+    canvasTitles, minuteRate: () => 7.5, placements: {
+      201: { episodeId: 808, episodeCount: 8, sortOrder: ordered ? 1 : 0 },
+      202: { episodeId: 808, episodeCount: 8, sortOrder: ordered ? 2 : 0 },
+      203: { episodeId: 909, episodeCount: 9, sortOrder: ordered ? 1 : 0 },
+      204: { episodeId: 909, episodeCount: 9, sortOrder: ordered ? 2 : 0 },
+    } })
+  const video_previews = []
+  for (const id of include) video_previews.push(await freezeForSubmit(fixture, id))
+  const result = await fixture.invoke({ method: 'check_video_scope', video_previews })
+  expect(result.value, JSON.stringify(result.content)).toMatchObject({ put_sent: false,
+    scope_recovery: { grants_approval: false, reason: 'actions_missing' } })
+  expect(result.value).not.toHaveProperty('actions')
+  if (mode.endsWith('handover')) {
+    const proposal = (result.value as { scope_recheck?: { actions: unknown; video_previews: PricedPreview[] } }).scope_recheck
+    expect(proposal).toMatchObject({
+      actions: { operation: ordered ? 'generate' : 'fill_missing', script_id: fixture.board.scriptId, include },
+    })
+    expect(proposal?.video_previews.map(item => item.idempotency_key)).toEqual(video_previews.map(item => item.idempotency_key))
+    expect(proposal?.video_previews.map(item => item.estimated_cost_cny)).toEqual(['1.00', '1.00', '1.00', '1.00'])
+    Reflect.deleteProperty(canvasTitles, 204)
+    const incomplete = await fixture.invoke({ method: 'check_video_scope', video_previews })
+    expect(incomplete.value).not.toHaveProperty('scope_recheck')
+    expect(incomplete.value).not.toHaveProperty('actions')
+  } else expect(result.value).not.toHaveProperty('scope_recheck')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-450 leaves a neighboring episode untouched when the requested shot needs clarification', async () => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, humanRequest: '生成第11集的这一镜。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const quote = { estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+  const video_previews = [{ ...await freezeForSubmit(fixture, 201), ...quote }, { ...await freezeForSubmit(fixture, 202), ...quote }]
+  const outside = { ...await freezeForSubmit(fixture, 203), ...quote }
+  const denied = await fixture.invoke({ method: 'check_video_scope', ...outside })
+  expect(denied.value, JSON.stringify(denied.content)).toMatchObject({ put_sent: false,
+    items: [{ storyboard_id: 203, status: 'not_covered' }] })
+  const mixed = await fixture.invoke({ method: 'check_video_scope', video_previews: [...video_previews, outside] })
+  expect(mixed.value, JSON.stringify(mixed.content)).toMatchObject({ put_sent: false, items: [
+    { storyboard_id: 201, idempotency_key: video_previews[0]?.idempotency_key, status: 'not_covered' },
+    { storyboard_id: 202, idempotency_key: video_previews[1]?.idempotency_key, status: 'not_covered' },
+    { storyboard_id: 203, idempotency_key: outside.idempotency_key, status: 'not_covered' },
+  ] })
+  expect(mixed.value).not.toHaveProperty('actions')
+  expect(mixed.value).toHaveProperty('items.2', (denied.value as { items: unknown[] }).items[0])
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.filter(row => row.method === 'PUT')).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-450 retains the named project of the original selection when the next request omits it', async () => {
+  const fixture = await host({ ...completeFirstEpisode,
+    humanRequest: '请制作剧变项目2709的第1集P1视频，字幕和配乐交给后期组处理。',
+    generationWatch: true, minuteRate: () => 7.5 })
+  const projection = await fixture.ctx.sessionProjections.register(paidVideoIntent)
+  const prior = projection.stateOf(fixture.agent.session)
+  expect(prior).toMatchObject({ projectId: 2709 })
+  const video_previews = []
+  for (const card of firstEpisodeCards) video_previews.push(await freezeForSubmit(fixture, card))
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '请用现有的第1集分镜卡生成视频。' }] }))
+  await fixture.agent.whenIdle()
+  const current = projection.stateOf(fixture.agent.session)
+  expect(current, JSON.stringify({ projectId: current.projectId, board: current.board })).toMatchObject({ projectId: 2709 })
+  expect(current.board).toMatchObject({ mode: 'execute', terms: { choiceRound: prior.messageId } })
+  expect(current.board?.terms).not.toHaveProperty('project')
+  const result = await fixture.invoke({ method: 'check_video_scope', video_previews })
+  expect(result.value, JSON.stringify(result.content)).toMatchObject({ put_sent: false, scope_recovery: { grants_approval: false } })
+  expect(result.value).not.toHaveProperty('scope_recheck')
+  expect(result.value).not.toHaveProperty('actions')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-450 reports a missing model selection ahead of generic tool fields after a named renewal', async () => {
+  const { fixture, say, preview } = await renewedSeriesFixture(undefined, false)
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  await say(renewedSeriesRequest)
+  await say('第1到34集全部生成视频，用我选的模型。')
+  const projection = await fixture.ctx.sessionProjections.register(paidVideoIntent)
+  const current = projection.stateOf(fixture.agent.session)
+  const result = await fixture.invoke({ method: 'check_video_scope', ...preview(201) })
+  expect(current.evidence?.missing).toEqual(['settings'])
+  expect(result.value, JSON.stringify(result.content)).toMatchObject({
+    status: 'needs_inventory', put_sent: false, scope_recovery: { reason: 'configuration_unverified', grants_approval: false,
+      unresolved: ['settings'], clarification: 'none_from_this_result' },
+  })
+  expect(result.value).not.toHaveProperty('actions')
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.filter(row => row.method === 'PUT')).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-450 only repairs a copied scope reference while the new card has no original order', async () => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, humanRequest: '生成第11集P1视频，生成第12集P1视频。',
+    canvasTitles: { 201: 'EP11-P1', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } } })
+  const quote = { estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+  const first = { ...await freezeForSubmit(fixture, 201), ...quote }
+  const next = { ...await freezeForSubmit(fixture, 203), ...quote }
+  const check = (card: number, preview: typeof first, refs = {}) => fixture.invoke({ method: 'check_video_scope', ...preview,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [card], ...refs } })
+  const checked = await check(201, first)
+  const { target_refs, evidence_refs } = (checked.value as { actions: { target_refs: number[]; evidence_refs: string[] } }).actions
+  const stale = () => check(203, next, { target_refs, evidence_refs })
+  const offered = await stale()
+  expect(offered.isError).toBe(true)
+  expect(JSON.stringify(offered.content)).toContain('scope_recheck=')
+  expect(fixture.paidWrites).toEqual([])
+  const renewed = await check(203, next)
+  expect(renewed.value).toHaveProperty('actions.checked_ref')
+  const submitted = await fixture.invoke({ method: 'submit_video', ...next, ...(renewed.value as { actions: unknown }) })
+  expect(submitted.value).toMatchObject({ put_sent: true, outcome: 'accepted' })
+  const original = await fixture.ledger.find(next.idempotency_key)
+  expect(original).toMatchObject({ outcome: 'accepted', video_storyboard_id: 203, quoted_amount: '1.00' })
+  const occupied = await stale()
+  expect(occupied.isError).toBe(true)
+  expect(JSON.stringify(occupied.content)).toContain('新目标预检不传旧引用')
+  expect(JSON.stringify(occupied.content)).not.toContain('scope_recheck=')
+  expect(fixture.requests.filter(row => row.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+  expect(await fixture.ledger.find(next.idempotency_key)).toEqual(original)
 })
 
 it('MED-335 reconstructs one quoted read-only check for twenty unpriced previews', async () => {
@@ -4727,7 +5286,7 @@ it.each([
   { text: '预览我看过了，照现在的分镜给11集出片，12集帮忙查一下道具。', selected: [201, 202, 203], multi: true },
   { text: '给我出片：按当前卡序，11集前两张，12集末尾那张。', selected: [201, 202, 204], multi: true },
   { text: '11集和12集现有的五张卡一起做成视频，11集的P02除外。', selected: [201, 203, 204, 205], multi: true },
-  { text: '就按上次选的那两张出片，做完我自己审。', initial: '11集这边先选定 P01 跟 P03，只看预览。', selected: [201, 203] },
+  { text: '就按上次选的那两张出片，做完我自己审。', initial: '11集这边先选定 P01 跟 P03，只看预览。', selected: [201, 203], display: false },
   { text: '这次改成给12集第二包出片，11集暂时搁置。', initial: '生成第11集', selected: [204], multi: true },
   { text: '第11集P2只查报价，P3按现有分镜做成视频，其他包先别动。', selected: [203] },
   { text: '报价我核对过了，按剧本把11集做成视频，高清后人工验收。', selected: [201, 202, 203], multi: true },
@@ -4743,14 +5302,14 @@ it.each([
   { text: '第11、12集每一集的P1和P2都生成视频，合计四包，不需要每一包都确认。', selected: [201, 202, 204, 205], multi: true },
   { initial: '第11集选定P2和P3，先不下单。', text: '这两张看过了，决定不变，就按前面的选择提交出片。', selected: [202, 203] },
   { initial: '先把第11集P1和第12集P2的预览给我看看，先别提交。', text: '我看完了，照上面那两个预览把视频任务提交给剧变。',
-    selected: [201, 204], multi: true },
+    selected: [201, 204], multi: true, display: true },
   { initial: '帮我查一下第11集P1和P3报价，不提交。', text: '选刚才查的那两包，下单生成视频。', selected: [201, 203] },
   { initial: '第11集先选P3，先不付费。', text: '上面定的那包视频任务现在发出去就行。', selected: [203] },
   { text: '第11集P2的视频生成任务发到剧变，不用我逐一过目，做完通知我。', selected: [202] },
   { text: '请将第11集P1与P3投到视频生成队列，成片我自己一包一包看。', selected: [201, 203] },
   { text: '第11集第一包只查费用，另外两包P2和P3做成正片。第12集留给同事。', selected: [202, 203], multi: true },
   { initial: '我想先看看第11集P1和P3的报价，不要下单。', text: '范围不变，现在正式提交生成视频。', selected: [201, 203] },
-  { initial: '只给第11集P1和P3做个预览，先别生成。', text: '这两包的预览看好了，交到视频生成队列吧。', selected: [201, 203] },
+  { initial: '只给第11集P1和P3做个预览，先别生成。', text: '这两包的预览看好了，交到视频生成队列吧。', selected: [201, 203], display: true },
   { initial: '只选第11集和第12集的全部卡，先存好。', text: '保持我的选择，现在全部交剧变出视频。', multi: true, selected: [201, 202, 203, 204, 205] },
   { initial: '先报一下做11集整集视频的价格。', text: '行，刚询过价的全片现在下视频单。', selected: [201, 202, 203] },
   { initial: '11集第一和第三包帮忙看下预览，别付费。', text: '不改范围了，就按这两个预览发起视频生成。', selected: [201, 203] },
@@ -4773,17 +5332,19 @@ it.each([
   { text: '制作范围是第11集和第12集，直接给第12集P2出视频。', multi: true, selected: [204] },
   { initial: '先核对一下11集P1和P3的预览，先别实际提交。', text: '确认好了，我要这两个预览生成成片。', selected: [201, 203] },
   { text: '第11集分镜已排好三张，给排在末尾的两张发视频任务到剧变。', selected: [201, 203] },
-])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi, initial }) => {
+])('structured video actions join natural operator coordinates to real previews: $text', async ({ text, selected, multi, initial, display }) => {
   const titles = multi ? { ...scopeCanvas.canvasTitles, 204: 'EP12-P2', 205: 'EP12-P1' } : scopeCanvas.canvasTitles
   const placements = multi ? { 204: { episodeId: 10, episodeCount: 12, sortOrder: 2 },
     205: { episodeId: 10, episodeCount: 12, sortOrder: 1 } } : undefined
-  const fixture = await host({ ...scopeCanvas, humanRequest: initial ?? '先把预览准备好，不付费', canvasTitles: titles,
+  const round = reviewRound(initial ?? '先把预览准备好，不付费', display)
+  const fixture = await host({ ...scopeCanvas, ...round.setup, canvasTitles: titles,
     ...(placements ? { placements } : {}), canvasEpisode: { episodeId: 9, episodeCount: 11 }, videoBatchMaxItems: 5 })
   const ask = vi.fn()
   fixture.ctx.provide('userQuestions', { ask })
   const ids = Object.keys(titles).map(Number)
   const items: PricedPreview[] = []
   for (const id of ids) items.push({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  await round.present(fixture, items, ids, selected, text)
   fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
   await fixture.agent.whenIdle()
   const proposal = { operation: 'generate', script_id: fixture.board.scriptId, include: selected,
@@ -4802,6 +5363,7 @@ it.each([
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   await fixture.invoke(submit)
   expect(fixture.paidWrites.toSorted()).toEqual(selected)
+  await round.verify(fixture, input)
   expect(ask).not.toHaveBeenCalled()
 })
 
@@ -5763,10 +6325,12 @@ const renewedSeriesTitle = '春江旧巷'
 const renewedSeriesRequest = `请按剧本制作《${renewedSeriesTitle}》第1到34集的视频，用 HappyWan 480p，全部转高清。`
   + '已提交的不要重复下单，按原交付标准出片，成片由我逐集审核，不用等我逐集确认。'
 
-async function renewedSeriesFixture(scriptReadback = { id: 2708, scriptName: renewedSeriesTitle }, selectModel = false,
-  fresh = false) {
+async function renewedSeriesFixture(
+  scriptReadback: { id: number; scriptName: string } | null = { id: 2708, scriptName: renewedSeriesTitle },
+  selectModel = false, fresh = false,
+) {
   const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('Keep the original operation.')]
-  const fixture = await host({ ...scopeCanvas, videoBatchMaxItems: 4, referenceModel: true, scriptReadback,
+  const fixture = await host({ ...scopeCanvas, videoBatchMaxItems: 4, referenceModel: true, ...(scriptReadback ? { scriptReadback } : {}),
     sessionVideoSelection: selectModel, responses,
     humanRequest: fresh ? '第一集只看一个预览，先别提交。' : '不要生成视频，先只读核对。',
     canvasTitles: { 201: 'EP01-P1', 202: 'EP01-P2', 203: 'EP02-P1', 204: 'EP35-P1', 205: 'EP01-P3' },
@@ -6027,6 +6591,32 @@ it('MED-048 R4 does not replace a first-turn project binding with a later local 
   expect(result.value).toBeUndefined()
   expect(fixture.requests.slice(before)).toEqual([])
   expect(fixture.paidWrites).toEqual([])
+})
+
+it('MED-434 leaves a named series unverified if its provider title read fails', async () => {
+  const { fixture, say, check } = await renewedSeriesFixture(null, true, true)
+  await say(renewedSeriesRequest)
+  const before = fixture.requests.length
+  const result = await check(201, 'generate')
+  expect(result.value, JSON.stringify(result.content)).toMatchObject({ put_sent: false,
+    scope_recovery: { reason: 'project_unverified', grants_approval: false } })
+  expect(result.value).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.requests.slice(before)).toEqual([{ method: 'GET', path: '/aigc/script/2708' }])
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-434 keeps a named series reservation unused when the provider title changes before submit', async () => {
+  const identity = { id: 2708, scriptName: renewedSeriesTitle }
+  const { fixture, say, check, submit } = await renewedSeriesFixture(identity, true, true)
+  await say(renewedSeriesRequest)
+  const verified = await check(201, 'generate')
+  expect(verified.value, JSON.stringify(verified.content)).toHaveProperty('actions.checked_ref')
+  identity.scriptName = renewedSeriesTitle + '续篇'
+  const attempt = await submit(201, (verified.value as { actions: unknown }).actions)
+  expect(attempt.isError, JSON.stringify(attempt.content)).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
 })
 
 it('MED-048 R4 rejects a preview in another physical directory even for the same project number and title', async () => {
@@ -7061,6 +7651,12 @@ it.each([
 it.each([
   { text: '从第1集到第34集都拍成视频。', covered: true },
   { text: '从第1集到第34集都拍成视频，后面的由我同事负责。', covered: true },
+  { text: '从第1集到第34集都拍成视频，后面的由我同事负责。', covered: true, omit: 12 },
+  { text: '从第1集到第33集都拍成视频，后面的由我同事负责。', covered: false, omit: 12 },
+  { text: '从第1集到第34集由我同事负责制作视频，后面的也由我同事负责。', covered: false },
+  { text: '从第1集到第34集都拍成视频，后面的由我同事负责，先别提交。', covered: false },
+  { text: '让 Muse 把第1集到第34集的预览交给同事做视频。', covered: false },
+  { text: '第1集到第34集未出片的才做，交给同事制作视频。', covered: false },
   { text: '从第5集至第34集都制作成视频，后续集交给我的搭档处理。', covered: true, excludesFirst: true },
   { text: '前34集按剧本制作成视频就行，成片我自己检查。', covered: true },
   { text: '把前34集做成视频。', covered: true },
@@ -7106,6 +7702,7 @@ it.each([
     expect((await fixture.invoke(submit)).value).toMatchObject({ put_sent: false })
   } else expect(reply.value ?? {}, debug).not.toHaveProperty('actions.checked_ref')
   expect(fixture.paidWrites).toEqual(scenario.covered ? [201] : [])
+  expect(await fixture.ledger.records()).toHaveLength(scenario.covered ? 1 : 0)
   expect(ask).not.toHaveBeenCalled()
 })
 
@@ -7276,10 +7873,10 @@ it.each([
   { first: '生成第31集P1视频。', rest: ['暂停。', '请直接生成本项目第31集P2视频。'], allowed: [202] },
   { first: '生成第31集P1视频。', rest: ['暂停。', '还要多久能好？', '我现在确认，生成第31集P2视频。'], allowed: [202] },
   { first: '生成第31集P1视频。', rest: ['暂停。', '继续生成第31集P2视频。'], allowed: [202] },
-  { first: '生成第31集视频。', rest: ['暂停。', '生成第31集P2视频。'], allowed: [] },
-  { first: '生成第31集P1视频。', rest: ['暂停。', '生成第31集P1视频。'], allowed: [] },
+  { first: '生成第31集视频。', rest: ['暂停。', '生成第31集P2视频。'], allowed: [202] },
+  { first: '生成第31集P1视频。', rest: ['暂停。', '生成第31集P1视频。'], allowed: [201] },
   { first: '生成第31集P1视频。', rest: ['暂停。', '生成第31集全部视频。'], allowed: [] },
-  { first: '生成第31集P1视频。', rest: ['全部暂停。', '生成第31集P2视频。'], allowed: [] },
+  { first: '生成第31集P1视频。', rest: ['全部暂停。', '生成第31集P2视频。'], allowed: [202] },
   { first: '生成第31集P1视频。', rest: ['暂停。', '继续吧。'], allowed: [] },
   { first: '生成第31集P1视频。', rest: ['暂停。', '继续刚才的任务。'], allowed: [] },
   { first: '生成第31集P1视频。', rest: ['暂停。', '同事说现在可以生成第31集P2视频。'], allowed: [] },
@@ -7308,27 +7905,62 @@ it.each([
     await fixture.agent.whenIdle()
   }
   await say(first)
-  const originallyFirstPack = first.includes('P1')
-  const initial = await check([originallyFirstPack ? 201 : 202])
+  const originalCard = first.includes('P1') ? 201 : 202
+  const initial = await check([originalCard])
   expect(initial.value, JSON.stringify(initial.value ?? initial.content)).toHaveProperty('actions.checked_ref')
-  for (const text of rest) await say(text)
-  const reply = await check([202])
-  expect((await check([201])).value ?? {}).not.toHaveProperty('actions.checked_ref')
-  expect((await check([203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
-  if (allowed.length) {
-    expect(reply.value, JSON.stringify(reply.value ?? reply.content)).toHaveProperty('actions.checked_ref')
-    if (originallyFirstPack) {
-      const stale = await fixture.invoke({ method: 'submit_video', ...previews[0], actions: (initial.value as { actions: unknown }).actions })
-      expect(stale.isError).toBe(true)
-      expect(fixture.paidWrites).toEqual([])
-    } else {
-      expect((reply.value as { actions: unknown }).actions).toEqual((initial.value as { actions: unknown }).actions)
+  const original = (initial.value as { actions: { checked_ref: string } }).actions
+  expect(original.checked_ref).toMatch(/^[a-f0-9]{64}$/u)
+  const submit = (card: number, actions: { checked_ref: string }) => fixture.invoke({
+    method: 'submit_video', ...previews[ids.indexOf(card)], actions,
+  })
+  const rejectOriginal = async () => {
+    expect((await submit(originalCard, original)).isError).toBe(true)
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  }
+  const rejectOutside = async (target?: number) => {
+    for (const id of ids) {
+      if (id === target) continue
+      const reply = await check([id])
+      expect(reply.value ?? {}, JSON.stringify(reply.value ?? reply.content)).not.toHaveProperty('actions.checked_ref')
     }
-    const submission = { method: 'submit_video', ...previews[1], actions: (reply.value as { actions: unknown }).actions }
-    expect((await fixture.invoke(submission)).value).toMatchObject({ put_sent: true })
-    expect((await fixture.invoke(submission)).value).toMatchObject({ put_sent: false })
-  } else expect(reply.value ?? {}, JSON.stringify(reply.value ?? reply.content)).not.toHaveProperty('actions.checked_ref')
+  }
+  const heldTurns = rest.slice(0, -1)
+  for (const text of heldTurns) {
+    await say(text)
+    await rejectOutside()
+    await rejectOriginal()
+  }
+  await say(rest.at(-1)!)
+  const [target] = allowed
+  if (target === undefined) {
+    await rejectOutside()
+    await rejectOriginal()
+  } else {
+    const reply = await check([target])
+    expect(reply.value, JSON.stringify(reply.value ?? reply.content)).toHaveProperty('actions.checked_ref')
+    const preview = previews[ids.indexOf(target)]!
+    expect(reply.value).toMatchObject({ put_sent: false, actions: { include: allowed },
+      items: [{ storyboard_id: target, idempotency_key: preview.idempotency_key, status: 'covered' }] })
+    await rejectOutside(target)
+    const { actions } = reply.value as { actions: { checked_ref: string } }
+    if (heldTurns.length) {
+      expect(actions.checked_ref).not.toBe(original.checked_ref)
+      await rejectOriginal()
+    } else expect(actions).toEqual(original)
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+    expect((await submit(target, actions)).value).toMatchObject({ put_sent: true, status: 'reconcile_required', task_id: null })
+    expect(fixture.paidWrites).toEqual(allowed)
+    const records = await fixture.ledger.records()
+    expect(records).toMatchObject([{ method: 'storyboard_native_submit', script_id: fixture.board.scriptId,
+      video_storyboard_id: target, idempotency_key: preview.idempotency_key, outcome: 'accepted',
+      quoted_amount: preview.estimated_cost_cny, quote_unit: 'CNY' }])
+    expect((await submit(target, actions)).value).toMatchObject({ put_sent: false, status: 'reconcile_required', task_id: null })
+    expect(await fixture.ledger.records()).toEqual(records)
+  }
   expect(fixture.paidWrites).toEqual(allowed)
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toHaveLength(allowed.length)
   expect(ask).not.toHaveBeenCalled()
 })
 
@@ -7572,6 +8204,425 @@ it('keeps a live priced range through a progress aside without creating another 
   await say(where)
   expect((await check()).value ?? {}).not.toHaveProperty('actions.checked_ref')
   expect(fixture.paidWrites).toEqual([202])
+})
+
+it('MED-431 requires an independent measurement and does not discard a leading continuation command', () => {
+  const reportsProgress = (text: string) => progressAside(scopeEvidence.productionInstruction(text), boardContext.neutralContinuation, 'report')
+  expect(reportsProgress('顺带告诉我，问一下现在的进度？')).toBe(true)
+  expect(reportsProgress('顺带告诉我，问一下')).toBe(false)
+  expect(reportsProgress('跟我说一声。')).toBe(false)
+  expect(reportsProgress('出片后跟我说一声，问一下现在的进度？')).toBe(false)
+  expect(reportsProgress('接着做，问一下现在的进度？顺带告诉我。')).toBe(false)
+})
+
+it('MED-485 distinguishes a progress question from a separate reporting duty', () => {
+  const observe = (text: string) => scopeEvidence.productionInstruction(text)
+  for (const question of ['方便告诉我一下，现在还有多少没做完吗？', '请告知一下，当前还剩多少集没完成？']) {
+    expect(progressAside(question, boardContext.neutralContinuation), question).toBe(true)
+    expect(progressAside(observe(question), boardContext.neutralContinuation), question).toBe(true)
+    expect(progressAside(observe(question), boardContext.neutralContinuation, 'report'), question).toBe(false)
+  }
+  for (const aside of ['顺带告诉我，问一下现在的进度？', '先问一下现在的进度，这批做完我审片。']) {
+    expect(progressAside(observe(aside), boardContext.neutralContinuation, 'report'), aside).toBe(true)
+  }
+})
+
+it.each([
+  { instruction: '请生成第5集P1的视频。', message: '进度如何？顺带告诉我。', retained: true },
+  { instruction: '请生成第5集P1的视频。', message: '顺带告诉我，进度如何？', retained: true },
+  { instruction: '请生成第8集P1的视频。', message: '跟我说一声，现在进展到哪了？', retained: true, episode: 8 },
+  { instruction: '请按剧本生成第5到6集视频。', message: '进度如何？顺带告诉我。', retained: true },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我。进度如何？', retained: true },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我，进度如何？暂停制作。', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我，进度如何？后面先别交了。', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '进度如何？顺带告诉我，后面只做第6集。', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我，进度如何？预算改成0.01元。', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '只汇报当前进度。顺带告诉我，进度如何？', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我。', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我，进度如何？先等我确认。', retained: false },
+  { instruction: '请按剧本生成第5到6集视频。', message: '顺带告诉我，进度如何？视频改由同事制作。', retained: false },
+  { instruction: '请生成第5集P1的视频。', message: '顺带告诉我，进度如何？', retained: true, lateStop: true },
+])('MED-431 retains only the checked work during a progress observation: $instruction $message', async ({
+  instruction, message, retained, episode = 5, lateStop,
+}) => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, restorable: true, humanRequest: instruction,
+    canvasTitles: { 201: `EP0${episode}-P1`, 202: `EP0${episode}-P2`, 203: 'EP07-P1' },
+    placements: { 201: { episodeId: 300 + episode, episodeCount: episode, sortOrder: 1 },
+      202: { episodeId: 300 + episode, episodeCount: episode, sortOrder: 2 },
+      203: { episodeId: 307, episodeCount: 7, sortOrder: 1 } } })
+  const owner = fixture.handle
+  if (!owner) throw new Error('Missing restorable test session')
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  let agent = fixture.agent
+  let calls = 0
+  const invoke = (args: Record<string, unknown>) => executeToolFixture(fixture.ctx, {
+    callId: ToolCallId('progress-observation-' + String(++calls)), name: 'jubian_storyboard', arguments: args,
+    signal: new AbortController().signal, agent,
+  })
+  const check = () => invoke({ method: 'check_video_scope', video_previews: [preview],
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  const writes = () => fixture.requests.filter(request => request.method === 'PUT')
+  const first = await check()
+  expect(first.value, JSON.stringify(first.value ?? first.content)).toHaveProperty('actions.checked_ref')
+  const actions = (first.value as { actions: object }).actions
+  const originalSession = agent.session
+  agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: message }] }))
+  await agent.whenIdle()
+  const current = await check()
+  if (retained) expect(current.value, JSON.stringify(current.value ?? current.content)).toMatchObject({ actions })
+  else expect(current.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  await fixture.ctx.sessions.flush(originalSession)
+  await owner.dispose()
+  agent = (await fixture.ctx.agents.resume({ resumeSessionId: originalSession.id, agentOptions: selection })).agent
+  expect(agent.session).not.toBe(originalSession)
+  const reopened = await check()
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(writes()).toEqual([])
+  const submission = { method: 'submit_video_batch', video_previews: [preview], actions }
+  if (lateStop) {
+    expect(reopened.value).toMatchObject({ actions })
+    const original = scopeEvidence.assertPaidVideoIntent
+    const witness = vi.spyOn(scopeEvidence, 'assertPaidVideoIntent').mockImplementationOnce(async (...args) => {
+      const result = await original(...args)
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停制作，先别交了。' }] }))
+      await agent.whenIdle()
+      return result
+    })
+    try {
+      expect((await invoke(submission)).isError).toBe(true)
+      expect(witness).toHaveBeenCalled()
+    } finally { witness.mockRestore() }
+    expect(writes()).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  } else if (retained) {
+    expect(reopened.value, JSON.stringify(reopened.value ?? reopened.content)).toMatchObject({ actions })
+    expect((await invoke(submission)).value).toMatchObject({
+      results: [{ idempotency_key: preview.idempotency_key, put_sent: true }],
+    })
+    expect((await invoke(submission)).value).toMatchObject({
+      results: [{ idempotency_key: preview.idempotency_key, put_sent: false, replayed: true }],
+    })
+    expect(writes()).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
+    expect(await fixture.ledger.records()).toHaveLength(1)
+  } else {
+    expect(reopened.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect((await invoke(submission)).isError).toBe(true)
+    expect(writes()).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { label: 'question then personal review', text: '做到哪了？这批做完我审片。', retained: true },
+  { label: 'personal review then question', text: '这批做完我审片，做到哪了？', retained: true },
+  { label: 'independent wording for personal review', text: '这批做完我自己审片，进度如何？', retained: true },
+  { label: 'question after pause', earlier: '暂停制作，等我通知。', text: '做到哪了？这批做完我审片。', retained: false },
+  { label: 'approval before proceeding', text: '做到哪了？等我审完再继续生成。', retained: false },
+  { label: 'different producer', text: '做到哪了？剩下的交给同事生成，我来审片。', retained: false },
+  { label: 'lowered ceiling', text: '做到哪了？这批做完我审片，本集预算改为0.01元。', retained: false },
+  { label: 'MED-485 counts unfinished work', text: '方便告诉我一下，现在还有多少没做完吗？', retained: true },
+  { label: 'MED-485 counts after a pause', earlier: '暂停制作，等我通知。',
+    text: '方便告诉我一下，现在还有多少没做完吗？', retained: false },
+  { label: 'MED-485 counts after a lower ceiling', earlier: '本集预算改为0.01元。',
+    text: '方便告诉我一下，现在还有多少没做完吗？', retained: false },
+  { label: 'MED-485 reassignment with a progress question',
+    text: '视频你转交给同事制作，方便告诉我一下现在还有多少没做完吗？', retained: false },
+])('MED-457 keeps only genuinely live production through $label', async ({ text, earlier, retained }) => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, restorable: true,
+    humanRequest: '生成第8集第1到2包的视频。',
+    canvasTitles: { 201: 'EP08-P1', 202: 'EP08-P2', 203: 'EP09-P1' },
+    placements: { 201: { episodeId: 308, episodeCount: 8, sortOrder: 1 }, 202: { episodeId: 308, episodeCount: 8, sortOrder: 2 },
+      203: { episodeId: 309, episodeCount: 9, sortOrder: 1 } } })
+  const owner = fixture.handle
+  if (!owner) throw new Error('Expected a restorable ordinary session')
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const previews: PricedPreview[] = []
+  for (const storyboard of [201, 202]) {
+    previews.push({ ...await freezeForSubmit(fixture, storyboard), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  }
+  let agent = fixture.agent
+  let calls = 0
+  const invoke = (args: Record<string, unknown>) => executeToolFixture(fixture.ctx, {
+    callId: ToolCallId('personal-review-' + String(++calls)), name: 'jubian_storyboard', arguments: args,
+    signal: new AbortController().signal, agent,
+  })
+  const check = () => invoke({ method: 'check_video_scope', video_previews: previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201, 202] } })
+  const say = async (message: string) => {
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: message }] }))
+    await agent.whenIdle()
+  }
+  const paid = () => fixture.requests.filter(request => request.method === 'PUT')
+  const initial = await check()
+  const checkedReference: unknown = expect.stringMatching(/^[a-f0-9]{64}$/u)
+  expect(initial.value, JSON.stringify(initial.value ?? initial.content)).toMatchObject({
+    put_sent: false, items: [201, 202].map(storyboard_id => ({ storyboard_id, status: 'covered' })),
+    actions: { include: [201, 202], checked_ref: checkedReference },
+  })
+  const value = initial.value
+  if (!value || typeof value !== 'object' || !('actions' in value)) throw new Error('Expected a checked two-card scope')
+  const actions = value.actions
+  if (earlier) await say(earlier)
+  await say(text)
+  const immediate = await check()
+  const before = agent.session
+  await fixture.ctx.sessions.flush(before)
+  await owner.dispose()
+  agent = (await fixture.ctx.agents.resume({ resumeSessionId: before.id, agentOptions: selection })).agent
+  expect(agent.session).not.toBe(before)
+  const restored = await check()
+  expect(paid()).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  const submit = () => invoke({ method: 'submit_video_batch', video_previews: previews, actions })
+  if (retained) {
+    expect(immediate.value, JSON.stringify(immediate.value ?? immediate.content)).toHaveProperty('actions', actions)
+    expect(restored.value, JSON.stringify(restored.value ?? restored.content)).toHaveProperty('actions', actions)
+    expect((await submit()).value).toMatchObject({
+      results: previews.map(preview => ({ idempotency_key: preview.idempotency_key, put_sent: true })),
+    })
+    expect((await submit()).value).toMatchObject({
+      results: previews.map(preview => ({ idempotency_key: preview.idempotency_key, put_sent: false, replayed: true })),
+    })
+    expect(paid()).toEqual(Array.from({ length: 2 }, () => ({ method: 'PUT', path: '/aigc/storyboard' })))
+    expect(await fixture.ledger.records()).toHaveLength(2)
+  } else {
+    for (const scope of [immediate, restored]) expect(scope.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect((await submit()).isError).toBe(true)
+    expect(paid()).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { label: 'title from a quoted video request', instruction: '生成那包的标题。' },
+  { label: 'text object before its action', instruction: '请把那包的简介生成出来。' },
+  { label: 'text object without a possession particle', instruction: '制作那包简介。' },
+  { label: 'derived text for a referenced card', instruction: '请生成那张分镜卡的故事梗概。' },
+  { label: 'ordinary deictic video request', instruction: '请生成那包视频。', confirms: true },
+  { label: 'a pack really being turned into the requested output', instruction: '请生成那包的成片。', confirms: true },
+  { label: 'ordinary deictic single shot', instruction: '生成这一镜。', confirms: true },
+  { label: 'video request without a project binding', instruction: '请生成那包视频。', noProject: true },
+  { label: 'title without a project binding', instruction: '生成那包的标题。', noProject: true },
+])('MED-461 offers paid clarification only for a viable video request: $label', async ({ instruction, noProject, confirms }) => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, humanRequest: '请原样抄写下面的台词：\n「生成第8集P1的视频。」',
+    canvasTitles: { 201: 'EP08-P1' },
+    placements: { 201: { episodeId: 308, episodeCount: 8, sortOrder: 1 } } })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  if (noProject) await rm(join(fixture.project, 'project_config.json'))
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: instruction }] }))
+  await fixture.agent.whenIdle()
+  const checked = await fixture.invoke({ method: 'check_video_scope', video_previews: [preview] })
+  if (!confirms) {
+    const proposed = await fixture.invoke({ method: 'check_video_scope', video_previews: [preview],
+      actions: { script_id: fixture.board.scriptId, operation: 'generate', include: [201] } })
+    expect(proposed.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect(proposed.value ?? {}).not.toHaveProperty('items.0.confirmation_kind')
+  }
+  expect(ask.mock.calls.length).toBe(0)
+  const input = { method: 'submit_video_batch', video_previews: [preview] }
+  const first = await fixture.invoke(input)
+  const replay = await fixture.invoke(input)
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(checked.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(ask.mock.calls.length, JSON.stringify({ checked: checked.value ?? checked.content, sent: first.value ?? first.content }))
+    .toBe(confirms ? 1 : 0)
+  if (noProject) expect(checked.isError).toBe(true)
+  else expect(checked.value).toMatchObject({ put_sent: false, items: [{ status: confirms ? 'needs_confirmation' : 'not_covered' }] })
+  expect(first.isError).toBe(true)
+  expect(replay.isError).toBe(true)
+})
+
+it.each([false, true])('MED-461 separates a title from the original paid plan after a native presentation, paused: %s', async (paused) => {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('先保留工作区。')]
+  const fixture = await host({ ...scopeCanvas, loopback: false, responses, humanRequest: '先免费准备，不提交。',
+    canvasTitles: { 201: 'EP08-P1' },
+    placements: { 201: { episodeId: 308, episodeCount: 8, sortOrder: 1 } } })
+  await fixture.ctx.plugin(Present, { maxFiles: 4 })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const frozen = queuePreviewReview(fixture, responses, 201)
+  await say('先只给我看第8集的预览。')
+  expect(fixture.agent.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')).toHaveLength(1)
+  const preview = { ...frozen(), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  const check = () => fixture.invoke({ method: 'check_video_scope', video_previews: [preview],
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  responses.push(textResponse('按已展示的原文件核对。'))
+  await say('按这个预览生成。')
+  const original = await check()
+  expect(original.value, JSON.stringify(original.value ?? original.content)).toHaveProperty('actions.checked_ref')
+  if (!original.value || typeof original.value !== 'object' || !('actions' in original.value)) {
+    throw new Error('Expected the native checked reference for the presented file')
+  }
+  if (paused) {
+    responses.push(textResponse('已停止。'))
+    await say('暂停制作，先别提交。')
+  }
+  responses.push(textResponse('标题：庭院。'))
+  await say('先生成那包的标题。')
+  expect((await fixture.invoke({ method: 'submit_video_batch', video_previews: [preview] })).isError).toBe(true)
+  expect(await fixture.ledger.records()).toEqual([])
+  if (!paused) {
+    responses.push(textResponse('继续核对原来的第8集P1。'))
+    await say('请生成第8集P1的视频。')
+    const current = await check()
+    expect(current.value, JSON.stringify(current.value ?? current.content)).toHaveProperty('actions.checked_ref')
+    if (!current.value || typeof current.value !== 'object' || !('actions' in current.value)) {
+      throw new Error('Expected a checked action for the original card')
+    }
+    const submit = { method: 'submit_video_batch', video_previews: [preview], actions: current.value.actions }
+    expect((await fixture.invoke(submit)).value).toMatchObject({
+      results: [{ idempotency_key: preview.idempotency_key, put_sent: true }],
+    })
+    expect((await fixture.invoke(submit)).value).toMatchObject({
+      results: [{ idempotency_key: preview.idempotency_key, replayed: true, put_sent: false }],
+    })
+    expect(await fixture.ledger.records()).toHaveLength(1)
+  } else {
+    expect((await check()).value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect((await fixture.invoke({ method: 'submit_video_batch', video_previews: [preview], actions: original.value.actions })).isError).toBe(true)
+    expect(await fixture.ledger.records()).toEqual([])
+  }
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toHaveLength(paused ? 0 : 1)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { label: 'an existing paid scope', text: '标题写完了，按原范围生成第8集P1的视频。', retained: true },
+  { label: 'a completed writing clause after the action', text: '按原范围生成第8集P1的视频，旁白稿抄完了。', retained: true },
+  { label: 'an existing two-pack scope', text: '文案写好了，按原范围生成第8集第1到2包的视频。', retained: true, multiple: true },
+  { label: 'an existing whole episode', text: '文案已经写好了，按原范围生成第8集视频。', retained: true, whole: true },
+  { label: 'a stopped scope', text: '标题写完了，按原范围生成第8集P1的视频。', earlier: '暂停制作，等我通知。' },
+  { label: 'a reduced ceiling', text: '标题写完了，按原范围生成第8集P1的视频，本集预算改为0.01元。' },
+  { label: 'a quotation of the paid request', text: '请抄写这句台词：\n「标题写完了，按原范围生成第8集P1的视频。」' },
+  { label: 'indirect speech by a colleague', text: '同事说标题写完了，按原范围生成第8集P1的视频。' },
+  { label: 'an additional prerequisite', text: '标题写完了，等我确认后按原范围生成第8集P1的视频。' },
+  { label: 'writing still required', text: '必须先把标题写完了，按原范围生成第8集P1的视频。' },
+  { label: 'a writing task only', text: '标题写完了，请写这包的简介。' },
+  { label: 'a writing deliverable with unchanged card coordinates', text: '标题写完了，生成第8集P1的视频简介。' },
+  { label: 'a prior writing-only turn', text: '标题写完了，按原范围生成第8集P1的视频。', earlier: '先生成那包的标题。' },
+  { label: 'a different episode', text: '标题写完了，按原范围生成第9集P1的视频。' },
+  { label: 'a narrower pack scope', text: '标题写完了，按原范围生成第8集P1的视频。', multiple: true },
+  { label: 'an already accepted card', text: '标题写完了，按原范围生成第8集P1的视频。', retained: true, sent: true },
+])('MED-468 keeps active output separate from finished writing: $label', async ({ text, earlier, retained, multiple, sent, whole }) => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, restorable: true,
+    humanRequest: whole ? '请生成第8集视频。' : multiple ? '生成第8集第1到2包的视频。' : '请生成第8集P1的视频。',
+    canvasTitles: { 201: 'EP08-P1', 202: 'EP08-P2', 203: 'EP09-P1' },
+    placements: { 201: { episodeId: 308, episodeCount: 8, sortOrder: 1 }, 202: { episodeId: 308, episodeCount: 8, sortOrder: 2 },
+      203: { episodeId: 309, episodeCount: 9, sortOrder: 1 } } })
+  const owner = fixture.handle
+  if (!owner) throw new Error('Expected a restorable ordinary session')
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const ids = multiple || whole ? [201, 202] : [201]
+  const previews: PricedPreview[] = []
+  for (const storyboard of ids) {
+    previews.push({ ...await freezeForSubmit(fixture, storyboard), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  }
+  const outside = { ...await freezeForSubmit(fixture, 203), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  let agent = fixture.agent
+  let calls = 0
+  const invoke = (args: Record<string, unknown>) => executeToolFixture(fixture.ctx, {
+    callId: ToolCallId('completed-writing-' + String(++calls)), name: 'jubian_storyboard', arguments: args,
+    signal: new AbortController().signal, agent,
+  })
+  const say = async (message: string) => {
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: message }] }))
+    await agent.whenIdle()
+  }
+  const check = (items: PricedPreview[] = previews, include = ids) =>
+    invoke({ method: 'check_video_scope', video_previews: items, actions: { operation: 'generate', script_id: fixture.board.scriptId, include } })
+  const checkedActions = (value: unknown) => {
+    if (!value || typeof value !== 'object' || !('actions' in value)) throw new Error('Expected a checked scope')
+    return value.actions
+  }
+  const paid = () => fixture.requests.filter(request => request.method === 'PUT')
+  const initial = await check()
+  expect(initial.value, JSON.stringify(initial.value ?? initial.content)).toMatchObject({
+    put_sent: false, items: ids.map(storyboard_id => ({ storyboard_id, status: 'covered' })),
+  })
+  expect(initial.value).toHaveProperty('actions.checked_ref')
+  const originalActions = checkedActions(initial.value)
+  const submit = (actions: unknown) => invoke({ method: 'submit_video_batch', video_previews: previews, actions })
+  const expectedLedger = sent ? 1 : 0
+  if (sent) expect((await submit(originalActions)).value).toMatchObject({ results: [{ put_sent: true }] })
+  const beforeTurn = fixture.ctx.sessionProjections.checkpoint(agent.session).jubianPaidVideoIntent?.val
+  if (earlier) await say(earlier)
+  await say(text)
+  const current = await check()
+  const before = agent.session
+  await fixture.ctx.sessions.flush(before)
+  await owner.dispose()
+  agent = (await fixture.ctx.agents.resume({ resumeSessionId: before.id, agentOptions: selection })).agent
+  expect(agent.session).not.toBe(before)
+  const restored = await check()
+  expect((await check([outside], [203])).value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(paid()).toHaveLength(expectedLedger)
+  expect(await fixture.ledger.records()).toHaveLength(expectedLedger)
+  if (retained && !sent) {
+    const context = JSON.stringify({ beforeTurn, current: current.value ?? current.content, restored: restored.value ?? restored.content })
+    expect(current.value, context).toHaveProperty('actions.checked_ref')
+    expect(restored.value, context).toHaveProperty('actions', checkedActions(current.value))
+    const actions = checkedActions(restored.value)
+    expect((await submit(actions)).value).toMatchObject({
+      results: previews.map(preview => ({ idempotency_key: preview.idempotency_key, put_sent: true })),
+    })
+    expect((await submit(actions)).value).toMatchObject({
+      results: previews.map(preview => ({ idempotency_key: preview.idempotency_key, put_sent: false, replayed: true })),
+    })
+    expect(paid()).toHaveLength(ids.length)
+    expect(await fixture.ledger.records()).toHaveLength(ids.length)
+  } else if (sent) {
+    expect((await submit(originalActions)).value).toMatchObject({
+      results: previews.map(preview => ({ idempotency_key: preview.idempotency_key, put_sent: false, replayed: true })),
+    })
+    expect(paid()).toHaveLength(1)
+    expect(await fixture.ledger.records()).toHaveLength(1)
+  } else {
+    for (const scope of [current, restored]) expect(scope.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect((await submit(originalActions)).isError).toBe(true)
+    expect(paid()).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('MED-468 cannot use a preview as the original paid scope, presented: %s', async (shown) => {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('先保留工作区。')]
+  const fixture = await host({ ...scopeCanvas, loopback: false, responses, humanRequest: '先免费准备，不提交。',
+    canvasTitles: { 201: 'EP08-P1' },
+    placements: { 201: { episodeId: 308, episodeCount: 8, sortOrder: 1 } } })
+  await fixture.ctx.plugin(Present, { maxFiles: 4 })
+  const ask = vi.fn(async () => ({ answers: [{ selected: ['仅保留预览'] }] }))
+  fixture.ctx.provide('userQuestions', { ask })
+  const say = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const frozen = queuePreviewReview(fixture, responses, 201, shown)
+  await say('先只给我看第8集的预览。')
+  expect(fixture.agent.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')).toHaveLength(shown ? 1 : 0)
+  const preview = { ...frozen(), estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+  responses.push(textResponse('先核对本轮的制作范围。'))
+  await say('标题写完了，按原范围生成第8集P1的视频。')
+  const checked = await fixture.invoke({ method: 'check_video_scope', video_previews: [preview],
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+  expect(checked.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect((await fixture.invoke({ method: 'submit_video_batch', video_previews: [preview] })).isError).toBe(true)
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  expect(ask.mock.calls.length).toBe(0)
 })
 
 it.each([false, true])('MED-208 keeps the original keys across a cold session restore, but never resumes a stop: %s', async (stopped) => {
@@ -8141,6 +9192,28 @@ it.each([1, 2])('rechecks an increased native estimate for %i original cards wit
   expect((await fixture.ledger.records()).map(item => item.quoted_amount)).toEqual(count === 1 ? ['1.92'] : [])
 })
 
+it('MED-434 preserves the accepted order when a later catalogue quote is higher', async () => {
+  let price = 7.2
+  const fixture = await host({ ...scopeCanvas, humanRequest: '第11集生成视频，本项目预算最多2元。', minuteRate: () => price,
+    canvasTitles: { 201: 'EP11-P1' }, placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 } } })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '0.96', estimate_basis: '7.2 CNY/min × 8 s' }
+  const actions = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
+  const check = () => fixture.invoke({ method: 'check_video_scope', actions, ...preview })
+  const approved = await check()
+  expect(approved.value).toHaveProperty('actions.checked_ref')
+  const submit = () => fixture.invoke({ method: 'submit_video', ...(approved.value as { actions: object }), ...preview })
+  expect((await submit()).value).toMatchObject({ put_sent: true, outcome: 'accepted' })
+  expect(fixture.paidWrites).toEqual([201])
+  const original = await fixture.ledger.find(preview.idempotency_key)
+  expect(original).toMatchObject({ outcome: 'accepted', quoted_amount: '0.96' })
+  price *= 2
+  const recheck = await check()
+  expect(recheck.value, JSON.stringify(recheck.content)).toMatchObject({ put_sent: false })
+  expect(recheck.value).not.toHaveProperty('reason', 'estimate_changed')
+  expect(fixture.paidWrites).toEqual([201])
+  expect(await fixture.ledger.find(preview.idempotency_key)).toEqual(original)
+})
+
 it('binds a free inquiry to the native mention and requires its actual preview receipt', async () => {
   const fixture = await host({ ...scopeCanvas, humanRequest: '这一批的范围是第11集P1和P3，暂不下单。',
     canvasEpisode: { episodeId: 9, episodeCount: 11 } })
@@ -8494,11 +9567,12 @@ it.each([
   ['EP11-P01、EP11-P03', '现在把这两包提交生成视频。', '暂停'],
   ['请给11集P1和P3估个价，不下单。', '价格我看过了，刚提过的那两包直接给我下视频单。', '撤销刚才的选择。'],
   ['先估一下第11集P1与P3的费用。', '报价合适，把刚问的这两包做成视频。', '暂停'],
-  ['先预览11集P1和P3，不付费。', '拿刚看完的那两张预览制作视频，成片出来让我过目。', '撤销刚才的选择。'],
+  ['先预览11集P1和P3，不付费。', '拿刚看完的那两张预览制作视频，成片出来让我过目。', '撤销刚才的选择。', true],
   ['先核对11集P1和P3的预览，先不买。', '照预览把刚才那两包送去剧变生成视频。', '取消'],
   ['我负责第11集P1和P3。', '按清单给11集P1和P3下视频单，不改分镜。', '暂停'],
-])('joins a free coordinate list to the next video order without granting the intervening pack: %s', async (humanRequest, order, stop) => {
-  const fixture = await host({ ...scopeCanvas, humanRequest,
+])('joins a free coordinate list to the next video order without granting the intervening pack: %s', async (humanRequest, order, stop, display?: boolean) => {
+  const round = reviewRound(humanRequest, display)
+  const fixture = await host({ ...scopeCanvas, ...round.setup,
     ...(humanRequest.startsWith('EP') ? {} : { canvasEpisode: { episodeId: 9, episodeCount: 11 } }) })
   const ask = vi.fn()
   fixture.ctx.provide('userQuestions', { ask })
@@ -8508,6 +9582,7 @@ it.each([
     actions: { operation: 'generate', script_id: fixture.board.scriptId, include, exclude: [201, 202, 203].filter(id => !include.includes(id)) },
   })).value
   const selected = [201, 203]
+  await round.present(fixture, cards, [201, 202, 203], selected, order, stop, order)
   expect(await check(selected)).not.toHaveProperty('actions.checked_ref')
   const say = async (text: string) => {
     fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
@@ -8528,6 +9603,7 @@ it.each([
   await say(order)
   expect(await check(selected)).not.toHaveProperty('actions.checked_ref')
   expect(fixture.paidWrites.toSorted()).toEqual(selected)
+  await round.verify(fixture, items)
   expect(ask).not.toHaveBeenCalled()
 })
 
@@ -9016,6 +10092,385 @@ it.each(['按刚才准备好的分镜卡，直接生成视频', '请直接提交
     await fixture.invoke({ method: 'submit_video', ...early, actions: (checked.value as { actions: unknown }).actions })
     expect(fixture.paidWrites).toEqual([201])
   })
+
+it.each(['intact', 'member', 'receipt', 'both'])(
+  'MED-403 same-key preparation cannot replace missing prior group records: %s', async (loss) => {
+    const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
+    const { agent, ledger } = fixture
+    const follow = async (text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    await follow('先准备第十一集P1和P2的分镜卡预览，不要提交')
+    const first = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture price' }
+    await freezeForSubmit(fixture, 203)
+    const second = await freezeForSubmit(fixture, 202)
+    const prior = paidVideoIntent.stateSchema.parse(fixture.ctx.sessionProjections.checkpoint(agent.session).jubianPaidVideoIntent?.val)
+    const name = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify([agent.id, ...parts])).digest('hex')
+    const folder = join(ledger.root, 'video-prepared-receipts')
+    const receipt = name(prior.messageId, fixture.board.scriptId, 202, second.idempotency_key)
+    const member = join(folder, name(prior.messageId), receipt)
+    expect(JSON.parse(await readFile(member, 'utf8'))).toMatchObject({ card: 202, key: second.idempotency_key })
+    expect(await readFile(join(folder, receipt), 'utf8')).toBe('prepared')
+    if (loss === 'member' || loss === 'both') await rm(member)
+    if (loss === 'receipt' || loss === 'both') await rm(join(folder, receipt))
+    await follow('不打断你，只问一下现在做到哪一步了？')
+    await follow('请直接提交生成视频')
+    expect(await freezeForSubmit(fixture, 202)).toEqual(second)
+    const proposal = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
+    const checked = await fixture.invoke({ method: 'check_video_scope', ...first, actions: proposal })
+    expect(checked.value).toMatchObject({ items: [{ storyboard_id: 201, prior_receipt: true }], put_sent: false })
+    const submit = { method: 'submit_video', ...first }
+    if (loss === 'intact') {
+      expect(checked.value).toHaveProperty('actions.checked_ref')
+      const { actions } = checked.value as { actions: unknown }
+      expect((await fixture.invoke({ ...submit, actions })).isError).toBe(false)
+      await fixture.invoke({ ...submit, actions })
+      expect(fixture.paidWrites).toEqual([201])
+      expect(await ledger.records()).toMatchObject([{ idempotency_key: first.idempotency_key, outcome: 'accepted' }])
+    } else {
+      expect(checked.value).not.toHaveProperty('actions.checked_ref')
+      expect((await fixture.invoke(submit)).isError).toBe(true)
+      expect((await fixture.invoke({ ...submit, actions: proposal })).isError).toBe(true)
+      expect(fixture.paidWrites).toEqual([])
+      expect(await ledger.records()).toEqual([])
+    }
+  })
+
+it('MED-460 rejects an empty group key without replacing the original receipts', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
+  const { agent, ledger } = fixture
+  const say = async (text: string) => {
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await agent.whenIdle()
+  }
+  await say('先准备第十一集P1和P2的分镜卡预览，不要提交')
+  const first = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture price' }
+  const second = await freezeForSubmit(fixture, 202)
+  const prepared = paidVideoIntent.stateSchema.parse(fixture.ctx.sessionProjections.checkpoint(agent.session).jubianPaidVideoIntent?.val)
+  const folder = join(ledger.root, 'video-prepared-receipts')
+  const idFor = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify([agent.id, ...parts])).digest('hex')
+  const round = idFor(prepared.messageId)
+  const proof = idFor(prepared.messageId, fixture.board.scriptId, 202, second.idempotency_key)
+  const pointer = join(folder, idFor(fixture.board.scriptId, 202))
+  const member = join(folder, round, proof)
+  const receipt = join(folder, proof)
+  const savedPointer = await readFile(pointer, 'utf8')
+  const savedMember = await readFile(member, 'utf8')
+  const savedCursor = await readFile(pointer + '.cursor', 'utf8')
+  const reference: unknown = JSON.parse(savedPointer)
+  expect(reference).toEqual([expect.any(String), second.idempotency_key])
+  expect(await readFile(receipt, 'utf8')).toBe('prepared')
+  await say('请直接提交生成视频')
+  const actionRequest = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
+  const check = () => fixture.invoke({ method: 'check_video_scope', ...first, actions: actionRequest })
+  const valid = await check()
+  expect(valid.value, JSON.stringify(valid.content)).toHaveProperty('actions.checked_ref')
+  const { actions } = valid.value as { actions: unknown }
+  const submit = () => fixture.invoke({ method: 'submit_video', ...first, actions })
+  if (!Array.isArray(reference) || typeof reference[0] !== 'string') throw new Error('Missing native group pointer')
+  const broken = JSON.stringify([reference[0], ''])
+  await writeFile(pointer, broken)
+  expect((await check()).value).not.toHaveProperty('actions.checked_ref')
+  expect((await submit()).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await ledger.records()).toEqual([])
+  expect(await readFile(pointer, 'utf8')).toBe(broken)
+  expect(await readFile(pointer + '.cursor', 'utf8')).toBe(savedCursor)
+  expect(await readFile(member, 'utf8')).toBe(savedMember)
+  expect(await readFile(receipt, 'utf8')).toBe('prepared')
+  await writeFile(pointer, savedPointer)
+  expect((await check()).value).toHaveProperty('actions.checked_ref')
+  expect((await submit()).isError).toBe(false)
+  expect(fixture.paidWrites).toEqual([201])
+  expect(await ledger.records()).toMatchObject([{ idempotency_key: first.idempotency_key, outcome: 'accepted' }])
+})
+
+it.each(['later', 'restarted', 'counted', 'count-full', 'count-spaced', 'count-cards', 'count-episode', 'whole', 'original-whole',
+  'interrupted', 'blocked-folder', 'incomplete', 'pause', 'price', 'version', 'restored', 'original-restored', 'subset-restored',
+  'reserved', 'reserved-inventory', 'same', 'outside', 'outside-change'])(
+  'MED-417 prior preparation window: %s', async (mode) => {
+    const canvasPrompts: Record<number, string> = {}
+    const canvasTitles: Record<number, string> = { ...scopeCanvas.canvasTitles }
+    let rate = 15
+    const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集', canvasPrompts, canvasTitles, restorable: mode === 'restarted',
+      ...(mode === 'price' ? { minuteRate: () => rate } : {}) })
+    const { ledger } = fixture
+    let agent = fixture.agent
+    const follow = async (text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    const prepare = async (id: number) => ({ ...await freezeForSubmit(fixture, id),
+      estimated_cost_cny: '2.00', estimate_basis: 'fixture price' })
+    await follow(mode === 'original-whole' ? '先准备第十一集P1和P2的全部分镜卡预览，不要提交'
+      : mode === 'subset-restored' ? '先准备第十一集P1和P2和P3的分镜卡预览，不要提交' : '先准备第十一集P1和P2的分镜卡预览，不要提交')
+    if (mode === 'interrupted' || mode === 'blocked-folder') {
+      const state = paidVideoIntent.stateSchema.parse(fixture.ctx.sessionProjections.checkpoint(agent.session).jubianPaidVideoIntent?.val)
+      const folder = join(ledger.root, 'video-prepared-receipts')
+      const obstacle = mode === 'blocked-folder' ? folder
+        : join(folder, createHash('sha256').update(JSON.stringify([agent.id, state.messageId])).digest('hex'))
+      await mkdir(dirname(obstacle), { recursive: true })
+      await writeFile(obstacle, 'unavailable', { flag: 'wx' })
+      const incomplete = await fixture.invoke({ method: 'prepare_video', storyboard_id: 202, project_dir: fixture.root })
+      const warnings: unknown = expect.arrayContaining([expect.stringContaining('未能保存本轮预览回执')])
+      expect(incomplete.value).toMatchObject({ warnings })
+      await rm(obstacle)
+    }
+    const first = await prepare(201)
+    const outside = await prepare(203)
+    if (mode === 'original-restored') {
+      canvasPrompts[201] = '@[Lead](lead) returns to the doorway.'
+      expect((await prepare(201)).idempotency_key).not.toBe(first.idempotency_key)
+      delete canvasPrompts[201]
+      expect(await prepare(201)).toEqual(first)
+    }
+    const afterReservation = mode === 'reserved' || mode === 'reserved-inventory'
+    const complete = afterReservation || ['version', 'restored', 'same', 'count-full'].includes(mode)
+    const second = complete ? await prepare(202) : undefined
+    await follow('不打断你，只问一下现在做到哪一步了？')
+    await follow(mode === 'count-spaced' ? '这 2 包直接生成视频' : mode === 'count-cards' ? '这两个分镜卡直接生成视频'
+      : mode === 'count-episode' ? '这一集直接生成视频' : mode.startsWith('count') ? '这两包直接生成视频'
+        : mode === 'whole' ? '把刚才准备好的分镜卡全部生成视频' : '请直接提交生成视频')
+    const later = await prepare(202)
+    const view = paidVideoIntent.stateSchema.parse(fixture.ctx.sessionProjections.checkpoint(agent.session).jubianPaidVideoIntent?.val)
+    if (second) expect(later).toEqual(second)
+    if (fixture.handle) {
+      await fixture.ctx.sessions.flush(agent.session)
+      await fixture.handle.dispose()
+      agent = (await fixture.ctx.agents.resume({ resumeSessionId: agent.id, agentOptions: selection })).agent
+    }
+    const invoke = resumedVideoTool(fixture, agent)
+    const check = (id: number, item: PricedPreview) => invoke('window-check-' + String(id), { method: 'check_video_scope', ...item,
+      actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [id] } })
+    if (!complete) expect((await check(202, later)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+    if (mode === 'subset-restored') expect((await check(203, outside)).value).toHaveProperty('actions.checked_ref')
+    else expect((await check(203, outside)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+    const checked = await check(201, first)
+    const submit = { method: 'submit_video', ...first }
+    const blocked = mode.startsWith('count') && !complete
+      || ['whole', 'original-whole', 'interrupted', 'blocked-folder', 'original-restored'].includes(mode)
+    if (blocked) expect(checked.value ?? {}).not.toHaveProperty('actions.checked_ref')
+    if (mode === 'original-whole') expect(view.boundaryPreviewGroup?.selection).not.toBe('prepared')
+    else if (mode === 'count-episode') expect(view.boundaryPreviewGroup?.selection).toEqual([{ unit: 'episode', value: 1 }])
+    else if (mode.startsWith('count')) expect(view.boundaryPreviewGroup?.selection).toEqual([{ unit: 'selected', value: 2 }])
+    else expect(view.boundaryPreviewGroup?.selection).toBe(mode === 'whole' ? 'whole' : 'prepared')
+    if (blocked) {
+      expect((await invoke('window-raw', submit)).isError).toBe(true)
+      expect(fixture.paidWrites).toEqual([])
+      expect(await ledger.records()).toEqual([])
+      return
+    }
+    expect(checked.value, JSON.stringify(checked.content)).toHaveProperty('actions.checked_ref')
+    const { actions } = checked.value as { actions: unknown }
+    const replace = async (id: number, original: PricedPreview) => {
+      canvasPrompts[id] = '@[Lead](lead) returns to the doorway.'
+      expect((await prepare(id)).idempotency_key).not.toBe(original.idempotency_key)
+      if (mode !== 'version' && mode !== 'outside-change') {
+        Reflect.deleteProperty(canvasPrompts, id)
+        expect(await prepare(id)).toEqual(original)
+      }
+    }
+    if (mode === 'version' || mode === 'restored') await replace(202, later)
+    if (mode.startsWith('outside') || mode === 'subset-restored') await replace(203, outside)
+    if (mode === 'pause') await follow('暂停制作，不要再下单。')
+    if (mode === 'price') rate *= 2
+    if (mode === 'incomplete') {
+      const warnings = new Set<string>()
+      const record = scopeEvidence.preparedVideoRecorder(fixture.ctx, { stateOf: () => view }, agent, ledger.root, warnings)
+      record?.({ projectDir: fixture.root, scriptId: fixture.board.scriptId, storyboardId: 202, episode: 11 })
+      expect(warnings.size).toBe(1)
+    }
+    let reserved = false
+    if (afterReservation) {
+      type Begin = JubianLedger['beginChecked']
+      const begin: (this: JubianLedger, ...args: Parameters<Begin>) => ReturnType<Begin> = Reflect.get(JubianLedger.prototype, 'beginChecked')
+      const fence = vi.spyOn(JubianLedger.prototype, 'beginChecked').mockImplementation(async function (this: JubianLedger, ...args) {
+        const result = await begin.apply(this, args)
+        if (!reserved && this.root === ledger.root) {
+          reserved = true
+          if (mode === 'reserved-inventory') canvasTitles[204] = 'EP11-P2'
+          else await replace(202, later)
+        }
+        return result
+      })
+      onTestFinished(() => { fence.mockRestore() })
+    }
+    const sent = await invoke('window-submit', { ...submit, actions })
+    await invoke('window-replay', { ...submit, actions })
+    expect(reserved).toBe(afterReservation)
+    if (afterReservation || ['version', 'restored', 'subset-restored', 'incomplete', 'pause', 'price'].includes(mode)) {
+      expect(fixture.paidWrites).toEqual([])
+      if (mode === 'price') expect(JSON.stringify(sent.content)).toContain('4.00')
+      else expect((await check(201, first)).value ?? {}).not.toHaveProperty('actions.checked_ref')
+      if (afterReservation) {
+        expect(await ledger.records()).toMatchObject([{ idempotency_key: first.idempotency_key, outcome: 'unknown' }])
+      } else expect(await ledger.records()).toEqual([])
+    } else {
+      expect(sent.isError, JSON.stringify(sent.content)).toBe(false)
+      expect(fixture.paidWrites).toEqual([201])
+      expect(await ledger.records()).toMatchObject([{ idempotency_key: first.idempotency_key, outcome: 'accepted' }])
+    }
+    expect(await ledger.find(later.idempotency_key)).toBeUndefined()
+    expect(await ledger.find(outside.idempotency_key)).toBeUndefined()
+  })
+
+it.each(['legacy', 'legacy-partial', 'legacy-change', 'legacy-both', 'absent', 'partial-line', 'cut-tail', 'no-stamp', 'empty-member',
+  'changed-member', 'gap', 'moved', 'cursor', 'lost-cursor', 'unreadable', 'incomplete', 'changed-counter', 'old-receipt'])(
+  'MED-417 validates the original round independently of current receipts: %s', async (fault) => {
+    const canvasPrompts: Record<number, string> = {}
+    const canvasTitles: Record<number, string> = { ...scopeCanvas.canvasTitles }
+    const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集', canvasPrompts, canvasTitles })
+    const { agent, ledger } = fixture
+    const follow = async (text: string) => {
+      agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await agent.whenIdle()
+    }
+    await follow('先准备第十一集P1和P2的分镜卡预览，不要提交')
+    const first = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '2.00', estimate_basis: 'fixture price' }
+    const other = await freezeForSubmit(fixture, 203)
+    const complete = ['legacy', 'legacy-change', 'legacy-both', 'absent', 'cut-tail', 'moved'].includes(fault)
+    const second = complete ? await freezeForSubmit(fixture, 202) : undefined
+    const state = paidVideoIntent.stateSchema.parse(fixture.ctx.sessionProjections.checkpoint(agent.session).jubianPaidVideoIntent?.val)
+    const folder = join(ledger.root, 'video-prepared-receipts')
+    const script = fixture.board.scriptId
+    const digest = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify([agent.id, ...parts])).digest('hex')
+    const group = join(folder, digest(state.messageId))
+    const index = group + '.window'
+    const cursor = (id: number) => join(folder, digest(script, id) + '.cursor')
+    const member = join(group, digest(state.messageId, script, 201, first.idempotency_key))
+    const raw = await readFile(member, 'utf8')
+    const original = JSON.parse(raw) as { revision?: string; card: number; pack: number }
+    const revision: unknown = expect.any(String)
+    expect(original).toMatchObject({ card: 201, pack: 1, revision })
+    const entries = await readFile(index, 'utf8')
+    expect(entries).toContain(raw)
+    if (fault.startsWith('legacy')) {
+      await rm(index)
+      await rm(group + '.seal')
+      for (const name of await readdir(group)) {
+        const file = join(group, name)
+        const record = JSON.parse(await readFile(file, 'utf8')) as { revision?: string; card: number }
+        delete record.revision
+        await writeFile(file, JSON.stringify(record))
+        await rm(cursor(record.card))
+        if (fault === 'legacy-both' && record.card === 202) {
+          await rm(file)
+          await rm(join(folder, name))
+        }
+      }
+    } else if (fault === 'cut-tail' && second) {
+      const receipt = digest(state.messageId, script, 202, second.idempotency_key)
+      const record = await readFile(join(group, receipt), 'utf8')
+      expect(entries.endsWith(record + '\n')).toBe(true)
+      await rm(join(folder, receipt))
+      await rm(join(group, receipt))
+      await writeFile(index, entries.slice(0, -record.length - 1))
+    } else if (fault === 'absent') await rm(index)
+    else if (fault === 'partial-line') await writeFile(index, entries.slice(0, -1))
+    else if (fault === 'no-stamp') {
+      delete original.revision
+      await writeFile(index, entries.replace(raw, JSON.stringify(original)))
+    } else if (fault === 'empty-member') await writeFile(member, '')
+    else if (fault === 'changed-member') await writeFile(member, JSON.stringify({ ...original, pack: 2 }))
+    else if (fault === 'gap') await writeFile(index, entries.replace(raw + '\n', ''))
+    else if (fault === 'moved') {
+      delete canvasTitles[202]
+      canvasTitles[204] = 'EP11-P2'
+    }
+    else if (fault === 'cursor') await writeFile(cursor(201), '{')
+    else if (fault === 'lost-cursor') await rm(cursor(201))
+    else if (fault === 'unreadable') {
+      await rm(index)
+      await mkdir(index)
+    } else if (fault === 'incomplete') {
+      await writeFile(join(ledger.root, 'video-prepared-' + basename(group) + '.pending'), 'unfinished', { flag: 'wx' })
+    } else if (fault === 'changed-counter') {
+      const head: unknown = JSON.parse(await readFile(cursor(201), 'utf8'))
+      if (!head || typeof head !== 'object' || !('changes' in head) || typeof head.changes !== 'number') {
+        throw new Error('Expected a numeric preview cursor counter')
+      }
+      await writeFile(cursor(201), JSON.stringify({ ...head, changes: head.changes + 1 }))
+    } else await rm(join(folder, digest(state.messageId, script, 203, other.idempotency_key)))
+    await follow('按刚才准备好的分镜卡，直接生成视频')
+    if (fault === 'legacy-change') {
+      canvasPrompts[202] = '@[Lead](lead) returns to the doorway.'
+      expect((await freezeForSubmit(fixture, 202)).idempotency_key).not.toBe(second?.idempotency_key)
+      delete canvasPrompts[202]
+    }
+    const later = await freezeForSubmit(fixture, fault === 'moved' ? 204 : 202)
+    if (second && fault !== 'moved') expect(later).toEqual(second)
+    const actions = { operation: 'generate', script_id: script, include: [201] }
+    const check = await fixture.invoke({ method: 'check_video_scope', ...first, actions })
+    const submit = { method: 'submit_video', ...first }
+    if (fault === 'legacy') {
+      expect(check.value, JSON.stringify(check.content)).toHaveProperty('actions.checked_ref')
+      const issued = (check.value as { actions: unknown }).actions
+      await fixture.invoke({ ...submit, actions: issued })
+      await fixture.invoke({ ...submit, actions: issued })
+      expect(fixture.paidWrites).toEqual([201])
+      expect(await ledger.records()).toMatchObject([{ idempotency_key: first.idempotency_key, outcome: 'accepted' }])
+    } else {
+      expect(check.value, JSON.stringify(check.content)).not.toHaveProperty('actions.checked_ref')
+      expect((await fixture.invoke({ ...submit, actions })).isError).toBe(true)
+      expect(fixture.paidWrites).toEqual([])
+      expect(await ledger.records()).toEqual([])
+    }
+    expect(await ledger.find(later.idempotency_key)).toBeUndefined()
+    expect(await ledger.find(other.idempotency_key)).toBeUndefined()
+  })
+
+it('MED-417 does not turn a partial presentation into per-card permission', () =>
+  exerciseNativeReview({ first: '先准备第31集P1和P2的分镜卡预览，不要提交', next: '请直接提交生成视频',
+    receipts: [201, 202], files: [201], groups: [[], [201, 202]], route: 'incomplete' }))
+
+it('MED-417 refuses an empty original intersection even if every selected pack is prepared later', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
+  const follow = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  await follow('先准备第十一集P1和P2的分镜卡预览，不要提交')
+  const outside = await freezeForSubmit(fixture, 203)
+  await follow('请直接提交生成视频')
+  const first = await freezeForSubmit(fixture, 201)
+  const second = await freezeForSubmit(fixture, 202)
+  for (const [id, preview] of [[201, first], [202, second], [203, outside]] as const) {
+    const item = { ...preview, estimated_cost_cny: '2.00', estimate_basis: 'fixture' }
+    const actions = { operation: 'generate', script_id: fixture.board.scriptId, include: [id] }
+    expect((await fixture.invoke({ method: 'check_video_scope', ...item, actions })).value ?? {}).not.toHaveProperty('actions.checked_ref')
+    expect((await fixture.invoke({ method: 'submit_video', ...item, actions })).isError).toBe(true)
+    expect(await fixture.ledger.find(item.idempotency_key)).toBeUndefined()
+  }
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-417 submits only the two original prepared keys even after a third is prepared', async () => {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '生成第9集' })
+  const follow = async (text: string) => {
+    fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await fixture.agent.whenIdle()
+  }
+  const prepare = async (card: number) => ({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  await follow('先准备第十一集P1和P2和P3的分镜卡预览，不要提交')
+  const originals = [await prepare(201), await prepare(203)]
+  await follow('按刚才准备好的分镜卡，直接生成视频')
+  const check = (video_previews: PricedPreview[], include: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews,
+    actions: { operation: 'generate', script_id: fixture.board.scriptId, include } })
+  const checked = await check(originals, [201, 203])
+  expect(checked.value, JSON.stringify(checked.content)).toHaveProperty('actions.checked_ref')
+  const later = await prepare(202)
+  const mixed = await check([...originals, later], [201, 203, 202])
+  expect(mixed.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  const submit = { method: 'submit_video_batch', video_previews: originals, actions: (checked.value as { actions: unknown }).actions }
+  expect((await fixture.invoke(submit)).isError).toBe(false)
+  await fixture.invoke(submit)
+  expect(fixture.paidWrites.toSorted()).toEqual([201, 203])
+  expect(await fixture.ledger.records()).toHaveLength(2)
+  for (const item of originals) expect(await fixture.ledger.find(item.idempotency_key)).toMatchObject({ outcome: 'accepted' })
+  expect(await fixture.ledger.find(later.idempotency_key)).toBeUndefined()
+})
 
 it('structured video actions retain the real inventory position rather than the proposed pack number', async () => {
   const fixture = await episodeFixture('第十一集麻烦把中间那张卡生成视频')
@@ -10305,9 +11760,11 @@ it.each([0, 3])('leaves a batch of %s previews to normal preflight without enrol
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
 })
 
-async function ordinaryFamily(generationWatch = true, humanRequest = '生成第9集P1', withInventory = false, upscaleAllowanceReview = false) {
+async function ordinaryFamily(generationWatch = true, humanRequest = '生成第9集P1', withInventory = false,
+  upscaleAllowanceReview = false, providerTaskRows?: ReadonlyMap<number, Record<string, unknown>>) {
   const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('准备原分镜')]
   const fixture = await host({ recorded: false, requireVideoIntent: true, humanRequest, responses, generationWatch, upscaleAllowanceReview,
+    ...(providerTaskRows ? { providerTaskRows } : {}),
     ...(withInventory ? { sharedCanvas: true, canvasTitles: { 201: 'EP09-P1' },
       placements: { 201: { episodeId: 9, episodeCount: 9, sortOrder: 1 } } } : {}) })
   const { ctx, agent, plan } = fixture
@@ -10375,6 +11832,47 @@ it('rejects a delegated ordinary generation proposal for a fill-only instruction
   expect(JSON.stringify(results[0]?.content)).toContain('用户限定只补缺，不能改为普通生成。先按原键查单。')
   expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual([])
   expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-498 captures an original subject only from a single native owner message', async () => {
+  const request = '把第8集的庭院镜头做成视频。'
+  const fixture = await host({ ...scopeCanvas, loopback: false,
+    responses: Array.from({ length: 7 }, () => textResponse('保留原卡。')),
+    humanRequest: '先准备预览，不提交。', canvasTitles: { 201: 'EP08-P1' },
+    placements: { 201: { episodeId: 308, episodeCount: 8, sortOrder: 1 } } })
+  const { saveFileVerbatim } = await import('../../../attachment/attachment-local/src/file-store.ts')
+  const attachment = await saveFileVerbatim(join(fixture.root, 'attachments', 'v1'), { data: Buffer.from(request), name: 'suggestion.txt' })
+  const { agent, ledger } = fixture
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+  const actions = { operation: 'generate', script_id: fixture.board.scriptId, include: [201] }
+  const say = async (message: ReturnType<typeof createUserMessage>) => {
+    agent.followup(message)
+    await agent.whenIdle()
+    const event = agent.session.snapshotEvents().findLast(event => event.type === 'user/message')
+    if (!event) throw new Error('Expected a committed native user message')
+    expect(event.data.content).toEqual(message.content)
+    return scopeEvidence.contextPath(ledger.root, agent.session.id, event.data.id) + '.object'
+  }
+  for (const message of [
+    createUserMessage({ source: { kind: 'user', principal: { kind: 'fixture-peer' } }, content: [{ type: 'text', text: request }] }),
+    createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: `同事说：“${request}”` }] }),
+    createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: request }, { type: 'file', attachment }] }),
+    createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: request }, { type: 'text', text: '只看这段文字。' }] }),
+  ]) {
+    const proof = await say(message)
+    await expect(readFile(proof, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' })
+    const check = await fixture.invoke({ method: 'check_video_scope', ...preview, actions })
+    expect(check.value, JSON.stringify(check.content)).toMatchObject({ put_sent: false, items: [{ status: 'not_covered' }] })
+    expect(check.value).not.toHaveProperty('actions.checked_ref')
+    expect((await fixture.invoke({ method: 'submit_video', ...preview })).isError).toBe(true)
+  }
+  const proof = await say(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: request }] }))
+  expect(JSON.parse(await readFile(proof, 'utf8'))).toEqual({ script: fixture.board.scriptId, label: '庭院' })
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual([])
+  expect(await ledger.records()).toEqual([])
 })
 
 it('structured video actions give a neutral child only a handoff, not authority to pay', async () => {
@@ -10761,6 +12259,76 @@ it('ordinary HD handoff returns source and quote evidence to the child without a
   expect(await fixture.ctx.jubianBudget.read(scriptId)).toEqual(budget)
   expect(await fixture.ledger.records()).toEqual([])
 })
+
+it.each([
+  { label: 'missing bound project', hasProject: false, resolution: '1080p', missing: ['bound_source', 'quote'] },
+  { label: 'different output specification', hasProject: true, resolution: '720p', missing: ['selected_route_quote', 'selected_route_orders'] },
+  { label: 'already queued original order', hasProject: true, resolution: '1080p', missing: ['order_status'] },
+])('MED-434 reads back a child HD request without spending: $label', async ({ hasProject, resolution, missing }) => {
+  const detail = new Map<number, Record<string, unknown>>()
+  const fixture = await ordinaryFamily(true, '第9集选好的原片转高清，最高3元。', false, true, detail)
+  const scriptId = fixture.board.scriptId
+  const order = { id: 651, scriptId, taskType: 20, taskStatus: 'running', episodeId: 9, episodeCount: 9,
+    parentResultId: 721, estimatedCost: '1.00' }
+  detail.set(651, order)
+  fixture.historicalTasks.push(
+    { id: 47, scriptId, taskType: 1, taskStatus: 'succeeded', taskName: 'EP09-P1', episodeId: 9, episodeCount: 9 },
+    order,
+  )
+  fixture.historicalChildren.push({ id: 721, firstResultId: 721, parentResultId: 721, aigcVideoTaskId: 47,
+    taskStatus: 'succeeded', duration: 8, resultList: [{ tosVideoUrl: 'https://fixture.invalid/source.mp4' }] })
+  const original = await fixture.ctx.jubianBudget.read(scriptId)
+  const { results } = await fixture.runChild([toolCallResponse('child-original-hd', 'jubian_video', {
+    method: 'upscale', ...(hasProject ? { script_id: scriptId } : {}), task_id: 47,
+    upscale_provider: 'jubian', resolution, idempotency_key: 'child-hd',
+  }), textResponse('只回读，不提交。')])
+  const [result] = results
+  if (!result) throw new Error('Expected a child HD tool result')
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  const value = returnedPayload(result)
+  expect(value).toMatchObject({ status: 'handoff_required', submitted: false, can_submit_here: false, missing })
+  if (hasProject) expect(value).toMatchObject({ cloud_orders: [{ order_id: '651', source_task_id: 47, actual_cny: null, reserved_cny: '1.00' }] })
+  else expect(value).not.toHaveProperty('cloud_orders')
+  expect(value).not.toHaveProperty('verified_sources')
+  expect(fixture.requests.every(({ method, path }) => method === 'GET' ||
+    (method === 'POST' && path === '/admin/aigc/video/task/sub/list'))).toBe(true)
+  expect(await fixture.ctx.jubianBudget.read(scriptId)).toEqual(original)
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each(['cwd detached', 'runtime released', 'released during read', 'resume without selection', 'aborted'] as const)(
+  'MED-434 goal reads cannot carry an execution instruction after %s', async (mode) => {
+    const fixture = await host({ requireVideoIntent: true, recorded: false,
+      humanRequest: '生成第9集到第11集的视频。', generationWatch: true, restorable: true })
+    const { ctx, agent } = fixture
+    const before = await fixture.ledger.records()
+    const observe = ctx.get('goalReadObservationSource')
+    const progress = ctx.get('goalReadProgressNote')
+    const handoff = ctx.get('goalLocalReadHandoff')
+    if (!observe || !progress || !handoff) throw new Error('Missing native goal readers')
+    const history = agent.session.snapshotEvents()
+    const owner = history.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+    if (owner?.type !== 'user/message') throw new Error('Missing native owner message')
+    const cancellation = new AbortController()
+    const handle = fixture.handle
+    if (!handle) throw new Error('Missing restorable goal reader session')
+    if (mode === 'cwd detached') await fixture.directoryFiber.dispose()
+    if (mode === 'runtime released') await handle.dispose()
+    if (mode === 'aborted') cancellation.abort()
+    if (mode === 'resume without selection') {
+      const service = ctx.get('jubianVideoSelection')
+      expect(service?.current(agent)).toBeNull()
+    }
+    if (mode === 'cwd detached' || mode === 'runtime released') expect(observe(agent, history)).toBeUndefined()
+    const reading = progress(agent, owner.data.id, history, cancellation.signal)
+    if (mode === 'released during read') await handle.dispose()
+    expect(await reading).toBeUndefined()
+    expect(await handoff(agent, owner.data.id, history, cancellation.signal,
+      mode === 'resume without selection' ? 'goal-resume' : undefined)).toBeUndefined()
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual(before)
+  },
+)
 
 it('ordinary owner return refuses synthetic parent links, child retry and an absent or mismatched controller owner', async () => {
   const fixture = await ordinaryFamily()
@@ -11453,6 +13021,335 @@ async function trialDispatch(options: { reject?: boolean; canvasPrompts?: Record
   return { fixture, canvasTitles, cards, ask, say, check, submit }
 }
 
+const trialProofRequired = '无法核实同一项目、同集原卡的受理记录。请按原键查单，不换卡或重发。'
+const menuProofRequired = '无法核实本次指代对应的原模型选择。保留预览和原单，不新增付费提交。'
+
+it.each(['directory', 'truncated', 'other-project', 'other-card', 'other-key', 'duplicate'] as const)(
+  'MED-446 refuses a checked replacement after damage to the accepted trial: %s', async (fault) => {
+    const { fixture, cards, ask, say, check, submit } = await trialDispatch()
+    const { ledger, board, paidWrites } = fixture
+    const first = cards.get(201)!
+    const next = cards.get(202)!
+    const initial = await check(201)
+    expect(initial?.actions?.checked_ref).toEqual(expect.any(String))
+    expect((await submit(201, initial?.actions)).value).toMatchObject({ put_sent: true })
+    const accepted = await ledger.records()
+    expect(accepted).toMatchObject([{ outcome: 'accepted', method: 'storyboard_native_submit',
+      script_id: board.scriptId, video_storyboard_id: 201, idempotency_key: first.idempotency_key }])
+    if (fault === 'duplicate') await say('只做EP09-P01')
+    await say('换 EP09-P02')
+    const replacement = await check(202)
+    expect(replacement).toMatchObject({ items: [{ status: 'covered' }], actions: { include: [202] } })
+    expect(replacement?.actions?.checked_ref).toEqual(expect.any(String))
+    const folder = join(ledger.root, 'video-intent-projects')
+    const slots = (await readdir(folder)).filter(name => name.endsWith('.9.1'))
+    expect(slots).toHaveLength(1)
+    const path = join(folder, slots[0]!)
+    expect(JSON.parse(await readFile(path, 'utf8'))).toEqual([board.scriptId, 201, first.idempotency_key])
+    if (fault === 'directory') {
+      await rm(path)
+      await mkdir(path)
+    } else if (fault === 'duplicate') {
+      const checkpoint = fixture.ctx.sessionProjections.checkpoint(fixture.agent.session)
+      const state = paidVideoIntent.stateSchema.parse(checkpoint.jubianPaidVideoIntent?.val)
+      const origin = state.trialOrigin
+      if (!origin?.terms.choiceRound) throw new Error('Missing original trial selection')
+      const slot = (source: string) => join(folder,
+        basename(scopeEvidence.contextPath(ledger.root, fixture.agent.id, source), '.json') + '.9.1')
+      expect(slot(origin.terms.choiceRound)).toBe(path)
+      expect(slot(origin.source)).not.toBe(path)
+      await copyFile(path, slot(origin.source))
+    } else if (fault === 'truncated') await writeFile(path, '{')
+    else await writeFile(path, JSON.stringify([fault === 'other-project' ? board.scriptId + 1 : board.scriptId,
+      fault === 'other-card' ? 202 : 201, fault === 'other-key' ? next.idempotency_key : first.idempotency_key]))
+    const rejected = await check(202)
+    expect(rejected).toMatchObject({ items: [{ status: 'not_covered', reason: trialProofRequired }] })
+    expect(rejected?.actions).toBeUndefined()
+    for (const attempt of [1, 2]) {
+      const result = await submit(202, replacement?.actions)
+      expect(result.isError, String(attempt)).toBe(true)
+      expect(JSON.stringify(result.content)).toContain(trialProofRequired)
+      expect(paidWrites).toEqual([201])
+      expect(await ledger.find(next.idempotency_key)).toBeUndefined()
+      expect(await ledger.records()).toEqual(accepted)
+    }
+    expect((await readdir(folder)).some(name => name.endsWith('.9.2'))).toBe(false)
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it('MED-446 a checked trial cannot replace the accepted pack without its original inventory and proof', async () => {
+  const { fixture, cards, ask, say, check, submit } = await trialDispatch()
+  const { agent, ledger, board } = fixture
+  const first = await check(201)
+  expect((await submit(201, first?.actions)).value).toMatchObject({ put_sent: true })
+  await say('换 EP09-P02')
+  const watch = vi.spyOn(scopeEvidence, 'assertPaidVideoIntent')
+  try {
+    const allowed = await check(202)
+    expect(allowed?.actions?.checked_ref).toEqual(expect.any(String))
+    const call = watch.mock.calls.find(args => args[3].storyboardId === 202 && args[3].checkedAction?.trial)
+    if (!call) throw new Error('Expected the provider inventory from the checked replacement')
+    const [ctx, projection, owner, target, root] = call
+    const origin = projection?.stateOf(agent.session).trialOrigin
+    const action = target.checkedAction!
+    const { trial, ...unverified } = action
+    if (!origin || !trial) throw new Error('Expected an accepted original trial')
+    const { resolveBoard } = await import('../src/board-intent.ts')
+    expect(resolveBoard(origin, agent.id, board.scriptId, trial.rows)).toMatchObject({
+      inventory: [[201, 202]], boundary: { slices: [{ episode: 9, include: [1] }] },
+    })
+    const rows = trial.rows.filter(row => row.id !== 201)
+    expect(resolveBoard(origin, agent.id, board.scriptId, rows)).toBeUndefined()
+    const { pack, ...unnumbered } = target
+    expect(pack).toBe(2)
+    for (const changed of [unnumbered, { ...target, pack: 1 }, { ...target, projectDir: ledger.root },
+      { ...target, checkedAction: unverified }, { ...target, checkedAction: { ...action, operation: 'fill_missing' as const } },
+      { ...target, checkedAction: { ...action, trial: { ...trial, rows } } }]) {
+      await expect(assertPaidVideoIntent(ctx, projection, owner, changed, root, undefined, false))
+        .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail: trialProofRequired })
+    }
+    expect(fixture.paidWrites).toEqual([201])
+    expect(await ledger.records()).toMatchObject([{ outcome: 'accepted', video_storyboard_id: 201,
+      idempotency_key: cards.get(201)!.idempotency_key }])
+    expect(await ledger.find(cards.get(202)!.idempotency_key)).toBeUndefined()
+    expect(ask).not.toHaveBeenCalled()
+  } finally { watch.mockRestore() }
+})
+
+it('MED-446 retrying an accepted trial can replay its exact key but cannot spend on a revised original', async () => {
+  const canvasPrompts: Record<number, string> = {}
+  const { fixture, cards, ask, say, check, submit } = await trialDispatch({ canvasPrompts })
+  const previous = cards.get(201)!
+  const first = await check(201)
+  expect((await submit(201, first?.actions)).value).toMatchObject({ put_sent: true })
+  await say('再重试一次')
+  const retry = await check(201)
+  expect(retry?.actions?.checked_ref).toEqual(expect.any(String))
+  expect((await submit(201, retry?.actions)).value).toMatchObject({ replayed: true, put_sent: false })
+  const accepted = await fixture.ledger.records()
+  expect(accepted).toMatchObject([{ idempotency_key: previous.idempotency_key, outcome: 'accepted', video_storyboard_id: 201 }])
+  canvasPrompts[201] = '@[Lead](lead) leaves the courtyard.'
+  const revised = await freezeForSubmit(fixture, 201)
+  expect(revised.idempotency_key).not.toBe(previous.idempotency_key)
+  cards.set(201, { ...previous, ...revised })
+  const refused = await check(201)
+  expect(refused).toMatchObject({ items: [{ status: 'not_covered', reason: trialProofRequired }] })
+  expect(refused?.actions).toBeUndefined()
+  expect((await submit(201, retry?.actions)).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([201])
+  expect(await fixture.ledger.find(revised.idempotency_key)).toBeUndefined()
+  expect(await fixture.ledger.records()).toEqual(accepted)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+async function menuPayment() {
+  const fixture = await host({ ...scopeCanvas, humanRequest: '只核对当前模型设置。', sessionVideoSelection: true,
+    referenceModel: true, restorable: true, canvasTitles: { 201: 'EP11-P1' },
+    placements: { 201: { episodeId: 9, episodeCount: 11, sortOrder: 1 } } })
+  const { agent, board } = fixture
+  const ctx = fixture.ctx.isolate('typert')
+  const connection = await import('@deepseek-ai/dsh-client-connection')
+  const { default: Gateway } = await import('@deepseek-ai/dsh-api-gateway')
+  await ctx.plugin(connection)
+  await ctx.plugin(TypertRegistry)
+  ctx.typert.lookups.register('agent', {
+    parameter: 'agent', wire: 'agentId', resource: 'session',
+    hostTypeSymbol: '@deepseek-ai/dsh-agent#Agent', wireTypeSymbol: '@deepseek-ai/dsh-session/types#SessionId',
+    resolve: sessionId => ctx.agents.get(sessionId),
+  })
+  await ctx.plugin(Gateway)
+  const service = ctx.get('jubianVideoSelection')!
+  const menu = (method: 'catalogue' | 'select', args: Record<string, unknown>) => ctx.typertGateway.invoke({
+    namespace: 'jubianVideoSelection', method, args, peer: ctx.connection.browserPeer,
+  })
+  const key = '11:480p'
+  await menu('catalogue', {})
+  const selection = await menu('select', { agentId: agent.id, key, expectedRevision: service.current(agent)?.revision ?? 0 })
+  expect(selection).toMatchObject({ key, platformId: 'YU_DIAN', modelId: 'happywan', resolution: '480p' })
+  agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '生成第11集视频，模型保持当前选项。' }] }))
+  await agent.whenIdle()
+  const projection = await ctx.sessionProjections.register(paidVideoIntent)
+  const state = projection.stateOf(agent.session)
+  expect(state.boundary).toMatchObject({ modelId: 'happywan', resolution: '480p' })
+  expect(state.boundary?.menuReferenceSeq).toEqual(expect.any(Number))
+  const sequence = state.boundary!.menuReferenceSeq!
+  expect(await service.verifiedMenuReference(agent.session, sequence)).toBe(true)
+  const card = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '1.00', estimate_basis: 'fixture' }
+  const check = () => fixture.invoke({ method: 'check_video_scope', video_previews: [card],
+    actions: { operation: 'generate', script_id: board.scriptId, include: [201] } })
+  const submit = (actions: unknown) => fixture.invoke({ method: 'submit_video', ...card, actions })
+  return { fixture, service, sequence, selection, check, submit, card, projection }
+}
+
+it.each(['stable', 'revoked', 'between-checks', 'during-submit'] as const)(
+  'MED-446 verifies the browser choice on both sides of the payment pin: %s', async (mode) => {
+    const { fixture, service, sequence, selection, check, submit, card } = await menuPayment()
+    const { agent, ctx, paidWrites, ledger } = fixture
+    const { credentialRef } = await import('@deepseek-ai/dsh-credentials')
+    const { JUBIAN_TOKEN_REF } = await import('@deepseek-ai/dsh-jubian')
+    const invalidate = () => { ctx.emit('credentials/reference-updated', credentialRef(JUBIAN_TOKEN_REF)) }
+    if (mode === 'revoked') invalidate()
+    const verified = Jubian.JubianVideoSelection.prototype.verifiedMenuReference.bind(service)
+    const results: boolean[] = []
+    const calls = vi.spyOn(Jubian.JubianVideoSelection.prototype, 'verifiedMenuReference').mockImplementation(
+      async (session, turn) => {
+        const valid = await verified(session, turn)
+        results.push(valid)
+        if (mode === 'between-checks' && results.length === 1 || mode === 'during-submit' && results.length === 3) invalidate()
+        return valid
+      })
+    try {
+      const checked = await check()
+      expect(results).toEqual(mode === 'revoked' ? [false] : [true, mode !== 'between-checks'])
+      expect(calls.mock.calls.map(([session, turn]) => [session.id, turn])).toEqual(results.map(() => [agent.id, sequence]))
+      expect(service.current(agent)).toEqual(selection)
+      expect(paidWrites).toEqual([])
+      expect(await ledger.records()).toEqual([])
+      if (mode === 'stable' || mode === 'during-submit') {
+        expect(checked.value, JSON.stringify(checked.content)).toMatchObject({
+          items: [{ status: 'covered' }], actions: { include: [201] },
+        })
+        expect(checked.value).toHaveProperty('actions.checked_ref', expect.any(String))
+        const { actions } = checked.value as { actions: unknown }
+        if (mode === 'during-submit') {
+          const blocked = await submit(actions)
+          expect(blocked.isError).toBe(true)
+          expect(JSON.stringify(blocked.content)).toContain(menuProofRequired)
+          expect(results).toEqual([true, true, true, false])
+          expect(paidWrites).toEqual([])
+          expect(await ledger.records()).toEqual([])
+          return
+        }
+        expect((await submit(actions)).value).toMatchObject({ put_sent: true })
+        expect((await submit(actions)).value).toMatchObject({ put_sent: false, replayed: true })
+        expect(paidWrites).toEqual([201])
+        expect(await ledger.records()).toMatchObject([{ outcome: 'accepted', video_storyboard_id: 201,
+          idempotency_key: card.idempotency_key }])
+      } else {
+        expect(checked.value).toMatchObject({ items: [{ status: 'not_covered', reason: menuProofRequired }] })
+        expect(checked.value).not.toHaveProperty('actions')
+        expect(await ledger.find(card.idempotency_key)).toBeUndefined()
+      }
+    } finally { calls.mockRestore() }
+  })
+
+it('MED-446 the verified menu belongs to the selecting session and exact provider specification', async () => {
+  const { fixture, card, projection } = await menuPayment()
+  const { ctx, agent, ledger } = fixture
+  const { validateNativeVideoPreview } = await import('@deepseek-ai/dsh-jubian-api')
+  const preview = validateNativeVideoPreview(JSON.parse(await readFile(card.preview_path, 'utf8')))
+  const target = nativeVideo.paymentTarget(card.preview_path, preview)
+  const source = projection.stateOf(agent.session).messageId!
+  const action = { ...target, checkedAction: { operation: 'generate' as const, source } }
+  const model = target.model!
+  expect(target.key).toBe(card.idempotency_key)
+  expect(model).toEqual({ modelId: 'happywan', resolution: '480p', platformId: 'YU_DIAN' })
+  const inspect = (scope = ctx, owner = agent, choice = model) => assertPaidVideoIntent(scope, projection, owner,
+    { ...action, model: choice }, ledger.root, undefined, false)
+  await expect(inspect()).resolves.toBeUndefined()
+  const deny = { code: 'INVALID_ARGUMENT', detail: menuProofRequired }
+  for (const choice of [{ ...model, modelId: 'HappyWan' }, { ...model, resolution: '480P' }, { ...model, platformId: 'OTHER' }]) {
+    await expect(inspect(ctx, agent, choice)).rejects.toMatchObject(deny)
+  }
+  await expect(inspect(ctx.isolate('jubianVideoSelection'))).rejects.toMatchObject(deny)
+  const child = await ctx.agents.create({ sessionId: SessionId('menu-delegate'), agentOptions: selection,
+    meta: { cwd: fixture.root, origin: 'subagent', parentSession: agent.id, delegationDepth: 1 } })
+  try {
+    await expect(inspect(ctx, child.agent)).rejects.toMatchObject(deny)
+  } finally { await child.dispose() }
+  expect(fixture.paidWrites).toEqual([])
+  expect(await ledger.records()).toEqual([])
+})
+
+function ownerCheckedActions(value: unknown) {
+  expect(value).toHaveProperty('actions.checked_ref', expect.any(String))
+  if (!value || typeof value !== 'object' || !('actions' in value)) throw new Error('Missing checked video actions')
+  return value.actions
+}
+
+it.each(['intact', 'lost-label', 'another-card', 'unsettled'] as const)(
+  'MED-462 resolves the accepted first pack by its second inventory position before amending: %s', async (mode) => {
+    const canvasTitles = { 201: 'EP09-P1', 202: 'EP09-P2', 203: 'EP09-P3' }
+    const episode = { episodeId: 9, episodeCount: 9 }
+    const fixture = await host({ ...scopeCanvas, humanRequest: '先生成ep9-p1给我看看', canvasTitles,
+      placements: { 201: { ...episode, sortOrder: 2 }, 202: { ...episode, sortOrder: 1 }, 203: { ...episode, sortOrder: 3 } },
+      ...(mode === 'unsettled' ? { rejectPaidBoard: 201 } : {}) })
+    const { agent, board, invoke, paidWrites, ledger } = fixture
+    const priced = async (id: number) => ({ ...await freezeForSubmit(fixture, id), estimated_cost_cny: '1.00', estimate_basis: 'fixture' })
+    const first = await priced(201)
+    const next = await priced(202)
+    const check = async (id: number, card: PricedPreview) => (await invoke({ method: 'check_video_scope', video_previews: [card],
+      actions: { operation: 'generate', script_id: board.scriptId, include: [id] } })).value
+    const submit = (card: PricedPreview, actions: unknown) => invoke({ method: 'submit_video', ...card, actions })
+    const initial = ownerCheckedActions(await check(201, first))
+    await submit(first, initial)
+    const records = await ledger.records()
+    expect(paidWrites).toEqual([201])
+    expect(records).toMatchObject([{ outcome: mode === 'unsettled' ? 'unknown' : 'accepted',
+      video_storyboard_id: 201, idempotency_key: first.idempotency_key }])
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '换 EP09-P02' }] }))
+    await agent.whenIdle()
+    const proposal = await check(202, next)
+    if (mode === 'unsettled') {
+      expect(proposal).toMatchObject({ items: [{ status: 'not_covered', reason: trialProofRequired }] })
+      expect(proposal).not.toHaveProperty('actions')
+      expect((await submit(next, initial)).isError).toBe(true)
+    } else {
+      const actions = ownerCheckedActions(proposal)
+      if (mode === 'intact') {
+        expect((await submit(next, actions)).value).toMatchObject({ put_sent: true })
+        expect((await submit(next, actions)).value).toMatchObject({ put_sent: false, replayed: true })
+        expect(paidWrites).toEqual([201, 202])
+        expect(await ledger.find(first.idempotency_key)).toEqual(records[0])
+        expect(await ledger.find(next.idempotency_key)).toMatchObject({ outcome: 'accepted', video_storyboard_id: 202 })
+        expect(await ledger.records()).toHaveLength(2)
+        return
+      }
+      canvasTitles[201] = 'EP09-P4'
+      if (mode === 'another-card') canvasTitles[203] = 'EP09-P1'
+      const result = await submit(next, actions)
+      expect(result.isError).toBe(true)
+      expect(JSON.stringify(result.content)).toContain(trialProofRequired)
+      const refused = await check(202, next)
+      expect(refused).toMatchObject({ items: [{ status: 'not_covered', reason: trialProofRequired }] })
+      expect(refused).not.toHaveProperty('actions')
+    }
+    expect(paidWrites).toEqual([201])
+    expect(await ledger.find(next.idempotency_key)).toBeUndefined()
+    expect(await ledger.records()).toEqual(records)
+  })
+
+it('MED-462 a resumed session keeps its model but cannot spend with a previous browser proof', async () => {
+  const { fixture, service, sequence, projection, check, card } = await menuPayment()
+  const { ctx, agent, handle, ledger, paidWrites } = fixture
+  if (!handle) throw new Error('Expected a restorable menu session')
+  const actions = ownerCheckedActions((await check()).value)
+  const saved = service.current(agent)
+  expect(await service.verifiedMenuReference(agent.session, sequence)).toBe(true)
+  await ctx.sessions.flush(agent.session)
+  await handle.dispose()
+  const restored = await ctx.agents.resume({ resumeSessionId: agent.id, agentOptions: selection })
+  try {
+    const resumed = restored.agent
+    expect(resumed.session).not.toBe(agent.session)
+    expect(service.current(resumed)).toEqual(saved)
+    expect(projection.stateOf(resumed.session).boundary?.menuReferenceSeq).toBe(sequence)
+    expect(await service.verifiedMenuReference(resumed.session, sequence)).toBe(false)
+    const invoke = resumedVideoTool(fixture, resumed)
+    const stale = await invoke('old-menu', { method: 'submit_video', ...card, actions })
+    expect(stale.isError).toBe(true)
+    expect(JSON.stringify(stale.content)).toContain(menuProofRequired)
+    const checked = await invoke('menu-check', { method: 'check_video_scope', video_previews: [card],
+      actions: { operation: 'generate', script_id: fixture.board.scriptId, include: [201] } })
+    expect(checked.value).toMatchObject({ items: [{ status: 'not_covered', reason: menuProofRequired }] })
+    expect(checked.value).not.toHaveProperty('actions')
+    expect(paidWrites).toEqual([])
+    expect(await ledger.find(card.idempotency_key)).toBeUndefined()
+    expect(await ledger.records()).toEqual([])
+  } finally { await restored.dispose() }
+})
+
 it.each([false, true])('amends only an accepted trial pack without restating the order, replay: %s', async (retry) => {
   const { fixture, cards, ask, say, check, submit } = await trialDispatch()
   await say('进度怎么样？')
@@ -11562,4 +13459,316 @@ it('does not link two different pack selections as the same trial', async () => 
   expect((await check(201))?.actions).toBeUndefined()
   expect(fixture.paidWrites).toEqual([202])
   expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-451 discards a usable read-only progress note if its actual owner is released mid-read', async () => {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('准备原任务。')]
+  const fixture = await host({ ...scopeCanvas, loopback: false, restorable: true,
+    humanRequest: '第1到34集按剧本做成视频，全部转高清。', responses,
+    canvasTitles: { 201: 'EP04-P1', 202: 'EP05-P1' },
+    placements: { 201: { episodeId: 504, episodeCount: 4, sortOrder: 1 }, 202: { episodeId: 505, episodeCount: 5, sortOrder: 1 } },
+    canvasPrompts: { 201: '@[Lead](lead) speaks.\n【配音指令】\nLead：“回来了。”' } })
+  const { ctx, ledger, agent, handle } = fixture
+  if (!handle) throw new Error('Missing owned native agent handle')
+  await ctx.plugin(GoalService)
+  const goal = ctx.goals.create(agent, { objective: '完成原来明确的生产范围' })
+  await writeFile(join(fixture.project, 'project_config.json'), JSON.stringify({ jubian_script_id: fixture.board.scriptId,
+    project_bible: { characters: [{ name: 'Lead', character_id: 'lead', asset_id: 81285, voice_profiles: [{ voice_period_id: 'adult' }] }] } }))
+  const previous = 'f'.repeat(64)
+  await ledger.begin({ method: 'storyboard_native_submit', idempotencyKey: previous, scriptId: fixture.board.scriptId,
+    requestSha256: 'a'.repeat(64), videoStoryboardId: 199, beforeTaskIds: [],
+    voiceSampleSlots: ['asset:81285/adult'], quotedAmount: '1.00', quoteUnit: 'CNY' })
+  await ledger.settle(previous, { outcome: 'accepted', httpStatus: 200, applicationCode: 200, responseSha256: null })
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '1.00', estimate_basis: 'fixture' }
+  const action = { script_id: fixture.board.scriptId, include: [201], operation: 'generate' }
+  responses.push(toolCallResponse('451-progress-check', 'jubian_storyboard', { method: 'check_video_scope', ...preview, actions: action }),
+    (options) => {
+      const reply = options.messages.findLast(message => message.role === 'tool')
+      if (!reply) throw new Error('Missing real preflight receipt')
+      const checked: unknown = returnedPayload(reply)
+      if (!checked || typeof checked !== 'object' || !('actions' in checked)) throw new Error('Missing checked actions')
+      expect(checked).toHaveProperty('actions.checked_ref')
+      return toolCallResponse('451-progress-held', 'jubian_storyboard', { method: 'submit_video', ...preview, actions: checked.actions })
+    },
+    (options) => {
+      const reply = options.messages.findLast(message => message.role === 'tool')
+      if (!reply) throw new Error('Missing real voice wait result')
+      expect(returnedPayload(reply)).toMatchObject({ status: 'waiting_for_voice_reference', put_sent: false })
+      return textResponse('等待原声线。')
+    })
+  agent.followup(createUserMessage({ source: { kind: 'goal', goalId: goal.id, revision: goal.revision, round: 1 },
+    content: [{ type: 'text', text: '原目标本轮。' }] }))
+  await agent.whenIdle()
+  const events = agent.session.snapshotEvents()
+  const owner = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+  const read = ctx.get('goalReadProgressNote')
+  if (owner?.type !== 'user/message' || !read) throw new Error('Missing native progress owner')
+  const after = events.slice(owner.seq + 1)
+  const before = await ledger.records()
+  const signal = new AbortController().signal
+  expect(await read(agent, owner.data.id, after, signal)).toMatch(/第4集.*第5集.*免费/u)
+  expect(ctx.agents.get(agent.id)).toBe(agent)
+  const reading = read(agent, owner.data.id, after, signal)
+  await handle.dispose()
+  expect(ctx.agents.get(agent.id)).toBeUndefined()
+  expect(await reading).toBeUndefined()
+  expect(await read(agent, owner.data.id, after, signal)).toBeUndefined()
+  expect(fixture.paidWrites).toEqual([])
+  expect(await ledger.records()).toEqual(before)
+})
+
+it('MED-451 does not turn cancellation during original placeholder history into a receipt', async () => {
+  const controller = new AbortController()
+  const transport = globalThis.fetch
+  let armed = false
+  let interrupted = false
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input)
+    if (armed && url.pathname.endsWith('/admin/aigc/video/task/list') && !interrupted) {
+      interrupted = true
+      controller.abort(new DOMException('Operator cancelled the placeholder history read', 'AbortError'))
+    }
+    return transport(input, init)
+  })
+  onTestFinished(() => { provider.mockRestore() })
+  const { fixture, item } = await defaultCanvasFixture(0)
+  armed = true
+  const result = await executeToolFixture(fixture.ctx, { callId: ToolCallId('451-cancel-placeholder-history'),
+    name: 'jubian_storyboard', agent: fixture.agent, signal: controller.signal, arguments: {
+      method: 'check_video_scope', ...item, actions: { script_id: fixture.board.scriptId, operation: 'fill_missing', include: [201] },
+    } })
+  expect(interrupted).toBe(true)
+  expect(controller.signal.aborted).toBe(true)
+  expect(result.isError, JSON.stringify(result.content)).toBe(true)
+  expect(result.value ?? {}).not.toHaveProperty('actions.checked_ref')
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  { next: '生成P1视频，P2除外。', include: [1] },
+  { next: '除P2外的其余分包全部生成视频。', include: [] },
+])('MED-451 retains exclusions from the displayed original group: $next', async ({ next, include }) => {
+  const responses: ConstructorParameters<typeof MockAdapter>[0] = [textResponse('只核对既有工作区。')]
+  const fixture = await host({ ...scopeCanvas, responses, humanRequest: '只准备预览，不下单。',
+    canvasTitles: { 201: 'EP31-P1', 202: 'EP31-P2' },
+    placements: { 201: { episodeId: 931, episodeCount: 31, sortOrder: 1 }, 202: { episodeId: 931, episodeCount: 31, sortOrder: 2 } } })
+  await fixture.ctx.plugin(Present, { maxFiles: 2 })
+  const priced = async (card: number) => ({ ...await freezeForSubmit(fixture, card), estimated_cost_cny: '2.00', estimate_basis: 'fixture' })
+  const selected = await priced(201), excluded = await priced(202)
+  const previews = [selected, excluded]
+  const files = queueNativeReview(fixture, responses, previews, [201, 202], [201], [201])
+  const first = createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '先准备第31集分镜卡预览，不要提交。' }] })
+  fixture.agent.followup(first)
+  await fixture.agent.whenIdle()
+  const shown = fixture.agent.session.snapshotEvents().flatMap(event => event.type === 'deliverables/presented'
+    ? event.data.files.map(file => file.path) : [])
+  expect(shown).toEqual(files)
+  const projected = () => paidVideoIntent.stateSchema.parse(
+    fixture.ctx.sessionProjections.checkpoint(fixture.agent.session).jubianPaidVideoIntent?.val)
+  expect(projected().prepared?.round).toBe(first.id)
+  responses.push(textResponse('只核对原组范围。'))
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: next }] }))
+  await fixture.agent.whenIdle()
+  const state = projected()
+  expect(state.board).toBeUndefined()
+  expect(state.boundaryPreviewGroup).toMatchObject({ round: first.id, reviewPaths: files,
+    slices: [{ episode: 31, unit: 'pack', include, exclude: [2] }] })
+  const actionsFor = (cards: number[]) => ({ operation: 'generate', script_id: fixture.board.scriptId, include: cards,
+    exclude: [201, 202].filter(card => !cards.includes(card)) })
+  const check = (cards: number[]) => fixture.invoke({ method: 'check_video_scope', video_previews: previews, actions: actionsFor(cards) })
+  for (const cards of [[202], [201, 202]]) {
+    const outside = await check(cards)
+    expect(outside.value).toMatchObject({ put_sent: false, scope_recovery: { reason: 'prior_receipt', grants_approval: false } })
+    expect(outside.value).not.toHaveProperty('actions.checked_ref')
+  }
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+  const checked = await check([201])
+  const value: unknown = checked.value
+  if (!include.length) {
+    expect(value).toMatchObject({ put_sent: false, scope_recovery: { reason: 'scope_unresolved', grants_approval: false } })
+    expect(value).not.toHaveProperty('actions.checked_ref')
+    expect((await fixture.invoke({ method: 'submit_video', ...selected, actions: actionsFor([201]) })).isError).toBe(true)
+    expect(fixture.paidWrites).toEqual([])
+    expect(await fixture.ledger.records()).toEqual([])
+    return
+  }
+  expect(value).toMatchObject({ put_sent: false, actions: { include: [201] },
+    items: [{ storyboard_id: 201, idempotency_key: selected.idempotency_key, prior_receipt: true, status: 'covered' }] })
+  expect(value).toHaveProperty('actions.checked_ref')
+  if (!value || typeof value !== 'object' || !('actions' in value)) throw new Error('Missing checked original group')
+  const actions = value.actions
+  expect((await fixture.invoke({ method: 'submit_video', ...excluded, actions })).isError).toBe(true)
+  expect(fixture.paidWrites).toEqual([])
+  const original = { method: 'submit_video', ...selected, actions }
+  for (const attempt of [original, original]) {
+    const result = await fixture.invoke(attempt)
+    expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  }
+  expect(fixture.paidWrites).toEqual([201])
+  const records = await fixture.ledger.records()
+  expect(records).toHaveLength(1)
+  expect(records).toMatchObject([{ idempotency_key: selected.idempotency_key, outcome: 'accepted' }])
+  expect(await fixture.ledger.find(excluded.idempotency_key)).toBeUndefined()
+})
+
+it.each([2708, 2709])('MED-458 keeps project %i when recovering an unqualified missing-pack request', async (project) => {
+  const fixture = await host({ ...completeFirstEpisode, generationWatch: true, minuteRate: () => 7.5,
+    humanRequest: `剧变项目${project}，请生成第2集的视频。` })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const projection = await fixture.ctx.sessionProjections.register(paidVideoIntent)
+  const prior = projection.stateOf(fixture.agent.session)
+  expect(fixture.board.scriptId).toBe(2708)
+  expect(prior.projectId).toBe(project)
+  const preview = { ...await freezeForSubmit(fixture, 201), estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+  fixture.agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '第1集第1包只补没生成的。' }] }))
+  await fixture.agent.whenIdle()
+  const current = projection.stateOf(fixture.agent.session)
+  expect(current.messageId).not.toBe(prior.messageId)
+  expect(current).toMatchObject({ projectId: project, grantId: current.messageId,
+    boundary: { source: current.messageId, missing: true, slices: [{ episode: 1, unit: 'pack', include: [1] }] } })
+  expect(current.boundary).not.toHaveProperty('project')
+  expect(current.boundary).not.toHaveProperty('choiceRound')
+  expect(current.boundary).not.toHaveProperty('priorRound')
+  const request = { method: 'check_video_scope', video_previews: [preview] }
+  const missing = await fixture.invoke(request)
+  expect(missing.value, JSON.stringify(missing.content)).toMatchObject({ put_sent: false, status: 'needs_inventory',
+    required_fields: ['actions'], scope_recovery: { reason: 'actions_missing', grants_approval: false } })
+  expect(missing.value).not.toHaveProperty('actions')
+  const check = { ...request, actions: { operation: 'fill_missing', script_id: fixture.board.scriptId, include: [201] } }
+  const checked = await fixture.invoke(check)
+  if (project === fixture.board.scriptId) {
+    expect(missing.value, JSON.stringify(missing.content)).toHaveProperty('scope_recheck', check)
+    expect(checked.value, JSON.stringify(checked.content)).toMatchObject({ put_sent: false,
+      items: [{ storyboard_id: 201, idempotency_key: preview.idempotency_key, status: 'covered' }],
+      actions: check.actions, selection: { idempotency_keys: [preview.idempotency_key] } })
+    expect(checked.value).toHaveProperty('actions.checked_ref', expect.stringMatching(/^[a-f0-9]{64}$/u))
+    if (!checked.value || typeof checked.value !== 'object' || !('actions' in checked.value)) throw new Error('Missing receipt')
+    const changed = await fixture.invoke({ method: 'submit_video_batch', actions: checked.value.actions,
+      video_previews: [{ ...preview, estimated_cost_cny: '1.01' }] })
+    expect(changed.isError, JSON.stringify(changed.content)).toBe(true)
+    expect(changed.error?.message).toContain('原键、报价已变动')
+  } else {
+    expect(missing.value).not.toHaveProperty('scope_recheck')
+    expect(missing.value).not.toHaveProperty('scope_proposal')
+    expect(missing.value).not.toHaveProperty('scope_read')
+    expect(checked.value, JSON.stringify(checked.content)).toMatchObject({ put_sent: false,
+      items: [{ storyboard_id: 201, idempotency_key: preview.idempotency_key, status: 'not_covered' }] })
+    expect(checked.value).not.toHaveProperty('actions')
+  }
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.some(request => request.method === 'PUT')).toBe(false)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it('MED-458 keeps an out-of-episode refusal between two possible previews for one shot', async () => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, humanRequest: '生成 Episode 11 的这一镜。',
+    canvasTitles: { 201: 'EP11-P1', 202: 'EP11-P2', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 202: { episodeId: 711, episodeCount: 11, sortOrder: 2 },
+      203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const prepare = async (card: number) => ({ ...await freezeForSubmit(fixture, card),
+    estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })
+  const first = await prepare(201)
+  const outside = await prepare(203)
+  const second = await prepare(202)
+  for (const preview of [first, second]) {
+    const single = await fixture.invoke({ method: 'check_video_scope', ...preview })
+    expect(single.value, JSON.stringify(single.content)).toMatchObject({ put_sent: false, items: [
+      { episode: 11, idempotency_key: preview.idempotency_key, status: 'needs_confirmation', confirmation_kind: 'paid_previews' },
+    ] })
+  }
+  const denied = await fixture.invoke({ method: 'check_video_scope', ...outside })
+  expect(denied.value, JSON.stringify(denied.content)).toMatchObject({ put_sent: false, items: [
+    { episode: 12, storyboard_id: 203, idempotency_key: outside.idempotency_key, status: 'not_covered' },
+  ] })
+  expect(denied.value).toHaveProperty('items.0.reason', expect.stringMatching(/\S/u))
+  if (!denied.value || typeof denied.value !== 'object' || !('items' in denied.value) || !Array.isArray(denied.value.items)) {
+    throw new Error('Missing individual refusal')
+  }
+  const mixed = await fixture.invoke({ method: 'check_video_scope', video_previews: [first, outside, second] })
+  const reason = '用户只指向一张分镜，但有多个待核候选'
+  expect(mixed.value, JSON.stringify(mixed.content)).toMatchObject({ put_sent: false, items: [
+    { storyboard_id: 201, idempotency_key: first.idempotency_key, status: 'not_covered' },
+    { storyboard_id: 203, idempotency_key: outside.idempotency_key, status: 'not_covered' },
+    { storyboard_id: 202, idempotency_key: second.idempotency_key, status: 'not_covered' },
+  ] })
+  for (const index of [0, 2]) expect(mixed.value).toHaveProperty(`items.${index}.reason`, expect.stringContaining(reason))
+  expect(mixed.value).not.toHaveProperty('items.1.reason', expect.stringContaining(reason))
+  expect(mixed.value).toHaveProperty('items.1', denied.value.items[0])
+  expect(mixed.value).not.toHaveProperty('actions')
+  for (const index of [0, 1, 2]) expect(mixed.value).not.toHaveProperty(`items.${index}.confirmation_kind`)
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.some(request => request.method === 'PUT')).toBe(false)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  { instruction: 'Episode 11 的这一镜帮我生成。', confirms: true },
+  { instruction: '生成 Episode 11 这一镜的标题。', confirms: false },
+  { instruction: '生成 Episode 11 的这一镜 2号。', confirms: false },
+  { instruction: '请生成 Episode 11 and 12 的这一镜。', confirms: false },
+  { instruction: '等我确认后，再生成 Episode 11 的这一镜。', confirms: false },
+  { instruction: '先暂停制作，之后生成 Episode 11 的这一镜。', confirms: false },
+])('MED-475 binds only one named episode for a video candidate: $instruction', async ({ instruction, confirms }) => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, humanRequest: instruction,
+    canvasTitles: { 201: 'EP11-P1', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 711, episodeCount: 11, sortOrder: 1 }, 203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  const prepare = async (card: number) => ({ ...await freezeForSubmit(fixture, card),
+    estimated_cost_cny: '1.00', estimate_basis: 'fixture price' })
+  const correct = await prepare(201)
+  const outside = await prepare(203)
+  for (const preview of [correct, outside]) {
+    const result = await fixture.invoke({ method: 'check_video_scope', ...preview })
+    const eligible = confirms && preview === correct
+    expect(result.value, JSON.stringify(result.content)).toMatchObject({ put_sent: false, items: [{
+      idempotency_key: preview.idempotency_key, status: eligible ? 'needs_confirmation' : 'not_covered',
+    }] })
+    if (eligible) expect(result.value).toHaveProperty('items.0.confirmation_kind', 'paid_previews')
+    else expect(result.value).not.toHaveProperty('items.0.confirmation_kind')
+    expect(result.value).not.toHaveProperty('actions.checked_ref')
+  }
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.some(request => request.method === 'PUT')).toBe(false)
+  expect(fixture.paidWrites).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
+})
+
+it.each([
+  { humanRequest: '生成 Episode 12 的这一镜。', candidateEpisode: 12 },
+  { humanRequest: '生成 Episode 1 2 的这一镜。', candidateEpisode: null },
+])('MED-488 admits only the same parsed episode: $humanRequest', async ({ humanRequest, candidateEpisode }) => {
+  const fixture = await host({ ...scopeCanvas, loopback: false, humanRequest,
+    canvasTitles: { 201: 'EP01-P1', 203: 'EP12-P1' },
+    placements: { 201: { episodeId: 701, episodeCount: 1, sortOrder: 1 }, 203: { episodeId: 712, episodeCount: 12, sortOrder: 1 } } })
+  const ask = vi.fn()
+  fixture.ctx.provide('userQuestions', { ask })
+  for (const { card, episode } of [{ card: 201, episode: 1 }, { card: 203, episode: 12 }]) {
+    const preview = await freezeForSubmit(fixture, card)
+    const priced = { ...preview, estimated_cost_cny: '1.00', estimate_basis: 'fixture price' }
+    const result = await fixture.invoke({ method: 'check_video_scope', ...priced })
+    expect(result.value, JSON.stringify(result.content)).toMatchObject({ put_sent: false, items: [{
+      episode, storyboard_id: card, idempotency_key: preview.idempotency_key,
+      status: episode === candidateEpisode ? 'needs_confirmation' : 'not_covered',
+    }] })
+    expect(result.value).not.toHaveProperty('actions.checked_ref')
+    if (episode === candidateEpisode) {
+      expect(result.value).toHaveProperty('items.0.confirmation_kind', 'paid_previews')
+    } else {
+      expect(result.value).not.toHaveProperty('items.0.confirmation_kind')
+      expect((await fixture.invoke({ method: 'submit_video', ...priced })).isError).toBe(true)
+    }
+  }
+  expect(ask).not.toHaveBeenCalled()
+  expect(fixture.requests.filter(request => request.method === 'PUT')).toEqual([])
+  expect(await fixture.ledger.records()).toEqual([])
 })

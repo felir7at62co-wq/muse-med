@@ -106,6 +106,16 @@ it.each(['fetch', 'body'] as const)('settles caller cancellation during %s befor
   expect(run.receipts).toEqual([['caller_cancelled', 5000]])
 })
 
+it('retains a socket reset as a transport failure without attributing a connect timeout', async () => {
+  const run = await start(async () => {
+    const cause = Object.assign(new Error('socket reset'), { code: 'ECONNRESET' })
+    throw new TypeError('fetch failed', { cause })
+  })
+  expect(await run.result).toMatchObject({ kind: 'error', failure: { code: 'TRANSPORT' } })
+  expect(run.transport).toHaveBeenCalledTimes(1)
+  expect(run.receipts).toEqual([[undefined, undefined]])
+})
+
 it('distinguishes a transport connect timeout from a local idle deadline', async () => {
   const run = await start(async () => {
     const cause = Object.assign(new Error('fixture'), { code: 'UND_ERR_CONNECT_TIMEOUT' })

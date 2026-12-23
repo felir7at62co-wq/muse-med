@@ -522,6 +522,7 @@ export interface SubtitleLayoutSummary {
   readonly stderr_paths: string[]
 }
 
+/** A shot and dialogue window that needs verification against the observed speech. */
 export interface SpeechObservation {
   readonly shot: number
   readonly kind: 'unplanned_words' | 'extra_words' | 'missing_words' | 'word_difference' | 'unverified'

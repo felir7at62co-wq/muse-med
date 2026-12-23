@@ -395,10 +395,12 @@ it('requires a new generated subtitle clock for a selected local cut, including 
   await expect(capture()).rejects.toThrow(missingClock)
 
   await writePlaceholder(paths.sources, JSON.stringify({ ...document, local_repair_subtitle_clock_required: undefined }))
+  const mixProfile = join(project, 'mix.json')
+  await writePlaceholder(mixProfile, JSON.stringify({ schema_version: 1, mode: 'no_bgm', analysis_window_ms: 100, music_gain: 0.3 }))
   const callsBefore = media.calls.length
   const output = join(project, 'candidate.mp4')
   await expect(renderEpisode({ toolkit, settings: resolveSettings(), project, episode,
-    timelinePath: paths.timeline, subtitleSrt: paths.subtitle, lastShot: 1, output, force: false,
+    timelinePath: paths.timeline, subtitleSrt: paths.subtitle, lastShot: 1, output, force: false, mixProfile,
     sourceQaVerifier: verifiedSourceQaFixture })).rejects.toThrow(missingClock)
   expect(media.calls).toHaveLength(callsBefore)
   expect(await pathExists(output)).toBe(false)

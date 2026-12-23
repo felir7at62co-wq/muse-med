@@ -13,7 +13,7 @@ import { paymentTarget, readVideoBatchPreviews } from './native.ts'
 import { hasCurrentPreview, type paidVideoIntent, pendingOperator, readNamedProjectWitness, sameVideoProjectDirectory } from './video-intent.ts'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
 import type { SessionVideoSelection } from './video-session-types.ts'
-import { bodyHash } from './write.ts'
+import { bodyHash, need } from './write.ts'
 
 type Scope = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 const localPath = /^(?:[A-Za-z]:[/\\]|\/(?!\/))/u
@@ -47,7 +47,7 @@ const batch = z.object({ results: z.array(z.unknown()).max(100) })
 const scopeConfig = z.object({ project_bible: z.object({ title: z.string().optional() }).optional() })
 const unverifiedTitle = { actionable: false,
   text: '本地项目名称未能与本人委托核对一致。保留受阻，后续先只读核对项目身份，不据现有卡号发单。' }
-const frozenModel = z.object({ standardId: id })
+const frozenModel = z.string().transform(structured).pipe(z.object({ standardId: id }))
 const settingsPlanKey = /^[0-9a-f]{64}$/u
 const settingsTargetKey = /^[0-9a-f]{64}:([1-9][0-9]{0,15})$/u
 const readStoryboard = new Set(['list', 'get', 'reconcile_video', 'check_video_scope', 'audio_preview',
@@ -60,9 +60,9 @@ const transit = z.object({ type: z.enum(['tool/ptc-dispatch-start', 'tool/ptc-di
 })
 const transitTypes = new Set<string>(transit.shape.type.options)
 
-function structured(text: string) {
+function structured(text: string): unknown {
   if (text.length > metadataLimit) return undefined
-  try { return JSON.parse(text) as unknown } catch { return undefined }
+  try { return JSON.parse(text) } catch { return undefined }
 }
 
 function scopedEpisodes(state: Scope, owner: string, recovered: boolean) {
@@ -105,6 +105,7 @@ function toolBody(message: Extract<SessionEvent, { type: 'tool/result' }>['data'
   return !message.isError && !extra && body?.type === 'text' ? structured(body.text) : undefined
 }
 
+/** Shared parsers for native order, inventory, and recorded tool evidence. */
 export const nativeOrderFacts = { scopedEpisodes, submission, acceptedReceipt, batch, callKey, toolBody, scopeConfig }
 
 function mutatesProject(name: string, method: string): boolean {
@@ -235,18 +236,24 @@ function inspectEpisodeInventory(after: readonly SessionEvent[], through: number
   return { providerEpisode, cards: inventory.cards, focus, refresh: inventory.seq <= refreshFence }
 }
 
-export function localEpisodeInventory(after: readonly SessionEvent[], through: number, project: number, episode: number) {
+/**
+ * Recover one episode's verified card inventory from the recorded session slice.
+ * @param after - Session events available to the current observation.
+ * @param through - Latest sequence number included in the observation.
+ * @param project - Required provider project identifier.
+ * @param episode - Episode number to resolve.
+ * @returns The provider episode, card IDs and optionally focused card when the evidence suffices.
+ */
+export function localEpisodeInventory(after: readonly SessionEvent[], through: number, project: number,
+  episode: number): { providerEpisode: number; cards: number[]; focus: number | undefined } | undefined {
   const evidence = inspectEpisodeInventory(after, through, project, episode)
   if (evidence) return { providerEpisode: evidence.providerEpisode, cards: evidence.cards, focus: evidence.focus }
 }
 
-function unresolved(record: JubianLedgerRecord): boolean {
-  return record.outcome === null || record.outcome === 'unknown' || record.retained_video_reservation === true
-}
-
 function unresolvedPayment(record: JubianLedgerRecord): boolean {
-  return unresolved(record) && (record.retained_video_reservation === true || SPENDING_METHODS.has(record.method)
-    || record.method !== 'storyboard_save' && record.method !== 'asset_register')
+  return record.retained_video_reservation === true
+    || (record.outcome === null || record.outcome === 'unknown') && (SPENDING_METHODS.has(record.method)
+      || record.method !== 'storyboard_save' && record.method !== 'asset_register')
 }
 
 function ledgerTime(record: JubianLedgerRecord): number | undefined {
@@ -254,6 +261,12 @@ function ledgerTime(record: JubianLedgerRecord): number | undefined {
   return Number.isFinite(time) && new Date(time).toISOString() === record.at ? time : undefined
 }
 
+/**
+ * Identify an old unresolved settings record that carries no payment or preview evidence.
+ * @param record - Recorded ledger entry to classify.
+ * @param sessionCreatedAt - Current session creation time in milliseconds.
+ * @returns Whether the historical settings entry predates the session and meets all exclusions.
+ */
 export function historicSettingsClaim(record: JubianLedgerRecord, sessionCreatedAt: number): boolean {
   if (record.method !== 'storyboard_model_settings' || SPENDING_METHODS.has(record.method)
     || record.script_id !== null || record.outcome !== null || record.retained_video_reservation
@@ -273,7 +286,6 @@ function recentSettingsMayAffect(record: JubianLedgerRecord, sessionCreatedAt: n
   if (time !== undefined && time < sessionCreatedAt) return false
   const target = Number(settingsTargetKey.exec(record.idempotency_key)?.[1])
   return !Number.isSafeInteger(target) || cards.has(target)
-    || record.video_storyboard_id !== undefined && (record.video_storyboard_id !== target || cards.has(record.video_storyboard_id))
 }
 
 function mayChangeScopeSettings(args: unknown, project: number): boolean {
@@ -283,15 +295,8 @@ function mayChangeScopeSettings(args: unknown, project: number): boolean {
   return method !== 'preview' && (scriptId === undefined || scriptId === project)
 }
 
-function uniqueOrders(records: readonly JubianLedgerRecord[]) {
-  const orders = new Map<string, JubianLedgerRecord | null>()
-  for (const record of records) {
-    orders.set(record.idempotency_key, orders.has(record.idempotency_key) ? null : record)
-  }
-  return orders
-}
-
-function nativeSourceTasks(after: readonly SessionEvent[], orders: ReturnType<typeof uniqueOrders>, project: number, heldAt: number) {
+function nativeSourceTasks(after: readonly SessionEvent[], orders: ReadonlyMap<string, JubianLedgerRecord>,
+  project: number, heldAt: number) {
   const calls = new Map<string, z.infer<typeof submission>>()
   const sources = new Map<number, { record: JubianLedgerRecord; seq: number } | null>()
   const tasksByKey = new Map<string, number>()
@@ -378,6 +383,17 @@ function resolveSourceEpisodes(project: Awaited<ReturnType<typeof recoveryProjec
   }
 }
 
+/**
+ * Describe read-only work that can continue with the original voice dependency still pending.
+ * @param agent - Agent whose session owns the production task.
+ * @param owner - Operator message that granted the scope.
+ * @param after - Recorded events following the grant.
+ * @param scope - Reads the current task scope so late changes remain visible.
+ * @param ledger - Ledger used to verify orders and reservations.
+ * @param signal - Cancellation for local evidence reads.
+ * @param selection - Current native model selection, when required.
+ * @returns A read-only continuation note and whether its evidence is actionable, or undefined.
+ */
 export async function goalLocalReadHandoff(agent: Agent, owner: string, after: readonly SessionEvent[],
   scope: () => Scope | undefined, ledger: JubianLedger, signal: AbortSignal,
   selection?: SessionVideoSelection): Promise<{ text: string; actionable: boolean } | undefined> {
@@ -404,8 +420,8 @@ export async function goalLocalReadHandoff(agent: Agent, owner: string, after: r
     if (!historicSettingsClaim(record, sessionCreatedAt)) return
     hasHistoricSettings = true
   }
-  const orders = uniqueOrders(records)
-  const waits = latest.waits.filter((wait) => {
+  const orders = new Map(records.map(record => [record.idempotency_key, record]))
+  const waits = latest.waits.filter(({ receipt: wait }) => {
     const replacement = latest.replacements.get(wait.storyboard_id)
     if (!replacement?.confirmed) return true
     const accepted = orders.get(replacement.idempotencyKey)
@@ -413,17 +429,15 @@ export async function goalLocalReadHandoff(agent: Agent, owner: string, after: r
       || accepted.outcome !== 'accepted' || accepted.video_storyboard_id !== wait.storyboard_id
       || accepted.video_preview_path !== replacement.preview_path
   })
-  const [waiting, extra] = waits
-  if (!waiting || extra || latest.replacements.has(waiting.storyboard_id)) return
-  const heldAt = latest.lastHeld.get(waiting.storyboard_id)
-  if (heldAt === undefined) return
+  const [hold, extra] = waits
+  if (!hold || extra || latest.replacements.has(hold.receipt.storyboard_id)) return
+  const { receipt: waiting, observedAt: heldAt } = hold
   const previews = join(project.directory, 'video_tasks')
   if (!localPath.test(waiting.preview_path) || relative(previews, dirname(waiting.preview_path)) !== ''
     || relative(previews, await realpath(previews)) !== '') return
   const entry = await lstat(waiting.preview_path)
   if (!entry.isFile() || entry.isSymbolicLink() || entry.size > metadataLimit) return
-  const [frozen] = await readVideoBatchPreviews([waiting], 1)
-  if (!frozen) return
+  const frozen = need((await readVideoBatchPreviews([waiting], 1))[0], 'preview_path')
   const target = paymentTarget(frozen.preview_path, frozen.preview)
   if (target.scriptId !== project.scriptId || target.storyboardId !== waiting.storyboard_id || !target.episode
     || !target.providerEpisodeId || !target.model || !sameVideoProjectDirectory(project.directory, target.projectDir)
@@ -431,8 +445,7 @@ export async function goalLocalReadHandoff(agent: Agent, owner: string, after: r
     || range.terms?.modelId && range.terms.modelId !== target.model.modelId
     || range.terms?.resolution && range.terms.resolution !== target.model.resolution) return
   if (selection) {
-    const model = frozen.preview.payload.modelConfig
-    const specification = frozenModel.safeParse(typeof model === 'string' ? structured(model) : undefined)
+    const specification = frozenModel.safeParse(frozen.preview.payload.modelConfig)
     if (!specification.success || selection.standardId !== specification.data.standardId
       || selection.modelId !== target.model.modelId || selection.platformId !== target.model.platformId
       || selection.resolution !== target.model.resolution) return
@@ -464,9 +477,7 @@ export async function goalLocalReadHandoff(agent: Agent, owner: string, after: r
   const cards = new Set([waiting.storyboard_id, ...evidence.cards])
   if (records.some(record => record.outcome !== 'not_sent'
     && (record.idempotency_key === target.key || record.video_storyboard_id === waiting.storyboard_id
-      || record.video_preview_path === frozen.preview_path) || unresolved(record)
-    && (record.video_episode_id === evidence.providerEpisode
-      || record.video_storyboard_id !== undefined && evidence.cards.includes(record.video_storyboard_id))
+      || record.video_preview_path === frozen.preview_path)
     || recentSettingsMayAffect(record, sessionCreatedAt, cards))) return
   const budget = await readProjectBudget(ledger, project.scriptId)
   if (!budget.accounting_complete || budget.unit !== 'CNY' || !budget.remaining_cents) return

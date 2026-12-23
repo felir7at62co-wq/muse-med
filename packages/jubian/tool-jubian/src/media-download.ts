@@ -46,6 +46,13 @@ function candidatePath(path: string, source: string, attempt: number): string {
   return `${path.slice(0, path.length - extension.length)}-resume-${source.slice(0, 12)}-${attempt}${extension}`
 }
 
+/**
+ * Derive the local receipt filename for an original source and requested destination.
+ * @param requested - Requested media output path.
+ * @param kind - Media kind of the download.
+ * @param sourceDigest - Digest of the original source identity.
+ * @returns The sidecar path tied to the destination, media kind and source digest.
+ */
 export function mediaDownloadReceiptPath(requested: string, kind: MediaKind, sourceDigest: string): string {
   return `${requested}.jubian-${kind}-${sourceDigest.slice(0, 16)}.json`
 }
@@ -92,6 +99,7 @@ function result(receipt: DownloadReceipt, receiptPath: string, reused: boolean):
  * @param signal - Caller cancellation.
  * @param allowedOrigins - Explicit account gateway output origins for a MediaKit result.
  * @param erasureOrigin - Private original-source binding for a completed gateway erasure.
+ * @param verify - Rechecks caller-owned project, source or destination evidence before the write.
  * @returns Verified local media receipt and whether a previous file was reused.
  */
 export async function resumeMediaDownload(source: string, kind: MediaKind, requested: string,

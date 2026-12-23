@@ -39,6 +39,22 @@ it('accepts the auth marker only from the current unredirected Muse relay reques
   trace.observeResponse({ ...request, baseURL }, { url, headers: marker, status: 401, redirected: false })
 })
 
+it('attributes a wait to its own request and ignores notifications outside a stream', async () => {
+  const records: MuseModelRequestMetadata[] = []
+  const trace = new MuseModelRequestTrace('https://company.test', value => records.push(value))
+  for (const session of ['timed', 'unrelated']) {
+    trace.observeWait('connect_timeout', 700)
+    const chunks = []
+    for await (const chunk of trace.stream(options(session), async function* () {
+      if (session === 'timed') trace.observeWait('first_chunk_idle', 53)
+      yield finish
+    })) chunks.push(chunk)
+    expect(chunks).toEqual([finish])
+  }
+  expect(records.filter(row => row.phase === 'finish').map(row => [row.session_id, row.stream_phase, row.wait_ms]))
+    .toEqual([['timed', 'first_chunk_idle', 53], ['unrelated', undefined, undefined]])
+})
+
 it('keeps requests without a Session identity explicitly unattributed', async () => {
   const records: MuseModelRequestMetadata[] = []
   const trace = new MuseModelRequestTrace('https://company.test', value => records.push(value))

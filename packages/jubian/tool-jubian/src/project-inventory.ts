@@ -32,6 +32,7 @@ function consistentInventoryPage(payload: Row, page: number, pageSize: number, c
  * @param pageSize - Configured page size.
  * @param pageLimit - Maximum pages to acquire.
  * @param signal - Optional cancellation checked before every page.
+ * @param strictPages - Whether incomplete or inconsistent provider pagination must be rejected.
  * @returns Original validated inventory rows.
  */
 export async function productionRows(client: JubianClient, scriptId: number, kind: 'asset' | 'material' | 'storyboard' | 'episode',
@@ -64,8 +65,26 @@ export async function productionRows(client: JubianClient, scriptId: number, kin
   throw new Error('Project inventory exceeds the configured page limit or is incomplete; no complete-inventory claim is available')
 }
 
+/**
+ * Read the storyboard summaries for the requested episodes from the verified project inventory.
+ * @param client - Read-only provider client.
+ * @param scriptId - Bound provider project identifier.
+ * @param ids - Provider episode identifiers to include.
+ * @param limits - Upper limits for page size and page count.
+ * @param cancellation - Optional caller cancellation combined with the read deadline.
+ * @returns Per-episode rows and the completeness result with no paid requests.
+ */
 export async function readEpisodeStoryboards(client: JubianClient, scriptId: number, ids: number[],
-  limits: { pageSize: number; pageLimit: number } = defaultProjectInventoryLimits, cancellation?: AbortSignal) {
+  limits: { pageSize: number; pageLimit: number } = defaultProjectInventoryLimits, cancellation?: AbortSignal): Promise<{
+  script_id: number
+  complete: boolean
+  episodes: {
+    episode_id: number
+    total: number
+    storyboards: { storyboard_id: number; script_id: number; episode_id: number | null; name: string | null }[]
+  }[]
+  paid_requests: number
+}> {
   const pageSize = Math.min(limits.pageSize, defaultProjectInventoryLimits.pageSize)
   const pageLimit = Math.min(limits.pageLimit, defaultProjectInventoryLimits.pageLimit)
   const deadline = AbortSignal.timeout(30_000)

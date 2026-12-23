@@ -1,4 +1,5 @@
-import { mkdir, readFile, realpath, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -16,7 +17,7 @@ import LocalFs from '@deepseek-ai/dsh-fs-local'
 import Attachments from '@deepseek-ai/dsh-attachment-local'
 import Subprocess from '@deepseek-ai/dsh-subprocess-local'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
-import { expect, it, vi } from 'vitest'
+import { expect, it, onTestFinished, vi } from 'vitest'
 import { z } from 'zod'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
@@ -63,8 +64,15 @@ async function open(root: string): Promise<Context> {
 }
 
 it('replays actual complete, partial and resumed batch files as exact local Session sources', async () => {
-  const root = join(await realpath(process.env.MUSE_AUDIT_WORKER ?? ''), 'inventory-project')
-  if (process.env.MED_STAGE === 'restore') {
+  const externalRoot = process.env.MUSE_AUDIT_WORKER
+  const restoring = process.env.MED_STAGE === 'restore'
+  if (restoring && !externalRoot) throw new Error('External batch restore requires MUSE_AUDIT_WORKER')
+  const parent = externalRoot
+    ? await realpath(externalRoot)
+    : await mkdtemp(join(await realpath(tmpdir()), 'muse-batch-inventory-'))
+  if (!externalRoot) onTestFinished(() => rm(parent, { recursive: true, force: true }))
+  const root = join(parent, 'inventory-project')
+  if (restoring) {
     const reopened = await open(root)
     const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => { throw new Error('Cold playback must be local') })
     try {

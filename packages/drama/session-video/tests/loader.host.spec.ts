@@ -2,14 +2,14 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, copyFileSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, truncateSync, writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { boot } from '@deepseek-ai/dsh-app-boot'
 import Sessions, { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import Tools, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { TOOL_BODY_META_KEY, ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Query from '@deepseek-ai/dsh-session-query'
@@ -22,7 +22,7 @@ import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SandboxProvider, type ConfinedArgv, type SandboxMode, type SandboxPolicy as ExecutionPolicy } from '@deepseek-ai/dsh-sandbox'
 import type { FsVersion } from '@deepseek-ai/dsh-fs'
 import { createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import SessionVideo, { type Config } from '../src/index.ts'
 import type { SessionVideoSourceId } from '../src/types.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
@@ -527,6 +527,331 @@ it('exposes recorded episode identities through the real inventory without provi
   expect(after.id).toBe(before.id)
   expect(after.version).toBe(before.version)
   expect(fetch).not.toHaveBeenCalled()
+})
+
+describe('native batch receipt inventory', () => {
+  const identity = { scriptId: 10, storyboardId: 51, taskId: 151, subtaskId: 251 }
+  const incomplete = 'video batch download proof incomplete'
+  const limitIssue = 'video batch metadata limit reached'
+
+  function clip(root: string, card = 51, attempt = 0) {
+    const url = `https://101.aigc.jubianai.net/${card}.mp4`
+    const fingerprint = createHash('sha256').update(url).digest('hex')
+    const bytes = Buffer.concat([Buffer.from('000000106674797069736f6d00000000', 'hex'), Buffer.from(String(card))])
+    const stem = join(root, `卡片-${card}`)
+    const requested = stem + '.mov'
+    const path = attempt === 0 ? stem + '.mp4' : `${stem}-resume-${fingerprint.slice(0, 12)}-${attempt}.mp4`
+    const task = { task_id: card + 100, subtask_id: card + 200 }
+    const download = { source_sha256: fingerprint, sha256: 'sha256:' + createHash('sha256').update(bytes).digest('hex'),
+      bytes: bytes.length, download_receipt_path: `${requested}.jubian-video-${fingerprint.slice(0, 16)}.json` }
+    return { bytes, download, request: { storyboard_id: card, media_url: url, output_path: requested },
+      source: { ...task, video_url: url, status: 'succeeded' },
+      item: { ...task, ...download, storyboard_id: card, requested_path: requested, path, kind: 'video', media_type: 'video/mp4', reused: false } }
+  }
+
+  type Clip = ReturnType<typeof clip>
+  function batch(root: string, clips: Clip[]) {
+    return {
+      args: { method: 'download_batch', script_id: 10, project_dir: root, downloads: clips.map(entry => entry.request) },
+      result: { script_id: 10, results: clips.map(({ item, download }) => ({
+        ...download, storyboard_id: item.storyboard_id, path: item.path, kind: item.kind,
+        media_type: item.media_type, reused: item.reused, status: 'downloaded',
+      })) },
+      proof: { version: 1, script_id: 10, output_root: root, items: clips.map((entry, index) => ({ ...entry.item, index })) },
+    }
+  }
+
+  async function inventory(config: (root: string) => Partial<Config> = () => ({})) {
+    const root = mkdtempSync(join(realpathSync(tmpdir()), 'session-batch-'))
+    roots.push(root)
+    const { ctx, routes } = await openFixture(root, config(root))
+    const session = ctx.sessions.create(SessionId('batch-playback'), { meta: { cwd: root } })
+    const signal = new AbortController().signal
+    const list = () => ctx.sessionVideo.list(session.id, signal)
+    const state = () => sourceStateSchema.parse(ctx.sessionProjections.checkpoint(session).sessionVideoSources?.val)
+    const call = (name: string, args: unknown) => {
+      const callId = ToolCallId('call-' + session.seq)
+      session.append('tool/call', { turn: 1, step: 1, name, callId, arguments: JSON.stringify(args) })
+      return callId
+    }
+    const finish = (callId: ToolCallId, result: unknown, proof?: ReturnType<typeof batch>['proof']) => {
+      const message = createToolResultMessage({ callId, isError: false, content: [{ type: 'text', text: JSON.stringify(result) }] })
+      session.append('tool/result', { turn: 1, step: 1, message,
+        ...(proof === undefined ? {} : { meta: { [TOOL_BODY_META_KEY]: { media_batch_downloads: proof } } }) }, { surfaceOp: 'append' })
+    }
+    const original = (entry: Clip) => {
+      const card = { script_id: 10, storyboard_id: entry.request.storyboard_id }
+      finish(call('jubian_video', { method: 'sources', ...card }), { sources: { ...card, sources: [entry.source] } })
+    }
+    const record = ({ args, result, proof }: ReturnType<typeof batch>) => {
+      const callId = call('jubian_media', args)
+      finish(callId, result, proof)
+      return callId
+    }
+    return { root, ctx, routes, session, signal, list, state, call, finish, original, record }
+  }
+
+  async function pair(attempt = 0) {
+    const fixture = await inventory()
+    const first = clip(fixture.root, 51, attempt), second = clip(fixture.root, 52)
+    fixture.original(first)
+    fixture.original(second)
+    const request = batch(fixture.root, [first, second])
+    return { ...fixture, first, second, request, other: request.args.downloads[1]!, proofItem: request.proof.items[1]! }
+  }
+
+  type Fault = [string, (fixture: Awaited<ReturnType<typeof pair>>) => void]
+
+  it.each<Fault>([
+    ['a relative path', ({ other }) => { other.output_path = 'relative.mp4' }],
+    ['a foreign origin', ({ other }) => { other.media_url = 'https://example.invalid/clip.mp4' }],
+    ['a duplicate card', ({ other, first }) => { other.storyboard_id = first.request.storyboard_id }],
+    ['a duplicate URL', ({ other, first }) => { other.media_url = first.request.media_url }],
+    ['a colliding MP4 target', ({ other, first }) => { other.output_path = first.item.path }],
+  ])('settles a batch with %s without admitting even a matching first receipt', async (_problem, invalidate) => {
+    const fixture = await pair()
+    invalidate(fixture)
+    const { args, result, proof } = fixture.request
+    const before = fixture.state()
+    const callId = fixture.call('jubian_media', args)
+    const pending = fixture.state().calls
+    expect(pending).toMatchObject([{ id: callId, method: 'download_batch' }])
+    expect(pending[0]?.batch).toBeUndefined()
+    fixture.finish(callId, result, proof)
+    expect(fixture.state()).toEqual(before)
+  })
+
+  it('distinguishes a serial fallback from claimed downloads without a native receipt', async () => {
+    const fixture = await inventory()
+    const first = clip(fixture.root)
+    fixture.original(first)
+    const { args, result } = batch(fixture.root, [first])
+    const before = fixture.state()
+    const attachment = await fixture.ctx.attachments.saveFile({ name: 'unrelated.mp4', data: first.bytes })
+    const callId = fixture.call('jubian_media', args)
+    fixture.session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({ callId, isError: false, content: [
+      { type: 'text', text: JSON.stringify({ status: 'serial_fallback', downloaded: 0, results: [{ status: 'not_started' }] }) },
+      { type: 'file', attachment },
+    ] }) }, { surfaceOp: 'append' })
+    expect(fixture.state()).toEqual(before)
+    fixture.finish(fixture.call('jubian_media', args), result)
+    expect(fixture.state()).toEqual({ ...before, complete: false, issues: [incomplete] })
+  })
+
+  it.each<Fault>([
+    ['invalid size', ({ proofItem }) => { proofItem.bytes = 0 }],
+    ['wrong project', ({ request }) => { request.proof.script_id++ }],
+    ['duplicate index', ({ proofItem }) => { proofItem.index = 0 }],
+    ['duplicate target', ({ proofItem, first }) => { proofItem.path = first.item.path.replace('.mp4', '.MP4') }],
+    ['unrelated output root', ({ request, root }) => { request.proof.output_root = join(root, 'other') }],
+  ])('rejects the whole proof on %s instead of trusting a prefix', async (_problem, invalidate) => {
+    const fixture = await pair()
+    invalidate(fixture)
+    const before = fixture.state()
+    fixture.record(fixture.request)
+    expect(fixture.state()).toEqual({ ...before, complete: false, issues: [incomplete] })
+  })
+
+  it.each<Fault>([
+    ['missing item', ({ request }) => { request.proof.items.pop() }],
+    ['foreign sidecar', ({ proofItem, first }) => { proofItem.download_receipt_path = first.download.download_receipt_path }],
+    ['unissued suffix', ({ proofItem, root }) => { proofItem.path = clip(root, 52, 100).item.path }],
+    ['changed subtask', ({ proofItem }) => { proofItem.subtask_id++ }],
+    ['URL from another card', ({ other, proofItem }) => { other.storyboard_id = 53; proofItem.storyboard_id = 53 }],
+    ['ambiguous original', ({ original, second }) => { original({ ...second, source: { ...second.source, task_id: 999 } }) }],
+  ])('retains just the proven card on %s and never adds a second issue or source on retry', async (_problem, invalidate) => {
+    const fixture = await pair(99)
+    invalidate(fixture)
+    const { first, request } = fixture
+    const callId = fixture.record(request)
+    const state = fixture.state()
+    expect(state).toMatchObject({ complete: false, issues: [incomplete], calls: [] })
+    expect(state.sources.filter(source => source.nativeDownload)).toMatchObject([
+      { callId, path: first.item.path, production: identity, nativeDownload: { ...first.download, output_root: fixture.root } },
+    ])
+    fixture.record(request)
+    expect(fixture.state()).toEqual(state)
+  })
+
+  it.each(['pending', 'downloaded'] as const)('counts %s receipts in bytes and retains the exact prefix on repeated overflow', async (kind) => {
+    const count = 8
+    const fixture = await inventory((root) => {
+      const entries = Array.from({ length: count }, (_entry, index) => {
+        const entry = clip(root, 51 + index)
+        return kind === 'pending' ? { script_id: 10, entries: [{ storyboard_id: entry.item.storyboard_id,
+          source_sha256: entry.download.source_sha256, requested_path: entry.item.requested_path }] }
+          : { ...entry.download, output_root: root }
+      })
+      return { maxResultBytes: Buffer.byteLength(JSON.stringify(entries)) }
+    })
+    const entries = Array.from({ length: count + 2 }, (_entry, index) => clip(fixture.root, 51 + index))
+    for (const entry of entries) fixture.original(entry)
+    if (kind === 'pending') fixture.call('jubian_video', { method: 'sources', script_id: 10, storyboard_id: 51 })
+    const add = (entry: Clip) => {
+      const request = batch(fixture.root, [entry])
+      if (kind === 'pending') fixture.call('jubian_media', request.args)
+      else fixture.record(request)
+    }
+    const retained = () => {
+      const state = fixture.state()
+      return kind === 'pending' ? state.calls.filter(call => call.batch) : state.sources.filter(source => source.nativeDownload)
+    }
+    for (const entry of entries.slice(0, count)) add(entry)
+    const prefix = retained()
+    expect(prefix).toHaveLength(count)
+    expect(fixture.state()).toMatchObject({ complete: true, issues: [] })
+    for (const entry of entries.slice(count)) {
+      add(entry)
+      expect(retained()).toEqual(prefix)
+      expect(fixture.state()).toMatchObject({ complete: false, issues: [limitIssue] })
+    }
+  })
+
+  async function stored(maxSources = 2) {
+    const fixture = await inventory(() => ({ maxSources }))
+    const entry = clip(fixture.root, 51, 1)
+    const occupied = clip(fixture.root).item.path
+    writeFileSync(occupied, 'prior output')
+    writeFileSync(entry.item.path, entry.bytes)
+    fixture.original(entry)
+    const callId = fixture.record(batch(fixture.root, [entry]))
+    const read = fixture.ctx.fs.readByteRange.bind(fixture.ctx.fs)
+    const reads = vi.spyOn(fixture.ctx.fs, 'readByteRange')
+    const transport = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Inventory must stay local'))
+    return { ...fixture, entry, occupied, callId, read, reads, transport }
+  }
+
+  it('verifies the resumed file once per version, drops unavailable grouping and denies stale playback without overwriting', async () => {
+    const fixture = await stored()
+    const { entry, reads, occupied } = fixture
+    const receipt = JSON.stringify({ version: 1, source_sha256: entry.download.source_sha256, path: entry.item.path,
+      kind: entry.item.kind, media_type: entry.item.media_type, bytes: entry.bytes.length, sha256: entry.download.sha256 })
+    writeFileSync(entry.download.download_receipt_path, receipt)
+    const files = readdirSync(fixture.root).sort()
+    const initial = await fixture.list()
+    expect(initial).toMatchObject({ complete: true, issues: [], sources: [
+      { status: 'remote-only', remoteUrl: entry.request.media_url, production: identity },
+      { status: 'local', path: entry.item.path, callId: fixture.callId, production: identity, issue: null },
+    ] })
+    const source = initial.sources[1]!
+    const route = fixture.routes.get('/api/session-video')
+    if (!source.playbackUrl || !route) throw Error('Missing native playback route')
+    const url = new URL(source.playbackUrl, 'http://localhost/')
+    const reused = { ...entry, item: { ...entry.item, reused: true } }
+    fixture.record(batch(fixture.root, [reused]))
+    expect(await fixture.list()).toEqual(initial)
+    expect(reads).toHaveBeenCalledOnce()
+    fixture.finish(fixture.call('jubian_catalog', { method: 'episodes', script_id: 10 }),
+      { episodes: { rows: [{ episode_id: 131, episode_count: 31 }, { episode_id: 132, episode_count: 32 }] } })
+    const limited = await fixture.list()
+    expect(limited).toMatchObject({ complete: false, issues: ['video production metadata limit reached'] })
+    expect(limited.sources[1]).toMatchObject({ id: source.id, version: source.version, playbackUrl: source.playbackUrl, status: 'local' })
+    expect(limited.sources[1]?.production).toBeUndefined()
+    const playback = await route.fetch(new Request(url))
+    expect(playback.status).toBe(200)
+    expect(Buffer.from(await playback.arrayBuffer())).toEqual(entry.bytes)
+    expect(reads).toHaveBeenCalledTimes(2)
+    appendFileSync(entry.item.path, 'changed')
+    const changed = (await fixture.list()).sources[1]
+    expect(changed).toMatchObject({ id: source.id, status: 'unsupported', playbackUrl: null, version: null,
+      issue: 'Downloaded video no longer matches its recorded receipt' })
+    const denied = await route.fetch(new Request(url))
+    expect(denied.status).toBe(409)
+    expect(await denied.text()).toBe('Video source changed; reload it')
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(fixture.transport).not.toHaveBeenCalled()
+    expect(readdirSync(fixture.root).sort()).toEqual(files)
+    expect(readFileSync(entry.download.download_receipt_path, 'utf8')).toBe(receipt)
+    expect(readFileSync(occupied, 'utf8')).toBe('prior output')
+    expect(readFileSync(entry.item.path)).toEqual(Buffer.concat([entry.bytes, Buffer.from('changed')]))
+  })
+
+  it('never shares a cached verification with another receipt for the same file version', async () => {
+    const { root, entry, list, record, reads, transport } = await stored(3)
+    const initial = await list()
+    const otherHash = clip(root, 52).download.sha256
+    const altered = { ...entry, download: { ...entry.download, sha256: otherHash }, item: { ...entry.item, sha256: otherHash } }
+    const callId = record(batch(root, [altered]))
+    const next = await list()
+    expect(next.sources.slice(0, 2)).toEqual(initial.sources)
+    expect(next.sources[1]).toMatchObject({ status: 'local', production: identity })
+    expect(next.sources[2]).toMatchObject({ callId, path: entry.item.path, status: 'unsupported', version: null, playbackUrl: null,
+      issue: 'Downloaded video no longer matches its recorded receipt' })
+    expect(next.sources[2]?.production).toBeUndefined()
+    expect(next.sources[2]?.id).not.toBe(next.sources[1]?.id)
+    expect(reads).toHaveBeenCalledTimes(2)
+    record(batch(root, [altered]))
+    expect(await list()).toEqual(next)
+    expect(reads).toHaveBeenCalledTimes(2)
+    expect(transport).not.toHaveBeenCalled()
+    expect(readFileSync(entry.item.path)).toEqual(entry.bytes)
+  })
+
+  it.each(['removed before lstat', 'short read', 'changed after read'] as const)(
+    'withholds playback and original card when %s, then verifies the repaired file', async (fault) => {
+      const { ctx, entry, list, occupied, read, reads, transport } = await stored()
+      const path = entry.item.path
+      const stat = ctx.fs.stat.bind(ctx.fs)
+      const stats = vi.spyOn(ctx.fs, 'stat')
+      if (fault === 'removed before lstat') {
+        stats.mockImplementationOnce(async (...args) => {
+          const info = await stat(...args)
+          renameSync(path, path + '.moved')
+          return info
+        })
+      } else {
+        reads.mockImplementationOnce(async (...args) => {
+          if (fault === 'short read') truncateSync(path, entry.bytes.length - 1)
+          const bytes = await read(...args)
+          if (fault === 'changed after read') appendFileSync(path, 'changed')
+          return bytes
+        })
+      }
+      const blocked = (await list()).sources[1]!
+      expect(blocked).toMatchObject({ status: 'unsupported', path, version: null, playbackUrl: null,
+        issue: 'Downloaded video no longer matches its recorded receipt' })
+      expect(blocked.production).toBeUndefined()
+      const attempts = fault === 'removed before lstat' ? 0 : 1
+      expect(reads).toHaveBeenCalledTimes(attempts)
+      expect(stats).toHaveBeenCalledTimes(fault === 'changed after read' ? 2 : 1)
+      if (fault === 'removed before lstat') renameSync(path + '.moved', path)
+      else writeFileSync(path, entry.bytes)
+      const repaired = (await list()).sources[1]
+      expect(repaired).toMatchObject({ id: blocked.id, status: 'local', production: identity, issue: null })
+      expect(repaired?.playbackUrl).toContain('api/session-video?')
+      expect(reads).toHaveBeenCalledTimes(attempts + 1)
+      expect(readFileSync(occupied, 'utf8')).toBe('prior output')
+      expect(readFileSync(path)).toEqual(entry.bytes)
+      expect(transport).not.toHaveBeenCalled()
+    })
+
+  it.each([null, 'relative'] as const)('never substitutes a workspace file for a %s Host path in a restored receipt', async (kind) => {
+    const { ctx, session, signal, state, entry, root, reads, transport } = await stored()
+    const checkpoint = ctx.sessionProjections.checkpoint(session)
+    const cached = checkpoint.sessionVideoSources
+    if (!cached) throw Error('Missing video checkpoint')
+    const value = state()
+    const path = kind === null ? null : basename(entry.item.path)
+    const sources = value.sources.map(source => source.nativeDownload ? { ...source, path } : source)
+    const events = session.snapshotEvents()
+    const restored = ctx.sessions.prepare(SessionId('restored-batch'), { seed: events, meta: { cwd: root } })
+    ctx.sessionProjections.hydrate(restored, { ...checkpoint,
+      sessionVideoSources: { ...cached, val: { ...value, sources } },
+    }, events, SessionLogOffset(0))
+    const detach = ctx.sessions.enter(restored)
+    try {
+      ctx.sessions.announce(restored)
+      const resolve = vi.spyOn(ctx.fs, 'resolve')
+      const restoredInventory = await ctx.sessionVideo.list(restored.id, signal)
+      expect(restoredInventory.sources[1]).toMatchObject({ status: 'missing', path, version: null, playbackUrl: null,
+        issue: 'Stored video is unavailable in this filesystem' })
+      expect(restoredInventory.sources[1]?.production).toBeUndefined()
+      expect(resolve).not.toHaveBeenCalled()
+      expect(reads).not.toHaveBeenCalled()
+      expect(transport).not.toHaveBeenCalled()
+      expect(readFileSync(entry.item.path)).toEqual(entry.bytes)
+    } finally { detach() }
+  })
 })
 
 it('rebuilds legacy source checkpoints from recorded production facts', async () => {

@@ -16,6 +16,7 @@ const gap = z.enum(['preparation_only', 'unsafe_context', 'settings', 'quantity'
 export const operatorBoundary = z.strictObject({
   source: z.string().min(1),
   slices: z.array(slice).nonempty(),
+  exclusion: z.strictObject({ action: positive, clause: positive, label: z.string().min(1) }).optional(),
   heldEpisodes: z.array(positive).optional(),
   missing: z.boolean(),
   project: positive.optional(),
@@ -402,7 +403,7 @@ function scopedEditorialTopic(part: string) {
   if (!parsed || !episode || extra || episode.unit !== 'episode' || episode.negative || episode.values.length !== 1) return
   const [before, after] = parsed.rest.split('◉')
   if (!before || !after) return
-  const link = before.at(-1) ?? ''
+  const link = before.slice(-1)
   if (!productionFrameTerms.link.test(link) || !editorialAssignment(before.slice(0, -1) + after)) return
   return '第' + String(episode.values[0]) + '集'
 }
@@ -551,17 +552,20 @@ const completeCollection = /(?:全(?:部|套|量)|所有|整集)的?/u
 const storyboardHead = new RegExp(/^(?:[◉◌]+的?)?/.source + '(?:(?:' + completeCollection.source
   + '|' + /(?:现有|每(?:张|包))的?/.source + '))*' + /(?:分镜(?:卡片?)?|卡片?|分包|视频包)/.source, 'u')
 
+function singleCoordinate({ values }: Group) {
+  if (values.length === 1) return values[0]
+}
+
 function wholeStoryboardAction(text: string) {
   const [clause, extra] = text.split(/[,;。!\n]+/u).map(part => part.trim()).filter(Boolean)
   if (!clause || extra || !filmingAction.test(clause)) return
   const parsed = groupsOf(clause, true)
   const [episode, other] = parsed?.groups ?? []
   if (!parsed || !episode || other || episode.unit !== 'episode' || episode.negative
-    || episode.edge || episode.joined || episode.values.length !== 1) return
-  const episodeNumber = episode.values[0]
+    || episode.edge || episode.joined) return
+  const episodeNumber = singleCoordinate(episode)
   if (episodeNumber === undefined) return
   const marker = parsed.rest.indexOf('◉')
-  if (marker < 0) return
   const tail = parsed.rest.slice(marker + 1)
   const all = completeCollection.exec(tail)
   const object = storyboardHead.exec(tail)
@@ -652,11 +656,10 @@ function directPackProduct(text: string) {
   const parsed = groupsOf(text, true)
   const [episode, pack, extra] = parsed?.groups ?? []
   if (!parsed || !episode || !pack || extra || episode.unit !== 'episode' || pack.unit !== 'pack'
-    || episode.negative || pack.negative || episode.values.length !== 1 || pack.values.length !== 1 || pack.edge
-    || !completeProductPredicate(parsed.rest.replace(/◉[-_](?=◌)/gu, '◉'))) return
-  const [number] = episode.values
-  const [label] = pack.values
-  if (number && label) return { episode: number, pack: label }
+    || episode.negative || pack.negative || pack.edge) return
+  const number = singleCoordinate(episode)
+  const label = singleCoordinate(pack)
+  if (number && label && completeProductPredicate(parsed.rest.replace(/◉[-_](?=◌)/gu, '◉'))) return { episode: number, pack: label }
 }
 
 function routedProduct(action: string) {
@@ -945,8 +948,9 @@ function actionCoordinates(text: string) {
   return { ...order, rest: bindReadyOriginalCard(order.rest, order.groups), heldEpisodes }
 }
 
-function consistentEpisodeSubjects(clauses: readonly string[], effects: readonly string[], groups: readonly Group[]): boolean {
-  if (groups.some(group => group.unit !== 'episode' || group.negative)) return true
+function hasConsistentExecution(clauses: readonly string[], effects: readonly string[], groups: readonly Group[]): boolean {
+  if (effects.includes('blocked')) return false
+  if (groups.some(group => group.unit !== 'episode' || group.negative)) return effects.includes('execute')
   const declared = new Set<number>()
   let offset = 0
   for (const [index, part] of clauses.entries()) {
@@ -962,7 +966,7 @@ function consistentEpisodeSubjects(clauses: readonly string[], effects: readonly
     }
     for (const episode of episodes) declared.add(episode)
   }
-  return true
+  return false
 }
 
 function originalWorkAction(rest: string, groups: readonly Group[]) {
@@ -980,7 +984,11 @@ function originalWorkAction(rest: string, groups: readonly Group[]) {
   return (noEdits || arranged && predicate !== action) && completeProductPredicate(predicate) ? '◉,' + predicate : rest
 }
 
-function dispatchEvidence(rest: string, groups: Group[], complementRequired: boolean, selectedModel = false, standalone = false) {
+const objectSkip = /排除|跳过|过滤|剔除|去掉/u
+const castOmission = new RegExp('^(?:' + objectSkip.source + ')(?:有(.+)|(.+)(?:出镜|入镜))的(?:镜头|分镜(?:卡片?)?)$', 'u')
+
+function dispatchEvidence(rest: string, groups: Group[], complementRequired: boolean, selectedModel = false, standalone = false,
+  original?: string) {
   const clauses = rest.split(/[,;。!\n]+/u).map(fragment => fragment.trim()).filter(Boolean)
   const instructions: string[] = []
   const selected = groups.some(group => !group.negative && group.unit !== 'episode')
@@ -996,11 +1004,24 @@ function dispatchEvidence(rest: string, groups: Group[], complementRequired: boo
     if (core) instructions.push(core)
   }
   if (conditionalDispatch(instructions.join(',')) || inheritedArtifact(instructions)) return false
+  const [episode] = groups
+  const joint = original && clauses.length === 2 && instructions.length === 2 && groups.length === 1
+    && episode?.unit === 'episode' && episode.values.length === 1 && !held && !episode.edge
+    && groupsOf(original)?.rest === rest
+  const blocked = [nonOrder, reported, deferred, prospective, freeWork, mutation, veto, unbound, modal, foreign]
+  let omission: { clause: number; label: string } | undefined
   const effects = instructions.map((part, index) => {
     const clause = held ? part.replace(changeSubject, '') : part
+    if (joint) {
+      const match = castOmission.exec(clause)
+      const label = match?.[1] ?? match?.[2]
+      if (label && !blocked.some(rule => rule.test(label)) && !production(label) && !reporting.test(label)) {
+        omission = { clause: index + 1, label }
+        return 'restriction'
+      }
+    }
     if (!held && readyProductTopic(clause, instructions[index + 1] ?? '')) return 'ready'
-    if (otherPurpose(clause) || [nonOrder, reported, deferred, prospective, freeWork, mutation, veto, unbound, modal, foreign]
-      .some(constraint => constraint.test(clause))) return 'blocked'
+    if (otherPurpose(clause) || blocked.some(constraint => constraint.test(clause))) return 'blocked'
     if (/(?:生成|提交|制作|下单|出来)(?:的|过|了|中|前|后|时|失败)|(?:能|可不可以|要不要|是否要).{0,12}(?:生成|提交|做|跑)/u.test(clause)) return 'blocked'
     if (afterWork.test(clause) && /^[^◉◌]+[◉◌]/u.test(clause.replace(afterWork, ''))) return 'blocked'
     if (production(clause)) return 'execute'
@@ -1009,7 +1030,14 @@ function dispatchEvidence(rest: string, groups: Group[], complementRequired: boo
       && !/^(?:按|照|根据)/u.test(clause) && attributedMaker(clause)) return 'blocked'
     return 'context'
   })
-  if (effects.includes('blocked') || !effects.includes('execute') || !consistentEpisodeSubjects(instructions, effects, groups)) return false
+  if (!hasConsistentExecution(instructions, effects, groups)) return false
+  if (omission) {
+    const index = effects.indexOf('execute')
+    const order = instructions[index]
+    if (!order?.includes('◉') || !order.match(productName) || !completeProductPredicate(order)
+      || /包|分镜|镜头|卡片?|段/u.test(order)) return false
+    return { action: index + 1, ...omission }
+  }
   if (complementRequired && !instructions.some((part, index) => effects[index] === 'execute'
     && (/全部|其余|其他|剩下|都/u.test(part) || isolatedComplement.test(instructions[index - 1] ?? '')))) return false
   const subjects = instructions.filter(part => /[◉◌]/u.test(part))
@@ -1251,6 +1279,12 @@ function executesHd(text: string): boolean {
   return !!action && (action.index === 0 || hdMaterial.test(body.slice(0, action.index)))
 }
 
+/**
+ * Recognize a request limited to handling existing output.
+ * @param text - Operator instruction to classify.
+ * @param attached - Whether the request is attached to an already scoped production instruction.
+ * @returns Whether the request targets existing output work only.
+ */
 export function scopedExistingOutputWork(text: string, attached = false): boolean {
   const request = attached ? withoutRequest(text) : text
   const limit = productionFrameTerms.scope.exec(request)
@@ -1317,6 +1351,7 @@ function splitAttachedHandoff(part: string): string[] {
 /**
  * Separate a fully identified HD assignment from the same native message's remaining operations.
  * @param input - The full normalized user message, not a model's summary or selection.
+ * @param initial - Whether to recognize HD work in the original production instruction.
  * @returns Unchanged production clauses and episodes explicitly assigned to separate work, or no partition.
  */
 export function separateHdWork(input: string, initial = false): { remaining: string; reserved: ReadonlySet<number> } | undefined {
@@ -1496,7 +1531,10 @@ function compileRequest(instruction: string, source: string, priorSelection?: Pr
   const limit = standalone && original === instruction && !/[\r\n\u2028\u2029;。!]/u.test(instruction.replace(/[。!]$/u, ''))
     ? episodeRemainder(operands, parsed.rest, parsed.groups) : undefined
   const work = limit?.action ?? originalWorkAction(parsed.rest, parsed.groups)
-  if (!dispatchEvidence(work, parsed.groups, complementRequired, constraints.selectedModel, standalone)) return 'immediate_action'
+  const dispatch = dispatchEvidence(work, parsed.groups, complementRequired, constraints.selectedModel, standalone,
+    standalone && (original === undefined || original === instruction) && !limit ? compact : undefined)
+  if (!dispatch) return 'immediate_action'
+  if (typeof dispatch === 'object') return { source, slices, missing: fill, ...constraints, exclusion: dispatch }
   if (limit) parsed.heldEpisodes.push(...limit.heldEpisodes)
   const constrained = slices.filter(row => row.unit !== 'episode')
   if (/包|分镜|镜头|卡片?|段/u.test(work.replace(universal, ''))
@@ -1563,15 +1601,16 @@ const coverAll = /全部|所有|全都|都|整集/u
 
 /** Shared lexical evidence only. No grant is inferred by the inventory resolver from an agent's selection. */
 export const operatorParts = { groupsOf, bindEpisodeInterval, packOmission, readSettings, modelInput, previewInput, reviewed,
-  wholeStoryboardAction, ambiguousStoryboardCollection, materialOutcome, addressedDuty,
-  sourcePhrase, orderSource, directPackProduct, existingOutputEpisode, withoutRequest,
+  wholeStoryboardAction, ambiguousStoryboardCollection, materialOutcome, addressedDuty, operatorAddress, matchesCount, selections,
+  sourcePhrase, orderSource, directPackProduct, existingOutputEpisode, withoutRequest, objectSkip,
   otherPurpose, unverifiedProductReference, bareTotal, remainder, detachedHold, otherPreview, editStage, reviewStage,
-  outputStage, notifyStage, bookends, deliveryStage, productionAside, finishedMoment, finishingDuty, conflictingMaker,
+  outputStage, notifyStage, notifyCompletion, bookends, deliveryStage, productionAside, finishedMoment, finishingDuty, conflictingMaker,
   directedClause, directedProduction,
   reviewOwner, afterWork, namedEditorialAssignment, transferredProduction, transferVerb, limitOwner, progressReading, statusFragments,
   production, productName, completeProductPredicate, veto, prospective, deferred, nonOrder, reported, freeWork, unbound,
   upscaleAction, existingResult, hdHandoff, postWaiver, isolatedComplement, hdPeriod, collectiveOutput,
-  quantity, coverAll, hdVerb, availablePackStart, scopedPostRole, directedVideo, storyboardHead, independentPostDuty, postActor }
+  quantity, coverAll, hdVerb, availablePackStart, scopedPostRole, directedVideo, storyboardHead, independentPostDuty,
+  postActor, postTiming }
 
 function clauseAction(part: string) {
   const task = part.replace(/◍/gu, '').trim()
@@ -1659,12 +1698,17 @@ export function proposalRelation(instruction: string, source: string, prepared?:
   const marked = rest.replace(orderSource, '').replace(/◍(?:其余|其他|剩下)(?:的)?/gu, '◍')
   const clauses = marked.split(/[,;。!\n]+/u)
   if (inheritedArtifact(clauses) || clauses.some(part => otherPurpose(heldEpisodes.length ? part.replace(changeSubject, '') : part))) return
+  if (!subordinate && clauses.some((clause) => {
+    const point = clause.indexOf('◉')
+    const carrier = point >= 0 && storyboardHead.exec(clause.slice(point))
+    return carrier && carrier[0].includes('分镜') && production(clause) && !completeProductPredicate(clause.replace(collection, ''))
+  })) return
   const residual = marked.replace(collection, '')
   if (/包|镜|卡|段|首|末|开头|结尾/u.test(residual)) return
   const fragments = residual.split(/[,;。!\n]+/u).filter(Boolean)
   const effects = fragments.map((part, index) => readyProductTopic(part, fragments[index + 1] ?? '')
     ? 'subject' : clauseAction(heldEpisodes.length ? part.replace(changeSubject, '') : part))
-  if (!effects.includes('execute') || effects.includes('blocked') || !consistentEpisodeSubjects(fragments, effects, groups)) return
+  if (!hasConsistentExecution(fragments, effects, groups)) return
   if (fragments.some((part, index) => effects[index] === 'execute' && part.includes('◍') && !/[◉◌]/u.test(part))) return
   return { source, slices, missing: false, ...constraints, ...(heldEpisodes.length ? { heldEpisodes } : {}),
     ...(inventoryCount ? { inventoryCount } : {}),
@@ -1682,7 +1726,7 @@ function locateClause(part: string, index: number, menu?: MenuSetting) {
   if (objects.length) roles.push('object')
   if (topic) return { index: index + 1, roles: [...roles, 'finishing', 'editorial_handoff'], objects }
   if (production(normalized) && !deliveryStage(normalized)) roles.push('action')
-  if (objects.some(group => group.negative) || veto.test(normalized)) roles.push('restriction')
+  if (objects.some(group => group.negative) || veto.test(normalized) || castOmission.test(normalized)) roles.push('restriction')
   if (conditionalDispatch(part) || deferred.test(part) || prospective.test(part)) roles.push('condition')
   if (reporting.test(part) || nonOrder.test(part) || reported.test(part)) roles.push('read_or_quote')
   if (normalized !== part) roles.push('settings')
@@ -1694,11 +1738,15 @@ function locateClause(part: string, index: number, menu?: MenuSetting) {
  * @param instruction - Normalized text from the native operator event.
  * @param source - Event ID supplied by the host.
  * @param prepared - Most recent preparation, still subject to per-key receipt checks.
+ * @param initial - Whether this is the original grant rather than a follow-up.
+ * @param menu - Current session settings used to interpret relative references.
+ * @param original - Original operator wording when it is tracked separately.
  * @returns Enforceable limits if any, and a separate read-only map for grounding the proposal.
  */
 export function operatorProof(instruction: string, source: string, prepared?: PreparedSelection, initial = false,
   menu?: MenuSetting, original?: string): {
   boundary: Boundary | undefined
+  qualified?: Boundary
   evidence: z.infer<typeof operatorEvidence>
 } {
   const result = compileRequest(instruction, source, prepared, initial, menu, original)
@@ -1707,6 +1755,7 @@ export function operatorProof(instruction: string, source: string, prepared?: Pr
       ? { index: index + 1, roles: ['finishing', 'editorial_handoff'], objects: [] } : locateClause(part, index, menu))
   const evidence = { source, clauses, ...(prepared && !prepared.choiceOnly ? { prior_round: prepared.round } : {}) }
   if (typeof result === 'string') return { boundary: undefined, evidence: { ...evidence, missing: [result] } }
+  if (result.exclusion) return { boundary: undefined, qualified: result, evidence: { ...evidence, missing: ['object_limit'] } }
   return { boundary: result, evidence: { ...evidence, missing: [] } }
 }
 

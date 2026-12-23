@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import { JubianLedger } from '@deepseek-ai/dsh-jubian'
 import Llm, { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import * as Persist from '@deepseek-ai/dsh-session-persistence-jsonl'
@@ -16,7 +17,8 @@ import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-a
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import * as Jubian from '../src/index.ts'
-import { contextPath, paidVideoIntent } from '../src/video-intent.ts'
+import { operatorProof, operatorRequest, proposalRelation } from '../src/operator-boundary.ts'
+import { contextPath, paidVideoIntent, productionInstruction } from '../src/video-intent.ts'
 
 const scriptId = 7
 const whole = '请按剧本生成第2集的视频，不重复下单。'
@@ -178,7 +180,9 @@ async function fixture(instruction: string, multi = false, episodes?: readonly n
     onTestFinished(releaseWrites)
     return { arrived: arrived.promise, release: releaseWrites }
   }
-  return { check, inspect, direct, sent, rows, restart, say, questions, holdWrites, invoke, cards, root, priorBinding }
+  const scope = () => paidVideoIntent.stateSchema.parse(
+    host.ctx.sessionProjections.checkpoint(host.agent.session).jubianPaidVideoIntent?.val)
+  return { check, inspect, direct, sent, rows, restart, say, questions, holdWrites, invoke, cards, root, priorBinding, scope }
 }
 
 it.each([
@@ -964,6 +968,266 @@ it('MED-124 does not reset cumulative spending of a capped task after narrowing'
   expect(task.sent).toEqual([92])
 })
 
+const packRetake = '请重新生成第8集P1视频。'
+
+it.each([
+  ['fresh', packRetake], ['resume', packRetake], ['alternate', '第8集P1重新制作视频。'],
+  ['unknown', packRetake], ['incomplete', packRetake], ['failed', packRetake],
+  ['other episode', '重新生成第9集P1视频。'], ['ordinary replay', '生成第8集P1视频。'],
+  ['conditional', '等我确认后重新生成第8集P1视频。'], ['quoted', '同事说“重新生成第8集P1视频”。'],
+  ['running', packRetake], ['unchanged', packRetake], ['missing price', packRetake],
+  ['cancel', packRetake], ['wrong pack', '请重新生成第8集P2视频。'],
+  ['question', '第8集P1需要重新生成视频吗？'], ['denial', '请不要重新生成第8集P1视频。'],
+  ['report', '只告诉我进度。'], ['missing only', '请重新生成第8集P1视频，只补缺。'],
+  ['relay', packRetake], ['batch', '请重新生成第8集P1和P2视频。'],
+])('MED-469 separates a single-card retake review from permission to pay: %s', async (mode, request) => {
+  const fresh = mode === 'fresh'
+  const task = await fixture(fresh ? request : '第8集只补没生成的包', false, [8])
+  const card = task.rows.find(row => row.id === 92)
+  const original = task.cards.get(92)
+  if (!card || !original) throw new Error('Missing original card')
+  const ledger = new JubianLedger({ root: join(task.root, 'ledger') })
+  const prior = await readFile(original.preview_path)
+  const status = mode === 'running' || mode === 'failed' ? mode : 'succeeded'
+  const parent = { id: 47, taskType: 1, scriptId, storyboardId: 92, episodeId: 308, episodeCount: 8, taskStatus: status }
+  const child = { id: 67, scriptId, storyboardId: 92, aigcVideoTaskId: 47, taskStatus: status,
+    imageMaterials: card.storyboardMaterialList, modelConfig: card.modelConfig,
+    ...(status === 'succeeded' && mode !== 'incomplete' ? { resultVideoUrl: 'https://cdn.invalid/prior.mp4' } : {}) }
+  const transport = globalThis.fetch
+  let hasHistory = fresh
+  const route: typeof fetch = async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    if (url.origin !== 'https://conditions.invalid') throw new Error('Unexpected destination')
+    if (!hasHistory) {
+      const response = await transport(input, init)
+      if (mode === 'unknown' && init?.method === 'PUT') throw new Error('Response lost after send')
+      return response
+    }
+    if (url.pathname === '/admin/aigc/video/task/list') return Response.json({ code: 200, data: { rows: [parent], total: 1 } })
+    if (url.pathname === '/admin/aigc/video/task/47') return Response.json({ code: 200, data: parent })
+    if (url.pathname === '/admin/aigc/video/task/sub/list') return Response.json({ code: 200, data: { rows: [child], total: 1 } })
+    return transport(input, init)
+  }
+  vi.stubGlobal('fetch', route)
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  if (!fresh) {
+    if (mode === 'unknown') await task.restart()
+    const first = await task.check([92])
+    expect(first.review.actions?.checked_ref).toBeTruthy()
+    await first.submit()
+    if (mode === 'unknown') {
+      expect(await ledger.records()).toMatchObject([{ outcome: 'unknown', idempotency_key: original.idempotency_key }])
+    } else await expectCardWrites(task, [92])
+    hasHistory = true
+    await task.say('暂时都别做视频，等我说。')
+    expect(task.scope().stoppedOrder?.fillOnly).toBe(true)
+  }
+  const records = await ledger.records()
+  await task.restart()
+  if (!fresh) await task.say(request, mode === 'relay')
+  const ask = task.questions('保留原结果，不重新付费')
+  if (mode !== 'unchanged' && mode !== 'ordinary replay') {
+    card.modelConfig = card.modelConfig.replace('白天', '清晨')
+    const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+    expect(prepared.isError).toBe(false)
+    const preview = prepared.value as { preview_path: string; idempotencyKey: string }
+    expect(preview.idempotencyKey).not.toBe(original.idempotency_key)
+    task.cards.set(92, { ...original, preview_path: preview.preview_path, idempotency_key: preview.idempotencyKey })
+  }
+  const current = task.cards.get(92)
+  if (!current) throw new Error('Missing current card')
+  const video_previews = [mode === 'missing price' ? { preview_path: current.preview_path, idempotency_key: current.idempotency_key } : current]
+  const proposed = { operation: 'generate', script_id: scriptId, include: [92] }
+  const result = await task.invoke({ method: 'check_video_scope', video_previews, actions: proposed })
+  const review = result.value as Review | undefined
+  const expectReview = fresh || mode === 'resume' || mode === 'alternate'
+  if (expectReview || mode === 'cancel') {
+    const checkedRef: unknown = expect.any(String)
+    expect(review?.actions).toMatchObject({ operation: 'generate', include: [92], checked_ref: checkedRef })
+  }
+  expect(ask).not.toHaveBeenCalled()
+  if (mode === 'cancel') await task.say('全部暂停。')
+  const submit = () => task.invoke({ method: 'submit_video_batch', video_previews, actions: review?.actions ?? proposed })
+  await submit()
+  await submit()
+  expect(ask).not.toHaveBeenCalled()
+  const single = () => task.invoke({ method: 'submit_video', ...video_previews[0], actions: review?.actions ?? proposed })
+  const reply = await single()
+  await single()
+  if (mode === 'unchanged') expect(reply.value).toMatchObject({ replayed: true, put_sent: false })
+  if (mode === 'missing price') expect(review?.scope_recovery?.reason).toBe('quote_missing')
+  if (mode === 'unknown' || mode === 'incomplete' || mode === 'running' || mode === 'failed') expect(reply.isError).toBe(true)
+  expect(ask).toHaveBeenCalledTimes(expectReview ? 1 : 0)
+  if (expectReview) {
+    const question: unknown = expect.stringContaining('0.50')
+    expect(ask).toHaveBeenCalledWith(expect.objectContaining({
+      questions: [expect.objectContaining({ id: 'jubian-review-retake', question })],
+    }))
+  }
+  expect(task.sent).toEqual(fresh ? [] : [92])
+  expect(await ledger.records()).toEqual(records)
+  expect(await readFile(original.preview_path)).toEqual(prior)
+})
+
+async function expectCardWrites(task: Awaited<ReturnType<typeof fixture>>, expected: number[]) {
+  expect(task.sent.toSorted()).toEqual(expected.toSorted())
+  const records = await new JubianLedger({ root: join(task.root, 'ledger') }).records()
+  expect(records).toHaveLength(expected.length)
+  for (const id of expected) {
+    expect(records.find(record => record.video_storyboard_id === id)).toMatchObject({
+      idempotency_key: task.cards.get(id)?.idempotency_key, outcome: 'accepted', quoted_amount: '0.50', quote_unit: 'CNY',
+    })
+  }
+}
+
+it.each([
+  { restriction: '排除夜景', narrow: true },
+  { restriction: '跳过有小猫的镜头', narrow: true },
+  { restriction: '排除夜景', narrow: false },
+])('MED-495 keeps $restriction after changing an already checked task (narrow: $narrow)', async ({ restriction, narrow }) => {
+  const task = await fixture('请生成第8到9集视频。', false, [8, 9])
+  const episodeCards = [92, 24]
+  const original = await task.check(episodeCards, [], 'generate')
+  expect(original.review.actions).toMatchObject({ include: episodeCards })
+  await task.say('请生成第8到9集视频，' + restriction + '。')
+  const exclusion = task.scope().conditions?.exclude
+  expect(exclusion?.episodes).toEqual([8, 9])
+  if (narrow) await task.say('只生成第8集的视频。')
+  await task.restart()
+  expect(task.scope().conditions?.exclude).toEqual(exclusion)
+  const restored = await task.check(episodeCards, [], 'generate')
+  expect(restored.review.actions).toBeUndefined()
+  expect(restored.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  expect((await original.submit()).isError).toBe(true)
+  expect((await restored.submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+})
+
+function fourCards(order: string) {
+  return fixture(order, false, [11], true, (rows) => {
+    rows.push({ ...rows[0], id: 59, storyboardName: 'EP11-P4', sortOrder: 3 })
+  })
+}
+
+it.each([
+  { order: '第11集先不出P2，P1还有P3按已有分镜直接做成正片。', chosen: [92, 78], outside: [24, 59] },
+  { order: '给第11集只生成中间两包（P2、P3）的视频。', chosen: [24, 78], outside: [92, 59] },
+])('MED-401 checks named cards against four live positions: $order', async ({ order, chosen, outside }) => {
+  const task = await fourCards(order)
+  const ask = task.questions()
+  for (const id of outside) {
+    const wrong = await task.check([...chosen, id], [], 'generate')
+    expect(wrong.review.actions).toBeUndefined()
+    await wrong.submit()
+  }
+  const checked = await task.check(chosen, [], 'generate')
+  expect(checked.review.actions?.include).toEqual(chosen)
+  expect((await checked.submit()).isError).toBe(false)
+  await checked.submit()
+  await expectCardWrites(task, chosen)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-401 leaves a further condition on the middle cards unresolved', async () => {
+  const task = await fourCards('给第11集只生成中间两包（P2、P3）里男主出现的视频。')
+  const checked = await task.check([24, 78], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-401 rechecks the middle labels in live order at submission', async () => {
+  const task = await fourCards('给第11集只生成中间两包（P2、P3）的视频。')
+  const checked = await task.check([24, 78], [], 'generate')
+  expect(checked.review.actions?.checked_ref).toEqual(expect.any(String))
+  for (const row of task.rows) {
+    if (row.id === 24 || row.id === 78) row.sortOrder = row.id === 24 ? 2 : 1
+  }
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-401 does not expand an active pack to a new list or reuse its old receipt', async () => {
+  const task = await fourCards('请生成第11集P1的视频。')
+  const prior = await task.check([92], [], 'generate')
+  expect(prior.review.actions?.checked_ref).toEqual(expect.any(String))
+  await task.say('第11集先不出P2，P1还有P3按已有分镜直接做成正片。')
+  const widened = await task.check([92, 78], [], 'generate')
+  expect(widened.review.actions).toBeUndefined()
+  await widened.submit()
+  await prior.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { order: '11集和12集现有的五张卡一起做成视频，11集的P02除外。', chosen: [92, 78, 192, 124] },
+  { order: '第11集P2和第12集P2，合计两张分镜卡都做成视频。', chosen: [24, 124] },
+])('MED-401 distinguishes inventory from selected totals across episodes: $order', async ({ order, chosen }) => {
+  const task = await fixture(order, false, [11, 12], true)
+  await task.restart()
+  const ask = task.questions()
+  const checked = await task.check(chosen, [], 'generate')
+  expect(checked.review.actions?.include).toEqual(chosen)
+  expect((await checked.submit()).isError).toBe(false)
+  await checked.submit()
+  await expectCardWrites(task, chosen)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { order: '11集和12集现有的四张卡一起做成视频，11集的P02除外。', proposed: [92, 78, 192, 124] },
+  { order: '11集和12集现有的五张卡一起做成视频，13集的P02除外。', proposed: [92, 78] },
+  { order: '11集和12集现有的五张卡一起做成视频，11集的P02除外。', proposed: [92, 24, 192, 124] },
+  { order: '第11集P2和第12集P2，合计三张分镜卡都做成视频。', proposed: [24, 124] },
+  { order: '第11集P2和第12集P2，剩下两张分镜卡都做成视频。', proposed: [24, 124] },
+  { order: '第11集P2和第12集P2，合计两张分镜卡都做成视频，只生成男主出现的。', proposed: [24, 124] },
+  { order: '第11集P2和第12集P2，合计两张分镜卡都做成视频。', proposed: [24, 192] },
+  { order: '第11集先不出P2，P1和P2一起做成视频。', proposed: [92] },
+  { order: '第11集先不出P2，P1和P3只做男主出现的。', proposed: [92, 78] },
+  { order: '第11集先不出P2，P1还有P3等我确认后做成视频。', proposed: [92, 78] },
+])('MED-401 rejects a conflicting set or unresolved restriction: $order', async ({ order, proposed }) => {
+  const task = await fixture(order, false, [11, 12], true)
+  const checked = await task.check(proposed, [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each(['暂停制作。', '换到项目9981。'])('MED-401 cannot resume the amended selection after %s', async (change) => {
+  const task = await fixture('先选第11集P1', false, [11, 12])
+  await task.say('改成第12集P2，暂缓制作。')
+  await task.say(change)
+  await task.restart()
+  await task.say('现在把当前选的那张提交生成视频。')
+  const checked = await task.check([124], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each([false, true])('MED-401 keeps the amended choice distinct from the first card, stop=%s', async (stop) => {
+  const task = await fixture('先选第11集P1', false, [11, 12])
+  await task.say('改成第12集P2，暂缓制作。')
+  expect((await task.check([124], [], 'generate')).review.actions).toBeUndefined()
+  await task.restart()
+  await task.say('现在把当前选的那张提交生成视频。')
+  for (const id of [92, 192]) expect((await task.check([id], [], 'generate')).review.actions).toBeUndefined()
+  const checked = await task.check([124], [], 'generate')
+  expect(checked.review.actions?.include).toEqual([124])
+  await task.invoke({ method: 'submit_video_batch', actions: checked.review.actions,
+    video_previews: [{ ...task.cards.get(124), estimated_cost_cny: '0.75' }] })
+  await expectCardWrites(task, [])
+  if (stop) {
+    await task.say('暂停制作。')
+    await task.restart()
+    await task.say('进度怎么样？')
+    expect((await task.check([124], [], 'generate')).review.actions).toBeUndefined()
+  }
+  await checked.submit()
+  await checked.submit()
+  await expectCardWrites(task, stop ? [] : [124])
+})
+
 it.each([
   { text: '第11到13集出视频，但第12集是同事的，跳过不做。', episodes: [11, 12, 13], include: [92, 292], held: [192] },
   { text: '把第17集做成视频。转高清的部分留给我。', episodes: [17], include: [92], held: [] },
@@ -1042,6 +1306,1472 @@ it('MED-109 keeps an exact native one-card choice available without a new user m
   expect((await submit()).isError).toBe(false)
   expect(test.sent).toEqual([92])
   expect(ask).toHaveBeenCalledOnce()
+})
+
+const courtyardRequest = '把第8集的庭院镜头做成视频。'
+const kittenRequest = '把第8集的小猫镜头做成视频。'
+
+const restrictedEpisode = '请生成第8集视频，排除有小猫的镜头。'
+
+function originalCast(rows: { id: number; modelConfig?: string }[]) {
+  for (const row of rows) {
+    if (!row.modelConfig) throw new Error('Missing original storyboard prompt')
+    row.modelConfig = row.modelConfig.replace('男主独自穿过庭院，白天。', '出镜人物：男主；场景：庭院；男主启程。')
+      .replace('月夜树下，只有一只小猫，没有人物。', '出镜人物：小猫；场景：树下。')
+  }
+}
+
+it.each([
+  { request: restrictedEpisode, keep: 92, omit: 24, action: 1, clause: 2 },
+  { request: '跳过有男主的分镜，请把第八集做成视频。', keep: 24, omit: 92, action: 2, clause: 1 },
+])('MED-509 binds both native clauses to one original complement: $request', async ({ request, keep, omit, action, clause }) => {
+  const task = await fixture(request, false, [8, 9], false, originalCast)
+  const original = task.scope()
+  const source = original.messageId
+  if (!source) throw new Error('Missing original operator event')
+  const input = productionInstruction(request)
+  const native = operatorProof(input, source, undefined, true)
+  expect(native.boundary).toBeUndefined()
+  expect(native.qualified).toEqual(original.boundary)
+  expect(operatorRequest(input, source)).toBeUndefined()
+  expect(proposalRelation(input, source)).toBeUndefined()
+  expect(original.grant).toBeNull()
+  expect(original.evidence?.missing).toEqual(['object_limit'])
+  expect(original.evidence?.relations).toBeUndefined()
+  expect(original.conditions?.exclude).toEqual({ source, clause, episodes: [8] })
+  const first = await task.check([keep], [omit], 'generate')
+  expectCheckedCards(task, first.review, [keep])
+  expect(first.review).toMatchObject({ evidence: { source, clauses: original.evidence?.clauses,
+    missing: [], recovered_from: ['object_limit'] } })
+  expect(first.review.actions).toMatchObject({ exclude: [omit], evidence_refs: [source + '#' + String(action) + ':' + String(action)] })
+  expect(original.boundary).toMatchObject({ source, slices: [{ episode: 8 }], exclusion: { action, clause } })
+  expect(original.evidence?.clauses[action - 1]?.roles).toContain('action')
+  expect(original.evidence?.clauses[clause - 1]?.roles).toEqual(['restriction'])
+  await task.say('现在进度怎么样？')
+  await task.restart()
+  expect(task.scope().boundary).toEqual(original.boundary)
+  expect((await first.submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+  const ask = task.questions()
+  const checked = await task.check([keep], [], 'generate')
+  expectCheckedCards(task, checked.review, [keep])
+  expect(checked.review.actions).toEqual(first.review.actions)
+  expect((await checked.submit()).isError).toBe(false)
+  await task.restart()
+  await checked.submit()
+  await expectCardWrites(task, [keep])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  '排除有小猫的镜头。',
+  '不要生成第8集视频，排除有小猫的镜头。',
+  '如果审核通过，请生成第8集视频，排除有小猫的镜头。',
+  '让同事生成第8集视频，排除有小猫的镜头。',
+  '他写着“请生成第8集视频，排除有小猫的镜头。”',
+  '请生成第8集视频，排除有小猫的镜头？',
+  '请生成第8集视频，排除有小猫的镜头，多少钱？',
+  '请生成第8集视频，排除有小猫的镜头，本集上限0.49元。',
+  '请生成项目7第8集视频，排除项目9有小猫的镜头。',
+  '请生成第8和9集视频，排除有小猫的镜头。',
+  '请生成第8集视频，排除没有小猫的镜头。',
+  '请生成第8集视频，排除有小猫的镜头，男主的也不要。',
+  '请生成第8集视频，排除有小猫说话的镜头。',
+  '请生成第8集的夜景视频，排除有小猫的镜头。',
+])('MED-509 never splits off a payable episode: %s', async (request) => {
+  const task = await fixture(request, false, [8, 9], false, originalCast)
+  await task.restart()
+  const candidate = await task.check([92], [24], 'generate')
+  expect(candidate.review.actions).toBeUndefined()
+  await candidate.submit()
+  await task.direct(92)
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { before: '出镜人物：男主', after: '人物：男主', unresolved: [92] },
+  { before: '出镜人物：小猫', after: '小猫走进树下', unresolved: [24] },
+  { before: '出镜人物：小猫', after: '出镜人物：男主', unresolved: [24] },
+  { before: '出镜人物：男主', after: '出镜人物：男主、小猫', unresolved: [92] },
+  { before: '男主启程', after: '小猫来到庭院', unresolved: [92] },
+  { before: '场景：树下', after: '小猫没有出镜', unresolved: [24] },
+  { before: '出镜人物：男主', after: '出镜人物：男主；出镜人物：男主', unresolved: [92] },
+])('MED-509 requires the complete original cast on both sides: $after', async ({ before, after, unresolved }) => {
+  const task = await fixture(restrictedEpisode, false, [8], false, (rows) => {
+    originalCast(rows)
+    for (const row of rows) {
+      if (!('modelConfig' in row) || typeof row.modelConfig !== 'string') throw new Error('Missing original cast')
+      row.modelConfig = row.modelConfig.replace(before, after)
+    }
+  })
+  const candidate = await task.check([92], [], 'generate')
+  expect(candidate.review.actions).toBeUndefined()
+  expect(candidate.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+    object_evidence: { reference: '小猫', direction: 'exclude', unresolved, status: 'frozen' } })
+  await candidate.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { request: restrictedEpisode, extra: false, remove: 24, matches: [], remaining: [92] },
+  { request: restrictedEpisode, extra: false, remove: 92, matches: [24], remaining: [] },
+  { request: '请制作第8集的视频，排除男主出镜的镜头。', extra: true, matches: [92], remaining: [24, 78] },
+])('MED-509 requires a hit and exactly one survivor: $remaining', async ({ request, extra, remove, matches, remaining }) => {
+  const task = await fixture(request, false, [8], extra, (rows) => {
+    originalCast(rows)
+    if (remove) rows.splice(rows.findIndex(row => row.id === remove), 1)
+    for (const [index, row] of rows.entries()) {
+      row.sortOrder = index
+      row.storyboardName = 'EP08-P' + String(index + 1)
+    }
+  })
+  const candidate = await task.check([remaining[0] ?? 24], [], 'generate')
+  expect(candidate.review.actions).toBeUndefined()
+  expect(candidate.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified',
+    object_evidence: { original_matches: matches, unresolved: [], remaining } })
+  await candidate.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-509 matches the entire adopted cast, not just the first image', async () => {
+  const task = await fixture('请制作第8集的视频，排除男主出镜的分镜。', false, [8], false, (rows) => {
+    originalCast(rows)
+    const [first, second] = rows
+    if (!first || !second || !('modelConfig' in first) || typeof first.modelConfig !== 'string'
+      || !('storyboardMaterialList' in first) || !Array.isArray(first.storyboardMaterialList)
+      || !('storyboardMaterialList' in second) || !Array.isArray(second.storyboardMaterialList)) {
+      throw new Error('Missing original cast and image bindings')
+    }
+    const lead: unknown = first.storyboardMaterialList[0]
+    const cat: unknown = second.storyboardMaterialList[0]
+    if (!lead || typeof lead !== 'object' || !cat || typeof cat !== 'object') throw new Error('Missing original image')
+    first.storyboardMaterialList = [{ ...cat, sortOrder: 1 }, { ...lead, sortOrder: 2 }]
+    first.modelConfig = first.modelConfig.replace('@[男主](lead) 出镜人物：男主', '@[小猫](cat) @[男主](lead) 出镜人物：小猫、男主')
+  })
+  const checked = await task.check([24], [], 'generate')
+  expectCheckedCards(task, checked.review, [24])
+  expect(checked.review.actions).toMatchObject({ exclude: [92] })
+  expect((await checked.submit()).isError).toBe(false)
+  await expectCardWrites(task, [24])
+})
+
+it('MED-509 rejects guessed exclusions, mixed proposals and price changes, then uses the entire original omission', async () => {
+  const task = await fixture(restrictedEpisode, false, [8, 9], true, originalCast)
+  for (const ids of [[24], [92, 78], [192]]) {
+    const wrong = await task.check(ids, [], 'generate')
+    expect(wrong.review.actions).toBeUndefined()
+    await wrong.submit()
+  }
+  const preview = task.cards.get(92)
+  if (!preview) throw new Error('Missing approved preview')
+  const proposal = { script_id: scriptId, include: [92], operation: 'generate' }
+  const check = { method: 'check_video_scope', video_previews: [preview] }
+  for (const changes of [{ exclude: [24] }, { exclude: [24, 124] }, { max_cents: 49 },
+    { evidence_refs: [String(task.scope().messageId) + '#2:1'] }, { object_evidence: { original_matches: [24] } }]) {
+    expect((await task.invoke({ ...check, actions: { ...proposal, ...changes } })).isError).toBe(true)
+  }
+  const checked = await task.check([92], [], 'generate')
+  expectCheckedCards(task, checked.review, [92])
+  expect(checked.review.actions).toMatchObject({ exclude: [24, 78] })
+  const submit = { method: 'submit_video_batch', actions: checked.review.actions }
+  for (const change of [{ estimated_cost_cny: '0.49' }, { idempotency_key: task.cards.get(24)?.idempotency_key }]) {
+    expect((await task.invoke({ ...submit, video_previews: [{ ...preview, ...change }] })).isError).toBe(true)
+  }
+  await task.direct(92)
+  await task.direct(24)
+  await expectCardWrites(task, [])
+  expect((await checked.submit()).isError).toBe(false)
+  await expectCardWrites(task, [92])
+})
+
+it.each(['暂停制作。', '换到项目9981。', '排除有男主的镜头。', '先只看报价。'])(
+  'MED-509 stops both the old receipt and a cold proposal after %s', async (change) => {
+    const task = await fixture(restrictedEpisode, false, [8], false, originalCast)
+    const original = await task.check([92], [], 'generate')
+    expectCheckedCards(task, original.review, [92])
+    await task.say(change)
+    await original.submit()
+    await task.say('现在进度怎么样？')
+    await task.restart()
+    for (const id of [92, 24]) {
+      const checked = await task.check([id], [], 'generate')
+      expect(checked.review.actions).toBeUndefined()
+      await checked.submit()
+    }
+    await expectCardWrites(task, [])
+  })
+
+it.each(['排除有小猫的镜头。', restrictedEpisode])('MED-509 never grants a complement from earlier whole-episode previews: %s',
+  async (followup) => {
+    const task = await fixture('请生成第8集视频。', false, [8], false, originalCast)
+    const earlier = await task.check([92, 24], [], 'generate')
+    expectCheckedCards(task, earlier.review, [92, 24])
+    await task.say(followup)
+    await earlier.submit()
+    await task.restart()
+    const later = await task.check([92], [24], 'generate')
+    expect(later.review.actions).toBeUndefined()
+    await later.submit()
+    await expectCardWrites(task, [])
+  })
+
+it('MED-509 never binds a relayed request to the operator’s original cards', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8], false, originalCast)
+  await task.say(restrictedEpisode, true)
+  await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  await task.restart()
+  const blocked = await task.check([92], [24], 'generate')
+  expect(blocked.review.actions).toBeUndefined()
+  await blocked.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each(['missing receipt', 'replacement', 'editing', 'adoption', 'alias'])(
+  'MED-509 cannot replace the first original proof after %s', async (change) => {
+    const task = await fixture(restrictedEpisode, false, [8], false, originalCast)
+    const original = await task.check([92], [], 'generate')
+    expectCheckedCards(task, original.review, [92])
+    const other = task.rows.find(row => row.id === 24)
+    const source = task.scope().messageId
+    if (!other || !source) throw new Error('Missing original episode')
+    if (change === 'missing receipt') {
+      const file = contextPath(join(task.root, 'ledger'), 'conditions', source) + '.object'
+      await rename(file, file + '.unavailable')
+    }
+    if (change === 'replacement') other.id = 79
+    if (change === 'editing') other.modelConfig = other.modelConfig.replace('树下', '海边')
+    if (change === 'adoption') monitorObjectReads((path, response) => path === '/aigc/material/list' ? competingAdoption() : response)
+    if (change === 'alias') await writeFile(join(task.root, 'assets_manifest.json'), JSON.stringify({
+      script_id: scriptId, items: [{ name: '小猫', aliases: ['男主'] }],
+    }))
+    await original.submit()
+    await task.restart()
+    const checked = await task.check([92], [], 'generate')
+    expect(checked.review.actions).toBeUndefined()
+    expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+    await checked.submit()
+    await expectCardWrites(task, [])
+  })
+
+it.each(['detail', 'adoption'])('MED-509 verifies excluded %s again inside the paid reservation', async (change) => {
+  const task = await fixture(restrictedEpisode, false, [8], false, originalCast)
+  const checked = await task.check([92], [24], 'generate')
+  expectCheckedCards(task, checked.review, [92])
+  let reserving = false, changed = false
+  monitorObjectReads((path, result) => {
+    if (path === '/admin/aigc/video/task/list') reserving = true
+    if (reserving && change === 'detail' && path === '/aigc/storyboard/24') {
+      const other = task.rows.find(row => row.id === 24)
+      if (!other) throw new Error('Missing excluded card')
+      changed = true
+      return Response.json({ code: 200, data: { ...other, modelConfig: other.modelConfig.replace('树下', '海边') } })
+    }
+    if (reserving && change === 'adoption' && path === '/aigc/material/list') {
+      changed = true
+      return competingAdoption()
+    }
+    return result
+  })
+  await checked.submit()
+  expect(changed).toBe(true)
+  await expectCardWrites(task, [])
+})
+
+it('MED-509 keeps a lost response on the original remaining key without resending on restart', async () => {
+  const task = await fixture(restrictedEpisode, false, [8], false, originalCast)
+  const checked = await task.check([92], [], 'generate')
+  expectCheckedCards(task, checked.review, [92])
+  monitorObjectReads((_path, result, method) => {
+    if (method === 'PUT') throw new Error('Lost original send response')
+    return result
+  })
+  await checked.submit()
+  expect(task.sent).toEqual([92])
+  await task.restart()
+  const pending = await task.inspect([92], [24], 'generate')
+  expect(pending.review).toMatchObject({ status: 'reconcile_required', put_sent: false })
+  expect(pending.review.actions).toBeUndefined()
+  await pending.submit()
+  await task.direct(92)
+  expect(task.sent).toEqual([92])
+  const ledger = new JubianLedger({ root: join(task.root, 'ledger') })
+  expect(await ledger.records()).toMatchObject([{ video_storyboard_id: 92, outcome: 'unknown',
+    idempotency_key: task.cards.get(92)?.idempotency_key, quoted_amount: '0.50', quote_unit: 'CNY' }])
+})
+
+it.each([false, true])('MED-509 resumes a partial material read only on the original board (changed: %s)', async (changed) => {
+  let paused = true
+  const task = await fixture(restrictedEpisode, false, [8], false, originalCast, [() => {
+    const details = new Set<string>()
+    monitorObjectReads((path, result) => {
+      if (path === '/aigc/storyboard/list') details.clear()
+      if (path === '/aigc/storyboard/92' || path === '/aigc/storyboard/24') details.add(path)
+      if (paused && path === '/aigc/material/list' && details.size === 2) {
+        details.clear()
+        throw new TypeError('Original adoption read interrupted')
+      }
+      return result
+    })
+    return textResponse('OK')
+  }])
+  const pending = await task.check([92], [], 'generate')
+  expect(pending.review.actions).toBeUndefined()
+  expect(pending.review.scope_recovery).toMatchObject({ grants_approval: false,
+    object_evidence: { status: 'retry_read', direction: 'exclude' } })
+  await pending.submit()
+  await expectCardWrites(task, [])
+  paused = false
+  const other = task.rows.find(row => row.id === 24)
+  if (!other) throw new Error('Missing excluded storyboard')
+  if (changed) other.modelConfig = other.modelConfig.replace('树下', '海边')
+  await task.restart()
+  const resumed = await task.check([92], [], 'generate')
+  if (changed) {
+    expect(resumed.review.actions).toBeUndefined()
+    expect(resumed.review.scope_recovery).toMatchObject({ grants_approval: false, object_evidence: { status: 'changed' } })
+  } else {
+    expectCheckedCards(task, resumed.review, [92])
+  }
+  await resumed.submit()
+  await expectCardWrites(task, changed ? [] : [92])
+})
+
+function originalReceipt(task: Awaited<ReturnType<typeof fixture>>) {
+  const source = task.scope().messageId
+  if (!source) throw new Error('Missing native operator event')
+  return contextPath(join(task.root, 'ledger'), 'conditions', source) + '.object'
+}
+
+it.each(['请生成第8集', '第8集视频的制作要求', '请生成第8集后半段的视频'])(
+  'MED-513 does not complete a missing or partial production predicate from the omission: %s', async (action) => {
+    const request = action + '，排除有小猫的镜头。'
+    const task = await fixture(request, false, [8], false, originalCast)
+    const source = task.scope().messageId
+    if (!source) throw new Error('Missing native operator event')
+    const proof = operatorProof(productionInstruction(request), source, undefined, true)
+    expect(proof.qualified).toBeUndefined()
+    expect(proof.boundary).toBeUndefined()
+    expect(proof.evidence.missing).toEqual(['immediate_action'])
+    const candidate = await task.check([92], [24], 'generate')
+    expect(candidate.review.actions).toBeUndefined()
+    await candidate.submit()
+    await expectCardWrites(task, [])
+  })
+
+it('MED-513 cannot bind a cast name constructed by eliding a space in the original reference', async () => {
+  const task = await fixture('请生成第8集视频，排除有小 猫的镜头。', false, [8], false, originalCast)
+  expect(task.scope().boundary?.exclusion).toEqual({ clause: 2, action: 1, label: '小猫' })
+  await expect(readFile(originalReceipt(task))).rejects.toMatchObject({ code: 'ENOENT' })
+  const checked = await task.check([92], [24], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-513 does not turn a prior preview-only round into an initial joint plan', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8], false, originalCast)
+  const prior = task.scope().messageId
+  await task.say(restrictedEpisode)
+  const state = task.scope()
+  expect(state.messageId).not.toBe(prior)
+  expect(state.boundary).toBeUndefined()
+  expect(state.evidence?.relations).toBeUndefined()
+  await expect(readFile(originalReceipt(task))).rejects.toMatchObject({ code: 'ENOENT' })
+  await task.restart()
+  const checked = await task.check([92], [24], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { mismatch: 'direction', donor: kittenRequest },
+  { mismatch: 'reference', donor: '请生成第8集视频，排除有男主的镜头。' },
+])('MED-513 rejects an intact receipt restored under the wrong $mismatch', async ({ donor }) => {
+  const previous = await fixture(donor, false, [8], false, originalCast)
+  const prior = await previous.check([24], [], 'generate')
+  expectCheckedCards(previous, prior.review, [24])
+  const backup = await readFile(originalReceipt(previous))
+  const task = await fixture(restrictedEpisode, false, [8], false, originalCast)
+  const path = originalReceipt(task)
+  const current = await readFile(path)
+  const source = task.scope().messageId
+  expect(backup).not.toEqual(current)
+  await writeFile(path, backup)
+  await task.restart()
+  expect(task.scope().messageId).toBe(source)
+  expect(task.scope().conditions?.exclude).toMatchObject({ source, clause: 2, episodes: [8] })
+  for (const id of [24, 92]) {
+    const checked = await task.check([id], [], 'generate')
+    expect(checked.review.actions).toBeUndefined()
+    expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+    expect(checked.review.scope_recovery).not.toHaveProperty('object_evidence')
+    await checked.submit()
+  }
+  expect(await readFile(path)).toEqual(backup)
+  await writeFile(path, current)
+  const restored = await task.check([92], [], 'generate')
+  expectCheckedCards(task, restored.review, [92])
+  await expectCardWrites(task, [])
+  await expectCardWrites(previous, [])
+})
+
+it.each([
+  { layout: 'cast with registered scene and prop', inline: false, restricted: false },
+  { layout: 'cast with registered scene and prop', inline: false, restricted: true },
+  { layout: 'inline cast marker', inline: true, restricted: false },
+  { layout: 'inline cast marker', inline: true, restricted: true },
+])('MED-513 compares ordinary production and omission for $layout (restricted: $restricted)', async ({ inline, restricted }) => {
+  const extras = [
+    { id: 33, label: '庭院', key: 'yard', assetType: 2 },
+    { id: 34, label: '手提箱', key: 'case', assetType: 3 },
+  ]
+  const image = (key: string) => 'https://cdn.invalid/' + key + '.png'
+  const seen = new Set<number>()
+  const task = await fixture(restricted ? restrictedEpisode : '请生成第8集视频。', false, [8], false, (rows) => {
+    originalCast(rows)
+    const target = rows.find(row => row.id === (inline ? 24 : 92))
+    if (!target || !('modelConfig' in target) || typeof target.modelConfig !== 'string') throw new Error('Missing cast field')
+    if (inline) {
+      target.modelConfig = target.modelConfig.replace('@[小猫](cat) 出镜人物：小猫', '出镜人物：@[小猫](cat)')
+      return
+    }
+    if (!('storyboardMaterialList' in target) || !Array.isArray(target.storyboardMaterialList)) throw new Error('Missing original images')
+    const originals: readonly unknown[] = target.storyboardMaterialList
+    target.storyboardMaterialList = [...originals, ...extras.map((asset, index) => ({
+      materialAssetId: asset.id, assetId: 'asset-' + asset.key, fileName: asset.label, materialKey: asset.key,
+      materialType: 'image', materialUrl: image(asset.key), sortOrder: index + 2,
+    }))]
+    target.modelConfig = target.modelConfig.replace('出镜人物：男主；场景：庭院', '@[庭院](yard) @[手提箱](case) 出镜人物：男主；场景：庭院；道具：手提箱')
+  }, [() => {
+    if (inline) return textResponse('OK')
+    const transport = vi.mocked(globalThis.fetch)
+    const original = transport.getMockImplementation()
+    if (!original) throw new Error('Missing native fixture transport')
+    transport.mockImplementation(async (input, init) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      if (url.origin !== 'https://conditions.invalid') throw new Error('External traffic forbidden')
+      const asset = extras.find(item => url.pathname === '/aigc/asset/' + String(item.id))
+      if (asset) {
+        seen.add(asset.assetType)
+        return Response.json({ code: 200, data: { id: asset.id, scriptId, assetType: asset.assetType,
+          name: asset.label, assetUrl: image(asset.key) } })
+      }
+      if (url.pathname === '/aigc/material/list') {
+        const rows = [{ id: 31, label: '男主', key: 'lead', assetType: 1 }, { id: 32, label: '小猫', key: 'cat', assetType: 1 },
+          ...extras].map(item => ({ id: item.id, scriptId, assetId: item.id, hsAssetId: 'asset-' + item.key, assetType: item.assetType,
+          assetUrl: image(item.key), assetName: item.label, hsAssetStatus: 'Active', isUsed: 1 }))
+        return Response.json({ code: 200, data: { rows, total: rows.length } })
+      }
+      return original(input, init)
+    })
+    return textResponse('OK')
+  }])
+  const checked = await task.check(restricted ? [92] : [92, 24], restricted ? [24] : [], 'generate')
+  if (restricted) {
+    expect(checked.review.actions).toBeUndefined()
+    expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+      object_evidence: { status: 'frozen', direction: 'exclude', original_matches: inline ? [] : [24],
+        unresolved: inline ? [24] : [92], remaining: inline ? [92] : [] } })
+    if (!inline) expect(seen).toEqual(new Set([2, 3]))
+    await checked.submit()
+    await task.direct(92)
+    await expectCardWrites(task, [])
+  } else {
+    expectCheckedCards(task, checked.review, [92, 24])
+    expect((await checked.submit()).isError).toBe(false)
+    await expectCardWrites(task, [92, 24])
+  }
+})
+
+it('MED-501 observes the excluded cat and a known different card without opening the complement', async () => {
+  const task = await fixture(kittenRequest, false, [8])
+  const match = await task.check([24], [], 'generate')
+  expectCheckedCards(task, match.review, [24])
+  await task.say('请生成第8集视频，排除有小猫的镜头。')
+  const rejectsComplement = async () => {
+    const candidate = await task.check([92], [24], 'generate')
+    expect(candidate.review.actions).toBeUndefined()
+    expect(candidate.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+    expect((await candidate.submit()).isError).toBe(true)
+  }
+  await rejectsComplement()
+  await task.restart()
+  await rejectsComplement()
+  expect((await match.submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { request: courtyardRequest, id: 92, other: 24, operation: 'generate' },
+  { request: kittenRequest, id: 24, other: 92, operation: 'fill_missing' },
+] as const)('MED-454 checks the sole original subject through progress and restart: $request', async ({ request, id, other, operation }) => {
+  const task = await fixture(request, false, [8, 9])
+  const initial = task.scope()
+  expect(initial.conditions?.include).toEqual({ source: initial.messageId, clause: 1 })
+  const original = await task.check([id], [], operation)
+  expectCheckedCards(task, original.review, [id])
+  expect(original.review).toMatchObject({ selection: { idempotency_keys: [task.cards.get(id)?.idempotency_key] } })
+  await task.direct(id)
+  await task.direct(other)
+  await task.say('现在进度怎么样？')
+  await task.restart()
+  expect(task.scope().conditions).toEqual(initial.conditions)
+  expect((await original.submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+  const ask = task.questions()
+  const resumed = await task.check([id], [], operation)
+  expectCheckedCards(task, resumed.review, [id])
+  expect((await resumed.submit()).isError).toBe(false)
+  await resumed.submit()
+  await expectCardWrites(task, [id])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { request: courtyardRequest, ids: [24] },
+  { request: kittenRequest, ids: [92, 24] },
+  { request: kittenRequest, ids: [124], reason: 'scope_unresolved' },
+  { request: kittenRequest, ids: [24], extra: true },
+  { request: '把第8集的温馨镜头做成视频。', ids: [24] },
+])('MED-454 denies an unsupported or non-unique proposal: $request $ids', async ({ request, ids, extra, reason }) => {
+  const task = await fixture(request, false, [8, 9], extra)
+  const { review, submit } = await task.check(ids, [], 'generate')
+  expect(review.actions).toBeUndefined()
+  expect(review.scope_recovery).toMatchObject({ reason: reason ?? 'object_filter_unverified', grants_approval: false })
+  await submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-454 requires a same-turn preview and keeps single dispatch on its checked price and key', async () => {
+  const task = await fixture('你好。', false, [8, 9])
+  await task.say('请把第八集的庭院镜头生成视频。')
+  const previous = await task.check([92], [], 'generate')
+  expect(previous.review.actions).toBeUndefined()
+  await task.invoke({ method: 'list', script_id: scriptId })
+  expect((await task.check([92])).review.actions).toBeUndefined()
+  const card = task.cards.get(92)
+  if (!card) throw new Error('Missing original preview')
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  const { preview_path, idempotency_key } = card
+  expect(prepared.value).toMatchObject({
+    submission_ref: { preview_path, idempotency_key },
+    scope_check: { grants_approval: false, required_top_level: ['actions'],
+      input: { method: 'check_video_scope', video_previews: [{ preview_path, idempotency_key }] } },
+  })
+  const checked = await task.check([92], [24], 'generate')
+  expectCheckedCards(task, checked.review, [92])
+  expect(checked.review).toMatchObject({ evidence: { recovered_from: ['object_limit'], missing: [] } })
+  const submit = { method: 'submit_video', ...card, actions: checked.review.actions }
+  expect((await task.invoke({ ...submit, estimated_cost_cny: '0.01' })).isError).toBe(true)
+  expect((await task.invoke({ ...submit, ...task.cards.get(24) })).isError).toBe(true)
+  await expectCardWrites(task, [])
+  expect((await task.invoke(submit)).isError).toBe(false)
+  await expectCardWrites(task, [92])
+})
+
+it.each([
+  { request: kittenRequest, id: 24, before: '只有一只小猫', after: '没有小猫' },
+  { request: kittenRequest, id: 24, before: '只有一只小猫', after: '她说「只有一只小猫」' },
+  { request: kittenRequest, id: 24, before: '只有一只小猫', after: '只有一只小猫玩偶' },
+  { request: kittenRequest, id: 24, before: '没有人物', after: '但小猫没有入镜' },
+  { request: kittenRequest, id: 24, before: '没有人物', after: '只是设想' },
+  { request: courtyardRequest, id: 92, before: '独自穿过', after: '没有穿过' },
+  { request: courtyardRequest, id: 92, before: '独自穿过', after: '想起' },
+  { request: courtyardRequest, id: 92, before: '穿过庭院', after: '穿过庭院路口' },
+  { request: courtyardRequest, id: 92, before: '穿过庭院', after: '穿过庭院。那只是梦境' },
+])('MED-454 distinguishes a shot fact from a mere reference: $after', async ({ request, id, before, after }) => {
+  const task = await fixture(request, false, [8], false, (rows) => {
+    const row = rows.find(item => item.id === id)
+    if (!row || !('modelConfig' in row) || typeof row.modelConfig !== 'string') throw new Error('Missing source description')
+    expect(row.modelConfig).toContain(before)
+    row.modelConfig = row.modelConfig.replace(before, after)
+  })
+  const { review, submit } = await task.check([id])
+  expect(review.actions).toBeUndefined()
+  expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  await submit()
+  await task.direct(id)
+  await expectCardWrites(task, [])
+})
+
+it.each(['insert', 'replace', 'remove', 'edit', 'reorder', 'stop', 'change'])(
+  'MED-454 never moves an original subject receipt to a changed request or inventory: %s', async (change) => {
+    const task = await fixture(kittenRequest, false, [8, 9])
+    const checked = await task.check([24], [], 'generate')
+    expectCheckedCards(task, checked.review, [24])
+    const [other, selected] = task.rows
+    if (!other || !selected) throw new Error('Missing episode')
+    if (change === 'insert') task.rows.push({ ...selected, id: 78, sortOrder: 2, storyboardName: 'EP08-P3' })
+    else if (change === 'replace') other.id = 79
+    else if (change === 'remove') task.rows.splice(1, 1)
+    else if (change === 'edit') other.modelConfig = other.modelConfig.replace('白天', '傍晚')
+    else if (change === 'reorder') [other.sortOrder, selected.sortOrder] = [1, 0]
+    else if (change === 'change') await task.say(courtyardRequest)
+    else {
+      await task.say('暂停生成，等我确认。')
+      await task.say('进度怎么样了？')
+      await task.restart()
+    }
+    await checked.submit()
+    await task.direct(24)
+    const repeated = await task.check([24], [], 'generate')
+    expect(repeated.review.actions).toBeUndefined()
+    await repeated.submit()
+    await expectCardWrites(task, [])
+  })
+
+it('MED-454 cannot replace an originally selected card with the same name after restart', async () => {
+  const task = await fixture(courtyardRequest, false, [8, 9])
+  const checked = await task.check([92])
+  expectCheckedCards(task, checked.review, [92])
+  await task.restart()
+  const original = task.rows.find(row => row.id === 92)
+  if (!original) throw new Error('Missing first card')
+  original.id = 79
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 79, project_dir: task.root })
+  expect(prepared.isError).toBe(false)
+  const { submission_ref } = prepared.value as { submission_ref: { preview_path: string; idempotency_key: string } }
+  const video_previews = [{ ...task.cards.get(92), ...submission_ref }]
+  const actions = { operation: 'generate', script_id: scriptId, include: [79] }
+  const review = await task.invoke({ method: 'check_video_scope', video_previews, actions })
+  expect(review.value).toMatchObject({ scope_recovery: { reason: 'object_filter_unverified', grants_approval: false } })
+  expect(review.value).not.toHaveProperty('actions')
+  await task.invoke({ method: 'submit_video_batch', video_previews, actions: checked.review.actions })
+  await expectCardWrites(task, [])
+})
+
+function monitorObjectReads(override: (path: string, result: Response, method: string | undefined) => Promise<Response> | Response) {
+  const transport = vi.mocked(globalThis.fetch)
+  const original = transport.getMockImplementation()
+  if (!original) throw new Error('Missing fixture transport')
+  transport.mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    return override(url.pathname, await original(input, init), init?.method)
+  })
+}
+
+it.each(['truncated', 'partial', 'details', 'same name', 'parent alias', 'image alias', 'adoption', 'no binding'])(
+  'MED-454 verifies independent, complete board and adopted asset evidence: %s', async (fault) => {
+    const task = await fixture(kittenRequest, false, [8])
+    const checked = await task.check([24])
+    expectCheckedCards(task, checked.review, [24])
+    monitorObjectReads((path, result) => {
+      const [first, second] = task.rows
+      if (!first || !second) throw new Error('Missing live episode')
+      if (path === '/aigc/storyboard/list' && (fault === 'truncated' || fault === 'partial')) {
+        return Response.json({ code: 200, data: { rows: [second], total: fault === 'partial' ? 1 : 2, hasMore: false } })
+      }
+      if (path === '/aigc/storyboard/92' && fault === 'details') {
+        return Response.json({ code: 200, data: { ...first, modelConfig: first.modelConfig.replace('男主独自', '男主与小猫') } })
+      }
+      if (path === '/aigc/material/list' && ['same name', 'parent alias', 'image alias'].includes(fault)) {
+        const rows = [
+          { id: 31, scriptId, assetId: 31, assetName: '男主', hsAssetId: 'asset-lead', assetUrl: 'https://cdn.invalid/lead.png' },
+          { id: 32, scriptId, assetId: 32, assetName: '小猫', hsAssetId: 'asset-cat', assetUrl: 'https://cdn.invalid/cat.png' },
+          { id: 33, scriptId, assetId: fault === 'parent alias' ? 31 : 33, assetName: fault === 'same name' ? '小猫' : '客人',
+            hsAssetId: fault === 'image alias' ? 'asset-lead' : 'asset-other', assetUrl: 'https://cdn.invalid/other.png' },
+        ].map(row => ({ ...row, hsAssetStatus: 'Active', isUsed: 1 }))
+        return Response.json({ code: 200, data: { rows, total: rows.length } })
+      }
+      return result
+    })
+    const [other] = task.rows
+    const image = other?.storyboardMaterialList[0]
+    if (!other || !image) throw new Error('Missing adopted counterpart')
+    if (fault === 'adoption') image.assetId = 'asset-unrelated'
+    if (fault === 'no binding') other.storyboardMaterialList = []
+    await checked.submit()
+    const review = await task.invoke({ method: 'check_video_scope', video_previews: [task.cards.get(24)],
+      actions: { operation: 'generate', script_id: scriptId, include: [24], exclude: [92] } })
+    if (fault === 'truncated') {
+      expect(review.isError).toBe(true)
+      expect(review.value).toBeUndefined()
+    } else {
+      expect(review.value).toMatchObject({ items: [{ status: 'not_covered' }] })
+      expect(review.value).not.toHaveProperty('actions')
+    }
+    await expectCardWrites(task, [])
+  })
+
+it('MED-454 rechecks the non-selected original inside reservation, not just at dispatch', async () => {
+  const task = await fixture(kittenRequest, false, [8])
+  const checked = await task.check([24], [], 'generate')
+  expectCheckedCards(task, checked.review, [24])
+  let changed = false
+  monitorObjectReads((path, result) => {
+    if (path === '/admin/aigc/video/task/list') {
+      const [other] = task.rows
+      if (!other) throw new Error('Missing first card')
+      other.modelConfig = other.modelConfig.replace('白天', '黄昏')
+      changed = true
+    }
+    return result
+  })
+  await checked.submit()
+  expect(changed).toBe(true)
+  await expectCardWrites(task, [])
+})
+
+it('MED-454 keeps an ambiguous paid send on its original ledger key across restart', async () => {
+  const task = await fixture(kittenRequest, false, [8])
+  const checked = await task.check([24], [], 'generate')
+  expectCheckedCards(task, checked.review, [24])
+  monitorObjectReads((_path, result, method) => {
+    if (method === 'PUT') throw new Error('response lost after the original PUT')
+    return result
+  })
+  await checked.submit()
+  expect(task.sent).toEqual([24])
+  await task.restart()
+  const existing = await task.inspect([24], [], 'generate')
+  expect(existing.review).toMatchObject({ status: 'reconcile_required', put_sent: false })
+  expect(existing.review.actions).toBeUndefined()
+  await existing.submit()
+  await task.direct(24)
+  expect(task.sent).toEqual([24])
+  const ledger = new JubianLedger({ root: join(task.root, 'ledger') })
+  expect(await ledger.records()).toMatchObject([{ video_storyboard_id: 24, outcome: 'unknown',
+    idempotency_key: task.cards.get(24)?.idempotency_key, quoted_amount: '0.50', quote_unit: 'CNY' }])
+})
+
+function originalScene(request: string, prompt: string, both = false) {
+  return fixture(request, false, [8, 9], false, (rows) => {
+    const [first, second] = rows
+    if (!first || !second || !('modelConfig' in first) || typeof first.modelConfig !== 'string') {
+      throw new Error('Missing authored episode')
+    }
+    const description = '@[男主](lead) 男主独自穿过庭院，白天。'
+    expect(first.modelConfig).toContain(description)
+    first.modelConfig = first.modelConfig.replace(description, prompt)
+    if (both) {
+      if (!('storyboardMaterialList' in first) || !Array.isArray(first.storyboardMaterialList)
+        || !('storyboardMaterialList' in second) || !Array.isArray(second.storyboardMaterialList)) {
+        throw new Error('Missing adopted images')
+      }
+      const extra: unknown = second.storyboardMaterialList[0]
+      if (!extra || typeof extra !== 'object') throw new Error('Missing second subject')
+      const bindings: readonly unknown[] = first.storyboardMaterialList
+      first.storyboardMaterialList = [...bindings, { ...extra, sortOrder: 2 }]
+    }
+  })
+}
+
+it.each([
+  { request: '第8集只生成车站镜头。', prompt: '男主抵达车站。@[男主](lead)' },
+  { request: '把第8集的男主镜头做成视频。', prompt: '男主推开大门。@[男主](lead)' },
+  { request: '把第8集的卡车生成视频。', prompt: '道具：卡车；男主装货。@[男主](lead)' },
+  { request: '把第8集的Pier生成视频。', prompt: '场景名称：Pier；男主撑伞。@[男主](lead)' },
+  { request: '把第8集的南岸旧火车站东侧滨海图书馆的玻璃穹顶生成视频。',
+    prompt: '场景：南岸旧火车站东侧滨海图书馆的玻璃穹顶；男主仰望。@[男主](lead)' },
+  { request: '将第8集的灯塔分镜做成视频。', prompt: '男主靠近灯塔，@[男主](lead) 雨中。' },
+  { request: '给第8集只生成海港镜头。', prompt: '@[男主](lead) 男主与小猫走入海港。@[小猫](cat)', both: true },
+  { request: '把第8集的港湾A区生成视频。', prompt: '场景：港湾A区；@[男主](lead) 男主向小猫挥手。@[小猫](cat)', both: true },
+  { request: '请把第八集的古堡夜宴做成视频。', prompt: '核心场景：古堡夜宴；男主落座。@[男主](lead)' },
+  { request: '请把第8集的雪镜头生成视频。', prompt: '场景：雪；男主停下。@[男主](lead)' },
+  { request: '把第8集的夜景生成视频。', prompt: '时间：夜景；男主走进展馆。@[男主](lead)' },
+])('MED-454 uses independent original scene facts for $request', async ({ request, prompt, both }) => {
+  const task = await originalScene(request, prompt, both)
+  const ask = task.questions()
+  expect(task.scope().conditions?.include).toEqual({ source: task.scope().messageId, clause: 1 })
+  const wrong = await task.check([24], [], 'generate')
+  expect(wrong.review.actions).toBeUndefined()
+  expect(wrong.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+    object_evidence: { script_id: scriptId, episode: 8, original_matches: [92], unresolved: [] } })
+  await wrong.submit()
+  await expectCardWrites(task, [])
+  const checked = await task.check([92], [], 'generate')
+  expectCheckedCards(task, checked.review, [92])
+  expect((await checked.submit()).isError).toBe(false)
+  await expectCardWrites(task, [92])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { request: '把第8集的夜景生成视频。', prompt: '时间：白天；男主走进展馆。@[男主](lead)' },
+  { request: '把第8集的港湾A区生成视频。', prompt: '场景：港湾A区北门；男主向小猫挥手。@[男主](lead) @[小猫](cat)', both: true },
+  { request: '第8集只生成车站镜头。', prompt: '男主没有抵达车站。@[男主](lead)' },
+  { request: '第8集只生成车站镜头。', prompt: '字幕：车站；男主靠近港口。@[男主](lead)' },
+  { request: '第8集只生成车站镜头。', prompt: '男主说“车站”。@[男主](lead)' },
+  { request: '第8集只生成男主入镜的。', prompt: '角色：男主；海边日落。@[男主](lead)' },
+  { request: '第8集只生成男主入镜的。', prompt: '场景：男主入镜；男主走向海边。@[男主](lead)' },
+  { request: '把第8集的男主镜头做成视频。', prompt: '场景：展厅；没有男主。@[男主](lead)' },
+  { request: '把第8集的男主镜头做成视频。', prompt: '场景：展厅。@[男主](lead)' },
+  { request: '第8集只生成车站镜头。', prompt: '场景：学校；男主走向车站。@[男主](lead)' },
+  { request: '第8集只生成男主发声的。', prompt: '角色：男主；男主挥手。@[男主](lead)' },
+  { request: '第8集只生成小猫和男主同框的。', prompt: '人物：男主、小猫。@[男主](lead) @[小猫](cat)', both: true },
+  { request: '把第8集的海港镜头和车站镜头做成视频。', prompt: '场景：海港；男主上船。@[男主](lead)' },
+])('MED-454 rejects unsupported scene, action or output claims: $request $prompt', async ({ request, prompt, both }) => {
+  const task = await originalScene(request, prompt, both)
+  const ask = task.questions()
+  const checked = await task.check([92], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  await checked.submit()
+  await task.direct(92)
+  await expectCardWrites(task, [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each(['resume', 'replace', 'revise', 'stop'])(
+  'MED-454 retries a failed material read only against the original complete episode: %s', async (mode) => {
+    const task = await fixture('先准备预览，不要提交。', false, [8])
+    await task.say(courtyardRequest)
+    let last = '', failures = 0
+    monitorObjectReads((path, response) => {
+      const previous = last
+      last = path
+      if (previous === '/aigc/storyboard/list' && path === '/aigc/material/list' && failures < 2) {
+        failures++
+        throw new TypeError('Transient read interruption')
+      }
+      return response
+    })
+    const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+    expect(prepared.isError).toBe(false)
+    expect(prepared.value).toMatchObject({ submission_ref: { idempotency_key: task.cards.get(92)?.idempotency_key } })
+    expect(prepared.value).toMatchObject({ scope_recovery: { grants_approval: false, object_evidence: { status: 'retry_read' } } })
+    const pending = await task.check([92], [], 'generate')
+    expect(failures).toBe(2)
+    expect(pending.review.actions).toBeUndefined()
+    const next: unknown = expect.stringContaining('check_video_scope')
+    expect(pending.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+      object_evidence: { status: 'retry_read', original_matches: [] }, next })
+    await pending.submit()
+    await expectCardWrites(task, [])
+    const other = task.rows.find(row => row.id === 24)
+    if (!other) throw new Error('Missing counterpart')
+    if (mode === 'replace') other.id = 79
+    if (mode === 'revise') other.modelConfig = other.modelConfig.replace('月夜', '清晨')
+    if (mode === 'stop') await task.say('先暂停，别提交。')
+    await task.say('现在进度怎么样？')
+    await task.restart()
+    const ask = task.questions()
+    const retried = await task.check([92], [], 'generate')
+    if (mode === 'resume') {
+      expectCheckedCards(task, retried.review, [92])
+      expect((await retried.submit()).isError).toBe(false)
+      await expectCardWrites(task, [92])
+    } else {
+      expect(retried.review.actions).toBeUndefined()
+      if (mode !== 'stop') {
+        expect(retried.review.scope_recovery).toMatchObject({ object_evidence: { status: 'changed' } })
+        await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+        expect((await task.check([92])).review.actions).toBeUndefined()
+      }
+      await retried.submit()
+      await expectCardWrites(task, [])
+    }
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it('MED-454 never anchors a later board after a partial first inventory', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  await task.say(courtyardRequest)
+  let missed = false
+  monitorObjectReads((path, response) => {
+    if (path === '/aigc/storyboard/list' && !missed) {
+      missed = true
+      return Response.json({ code: 200, data: { rows: task.rows.slice(0, 1), total: 2, hasMore: false } })
+    }
+    return response
+  })
+  await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  expect(missed).toBe(true)
+  await task.restart()
+  await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  const checked = await task.check([92])
+  expect(checked.review.actions).toBeUndefined()
+  expect(checked.review.scope_recovery).toMatchObject({ grants_approval: false, object_evidence: { status: 'no_original' } })
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-454 retains the episode checkpoint on a transient final receipt write failure', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  await task.say(kittenRequest)
+  const storage = await import('@deepseek-ai/dsh-atomic-write')
+  const persist = storage.writeFileAtomic
+  let adopted = false, interrupted = false
+  monitorObjectReads((path, response) => {
+    if (path === '/aigc/material/list') adopted = true
+    return response
+  })
+  const writes = vi.spyOn(storage, 'writeFileAtomic').mockImplementation(async (path, content, options) => {
+    if (adopted && !interrupted && path.endsWith('.object')) {
+      interrupted = true
+      throw new Error('Transient receipt write interruption')
+    }
+    await persist(path, content, options)
+  })
+  onTestFinished(() => { writes.mockRestore() })
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 24, project_dir: task.root })
+  expect(prepared.isError).toBe(false)
+  expect(interrupted).toBe(true)
+  await task.direct(24)
+  await expectCardWrites(task, [])
+  await task.restart()
+  const resumed = await task.check([24])
+  expectCheckedCards(task, resumed.review, [24])
+  expect((await resumed.submit()).isError).toBe(false)
+  await expectCardWrites(task, [24])
+})
+
+it('MED-454 leaves an unfiltered read alone and cannot expand a historical choice', async () => {
+  const task = await fixture('把第8集的两包都生成视频。', false, [8, 9])
+  const reads: string[] = []
+  monitorObjectReads((path, response) => {
+    reads.push(path)
+    return response
+  })
+  await task.invoke({ method: 'list', script_id: scriptId })
+  expect(reads).toEqual(['/aigc/storyboard/list'])
+  const prior = task.scope().messageId
+  await task.say(courtyardRequest)
+  expect(task.scope().board?.terms.choiceRound).toBe(prior)
+  await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  const inherited = await task.check([92], [], 'generate')
+  expect(inherited.review.actions).toBeUndefined()
+  expect(inherited.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  await inherited.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-454 shares the native read within one review and never hydrates unrelated episodes', async () => {
+  const task = await fixture(courtyardRequest, false, [8, 9])
+  const reads: string[] = []
+  monitorObjectReads((path, response) => {
+    reads.push(path)
+    return response
+  })
+  const checked = await task.check([92], [], 'generate')
+  expectCheckedCards(task, checked.review, [92])
+  const details = () => reads.filter(path => /^\/aigc\/storyboard\/\d+$/u.test(path))
+  expect(details().toSorted()).toEqual(['/aigc/storyboard/24', '/aigc/storyboard/92'])
+  expect(reads.filter(path => path === '/aigc/storyboard/list')).toHaveLength(1)
+  reads.length = 0
+  expect((await checked.submit()).isError).toBe(false)
+  expect(details().filter(path => path !== '/aigc/storyboard/92')).toEqual(['/aigc/storyboard/24'])
+  await expectCardWrites(task, [92])
+})
+
+it('MED-454 does not accept proposed evidence or change the quote ceiling for a matched card', async () => {
+  const task = await fixture(courtyardRequest, false, [8])
+  const input = { method: 'check_video_scope', video_previews: [task.cards.get(92)] }
+  const proposal = { script_id: scriptId, include: [92], operation: 'generate' }
+  const invented = await task.invoke({ ...input, actions: { ...proposal, object_evidence: { original_matches: [92] } } })
+  expect(invented.isError).toBe(true)
+  const denied = await task.invoke({ ...input, actions: { ...proposal, max_cents: 49 } })
+  expect(denied.isError).toBe(true)
+  await expectCardWrites(task, [])
+  const exact = await task.invoke({ ...input, actions: { ...proposal, max_cents: 50 } })
+  expect(exact.isError).toBe(false)
+  expect(exact.value).toMatchObject({ put_sent: false, actions: { include: [92], max_cents: 50 } })
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { fault: 'same slot', status: 'no_original' },
+  { fault: 'absent model', status: 'no_original' },
+  { fault: 'split description', status: 'no_original' },
+  { fault: 'foreign type', status: 'unverified_assets' },
+  { fault: 'wrong adoption', status: 'unverified_assets' },
+  { fault: 'duplicate key', status: 'frozen' },
+  { fault: 'audio only', status: 'frozen' },
+  { fault: 'wrong name', status: 'frozen' },
+  { fault: 'no marker', status: 'frozen' },
+])('MED-454 requires a classifiable counterpart on the first read: $fault', async ({ fault, status }) => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  const other = task.rows.find(row => row.id === 24)
+  const binding = other?.storyboardMaterialList[0]
+  if (!other || !binding) throw new Error('Missing counterpart')
+  if (fault === 'same slot') other.sortOrder = 0
+  if (fault === 'absent model') other.modelConfig = '{}'
+  if (fault === 'split description') Object.assign(other, { prompt: '另一个庭院。' })
+  if (fault === 'foreign type') binding.materialType = 'video'
+  if (fault === 'wrong adoption') binding.assetId = 'different-parent'
+  if (fault === 'audio only') {
+    const recording = { materialType: 'audio', materialKey: 'recording', materialAssetId: 82, audioDuration: 2,
+      fileName: '原声', sortOrder: 1, materialUrl: 'https://assets.invalid/original.wav' }
+    Object.assign(other, { storyboardMaterialList: [recording] })
+    other.modelConfig = other.modelConfig.replace('@[小猫](cat) 月夜树下，只有一只小猫，没有人物。', '@[原声](recording) 原声来自庭院。')
+  }
+  if (fault === 'duplicate key') other.storyboardMaterialList.push({ ...binding, sortOrder: 2 })
+  if (fault === 'wrong name') other.modelConfig = other.modelConfig.replace('@[小猫]', '@[男主]')
+  if (fault === 'no marker') other.modelConfig = other.modelConfig.replace('@[小猫](cat)', '')
+  await task.say(courtyardRequest)
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  expect(prepared.isError).toBe(false)
+  expect(prepared.value).toMatchObject({ scope_recovery: { grants_approval: false, object_evidence: { status } } })
+  const checked = await task.check([92], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+    object_evidence: { status, ...(status === 'frozen' ? { original_matches: [92], unresolved: [24] } : {}) } })
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-454 stops before any board access when the initial receipt cannot be persisted', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  await task.say(courtyardRequest)
+  const storage = await import('@deepseek-ai/dsh-atomic-write')
+  const persist = storage.writeFileAtomic
+  const reads: string[] = []
+  monitorObjectReads((path, response) => {
+    reads.push(path)
+    return response
+  })
+  let failed = false
+  const writes = vi.spyOn(storage, 'writeFileAtomic').mockImplementation(async (path, content, options) => {
+    if (!failed && path.endsWith('.object')) {
+      failed = true
+      throw new Error('Transient local write interruption')
+    }
+    await persist(path, content, options)
+  })
+  onTestFinished(() => { writes.mockRestore() })
+  const input = { method: 'prepare_video', storyboard_id: 92, project_dir: task.root }
+  expect((await task.invoke(input)).isError).toBe(true)
+  expect(failed).toBe(true)
+  expect(reads).toEqual([])
+  await expectCardWrites(task, [])
+  expect((await task.invoke(input)).isError).toBe(false)
+  const retry = await task.check([92])
+  expectCheckedCards(task, retry.review, [92])
+  expect((await retry.submit()).isError).toBe(false)
+  await expectCardWrites(task, [92])
+})
+
+it('MED-454 rejects a project change before submitting the checked reference', async () => {
+  const task = await fixture(kittenRequest, false, [8])
+  const checked = await task.check([24])
+  expectCheckedCards(task, checked.review, [24])
+  await writeFile(join(task.root, 'project_config.json'), JSON.stringify({ jubian_script_id: 81 }))
+  expect((await checked.submit()).isError).toBe(true)
+  await task.direct(24)
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { prompt: '小猫。' },
+  { prompt: '角色：小猫。' },
+  { prompt: '场景：展厅。' },
+  { prompt: '没有小猫。' },
+  { prompt: '小猫说“这里是展厅”。' },
+  { prompt: '小猫没有进入庭院。' },
+  { prompt: '小猫踱步，地点待定。' },
+  { prompt: '场景：待定；小猫翻身。' },
+  { prompt: '雾中石阶旁，小猫跃起，没有小猫。' },
+  { prompt: '场景：庭院；小猫翻身。', second: true },
+  { prompt: '场景：码头；小猫翻身。', clear: true },
+  { prompt: '雾中石阶旁，小猫跃起。', clear: true },
+])('MED-481 requires affirmative independent counterevidence on each original: $prompt', async ({ prompt, second, clear }) => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  const other = task.rows.find(row => row.id === 24)
+  if (!other) throw new Error('Missing other original')
+  other.modelConfig = other.modelConfig.replace('月夜树下，只有一只小猫，没有人物。', prompt)
+  await task.say(courtyardRequest)
+  const ask = task.questions()
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  expect(prepared.isError).toBe(false)
+  const { review, submit } = await task.check([92], [24], 'generate')
+  if (clear) {
+    expectCheckedCards(task, review, [92])
+    expect((await submit()).isError).toBe(false)
+    await expectCardWrites(task, [92])
+  } else {
+    expect(review.actions).toBeUndefined()
+    expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+      object_evidence: { status: 'frozen', original_matches: second ? [92, 24] : [92], unresolved: second ? [] : [24] } })
+    await submit()
+    await task.direct(92)
+    await expectCardWrites(task, [])
+  }
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { label: '庭院', prompt: '男主走到庭院…' },
+  { label: '庭院', prompt: '场景：庭院；场景：仓库；男主抬头。' },
+  { label: '庭院', prompt: '场景：并非庭院；男主抬头。' },
+  { label: '男主', prompt: '人物：男主；男主不在。' },
+  { label: '夜景', prompt: '时间：月夜；男主倚窗。' },
+])('MED-481 does not promote ambiguous source text to a visual fact: $prompt', async ({ label, prompt }) => {
+  const task = await originalScene('把第8集的' + label + '镜头做成视频。', prompt + '@[男主](lead)')
+  const { review, submit } = await task.check([92], [], 'generate')
+  expect(review.actions).toBeUndefined()
+  expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+    object_evidence: { reference: label, original_matches: [] } })
+  await submit()
+  await task.direct(92)
+  await expectCardWrites(task, [])
+})
+
+function competingAdoption(duplicateUrl?: string) {
+  const rows = [
+    { id: 31, assetId: 31, assetName: '男主', hsAssetId: 'asset-lead', assetUrl: 'https://cdn.invalid/lead.png' },
+    { id: duplicateUrl ? 32 : 43, assetId: 32, assetName: '小猫', hsAssetId: 'asset-cat', assetUrl: 'https://cdn.invalid/cat.png' },
+    ...duplicateUrl ? [{ id: 33, assetId: 33, assetName: '客人', hsAssetId: 'asset-guest', assetUrl: duplicateUrl }] : [],
+  ].map(row => ({ ...row, scriptId, hsAssetStatus: 'Active', isUsed: 1 }))
+  return Response.json({ code: 200, data: { rows, total: rows.length } })
+}
+
+it.each(['scene alias', 'character alias', 'parent name', 'same URL', 'competing material name'])(
+  'MED-481 rejects a differently labelled competing original: %s', async (conflict) => {
+    const task = await fixture('先准备预览，不要提交。', false, [8])
+    const other = task.rows.find(row => row.id === 24)
+    const binding = other?.storyboardMaterialList[0]
+    if (!other || !binding) throw new Error('Missing other binding')
+    const character = conflict === 'character alias'
+    if (character) {
+      await writeFile(join(task.root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId,
+        project_bible: { characters: [{ character_id: 'hero', name: '男主', aliases: ['小猫'] }] } }))
+    }
+    if (conflict === 'scene alias') {
+      other.modelConfig = other.modelConfig.replace('月夜树下，只有一只小猫，没有人物。', '场景：前院；小猫翻身。')
+      await writeFile(join(task.root, 'assets_manifest.json'), JSON.stringify({ script_id: scriptId,
+        items: [{ type: 'scene', name: '前院', aliases: ['庭院'] }] }))
+    }
+    if (conflict === 'competing material name') Object.assign(binding, { materialName: '庭院' })
+    monitorObjectReads((path, result) => {
+      if (path === '/aigc/asset/32' && conflict === 'parent name') {
+        return Response.json({ code: 200, data: { id: 32, scriptId, assetUrl: binding.materialUrl, name: '庭院' } })
+      }
+      if (path === '/aigc/material/list' && conflict === 'same URL') return competingAdoption(binding.materialUrl)
+      return result
+    })
+    await task.say(character ? kittenRequest : courtyardRequest)
+    const id = character ? 24 : 92
+    const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: task.root })
+    expect(prepared.isError).toBe(false)
+    await task.restart()
+    const { review, submit } = await task.check([id], [], 'generate')
+    expect(review.actions).toBeUndefined()
+    expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+    await submit()
+    await task.direct(id)
+    await expectCardWrites(task, [])
+  })
+
+it.each(['resume', 'new parent name', 'changed material', 'alias introduced'])(
+  'MED-481 resumes an interrupted counterpart parent only with the same evidence and key: %s', async (retry) => {
+    const task = await fixture('先准备预览，不要提交。', false, [8, 9])
+    await task.say(courtyardRequest)
+    let unavailable = true, failures = 0
+    monitorObjectReads((path, response) => {
+      if (path !== '/aigc/asset/32') return response
+      if (unavailable) {
+        failures++
+        throw new TypeError('Parent lookup interrupted')
+      }
+      if (retry === 'new parent name') {
+        return Response.json({ code: 200, data: { id: 32, scriptId, name: '庭院', assetUrl: 'https://cdn.invalid/cat.png' } })
+      }
+      return response
+    })
+    const original = task.cards.get(92)
+    const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+    expect(prepared.isError).toBe(false)
+    expect(prepared.value).toMatchObject({ submission_ref: { idempotency_key: original?.idempotency_key },
+      scope_recovery: { grants_approval: false, object_evidence: { status: 'retry_read' } } })
+    const pending = await task.check([92], [], 'generate')
+    expect(pending.review.actions).toBeUndefined()
+    expect(pending.review.scope_recovery).toMatchObject({ object_evidence: { status: 'retry_read' } })
+    await pending.submit()
+    expect(failures).toBe(2)
+    await expectCardWrites(task, [])
+    unavailable = false
+    if (retry === 'changed material') {
+      const image = task.rows.find(row => row.id === 24)?.storyboardMaterialList[0]
+      if (!image) throw new Error('Missing adopted image')
+      image.assetId = 'asset-replaced'
+    }
+    if (retry === 'alias introduced') {
+      await writeFile(join(task.root, 'assets_manifest.json'), JSON.stringify({ jubian_script_id: scriptId,
+        items: [{ type: 'scene', name: '月夜树下', aliases: ['庭院'] }] }))
+    }
+    await task.say('现在进度怎么样？')
+    await task.restart()
+    const ask = task.questions()
+    const { review, submit } = await task.check([92], [], 'generate')
+    if (retry === 'resume') {
+      expectCheckedCards(task, review, [92])
+      expect(review).toMatchObject({ selection: { idempotency_keys: [original?.idempotency_key] } })
+      expect((await submit()).isError).toBe(false)
+      await submit()
+      await expectCardWrites(task, [92])
+    } else {
+      expect(review.actions).toBeUndefined()
+      expect(review.scope_recovery).toMatchObject({ grants_approval: false,
+        object_evidence: { status: retry === 'changed material' ? 'changed' : 'unverified_assets' } })
+      await submit()
+      await task.direct(92)
+      await expectCardWrites(task, [])
+    }
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it.each(['renamed', 'unavailable', 'wrong URL', 'wrong project', 'new adoption'])(
+  'MED-481 rechecks the other adopted identity inside payment: %s', async (fault) => {
+    const task = await fixture(courtyardRequest, false, [8, 9])
+    const reads: string[] = []
+    let paying = false, changed = false
+    monitorObjectReads((path, response) => {
+      if (path.startsWith('/aigc/asset/')) reads.push(path)
+      if (!paying) return response
+      if (path === '/admin/aigc/video/task/list') changed = true
+      if (!changed) return response
+      if (fault === 'new adoption') return path === '/aigc/material/list' ? competingAdoption() : response
+      if (path !== '/aigc/asset/32') return response
+      if (fault === 'unavailable') throw new TypeError('Interrupted before reservation')
+      return Response.json({ code: 200, data: { id: 32, scriptId: fault === 'wrong project' ? 81 : scriptId,
+        assetUrl: fault === 'wrong URL' ? 'https://cdn.invalid/other.png' : 'https://cdn.invalid/cat.png',
+        name: fault === 'renamed' ? '庭院' : '小猫' } })
+    })
+    const checked = await task.check([92], [], 'generate')
+    expectCheckedCards(task, checked.review, [92])
+    expect(reads.toSorted()).toEqual(['/aigc/asset/31', '/aigc/asset/32'])
+    paying = true
+    await checked.submit()
+    expect(changed).toBe(true)
+    await expectCardWrites(task, [])
+    await task.restart()
+    const stale = await task.check([92], [], 'generate')
+    expect(stale.review.actions).toBeUndefined()
+    await stale.submit()
+    await expectCardWrites(task, [])
+  })
+
+it('MED-481 does not take a new original from a board accessed while the project file cannot be read', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  await task.say(courtyardRequest)
+  const config = join(task.root, 'project_config.json')
+  const unavailable = config + '.unavailable'
+  const reads: string[] = []
+  monitorObjectReads((path, response) => {
+    reads.push(path)
+    return response
+  })
+  await rename(config, unavailable)
+  const interrupted = await task.invoke({ method: 'list', script_id: scriptId })
+  await rename(unavailable, config)
+  expect(interrupted.isError).toBe(true)
+  expect(reads).toEqual([])
+  await expectCardWrites(task, [])
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  expect(prepared.value).toMatchObject({ submission_ref: { idempotency_key: task.cards.get(92)?.idempotency_key } })
+  const { review, submit } = await task.check([92], [], 'generate')
+  expectCheckedCards(task, review, [92])
+  expect((await submit()).isError).toBe(false)
+  await expectCardWrites(task, [92])
+})
+
+it('MED-481 never replaces an original committed by the preceding lock holder', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  await task.say(courtyardRequest)
+  const storage = await import('@deepseek-ai/dsh-atomic-write')
+  const lock = storage.withFileLock
+  let first = true, receipt = '', recorded = ''
+  const locks = vi.spyOn(storage, 'withFileLock').mockImplementation(async (file, operation, options) => {
+    if (first && file.endsWith('.object')) {
+      first = false
+      const read = await task.invoke({ method: 'list', script_id: scriptId })
+      expect(read.isError).toBe(false)
+      receipt = file
+      recorded = await readFile(file, 'utf8')
+      const other = task.rows.find(row => row.id === 24)
+      if (!other) throw new Error('Missing other original')
+      other.modelConfig = other.modelConfig.replace('月夜', '大雨')
+    }
+    return lock(file, operation, options)
+  })
+  onTestFinished(() => { locks.mockRestore() })
+  const input = { method: 'prepare_video', storyboard_id: 92, project_dir: task.root }
+  expect((await task.invoke(input)).isError).toBe(true)
+  expect(first).toBe(false)
+  expect(recorded).toBeTruthy()
+  await task.restart()
+  expect((await task.invoke(input)).isError).toBe(false)
+  const checked = await task.check([92], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  expect(checked.review.scope_recovery).toMatchObject({ grants_approval: false, object_evidence: { status: 'changed' } })
+  await checked.submit()
+  await expectCardWrites(task, [])
+  expect(await readFile(receipt, 'utf8')).toBe(recorded)
+})
+
+it.each(['parent read', 'final receipt'])(
+  'MED-481 never swaps a known adopted row across a failed %s and restart', async (fault) => {
+    const task = await fixture('先准备预览，不要提交。', false, [8])
+    await task.say(courtyardRequest)
+    const storage = await import('@deepseek-ai/dsh-atomic-write')
+    const persist = storage.writeFileAtomic
+    let seen = false, failed = false, switched = false
+    monitorObjectReads((path, response) => {
+      if (!failed && path === '/aigc/asset/32') {
+        seen = true
+        if (fault === 'parent read') {
+          failed = true
+          throw new TypeError('First parent read interrupted after material list')
+        }
+      }
+      return switched && path === '/aigc/material/list' ? competingAdoption() : response
+    })
+    const writes = vi.spyOn(storage, 'writeFileAtomic').mockImplementation(async (path, content, options) => {
+      if (seen && !failed && path.endsWith('.object')) {
+        failed = true
+        throw new Error('Interrupted after the original parent was verified')
+      }
+      await persist(path, content, options)
+    })
+    onTestFinished(() => { writes.mockRestore() })
+    const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+    expect(failed).toBe(true)
+    expect(prepared.value).toMatchObject({ submission_ref: { idempotency_key: task.cards.get(92)?.idempotency_key },
+      scope_recovery: { grants_approval: false, object_evidence: { status: 'retry_read' } } })
+    switched = true
+    await task.restart()
+    const { review, submit } = await task.check([92], [], 'generate')
+    expect(review.actions).toBeUndefined()
+    expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false,
+      object_evidence: { status: 'unverified_assets' } })
+    await submit()
+    switched = false
+    expect((await task.check([92])).review.actions).toBeUndefined()
+    await expectCardWrites(task, [])
+  })
+
+it.each([
+  { instruction: courtyardRequest, relay: true },
+  { instruction: '把第8集的非庭院镜头做成视频。' },
+  { instruction: '把第8集的“庭院”镜头做成视频。' },
+  { instruction: '把第8集和第9集的庭院镜头做成视频。' },
+  { instruction: '第8集生成男主入镜的。' },
+  { instruction: '第8集只生成男主发声的。' },
+  { instruction: '把第8集的庭院镜头交给同事做成视频。' },
+])('MED-481 never turns a matching name alone into authority: $instruction', async ({ instruction, relay }) => {
+  const task = await fixture('先准备预览，不要提交。', false, [8, 9])
+  await task.say(instruction, relay)
+  const ask = task.questions()
+  await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  const { review, submit } = await task.check([92], [], 'generate')
+  expect(review.actions).toBeUndefined()
+  expect(review.items).toMatchObject([{ status: 'not_covered', storyboard_id: 92 }])
+  await submit()
+  await task.direct(92)
+  await expectCardWrites(task, [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each(['duplicate identity', 'foreign manifest', 'bare mention', 'case collision'])(
+  'MED-481 keeps equivocal names unresolved without asking for a new command: %s', async (conflict) => {
+    const location = conflict === 'case collision'
+    const task = await fixture('先准备预览，不要提交。', false, [8], false, (rows) => {
+      for (const row of rows) {
+        if (!('modelConfig' in row) || typeof row.modelConfig !== 'string') throw new Error('Missing original')
+        if (location) {
+          row.modelConfig = row.modelConfig.replace('男主独自穿过庭院，白天。', '场景：Pier；男主启程。')
+            .replace('月夜树下，只有一只小猫，没有人物。', '核心场景：ＰＩＥＲ；小猫翻身。')
+        } else if (conflict === 'bare mention') {
+          row.modelConfig = row.modelConfig.replace('月夜树下，只有一只小猫，没有人物。', '小猫。')
+        }
+      }
+    })
+    if (conflict === 'duplicate identity') {
+      const characters = [{ name: '小猫', character_id: 'pet' }, { name: '小猫', character_id: 'nickname' }]
+      await writeFile(join(task.root, 'project_config.json'), JSON.stringify({ jubian_script_id: scriptId, project_bible: { characters } }))
+    }
+    if (conflict === 'foreign manifest') {
+      await writeFile(join(task.root, 'assets_manifest.json'), JSON.stringify({ script_id: 81,
+        items: [{ type: 'character', name: '小猫' }] }))
+    }
+    const id = location ? 92 : 24
+    await task.say(location ? '把第8集的Pier生成视频。' : kittenRequest)
+    const ask = task.questions()
+    expect((await task.invoke({ method: 'prepare_video', storyboard_id: id, project_dir: task.root })).isError).toBe(false)
+    const { review, submit } = await task.check([id], [], 'generate')
+    expect(review.actions).toBeUndefined()
+    expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+    await submit()
+    await task.direct(id)
+    await expectCardWrites(task, [])
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it.each(['verified', 'two names one character', 'competing parent URL', 'parent names disagree', 'switch project'])(
+  'MED-481 checks competing identity evidence again at the paid boundary: %s', async (change) => {
+    const task = await fixture(courtyardRequest, false, [8, 9])
+    const checked = await task.check([92], [], 'generate')
+    expectCheckedCards(task, checked.review, [92])
+    const project = join(task.root, 'project_config.json')
+    const characters = [
+      { character_id: 'lead', name: '男主', aliases: ['船长'] },
+      { character_id: change === 'two names one character' ? 'lead' : 'cat', name: '小猫' },
+      { character_id: 'guest', name: '访客', aliases: ['店员'] },
+    ]
+    await writeFile(project, JSON.stringify({ jubian_script_id: scriptId, project_bible: { characters } }))
+    await writeFile(join(task.root, 'assets_manifest.json'), JSON.stringify({ script_id: scriptId,
+      items: [{ type: 'scene', name: '广场', aliases: ['集市'] }] }))
+    let switched = false
+    monitorObjectReads(async (path, response) => {
+      if (!switched && path === '/admin/aigc/video/task/list' && change === 'switch project') {
+        switched = true
+        await writeFile(project, JSON.stringify({ jubian_script_id: 81 }))
+      }
+      if (path !== '/aigc/asset/32') return response
+      return Response.json({ code: 200, data: { id: 32, scriptId, assetName: '小猫', url: 'https://cdn.invalid/cat.png',
+        ...(change === 'parent names disagree' ? { name: '庭院' } : {}),
+        ...(change === 'competing parent URL' ? { assetUrl: 'https://cdn.invalid/other.png' } : {}) } })
+    })
+    const result = await checked.submit()
+    if (change === 'switch project') expect(switched).toBe(true)
+    if (change === 'verified') expect(result.isError).toBe(false)
+    await expectCardWrites(task, change === 'verified' ? [92] : [])
+  })
+
+it.each([
+  { clause: '请把第八集的庭院镜头做成视频', label: '庭院' },
+  { clause: '第8集只生成男主入镜的', label: '男主入镜' },
+  { clause: '把第8集的庭院镜头留给同事制作' },
+  { clause: '客户让我把第8集的庭院镜头做成视频' },
+  { clause: '不要把第8集的庭院镜头做成视频' },
+  { clause: '只生成庭院镜头' },
+])('MED-481 preserves the whole operator operand before comparing any preview: $clause', async ({ clause, label }) => {
+  const { productionInstruction } = await import('../src/video-intent.ts')
+  const { shotReference } = await import('../src/video-conditions.ts')
+  expect(shotReference(productionInstruction(clause))).toBe(label)
+})
+
+it('MED-481 leaves incomplete evidence closed if both final and recovery writes are unavailable', async () => {
+  const task = await fixture('先准备预览，不要提交。', false, [8])
+  await task.say(courtyardRequest)
+  const storage = await import('@deepseek-ai/dsh-atomic-write')
+  const persist = storage.writeFileAtomic
+  let read = false, failures = 0
+  monitorObjectReads((path, response) => {
+    if (path === '/aigc/material/list') read = true
+    return response
+  })
+  const writes = vi.spyOn(storage, 'writeFileAtomic').mockImplementation(async (path, content, options) => {
+    if (read && path.endsWith('.object')) {
+      failures++
+      throw new Error('Local receipt storage unavailable')
+    }
+    await persist(path, content, options)
+  })
+  onTestFinished(() => { writes.mockRestore() })
+  const prepared = await task.invoke({ method: 'prepare_video', storyboard_id: 92, project_dir: task.root })
+  expect(failures).toBe(2)
+  writes.mockRestore()
+  await task.restart()
+  const { review, submit } = await task.check([92], [], 'generate')
+  expect(review.actions).toBeUndefined()
+  expect(review.scope_recovery).toMatchObject({ grants_approval: false, object_evidence: { status: 'unverified_assets' } })
+  expect(prepared.value).toMatchObject({ submission_ref: { idempotency_key: task.cards.get(92)?.idempotency_key } })
+  await submit()
+  await task.direct(92)
+  await expectCardWrites(task, [])
 })
 
 it.each([
@@ -2965,4 +4695,404 @@ it.each([
   const checked = await task.check([92, 24, 192, 124], [], 'generate')
   expect(checked.review.actions).toBeUndefined()
   expect(task.sent).toEqual([])
+})
+
+it.each(['制作', '拍摄'])('MED-418 native two-pack handoff: %s', async (verb) => {
+  const task = await fixture('第8集的两包都交给你' + verb + '视频。', false, [8, 9])
+  const checked = await task.check([92, 24], [], 'generate')
+  await expectCardWrites(task, [])
+  expect(checked.review.actions?.include, checked.review.scope_recovery?.reason).toEqual([92, 24])
+  expect((await checked.submit()).isError).toBe(false)
+  await checked.submit()
+  await expectCardWrites(task, [92, 24])
+})
+
+it('MED-432 keeps the video handoff distinct from the owner doing the editing', async () => {
+  const task = await fixture('第8集的两包交给你来拍成视频，剪辑我来。', false, [8, 9])
+  await task.restart()
+  const checked = await task.check([92, 24], [], 'generate')
+  expect(checked.review.actions?.include, checked.review.scope_recovery?.reason).toEqual([92, 24])
+  expect(task.scope().board).toMatchObject({ numberedInventory: true, objects: {
+    points: [{ unit: 'episode', values: [8], negative: false, whole: true }], counts: [{ unit: 'selected', value: 2 }],
+  } })
+  const outside = await task.check([192, 124], [], 'generate')
+  expect(outside.review.actions).toBeUndefined()
+  await outside.submit()
+  await expectCardWrites(task, [])
+  expect((await checked.submit()).isError).toBe(false)
+  await checked.submit()
+  await expectCardWrites(task, [92, 24])
+})
+
+it.each([
+  { instruction: '第8集的两包交给同事做视频，分镜你负责。' },
+  { instruction: '请把下面这条写成通知：第8集的两包都交给你拍摄视频。' },
+  { instruction: '同事原话是“第8集的两包都交给你拍摄视频”。' },
+  { instruction: '第8集的两包都交给你拍摄视频，暂时只看预览，不要提交。' },
+  { instruction: '第8集的两包都交给你拍摄视频，第8集第二包不要做。' },
+  { instruction: '第8集的两包都交给你拍摄视频，本集最多0.50元。' },
+  { instruction: '第8集的两包都交给你拍成视频。', threeCards: true },
+  { instruction: '第8集的两包都交给你拍成视频。', relayed: true },
+])('MED-432 does not let a handoff override $instruction (extra=$threeCards, relay=$relayed)', async ({ instruction, threeCards, relayed }) => {
+  const task = await fixture(relayed ? '只准备这批卡的预览，暂时不提交。' : instruction, false, [8, 9], threeCards)
+  if (relayed) await task.say(instruction, true)
+  const attempted = await task.check([92, 24], [], 'generate')
+  expect(attempted.review.actions).toBeUndefined()
+  await attempted.submit()
+  await expectCardWrites(task, [])
+})
+
+const reassignedVideo = '第8集的两包改交给同事拍成视频，你只负责分镜。'
+
+it('MED-432 does not reuse a checked handoff after reassignment and a restart', async () => {
+  const task = await fixture('第8集的两包都交给你拍摄视频。', false, [8, 9])
+  const checked = await task.check([92, 24], [], 'generate')
+  expect(checked.review.actions?.include).toEqual([92, 24])
+  await task.say(reassignedVideo)
+  await task.restart()
+  await checked.submit()
+  expect((await task.check([92, 24], [], 'generate')).review.actions).toBeUndefined()
+  await expectCardWrites(task, [])
+})
+
+it('MED-432 checks the latest recipient again inside batch reservation without appending a ledger record', async () => {
+  const task = await fixture('第8集的两包交给你来拍成视频，剪辑我来。', false, [8, 9])
+  const checked = await task.check([92, 24], [], 'generate')
+  expect(checked.review.actions?.include).toEqual([92, 24])
+  type BeginMany = JubianLedger['beginManyChecked']
+  const begin: (this: JubianLedger, ...args: Parameters<BeginMany>) => ReturnType<BeginMany> =
+    Reflect.get(JubianLedger.prototype, 'beginManyChecked')
+  const reservation = vi.spyOn(JubianLedger.prototype, 'beginManyChecked')
+    .mockImplementation(async function (this: JubianLedger, keys, prepare) {
+      return begin.call(this, keys, async () => {
+        await task.say(reassignedVideo)
+        return prepare()
+      })
+    })
+  onTestFinished(() => { reservation.mockRestore() })
+  const denied = await checked.submit()
+  expect(reservation).toHaveBeenCalledTimes(1)
+  expect(denied.isError).toBe(true)
+  expect((await task.check([92, 24], [], 'generate')).review.actions).toBeUndefined()
+  await expectCardWrites(task, [])
+})
+
+function reversedPair(instruction: string) {
+  return fixture(instruction, false, [8], false, (rows) => {
+    for (const row of rows) row.sortOrder = row.id === 24 ? 0 : 1
+  })
+}
+
+function expectCheckedCards(task: Awaited<ReturnType<typeof fixture>>, review: Review, include: number[]) {
+  const checkedRef: unknown = expect.any(String)
+  expect(review.actions).toMatchObject({ include, checked_ref: checkedRef })
+  expect(review.items).toMatchObject(include.map(id => ({
+    status: 'covered', storyboard_id: id, episode: 8, idempotency_key: task.cards.get(id)?.idempotency_key,
+  })))
+}
+
+const handedVideo = '第8集的第二包视频交给你来制作。'
+
+it.each([
+  handedVideo,
+  '第8集的第二包视频交给Muse来制作。',
+  '第8集的第二包视频由你来生成。',
+  '第8集的第二包视频交给你来全部制作。',
+  '第8集的第二包视频交给你来制作，成片我自己审核。',
+])('MED-473 binds the video handoff to the original second pack: %s', async (instruction) => {
+  const task = await fixture(instruction, false, [8, 9])
+  const ask = task.questions()
+  const { review, submit } = await task.check([24], [], 'generate')
+  expectCheckedCards(task, review, [24])
+  expect((await submit()).isError).toBe(false)
+  await expectCardWrites(task, [24])
+  expect((await submit()).isError).toBe(false)
+  await expectCardWrites(task, [24])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { instruction: handedVideo, ids: [92], statuses: ['not_covered'] },
+  { instruction: handedVideo, ids: [92, 24], statuses: ['not_covered', 'covered'] },
+  { instruction: handedVideo, ids: [124], statuses: ['not_covered'] },
+  { instruction: '第8集的第二包视频交给同事来制作。', ids: [24], statuses: ['not_covered'] },
+  { instruction: '第8集的第二包视频我自己来制作。', ids: [24], statuses: ['not_covered'] },
+  { instruction: '第8集的第二包夜景视频交给你来制作。', ids: [24], statuses: ['not_covered'] },
+  { instruction: '第8集的第二包小猫交给你来制作。', ids: [24], statuses: ['not_covered'], filter: true },
+  { instruction: '第8集的第二包视频交给你来制作，先给我看预览再提交。', ids: [24], statuses: ['not_covered'] },
+  { instruction: '第8集的第二包视频交给你来制作，最多0.40元。', ids: [24], statuses: ['unavailable'] },
+])('MED-473 rejects an invalid handoff without buying a subset: $instruction $ids', async ({ instruction, ids, statuses, filter }) => {
+  const task = await fixture(instruction, false, [8, 9])
+  const ask = task.questions()
+  const { review, submit } = await task.check(ids, [], 'generate')
+  expect(review.actions).toBeUndefined()
+  expect(review.items).toMatchObject(ids.map((id, index) => ({ storyboard_id: id, status: statuses[index] })))
+  if (filter) {
+    const scope = task.scope()
+    expect(scope.conditions?.include).toEqual({ source: scope.messageId, clause: 1 })
+    expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  }
+  expect((await submit()).isError).toBe(true)
+  expect((await submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each(['暂停制作。', reassignedVideo, '改为只看第8集预览，先别提交。', '改为仅生成第8集第一包视频。'])(
+  'MED-473 rejects the checked second pack after a change and restart: %s', async (change) => {
+    const task = await fixture(handedVideo, false, [8, 9])
+    const checked = await task.check([24], [], 'generate')
+    expectCheckedCards(task, checked.review, [24])
+    await task.say(change)
+    await task.restart()
+    const ask = task.questions()
+    expect((await checked.submit()).isError).toBe(true)
+    const retry = await task.check([24], [], 'generate')
+    expect(retry.review.actions).toBeUndefined()
+    expect((await retry.submit()).isError).toBe(true)
+    await expectCardWrites(task, [])
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it.each([
+  { instruction: '把第8集的夜景生成视频。', ids: [92, 24] },
+  { instruction: '把第8集的夜景生成视频。', ids: [92] },
+  { instruction: '把第8集的夜景生成视频。', ids: [24] },
+  { instruction: '把第8集夜景生成视频。', ids: [92] },
+  { instruction: '把第8集P1的夜景生成视频。', ids: [92] },
+  { instruction: '把第8集和第9集的夜景生成视频。', ids: [92, 192] },
+  { instruction: '把第8集的两包的壁画生成视频。', ids: [92, 24], inventory: true },
+  { instruction: '请把第8集的分镜里靠窗的戏制作成视频。', ids: [92], inventory: true },
+  { instruction: '将第8集的拍卖会生成视频。', ids: [92] },
+  { instruction: '请把第8集的卡车生成视频。', ids: [92], inventory: true },
+  { instruction: '把第8集的逆光雨巷生成视频。', ids: [92] },
+  { instruction: '把第8集的夜景生成视频，成片我自己审。', ids: [92] },
+  { instruction: '把第8集的夜景生成视频，后面我自己剪。', ids: [92], inventory: true },
+  { instruction: '你负责把第8集的夜景生成视频。', ids: [92] },
+  { instruction: '把第8集的夜景交给Muse生成视频。', ids: [92, 24] },
+  { instruction: '把第8集的夜景照常生成视频。', ids: [92, 24] },
+  { instruction: '把第8集的两包里的夜景逐个生成视频。', ids: [92, 24], inventory: true },
+  { instruction: '第8集逆光雨巷生成视频。', ids: [92] },
+  { instruction: '把第8集的第二包的夜景作为视频生成。', ids: [24] },
+])('MED-448 keeps the original object predicate for $instruction proposed $ids', async ({ instruction, ids, inventory }) => {
+  const task = await fixture(instruction, false, [8, 9])
+  const scope = task.scope()
+  const ask = task.questions()
+  const { review, submit } = await task.check(ids, [], 'generate')
+  expect((await submit()).isError).toBe(true)
+  expect((await submit()).isError).toBe(true)
+  const direct = await task.direct(92)
+  if (inventory) {
+    expect(direct.isError).toBe(false)
+    expect(direct.value).toMatchObject({ put_sent: false, status: 'needs_inventory', required_fields: ['actions'] })
+  } else expect(direct.isError).toBe(true)
+  await expectCardWrites(task, [])
+  expect(scope.conditions?.include).toEqual({ source: scope.messageId, clause: 1 })
+  expect(review.actions).toBeUndefined()
+  expect(review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  expect(review.items).toMatchObject(ids.map(id => ({ storyboard_id: id, status: 'not_covered' })))
+  for (const item of review.items) expect(item.reason).toContain('回读完整分镜清单、剧本镜头与采用版本，逐卡核对原条件')
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it('MED-448 retains the filter through progress and restart, even for a proposed complement', async () => {
+  const task = await fixture('把第8集的夜景生成视频。', false, [8, 9])
+  const original = task.scope().messageId
+  await task.say('现在什么进度？')
+  await task.restart()
+  const ask = task.questions()
+  expect(task.scope().conditions?.include).toEqual({ source: original, clause: 1 })
+  const checked = await task.check([24], [92], 'fill_missing')
+  expect(checked.review.actions).toBeUndefined()
+  expect(checked.review.scope_recovery).toMatchObject({ reason: 'object_filter_unverified', grants_approval: false })
+  expect((await checked.submit()).isError).toBe(true)
+  expect((await task.direct(24)).isError).toBe(true)
+  await expectCardWrites(task, [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { instruction: '把第8集的两包都生成视频。', ids: [92, 24] },
+  { instruction: '把第8集的分镜都做成视频。', ids: [92, 24] },
+  { instruction: '把第8集的第二包生成视频。', ids: [24] },
+  { instruction: '请把第8集的两包都生成视频，剪辑我自己来，成片我来终审。', ids: [92, 24] },
+  { instruction: '把第8集委托你生成视频。', ids: [92, 24] },
+  { instruction: '请把第8集的分镜委托你做成视频。', ids: [92, 24] },
+  { instruction: '把第8集的第二包交给你来做视频。', ids: [24] },
+  { instruction: '请把第8集P2送去生成视频。', ids: [24] },
+  { instruction: '把第8集的分镜委托Muse生成视频。', ids: [92, 24] },
+  { instruction: '把第8集照常生成视频。', ids: [92, 24] },
+  { instruction: '把第8集的两包逐个生成视频。', ids: [92, 24] },
+  { instruction: '把第8集一次性生成视频。', ids: [92, 24] },
+  { instruction: '把第8集赶紧生成视频。', ids: [92, 24] },
+  { instruction: '把第8集的第二包单独生成视频。', ids: [24] },
+  { instruction: '把第8集的第二包作为视频生成。', ids: [24] },
+])('MED-448 keeps the exact bound operands payable once: $instruction', async ({ instruction, ids }) => {
+  const task = await fixture(instruction, false, [8, 9])
+  const ask = task.questions()
+  const wrong = await task.check(ids.length === 1 ? [92] : [192, 124], [], 'generate')
+  expect(wrong.review.actions).toBeUndefined()
+  expect((await wrong.submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+  const checked = await task.check(ids, [], 'generate')
+  expectCheckedCards(task, checked.review, ids)
+  expect((await checked.submit()).isError).toBe(false)
+  await expectCardWrites(task, ids)
+  await checked.submit()
+  await expectCardWrites(task, ids)
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([
+  { instruction: '把第8集的三包都生成视频。', status: 'not_covered', reason: 'inventory_unverified' },
+  { instruction: '把第8集的两包都生成视频，最多0.50元。', status: 'unavailable' },
+  { instruction: '把第8集的两包都生成视频，先给我看预览再提交。', status: 'not_covered', reason: 'scope_unresolved' },
+])('MED-448 does not bypass a count, spending limit or preview: $instruction', async ({ instruction, status, reason }) => {
+  const task = await fixture(instruction, false, [8, 9])
+  const ask = task.questions()
+  const { review, submit } = await task.check([92, 24], [], 'generate')
+  expect(review.actions).toBeUndefined()
+  expect(review.items).toMatchObject([{ status }, { status }])
+  expect(review.scope_recovery?.reason).toBe(reason)
+  expect((await submit()).isError).toBe(true)
+  expect((await submit()).isError).toBe(true)
+  await expectCardWrites(task, [])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each(['暂停制作。', '改为只看第8集预览，先别提交。', reassignedVideo, '把第8集的夜景生成视频。'])(
+  'MED-448 refuses the original keys after a new restriction and restart: %s', async (change) => {
+    const task = await fixture('把第8集的两包都生成视频。', false, [8, 9])
+    const checked = await task.check([92, 24], [], 'generate')
+    expectCheckedCards(task, checked.review, [92, 24])
+    await task.say(change)
+    await task.restart()
+    const ask = task.questions()
+    expect((await checked.submit()).isError).toBe(true)
+    const retry = await task.check([92, 24], [], 'generate')
+    expect(retry.review.actions).toBeUndefined()
+    expect((await retry.submit()).isError).toBe(true)
+    await expectCardWrites(task, [])
+    expect(ask).not.toHaveBeenCalled()
+  })
+
+it.each([
+  '第8集第一张，具体是P2，请生成视频。',
+  '第8集第1张，也就是P2，做成视频。',
+  '第8集第一张（P2），做成视频。',
+])('MED-418 reconciles the ordinal with the live pack after restart: %s', async (instruction) => {
+  const task = await reversedPair(instruction)
+  await task.restart()
+  const ask = task.questions()
+  const other = await task.check([92], [], 'generate')
+  expect(other.review.actions).toBeUndefined()
+  await other.submit()
+  await expectCardWrites(task, [])
+  const checked = await task.check([24], [], 'generate')
+  expectCheckedCards(task, checked.review, [24])
+  expect((await checked.submit()).isError).toBe(false)
+  await checked.submit()
+  await expectCardWrites(task, [24])
+  expect(ask).not.toHaveBeenCalled()
+})
+
+it.each([92, 24])('MED-418 neither half of a mismatched ordinal and label authorizes card %i', async (id) => {
+  const task = await reversedPair('第8集第一张，也就是P1，做成视频。')
+  const checked = await task.check([id], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each(['reorder', 'replacement', 'pause'])('MED-418 rejects a checked ordinal after %s, including its original key', async (change) => {
+  const task = await reversedPair('第8集第一张，具体是P2，请生成视频。')
+  const checked = await task.check([24], [], 'generate')
+  expectCheckedCards(task, checked.review, [24])
+  if (change === 'reorder') {
+    for (const row of task.rows) row.sortOrder = row.id === 92 ? 0 : 1
+  } else if (change === 'replacement') {
+    const first = task.rows.find(row => row.id === 24)
+    if (!first) throw new Error('Missing first card')
+    first.id = 59
+  } else {
+    await task.say('先暂停生成，等我确认再继续。')
+    await task.restart()
+  }
+  await checked.submit()
+  expect((await task.check([24], [], 'generate')).review.actions).toBeUndefined()
+  expect((await task.check([92], [], 'generate')).review.actions).toBeUndefined()
+  await expectCardWrites(task, [])
+})
+
+it('MED-418 accepts the exact live count once even when the batch is replayed', async () => {
+  const task = await fixture('第8集的两包都交给你制作视频。', false, [8])
+  const checked = await task.check([92, 24], [], 'generate')
+  expectCheckedCards(task, checked.review, [92, 24])
+  await expectCardWrites(task, [])
+  expect((await checked.submit()).isError).toBe(false)
+  await checked.submit()
+  await expectCardWrites(task, [92, 24])
+})
+
+it.each(['制作', '拍摄'])('MED-418 cannot submit two cards for a three-pack handoff: %s', async (verb) => {
+  const task = await fixture(`第8集的三包都交给你${verb}视频。`, false, [8])
+  const checked = await task.check([92, 24], [], 'generate')
+  expect(checked.review.actions).toBeUndefined()
+  await checked.submit()
+  await expectCardWrites(task, [])
+})
+
+it('MED-418 recomputes the counted remainder if a fourth card appears after check', async () => {
+  const task = await fixture('第8集除了第二包，其余两包拍成视频。', false, [8], true)
+  const checked = await task.check([92, 78])
+  expectCheckedCards(task, checked.review, [92, 78])
+  const last = task.rows.find(row => row.id === 78)
+  if (!last) throw new Error('Missing third card')
+  task.rows.push({ ...last, id: 59, sortOrder: 3, storyboardName: 'EP08-P4' })
+  await checked.submit()
+  const stale = await task.check([92, 78])
+  expect(stale.review.actions).toBeUndefined()
+  await stale.submit()
+  await expectCardWrites(task, [])
+})
+
+it.each([
+  { label: 'unverified night scene in an entire proposal', request: '把第8集的分镜卡夜景都生成视频。', proposed: [92, 24], paid: [] },
+  { label: 'unverified night scene in a one-card proposal', request: '把第8集的分镜卡夜景都生成视频。', proposed: [92], paid: [] },
+  { label: 'urgent unverified night scene', request: '把第8集的分镜卡抓紧夜景都生成视频。', proposed: [92, 24], paid: [] },
+  { label: 'unqualified cards', request: '把第8集的分镜卡都生成视频。', proposed: [92, 24], paid: [92, 24] },
+  { label: 'unqualified cards with separate final review', request: '把第8集的分镜卡全部做成视频，后面由我终审。',
+    proposed: [92, 24], paid: [92, 24] },
+  { label: 'review required before generation', request: '把第8集的分镜卡全部做成视频，先由我审片再生成。', proposed: [92, 24], paid: [] },
+  { label: 'verified kitten card', request: '把第8集的分镜卡有小猫的做成视频。', proposed: [24], paid: [24] },
+  { label: 'wrong card for the kitten condition', request: '把第8集的分镜卡有小猫的做成视频。', proposed: [92], paid: [] },
+  { label: 'a kitten attachment without original scene evidence', request: '把第8集的分镜卡有小猫的做成视频。',
+    proposed: [24], paid: [], adoptionOnly: true },
+])('MED-502 retains the original card condition through restart: $label', async ({ request, proposed, paid, adoptionOnly }) => {
+  const task = await fixture(request, false, [8, 9], false, adoptionOnly ? (rows) => {
+    const card = rows.find(row => row.id === 24)
+    if (!card || !('modelConfig' in card) || typeof card.modelConfig !== 'string') throw new Error('Expected the adopted image fixture')
+    card.modelConfig = card.modelConfig.replace('月夜树下，只有一只小猫，没有人物。', '月夜树下，风吹过草地。')
+  } : undefined)
+  const initial = task.scope()
+  const first = await task.check(proposed, [], 'generate')
+  await task.restart()
+  const ask = task.questions()
+  const restored = await task.check(proposed, [], 'generate')
+  const submitted = await first.submit()
+  const repeated = await first.submit()
+  const detail = JSON.stringify({ initial, first: first.review, restored: restored.review, errors: [submitted.isError, repeated.isError] })
+  expect(task.sent.toSorted(), detail).toEqual(paid.toSorted())
+  if (paid.length) {
+    expectCheckedCards(task, first.review, paid)
+    expect(restored.review.actions).toEqual(first.review.actions)
+    expect(submitted.isError).toBe(false)
+  } else {
+    expect(first.review.actions).toBeUndefined()
+    expect(restored.review.actions).toBeUndefined()
+    expect(submitted.isError).toBe(true)
+    expect(repeated.isError).toBe(true)
+  }
+  await expectCardWrites(task, paid)
+  expect(ask).not.toHaveBeenCalled()
 })

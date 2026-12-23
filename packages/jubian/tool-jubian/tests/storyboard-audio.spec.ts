@@ -202,6 +202,54 @@ it('uses the exact registered audio name already present in the prompt without a
   expect(writes()).toHaveLength(1)
 })
 
+const readCard = { method: 'GET', path: '/aigc/storyboard/1745324' }
+const readAsset = { method: 'GET', path: '/aigc/asset/77' }
+const missingName = 'New audio references require a nonempty fileName or materialName'
+
+it.each([
+  { label: 'omitted', edit: {}, detail: 'jubian_storyboard audio_preview requires prompt', reads: [readCard] },
+  { label: 'unmarked', edit: { prompt: basePrompt }, detail: missingName, reads: [readCard, readAsset] },
+  { label: 'conflicting', edit: { prompt: audioPrompt.replace(voice.fileName, '另一人') },
+    detail: missingName, reads: [readCard, readAsset] },
+])('never borrows a matching saved marker when the edit prompt is $label', async ({ edit, detail, reads }) => {
+  board.modelConfig = { ...model, prompt: audioPrompt, materialList: [image, voice] }
+  board.storyboardMaterialList = [image, voice]
+  const { fileName: _name, ...unnamed } = voice
+  await expect(storyboardAudioMethod(client, ledger, { method: 'audio_preview', project_dir: root,
+    script_id: 2708, storyboard_id: 1745324, audio_references: [{ ...unnamed, audio_asset_id: 77 }], ...edit }))
+    .rejects.toMatchObject({ code: 'INVALID_ARGUMENT', detail })
+  expect(calls).toEqual(reads)
+  expect(await readdir(root)).not.toContain('video_tasks')
+  expect(await ledger.records()).toEqual([])
+})
+
+it('freezes the revised marker, rechecks missing audio before claiming and only reads the card after claiming', async () => {
+  const previous = { ...voice, fileName: '旧录音' }
+  board.modelConfig = { ...model, prompt: audioPrompt.replace(voice.fileName, previous.fileName), materialList: [image, previous] }
+  board.storyboardMaterialList = [image, previous]
+  const { fileName: _name, ...unnamed } = voice
+  const plan = await preview([{ ...unnamed, audio_asset_id: 77 }], audioPrompt)
+  expect(plan).toMatchObject({ status: 'ready', paid_requests: 0, prompt: audioPrompt, before: [previous], after: [voice] })
+  const registered = assets
+  assets = new Map()
+  await expect(apply(plan)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED',
+    detail: 'Audio asset is missing or its URL differs from the reviewed reference' })
+  expect(calls).toEqual([readCard, readAsset, readAsset])
+  expect(await ledger.records()).toEqual([])
+  assets = registered
+  const applied = { status: 'applied', outcome: 'accepted', verified_readback: true, mismatched_fields: [], paid_requests: 0 }
+  expect(await apply(plan)).toMatchObject({ ...applied, replayed: false })
+  expect(board).toMatchObject({ isGenerate: 0, storyboardMaterialList: [image, voice],
+    modelConfig: { prompt: audioPrompt, materialList: [image, voice] } })
+  const claimed = await ledger.records()
+  expect(claimed).toMatchObject([{ method: 'storyboard_save', script_id: 2708, idempotency_key: plan.fingerprint,
+    request_sha256: plan.request_hash, outcome: 'accepted', quoted_amount: null, quote_unit: null }])
+  assets.delete(77)
+  expect(await apply(plan)).toMatchObject({ ...applied, replayed: true })
+  expect(calls.slice(3)).toEqual([readAsset, readCard, { method: 'PUT', path: '/aigc/storyboard', body: board }, readCard, readCard])
+  expect(await ledger.records()).toEqual(claimed)
+})
+
 it.each([
   { assetName: '另一位角色' }, { assetName: null }, { delFlag: undefined },
   { assetUrl: `${voice.materialUrl}?Expires=1` }, { assetName: '周海生\n声音' },

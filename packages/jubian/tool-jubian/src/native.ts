@@ -592,12 +592,17 @@ export async function videoCatalogue(client: JubianClient): Promise<unknown> {
 /** Compare a proposed shot with a fresh native read, without changing the board.
  * @param client - Project client.
  * @param target - Validated frozen target.
+ * @param checkQuote - Optional verification that the live price still agrees with the current preview.
+ * @param inspected - Reuse the native read for a same-call comparison with the full inventory.
  * @returns Whether the live preview has the same identity, project and full version.
  */
-export async function currentShotVersion(client: JubianClient, target: VideoPaymentTarget, checkQuote?: CheckVideoQuote): Promise<boolean> {
+export async function currentShotVersion(client: JubianClient, target: VideoPaymentTarget, checkQuote?: CheckVideoQuote,
+  inspected?: (row: Record<string, unknown>, parents: Record<string, unknown>[]) => void): Promise<boolean> {
   if (!target.storyboardId || !target.key) return false
-  const { preview: live } = await livePreview(client, target.storyboardId, new Date().toISOString(), checkQuote)
-  return live.scriptId === target.scriptId && live.storyboardId === target.storyboardId && live.idempotencyKey === target.key
+  const { preview: live, storyboard, assets } = await livePreview(client, target.storyboardId, new Date().toISOString(), checkQuote)
+  if (live.scriptId !== target.scriptId || live.storyboardId !== target.storyboardId || live.idempotencyKey !== target.key) return false
+  inspected?.(storyboard, assets)
+  return true
 }
 
 function selectionModel(catalogue: unknown, config: Record<string, unknown>, imageCount: number, emptyCard: boolean): SeedanceVideoModel {
@@ -646,8 +651,7 @@ export function assertStoryboardBindings(storyboard: Record<string, unknown>, mo
 /** Build a read-only preview, retaining the pure builder's package-authored validation details. */
 async function assertCurrentEstimate(ledger: JubianLedger, key: string, amount: string | undefined,
   estimate: ReturnType<typeof videoEstimate>) {
-  if (estimate && (centsOf(amount) ?? 0) >= estimate.cents) return
-  const changed = await increasedVideoEstimate(ledger.root, key, amount, () => estimate)
+  const changed = await increasedVideoEstimate(ledger.root, key, amount, estimate)
   if (changed) throw new JubianError('INVALID_ARGUMENT', changed.reason)
 }
 
@@ -675,7 +679,7 @@ async function livePreview(client: JubianClient, storyboardId: number, createdAt
     }
     const estimate = () => videoEstimate(preview, models, previewEpisode(preview.payload).episode)
     checkQuote?.(preview.idempotencyKey, estimate())
-    return { preview, estimate }
+    return { preview, estimate, storyboard, assets }
   }
   catch (error) {
     if (!(error instanceof JubianError) || error.code === 'INVALID_ARGUMENT'
@@ -1131,7 +1135,7 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => true | void):
         message: '本卡有对白，但未绑定任何声线参考。首包可作为取样来源；若同一角色还会在后续包说话，先核对首包实际声线并绑定同一角色的认可参考，再提交后续包。仅重复文字描述不能保证跨包同音色。' }
       : { status: 'voice_reference_present_unverified',
         message: '本卡有音频参考，仍须逐角色核对实际说话人、引用身份及生成后的听感；存在参考不保证同音色。' }
-    : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；如实际有对白，请人工核对。' }
+    : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；若原剧本本镜有对白，仅核对本镜说话人与声线。' }
   const assetReferenceReview = await reviewAssetReferences(binding.project_root, String(modelConfig.prompt),
     () => nativeEpisodeScope(preview.payload).episodeCount, preview)
   const preparedEstimate = estimate()
@@ -1884,7 +1888,16 @@ export async function occupiedVideoCards(client: JubianClient, ledger: JubianLed
   return occupied
 }
 
-/** Prove default rows have neither local exposure nor related platform orders. */
+/**
+ * Prove default rows have neither local exposure nor related platform orders.
+ * @param client - Provider client for read-only card and task checks.
+ * @param ledger - Local ledger used to rule out prior submission.
+ * @param scriptId - Independently bound provider project.
+ * @param rows - Candidate card identities and episode metadata.
+ * @param signal - Cancellation for the inventory checks.
+ * @param concurrency - Maximum simultaneous provider reads.
+ * @returns Whether every supplied card is an unused placeholder.
+ */
 export async function unusedCanvasPlaceholders(client: JubianClient, ledger: JubianLedger, scriptId: number,
   rows: readonly (NativeEpisodeScope & { id: number })[], signal: AbortSignal, concurrency: number): Promise<boolean> {
   const ids = new Set(rows.map(row => row.id))

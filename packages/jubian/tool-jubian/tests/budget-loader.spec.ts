@@ -15,7 +15,7 @@ import { fileURLToPath } from 'node:url'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as DramaSettings from '@deepseek-ai/dsh-drama-settings'
-import { JubianLedger, readProjectBudget } from '@deepseek-ai/dsh-jubian'
+import { JubianLedger, readProjectBudget, updateProjectBudget } from '@deepseek-ai/dsh-jubian'
 import Llm, { ToolCallId, createUserMessage } from '@deepseek-ai/dsh-llm'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -251,7 +251,8 @@ it('explains why keeping the project ceiling needs no repeated confirmation or u
 })
 
 const upscaleReviewCases = ['approved', 'declined', 'keep', 'cancelled', 'foreign-source', 'source-changed', 'price-changed',
-  'over-ceiling', 'existing-order', 'order-arrives', 'above-human-limit', 'wrong-human-project'] as const
+  'over-ceiling', 'existing-order', 'order-arrives', 'above-human-limit', 'wrong-human-project',
+  'stale-revision', 'pause-before-confirmation'] as const
 
 it.each(upscaleReviewCases)('reviews exact cloud HD sources once before registering their allowance: %s', async (mode) => {
   let asked = 0
@@ -279,6 +280,8 @@ it.each(upscaleReviewCases)('reviews exact cloud HD sources once before register
         resultList: [{ tosVideoUrl: 'https://fixture.invalid/source.mp4?signature=private-fixture' }] }] } })
     }
     if (method === 'GET' && path === '/model/charge/getSelectList') {
+      if (mode === 'pause-before-confirmation') agent.followup(createUserMessage({ source: { kind: 'user' },
+        content: [{ type: 'text', text: '先暂停，别买高清。' }] }))
       return Response.json({ code: 200, data: [{ id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT',
         unit: '元/条', unitPrice: asked && mode === 'price-changed' ? 1.25 : 1,
         videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0, frames: 31 }] }] })
@@ -303,7 +306,8 @@ it.each(upscaleReviewCases)('reviews exact cloud HD sources once before register
     return { answers: [{ id: question.id, selected: [mode === 'declined' ? '保留，不登记' : '同意这组选片和额度'] }] }
   })
   const update = { action: 'update_upscale_batch', script_id: 2708, project_dir: home, batch_id: 'selected-hd',
-    source_task_ids: [451], limit_cny: mode === 'over-ceiling' ? '0.50' : '3.00', expected_revision: before.revision }
+    source_task_ids: [451], limit_cny: mode === 'over-ceiling' ? '0.50' : '3.00',
+    expected_revision: mode === 'stale-revision' ? 'stale-budget-revision' : before.revision }
   const adapter = new MockAdapter([
     toolCallResponse('hd-set', 'jubian_budget', update),
     ...(['approved', 'declined'].includes(mode) ? [toolCallResponse('hd-repeat', 'jubian_budget', update)] : []),
@@ -337,6 +341,8 @@ it.each(upscaleReviewCases)('reviews exact cloud HD sources once before register
     } else if (mode !== 'cancelled') expect(set?.isError).toBe(true)
   }
   if (mode === 'declined') expect(results.at(-1)?.isError).toBe(true)
+  if (mode === 'stale-revision') expect(resultText).toContain('高清额度版本已变化')
+  if (mode === 'pause-before-confirmation') expect(resultText).toContain('用户指令已变更')
   expect(mutations).toEqual([])
   expect(await new JubianLedger({ root: ledgerRoot }).records()).toEqual([])
 })
@@ -430,6 +436,44 @@ it('asks the human to approve resolved episode IDs and keeps the existing projec
     kind: 'user-answer', reference: 'episode-budget-operator/approved-episode-budget',
     script_id: 2708, episode_ids: [401, 402], limit_cents: 10000,
   }] })
+  expect(await ledger.records()).toEqual([])
+})
+
+it('MED-434 does not display episode approval against a concurrently replaced budget revision', async () => {
+  const competingText = '确认将项目2708的项目总预算调为1000元。'
+  const competing = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: competingText }] })
+  const provider = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    expect(url.origin).toBe('https://revision-race.invalid')
+    expect(url.pathname).toBe('/aigc/episode/list')
+    expect(init?.method).toBe('GET')
+    await updateProjectBudget(ledger, { script_id: 2708, limit_cents: 100_000, expected_revision: before.revision,
+      authorization: { kind: 'user-message', reference: competing.id, text: competingText } })
+    return Response.json({ code: 200, data: { total: 1, rows: [{ id: 401, episodeCount: 11 }] } })
+  })
+  onTestFinished(() => { provider.mockRestore() })
+  const { ctx, home, ledgerRoot } = await budgetProjectFixture('https://revision-race.invalid', true)
+  await ctx.plugin(UserQuestionService)
+  const asked = vi.fn()
+  ctx.on('user-questions/request', asked)
+  const before = await ctx.jubianBudget.read(2708)
+  const ledger = new JubianLedger({ root: ledgerRoot, defaultLimitCents: () => seriesBudgetLimit(ctx) })
+  ctx.llm.registerAdapter(['mock'], new MockAdapter([toolCallResponse('revision-race', 'jubian_budget', {
+    action: 'update_episode_video', script_id: 2708, project_dir: home, limit_cny: '10.00',
+    expected_revision: before.revision, episode_ids: [401],
+  }), textResponse('本次先保留。')]))
+  const agent = await ctx.agentLoop.create(SessionId('episode-budget-race'), { provider: 'mock', model: 'mock' }, { cwd: home })
+  agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '请核对第11集的基础视频额度。' }] }))
+  await agent.whenIdle()
+  const result = agent.session.snapshotEvents().find(event => event.type === 'tool/result')
+  expect(result?.data.message.isError).toBe(true)
+  expect(JSON.stringify(result?.data.message.content)).toContain('Budget revision changed')
+  expect(asked).not.toHaveBeenCalled()
+  expect(provider).toHaveBeenCalledTimes(1)
+  const after = await ctx.jubianBudget.read(2708)
+  expect(after).toMatchObject({ source: 'project', limit_cents: 100_000 })
+  expect(after.episode_video_limits_cents ?? {}).toEqual({})
   expect(await ledger.records()).toEqual([])
 })
 
@@ -645,4 +689,88 @@ it.each(['mixed-currency', 'missing-currency'])
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(await ledger.records()).toEqual(before)
   } finally { fetch.mockRestore() }
+})
+
+it.each(['live', 'released'] as const)('MED-451 checks the original HD owner after the native catalogue read: %s', async (mode) => {
+  const origin = 'https://owner-release.invalid'
+  const calls: string[] = []
+  const original = 'https://source.invalid/original.mp4'
+  const key = 'original-hd-owner-release'
+  const task = { id: 701, scriptId: 2708, storyboardId: 401, episodeId: 44, episodeCount: 4,
+    taskType: 1, taskStatus: 'succeeded', taskName: 'EP04-P1' }
+  const lifecycle: { releaseOwner?: () => Promise<void>; released: boolean } = { released: false }
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input)
+    expect(url.origin).toBe(origin)
+    const method = init?.method ?? 'GET'
+    const path = url.pathname
+    const route = method + ' ' + path
+    calls.push(route)
+    let data: unknown
+    if (route === 'GET /admin/aigc/video/task/701') data = task
+    else if (route === 'GET /aigc/storyboard/401') data = { id: 401, scriptId: 2708, episodeId: 44, episodeCount: 4 }
+    else if (route === 'GET /admin/aigc/video/task/list') data = { total: 0, rows: [] }
+    else if (route === 'POST /admin/aigc/video/task/sub/list') {
+      if (typeof init?.body !== 'string') throw new Error('Expected an original task lookup')
+      expect(JSON.parse(init.body)).toEqual({ aigcVideoTaskId: 701 })
+      data = { total: 1, rows: [{ id: 801, scriptId: 2708, episodeId: 44, episodeCount: 4, storyboardId: 401,
+        aigcVideoTaskId: 701, taskStatus: 'succeeded', duration: 8, firstResultId: 901, parentResultId: 901,
+        resultList: [{ firstResultId: 901, taskType: 1, resultStatus: 'succeeded', tosVideoUrl: original }] }] }
+    } else if (route === 'GET /model/charge/getSelectList') {
+      expect(url.searchParams.get('taskType')).toBe('20')
+      if (mode === 'released' && !lifecycle.released) {
+        if (!lifecycle.releaseOwner) throw new Error('Missing actual live owner release')
+        await lifecycle.releaseOwner()
+        lifecycle.released = true
+      }
+      data = [{ id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', unitPrice: 1, unit: '元/条',
+        videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0, frames: 31 }] }]
+    } else if (route === 'POST /aigc/storyboard/hdConversion') {
+      expect(mode).toBe('live')
+      if (typeof init?.body !== 'string') throw new Error('Expected a simulated HD write')
+      expect(JSON.parse(init.body)).toMatchObject({ scriptId: 2708, episodeId: 44, firstResultId: 901,
+        parentResultId: 901, videoUrl: original, taskType: 20 })
+      data = 1007
+    } else throw new Error('Unexpected provider call: ' + route)
+    return Response.json({ code: 200, data })
+  })
+  onTestFinished(() => { fetch.mockRestore() })
+  const { ctx, home, ledgerRoot } = await budgetProjectFixture(origin, true)
+  ctx.llm.registerAdapter(['mock'], new MockAdapter([textResponse('保留原片与原任务。')]))
+  const owner = await ctx.agents.create({ sessionId: SessionId('451-original-hd'), agentOptions: { provider: 'mock', model: 'mock' },
+    meta: { cwd: home } })
+  lifecycle.releaseOwner = async () => {
+    expect(ctx.agents.get(owner.agent.id)).toBe(owner.agent)
+    await owner.dispose()
+    expect(ctx.agents.get(owner.agent.id)).toBeUndefined()
+  }
+  onTestFinished(async () => { if (ctx.agents.get(owner.agent.id) === owner.agent) await owner.dispose() })
+  owner.agent.followup(createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '把第4集原任务701的原结果901转高清。' }] }))
+  await owner.agent.whenIdle()
+  const invoke = (label: string) => executeToolFixture(ctx, { callId: ToolCallId(label), name: 'jubian_video', agent: owner.agent,
+    arguments: { method: 'upscale', script_id: 2708, task_id: 701, upscale_provider: 'jubian', idempotency_key: key },
+    signal: new AbortController().signal })
+  const result = await invoke('451-original-hd')
+  const ledger = new JubianLedger({ root: ledgerRoot })
+  expect(calls).toContain('GET /model/charge/getSelectList')
+  expect(calls.filter(route => route === 'POST /admin/aigc/video/task/sub/list').length).toBeGreaterThan(1)
+  if (mode === 'released') {
+    expect(lifecycle.released).toBe(true)
+    expect(result.isError, JSON.stringify(result.content)).toBe(true)
+    expect(JSON.stringify(result.content)).toContain('高清委托或项目已有变化')
+    expect(calls).not.toContain('POST /aigc/storyboard/hdConversion')
+    expect(await ledger.records()).toEqual([])
+  } else {
+    expect(result.isError, JSON.stringify(result.content)).toBe(false)
+    expect(result.value).toMatchObject({ replayed: false, outcome: 'accepted', accepted_task_id: '1007' })
+    const replay = await invoke('451-original-hd-replay')
+    expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+    expect(replay.value).toMatchObject({ replayed: true, outcome: 'accepted', accepted_task_id: null })
+    expect(calls.filter(route => route === 'POST /aigc/storyboard/hdConversion')).toHaveLength(1)
+    const records = await ledger.records()
+    expect(records).toMatchObject([{ idempotency_key: key, method: 'video_upscale', outcome: 'accepted',
+      quoted_amount: '1.00', quote_unit: 'CNY' }])
+    expect(records).toHaveLength(1)
+  }
 })

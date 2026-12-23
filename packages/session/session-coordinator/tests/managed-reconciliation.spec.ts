@@ -83,6 +83,56 @@ it('discards a snapshot if the owner pauses during the read', async () => {
   expect(routingTask(task).warnings?.join('')).toContain('unverified')
 })
 
+it.each(['owner', 'worker', 'reader unavailable', 'already queued owner input'] as const)(
+  'does not reuse a managed receipt on %s', async (scenario) => {
+    const test = await assigned()
+    const { ledger } = await managedReceiptFixture(test.ctx, test.worker, test.root, 'accepted')
+    const before = await ledger.records()
+    const pause = test.say('保留原单，等我重新核对，不要重投。')
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const read = vi.fn(async () => {
+      entered.resolve(undefined)
+      await release.promise
+      if (scenario === 'reader unavailable') throw new Error('fixture receipt read interrupted')
+      return 'succeeded' as const
+    })
+    test.ctx.provide('jubianManagedVideoReceipt', read)
+    const transport = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('unexpected network'))
+    onTestFinished(() => { transport.mockRestore() })
+    if (scenario === 'already queued owner input') test.main.send(pause, 'next-turn', false)
+    const pending = test.service.reconcile(test.main, test.request)
+    try {
+      if (scenario !== 'already queued owner input') await entered.promise
+      if (scenario === 'owner' || scenario === 'worker') {
+        const subject = scenario === 'owner' ? test.main : test.worker
+        subject.send(pause, 'next-turn', false)
+        expect(subject.inbox.nextTurn.map(message => message.id)).toContain(pause.id)
+      }
+      release.resolve(undefined)
+      if (scenario === 'worker') {
+        await expect(pending).rejects.toThrow('Worker changed or became busy after reconciliation intent was saved')
+      } else await pending
+      const next = test.service.list(test.main.id).find(task => task.id === test.request.taskId)
+      if (next === undefined) throw new Error('Original task no longer exists')
+      expect(routingTask(next).warnings?.join('')).toContain('托管快照（unverified）')
+      expect(routingTask(next).warnings?.join('')).not.toContain('托管快照（succeeded）')
+      expect(latest(next).reconciliation?.humanMessageId).toBe(next.attempts[0]?.messageId)
+      if (scenario === 'worker') {
+        expect(latest(next).status).toBe('interrupted')
+        const history = await test.ctx.sessionQuery.readSession(test.worker.id)
+        expect(history.events.some(event => event.type === 'user/message' && event.data.id === latest(next).briefId)).toBe(false)
+      }
+      await test.service.reconcile(test.main, test.request)
+      expect(read).toHaveBeenCalledTimes(scenario === 'already queued owner input' ? 0 : 1)
+      expect(await ledger.records()).toEqual(before)
+      expect(transport).not.toHaveBeenCalled()
+    } finally {
+      release.resolve(undefined)
+    }
+  },
+)
+
 it.each(['no-watch', 'multiple', 'new-input', 'foreign-main'])('does not consult a watch for %s', async (scenario) => {
   const test = await assigned()
   const read = vi.fn(async () => 'succeeded' as const)

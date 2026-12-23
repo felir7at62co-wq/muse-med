@@ -397,6 +397,7 @@ interface ToolOutputMap {
       };
     };
     activation: "armed" | "disarmed";
+    next_work?: string;
     wait?: {
       reason: string;
       message: string;

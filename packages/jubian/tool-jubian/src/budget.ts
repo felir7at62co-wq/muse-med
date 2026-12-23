@@ -108,7 +108,7 @@ export function upscaleBudgetReviewInstruction(messages: readonly Message[], scr
   if ([...text.matchAll(/(?:项目|script[_ ]?id|project)\s*[#：:=]?\s*(\d+)/giu)].some(match => Number(match[1]) !== scriptId)) return
   const limits = [...approvedAmounts(text, false), ...[...text.matchAll(
     /(?:最多|最高|不超过|\bat most\b)\s*(\d+(?:\.\d{1,2})?)\s*(?:元|CNY|yuan)/giu,
-  )].flatMap(([, amount]) => amount === undefined ? [] : [budgetCents(amount)])]
+  )].map(match => budgetCents(match.slice(1).join('')))]
   if (limits.some(limit => cents > limit)) return
   return latest.id
 }

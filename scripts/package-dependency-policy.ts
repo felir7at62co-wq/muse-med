@@ -104,7 +104,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'episodeNumber', 'manuscriptEpisodeIndex', 'extractTosUploadConfig', 'findFolder', 'findFolderById', 'imageCandidates',
     'isExplicitUnusedSubject', 'isHappyWan480p', 'isRelatedTaskCandidate',
     'matchesNativeEpisode', 'nativeEpisodeScope', 'nativeModelSignature', 'nativeResultUrls', 'needsUpscale', 'normalizedPrompt',
-    'readAssetList', 'readAssetPage',
+    'parseMediaOrigin', 'readAssetList', 'readAssetPage',
     'readBindableManuscripts', 'readCreatedProjectId', 'readEpisodes', 'readFolderTree', 'readGeneratedImage', 'readImageDisplayPrice',
     'readImageGeneration', 'readManuscriptDetail', 'readManuscriptFile', 'readManuscriptProjectCheck', 'readManuscriptTagOptions',
     'readMaterialList', 'readModels', 'readProjectDetail', 'readProjectShareDepartments', 'readProjectSharePage', 'readProjectShareUsers',

@@ -1,6 +1,10 @@
 /** Keep verified provider positions separate from unordered, episode-local card identities. */
+import { join } from 'node:path'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
-import { nativeEpisodeScope, stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
+import { assertImageReferenceConsistency, nativeEpisodeScope, readAssetPage, readStoryboard, stableSha256, storyboardMaterials,
+  submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
+import { z } from 'zod'
+import { readEpisodeBytes } from './episode-delivery.ts'
 import { inventoryVideoPack, physicalShots } from './native.ts'
 import { productionRows } from './project-inventory.ts'
 import type { VideoPaymentTarget } from './video-intent.ts'
@@ -63,7 +67,11 @@ function explicitlyEmptyAcross(row: unknown, model: unknown): boolean {
     && (row !== undefined || model !== undefined)
 }
 
-/** Recognize the provider's default empty row, pending independent order checks. */
+/**
+ * Recognize the provider's default empty row, pending independent order checks.
+ * @param row - Candidate provider storyboard record.
+ * @returns Whether the record still represents an empty default slot.
+ */
 export function defaultCanvasPlaceholder(row: Record<string, unknown>): boolean {
   const position = typeof row.storyboardName === 'string' ? /^分镜([1-9]\d*)$/u.exec(row.storyboardName)?.[1] : undefined
   const order = inventoryInteger(row.sortOrder)
@@ -164,12 +172,162 @@ function tiedCardLabels(cards: readonly Record<string, unknown>[], episode: numb
   return Object.freeze(labels)
 }
 
-export function existingCardVersion(row: Record<string, unknown>) {
+/**
+ * Compute a version witness for an authored card using its order, model, materials and script references.
+ * @param row - Provider storyboard record to inspect.
+ * @returns The version witness when the record has all required evidence.
+ */
+export function existingCardVersion(row: Record<string, unknown>): string | undefined {
   const order = inventoryInteger(row.sortOrder, 0)
   if (order === undefined || !authoredCard(row) || typeof row.modelConfig !== 'string' || !Array.isArray(row.storyboardMaterialList)) return
   const model: unknown = JSON.parse(row.modelConfig)
   return stableSha256(submissionSemantics({ order, model, materials: row.storyboardMaterialList,
     prompt: row.prompt ?? null, scriptUrl: row.scriptUrl ?? null }))
+}
+
+type BoardRow = Record<string, unknown>
+
+function cardStamp(row: BoardRow) {
+  const version = existingCardVersion(row)
+  if (version) return stableSha256([row.scriptId, row.episodeCount, row.episodeId, row.storyboardName, version])
+}
+
+const nameKey = (name: string) => name.normalize('NFKC').replace(/\s/gu, '').toLowerCase()
+const namedItem = z.object({ name: z.string().trim().min(1), aliases: z.array(z.string().trim().min(1)).optional(),
+  character_id: z.string().optional() })
+const localNames = z.object({ script_id: z.number().optional(), jubian_script_id: z.number().optional(),
+  items: z.array(namedItem) })
+const localProject = z.object({ jubian_script_id: z.union([z.number(), z.string().regex(/^\d+$/u)]),
+  project_bible: z.object({ characters: z.array(namedItem).optional() }).optional() })
+
+async function ambiguousNames(cwd: string, script: number, keys: Set<string>, prompts: string[], signal: AbortSignal) {
+  const bytes = await readEpisodeBytes(join(cwd, 'assets_manifest.json'), 2 * 1024 * 1024, signal)
+  const manifest = bytes && localNames.parse(JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, '')))
+  if (manifest && [manifest.script_id, manifest.jubian_script_id].some(id => id !== undefined && id !== script)) return true
+  const config = await readEpisodeBytes(join(cwd, 'project_config.json'), 1024 * 1024, signal)
+  const project = config && localProject.parse(JSON.parse(config.toString('utf8').replace(/^\uFEFF/u, '')))
+  if (!project || Number(project.jubian_script_id) !== script) return true
+  const characters = project.project_bible?.characters ?? []
+  const text = prompts.map(nameKey).join('\n')
+  const relevant = (key: string) => keys.has(key) || text.includes(key)
+  const byGroup = new Map<string, string>(), byName = new Map<string, string>()
+  for (const entry of [...characters, ...manifest?.items ?? []]) {
+    const primary = nameKey(entry.name)
+    if (entry.aliases?.map(nameKey).some(key => key !== primary && relevant(key))) return true
+    const group = entry.character_id
+    if (!group || !relevant(primary)) continue
+    if (byGroup.has(group) && byGroup.get(group) !== primary || byName.has(primary) && byName.get(primary) !== group) return true
+    byGroup.set(group, primary)
+    byName.set(primary, group)
+  }
+  return false
+}
+
+function sameParent(parent: unknown, asset: BoardRow, script: number) {
+  const identity = readAssetPage(parent)
+  if (identity.asset_id !== asset.assetId || identity.name !== asset.assetName
+    || !parent || typeof parent !== 'object' || !('scriptId' in parent) || parent.scriptId !== script
+    || 'name' in parent && parent.name !== identity.name || 'url' in parent && parent.url !== asset.assetUrl) return false
+  return 'assetUrl' in parent ? parent.assetUrl === asset.assetUrl : 'url' in parent
+}
+
+/**
+ * Bind the complete episode and adopted images independently of proposed previews.
+ * @param client - Project transport.
+ * @param scope - Original owner, project, request and episode.
+ * @param limits - Existing paging and read concurrency limits.
+ * @param signal - Cancellation of this operation.
+ * @param review - Initial checkpoint, or live inventory and the native card read for this preflight.
+ * @returns The original evidence and its version, or no trustworthy inventory.
+ */
+export async function readObjectBoard(client: JubianClient,
+  scope: { script: number; episode: number; label: string; cwd: string; exclude?: true },
+  limits: { pageSize: number; pageLimit: number; concurrency: number }, signal: AbortSignal,
+  review?: { checkpoint: (version: string, rows: BoardRow[]) => Promise<boolean>; adopted: (digest: string) => boolean }
+    | { rows: BoardRow[]; selected: BoardRow | undefined; parents: BoardRow[] }) {
+  const { script, episode, label } = scope
+  const { pageSize, pageLimit, concurrency } = limits
+  const rows = review && 'rows' in review ? review.rows : await productionRows(client, script, 'storyboard', pageSize, pageLimit, signal)
+  const ids = orderedCards(rows, script, episode)
+  if (!ids) return
+  const indexed = new Map(rows.map(row => [Number(row.id), row]))
+  const cards = []
+  const names = new Set([label])
+  for (const id of ids) {
+    const row = indexed.get(id)
+    const stamp = row && cardStamp(row)
+    if (!row || !stamp) return
+    const { model_config: model } = readStoryboard(row, id)
+    if (typeof model.prompt !== 'string' || row.prompt && row.prompt !== model.prompt) return
+    assertImageReferenceConsistency(row)
+    const { materials } = storyboardMaterials(row)
+    for (const binding of materials) {
+      if (binding.materialType === 'image' && typeof binding.fileName === 'string') names.add(binding.fileName)
+    }
+    cards.push({ id, stamp, prompt: model.prompt, materials })
+  }
+  const version = stableSha256([scope, cards.map(({ id, stamp }) => [id, stamp])])
+  if (review && 'checkpoint' in review && !await review.checkpoint(version, rows)) return
+  const keys = new Set([...names].map(nameKey))
+  const prompts = cards.map(card => card.prompt)
+  const initial = review && 'checkpoint' in review
+  if (keys.size !== names.size || prompts.some(prompt => !prompt.includes(label) && nameKey(prompt).includes(nameKey(label)))
+    || initial && await ambiguousNames(scope.cwd, script, keys, prompts, signal)) return
+  if (scope.exclude || review && 'rows' in review) {
+    const selected = review && 'rows' in review ? review.selected : undefined
+    for (let start = 0; start < cards.length; start += concurrency) {
+      const checks = await Promise.all(cards.slice(start, start + concurrency).map(async ({ id, stamp }) => {
+        if (selected?.id === id) return cardStamp(selected) === stamp
+        const detail = await client.request({ method: 'GET', path: '/aigc/storyboard/' + String(id), signal })
+        return cardStamp(readStoryboard(detail.data, id).snapshot) === stamp
+      }))
+      if (checks.includes(false)) return
+    }
+  }
+  const assets = await productionRows(client, script, 'material', pageSize, pageLimit, signal, true)
+  const adopted = new Map<string, BoardRow>()
+  const parents = new Set<number>()
+  const identities = new Set<unknown>()
+  const urls = new Set<unknown>()
+  for (const asset of assets) {
+    if (typeof asset.assetName !== 'string' || !keys.has(nameKey(asset.assetName))) continue
+    const parent = inventoryInteger(asset.assetId)
+    if (!parent || !names.has(asset.assetName) || adopted.has(asset.assetName) || parents.has(parent)
+      || identities.has(asset.hsAssetId) || urls.has(asset.assetUrl)
+      || asset.scriptId !== script || asset.hsAssetStatus !== 'Active' || asset.isUsed !== 1) return
+    adopted.set(asset.assetName, asset)
+    parents.add(parent)
+    identities.add(asset.hsAssetId)
+    urls.add(asset.assetUrl)
+  }
+  if (assets.some(asset => (parents.has(Number(asset.assetId)) || identities.has(asset.hsAssetId) || urls.has(asset.assetUrl))
+    && (typeof asset.assetName !== 'string' || adopted.get(asset.assetName) !== asset))) return
+  const versions = []
+  for (const { materials } of cards) {
+    for (const binding of materials) {
+      if (binding.materialType === 'audio') continue
+      if (binding.materialType !== 'image' || typeof binding.fileName !== 'string') return
+      const asset = adopted.get(binding.fileName)
+      if (!asset || asset.assetId !== binding.materialAssetId
+        || [binding.assetName, binding.materialName].some(name => name !== undefined && name !== binding.fileName)
+        || !asset.hsAssetId || asset.hsAssetId !== binding.assetId || !asset.assetUrl || asset.assetUrl !== binding.materialUrl) return
+      versions.push(asset.id)
+    }
+  }
+  const digest = stableSha256([version, versions, adopted.get(label)?.id ?? null])
+  if (review && 'adopted' in review && !review.adopted(digest)) return
+  const inspected = new Map(review && 'parents' in review ? review.parents.map(row => [row.id, row]) : [])
+  const references = [...adopted.values()]
+  for (let start = 0; start < references.length; start += concurrency) {
+    const checked = await Promise.all(references.slice(start, start + concurrency).map(async (asset) => {
+      const parent = inspected.get(asset.assetId)
+        ?? (await client.request({ method: 'GET', path: '/aigc/asset/' + String(asset.assetId), signal })).data
+      return sameParent(parent, asset, script)
+    }))
+    if (checked.includes(false)) return
+  }
+  if (!initial && await ambiguousNames(scope.cwd, script, keys, prompts, signal)) return
+  return { cards, named: adopted.has(label), digest }
 }
 
 function existingCardLabels(cards: readonly Record<string, unknown>[], episode: number, count: number) {
@@ -202,13 +360,28 @@ function existingCardLabels(cards: readonly Record<string, unknown>[], episode: 
  * @throws If pagination or project-wide identity is ambiguous. Ineligible episodes have no entry.
  */
 export async function readUnpositionedEpisodes(client: JubianClient, scriptId: number,
-  pageSize: number, pageLimit: number, signal?: AbortSignal) {
+  pageSize: number, pageLimit: number, signal?: AbortSignal): Promise<ReturnType<typeof unpositionedEpisodes>> {
   if (!Number.isSafeInteger(scriptId) || scriptId < 1) throw new Error('Invalid storyboard project identity')
   return unpositionedEpisodes(await productionRows(client, scriptId, 'storyboard', pageSize, pageLimit, signal), scriptId)
 }
 
+/**
+ * Build verified per-episode card membership from complete provider inventory.
+ * @param rows - Provider storyboard rows for the bound project.
+ * @param scriptId - Provider project identifier every row must match.
+ * @param existing - Optional episode and expected authored-card count for the existing-card path.
+ * @returns The project inventory with only eligible, unambiguous episodes indexed by their episode number.
+ */
 export function unpositionedEpisodes(rows: readonly Record<string, unknown>[], scriptId: number,
-  existing?: { episode: number; count: number }) {
+  existing?: { episode: number; count: number }): {
+  readonly scriptId: number
+  readonly total: number
+  readonly episodes: Readonly<Record<number, {
+    readonly episodeId: number
+    readonly labels: Readonly<Record<number, string>>
+    readonly versions?: Readonly<Record<number, string>>
+  }>>
+} {
   if (!Number.isSafeInteger(scriptId) || scriptId < 1) throw new Error('Invalid storyboard project identity')
   const groups = new Map<number, { episodeId: number; cards: Record<string, unknown>[] }>()
   const numbers = new Map<number, number>()

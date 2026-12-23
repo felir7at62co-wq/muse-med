@@ -579,7 +579,7 @@ describe('goal tool state transitions', () => {
       expect(reads).toHaveLength(mode === 'new-owner-before-block' || mode === 'unreadable' ? 1 : 0)
     })
 
-  it.each(['preserved', 'unproved', 'peer', 'paused', 'interrupted', 'other-goal', 'same-time'] as const)(
+  it.each(['preserved', 'unproved', 'source-error', 'peer', 'paused', 'interrupted', 'other-goal', 'same-time'] as const)(
     'MED-247 reads the original blocked turn after a verified supplementary message: %s', async (mode) => {
       const { ctx, root } = await harness()
       const initial = openTurn(root, { kind: 'user' }, 'Make the original selection.')
@@ -609,7 +609,10 @@ describe('goal tool state transitions', () => {
       })
       ctx.provide('goalReadProgressNote', read)
       ctx.provide('goalLocalReadHandoff', recover)
-      ctx.provide('goalReadObservationSource', () => mode === 'unproved' ? undefined : original.data.id)
+      ctx.provide('goalReadObservationSource', () => {
+        if (mode === 'source-error') throw new Error('Unavailable owner history')
+        return mode === 'unproved' ? undefined : original.data.id
+      })
       openTurn(root, { kind: 'goal', goalId: active.id, revision: active.revision, round: active.roundsStarted + 1 })
       const before = ctx.goals.get(root.agent)
       const events = root.session.snapshotEvents()

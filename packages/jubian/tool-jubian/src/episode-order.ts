@@ -38,12 +38,14 @@ export const productionDispatch = new RegExp(
 export const productionDestination = /^(?:出去|去)?(?:到|进|给|至|往|去|上|入(?=(?:视频)?生成队列))(?:剧变|(?=(?:视频)?生成队列))/u
 /** A statement that source material is ready, independent of any instruction to submit. */
 export const preparedMaterialState = /(?:已(?:经)?|都|早已)*(?:做|写|备|准备|建|排)好(?:了)?/u
+/** Recognizes production material references used when separating media work from video submission. */
 export const productionMaterial = /(?:按照?|照|根据|沿用|用|拿)(?:现在|现成|已有|现有|原来|当前|原)?的?(?:剧本|脚本|分镜卡片?|分镜(?!头))(?:的?顺序)?/gu
 /** Directional endings that may follow an already recognized video task. */
 export const productionTaskDirection = /^(?:上去|出去|进去|过去)(?=$|吧|即可|就行|就好)/u
 /** A closing phrase that limits a request to the action already stated. */
 export const requestSufficiency = /(?:就(?:好|行|成|够|可以)|(?:即|便)可)了?[吧啦呀啊]?[。!]?$/u
 
+/** Recognizes instructions that separate the production action from the surrounding work. */
 export const separatedProduction = /分(?:开|别)/u
 
 const objectFrameToken = new RegExp([

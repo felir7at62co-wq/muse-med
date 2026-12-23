@@ -218,6 +218,7 @@ export function parseTimelineDelivery(
  * @param defaultVisual - Deployment visual used when no project style is specified, or always when enforced.
  * @param enforceSubtitleVisual - Ignore project subtitle styles without changing their persisted configuration.
  * @param outputGeometry - Actual selected timeline geometry when this differs from the project geometry.
+ * @param purpose - Whether to resolve full delivery settings or subtitle-timing settings.
  * @returns Validated settings from project_config.json.project_bible, or legacy defaults.
  */
 export async function readProjectDelivery(

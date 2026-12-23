@@ -6,6 +6,7 @@ import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-a
 import { z } from 'zod'
 import { budgetCents } from './budget.ts'
 import type { BoardMatch } from './board-intent.ts'
+import type { VideoPaymentTarget } from './video-intent.ts'
 import { previewEpisode, type FrozenBatchItem } from './native.ts'
 import { operatorBoundary, type operatorEvidence } from './operator-boundary.ts'
 import { estimatedCostReservation } from './write.ts'
@@ -48,7 +49,16 @@ function invalid(detail: string): never {
   throw new JubianError('INVALID_ARGUMENT', detail + ' 请保留原键，先查原单，再按当前指令和原预览重新核对 check_video_scope。')
 }
 
-export function videoOrderContext(path: string) {
+/**
+ * Manage a local witness for the currently recorded video order scope.
+ * @param path - Local witness file owned by this order context.
+ * @returns Operations to read, invalidate and assert the witness remains current.
+ */
+export function videoOrderContext(path: string): {
+  read: () => Promise<string | undefined>
+  invalidate(): Promise<void>
+  assertCurrent(previous: string | undefined): Promise<void>
+} {
   let pending: Promise<void> | undefined
   const read = async () => {
     const write = pending
@@ -111,6 +121,7 @@ function previewOrientation(raw: unknown) {
 
 interface CheckedVideoPlan {
   checkQuote?: CheckVideoQuote
+  object?: NonNullable<VideoPaymentTarget['checkedAction']>['object']
   selected: FrozenBatchItem[]
   actions: z.infer<typeof proposal> & { checked_ref: string }
   match?: BoardMatch
@@ -143,12 +154,14 @@ function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.i
  * @param boundary - Host-projected terms of the original operator event, including any earlier preparation.
  * @param evidence - Host-only source locations for the effective turn. Locations never widen a boundary.
  * @param match - Optional private proof from the complete live board and original request.
+ * @param orderContext - Optional frozen order witness checked against the current scope.
+ * @param object - Host-only identification of the proposed original card.
  * @returns Checked subset and a deterministic change detector, never a payment grant.
  */
 export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[], source: readonly [string, string], submitting: boolean,
   loadOccupied: (included: FrozenBatchItem[]) => Promise<ReadonlySet<number>>,
   boundary?: z.infer<typeof operatorBoundary>, evidence?: z.infer<typeof operatorEvidence>, match?: BoardMatch,
-  orderContext?: string): Promise<CheckedVideoPlan> {
+  orderContext?: string, object?: CheckedVideoPlan['object']): Promise<CheckedVideoPlan> {
   const parsed = proposal.safeParse(raw)
   if (!parsed.success) invalid('操作提案字段不完整或不支持。')
   const { operation, script_id, include, exclude = [], max_cents, checked_ref } = parsed.data
@@ -167,10 +180,14 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     }
   }
   const included = cards.filter(({ preview }) => requested.has(preview.storyboardId))
-  const occupied = operation === 'fill_missing' && !submitting ? await loadOccupied(included) : new Set<number>()
+  const occupied = (operation === 'fill_missing' || object) && !submitting ? await loadOccupied(included) : new Set<number>()
   const selected = included.filter(({ preview }) => !occupied.has(preview.storyboardId))
   const ids = selected.map(item => item.preview.storyboardId)
-  const omitted = [...exclude, ...include.filter(card => occupied.has(card))]
+  const excluded = object?.excluded
+  if (excluded && exclude.length && (excluded.length !== blocked.size || excluded.some(id => !blocked.has(id)))) {
+    invalid('排除提案与本轮原卡核验不一致。保留原预览、原键和原报价，按原委托重新免费核对。')
+  }
+  const omitted = [...excluded ?? exclude, ...include.filter(card => occupied.has(card))]
   const derived = evidence?.source === source[1] ? evidence.relations : undefined
   const terms = boundary ?? derived ?? match?.boundary
   const scope = terms && operatorBoundary.parse(terms)
@@ -197,16 +214,20 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     }
     invalid(detail)
   }
-  const links = refs && evidence?.source === source[1] && (derived || !evidence.missing.length)
+  const links = refs && evidence?.source === source[1] && (derived || !evidence.missing.length || scope.exclusion && excluded)
     ? locateActions(evidence, scope, refs) : undefined
   if (parsed.data.evidence_refs && JSON.stringify(parsed.data.evidence_refs) !== JSON.stringify(links)) {
     invalid('动作与对象没有对应当前用户事件，不能用旧引用或局部原话代替本轮要求。' + staleReference)
   }
+  const menuPrices = match?.completeInput && match.boundary.menuReferenceSeq !== undefined
+    ? new Map<string, number>() : undefined
   let total = 0
   const facts = selected.map((item) => {
     const quote = estimatedCostReservation(item)
     if (!quote) return
-    total += budgetCents(quote.amount)
+    const cents = budgetCents(quote.amount)
+    total += cents
+    menuPrices?.set(item.idempotency_key, cents)
     return [item.preview_path, item.idempotency_key, quote.amount, item.estimate_basis]
   })
   if (!Number.isSafeInteger(total) || max_cents !== undefined && total > max_cents) {
@@ -223,6 +244,7 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts, scope,
     ...(match ? [match.inventory] : []), ...(match?.placeholders ? [match.placeholders] : []),
     ...(match?.collection ? [match.collection] : []),
+    ...(object ? [object.digest] : []),
     ...(orderContext === undefined ? [] : [{ orderContext }])])).digest('hex')
   if (submitting && !checked_ref || checked_ref && checked_ref !== fingerprint) {
     const changed = orderContext === undefined ? '' : '结算配置或提案已变动，先免费重新核对。'
@@ -230,20 +252,15 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
   }
   let checkQuote: CheckVideoQuote | undefined
   if (match?.priceLink !== undefined) checkQuote = checkedQuote(match.priceLink, match.receiptCards, selected)
-  else if (match?.completeInput && match.boundary.menuReferenceSeq !== undefined) {
-    const quotes = new Map<string, number>()
-    for (const item of selected) {
-      const quote = estimatedCostReservation(item)
-      if (!quote) throw new VideoEstimateRequired()
-      quotes.set(item.idempotency_key, budgetCents(quote.amount))
-    }
+  else if (menuPrices) {
     checkQuote = (key, current) => {
-      if (!current || quotes.get(key) !== current.cents) {
+      if (!current || menuPrices.get(key) !== current.cents) {
         throw new VideoQuoteMismatch('INVALID_ARGUMENT', '整集原卡的当前目录估价与本次提案不一致。保留原键，先免费核对同规格报价。')
       }
     }
   }
-  return { selected, actions: { ...binding, checked_ref: fingerprint }, ...(match ? { match } : {}), ...(checkQuote ? { checkQuote } : {}) }
+  return { selected, actions: { ...binding, checked_ref: fingerprint }, ...(match ? { match } : {}),
+    ...(object ? { object } : {}), ...(checkQuote ? { checkQuote } : {}) }
 }
 
 /**

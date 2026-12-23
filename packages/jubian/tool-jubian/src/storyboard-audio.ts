@@ -115,13 +115,13 @@ function readbackSnapshot(board: Row, expected: Row): Row {
   return result
 }
 async function verifyBindings(client: JubianClient, scriptId: number, bindings: AudioBinding[],
-  warnings: Set<string>, previewAudio?: Row[], prompt?: string): Promise<void> {
+  warnings: Set<string>, preview?: { audio: Row[]; prompt: string }): Promise<void> {
   for (const binding of bindings) {
     const asset = await getAudioAsset(client, scriptId, binding.asset_id)
     if (asset === null || !sameAudioSource(asset.url, binding.url)) refuse('Audio asset is missing or its URL differs from the reviewed reference')
-    const material = previewAudio?.find(row => row.materialKey === binding.material_key)
-    if (material && material.fileName === undefined) {
-      const label = markers(prompt ?? '').find(marker => marker.key === binding.material_key)?.name
+    const material = preview?.audio.find(row => row.materialKey === binding.material_key)
+    if (preview && material && material.fileName === undefined) {
+      const label = markers(preview.prompt).find(marker => marker.key === binding.material_key)?.name
       if (!label || label.trim() !== label || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)
         || asset.liveness !== 'active' || asset.url !== binding.url || asset.name !== label || asset.character_id !== undefined) {
         invalid('New audio references require a nonempty fileName or materialName')
@@ -248,7 +248,7 @@ async function audioReferences(client: JubianClient, root: string, scriptId: num
   for (const binding of bindings) {
     if (binding.character_id !== undefined) profiles.set(binding, await readVoiceProfile(root, scriptId, binding))
   }
-  await verifyBindings(client, scriptId, bindings, warnings, audio, prompt)
+  await verifyBindings(client, scriptId, bindings, warnings, prompt === undefined ? undefined : { audio, prompt })
   for (const [binding, profile] of profiles) {
     if (profile.reference_audio !== binding.url) warnings.add('角色时期的参考音频与当前 URL 仅签名不同，已核对同一资产。')
     binding.voice_profile_fingerprint = voiceFingerprint(profile, binding)

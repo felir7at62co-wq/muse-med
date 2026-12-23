@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { lstat, realpath } from 'node:fs/promises'
-import { basename, dirname, isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
+import hostPath, { basename, dirname, join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -9,6 +9,7 @@ import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { MEDIA_LIMITS, parseMediaOrigin, SUCCESS_STATUSES } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 import { downloadedMediaPath, mediaDownloadReceiptPath, resumeMediaDownload } from './media-download.ts'
+import { mediaBatchPaths } from './media-batch-paths.ts'
 import type {} from './generation-binding.ts'
 
 const identity = z.number().int().positive()
@@ -56,32 +57,10 @@ function digest(url: string): string { return createHash('sha256').update(url).d
 
 function sourceKey(script: number, card: number): string { return `${script}:${card}` }
 
-function samePath(first: string, second: string): boolean {
-  return relative(first, second) === ''
-}
-
-function inside(root: string, path: string): boolean {
-  const child = relative(root, path)
-  return child !== '' && child !== '..' && !child.startsWith(`..${sep}`) && !isAbsolute(child)
-}
-
-function absoluteLocalPath(path: string): string {
-  if (!isAbsolute(path) || process.platform === 'win32' && !/^[A-Za-z]:[\\/]/u.test(path)) {
-    invalid('批量下载需要本机绝对路径。')
-  }
-  const root = parse(path).root
-  const parts = path.slice(root.length).split(/[\\/]/u)
-  if (parts.some(part => !part || part === '.' || part === '..' || /[\u0000-\u001f:*?"<>|]|[ .]$/u.test(part))) {
-    invalid('批量下载路径含有不明确的目录或文件名。')
-  }
-  if (process.platform === 'win32' && parts.some(part => /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part))) {
-    invalid('批量下载不支持系统保留文件名。')
-  }
-  return resolve(path)
-}
+const { absoluteLocalPath, samePath, inside, assertDirectoryScope } = mediaBatchPaths(hostPath)
 
 async function checkDirectory(root: string, path: string): Promise<void> {
-  if (!samePath(root, path) && !inside(root, path)) invalid('批量下载目标不在已核项目目录内。')
+  assertDirectoryScope(root, path)
   const info = await lstat(path)
   if (!info.isDirectory() || info.isSymbolicLink() || !samePath(path, await realpath(path))) {
     invalid('批量下载目录不存在、被替换或指向其他位置。')
@@ -101,6 +80,13 @@ function ordinary(session: Session | undefined): session is Session {
   return session !== undefined && session.header.origin !== 'subagent' && !session.header.isSeeded
 }
 
+/**
+ * Resolve an owned output root from the current ordinary session and retain a verifier for later writes.
+ * @param ctx - Host context that owns session and workspace authority.
+ * @param agent - Agent initiating the media operation.
+ * @param signal - Cancellation for acquiring and checking ownership.
+ * @returns The verified path and a recheck callback when ownership is established.
+ */
 export async function captureMediaOutputRoot(ctx: Context, agent: Agent | undefined,
   signal: AbortSignal): Promise<OwnedOutput | undefined> {
   if (!agent || !ordinary(agent.session)) return
@@ -133,13 +119,22 @@ export async function captureMediaOutputRoot(ctx: Context, agent: Agent | undefi
   return { path: root, verify }
 }
 
+/** Coordinates original-source evidence and media downloads for the active tool host. */
 export class MediaDownloadBatch {
   private readonly evidence = new WeakMap<Session, { script: number; facts: Map<string, SourceEvidence> }>()
   private readonly proofReceipts = new WeakMap<object, BatchProofReceipt>()
   private readonly activeSingles = new Set<Promise<unknown>>()
   private barrier = Promise.resolve()
 
-  beginSourceRead(session: Session | undefined, script: number | undefined, card: number | undefined) {
+  /**
+   * Start tracking an authoritative source lookup for a specific storyboard.
+   * @param session - Ordinary session owning the lookup.
+   * @param script - Provider project identifier.
+   * @param card - Storyboard identifier.
+   * @returns A callback to consume the matching lookup result, or undefined when the lookup cannot be tracked.
+   */
+  beginSourceRead(session: Session | undefined, script: number | undefined,
+    card: number | undefined): ((value: unknown) => void) | undefined {
     if (!ordinary(session) || script === undefined || card === undefined) return
     let project = this.evidence.get(session)
     if (project?.script !== script) {
@@ -151,9 +146,8 @@ export class MediaDownloadBatch {
     const pending = { urls: new Map<string, SourceIdentity>() }
     facts.delete(key)
     facts.set(key, pending)
-    while (facts.size > 256) {
-      const oldest = facts.keys().next().value
-      if (oldest === undefined) break
+    for (const oldest of facts.keys()) {
+      if (facts.size <= 256) break
       facts.delete(oldest)
     }
     return (value: unknown) => {
@@ -172,12 +166,23 @@ export class MediaDownloadBatch {
     }
   }
 
-  presentationMeta(raw: unknown) {
+  /**
+   * Recover the completed batch's verified receipts for the corresponding tool call.
+   * @param raw - The original tool arguments object.
+   * @returns Batch proof metadata when available for that exact object.
+   */
+  presentationMeta(raw: unknown): { media_batch_downloads: BatchProofReceipt } | undefined {
     if (raw === null || typeof raw !== 'object') return
     const proof = this.proofReceipts.get(raw)
     if (proof !== undefined) return { media_batch_downloads: proof }
   }
 
+  /**
+   * Run a single media download after the current batch barrier without losing its original cancellation.
+   * @param run - Performs the already validated single download.
+   * @param signal - Cancellation checked before the operation starts.
+   * @returns The original single-operation result.
+   */
   single<T>(run: () => Promise<T>, signal: AbortSignal): Promise<T> {
     const task = this.barrier.then(() => { signal.throwIfAborted(); return run() })
     this.activeSingles.add(task)
@@ -186,14 +191,41 @@ export class MediaDownloadBatch {
     return task
   }
 
+  /**
+   * Download independent, verified video sources in one batch and retain per-item outcomes.
+   * @param raw - Tool arguments for the explicitly requested downloads.
+   * @param session - Ordinary session that observed the source cards.
+   * @param bindProject - Resolves and verifies the requested project binding.
+   * @param signal - Cancellation for project checks and downloads.
+   * @param captureOutput - Optionally resolves an owned output root outside the project.
+   * @returns Ordered per-item results, or a serial fallback that has not started any downloads.
+   */
   download(raw: unknown, session: Session | undefined, bindProject: ProjectBinding, signal: AbortSignal,
-    captureOutput?: () => Promise<OwnedOutput | undefined>) {
+    captureOutput?: () => Promise<OwnedOutput | undefined>): Promise<{
+      script_id: number
+      status: string
+      downloaded: number
+      results: { storyboard_id: number; index: number; status: string }[]
+      next: { tool: string; method: string; media_kind: string; resume: boolean; entry_indices: number[] }
+      reason: string
+      guidance: string
+    } | {
+      script_id: number
+      results: Record<string, unknown>[]
+      status?: never
+      downloaded?: never
+      next?: never
+      reason?: never
+      guidance?: never
+    }> {
     const preceding = [this.barrier, ...this.activeSingles]
     const task = Promise.allSettled(preceding).then(async () => {
       signal.throwIfAborted()
-      if (raw !== null && typeof raw === 'object') this.proofReceipts.delete(raw)
+      const invalidBatch = '批量下载只支持当前普通会话中已核原卡的免费视频。'
+      if (raw === null || typeof raw !== 'object') invalid(invalidBatch)
+      this.proofReceipts.delete(raw)
       const parsed = batchInput.safeParse(raw)
-      if (!parsed.success || !ordinary(session)) invalid('批量下载只支持当前普通会话中已核原卡的免费视频。')
+      if (!parsed.success || !ordinary(session)) invalid(invalidBatch)
       const { script_id: script, project_dir: directory, downloads } = parsed.data
       const root = absoluteLocalPath(directory)
       const verifyProject = async () => {
@@ -269,13 +301,11 @@ export class MediaDownloadBatch {
       verifySources()
       const results: Record<string, unknown>[] = prepared.map(entry => ({ storyboard_id: entry.storyboard_id, status: 'cancelled' }))
       const proofs: (BatchProof | undefined)[] = []
-      let next = 0
+      const queue = prepared.entries()
       const isCancelled = () => signal.aborted
       const worker = async () => {
-        while (!isCancelled() && next < prepared.length) {
-          const index = next++
-          const entry = prepared[index]
-          if (entry === undefined) return
+        for (const [index, entry] of queue) {
+          if (isCancelled()) return
           try {
             const verify = async () => {
               signal.throwIfAborted()
@@ -305,10 +335,8 @@ export class MediaDownloadBatch {
         }
       }
       await Promise.all(Array.from({ length: Math.min(2, prepared.length) }, worker))
-      if (raw !== null && typeof raw === 'object') {
-        this.proofReceipts.set(raw, { version: 1, script_id: script, output_root: outputRoot,
-          items: proofs.flatMap(proof => proof === undefined ? [] : [proof]) })
-      }
+      this.proofReceipts.set(raw, { version: 1, script_id: script, output_root: outputRoot,
+        items: proofs.filter(proof => proof !== undefined) })
       return { script_id: script, results }
     })
     this.barrier = task.then(() => undefined, () => undefined)

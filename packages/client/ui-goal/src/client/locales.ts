@@ -28,7 +28,7 @@ export const en = {
   'phase.active.disarmed': 'Inactive Goal',
   'phase.paused': 'Paused Goal',
   'phase.blocked': 'Blocked Goal',
-  'roundLimit.reached': 'All {limit} goal rounds are used ({used}/{limit}). To continue, ask Muse in this conversation to change only the round limit, then select Resume goal.',
+  'roundLimit.reached': 'The goal has reached its round limit ({used}/{limit}). To continue, ask Muse in this conversation to change only the round limit, then select Resume goal.',
   'objective.aria': 'Goal objective',
   'commandInput.aria': 'Command input',
   'action.save': 'Save goal',

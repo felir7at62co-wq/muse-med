@@ -30,7 +30,14 @@ function pageTotal(raw: unknown) {
   return parsed.success ? parsed.data.total : incomplete()
 }
 
-export async function projectOrders(client: JubianClient, scriptId: number, signal?: AbortSignal) {
+/**
+ * Read the complete paginated inventory of HD conversion orders for a bound project.
+ * @param client - Provider client for the order reads.
+ * @param scriptId - Provider project identifier.
+ * @param signal - Optional cancellation for the inventory requests.
+ * @returns The project conversion order rows after pagination and identity checks.
+ */
+export async function projectOrders(client: JubianClient, scriptId: number, signal?: AbortSignal): Promise<VideoTask[]> {
   const orders = new Map<number, VideoTask>()
   const options = signal === undefined ? {} : { signal }
   let expected: number | undefined
@@ -147,7 +154,29 @@ const succeeded = (value: string | null) => SUCCESS_STATUSES.some(status => stat
  * @param signal - Cancellation for the provider reads.
  * @returns Existing orders, or unambiguous source coordinates and live quotes without media URLs.
  */
-export async function readUpscaleBudgetProposal(client: JubianClient, scriptId: number, taskIds: readonly number[], signal: AbortSignal) {
+export async function readUpscaleBudgetProposal(client: JubianClient, scriptId: number, taskIds: readonly number[],
+  signal: AbortSignal): Promise<{
+    status: 'existing_order'
+    charges: UpscaleCharge[]
+    standardId?: never
+    videoStandardId?: never
+    sources?: never
+  } | {
+    status: 'verified'
+    standardId: number
+    videoStandardId: number | null
+    sources: {
+      task_id: number
+      episode: number
+      pack: number
+      result_id: number
+      parent_result_id: number
+      duration: number
+      media_identity: string
+      quote_cny: string
+    }[]
+    charges?: never
+  }> {
   if (!taskIds.length || taskIds.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(taskIds).size !== taskIds.length) {
     throw new JubianError('INVALID_ARGUMENT', '请先核对同项目的原选片。高清额度需要一组互不重复的原生成任务。')
   }

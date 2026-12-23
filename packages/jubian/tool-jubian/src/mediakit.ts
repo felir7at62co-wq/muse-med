@@ -120,6 +120,7 @@ function mediaKitResult(jobKey: MuseMediaPostprocessJobKey,
  * @param readJubianCredential - Host-only credential resolver for official provider requests.
  * @param beforeErasure - Bind a fresh gateway job to the original source before transport.
  * @param recoveryGateway - Read the original primary and obtain its fallback grant for an explicitly selected backup.
+ * @param checkUpscale - Optional live authorization and source check used during HD processing.
  * @returns The persisted primary result, or permission to enter the existing separately budgeted backup.
  */
 export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHistoryWritable'>, ledger: JubianLedger,

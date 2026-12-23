@@ -516,12 +516,17 @@ export function storyboardMaterials(storyboard: Record<string, unknown>):
  * @throws {JubianError} `CONTRACT_CHANGED` with source-labelled, URL-redacted differences.
  */
 export function assertImageReferenceConsistency(storyboard: Record<string, unknown>, warnings?: Set<string>): void {
-  const config = parseConfig(storyboard.modelConfig)
-  if (config === null || config.materialList === undefined || config.materialList === null) return
+  checkedReferences(storyboard, parseConfig(storyboard.modelConfig), warnings)
+}
+
+function checkedReferences(storyboard: Record<string, unknown>, config: Record<string, unknown> | null,
+  warnings?: Set<string>): Record<string, unknown>[] {
+  if (config === null || config.materialList === undefined || config.materialList === null) return []
   const baseline = storyboardObject(config.materialList)
   if (!Array.isArray(baseline)) invalid('modelConfig.materialList is not a readable reference list')
-  const images = baseline.map(object).filter(material => material.materialType !== 'audio')
-  if (images.length === 0) return
+  const saved = baseline.map(object)
+  const images = saved.filter(material => material.materialType !== 'audio')
+  if (images.length === 0) return saved
   const current = storyboardMaterials(storyboard).materials.filter(material => material.materialType !== 'audio')
   const byKey = (materials: Record<string, unknown>[]): Map<string, Record<string, string | null>> => {
     const result = new Map<string, Record<string, string | null>>()
@@ -569,6 +574,7 @@ export function assertImageReferenceConsistency(storyboard: Record<string, unkno
   })
   if (differences.length) invalid(`IMAGE_REFERENCE_CONFLICT: ${JSON.stringify(differences)}; `
     + 'no source was chosen; use select_assets with the intended confirmed assets, then prepare again; paid_request_sent=false')
+  return saved
 }
 
 /**
@@ -642,18 +648,12 @@ function promptOrderedVideoMaterials(materials: Record<string, unknown>[], promp
   return references.map(key => byKey.get(key) as Record<string, unknown>)
 }
 
-function assertSavedAudioAssetIdentity(config: Record<string, unknown>, materials: Record<string, unknown>[]): void {
-  if (!materials.some(row => row.materialType === 'audio')) return
-  let saved: unknown
-  try { saved = storyboardObject(config.materialList) } catch { return }
-  if (!Array.isArray(saved)) return
+function assertSavedAudioAssetIdentity(saved: Record<string, unknown>[], materials: Record<string, unknown>[]): void {
   for (const row of materials) {
     if (row.materialType !== 'audio') continue
     const actual = Number(wireText(row.materialAssetId))
     if (!Number.isSafeInteger(actual) || actual <= 0) continue
-    for (const raw of saved) {
-      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
-      const model = object(raw)
+    for (const model of saved) {
       if (model.materialType !== 'audio' || model.materialKey !== row.materialKey) continue
       const expected = Number(wireText(model.materialAssetId))
       if (Number.isSafeInteger(expected) && expected > 0 && expected !== actual) {
@@ -680,17 +680,17 @@ function assertSavedAudioAssetIdentity(config: Record<string, unknown>, material
  */
 export function validatedVideoMaterials(storyboard: Record<string, unknown>, assets: Record<string, unknown>[], warnings?: Set<string>):
 { materials: Record<string, unknown>[]; prompt: string; config: Record<string, unknown> } {
-  assertImageReferenceConsistency(storyboard, warnings)
-  const { materials } = storyboardMaterials(storyboard)
   const config = parseConfig(storyboard.modelConfig)
-    ?? invalid('the storyboard has no saved modelConfig to prepare from')
+  const saved = checkedReferences(storyboard, config, warnings)
+  const { materials } = storyboardMaterials(storyboard)
+  if (config === null) invalid('the storyboard has no saved modelConfig to prepare from')
   if (typeof config.prompt !== 'string') {
     invalid('modelConfig.prompt is absent, so the ordered materials cannot be matched to it')
   }
   const prompt = config.prompt
   const scriptId = integer(storyboard.scriptId)
-  assertSavedAudioAssetIdentity(config, materials)
-  const orderedMaterials = promptOrderedVideoMaterials(withSavedAudioMetadata(config, materials), prompt)
+  assertSavedAudioAssetIdentity(saved, materials)
+  const orderedMaterials = promptOrderedVideoMaterials(withSavedAudioMetadata(config, materials, saved), prompt)
   const imageMaterials = orderedMaterials.filter(material => material.materialType === 'image')
   const assetsByParent = new Map<number, Record<string, unknown>>()
   for (const asset of assets) {

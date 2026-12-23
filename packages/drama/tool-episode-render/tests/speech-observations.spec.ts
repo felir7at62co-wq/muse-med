@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises'
+import { readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { expect, it, onTestFinished } from 'vitest'
 import { fileSha256 } from '../src/cache.ts'
@@ -17,7 +17,7 @@ async function observe(lines: string[] | undefined, evidence: Record<string, unk
   const subtitleSrt = join(project, '02.srt')
   const first = [1, 2, 3]
   const clips = [...first, 4].map(shot => ({ shot, video: 'p' + String(shot) + '.mp4',
-    ...shot === 4 && track === 'separate' ? { audio: 'own.wav' } : {} }))
+    ...shot === 4 && track !== 'absent' ? { audio: 'own.wav' } : {} }))
   const probes = Object.fromEntries(clips.map(clip => [join(project, clip.video), {
     durationSeconds: 2, video: {}, audio: clip.shot === 4 ? false as const : {},
   }]))
@@ -37,6 +37,7 @@ async function observe(lines: string[] | undefined, evidence: Record<string, unk
     ...evidence.strategy === 'asr_aligned' || evidence.strategy === 'no_lines'
       ? { source_sha256: digest } : { observation_source_sha256: digest }, ...evidence }] }))
   await writePlaceholder(subtitleSrt, '已有字幕')
+  if (track === 'withdrawn') await unlink(selected)
   const stub = stubChannel([probeHandler(probes)])
   const report = await runDramaRender({ method: 'subtitles', project, episode: 2, shots, lines: plan,
     alignment, subtitleSrt }, { ...resolveSettings({ ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe' }), channel: stub.channel })
@@ -48,6 +49,19 @@ async function observe(lines: string[] | undefined, evidence: Record<string, unk
 }
 
 const extra = { strategy: 'unmapped_speech', unmapped_speech: [words] }
+
+it.each([
+  { reason: 'no word behind the unmapped label', track: 'separate', evidence: { strategy: 'unmapped_speech', unmapped_speech: [] } },
+  { reason: 'the selected sound was withdrawn', track: 'withdrawn', evidence: extra },
+])('keeps the file handoff unverified when $reason', async ({ track, evidence }) => {
+  const { report, subtitle } = await observe([], evidence, track)
+  expect(report.speech_observations).toEqual([{
+    shot: 4, kind: 'unverified', timing: 'shot_window', start_seconds: 6, end_seconds: 8,
+    next: '先核对本镜台词计划、所选原声与同版字词记录，证据不足不能判定静音或错音。',
+  }])
+  expect(report.written).toEqual([join(report.project, '02.srt.review.txt')])
+  expect(subtitle).toBe('已有字幕')
+})
 
 it('MED-337 locates unexpected words on a no-line shot without replacing subtitles or approving the alignment', async () => {
   const { report, subtitle } = await observe([], extra)

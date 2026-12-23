@@ -102,6 +102,12 @@ function recoveryReason(input: RecoveryInput, note: NonNullable<State['scopeNote
   return 'scope_unresolved'
 }
 
+/**
+ * Explain the unresolved paid-video scope using the latest task evidence.
+ * @param state - Current paid-video intent state, if available.
+ * @param reason - Optional specific reason for the scope refusal.
+ * @returns The suggested next step and any unresolved prerequisites.
+ */
 export function videoScopeGuidance(state: State | undefined, reason?: keyof typeof guidance): { next: string; unresolved?: string[] } {
   if (!reason) {
     const source = state?.messageId

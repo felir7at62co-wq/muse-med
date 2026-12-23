@@ -105,6 +105,7 @@ export class MuseModelRequestTrace {
     return this.context.getStore()?.authFailure
   }
 
+  /** Records the wait phase and duration on the active request trace while it is open. */
   readonly observeWait: NonNullable<PiAiAdapterOptions['onStreamWait']> = (phase, waitMs) => {
     const context = this.context.getStore()
     if (context && !this.closed) context.wait = { stream_phase: phase, wait_ms: waitMs }

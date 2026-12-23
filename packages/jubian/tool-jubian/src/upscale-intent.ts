@@ -95,7 +95,8 @@ function sameOutput(video: VideoState, requested: number[], source: string) {
 function retainsSelection(clause: string, prior: z.infer<typeof selection>) {
   const [total, extra] = clause.matchAll(operatorParts.quantity)
   const action = operatorParts.hdVerb.exec(clause)
-  if (!action || total?.index !== 0 || extra || total[2] !== '集' || operatorParts.isolatedComplement.test(total[0].split(/\d/u)[0] ?? '')) return false
+  if (!action || total?.index !== 0 || extra || total[2] !== '集'
+    || operatorParts.isolatedComplement.test(total[0].replace(/\d.*$/u, ''))) return false
   const previous = new Set(prior.slots.flatMap(item => item.episodes))
   const basis = clause.slice(total[0].length, action.index)
   const cover = operatorParts.coverAll.exec(basis)
@@ -168,9 +169,9 @@ function selectionFor(text: string, source: string, prior: State['choice'], atta
     }
     if (episode?.unit === 'episode' && episode.values.length === 1 && !episode.negative && !episode.edge
       && pack?.unit === 'pack' && pack.negative && !pack.edge && !extra && !task && /^◉的?◍$/u.test(rest)) {
-      const owner = episode.values[0]
-      if (owner === undefined) return
-      packHolds.set(owner, new Set([...(packHolds.get(owner) ?? []), ...pack.values]))
+      for (const owner of episode.values) {
+        packHolds.set(owner, new Set([...(packHolds.get(owner) ?? []), ...pack.values]))
+      }
       continue
     }
     if (!part.includes('高清')) {
@@ -241,8 +242,7 @@ function selectionFor(text: string, source: string, prior: State['choice'], atta
     if ((!episode && !task) || episode && (episode.unit !== 'episode' || episode.edge) || extra
       || pack && (pack.unit !== 'pack' || pack.negative || pack.edge || episode?.values.length !== 1)
       || operatorParts.veto.test(part) || operatorParts.deferred.test(part)) return
-    const separated = pack && !task ? splitHd.exec(operand)?.groups : undefined
-    if (separated?.target && separated.verb) operand = (separated.limit ?? '') + separated.target + separated.verb + '高清'
+    if (pack && !task) operand = operand.replace(splitHd, '$<limit>$<target>$<verb>高清')
     const action = upscaleAction.exec(operand)
     if (!action) return
     const subject = operand.slice(0, action.index).replace(returnedMedia, '已有的')
@@ -342,6 +342,7 @@ function recordSubmission(state: State, event: SessionEvent): State {
   return { ...state, choice: { ...choice, sending, submitted: accepted } }
 }
 
+/** Session projection for the operator's selected HD source results and task scope. */
 export const upscaleIntent = {
   key: 'jubianUpscaleIntent', stateSchema, stateVersion: 7,
   init: (header, inherited): State => ({ cwd: header.cwd ?? null, inherited }),
@@ -391,9 +392,17 @@ export const upscaleIntent = {
   },
 } satisfies ProjectionDefinition<'jubianUpscaleIntent', State>
 
-export function recordUpscaleProject(root: string, session: string, state: State, source: string, video: VideoState) {
+/**
+ * Bind a selected HD source request to its current project for later verification.
+ * @param root - Root of local production evidence.
+ * @param session - Owner session identifier.
+ * @param state - Current HD selection state.
+ * @param source - Message identifier that supplied the selection.
+ * @param video - Current production scope used to match any requested output.
+ */
+export function recordUpscaleProject(root: string, session: string, state: State, source: string, video: VideoState): void {
   if (!state.cwd || state.choice?.source !== source || !isAbsolute(state.cwd)) return
-  if (state.choice.output && !sameOutput(video, state.choice.slots[0]?.episodes ?? [], source)) return
+  if (state.choice.output && !state.choice.slots.slice(0, 1).some(({ episodes }) => sameOutput(video, episodes, source))) return
   const target = contextPath(root, session, source) + '.upscale'
   try {
     const project = Number(readVideoProject(state.cwd)?.jubian_script_id)
@@ -522,31 +531,45 @@ async function namedOutputWitness(ledger: JubianLedger, account: JubianClient, s
       !== order.receipt) return
   const saved = await recordedVideoPreview(original, directory, signal)
   if (!saved) return
-  const [frozen] = await readVideoBatchPreviews([{ preview_path: saved, idempotency_key: order.key }], 1)
-  if (!frozen) return
-  const target = paymentTarget(saved, frozen.preview)
-  const label = inventoryVideoPack(task.task_name)
-  if (label.pack !== undefined && label.pack !== target.pack || target.scriptId !== media.scriptId
-    || target.storyboardId !== slot.storyboard_id
-    || target.episode !== media.episodeCount || target.providerEpisodeId !== media.episodeId
-    || target.model?.modelId !== terms.modelId || target.model.resolution !== terms.resolution
-    || !await hasCurrentPreview(root, session, target, choice.source)) return
-  const config = await readEpisodeBytes(join(cwd, 'project_config.json'), 256 * 1024, signal)
-  const local = config && nativeOrderFacts.scopeConfig.safeParse(stageJson(config.toString('utf8').replace(/^\uFEFF/u, '')))
-  if (!local?.success || local.data.project_bible && !local.data.project_bible.title?.trim()) return
-  await assertNamedVideoProject(root, session, video, { ...target, readProjectTitle: async () => {
-    const result = await account.request({ method: 'GET', path: '/aigc/script/' + String(media.scriptId), signal })
-    const live = readProjectDetail(result.data)
-    return live.script_id === media.scriptId ? live.name ?? undefined : undefined
-  } })
-  const verified = await reconcileRecordedVideo(account, ledger, frozen, signal)
-  if (verified?.status !== 'submitted' || verified.task_id !== String(task.task_id) || verified.outcome !== 'accepted'
-    || !await currentShotVersion(account, target)) return
-  return version
+  for (const frozen of await readVideoBatchPreviews([{ preview_path: saved, idempotency_key: order.key }], 1)) {
+    const target = paymentTarget(saved, frozen.preview)
+    const label = inventoryVideoPack(task.task_name)
+    if (label.pack !== undefined && label.pack !== target.pack || target.scriptId !== media.scriptId
+      || target.storyboardId !== slot.storyboard_id
+      || target.episode !== media.episodeCount || target.providerEpisodeId !== media.episodeId
+      || target.model?.modelId !== terms.modelId || target.model.resolution !== terms.resolution
+      || !await hasCurrentPreview(root, session, target, choice.source)) return
+    const config = await readEpisodeBytes(join(cwd, 'project_config.json'), 256 * 1024, signal)
+    const local = config && nativeOrderFacts.scopeConfig.safeParse(stageJson(config.toString('utf8').replace(/^\uFEFF/u, '')))
+    if (!local?.success || local.data.project_bible && !local.data.project_bible.title?.trim()) return
+    await assertNamedVideoProject(root, session, video, { ...target, readProjectTitle: async () => {
+      const result = await account.request({ method: 'GET', path: '/aigc/script/' + String(media.scriptId), signal })
+      const live = readProjectDetail(result.data)
+      return live.script_id === media.scriptId ? live.name ?? undefined : undefined
+    } })
+    const verified = await reconcileRecordedVideo(account, ledger, frozen, signal)
+    if (verified?.status === 'submitted' && verified.task_id === String(task.task_id) && verified.outcome === 'accepted'
+      && await currentShotVersion(account, target)) return version
+  }
 }
 
+/**
+ * Capture the original source and recheck the same HD selection at quote, reservation and dispatch.
+ * @param handle - Session projection holding the current HD selection.
+ * @param agent - Current operator-owned agent, if available.
+ * @param taskId - Original generation task requested for HD.
+ * @param ledger - Original order ledger and evidence root.
+ * @param video - Current production-scope projection.
+ * @param directory - Reads the current project directory for a live check.
+ * @param signal - Cancellation for source and authorization reads.
+ * @returns The selected result and a verification callback for the paid path.
+ */
 export function upscaleCheck(handle: ProjectionHandle<State> | undefined, agent: Agent | undefined, taskId: number | undefined,
-  ledger: JubianLedger, video: ProjectionHandle<VideoState> | undefined, directory: () => string | undefined, signal: AbortSignal) {
+  ledger: JubianLedger, video: ProjectionHandle<VideoState> | undefined, directory: () => string | undefined, signal: AbortSignal): {
+  result: number | undefined
+  verify: (account: JubianClient, client: JubianClient, source: Source,
+    phase: 'quote' | 'reserve' | 'dispatch', limits?: VideoSourceOptions) => Promise<void>
+} {
   const root = ledger.root
   const start = agent && handle?.stateOf(agent.session)
   let namedWitness: string | undefined

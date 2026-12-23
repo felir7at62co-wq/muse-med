@@ -321,6 +321,25 @@ describe('canonical hashing and wire reading', () => {
     assets: [{ ...ASSETS[0]!, assetUrl: url }, ASSETS[1]!], models: CATALOGUE, createdAt: 'now' })).toThrow()
   })
 
+  it.each([undefined, null])('keeps the bound voice when the model has no saved list: %j', (materialList) => {
+    const audio = { materialType: 'audio', materialKey: 'voice', materialAssetId: 99, fileName: 'Voice',
+      materialUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/voice.wav', sortOrder: 1, audioDuration: 2 }
+    const storyboard = { ...STORYBOARD, storyboardMaterialList: [...MATERIALS, audio],
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, materialList, prompt: PROMPT + ' @[Voice](voice)' }) }
+    expect(validatedVideoMaterials(storyboard, ASSETS).materials.at(-1)).toEqual(audio)
+    const conflict = { ...storyboard, modelConfig: JSON.stringify({ ...MODEL_CONFIG, prompt: PROMPT + ' @[Voice](voice)',
+      materialList: [{ ...audio, materialAssetId: 100 }] }) }
+    expect(() => validatedVideoMaterials(conflict, ASSETS)).toThrow('AUDIO_REFERENCE_CONFLICT')
+  })
+
+  it.each(['invalid-json', {}, [null], [[1]]].map(materialList => ({ materialList })))('rejects an unreadable saved list before trusting an audio asset: %j', ({ materialList }) => {
+    const audio = { materialType: 'audio', materialKey: 'voice', materialAssetId: 99, fileName: 'Voice',
+      materialUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/voice.wav', sortOrder: 1, audioDuration: 2 }
+    const storyboard = { ...STORYBOARD, storyboardMaterialList: [...MATERIALS, audio],
+      modelConfig: JSON.stringify({ ...MODEL_CONFIG, materialList, prompt: PROMPT + ' @[Voice](voice)' }) }
+    expect(() => validatedVideoMaterials(storyboard, ASSETS)).toThrow(expect.objectContaining({ code: 'CONTRACT_CHANGED' }))
+  })
+
   it('freezes uploaded voice references without treating them as character image assets', () => {
     const audio = { materialType: 'audio', materialUrl: 'https://jubian-aigc.tos-cn-beijing.volces.com/prod/voice.wav',
       materialKey: 'voice-lead', fileName: '陆沉舟声线', sortOrder: 1, audioDuration: 2 }

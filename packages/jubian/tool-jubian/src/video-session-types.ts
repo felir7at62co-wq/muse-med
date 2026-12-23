@@ -80,8 +80,10 @@ declare module '@deepseek-ai/dsh-llm' {
   }
 }
 
+/** Schema for the current selected provider, model and resolution used by video tools. */
 export const videoSelectionStateSchema = z.object({
   selection: videoSelectionSchema,
   menuSession: z.string().optional(),
 })
+/** Validated session state that identifies the selected video model and its scope. */
 export type VideoSelectionState = z.infer<typeof videoSelectionStateSchema>

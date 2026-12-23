@@ -19,6 +19,7 @@ import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
 import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
 import * as Jubian from '../src/index.ts'
+import { upscaleIntent } from '../src/upscale-intent.ts'
 
 const projectId = 2713
 const origin = 'https://scope-partition.invalid'
@@ -29,7 +30,7 @@ const fixtureRows = episodeIds.flatMap(episode => [1, 2].map((pack) => {
   return { episode, pack, id, taskId: 1000 + id, result: 2000 + id, subtaskId: 3000 + id, url: origin + '/file/' + String(id) }
 }))
 
-async function fixture(reads: number[] = []) {
+async function fixture(reads: number[] = [], atCatalogue?: () => Promise<void>) {
   const home = await mkdtemp(join(tmpdir(), 'jubian-upscale-partition-'))
   const ledgerRoot = join(home, 'ledger')
   const ledger = new JubianLedger({ root: ledgerRoot })
@@ -40,6 +41,7 @@ async function fixture(reads: number[] = []) {
     JSON.stringify({ version: 1, projects: { [projectId]: { limit: '35', unit: 'CNY' } } }))
   await writeFile(join(home, 'project_config.json'), JSON.stringify({ jubian_script_id: projectId }))
   let corruptPack = false
+  let sourceChange: 'media' | 'parent' | undefined
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
     expect(url.origin).toBe(origin)
@@ -66,7 +68,8 @@ async function fixture(reads: number[] = []) {
       if (!row) throw new Error('Unexpected video result')
       data = { total: 1, rows: [{ id: row.subtaskId, aigcVideoTaskId: row.taskId, taskStatus: 'succeeded',
         storyboardId: row.id, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
-        duration: 13.5, firstResultId: row.result, parentResultId: row.result, resultList: [{ tosVideoUrl: row.url }] }] }
+        duration: 13.5, firstResultId: row.result, parentResultId: row.result + Number(sourceChange === 'parent'),
+        resultList: [{ tosVideoUrl: sourceChange === 'media' ? `${row.url}-replacement` : row.url }] }] }
     } else if (reads.length && method === 'GET' && url.pathname.startsWith('/aigc/storyboard/byStoryboard/')) {
       const row = fixtureRows.find(value => value.id === Number(key))
       if (!row) throw new Error('Unexpected history')
@@ -77,6 +80,7 @@ async function fixture(reads: number[] = []) {
       data = { id: row.id, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
         storyboardName: `EP${row.episode}-P${corruptPack ? 9 : row.pack}` }
     } else if (method === 'GET' && url.pathname === '/model/charge/getSelectList') {
+      await atCatalogue?.()
       data = [{ id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', unit: '元/分钟(1系数)', unitPrice: 0.375,
         genTypes: [], videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0 }] }]
     } else if (method === 'POST' && url.pathname === '/aigc/storyboard/hdConversion') {
@@ -152,7 +156,8 @@ async function fixture(reads: number[] = []) {
     return active.ctx.goals.block(active.agent, { id: goal.id, revision: goal.revision }, { code: 'model-reported', message: 'Waiting for a sample' })
   }
   const currentGoal = () => active.ctx.goals.get(active.agent)
-  return { asked, cold, say, choice, upscale, sent, blockGoal, currentGoal, corruptPack: () => { corruptPack = true } }
+  return { asked, cold, say, choice, upscale, sent, blockGoal, currentGoal, ledger,
+    corruptPack: () => { corruptPack = true }, changeSource: (kind: typeof sourceChange) => { sourceChange = kind } }
 }
 
 const both = '请把第11集、第13集和第14集的原片转高清。'
@@ -222,6 +227,23 @@ it.each([{ turns: [production] }, { turns: [originals, completed] }])(
   },
 )
 
+it.each(['media', 'parent'] as const)('does not buy an HD conversion when the recorded source changes its %s', async (change) => {
+  const host = await fixture([131, 141])
+  await host.say(originals)
+  await host.say(completed)
+  await host.cold()
+  const projected = upscaleIntent.stateSchema.parse(host.choice())
+  expect(projected.choice).toMatchObject({ readback: true, slots: [{ episodes: [14] }] })
+  expect(projected.choice?.frozen).toHaveLength(2)
+  host.changeSource(change)
+  const result = await host.upscale(141)
+  expect(result.isError).toBe(true)
+  expect(JSON.stringify(result.content)).toMatch(/无法对应原先回读的任务及结果/u)
+  expect(host.sent).toEqual([])
+  expect(await host.ledger.find('hd-141')).toBeUndefined()
+  expect(host.asked).not.toHaveBeenCalled()
+})
+
 it('MED-230 narrows a production-output selection without turning it into existing footage', async () => {
   const host = await fixture()
   await host.say('第11到14集按剧本做成视频，全部转高清。')
@@ -256,5 +278,40 @@ it('MED-238 preserves the selection but cannot reactivate a blocked goal', async
   expect(host.currentGoal()).toMatchObject({ id: blocked.id, revision: blocked.revision, phase: 'blocked' })
   expect((await host.upscale(131)).isError).toBe(true)
   expect(host.sent).toEqual([])
+  expect(host.asked).not.toHaveBeenCalled()
+})
+
+it.each([
+  { label: 'pause', text: '全部暂停，不要再提交任何付费操作。', accepts: false },
+  { label: 'progress question', text: '现在进度怎么样？', accepts: true },
+])('rechecks the native HD selection when a $label arrives during the live quote', async ({ text, accepts }) => {
+  const catalogueRequested = Promise.withResolvers<undefined>()
+  const continueQuote = Promise.withResolvers<undefined>()
+  const host = await fixture([], async () => {
+    catalogueRequested.resolve(undefined)
+    await continueQuote.promise
+  })
+  await host.say('请把第13集的原片转高清。')
+  const first = host.upscale(131)
+  try {
+    const early = await Promise.race([catalogueRequested.promise.then(() => false), first.then(() => true)])
+    expect(early).toBe(false)
+    await host.say(text)
+    expect(host.sent).toEqual([])
+  } finally {
+    continueQuote.resolve(undefined)
+  }
+  const result = await first
+  expect(result.isError, JSON.stringify(result.content)).toBe(!accepts)
+  if (accepts) expect(result.value).toMatchObject({ accepted_task_id: '7131', outcome: 'accepted', replayed: false })
+  else expect(JSON.stringify(result.content)).toMatch(/高清委托或项目已有变化/u)
+  const settled = await host.ledger.records()
+  expect(settled.filter(record => record.outcome === 'accepted')).toHaveLength(accepts ? 1 : 0)
+  await host.cold()
+  const retry = await host.upscale(131)
+  expect(retry.isError, JSON.stringify(retry.content)).toBe(!accepts)
+  if (accepts) expect(retry.value).toMatchObject({ outcome: 'accepted', replayed: true })
+  expect(host.sent).toEqual(accepts ? [131] : [])
+  expect(await host.ledger.records()).toEqual(settled)
   expect(host.asked).not.toHaveBeenCalled()
 })

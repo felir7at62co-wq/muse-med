@@ -19,7 +19,7 @@ const inquiryLead = /(?:我(?:这边|来)?)?(?:就是?)?(?:只是?|仅仅?|顺�
 const retrieval = /(?:看看?|查询?)/u
 const inquiryVerb = new RegExp('(?:先?(?:请?问(?:1?问|1?[句嘴]|你?个(?:事儿?|小?问题))?|询问|提问|提1?个问题)'
   + '|插1?句|了解|知道|关心|打扰|告知我?|告诉我|(?:帮(?:我|忙)?|[跟给]我)?(?:' + retrieval.source + '|报告|汇?报|说说?|反馈))', 'u')
-const inquiry = new RegExp('^' + inquiryLead.source + inquiryVerb.source + '(?:1?下|个)?哈?', 'u')
+const inquiry = new RegExp('^' + inquiryLead.source + inquiryVerb.source + '(?:[1一]?下|个)?哈?', 'u')
 const reportingVerb = /(?:能否|能不能|方便|可以|能)?(?:给我|跟我)?(?:汇?报|说说?|反馈|告诉我)(?:1?下)?/u
 const report = new RegExp(reportingVerb.source + '$', 'u')
 const time = /^(?:(?:从开始)?(?:到|截至|截止)?(?:现在|目前)(?:为止)?|至今|迄今(?:为止)?|这会儿|当前|眼下|今天)的?/u
@@ -93,6 +93,7 @@ const priorWork = new RegExp('^(?:前面|已经?|' + priorTime.source + ')' + ac
   + '(?:[这那]1?)?(?:' + item.source + '|视频)', 'u')
 
 type ClauseTest = (part: string) => boolean
+type ObservationKind = 'ordinary' | 'measurement' | 'report'
 type ContinuationRole = 'plan' | 'review' | 'requiresDuty'
 type TaskProof = {
   clauses: readonly string[]
@@ -125,6 +126,26 @@ function currentReport(proof: TaskProof) {
   return !subject.test(modifier) && proof.reportManner(modifier)
 }
 
+function completesCurrentBatch(topic: string) {
+  const when = topic.replace(/^等/u, '')
+  const batch = subject.exec(when)?.[0]
+  if (!batch?.endsWith('批') || batch.startsWith('那')) return false
+  const outcome = when.slice(batch.length).replace(/^(?:都|全部)/u, '')
+  return outcome.endsWith('完') && result.exec(outcome)?.[0] === outcome
+}
+
+function personalReview(duty: string) {
+  const review = duty.replace(/^(?:我|本人)(?:来)?/u, '')
+  return review !== duty && boardContext.review.exec(review)?.[0] === review
+}
+
+function postCompletionReview(part: string) {
+  const actor = part.search(/我|本人/u)
+  if (actor <= 0 || !completesCurrentBatch(part.slice(0, actor))) return false
+  const duty = part.slice(actor)
+  return personalReview(duty) || operatorParts.reviewStage.test(duty)
+}
+
 function pairedRole(part: string, proof: TaskProof) {
   const actor = part.search(/你|我|本人/u)
   if (actor <= 0) return
@@ -136,11 +157,7 @@ function pairedRole(part: string, proof: TaskProof) {
     if (proof.motion(motion) && proof.reference(predicate)) return 'production'
     return
   }
-  const when = topic.replace(/^等/u, '')
-  const batch = subject.exec(when)?.[0]
-  if (!batch?.endsWith('批') || batch.startsWith('那')) return
-  const outcome = when.slice(batch.length).replace(/^(?:都|全部)/u, '')
-  if (outcome.endsWith('完') && result.exec(outcome)?.[0] === outcome && proof.finishing(part.slice(actor), true)) return 'after'
+  if (completesCurrentBatch(topic) && proof.finishing(part.slice(actor), true)) return 'after'
 }
 
 function timeInquiry(metric: string) {
@@ -275,12 +292,19 @@ function readback(text: string, sharedTime: boolean, proof: Pick<InquiryContext,
  * Recognize only complete status interruptions of a live task, never instructions.
  * @param text - Original normalized user text, before interpreting task corrections.
  * @param sameTask - Optional proof that a clause only refers back to an already active task.
+ * @param kind - Restrict classification to progress measurements alongside reporting or personal review after completion.
  * @returns Whether every clause is neutral; an episode can name a question, never a new target.
  */
-export function progressAside(text: string, sameTask?: ClauseTest): boolean
+export function progressAside(text: string, sameTask?: ClauseTest, kind?: 'report'): boolean
+/**
+ * Classify a follow-up against the active task without treating neutral progress questions as new work.
+ * @param text - Operator follow-up to classify.
+ * @param sameTask - Evidence linking the clauses to the current task and action.
+ * @returns Whether the message is neutral, or original when it continues the existing work.
+ */
 export function progressAside(text: string, sameTask: TaskProof): boolean | 'original'
-export function progressAside(text: string, sameTask?: ClauseTest | TaskProof) {
-  if (!sameTask || typeof sameTask === 'function') return observation(text, sameTask)
+export function progressAside(text: string, sameTask?: ClauseTest | TaskProof, kind?: 'report') {
+  if (!sameTask || typeof sameTask === 'function') return observation(text, sameTask, kind)
   if (observation(text, sameTask.reference) || currentReport(sameTask)) return true
   const roles = new Set<ContinuationRole | 'production' | 'after' | NonNullable<ReturnType<typeof followupRole>>>()
   const clauses = sameTask.operation ? sameTask.clauses.flatMap(clause => clause.split(/(?<=\?)/u)) : sameTask.clauses
@@ -293,7 +317,7 @@ export function progressAside(text: string, sameTask?: ClauseTest | TaskProof) {
       roles.add(known)
       continue
     }
-    if (observation(clause, sameTask.reference, true)) {
+    if (observation(clause, sameTask.reference, 'measurement')) {
       roles.add('read')
       continue
     }
@@ -332,7 +356,12 @@ const denyChange = new RegExp('^(?:我)?没(?:有)?让你' + planChange.source +
 const packOutcome = new RegExp('^(?:我)?(?:能|可以)看到' + packLabel.source + '了[吗么]$', 'iu')
 const limitedReport = new RegExp('^请?(?:你|您)?(?:只|仅)(?:要|需)?' + reportingVerb.source, 'u')
 
-export function reportOnly(text: string) {
+/**
+ * Detect a request limited to reporting progress or existing results.
+ * @param text - Operator text to inspect.
+ * @returns Whether a report-only clause is present.
+ */
+export function reportOnly(text: string): boolean {
   return operatorParts.statusFragments(text, true).some(fragment => limitedReport.test(fragment))
 }
 
@@ -352,28 +381,35 @@ function workRole(part: string) {
   const output = part.slice(actor[0].length)
   const completed = afterMilestone.exec(output)
   if (!completed || operatorParts.outputStage.exec(output)?.[0] !== completed[0]) return
-  const dutyAfter = output.slice(completed[0].length)
-  const review = dutyAfter.replace(/^(?:我|本人)(?:来)?/u, '')
-  if (review !== dutyAfter && boardContext.review.exec(review)?.[0] === review) return 'postReview'
+  if (personalReview(output.slice(completed[0].length))) return 'postReview'
 }
 
 function followupRole(part: string, operation: NonNullable<TaskProof['operation']>) {
   const question = part.replace(/\?$/u, '')
   if (packOutcome.test(question)) return 'read'
   const request = question.replace(inquiry, '')
-  if (request !== question && request.startsWith('的是') && observation(request.slice(2), undefined, true)) return 'read'
+  if (request !== question && request.startsWith('的是') && observation(request.slice(2), undefined, 'measurement')) return 'read'
   if (part !== question) return
   if (denyChange.test(part) || unchanged.test(part)) return 'unchanged'
   const tail = report.exec(part)
-  if (tail && /^顺[便带]$/u.test(part.slice(0, tail.index))) return 'report'
+  if (tail && reportAside(part, tail)) return 'report'
   if (operation === 'generate') return workRole(part) ?? boardContext.ongoingPlan(part)
 }
 
+function reportAside(part: string, action: RegExpExecArray) {
+  return /^顺[便带]$/u.test(part.slice(0, action.index))
+}
+
+/**
+ * Recognize a narrow side question that can be answered without replacing the active plan.
+ * @param text - Operator follow-up to inspect.
+ * @param sameTask - Predicate matching references to the active plan.
+ * @returns Whether the follow-up is a side question about the same work.
+ */
 export function activePlanAside(text: string, sameTask: ClauseTest): boolean {
-  const parts = text.split(/[,;。!\n]/u).map(part => part.trim()).filter(Boolean)
-  if (parts.length === 2 && acknowledgement.test(parts[0] ?? '')) parts.shift()
-  const [clause, extra] = parts
-  if (!clause || extra) return false
+  const [first, second, extra] = text.split(/[,;。!\n]/u).map(part => part.trim()).filter(Boolean)
+  if (!first || extra || second && !acknowledgement.test(first)) return false
+  const clause = second ?? first
   const pack = referencedPack.exec(clause)
   if (pack) {
     const question = clause.slice(pack[0].length).replace(/\?$/u, '')
@@ -386,9 +422,10 @@ export function activePlanAside(text: string, sameTask: ClauseTest): boolean {
   return /^(?:继续|接着)/u.test(motion) && sameTask(motion)
 }
 
-function observation(text: string, sameTask?: ClauseTest, measurementRequired = false) {
+function observation(text: string, sameTask?: ClauseTest, kind: ObservationKind = 'ordinary') {
+  text = text.normalize('NFKC')
   const split = text.search(/[,;。!\n]/u)
-  if (sameTask && split > 0) {
+  if (kind !== 'report' && sameTask && split > 0) {
     const rest = text.slice(split + 1).trimStart()
     if (inquiry.test(rest.replace(courtesy, '')) && sameTask(text.slice(0, split))) text = rest
   }
@@ -396,17 +433,26 @@ function observation(text: string, sameTask?: ClauseTest, measurementRequired = 
   let measured = false
   let pending = false
   let aside = false
+  let hasAdjunct = false
   const clauses = operatorParts.statusFragments(text, true)
-  for (let index = 0; index < clauses.length; index++) {
-    let compact = clauses[index] ?? ''
+  const entries = clauses.entries()
+  for (const [index, clause] of entries) {
+    let compact = clause
     const next = clauses[index + 1]
     if (sameTask && next && (rate.exec(compact)?.[0] === compact
       || milestoneTail(compact.replace(courtesy, '').replace(inquiry, '')) === '')) {
       compact += next
-      index++
+      entries.next()
     }
     const part = measured ? compact.replace(/^以及(?=.)/u, '') : compact
-    if (!part) continue
+    if (kind === 'report') {
+      const action = report.exec(part)
+      if (action && reportAside(part, action)
+        || operatorParts.notifyCompletion.test(part) || postCompletionReview(part)) {
+        hasAdjunct = true
+        continue
+      }
+    }
     const uninterruptedTask = part.replace(/^(?:我)?不(?:影响|打断|打扰)/u, '')
     if (unchanged.test(part) || returned.test(part) || acknowledgement.test(part)
       || uninterruptedTask !== part && sameTask?.(uninterruptedTask)) {
@@ -440,13 +486,15 @@ function observation(text: string, sameTask?: ClauseTest, measurementRequired = 
       continue
     }
     const fields = question.split(/和|以及|(?<=了|呢|呀)(?=还(?:要|得|需|剩|有|差))/u)
-    const sharedTime = time.test(question) && present.test(fields[0] ?? '')
-    if (!fields.every((field, index) => readback(field, sharedTime, { previous: measured || index > 0, live: !!sameTask, explicitRead }))) {
-      return false
+    let sharedTime = false
+    for (const [index, field] of fields.entries()) {
+      if (index === 0) sharedTime = time.test(question) && present.test(field)
+      if (!readback(field, sharedTime, { previous: measured || index > 0, live: !!sameTask, explicitRead })) return false
     }
     measured = true
     pending = false
     observed = true
   }
-  return observed && !pending && (measured || !aside && !measurementRequired)
+  if (kind === 'report') return measured && !pending && hasAdjunct
+  return observed && !pending && (measured || !aside && kind === 'ordinary')
 }

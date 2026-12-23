@@ -178,6 +178,40 @@ describe('stored ordinary assignments', () => {
     expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(3)
   })
 
+  it.each(['history omitted the original relay', 'scheduled work changed the context'] as const)(
+    'does not credit a progress question when %s', async (condition) => {
+      const test = await fixture()
+      const { task, worker } = await settledAssignment(test)
+      const original = latest(task)
+      const progress = humanInput('目前做到哪一步了？')
+      const read = test.ctx.sessionQuery.readSession.bind(test.ctx.sessionQuery)
+      if (condition === 'history omitted the original relay') {
+        const incomplete = vi.spyOn(test.ctx.sessionQuery, 'readSession').mockImplementation(async (...args) => {
+          const snapshot = await read(...args)
+          return args[0] === worker.id && snapshot.events.some(event => event.type === 'user/message' && event.data.id === progress.id)
+            ? { ...snapshot, events: snapshot.events.filter(event => event.type !== 'user/message' || event.data.id !== original.briefId) }
+            : snapshot
+        })
+        onTestFinished(() => { incomplete.mockRestore() })
+      } else {
+        worker.followup(createUserMessage({ source: { kind: 'schedule' }, content: [{ type: 'text', text: '只核查排队任务。' }] }))
+        await worker.whenIdle()
+      }
+      worker.followup(progress)
+      await worker.whenIdle()
+      await drained(test)
+      const after = current(test, task.id)
+      const history = await read(worker.id)
+      const event = history.events.find(event => event.type === 'user/message' && event.data.id === progress.id)
+      if (!event) throw new Error('Progress query was not consumed')
+      expect(after.attempts).toHaveLength(1)
+      expect(latest(after)).toMatchObject({ status: 'needs-report', changedInputSeq: event.seq,
+        messageId: original.messageId, briefId: original.briefId, report: null })
+      expect(history.events.filter(event => event.type === 'user/message' && event.data.id === original.messageId)).toHaveLength(1)
+      expect(history.events.filter(event => event.type === 'user/message' && event.data.id === original.briefId)).toHaveLength(1)
+    },
+  )
+
   it.each(['publish', 'pause'])('checks for late changes after a pending report and a progress question: %s', async (scenario) => {
     const test = await fixture()
     const { task, worker } = await settledAssignment(test)

@@ -15,10 +15,12 @@
  * @module @deepseek-ai/dsh-tool-episode-render/source-record
  */
 
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { escapeAssText, formatAssTime } from './delivery.ts'
 import { deliveryPictureClockSchema, type DeliveryPictureClock } from './picture-clock.ts'
-import type { DeliverySubtitleVisual, RenderCheck } from './types.ts'
+import type { DeliverySubtitleVisual, RenderCheck, SubtitleCue } from './types.ts'
 
 /** Format version; only 1 is read. */
 export const SOURCE_RECORD_VERSION = 1
@@ -90,6 +92,11 @@ export interface DeliverySourceRecord {
   readonly output: SourceRecordOutput
   /** Digest of every source byte this render consumed, in consumption order. */
   readonly inputs: readonly string[]
+  readonly burned_subtitles?: {
+    readonly timing_sha256: string
+    readonly lines_sha256: string
+    readonly binding_sha256: string
+  }
   /** Exact input and settings fingerprint for an opt-in resumable render. */
   readonly request_sha256?: string
   /** Effective timeline, burned subtitle and selected body media of a full resumable render. */
@@ -113,6 +120,34 @@ export function sourceRecordPathFor(output: string): string {
   return `${output}.source-record.json`
 }
 
+function digest(rows: readonly unknown[]): string {
+  return createHash('sha256').update(JSON.stringify(rows)).digest('hex')
+}
+
+function displayHashes(cues: readonly SubtitleCue[]) {
+  return {
+    timing_sha256: digest(cues.map(cue => [formatAssTime(cue.startSeconds), formatAssTime(cue.endSeconds)])),
+    lines_sha256: digest(cues.map(cue => escapeAssText(cue.text))),
+  }
+}
+
+function bindDisplay(output: string, display: ReturnType<typeof displayHashes>) {
+  return digest([output, display.timing_sha256, display.lines_sha256])
+}
+
+/**
+ * Compare the claimed display rows with an output-bound burn receipt, not with speech.
+ * @param record - Record whose episode, path and output bytes have already matched.
+ * @param cues - Parsed display SRT supplied for verification.
+ * @returns Independent clock and line comparisons, or no finding without a bound receipt.
+ */
+export function compareBurnedSubtitles(record: DeliverySourceRecord, cues: readonly SubtitleCue[]) {
+  const saved = record.burned_subtitles
+  if (!saved || saved.binding_sha256 !== bindDisplay(record.output.sha256, saved)) return
+  const claimed = displayHashes(cues)
+  return { timing: saved.timing_sha256 === claimed.timing_sha256, lines: saved.lines_sha256 === claimed.lines_sha256 }
+}
+
 /**
  * Build one delivery's record.
  * @param input - The delivered file's facts, the digests consumed, and the verdicts run.
@@ -122,6 +157,7 @@ export function buildSourceRecord(input: {
   readonly episode: string
   readonly output: string
   readonly outputSha256: string
+  readonly burnedCues?: readonly SubtitleCue[]
   readonly sizeBytes: number
   readonly durationSeconds: number
   readonly inputs: readonly string[]
@@ -133,6 +169,7 @@ export function buildSourceRecord(input: {
   readonly checks: readonly RenderCheck[]
   readonly now: Date
 }): DeliverySourceRecord {
+  const display = input.burnedCues && displayHashes(input.burnedCues)
   return {
     version: SOURCE_RECORD_VERSION,
     episode: input.episode,
@@ -140,6 +177,7 @@ export function buildSourceRecord(input: {
     output: { path: input.output, sha256: input.outputSha256, size_bytes: input.sizeBytes,
       duration_seconds: input.durationSeconds },
     inputs: [...input.inputs],
+    ...(display && { burned_subtitles: { ...display, binding_sha256: bindDisplay(input.outputSha256, display) } }),
     ...(input.requestSha256 === undefined ? {} : { request_sha256: input.requestSha256 }),
     ...(input.deliveryInputs === undefined ? {} : { delivery_inputs: input.deliveryInputs }),
     ...(input.inputFiles === undefined ? {} : { input_files: input.inputFiles }),

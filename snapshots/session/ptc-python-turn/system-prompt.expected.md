@@ -220,6 +220,7 @@ class GetGoalOutput2Wait(TypedDict):
 class GetGoalOutput2(TypedDict):
     goal: GetGoalOutput2Goal
     activation: Literal["armed", "disarmed"]
+    next_work: NotRequired[str]
     wait: NotRequired[GetGoalOutput2Wait]
 
 class GlobArgs(TypedDict):

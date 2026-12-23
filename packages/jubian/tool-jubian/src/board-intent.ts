@@ -8,7 +8,7 @@ import {
   productionObjectFrame, separatedProduction,
 } from './episode-order.ts'
 import { inventoryVideoPack, resolveVideoBatchOptions } from './native.ts'
-import { operatorBoundary, operatorParts, operatorProof, scopedExistingOutputWork, separateHdWork,
+import { operatorBoundary, type operatorEvidence, operatorParts, operatorProof, scopedExistingOutputWork, separateHdWork,
   type operatorSelection } from './operator-boundary.ts'
 import { defaultCanvasPlaceholder, orderedCards, unpositionedEpisodes } from './ordered-cards.ts'
 
@@ -29,6 +29,7 @@ const objects = z.strictObject({
 const terms = operatorBoundary.pick({ project: true, title: true, resolution: true, modelId: true, selectedModel: true, orientation: true,
   ceiling: true, batchCeiling: true, episodeCeiling: true, missing: true, priorRound: true, choiceRound: true, menuReferenceSeq: true })
 const inventoryFact = z.strictObject({ domain: z.enum(['project', 'task', 'unspecified']), count: natural })
+/** Recognizes a stated ceiling in preview-review instructions. */
 export const reviewLimit = resolveVideoBatchOptions().maxItems
 
 /** Event-local facts only; neither selected IDs nor a paid grant can be supplied by a tool caller. */
@@ -86,6 +87,7 @@ export interface BoardMatch {
   collection?: CollectionMembership
 }
 
+/** Defines the verified episode and card labels for a non-positional collection. */
 export const collectionMembership = z.array(z.strictObject({
   episode: natural, episodeId: natural, labels: z.record(z.string(), z.string().min(1)),
   versions: z.record(z.string(), z.string().regex(/^[a-f0-9]{64}$/u)).optional(),
@@ -93,6 +95,7 @@ export const collectionMembership = z.array(z.strictObject({
 type CollectionMembership = z.infer<typeof collectionMembership>
 
 const prior = /(?:上(?:1?轮|次)|刚才|刚刚|前面|之前|上面|当前)的?(?:我)?(?:已经?|所)?(?:选(?:择|定|中|好)?|圈定|挑(?:好|出)?|指定|定(?=的))的?|(?:我)?选(?:好|定|中)的/u
+/** Recognizes relative references whose targets depend on the current preview or task. */
 const deictic = /[这那](?:些|1?批|(?=\d*(?:张|包|集|个)))|它们?|上述|上面(?:的)?/u
 const selection = /(?:我)?(?:先|只)?(?:选(?:择|定|中|好)?|圈(?:定|出)?|挑(?:出|好)?|指定)|^定(?=第|EP)/iu
 const remainder = /其[他它余]|剩(?:下|余)|别的|另(?:外)?(?=\d*(?:个包|包|张|集|个))/u
@@ -133,14 +136,22 @@ function pointList({ groups, rest }: NonNullable<ReturnType<typeof operatorParts
   })
 }
 
-export function singlePackLabel(points: readonly Point[]) {
+/**
+ * Extract an unqualified package label from one explicit episode and package pair.
+ * @param points - Parsed references in their original order.
+ * @returns The package label if the pair is unambiguous.
+ */
+export function singlePackLabel(points: readonly Point[]): number | undefined {
   const [episode, pack] = points
   if (points.length === 2 && episode?.unit === 'episode' && pack?.unit === 'pack'
     && points.every(point => !point.negative && point.values.length === 1
       && !point.edge && !point.labels && !point.additive && !point.each && !point.whole)) return pack.values[0]
 }
 
-function locate(fragment: string, subject: Objects, singular = false, existing?: Set<Objects['counts'][number]>) {
+export { locate as locateBoardOperands, redoVideo }
+
+function locate(fragment: string, subject: Objects, singular = false, existing?: Set<Objects['counts'][number]>):
+  (NonNullable<ReturnType<typeof operatorParts.groupsOf>> & { attachedPackCount: boolean }) | undefined {
   const listing = enumerated.exec(fragment)
   if (listing?.[2] && listing[3]) {
     const size = '零一二三四五六七八九'.indexOf(listing[3].replace('两', '二'))
@@ -292,25 +303,36 @@ function spokenPackAnnotation(text: string) {
   if (!episode || episode.unit !== 'episode' || !selected || selected.unit !== 'position' && selected.unit !== 'ordinal'
     || extra || parsed?.groups.some(group => group.negative || group.edge || group.values.length !== 1)) return
   const named = operatorParts.groupsOf(alias, true)
-  const [pack, other] = named?.groups ?? []
-  if (!pack || other || pack.unit !== 'pack' || pack.negative || pack.edge || pack.values.length !== 1
-    || !/^(?:具体|也就)是◌$/u.test(named?.rest ?? '')) return
+  if (!named || !/^(?:具体|也就)是◌$/u.test(named.rest)) return
+  const [pack, other] = named.groups
+  if (!pack || other || pack.unit !== 'pack' || pack.negative || pack.edge || pack.values.length !== 1) return
   return [subject + '(P' + String(pack.values[0]) + ')', ...remaining].join(',')
 }
 
-function annotatedPack(text: string, source: string, round: string | null) {
-  if (!/(?:张|卡片?|包|P\d+)\s*[([【]\s*(?:EP\s*\d+|P\s*\d+|第?\d+包)/iu.test(text)
-    && !/[([【]\s*EP\s*\d+/iu.test(text) && text.search(adjacentPack) === -1) return
-  if (text.length > 2048) return false
+/**
+ * Separate bracketed pack annotations from the main selection text.
+ * @param text - The operator instruction containing the pack selection.
+ * @returns Matched annotations, the middle count, and the main text, or undefined for invalid annotation syntax.
+ */
+export function packAnnotations(text: string): { groups: RegExpExecArray[]; center: number; main: string } | undefined {
   const normalized = text.replace(/【([^【】]*)】|\[([^[\]]*)\]/gu, '($1$2)').replace(adjacentPack, '($1)')
   const aliases = /(?<=张|卡|卡片|包|P\d{1,4})\s*\(([^()]*)\)/giu
   const groups = [...normalized.matchAll(aliases)]
   const middle = /中间的?[这那]?(\d+)(?:个?分?包|张(?:卡片?)?)\s*(?=\()/u
   const size = middle.exec(normalized)
   const center = Number(size?.[1] ?? 0)
-  if (size && !center) return false
   const main = normalized.replace(middle, '中间张').replace(aliases, '').replace(/中间的(?=[这那]1?(?:个?分?包|张))/gu, '中间')
-  if (/[()[\]【】]/u.test(main)) return false
+  if (size && !center || /[()[\]【】]/u.test(main)) return
+  return { groups, center, main }
+}
+
+function annotatedPack(text: string, source: string, round: string | null) {
+  if (!/(?:张|卡片?|包|P\d+)\s*[([【]\s*(?:EP\s*\d+|P\s*\d+|第?\d+包)/iu.test(text)
+    && !/[([【]\s*EP\s*\d+/iu.test(text) && text.search(adjacentPack) === -1) return
+  if (text.length > 2048) return false
+  const annotation = packAnnotations(text)
+  if (!annotation) return false
+  const { groups, center, main } = annotation
   const order = boardRequest(main, source, { round })
   if (order?.mode !== 'execute' || order.choice || order.terms.priorRound) return false
   const [episode, ...targets] = order.objects.points
@@ -382,8 +404,7 @@ function equivalentPackLabels(text: string) {
 
 function pricedPackSubject(text: string) {
   const parts = text.split(/([,;。!\n])/u)
-  for (let index = 0; index < parts.length; index += 2) {
-    const part = parts[index] ?? ''
+  for (const [index, part] of parts.entries()) {
     const subject = localPackSubject.exec(part)
     if (!subject) continue
     const separate = subject[0] === part
@@ -437,10 +458,8 @@ export function qualifiedPackOrder(text: string, source: string): Evidence | fal
   const pack = slice?.include[0]
   if (extra || !slice || !pack || slice.unit !== 'pack' || slice.include.length !== 1 || slice.exclude.length
     || target && (slice.episode !== target.episode || pack !== target.pack)) return
-  const constraints = terms.safeParse(limits)
-  if (!constraints.success) return
   return {
-    source, mode: 'execute', terms: constraints.data, objects: { counts: [], points: [
+    source, mode: 'execute', terms: terms.parse(limits), objects: { counts: [], points: [
       { unit: 'episode', values: [slice.episode], negative: false },
       { unit: 'pack', values: [pack], negative: false },
     ] },
@@ -743,11 +762,13 @@ function outputAside(text: string) {
 }
 
 function verbFrame(word: string, suffix: string, hasProduct: boolean) {
-  if (/^(?:的|中|时|过|完毕|人|者|组|团队|平台|页面|按钮|失败|记录|完成了)/u.test(suffix)) return false
-  if (acting.test(word)) return true
-  if (!hasProduct && !/做|拍|跑/u.test(word)) return false
+  if (/^(?:的|中|时|过|完毕|人|者|组|团队|平台|页面|按钮|失败|记录|完成了)/u.test(suffix)) return
+  if (acting.test(word)) return suffix
+  if (!hasProduct && !/做|拍|跑/u.test(word)) return
   const complement = suffix.replace(/^(?:起来|出来|成(?!片|品)|好|完|一下|一遍|个)/u, '')
-  return /^(?:◉|◌|(?:[这那]个|整集的?)?(?:视频|正片|成片|影片|片子|成品)|它|[吧啦啊呀！!]*$)/u.test(complement)
+  if (/^(?:◉|◌|(?:[这那]个|整集的?)?(?:视频|正片|成片|影片|片子|成品)|它|[吧啦啊呀！!]*$)/u.test(complement)) {
+    return complement
+  }
 }
 
 function unresolvedModifiers(text: string) {
@@ -782,7 +803,7 @@ function clauseRole(rest: string, linked: boolean, dispatchingPreview: boolean |
     const word = action[0]
     const start = action.index
     const end = start + word.length
-    if (!verbFrame(word, text.slice(end), hasProduct)) continue
+    if (verbFrame(word, text.slice(end), hasProduct) === undefined) continue
     if (/[做跑拍]/u.test(word) && !hasProduct && !linked && !/[◉◌]/u.test(text)) continue
     const related = operands.some((object) => {
       const left = object.index < start
@@ -869,13 +890,25 @@ export function scopedBoardInspection(input: string): readonly number[] | undefi
   if (points.length && points.every(point => point.unit === 'episode' && !point.negative)) return points.flatMap(point => point.values)
 }
 
-export function reviewTargetsPreview(text: string) {
+/**
+ * Identify review clauses that apply to a preview rather than delivery or finishing.
+ * @param text - Operator instruction to inspect.
+ * @returns Whether at least one review clause applies to the preview.
+ */
+export function reviewTargetsPreview(text: string): boolean {
   return text.split(/[,;。!\n]+/u).some(clause => boardContext.review.test(clause)
     && (clause.includes('预览') || !observation(clause) && boardContext.stage(clause) !== 'delivery'
       && boardContext.peripheral(clause) !== 'finishing'))
 }
 
-export function reviewedSelection(text: string, quoted: boolean, decision = false) {
+/**
+ * Identify a preview selection supported by review or current preview evidence.
+ * @param text - Operator instruction mentioning the preview.
+ * @param quoted - Whether a preview was already supplied in context.
+ * @param decision - Whether an explicit preview decision is required.
+ * @returns Whether the selection meets the review and decision conditions.
+ */
+export function reviewedSelection(text: string, quoted: boolean, decision = false): boolean {
   const reviewed = (part: string, seen = false) => (seen || boardContext.reviewed(part))
     && (!decision || boardContext.previewDecision.test(part))
   return text.split(/[,;。!\n]+/u).some((clause, index, parts) => {
@@ -888,8 +921,15 @@ export function reviewedSelection(text: string, quoted: boolean, decision = fals
   })
 }
 
-export function previewHandoff(clause: string) {
-  if (boardContext.context(clause) === 'finishing' || operatorParts.deliveryStage(clause)) return false
+/**
+ * Detect a preview or production handoff so it is not mistaken for the current agent's work.
+ * @param raw - One clause of the operator instruction.
+ * @returns Whether the clause assigns the work elsewhere.
+ */
+export function previewHandoff(raw: string): boolean {
+  if (boardContext.context(raw) === 'finishing' || operatorParts.deliveryStage(raw)
+    || boardContext.inventory(raw) || delegatesLaterEpisodes(raw)) return false
+  const clause = raw.replace(boardContext.speaker, '')
   if (operatorParts.transferredProduction(clause)) return true
   const assignment = duty.exec(clause)
   if (!assignment) return false
@@ -900,6 +940,14 @@ export function previewHandoff(clause: string) {
     && operatorParts.transferredProduction(clause.slice(0, start) + work.slice(action))
 }
 
+/**
+ * Read an informational display request without treating it as a production instruction.
+ * @param input - Operator text to parse.
+ * @param source - Message identifier for any extracted evidence.
+ * @param priorPreview - Whether a preview is available in the existing context.
+ * @param waiting - Whether the session is awaiting a preview decision.
+ * @returns Scoped display evidence, true for an unscoped inquiry, or undefined for another action.
+ */
 export function displayInquiry(input: string, source: string, priorPreview: boolean, waiting: boolean): Evidence | true | undefined {
   if (input.length > 2048 || /[◉◌◍◈◊]|\d\s+\d/u.test(input)) return
   const subject: Objects = { points: [], counts: [] }
@@ -917,7 +965,37 @@ export function displayInquiry(input: string, source: string, priorPreview: bool
   return { source, mode: 'select', objects: subject, terms: { missing: false, priorRound: source }, inquiry: 'preview', mention: true }
 }
 
-export function previewInquiry(input: string, source: string) {
+/**
+ * Determine how a preview request selects cards from an established scope.
+ * @param input - The operator instruction that requests the previews.
+ * @param evidence - The parsed clauses from that instruction.
+ * @param boundary - The established scope for the preview request.
+ * @returns Explicit counts, a whole-scope request, or a request limited to prepared cards.
+ */
+export function previewGroupSelection(
+  input: string, evidence: z.infer<typeof operatorEvidence>, boundary: Boundary,
+): Objects['counts'] | 'whole' | 'prepared' {
+  const clauses = input.split(/[,;。!\n]+/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
+  const subject: Objects = { points: [], counts: [] }
+  let whole = boundary.missing || !!boundary.inventoryCount || !clauses.length || clauses.length !== evidence.clauses.length
+  for (const clause of evidence.clauses) {
+    const operand = clauses[clause.index - 1]
+    const parsed = operand && locate(operand.replace(operatorParts.quantity, (_term, amount: string, unit: string) => {
+      subject.counts.push({ unit: unit === '集' ? 'episode' : 'selected', value: Number(amount) })
+      return ''
+    }), subject)
+    whole ||= !parsed || operatorParts.coverAll.test(parsed.rest)
+  }
+  return subject.counts.length ? subject.counts : whole ? 'whole' : 'prepared'
+}
+
+/**
+ * Classify a preview request separately from approval to generate.
+ * @param input - Operator text to classify.
+ * @param source - Message identifier used to bind extracted evidence.
+ * @returns Scoped preview evidence, true for an unscoped inquiry, or undefined when the request cannot be isolated.
+ */
+export function previewInquiry(input: string, source: string): Evidence | true | undefined {
   if (input.length > 2048 || !input.includes('预览')) return
   const parts = input.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
   const request = parts.filter(part => boardContext.nonPayment.exec(part.replace(/视频$/u, ''))?.index !== 0)
@@ -940,7 +1018,12 @@ function temporaryHold(part: string) {
   return /(?:先|暂|现阶段)/u.test(part) && boardContext.nonPayment.test(part)
 }
 
-function unboundPreparation(input: string) {
+/**
+ * Identify a preview-only request whose target is not yet bound.
+ * @param input - Operator text to classify.
+ * @returns Whether the request is limited to preparation or temporary waiting.
+ */
+function unboundPreparation(input: string): boolean {
   const text = input.replace(/[ \t]+/gu, '')
   return !boardContext.review.test(text) && preparationTerms(text.replace(deictic, ''))
     && text.split(/[,;。!\n]+/u).every(part => !part || part.includes('预览') || temporaryHold(part))
@@ -951,6 +1034,7 @@ function unboundPreparation(input: string) {
  * @param input - Entire native turn with numerals normalized by the host.
  * @param source - Current event, also the receipt round for a new inquiry.
  * @param previous - Last effective human turn, usable only for a single scoped inquiry.
+ * @param requiredSubject - Project subject required for matching a named board reference, when supplied.
  * @returns A non-paying referent, or a conflict if multiple independent subjects cannot be joined.
  */
 export function boardMention(input: string, source: string, previous: PreviousSelection,
@@ -1066,7 +1150,7 @@ function boundedEpisodeRequest(text: string) {
  * and totals until a complete board is available. Discard the raw message after tokenization.
  * @param input - Sole original human text with host-normalized numerals.
  * @param source - Human event identity.
- * @param previous - Immediately preceding effective human event and any non-paid selection.
+ * @param menu - Current menu settings used to resolve the complete requested range.
  * @returns Typed operands, never a grant. Unresolved predicates are not payable.
  */
 export function wholeMenuBoardRequest(input: string, source: string,
@@ -1084,6 +1168,13 @@ export function wholeMenuBoardRequest(input: string, source: string,
   return { ...request, terms: { ...request.terms, ...settings.constraints }, completeInput: true }
 }
 
+/**
+ * Read the operator's board request and retain the references needed to bind it to work.
+ * @param input - Operator text to parse.
+ * @param source - Message identifier for the request.
+ * @param previous - Earlier selection available to resolve references in this message.
+ * @returns Bound request evidence when the target and requested action can be resolved.
+ */
 export function boardRequest(input: string, source: string, previous: PreviousSelection): Evidence | undefined {
   if (!input || input.length > 2048 || /[◉◌◍◈◊“”"'‘’「」『』<>\x60@]|\d\s+\d/u.test(input)) return
   const compact = input.replace(idiomaticOne, '一').replace(/[ \t]+/gu, '')
@@ -1170,6 +1261,7 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   let completePrefix: number | undefined
   let declaredInventory: { episode: number; size: number } | undefined
   let countedHandoff = false
+  let countedOriginal = false
   let delegatedRange: Point | undefined
   for (const [index, frame] of frames.entries()) {
     if (frame.unchanged && !lastChoice && (previous.independent || previous.board || !executing
@@ -1242,7 +1334,8 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       }
       continue
     }
-    if (context || outputAside(part)) continue
+    const reviewAfter = executing && subject.points.length && operatorParts.postTiming.exec(part)
+    if (context || outputAside(part) || reviewAfter && operatorParts.reviewOwner.test('成片' + part.slice(reviewAfter[0].length))) continue
     if (previous.initialProduction && executing && skipOccupied && subject.points.length && part === frame.raw
       && operatorParts.afterWork.test(part) && operatorParts.hdVerb.test(part)
       && operatorParts.editStage.test(part.replace(operatorParts.afterWork, ''))) continue
@@ -1326,7 +1419,9 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
     if (restated) part = restated
     const link = boardContext.referent(part)
     if (link) {
-      part = link.text
+      const named = previous.board?.mode === 'select' && !previous.board.inquiry && lastChoice
+        && singlePackLabel(lastChoice.points) && prior.exec(part)
+      if (!named || link.frozen || !/^[这那]1?张/u.test(part.slice(named.index + named[0].length))) part = link.text
       if (!link.named || lastChoice) {
         if (!lastChoice || previous.independent) return
         if (link.whole && lastChoice.points.some(group => group.unit !== 'episode')) return
@@ -1531,10 +1626,12 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       || numberedPack) ? confirmed : rest
     let role = scope ? 'subject' : completion ? 'execute' : clauseRole(actionRest, linked, dispatchingPreview || gapVideo)
     if (role === 'unknown') {
-      if (!countedEpisode || !parsed.attachedPackCount || !operatorParts.coverAll.test(rest)
-        || part !== compact.replace(/[。!]$/u, '') || previous.board || previous.prepared || previous.independent
-        || !nativeVideoHandoff(part, parsed)) return
-      role = clauseRole(rest.replace('◉的', '◉'), linked, dispatchingPreview || gapVideo)
+      if (previous.board || previous.prepared || previous.independent
+        || frames.some(other => other !== frame && other.text && other.note !== 'finishing')) return
+      const handoff = bindCountedHandoff(part, parsed, subject.counts.slice(countStart))
+      if (!handoff) return
+      role = handoff.direct ? 'execute'
+        : clauseRole(handoff.frame.replace('◉的', '◉'), linked, dispatchingPreview || gapVideo)
       if (role !== 'execute') return
       countedHandoff = true
     }
@@ -1597,6 +1694,15 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       || subject.counts.slice(countStart).some(term => term.unit === 'inventory')
     if (active && (explicitAll || role === 'execute' && label && !groups.some(group => group.unit !== 'episode'))) {
       active.whole = true
+      if (role === 'execute' && countedEpisode && parsed.attachedPackCount && part === frame.raw
+        && frames.every(other => other === frame || !other.raw || other.note === 'finishing')) {
+        countedOriginal = operatorParts.completeProductPredicate(rest, (prefix) => {
+          const cue = boardContext.materialCue.exec(prefix)
+          if (!cue || !productionObjectFrame(prefix.slice(0, cue.index))) return false
+          const basis = prefix.slice(cue.index)
+          return originalBasis.exec(basis)?.[0] === basis
+        })
+      }
     }
     subject.points.push(...groups)
     if (role === 'subject' && subjects && (labelOnly || /范围/u.test(rest))) {
@@ -1652,11 +1758,13 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
   }
   if (numbered && (episodes.length !== 1 || episodes[0]?.values.length !== 1 || referenced)) return
   const completeInput = !!topic || frames.some(frame => frame.completeInput)
-  if (completeInput && (!inventoryInput || pack || episodes.length !== 1 || episode?.values.length !== 1
-    || !episode.whole || referenced || previousSelection || declaration)) return
+  const wholeEpisode = !pack && episodes.length === 1 && episode?.values.length === 1
+    && episode.whole && !referenced && !previousSelection && !declaration
+  if (completeInput && (!inventoryInput || !wholeEpisode)) return
+  const originalSet = countedOriginal && wholeEpisode && !constraints.missing && subject.counts.length === 1
   const result: Evidence = { source, mode: 'execute', objects: subject, terms: constraints, ...(numbered ? { checkQuantity: true } : {}),
     ...(priceBound ? { priceLink: previous.board?.inquiry === 'quote' ? previous.board.priceLink ?? null : null } : {}),
-    ...(completeInput ? { completeInput: true } : {}),
+    ...(completeInput || originalSet ? { completeInput: true } : {}),
     ...(completePrefix === undefined ? {} : { completePrefix: true }),
     ...(declaredInventory || countedHandoff ? { numberedInventory: true } : {}),
     ...(inventoryInput ? { inventoryInput: true } : {}), ...(skipOccupied ? { skipOccupied: true } : {}) }
@@ -1782,8 +1890,9 @@ function verifiesEpisodePartition(order: Evidence, excluded: ReadonlySet<number>
   const boundary = left.at(-1)
   if (boundary === undefined || right[0] === undefined || boundary >= right[0]) return false
   if (total === undefined) return true
+  const first = boundary - left.length + 1
   return selected.length === retained.length && selected.length + retained.length === total
-    && [...left, ...right].every((episode, index, all) => episode === (all[0] ?? 0) + index)
+    && [...left, ...right].every((episode, index) => episode === first + index)
 }
 
 const finishingAssignment = boardContext.lexicon({
@@ -1810,24 +1919,62 @@ function nativeVideoHandoff(clause: string, located?: ReturnType<typeof operator
   if (!parsed?.groups.some(group => group.unit === 'episode') || parsed.groups.some(group => group.negative)) return
   const route = nativeRecipient.exec(parsed.rest)
   if (!route) return
+  const recipient = text.indexOf(route[0])
   const before = parsed.rest.slice(0, route.index).replace(handoffAspect, '')
-  const after = parsed.rest.slice(route.index + route[0].length).replace(productionMaterial, '')
-  const predicate = requestedProduction.exec(after)
-  if (!predicate || !videoOperand.test(parsed.rest) || !productionObjectFrame(before)
-    || !productionObjectFrame(after.slice(predicate[0].length))) return
-  const recipient = nativeRecipient.exec(text)
-  if (!recipient) return
-  const head = text.slice(0, recipient.index).replace(handoffAspect, '')
+  const after = parsed.rest.slice(route.index + route[0].length)
+  const production = after.replace(productionMaterial, '').replace(redoVideo, '生成')
+  const output = videoOperand.exec(parsed.rest)
+  if (recipient < 0 || !output || !productionObjectFrame(before)) return
+  const action = [...production.matchAll(verb)].find((match) => {
+    const complement = verbFrame(match[0], production.slice(match.index + match[0].length), true)
+    return complement !== undefined && productionObjectFrame(production.slice(0, match.index)) && productionObjectFrame(complement)
+  })
+  if (!action) return
+  const head = text.slice(0, recipient).replace(handoffAspect, '')
   const timing = handoffTiming.exec(head)
   const object = timing ? head.slice(0, timing.index) : head
-  return (timing?.[0] ?? '') + object + '你来' + text.slice(recipient.index + recipient[0].length)
+  const fronted = after === action[0] && acting.test(action[0])
+    && parsed.rest.slice(output.index + output[0].length, route.index) === (timing?.[0] ?? '')
+  return { request: (timing?.[0] ?? '') + object + '你来' + text.slice(recipient + route[0].length),
+    frame: before + '你来' + after, subject: before, fronted }
+}
+
+function bindCountedHandoff(clause: string, parsed: ReturnType<typeof locate>, counts: Objects['counts']) {
+  const [episode, extra] = parsed?.groups ?? []
+  const [quantity, otherQuantity] = counts
+  if (!parsed?.attachedPackCount || !episode || episode.unit !== 'episode' || episode.values.length !== 1
+    || episode.negative || extra || quantity?.unit !== 'selected' || otherQuantity) return
+  const handoff = nativeVideoHandoff(clause, parsed)
+  if (!handoff) return
+  const direct = handoff.fronted && !unresolvedModifiers(handoff.subject)
+    && !operatorParts.otherPurpose(handoff.subject.replace('◉的', '◉'))
+  return { request: handoff.request, frame: handoff.frame, direct }
+}
+
+/**
+ * Resolve an explicit video handoff for a counted selection in one episode.
+ * @param clause The normalized clause containing the recipient and requested work.
+ * @param mode Require the same complete fronted handoff as the direct board decision, or just normalize the request.
+ * @returns The bound video request, if the clause identifies one counted selection.
+ */
+export function countedVideoHandoff(clause: string, mode: 'request' | 'direct' = 'request'): string | undefined {
+  if (!nativeRecipient.test(clause)) return
+  const subject: Objects = { points: [], counts: [] }
+  const handoff = bindCountedHandoff(clause, locate(clause, subject), subject.counts)
+  if (mode === 'direct' && !handoff?.direct) return
+  return handoff?.request
 }
 
 interface ProtectedEpisodeDecision {
+  singleRetake?: true
   retainedBatch?: true
   order?: Evidence
   excluded?: number[]
-  existingOutput?: { parts: readonly string[]; episodes: ReadonlyMap<number, number> }
+  existingOutput?: {
+    parts: readonly string[]
+    episodes: ReadonlyMap<number, number>
+    completed?: { source: string; input: string; subjects: ReadonlyMap<string, readonly number[]> }
+  }
   serialNotes?: true
   replacesPrior?: true
 }
@@ -1947,7 +2094,7 @@ function currentHandoff(input: string, cardRound?: string) {
       || claim?.index !== 0 || claim[0] !== `这${target.values.length}集`) return
     const directed = nativeVideoHandoff(subject + next.slice(claim[0].length))
     if (!directed) return
-    request = directed
+    request = directed.request
   } else if (boardContext.division.test(head)) {
     if (!prefix.startsWith('你来') || !videoOperand.test(suffix) || !isOrder(prefix.slice(2), suffix)) return
     request = next
@@ -2017,13 +2164,13 @@ function retainedEpisodePair(clauses: string[]) {
     const held = group.values
     const rest = parsed.rest
     if (delivery) {
-      const unchanged = /^◉的(.+)不要改$/u.exec(rest)
-      if (!unchanged || completedEpisodeWork(unchanged[1] ?? '')?.roles.join() !== 'video') continue
+      const unchanged = /^◉的(.+)不要改$/u.exec(rest)?.[1]
+      if (!unchanged || completedEpisodeWork(unchanged)?.roles.join() !== 'video') continue
       return { held, request, side: delivery[2] === '前' ? '后' : '前', total: Number(delivery[1]) }
     }
-    if (counted) {
+    if (counted?.[3]) {
       if (Number(counted[1]) !== new Set(held).size || rest !== '◉' || !preservePredicate.test(disposition)
-        || completedEpisodeWork(counted[3] ?? '')?.roles.join() !== 'actor') continue
+        || completedEpisodeWork(counted[3])?.roles.join() !== 'actor') continue
     } else if (rest === '◉' && disposition.startsWith('保留')) {
       if (completedEpisodeWork(disposition.slice(2))?.roles.join() !== 'actor,past,completion,particle,video') continue
     } else {
@@ -2031,8 +2178,8 @@ function retainedEpisodePair(clauses: string[]) {
       const version = finishedVersion.exec(disposition)
       if (!version || fact?.roles.join() !== 'subject,particle,particle,actor,completion'
         || fact.terms[1] !== '都' || fact.terms[2] !== '由') continue
-      const actor = fact.terms[3] ?? ''
-      if (/^[他她]/u.test(actor) && actor[0] !== version[1]) continue
+      const actor = fact.terms[3]
+      if (!actor || /^[他她]/u.test(actor) && actor[0] !== version[1]) continue
     }
     return { held, request }
   }
@@ -2076,6 +2223,11 @@ function reservedAlongsideProduction(clauses: string[]) {
   return { held: held.values, request: order }
 }
 
+/**
+ * Identify work whose parsed target is exactly one explicit episode.
+ * @param text - Instruction to inspect.
+ * @returns The episode number when this instruction targets one episode only.
+ */
 export function isolatedEpisodeWork(text: string): number | undefined {
   const parsed = operatorParts.groupsOf(text, true)
   const [scope, surplus] = parsed?.groups ?? []
@@ -2109,16 +2261,25 @@ function independentEpisodeWork(clauses: string[], source: string) {
   }
 }
 
+function singleVideoEpisode(text: string) {
+  const parsed = operatorParts.groupsOf(text, true)
+  const [target, other] = parsed?.groups ?? []
+  if (!parsed || !target || other || target.unit !== 'episode' || target.negative || target.edge) return
+  const [episode, extra] = target.values
+  if (episode === undefined || extra !== undefined) return
+  return { episode, rest: parsed.rest }
+}
+
 function assignedVideoEpisode(request: string, source: string) {
-  const action = operatorParts.groupsOf(request, true)
-  const [target, other] = action?.groups ?? []
-  if (!action || !target || other || target.unit !== 'episode' || target.negative || target.edge || target.values.length !== 1) return
-  const [prefix, suffix] = action.rest.split('◉')
-  if (prefix === undefined || suffix === undefined) return
+  const action = singleVideoEpisode(request)
+  if (!action) return
+  const marker = action.rest.indexOf('◉')
+  const prefix = action.rest.slice(0, marker)
+  const suffix = action.rest.slice(marker + 1)
   if (isOrder(prefix, suffix) || !prefix && operatorParts.directedVideo.exec(suffix)?.index === 0) {
-    if (independentVideoEpisode(request, source) === target.values[0]) return target.values[0]
+    if (independentVideoEpisode(request, source) === action.episode) return action.episode
   } else if (productionObjectFrame(prefix) && operatorParts.completeProductPredicate('◉' + suffix,
-    operand => operatorParts.storyboardHead.exec(operand)?.[0] === operand)) return target.values[0]
+    operand => operatorParts.storyboardHead.exec(operand)?.[0] === operand)) return action.episode
 }
 
 function dividedVideoWork(items: { text: string; index: number }[], source: string) {
@@ -2132,13 +2293,10 @@ function dividedVideoWork(items: { text: string; index: number }[], source: stri
   }
   let request: string | undefined
   for (const { text, index } of work) {
-    const parsed = operatorParts.groupsOf(text, true)
-    const [target, other] = parsed?.groups ?? []
+    const parsed = singleVideoEpisode(text)
     const subject = parsed && postSubject.exec(parsed.rest)?.[0]
-    if (!parsed || !target || other || target.negative || target.edge || target.unit !== 'episode'
-      || target.values.length !== 1 || !subject?.endsWith('视频')) return
-    const episode = target.values[0]
-    if (episode === undefined) return
+    if (!parsed || !subject?.endsWith('视频')) return
+    const { episode } = parsed
     const duty = parsed.rest.slice(subject.length)
     const actor = operatorParts.postActor.exec(duty)
     if (actor?.[1] && operatorParts.transferredProduction(text)) {
@@ -2164,12 +2322,9 @@ function finishingAlongsideProduction(input: string, parts: string[], source: st
   if (divided) return divided
   if (items.length !== 2 && items.length !== 3) return
   for (const item of items) {
-    const parsed = operatorParts.groupsOf(item.text, true)
-    const [subject, more] = parsed?.groups ?? []
-    if (!parsed || !subject || more || subject.unit !== 'episode' || subject.negative || subject.edge
-      || subject.values.length !== 1 || !parsed.rest.startsWith('◉')) continue
-    const episode = subject.values[0]
-    if (episode === undefined) continue
+    const parsed = singleVideoEpisode(item.text)
+    if (!parsed?.rest.startsWith('◉')) continue
+    const { episode } = parsed
     const episodes = new Map([[item.index, episode]])
     let editor = false
     if (items.length === 3) {
@@ -2205,11 +2360,11 @@ function separateEpisodeOutput(parts: string[]) {
   for (const [index, parsed] of roles.entries()) {
     const [subject, extra] = parsed?.groups ?? []
     if (!parsed || subject?.unit !== 'episode' || extra) continue
-    const [episode] = subject.values
-    if (episode === undefined) continue
-    if (parts.length === 2 && !subject.negative && existingFilm.test(parsed.rest)) return new Map([[index, episode]])
-    if (parts.length === 3 && subject.negative && parsed.rest === '◍' && operatorParts.production(parts[index] ?? '')
-      && /^我?(?:只|仅)要高清$/u.test(parts[index + 1] ?? '')) return new Map([[index, episode], [index + 1, episode]])
+    for (const episode of subject.values) {
+      if (parts.length === 2 && !subject.negative && existingFilm.test(parsed.rest)) return new Map([[index, episode]])
+      if (parts.length === 3 && subject.negative && parsed.rest === '◍' && operatorParts.production(parts[index] ?? '')
+        && /^我?(?:只|仅)要高清$/u.test(parts[index + 1] ?? '')) return new Map([[index, episode], [index + 1, episode]])
+    }
   }
 }
 
@@ -2253,8 +2408,9 @@ function originalCardOrder(parts: string[], source: string, round: string) {
 function existingOutputPairs(parts: string[]) {
   const episodes = new Map<number, number>()
   for (const [index, clause] of parts.entries()) {
-    if (index === 0 || !scopedExistingOutputWork(clause, true)) continue
-    const episode = operatorParts.existingOutputEpisode(parts[index - 1] ?? '')
+    const previous = parts[index - 1]
+    if (!previous || !scopedExistingOutputWork(clause, true)) continue
+    const episode = operatorParts.existingOutputEpisode(previous)
     if (episode === undefined) continue
     episodes.set(index - 1, episode)
     episodes.set(index, episode)
@@ -2288,7 +2444,6 @@ function preparedWork(parts: string[]) {
       if (offset < 0) return
       clause = parsed.rest.replace(marker, '')
       subject = part.slice(offset, offset + part.length - clause.length)
-      if (operatorParts.groupsOf(subject, true)?.rest !== marker) return
       if (!clause) continue
     }
     if (operatorParts.scopedPostRole(clause) === 'editor') roles.add('editor')
@@ -2328,6 +2483,9 @@ function preparedWork(parts: string[]) {
  * @param input - Complete normalized native user text.
  * @param source - Original user event ID.
  * @param standalone - Whether a native request may use an independent boundary without carrying forward an earlier scope.
+ * @param initialHd - Whether the initial instruction also requests an HD workflow.
+ * @param freshPostRole - Whether a newly assigned post-production role affects the interpretation.
+ * @param cardRound - Current card selection round, when available.
  * @returns The restricted order, an unresolved restriction, or no relevant directive.
  */
 export function protectedEpisodeOrder(input: string, source: string, standalone: boolean | 'initial' = false,
@@ -2346,9 +2504,9 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
   const clauses: string[] = []
   let hasHandoff = false
   let afterOutput = false
-  for (let index = 0; index < parts.length; index++) {
+  const entries = parts.entries()
+  for (const [index, part] of entries) {
     if (output.has(index)) { afterOutput = true; continue }
-    const part = parts[index] ?? ''
     if (afterOutput && !boardContext.context(part)) {
       const marked = operatorParts.groupsOf(part, true)?.rest ?? part
       const stage = independent ? marked.replace(/^再/u, '') : marked
@@ -2359,10 +2517,10 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
       if (cap?.episodeCeiling || cap?.batchCeiling) return {}
     }
     const next = output.has(index + 1) ? undefined : parts[index + 1]
-    const direct = nativeRecipient.test(part) ? nativeVideoHandoff(part) : undefined
+    const direct = nativeRecipient.test(part) ? nativeVideoHandoff(part)?.request : undefined
     const adjacent = !direct && next && nativeRecipient.test(part) !== nativeRecipient.test(next)
-      && !episodeLabelInClause.test(next) && !conditionalDispatch(next) && nativeVideoHandoff(part + next)
-    if (adjacent) index++
+      && !episodeLabelInClause.test(next) && !conditionalDispatch(next) && nativeVideoHandoff(part + next)?.request
+    if (adjacent) entries.next()
     hasHandoff ||= !!(direct || adjacent)
     clauses.push(direct || adjacent || part)
   }
@@ -2386,9 +2544,10 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
       || !!existingCardFact.exec(clause)?.groups?.count)
   const completed = clauses.map((clause, index) => completedEpisodeSubjects(clause, clauses[index + 1]))
   const linked = completed.filter(fact => fact?.linked)
-  const half = linked.length === 1 ? assignedHalf.exec(clauses[0] ?? '') : null
+  const [lead] = clauses
+  const half = lead && linked.length === 1 ? assignedHalf.exec(lead) : null
   const reservedSide = linked.length === 1 ? linked[0]?.side : undefined
-  const replacement = clauses.length > 1 && revokesPriorPlan(clauses[0] ?? '')
+  const replacement = !!lead && clauses.length > 1 && revokesPriorPlan(lead)
   const retained = standalone === 'initial' && !output.size && !hasHandoff && !redo && !conditionalDispatch(input)
     && !/[◉◌◍◈◊@]|\d\s+\d/u.test(input) ? completedAlongsideBatch(clauses) : undefined
   const separable = !output.size && standalone && !conditionalDispatch(input)
@@ -2409,6 +2568,7 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
   if (unresolvedAlias || !reservedSide && completed.some(fact => fact?.side)) return {}
   const outputEpisodes = new Set(output.values())
   const excluded = new Set(separated?.held ?? assignment?.held ?? outputEpisodes)
+  const completedOutput = new Map<string, readonly number[]>()
   const commands: string[] = []
   const inventoryFacts: NonNullable<Evidence['inventoryFacts']> = []
   let retainedNotes = false
@@ -2422,6 +2582,7 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
     if (done) {
       for (const episode of done.episodes) excluded.add(episode)
       if (excluded.size > 500) return {}
+      completedOutput.set(clause, done.episodes)
       continue
     }
     if (completed[index - 1]?.linked) continue
@@ -2487,7 +2648,9 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
     if (!targets.some(group => group.values.some(episode => !excluded.has(episode)))) return {}
     order.objects.points.push({ unit: 'episode', negative: true, values: [...excluded] })
   }
-  if (redo) {
+  const singleRetake = redo && parts.length === 1 && !order.terms.missing && !order.skipOccupied
+    && !order.objects.counts.length && singlePackLabel(order.objects.points) !== undefined
+  if (redo && !singleRetake) {
     order.terms.missing = true
     order.skipOccupied = true
   }
@@ -2516,15 +2679,18 @@ export function protectedEpisodeOrder(input: string, source: string, standalone:
     }
   }
   const episodes = finishing?.episodes ?? output
+  const reports = completedOutput.size ? { completed: { source, input, subjects: completedOutput } } : undefined
   return { order, excluded: [...excluded], ...serialNotes,
+    ...(singleRetake ? { singleRetake: true } : {}),
     ...(retained ? { retainedBatch: true } : {}), ...(replacement ? { replacesPrior: true } : {}),
-    ...(episodes.size ? { existingOutput: { parts, episodes } } : {}) }
+    ...(episodes.size || reports ? { existingOutput: { parts, episodes, ...reports } } : {}) }
 }
 
 /**
  * Recover an independent production command when a separate HD assignment is clear.
  * @param input - The complete normalized native user instruction.
  * @param source - The current user event ID.
+ * @param initial - Whether the instruction is the first production request rather than a follow-up.
  * @returns Production evidence and its clause text, or no candidate if targets conflict.
  */
 export function postProductionOrder(input: string, source: string, initial = false): { order: Evidence; production: string } | undefined {
@@ -2643,6 +2809,12 @@ function rangesFor(subject: Objects, inherited?: number): Range[] | undefined {
   return [...ranges.values()]
 }
 
+/**
+ * Check whether the supplied card inventory contradicts the operator's stated quantities.
+ * @param request - Request containing inventory claims and target references.
+ * @param rows - Provider inventory rows used to verify those claims.
+ * @returns Whether a quantity or required scope cannot be reconciled.
+ */
 export function inventoryFactMismatch(request: Evidence, rows: readonly Record<string, unknown>[]): boolean {
   if (!request.inventoryFacts) return false
   const ranges = rangesFor(request.objects)
@@ -2668,6 +2840,11 @@ export function inventoryFactMismatch(request: Evidence, rows: readonly Record<s
       : count !== taskCount && count !== projectCount))
 }
 
+/**
+ * Return the count stated for a complete current collection when its scope is narrow enough to verify.
+ * @param request - Parsed request with its object references and quantity claims.
+ * @returns The stated count, or undefined when it must not constrain the collection.
+ */
 export function currentInventoryCount(request: Evidence): number | undefined {
   const [episode, otherEpisode] = request.objects.points
   const [count, otherCount] = request.objects.counts
@@ -2680,15 +2857,21 @@ export function currentInventoryCount(request: Evidence): number | undefined {
     && !otherEpisode && count?.unit === 'inventory' && !otherCount) return count.value
 }
 
-export function resolveCollectionMembership(request: Evidence, script: number, rows: readonly Record<string, unknown>[]) {
+/**
+ * Build episode membership from provider rows for a complete non-positional request.
+ * @param request - Parsed request and its scope constraints.
+ * @param script - Independently bound project identifier.
+ * @param rows - Provider inventory rows for the project.
+ * @returns Verified membership, or undefined if the request and inventory cannot be reconciled.
+ */
+export function resolveCollectionMembership(request: Evidence, script: number,
+  rows: readonly Record<string, unknown>[]): CollectionMembership | undefined {
   if (!request.nonpositionalCollection || request.choice || request.partialEpisode || request.terms.priorRound
     || request.terms.choiceRound || request.terms.episodeCeiling || request.terms.ceiling || inventoryFactMismatch(request, rows)) return
   const ranges = rangesFor(request.objects)
-  if (!ranges || ranges.some(range => !range.whole || range.restrictions.length)) return
+  if (!ranges?.[0] || ranges.some(range => !range.whole || range.restrictions.length)) return
   const count = currentInventoryCount(request)
-  const first = ranges[0]
-  if (count !== undefined && !first) return
-  const expected = count === undefined || !first ? undefined : { episode: first.episode, count }
+  const expected = count === undefined ? undefined : { episode: ranges[0].episode, count }
   const { episodes } = unpositionedEpisodes(rows, script, expected)
   const groups: CollectionMembership = []
   for (const { episode } of ranges) {
@@ -2699,6 +2882,14 @@ export function resolveCollectionMembership(request: Evidence, script: number, r
   return groups
 }
 
+/**
+ * Match verified collection members to the requesting operator's board work.
+ * @param request - Request that defines the allowed collection.
+ * @param owner - Owner identifier used for the match.
+ * @param script - Independently bound project identifier.
+ * @param collection - Verified episode and card membership.
+ * @returns An exact board match, or undefined if any required member cannot be used.
+ */
 export function collectionBoardMatch(request: Evidence, owner: string, script: number,
   collection: CollectionMembership): BoardMatch | undefined {
   const ranges = rangesFor(request.objects)

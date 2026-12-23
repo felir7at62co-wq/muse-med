@@ -66,7 +66,8 @@ function coordinatedVideoChange(message: UserMessage): OwnerVideoChange {
   if (extra || content?.type !== 'text' || content.text.length > 2048) return 'all'
   const text = productionInstruction(content.text)
   if (reportOnly(text)) return 'all'
-  if (statusAside(text, true) || progressAside(content.text, boardContext.neutralContinuation)) return 'unchanged'
+  if (statusAside(text, true) || progressAside(content.text, boardContext.neutralContinuation)
+    || progressAside(text, boardContext.neutralContinuation, 'report')) return 'unchanged'
   if (/^(?:转发[:,]?)?(?:仅|只)供参考[:,。]?\s*(?:“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*")[。!！]?$/su.test(text)) return 'unchanged'
   const clauses = text.split(/[,;。!\n]+/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
   if (/[“”"「」『』<>]/u.test(text)) return 'all'
@@ -93,7 +94,7 @@ function coordinatedVideoChange(message: UserMessage): OwnerVideoChange {
       : parsed && (parsed.rest.replace(/◉/gu, '') === '◍' || boardContext.reserved(parsed.rest))
         ? parsed.groups.filter(group => group.unit === 'episode') : undefined
     if (selected?.length) {
-      for (const group of selected) for (const episode of group.values) if (typeof episode === 'number') episodes.add(episode)
+      for (const group of selected) for (const episode of group.values) episodes.add(episode)
       continue
     }
     return 'all'
@@ -102,7 +103,7 @@ function coordinatedVideoChange(message: UserMessage): OwnerVideoChange {
 }
 
 const ownerControl = {
-  key: 'jubianCoordinatedVideoControl', stateSchema: originState, stateVersion: 1,
+  key: 'jubianCoordinatedVideoControl', stateSchema: originState, stateVersion: 2,
   init: (_header, inherited) => ({ globalSeq: null, episodeSeq: {}, knownFrom: inherited, relay: false }),
   onHistoryLoss: state => ({ ...state, knownFrom: null, relay: true }),
   apply(state, event): OriginState {

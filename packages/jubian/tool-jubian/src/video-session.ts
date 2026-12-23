@@ -285,7 +285,7 @@ export class JubianVideoSelection extends TypertRemoteService {
       const sameCredential = await displayed.client.sharesCredentialWith(this.options.client).catch(() => false)
       const keepEarlier = previous && stableJson(previous.selection) === stableJson(chosen)
         && previous.context === context.value
-        && await previous.client.sharesCredentialWith(displayed.client).catch(() => false)
+        && await previous.client.sharesCredentialWith(displayed.client)
       const current = await this.options.readOrderContext?.().then(value => ({ value }), () => undefined)
       if (sameCredential && current && current.value === context.value && isCurrentMenu()
         && this.ctx.agents.get(agent.id) === agent && stableJson(this.selectionFor(agent.session)) === stableJson(chosen)) {
