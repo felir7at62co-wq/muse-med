@@ -197,7 +197,10 @@ it.each([1, 2])('requires an explicit requested period when %s periods are confi
     const row = fixtureRow(doc.project_bible.characters)
     row.voice_profiles = Array.from({ length: count }, (_, index) => ({ ...row.voice_profile, voice_period_id: `period-${index}` }))
   })
-  expect((await preview(root)).result.matches[0]?.reason_codes).toEqual(['VOICE_PERIOD_REQUIRED'])
+  const candidate = (await preview(root)).result.matches[0]
+  expect(candidate?.reason_codes).toEqual(['VOICE_PERIOD_REQUIRED'])
+  expect(candidate?.evidence.join(' ')).toContain('audio_preview')
+  expect(candidate?.selected_asset_id).toBeUndefined()
 })
 it('does not reuse an untagged or archived approved sample for an explicit voice period', async () => {
   const root = await project([{ ...voice, voice_period_id: 'adult' }])

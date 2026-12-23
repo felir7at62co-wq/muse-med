@@ -1328,6 +1328,29 @@ describe('stageEpisodeDelivery', () => {
     })
 
   it.each([
+    { kind: 'missing generation', error: /bgm_generation.*stage_delivery/u },
+    { kind: 'missing plan', error: /配乐计划 bgm_plan.*stage_delivery/u },
+    { kind: 'unbound subtitle', error: /未记录当前时间线.*subtitle_srt.*input_files/u },
+    { kind: 'both missing', error: /subtitle_srt.*bgm_generation.*stage_delivery/u },
+  ])('refuses a known binding gap before decoding or staging: $kind', async ({ kind, error }) => {
+    const sample = await fixture(undefined, undefined,
+      kind === 'unbound subtitle' ? 'catalog music' : kind === 'both missing' ? 'missing generation' : kind)
+    const input = { ...sample.input }
+    if (kind === 'unbound subtitle' || kind === 'both missing') {
+      input.subtitleSrt = join(sample.project, 'duplicate.srt')
+      await writePlaceholder(input.subtitleSrt, await readFile(sample.paths.subtitle, 'utf8'))
+    }
+    const media = vi.spyOn(input.toolkit.channel, 'run')
+    const record = sourceRecordPathFor(input.output)
+    const before = await readFile(record)
+    await expect(stageEpisodeDelivery(input, sample.draft)).rejects.toThrow(error)
+    expect(media).not.toHaveBeenCalled()
+    expect(await readFile(record)).toEqual(before)
+    expect(await fileSha256(input.output)).toBe(sample.sha256)
+    await expectNoDelivery(sample)
+  })
+
+  it.each([
     { kind: 'same-source aligned' }, { kind: 'subtitle appears early', error: /字幕或发声待核/u },
     { kind: 'recorded keep' }, { kind: 'recorded unresolved', error: /字幕或发声待核/u },
     { kind: 'stale keep', error: /字幕或发声待核/u }, { kind: 'missing transcript map', error: /缺少 speech_transcripts/u },

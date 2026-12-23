@@ -108,6 +108,51 @@ describe('character dialogue voice evidence', () => {
     expect(speakingVoices(card('小星（认真）@[不在卡上的声线](unknown)：「走吧。」'), [actor])).toMatchObject([{ status: 'bind_existing' }])
   })
 
+  it('MED-336 verifies every explicit dialogue reference without borrowing the other speaker', () => {
+    const otherProfile = { voice_period_id: 'adult', reference_audio_asset_id: 22, reference_audio: 'https://assets.example.test/peer.wav' }
+    const other = { name: '伙伴', asset_id: 12, character_id: 'peer', voice_profiles: [otherProfile] }
+    const peerVoice = { ...sound, materialKey: 'peer', materialAssetId: 22, materialUrl: otherProfile.reference_audio }
+    const materials = [face, { ...face, materialKey: 'peer-face', materialAssetId: 12 }, sound, peerVoice]
+    const intro = '@[小星](face) @[伙伴](peer-face)'
+    const verified = '小星@[本人](voice)：「签字。」'
+    const peer = '伙伴@[本人](peer)：「收到。」'
+    const incorrect = '小星@[错引](peer)：「再确认。」'
+    for (const prompt of [
+      [verified, incorrect, peer].join('\n'),
+      [incorrect, verified, peer].join('\n'),
+      [verified, incorrect, peer].join(''),
+      [incorrect, verified.replace('小星', '小星星'), peer].join('\n'),
+      [verified.replace('小星', '小星星'), incorrect, peer].join('\n'),
+      ['声音参考：@[本人](voice)', incorrect, peer].join('\n'),
+    ]) {
+      const speakers = speakingVoices(card(prompt, materials, materials, intro), [actor, other])
+      expect(speakers).toMatchObject([
+        { slot: 'asset:11/child', status: 'bind_existing', unverified_material_keys: ['peer'] },
+        { slot: 'asset:12/adult', status: 'bound' },
+      ])
+    }
+    expect(speakingVoices(card([verified, peer, '小星：「再确认。」'].join('\n'), materials, materials, intro), [actor, other]))
+      .toMatchObject([{ status: 'bound' }, { status: 'bound' }])
+    expect(speakingVoices(card([verified, peer].join('\n'), materials, [
+      ...materials.filter(row => row.materialKey !== 'voice'), { ...sound, materialAssetId: 22 },
+    ], intro), [actor, other])).toMatchObject([
+      { status: 'bind_existing', unverified_material_keys: ['voice'] }, { status: 'bound' },
+    ])
+    const silent = '【镜头24】\n人物：小星、伙伴\n发声类型：action\n动作：两人交接文件。\n台词：无'
+    expect(hasPromptSpeech(silent)).toBe(false)
+    expect(speakingVoices(card(silent, materials.slice(0, 2), materials.slice(0, 2), intro), [actor, other])).toEqual([])
+  })
+
+  it('MED-336 preserves an exact adopted period and does not guess when the same speaker has conflicting periods', () => {
+    const adult = { voice_period_id: 'adult', reference_audio_asset_id: 23, reference_audio: 'https://assets.example.test/adult.wav' }
+    const adultAudio = { ...sound, materialKey: 'adult', materialAssetId: 23, materialUrl: adult.reference_audio }
+    const stages = [{ ...actor, voice_profiles: [child, adult] }]
+    const exact = '小星@[成年声线](adult)：「我长大了。」'
+    expect(speakingVoices(card(exact, [face, adultAudio]), stages)).toMatchObject([{ slot: 'asset:11/adult', status: 'bound' }])
+    expect(speakingVoices(card(exact + '\n小星@[童年声线](voice)：「我回来了。」', [face, adultAudio, sound]), stages))
+      .toMatchObject([{ status: 'identify_period' }])
+  })
+
   it('leaves action, negative fields, quoted signage and silent characters out of a card that also has spoken dialogue', () => {
     const prompt = ['小星：「到了。」', '镜头二：场景名称：伙伴：客厅。', '镜头三：负面提示：伙伴：「去追！」',
       '镜头四：动作：伙伴（不说话）：「转身。」', '字幕：伙伴：「走吧。」', '旁白：「伙伴：走吧。」'].join('\n')

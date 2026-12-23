@@ -52,6 +52,12 @@ export interface AlignedShot {
   readonly sourceSha256?: string
   /** Equal-length differences against the script reported by the aligner. */
   readonly scriptTextDifferenceCount?: number
+  readonly observation?: {
+    readonly source: unknown
+    readonly extra: unknown
+    readonly missing: unknown
+    readonly differences: unknown
+  }
   /**
    * How the producing script placed this shot, when it says so.
    *
@@ -233,7 +239,7 @@ export function parseAlignment(document: unknown, path: string): AlignedShot[] {
     if (typeof entry !== 'object' || entry === null) {
       throw new Error(`${path}：第 ${String(index + 1)} 行不是对象。`)
     }
-    const row = entry as { shot?: unknown; cues?: unknown; source_sha256?: unknown; script_text_differences?: unknown }
+    const row = entry as Record<string, unknown>
     if (!Number.isInteger(row.shot) || (row.shot as number) < 1) {
       throw new Error(`${path}：第 ${String(index + 1)} 行的 shot 必须是正整数镜头号。`)
     }
@@ -249,7 +255,7 @@ export function parseAlignment(document: unknown, path: string): AlignedShot[] {
       }
       return { text: cue.text, startSeconds: start, endSeconds: end }
     })
-    const strategy = (row as { strategy?: unknown }).strategy
+    const strategy = row.strategy
     if (strategy !== undefined && typeof strategy !== 'string') {
       throw new Error(`${path}：镜头 ${String(row.shot)} 的 strategy 必须是字符串。`
         + '标签类型不对时不能当成「没有标签」放行，请检查生成对齐的脚本输出。')
@@ -258,6 +264,10 @@ export function parseAlignment(document: unknown, path: string): AlignedShot[] {
       shot: row.shot as number,
       cues,
       ...(typeof row.source_sha256 === 'string' ? { sourceSha256: row.source_sha256 } : {}),
+      ...(row.correction_evidence === undefined && (row.unmapped_speech !== undefined
+        || row.missing_script_speech !== undefined || row.script_text_differences !== undefined)
+        ? { observation: { source: row.observation_source_sha256, extra: row.unmapped_speech,
+          missing: row.missing_script_speech, differences: row.script_text_differences } } : {}),
       ...(Array.isArray(row.script_text_differences) && row.script_text_differences.length > 0
         ? { scriptTextDifferenceCount: row.script_text_differences.length } : {}),
       ...(strategy === undefined ? {} : { strategy }),

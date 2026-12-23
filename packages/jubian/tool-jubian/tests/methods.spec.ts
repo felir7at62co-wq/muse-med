@@ -2242,6 +2242,29 @@ describe('jubian_storyboard', () => {
   const route = { id: 17, modelId: 'happywan', platformId: 'JI_MENG', genTypes: [{ type: 1, id: 52 }, { type: 3, id: 53 }],
     videoStandards: [{ resolution: '480p', ratio: '9:16', id: 78 }, { resolution: '480p', ratio: '16:9', id: 79 }] }
 
+  it('preflights all four cards before writing and replays the same keys without creating duplicates', async () => {
+    const { calls, client } = stubClient(request => 100 + Number(request.body?.sortOrder))
+    const storyboards = Array.from({ length: 4 }, (_, index) => ({
+      idempotency_key: `part-${index}`,
+      body: { ...createBody, storyboardName: `P${index + 1}`, sortOrder: index },
+    }))
+    const args = { method: 'create_batch', script_id: createBody.scriptId, storyboards }
+    const last = storyboards[3]!
+    for (const conflict of [{ body: { ...last.body, scriptId: 2709 } }, { body: { ...last.body, episodeId: 0 } },
+      { body_path: join(root, 'other.json') }]) {
+      await expect(storyboardMethod(client, ledger, { ...args,
+        storyboards: [...storyboards.slice(0, 3), { ...last, ...conflict }],
+      })).rejects.toThrow()
+      expect(calls).toHaveLength(0)
+      expect(await ledger.records()).toEqual([])
+    }
+    await expect(storyboardMethod(client, ledger, args)).resolves.toMatchObject({ returned: 4, errors: 0 })
+    await expect(storyboardMethod(client, ledger, args)).resolves.toMatchObject({ returned: 4, errors: 0 })
+    const writes = calls.filter(request => request.method !== 'GET')
+    expect(writes).toHaveLength(4)
+    for (const request of writes) expect(request).toMatchObject({ method: 'POST', body: { isGenerate: 0 } })
+  })
+
   it('resolves the exact HappyWan option once before a batch, without switching the unbound generation mode', async () => {
     const { calls, client } = stubClient(request => request.method === 'GET'
       ? [{ ...route, platformId: 'HH', id: 18 }, route] : 25)

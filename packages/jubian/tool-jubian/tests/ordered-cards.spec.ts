@@ -21,6 +21,14 @@ describe('orderedCards', () => {
     expect(orderedCards([row], 7, 11)).toEqual([91])
   })
 
+  it('requires alternate fields to identify the same original card and position', () => {
+    const row = { ...first, script_id: '7', storyboard_id: '91', storyboardId: 91, storyboard_name: 'EP11-P2', sort_order: '0' }
+    expect(orderedCards([second, row], 7, 11)).toEqual([91, 24])
+    for (const conflict of [
+      { script_id: 8 }, { storyboard_id: 24 }, { storyboardId: 24 }, { storyboard_name: 'EP12-P2' }, { sort_order: 1 },
+    ]) expect(orderedCards([second, { ...row, ...conflict }], 7, 11)).toBeUndefined()
+  })
+
   it('keeps group names and numbered default cards separate from P labels', () => {
     expect(orderedCards([{ ...first, storyboardName: '分镜 02' }, { ...second, storyboardName: 'EP11-G2' }], 7, 11))
       .toEqual([91, 24])

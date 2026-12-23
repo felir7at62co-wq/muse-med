@@ -210,6 +210,40 @@ describe('card-bound existing source discovery', () => {
       sources: [{ task_id: 77 }], issues: [], coverage: { tasks_found: 1, tasks_checked: 1 } })
     expect(calls.filter(call => call.path.endsWith('/task/77'))).toHaveLength(1)
   })
+  it.each([
+    { listing: 'project', linked: [], tail: task(), found: true },
+    { listing: 'linked', linked: [task()], tail: task(77, { storyboardId: null }), found: true },
+    { listing: 'neither', linked: [], tail: task(77, { storyboardId: null }), found: false },
+    { listing: 'project with conflicting child', linked: [], tail: task(), found: false, conflict: true },
+  ])('counts candidates and prioritizes explicit card links within the limit: $listing', async ({ linked, tail, found, conflict }) => {
+    const unowned = Array.from({ length: 50 }, (_, index) => task(100 + index, { storyboardId: null }))
+    const rows = [...unowned, tail, task(150, { storyboardId: null })]
+    const resultRow = child(88, { storyboardId: conflict ? args.storyboard_id + 1 : args.storyboard_id,
+      resultList: [{ firstResultId: 99, taskType: 1, resultStatus: 'succeeded', tosVideoUrl: 'https://media.example/old.mp4' }] })
+    const { client, calls } = fixture((path, body) => {
+      if (path.includes('/byStoryboard/')) return { total: 2, rows: linked }
+      if (path.includes('/task/list?')) return { total: rows.length, rows }
+      if (path.endsWith('/task/77')) return task(77, { episodeId: 12 })
+      if (path.includes('/sub/list?')) {
+        const parent = body?.aigcVideoTaskId
+        return { total: 1, rows: [parent === 77 ? resultRow
+          : child(1000 + Number(parent), { aigcVideoTaskId: parent, storyboardId: null })] }
+      }
+      return rows.find(row => path.endsWith(`/task/${String(row.id)}`))
+    })
+    const evidence = vi.fn()
+    const result = await readVideoSources(client, args, defaults, undefined, evidence)
+    expect(result).toMatchObject({ status: found ? 'available' : 'unknown', complete: false,
+      coverage: { history: 'project', tasks_found: 52, tasks_checked: 50, results_found: found ? 1 : 0 },
+      sources: found ? [{ task_id: 77, subtask_id: 88 }] : [],
+      issues: includesIssues(['CHILD_CARD_UNKNOWN', 'TASK_CARD_UNKNOWN', 'TASK_LIMIT']) })
+    if (conflict) expect(result.issues).toContain('CHILD_CARD_MISMATCH')
+    expect(evidence).toHaveBeenCalledExactlyOnceWith([])
+    const details = calls.filter(call => /\/task\/\d+$/.test(call.path))
+    expect(details).toHaveLength(50)
+    expect(details.filter(call => call.path.endsWith('/task/77'))).toHaveLength(found || conflict ? 1 : 0)
+    expect(calls.filter(call => call.path.includes('/sub/list?'))).toHaveLength(50)
+  })
   it('retains a nonconflicting linked card identity when the project task omits it', async () => {
     const { client } = fixture(path => path.includes('/byStoryboard/') ? { total: 2, rows: [task()] }
       : path.includes('/task/list?') ? { total: 1, rows: [task(77, { storyboardId: undefined })] }
@@ -621,9 +655,15 @@ it('propagates provider cancellation before the caller aborts', async () => {
   await expect(readVideoSources(client, args, defaults)).rejects.toBe(error)
 })
 
+it('keeps an invalid linked identity unresolved even when the project list is empty', async () => {
+  const { client } = fixture(path => path.includes('/byStoryboard/') ? { total: 2, rows: [task(-1)] }
+    : path.includes('/task/list?') ? { total: 0, rows: [] } : undefined)
+  expect(await readVideoSources(client, args, defaults)).toMatchObject({ status: 'unknown', complete: false,
+    issues: ['TASK_IDENTITY_MISMATCH'], sources: [], coverage: { history: 'project', tasks_checked: 0 } })
+})
+
 it.each([
   { label: 'incomplete project scan', linked: { total: 2, rows: [task()] }, project: { total: 2, rows: [] } },
-  { label: 'invalid linked identity', linked: { total: 2, rows: [task(-1)] }, project: { total: 0, rows: [] } },
   { label: 'repeated linked ownership', linked: { total: 3, rows: [task(), task()] }, project: { total: 1, rows: [task()] } },
 ])('retains incomplete evidence for $label', async ({ linked, project }) => {
   const { client } = fixture(path => path.includes('/byStoryboard/') ? linked
@@ -662,4 +702,38 @@ it.each([
   const evidence = await readVideoSources(client, args, defaults)
   if (issue === null) expect(evidence.sources).toHaveLength(1)
   else expect(evidence.issues).toContain(issue)
+})
+
+it.each([
+  { label: 'second child', owner: args.storyboard_id, project: args.script_id, available: true },
+  { label: 'foreign project', owner: args.storyboard_id, project: 77, available: false },
+  { label: 'missing owner', owner: null, project: args.script_id, available: false },
+])('continues a bounded card history without claiming full coverage: $label', async ({ owner, project, available }) => {
+  const tasks = Array.from({ length: 51 }, (_, index) => task(100 + index, { storyboardId: null }))
+  const { client, calls } = fixture((path, body) => {
+    if (path.includes('/byStoryboard/')) return { total: 2, rows: [] }
+    if (path.includes('/task/list?')) return { total: tasks.length, rows: tasks }
+    if (path.includes('/sub/list?')) {
+      const parent = body?.aigcVideoTaskId
+      const rows = parent === 150 ? [child(91, { aigcVideoTaskId: parent, storyboardId: args.storyboard_id + 1 }),
+        child(92, { aigcVideoTaskId: parent, scriptId: project, storyboardId: owner })]
+        : [child(90, { aigcVideoTaskId: parent, storyboardId: null })]
+      return { total: rows.length, rows }
+    }
+    return tasks.find(row => path.endsWith('/task/' + String(row.id)))
+  })
+  const ledger = new JubianLedger({ root: '/unused-video-page-fixture' })
+  const request = { ...args, method: 'sources' } as const
+  const first = await videoMethod(client, ledger, request)
+  expect(first).toMatchObject({ sources: { status: 'unknown', complete: false,
+    coverage: { tasks_found: 51, tasks_checked: 50 }, next: includesText('page_num=2') } })
+  calls.length = 0
+  const evidence = vi.fn()
+  const last = await videoMethod(client, ledger, { ...request, page_num: 2 }, { recordHistoricalVideoSources: evidence })
+  expect(last).toMatchObject({ sources: { complete: false, status: available ? 'available' : 'unknown',
+    coverage: { history: 'project', tasks_found: 51, tasks_checked: 1 }, issues: includesIssues(['TASK_LIMIT']),
+    sources: available ? [{ task_id: 150, subtask_id: 92 }] : [] } })
+  expect(JSON.stringify(last)).not.toContain('page_num=3')
+  expect(calls.filter(call => call.path.includes('/sub/list?')).map(call => call.body)).toEqual([{ aigcVideoTaskId: 150 }])
+  expect(evidence).toHaveBeenCalledWith([])
 })

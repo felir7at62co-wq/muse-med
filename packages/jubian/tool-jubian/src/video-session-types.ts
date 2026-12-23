@@ -48,14 +48,14 @@ export const videoSelectionSchema: z.ZodType<SessionVideoSelection | null> = z.o
 }).nullable()
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
-  interface SessionProjectionStateMap { jubianVideoSelection: SessionVideoSelection | null }
+  interface SessionProjectionStateMap { jubianVideoSelection: VideoSelectionState }
   interface SessionProjectionMap { jubianVideoSelection: SessionVideoSelection | null }
 }
 
 declare module '@deepseek-ai/dsh-session/types' {
   interface SessionEventMap {
     /** Configured, delegated or explicit user video selection; independent of the dialogue model and remote project defaults. */
-    'jubian/video-selection': { selection: SessionVideoSelection }
+    'jubian/video-selection': { selection: SessionVideoSelection; menuSession?: string }
   }
 }
 declare module '@deepseek-ai/dsh-typert-protocol' {
@@ -79,3 +79,9 @@ declare module '@deepseek-ai/dsh-llm' {
     'jubian-video-selection': { kind: 'jubian-video-selection' }
   }
 }
+
+export const videoSelectionStateSchema = z.object({
+  selection: videoSelectionSchema,
+  menuSession: z.string().optional(),
+})
+export type VideoSelectionState = z.infer<typeof videoSelectionStateSchema>

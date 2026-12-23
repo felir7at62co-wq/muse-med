@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { GenerateOptions, StreamChunk, TokenUsage } from '@deepseek-ai/dsh-llm'
-import type { PiAiRequestHeaderContext } from '@deepseek-ai/dsh-llm-pi-ai'
+import type { PiAiAdapterOptions, PiAiRequestHeaderContext } from '@deepseek-ai/dsh-llm-pi-ai'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import type { MuseModelAuthFailure } from './model-errors.ts'
 
@@ -27,6 +27,8 @@ export interface MuseModelRequestMetadata {
   response_model?: string | null
   response_stop?: string | null
   stop?: string | null
+  stream_phase?: Parameters<NonNullable<PiAiAdapterOptions['onStreamWait']>>[0]
+  wait_ms?: number
   /** Nonnegative safe integer counters only; malformed provider-derived fields are omitted. */
   usage?: Partial<TokenUsage> | null
 }
@@ -35,6 +37,7 @@ interface RequestContext {
   identity: RequestIdentity
   credentials: Set<string>
   authFailure?: MuseModelAuthFailure
+  wait?: Pick<MuseModelRequestMetadata, 'stream_phase' | 'wait_ms'>
 }
 
 function usageMetadata(counts: TokenUsage): Partial<TokenUsage> | undefined {
@@ -102,6 +105,11 @@ export class MuseModelRequestTrace {
     return this.context.getStore()?.authFailure
   }
 
+  readonly observeWait: NonNullable<PiAiAdapterOptions['onStreamWait']> = (phase, waitMs) => {
+    const context = this.context.getStore()
+    if (context && !this.closed) context.wait = { stream_phase: phase, wait_ms: waitMs }
+  }
+
   /** Remember the resolved credential only within its active request for reflected-metadata redaction.
    * @param value - Actual adapter credential; never copied into diagnostics or retained after request completion.
    * @returns Same credential for the adapter's existing authentication path.
@@ -145,6 +153,7 @@ export class MuseModelRequestTrace {
    */
   stream(options: GenerateOptions<string>, source: () => AsyncIterable<StreamChunk>,
     settled?: (record: MuseModelRequestMetadata) => void): AsyncIterable<StreamChunk> {
+    const caller = options.signal
     const route = { session_id: options.sessionId ?? null, provider: options.provider,
       model: options.model, purpose: options.purpose ?? null }
     return { [Symbol.asyncIterator]: (): AsyncIterator<StreamChunk> => {
@@ -163,7 +172,8 @@ export class MuseModelRequestTrace {
           const record: MuseModelRequestMetadata = { event: 'model_client_request_metadata', phase: 'finish', ...identity, outcome,
             response_id: this.identifier(response?.responseId, 'id'), response_model: this.identifier(response?.responseModel, 'model'),
             response_stop: response?.stopReason ?? null, stop, ...usage === undefined ? {} : { usage } }
-          this.emit(record)
+          const wait = context.wait
+          this.emit(wait && (wait.stream_phase !== 'caller_cancelled' || caller?.aborted) ? { ...record, ...wait } : record)
           try { settled?.(record) }
           catch (_error) { /* Receipt diagnostics cannot change the consumed model stream. */ }
         })

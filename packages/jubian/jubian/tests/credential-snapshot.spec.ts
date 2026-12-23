@@ -2,6 +2,20 @@ import { describe, expect, it, vi } from 'vitest'
 import { JUBIAN_DEFAULT_BASE_URL, JubianClient } from '../src/client.ts'
 
 describe('operation credential snapshots', () => {
+  it('compares live and pinned credentials without a provider request', async () => {
+    let credential = 'fixture-first-account'
+    const fetch = vi.fn<typeof globalThis.fetch>()
+    const client = new JubianClient({ credential: async () => credential, fetch })
+    const pinned = await client.snapshotCredential()
+    await expect(pinned.sharesCredentialWith(client)).resolves.toBe(true)
+    credential = 'fixture-second-account'
+    await expect(pinned.sharesCredentialWith(client)).resolves.toBe(false)
+    await expect(pinned.sharesCredentialWith(new JubianClient({
+      baseUrl: 'https://other.invalid', credential: async () => 'fixture-first-account', fetch,
+    }))).resolves.toBe(false)
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
   it('fixes one normalized credential in a private closure while preserving the configured transport and origin', async () => {
     let token = ' first-account '
     const credential = vi.fn(async () => token), headers: unknown[] = [], urls: string[] = []

@@ -1,6 +1,6 @@
 /** Live upscale prices reach the default budget through the real Loader and recorded tool pipeline. */
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { access, readFile } from 'node:fs/promises'
+import { access, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -197,5 +197,83 @@ it.each([
     const row = [...ctx.loader.entries()].find(entry => entry.options.name === 'cordis:jubian')
     await row?.fiber?.dispose()
     expect(ctx.tools.get('jubian_video')).toBeUndefined()
+  } finally { fetch.mockRestore() }
+})
+
+it.each(['selected', 'changed', 'unauthorized'] as const)('checks the exact original before native HD dispatch: %s', async (scenario) => {
+  const { ctx, home } = await configurationFixture({ hmr: false, rows: [
+    { id: 'tool-executor-native', name: 'cordis:native-executor' },
+    { id: 'config-editor', name: 'cordis:editor' }, { id: 'settings', name: 'cordis:settings' },
+    { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+    { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'offline-upscale-token' } },
+    { id: 'drama-settings', name: 'cordis:drama' },
+  ], builtins: { 'native-executor': NativeToolExecutor, prompt: SystemPrompt, tools: Tools, credentials: MemoryCredentials,
+    drama: DramaSettings, jubian: Jubian } })
+  const ledgerRoot = join(home, 'ledger'), ledger = new JubianLedger({ root: ledgerRoot })
+  await writeFile(join(home, 'project_config.json'), JSON.stringify({ jubian_script_id: 17 }))
+  const task = { id: 701, scriptId: 17, storyboardId: 401, episodeId: 44, episodeCount: 4,
+    taskType: 1, taskStatus: 'succeeded', taskName: 'EP04-P1' }
+  const original = 'https://media.invalid/original.mp4'
+  const child = (id: number, result: number, url: string) => ({ id, scriptId: 17, episodeId: 44, episodeCount: 4,
+    storyboardId: 401, aigcVideoTaskId: 701, taskStatus: 'succeeded', duration: 8, firstResultId: result,
+    parentResultId: result, resultList: [{ firstResultId: result, taskType: 1, resultStatus: 'succeeded', tosVideoUrl: url }] })
+  const selected = child(801, 901, original)
+  const calls: string[] = []
+  let changed = false
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input.toString())
+    expect(url.origin).toBe('https://upscale-loader.invalid')
+    const method = init?.method ?? 'GET', path = url.pathname.replace('/prod-api', '')
+    calls.push(`${method} ${path}`)
+    let data: unknown
+    if (method === 'GET' && path === '/admin/aigc/video/task/701') data = task
+    else if (method === 'GET' && path === '/aigc/storyboard/401') data = { id: 401, scriptId: 17, episodeId: 44, episodeCount: 4 }
+    else if (method === 'GET' && path === '/admin/aigc/video/task/list') {
+      expect(url.searchParams.get('taskType')).toBe('20')
+      data = { total: 0, rows: [] }
+    } else if (method === 'POST' && path === '/admin/aigc/video/task/sub/list') {
+      if (typeof init?.body !== 'string') throw new Error('Expected JSON task query')
+      expect(JSON.parse(init.body)).toEqual({ aigcVideoTaskId: 701 })
+      data = { total: 2, rows: [child(802, 902, 'https://media.invalid/other.mp4'), selected] }
+    } else if (method === 'GET' && path === '/model/charge/getSelectList') {
+      if (scenario === 'changed') {
+        changed = true
+        selected.resultList[0]!.tosVideoUrl = 'https://media.invalid/replacement.mp4'
+      }
+      data = [{ id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', unitPrice: 0.375, unit: '元/分钟(1系数)',
+        videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0, frames: 31 }] }]
+    } else if (method === 'POST' && path === '/aigc/storyboard/hdConversion') {
+      expect(scenario).toBe('selected')
+      if (typeof init?.body !== 'string') throw new Error('Expected JSON upscale request')
+      expect(JSON.parse(init.body)).toMatchObject({ scriptId: 17, episodeId: 44, firstResultId: 901,
+        parentResultId: 901, duration: 8, videoUrl: original, taskType: 20 })
+      data = 1007
+    } else throw new Error(`Unexpected offline provider request: ${method} ${path}`)
+    return Response.json({ code: 200, data })
+  })
+  onTestFinished(() => { fetch.mockRestore() })
+  try {
+    await ctx.loader.create({ name: 'cordis:jubian', config: { ledgerRoot, workspaceSecrets: false,
+      baseUrl: 'https://upscale-loader.invalid/prod-api', requireVideoIntent: true } })
+    await ctx.loader.await()
+    for (const entry of ctx.loader.entries()) await entry.fiber?.await()
+    await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
+    await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] })
+    ctx.llm.registerAdapter(['mock'], new MockAdapter([
+      toolCallResponse('exact-hd', 'jubian_video', { method: 'upscale', script_id: 17, task_id: 701,
+        upscale_provider: 'jubian', idempotency_key: 'exact-hd' }), textResponse('Offline test finished.'),
+    ]))
+    const agent = await ctx.agentLoop.create(SessionId('exact-hd-owner'), { provider: 'mock', model: 'mock' }, { cwd: home })
+    agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: scenario === 'unauthorized'
+      ? '第4集原任务701的原结果901转高清需要多少钱？' : '把第4集原任务701的原结果901转高清。' }] }))
+    await agent.whenIdle()
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result').map(event => event.data.message)
+    expect(results).toHaveLength(1)
+    expect(results[0]?.isError, JSON.stringify(results[0]?.content)).toBe(scenario !== 'selected')
+    expect(calls.filter(call => call === 'POST /aigc/storyboard/hdConversion')).toHaveLength(scenario === 'selected' ? 1 : 0)
+    expect(calls.some(call => call.includes('/byStoryboard/'))).toBe(false)
+    expect(changed).toBe(scenario === 'changed')
+    if (scenario === 'selected') expect(await ledger.find('exact-hd')).toMatchObject({ outcome: 'accepted' })
+    else expect((await ledger.records()).some(record => record.outcome === 'accepted')).toBe(false)
   } finally { fetch.mockRestore() }
 })

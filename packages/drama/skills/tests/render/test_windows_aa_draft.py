@@ -960,6 +960,21 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
         self.assertEqual(measured['duration_us'], 1_020_000)
         self.assertEqual(measured['video_duration_us'], 1_000_000)
 
+    def test_blank_subtitles_explain_same_source_recovery_before_staging(self):
+        for blank in ('', '\ufeff \r\n\t'):
+            with self.subTest(blank=blank), patch.object(aa, 'probe') as probe:
+                self.srt.write_bytes(blank.encode('utf-8'))
+                with self.assertRaises(ValueError) as failure:
+                    self.plan()
+                message = str(failure.exception)
+                for field in ('subtitle_srt', 'render_preview.subtitle.path', 'drama_render method=subtitles',
+                              'shots', 'lines', 'alignment', 'written', 'resolved_srt', 'decision_report'):
+                    self.assertIn(field, message)
+                self.assertIn('为空', message)
+                probe.assert_not_called()
+                self.assertFalse((self.project / 'editing/draft-materials').exists())
+                self.assertEqual(self.srt.read_bytes(), blank.encode('utf-8'))
+
     def test_srt_keeps_numeric_dialogue_and_does_not_interpolate_times(self):
         self.srt.write_text('1\n00:00:00,111 --> 00:00:00,555\n123\n\n'
                             '2\n00:00:00,600 --> 00:00:01,789\n答案是\n42\n', encoding='utf-8-sig')

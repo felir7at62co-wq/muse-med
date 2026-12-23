@@ -9,21 +9,37 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Context } from '@deepseek-ai/cordis'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { episodeNumber } from '@deepseek-ai/dsh-jubian-api'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
+import { episodeNumber, nativeEpisodeScope, stableJson, validateNativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { assertProposalExposure, assertRequestReservation } from './request-exposure.ts'
-import { assignedOrder, boardContext, boardEvidence, boardMention, boardRequest, nextBoardOrder, postProductionOrder,
-  reconciledOrder, reduceBatch, splitAssignments, type BoardMatch } from './board-intent.ts'
+import { existingCardVersion } from './ordered-cards.ts'
+import { readEpisodeBytes } from './episode-delivery.ts'
+import { inventoryVideoPack } from './native.ts'
+import { assignedOrder, boardContext, boardEvidence, boardMention, boardRequest, collectionBoardMatch, collectionMembership,
+  currentInventoryCount, deictic,
+  displayInquiry, nextBoardOrder, postProductionOrder, previewHandoff, previewInquiry, protectedEpisodeOrder, qualifiedPackOrder,
+  reconciledOrder, reduceBatch, reviewedSelection, reviewLimit, reviewTargetsPreview, singlePackLabel,
+  resolveBoard, resolveCollectionMembership, splitAssignments, unboundPreparation, wholeMenuBoardRequest, type BoardMatch } from './board-intent.ts'
 import { z } from 'zod'
-import { boundedPackOrder, canProposeVideoBatch, dispatchOrder, episodeOrder, packIntervalOrder,
-  isOrder, preparationEpisode, requestSufficiency, trialSubject } from './episode-order.ts'
-import { actionRecordGuidance, existingVideoUpscaleGuidance } from './video-scope-recovery.ts'
+import { quoteEvent, type CheckVideoQuote } from './video-quote.ts'
+import { boundedPackOrder, canProposeVideoBatch, conditionalDispatch, dispatchOrder, episodeOrder, packIntervalOrder,
+  explicitVideoAction, isOrder, modifierOnly, preparationEpisode, preparationTerms, productionFrameTerms,
+  requestSufficiency, trialSubject } from './episode-order.ts'
+import { actionRecordGuidance, existingVideoUpscaleGuidance, videoScopeGuidance } from './video-scope-recovery.ts'
 import { assertSeriesEpisode, frozenSeriesBounds } from './video-series-scope.ts'
 import { bindCollectiveCards, deliveryNote, existingVideoUpscaleOnly, explicitProjectCeiling, finishingRole, narrowPlan,
   operatorBoundary, operatorEvidence,
   operatorParts, operatorProof, operatorSelection, preparedSelection, proposalRelation, replacementPack, revisePack, statusAside,
   videoProjectRedirect, videoProposalHasOtherPurpose, withinSelection } from './operator-boundary.ts'
-import { progressAside } from './progress-aside.ts'
+import { activePlanAside, progressAside, reportOnly } from './progress-aside.ts'
+import { generationSessionBindingSchema } from './generation-binding.ts'
+import { videoSelectionSchema } from './video-session-types.ts'
+import { assertVideoConditions, retainVideoConditions, videoConditions } from './video-conditions.ts'
+import { sameVideoProjectDirectory } from './video-submit-paths.ts'
+import type { CoordinatedVideoFence } from './coordinated-video-control.ts'
+
+export { sameVideoProjectDirectory }
 
 const requestedVideoModel = z.object({ modelId: z.string(), resolution: z.string(), platformId: z.string().optional() })
 const explicitIds = z.array(z.number().int().positive()).nonempty()
@@ -52,6 +68,7 @@ const grant = z.discriminatedUnion('kind', [
     presented: z.object({ path: z.string(), episode: z.number().int().positive().optional(),
       pack: z.number().int().positive().optional() }).optional() }),
   z.object({ kind: z.literal('episodes'), first: z.number(), last: z.number(), pack: packSelection,
+    nativeTask: z.literal(true).optional(),
     packOrderId: z.string().min(1).optional(),
     ordinal: z.boolean().optional(),
     actionOnly: z.literal(true).optional(),
@@ -87,15 +104,38 @@ const stateSchema = z.object({ cwd: z.string().nullable(), inherited: z.number()
   grantId: z.string().nullable(), clarify: z.union([z.boolean(), proposalLimit]),
   clarifyCount: z.number().int().positive().nullable().optional(),
   singleCandidate: z.literal(true).optional(),
+  menuOwner: z.string().optional(),
+  menuSetting: z.object({ modelId: z.string().min(1), resolution: z.string().min(1) }).optional(),
+  menuBound: z.literal(true).optional(),
   previewRequest: z.union([z.literal(true), boardEvidence.shape.objects]).optional(),
-  presentedPreviews: z.array(z.string()).max(2).optional(),
+  initialPreviewSource: z.string().min(1).optional(),
+  presentedPreviews: boardEvidence.shape.reviewPaths,
+  reviewTurn: z.number().optional(),
+  reviewCalls: z.array(z.string()).max(reviewLimit).optional(),
+  verifiedReviewPaths: boardEvidence.shape.reviewPaths,
+  boundaryPreviewGroup: boardEvidence.pick({ reviewPaths: true, directPreviewGroup: true, choice: true }).extend({
+    round: z.string(), slices: operatorBoundary.shape.slices,
+  }).optional(),
+  presentationConflict: z.literal(true).optional(),
+  reviewRequested: z.boolean().optional(),
+  displayRequested: z.literal(true).optional(),
   boundary: operatorBoundary.optional(),
+  conditions: videoConditions.optional(),
+  choiceStep: z.enum(['setup', 'selected', 'omission']).optional(),
   evidence: operatorEvidence.optional(),
   prepared: operatorSelection.optional(), board: boardEvidence.optional(), interrupted: z.boolean().optional(),
+  trialOrigin: boardEvidence.optional(),
   parkedEpisodes: z.array(z.number().int().positive()).nonempty().optional(),
   parkedPack: z.object({ pack: z.number().int().positive(), source: z.string(), selection: z.string() }).optional(),
   pausedPlainSource: z.string().min(1).optional(),
+  planRound: z.string().min(1).optional(),
+  submissionCheck: z.union([z.literal('conflict'), z.object({ callId: z.string(), digest: z.string().length(64) })]).optional(),
+  pausedBatch: z.object({ source: z.string().min(1), episodes: z.array(z.number().int().positive()).min(2).max(500) }).optional(),
   pausedBudget: z.literal(true).optional(),
+  requireOriginalProject: z.literal(true).optional(),
+  previewApproval: z.literal(true).optional(),
+  stoppedOrder: z.object({ source: z.string().min(1), episodes: z.array(z.number().int().positive()), restricted: z.boolean(),
+    priorPrefix: z.literal(true).optional(), fillOnly: z.literal(true).optional() }).optional(),
   projectCeilings: z.array(z.object({ source: z.string().min(1), cents: z.number().int().positive(),
     project: z.number().int().positive().nullable() })).optional(),
   startEpisode: z.number().nullable(),
@@ -110,14 +150,15 @@ type IntentReader = Pick<ProjectionHandle<State>, 'stateOf'>
 
 const projectConfig = z.object({ jubian_script_id: z.union([z.number(), z.string().regex(/^\d+$/u)]),
   project_bible: z.object({ title: z.string().optional().catch(undefined) }).optional().catch(undefined) })
+const namedProjectClaim = z.strictObject({ scriptId: z.number().int().positive(), directory: z.string().min(1), title: z.string().min(1) })
 const presentedEvent = z.object({
   type: z.literal('deliverables/presented'),
-  data: z.object({ files: z.array(z.object({ path: z.string() })) }),
+  data: z.object({ files: z.array(z.object({ path: z.string() })), turn: z.number().optional(), callId: z.string().optional() }),
 })
 const presentedEventType: string = presentedEvent.shape.type.value
 const preparedPreviewName = /^storyboard-[1-9]\d*-[a-f0-9]{12}\.storyboard-native\.prepared\.json$/u
 /** Guidance when the current instruction refers to a preview with no verified native presentation. */
-export const previewPresentationRequired = '缺少原会话上一轮展示的唯一同版原生预览。先只读核对原卡、原键及展示记录；不要自行重建旧授权。'
+export const previewPresentationRequired = '无法核实原会话所指的同版原生预览展示。先只读核对原卡、原键和展示清单；不换版、不代确认。'
 const stagedOutput = z.object({ method: z.literal('stage_delivery'), ok: z.literal(true), project: z.string().min(1),
   episode: z.string().regex(/^\d+$/u), delivery_package: archiveProof.omit({ project: true }).extend({
     video: z.string().min(1), status: z.literal('candidate'),
@@ -130,8 +171,16 @@ const stageSubcall = z.discriminatedUnion('type', [
   z.object({ type: z.literal('tool/ptc-dispatch'), data: stageDispatch.extend({ content: z.unknown(), isError: z.boolean() }) }),
 ])
 const contextDirectory = (root: string) => join(root, 'video-episode-contexts')
-const contextPath = (root: string, sessionId: string, messageId: string) =>
+export const contextPath = (root: string, sessionId: string, messageId: string) =>
   join(contextDirectory(root), createHash('sha256').update(JSON.stringify([sessionId, messageId])).digest('hex') + '.json')
+
+export function readVideoProject(cwd: string) {
+  const fd = openSync(join(cwd, 'project_config.json'), 'r'), bytes = Buffer.alloc(1024 * 1024)
+  let length: number
+  try { length = readSync(fd, bytes, 0, bytes.length, 0) } finally { closeSync(fd) }
+  if (length === bytes.length) return
+  return projectConfig.parse(JSON.parse(bytes.subarray(0, length).toString('utf8').replace(/^\uFEFF/u, '')))
+}
 
 const manifestItems = z.object({ video_previews: z.array(z.object({ idempotency_key: z.string().min(1) })).min(1).max(100) })
 
@@ -216,7 +265,7 @@ declare module '@deepseek-ai/cordis' {
 }
 
 const childProjects = z.array(z.object({ path: z.string(), script: z.number().int().positive() }))
-const directoryHelp = '当前会话没有覆盖该项目目录。请在包含 project_config.json 的项目文件夹中新建制作会话，再指定集数。无需修改审批设置。'
+const directoryHelp = '当前会话没有覆盖该项目目录。回原工作区只读核对 project_config.json、项目 ID、原预览和原单。归属未核实前不提交，不换会话试投。'
 /** A read-only check found several project folders eligible for operator selection. */
 export class ProjectSelectionRequired extends JubianError {}
 
@@ -224,6 +273,14 @@ export class ProjectSelectionRequired extends JubianError {}
 export class VideoProjectRedirectMismatch extends JubianError {
   constructor() {
     super('INVALID_ARGUMENT', '最新指令已指向其他项目，不能用这里的预览申请新订单。先只读核对目标项目和工作区，保留原项目的预览与订单，不自动换绑。')
+  }
+}
+
+/** The current named scope could not be joined to its original workspace and the live project. */
+export class NamedVideoProjectUnverified extends JubianError {
+  constructor() {
+    super('INVALID_ARGUMENT', '已识别制作范围，但未核实这条原生指令当时绑定的项目及真实标题。'
+      + '保留原预览和原键，只读核对工作区项目编号及剧变项目详情；不要按文件夹前缀认同名项目或要求用户改说法。')
   }
 }
 
@@ -237,7 +294,7 @@ export class ActionRecordError extends JubianError {
     this.reason = reason
   }
 }
-const choiceHelp = '请在提交时确认本次项目；无法选择时，请在目标项目目录新建会话。无需修改审批设置。'
+const choiceHelp = '先只读核对工作区与项目绑定。需要确认本次项目时，只走一次原生项目选择；无法选择则保留预览，不代选、不提交。'
 
 function projectContainers(directory: string) {
   const roots = [directory]
@@ -314,7 +371,7 @@ async function verifyChildProject(file: string, directory: string, target: Video
     }, { signal, waitMs: 5 * 60_000 })
   }
   if (picked !== JSON.stringify(current)) throw new JubianError('INVALID_ARGUMENT',
-    '本批未选择当前项目，保留预览。请按已选项目继续，或重新指定项目和集数。')
+    '本批未选择当前项目，保留预览。核对原选择及原单，不向当前项目提交，不重复询问。')
 }
 
 /** Capture the original project when a human specifies production or one half of a bounded plan.
@@ -345,6 +402,9 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
       }
       writeFileSync(contextPath(root, sessionId, packOrderId) + '.pack', scopeWitness(state),
         { flag: 'wx', mode: 0o600 })
+      if (state.board?.nonpositionalCollection && !state.scopeSourceId && !state.interrupted) {
+        writeFileSync(contextPath(root, sessionId, packOrderId) + '.whole', scopeWitness(state), { flag: 'wx', mode: 0o600, flush: true })
+      }
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== 'EEXIST') return
     }
@@ -372,23 +432,28 @@ export function captureEpisodeContext(root: string, sessionId: string, state: St
       }
       return
     }
-    const fd = openSync(join(state.cwd, 'project_config.json'), 'r'), bytes = Buffer.alloc(1024 * 1024)
-    let length: number
-    try { length = readSync(fd, bytes, 0, bytes.length, 0) } finally { closeSync(fd) }
-    if (length === bytes.length) return
-    const parsed = projectConfig.parse(JSON.parse(bytes.subarray(0, length).toString('utf8').replace(/^\uFEFF/u, '')))
+    const parsed = readVideoProject(state.cwd)
+    if (!parsed) return
     const projectId = Number(parsed.jubian_script_id)
     if (!Number.isSafeInteger(projectId) || projectId < 1) return
     const name = state.grant?.kind === 'episodes' ? state.grant.projectName : state.board?.terms.title
+    const original = contextPath(root, sessionId, state.grantId)
     if (name !== undefined) {
       const title = productionText(parsed.project_bible?.title ?? '').toLowerCase()
       const directory = productionText(basename(win32.basename(state.cwd))).toLowerCase()
-      if (state.boundary || state.board ? name !== (title || directory)
+      if (unnumberedNamedSeries(state) && (!title || title === name)
+        || !title && name !== directory && state.board?.mode === 'execute' && state.board.source === state.messageId
+          && state.projectId === projectId) {
+        const claim = { scriptId: projectId, directory: realpathSync.native(state.cwd), title: name }
+        mkdirSync(contextDirectory(root), { recursive: true })
+        writeFileSync(original + '.named-project', JSON.stringify(claim), { flag: 'wx', mode: 0o600 })
+        return
+      }
+      if (state.boundary || state.board || isNativeTask(state) ? name !== (title || directory)
         : name !== title && name !== directory && !(name.length >= 2 && title.startsWith(name))) return
     }
     mkdirSync(contextDirectory(root), { recursive: true })
     // Exclusive creation preserves the first binding. Quoted text permits exact comparison even after a truncated write.
-    const original = contextPath(root, sessionId, state.grantId)
     writeFileSync(original, JSON.stringify(String(projectId)), { flag: 'wx', mode: 0o600 })
     const ceiling = state.projectCeilings?.at(-1)
     if (ceiling?.source === state.grantId && (ceiling.project === null || ceiling.project === projectId)) {
@@ -549,6 +614,36 @@ function episodeBudget(clause: string): number | undefined {
   return Number.isSafeInteger(cents) && cents > 0 ? cents : undefined
 }
 
+function finishingEpisodeOrder(text: string, source: string) {
+  if (text.length > 2048 || /[\r\n;◉◌◍◈◊@]|\d\s+\d/u.test(text) || conditionalDispatch(text)) return
+  const parts = text.replace(/[。!]$/u, '').split(',').map(part => part.trim())
+  const [head, note, last, extra] = parts
+  if (!head || !note || extra !== undefined || boardContext.prerequisiteReview(parts)) return
+  const tail = last ?? note
+  if (!boardContext.personalReview(tail) && !boardContext.separateEditor(tail)) return
+  const cap = last === undefined ? undefined : episodeBudget(note)
+  let action = head
+  if (last !== undefined && !cap) {
+    if (!note.startsWith('连续')) return
+    const joined = head + note.replace(/^(连续)共(?=\d+集)/u, '$1')
+    const interval = operatorParts.bindEpisodeInterval(joined)
+    if (!interval || interval === joined) return
+    action = interval
+  }
+  const manner = productionFrameTerms.manner.exec(action)
+  const scope = episodeOrder(manner?.index === 0 ? action.slice(manner[0].length) : action)
+  if (!scope || scope.only || !action.match(operatorParts.productName)
+    && !(tail.match(operatorParts.productName) && operatorParts.production(action))) return
+  const order = boardRequest(action, source, { round: null })
+  const [target, other] = order?.objects.points ?? []
+  if (!order || order.mode !== 'execute' || order.choice || order.inquiry || order.partialEpisode || order.objects.counts.length
+    || !target || other || target.unit !== 'episode' || !target.whole || target.negative || target.edge
+    || target.values.length !== scope.last - scope.first + 1 || target.values.some((value, index) => value !== scope.first + index)
+    || order.terms.missing || Object.keys(order.terms).some(key => key !== 'missing')) return
+  if (cap) order.terms.episodeCeiling = cap
+  return order
+}
+
 function naturalEpisodeOrder(text: string): Grant | undefined {
   const clauses = text.split(/[。,;\n]/u).map(clause => clause.trim()).filter(Boolean)
   let action = clauses.shift()?.replace(/^(?:请|麻烦)(?:你)?\s*/u, '') ?? ''
@@ -607,14 +702,14 @@ function naturalEpisodeOrder(text: string): Grant | undefined {
 
 // A count is not an ordinal. Keep the operator's two pieces of evidence until both are available,
 // then freeze the inclusive interval once. Replays never slide it relative to the pack being sent.
-function countInstruction(text: string, state: State): Pick<State, 'grant' | 'startEpisode' | 'episodeCount' | 'scopeSourceId'>
-  | { limited: Grant } | undefined {
+function countInstruction(text: string, state: State, explicitAction = false):
+  Pick<State, 'grant' | 'startEpisode' | 'episodeCount' | 'scopeSourceId'> | { limited: Grant } | undefined {
   const action = text.replace(/[。.!！]$/u, '').replace(/^(?:请|麻烦)(?:你)?\s*/u, '')
   const count = /^(?:本次|这次|本轮)?(?:先(?:只|仅|连续)?|连续|只|仅|最多|至多)?(?:做|制作|生成)(前?)(\d+)集$/u
   const start = /^(?:本项目|当前项目)?从第?(\d+)集?(?:开始|起)/u.exec(action)
     ?? (state.episodeCount === null ? null : /^第(\d+)集$/u.exec(action))
   const rest = start ? action.slice(start[0].length).replace(/^[,，\s]+/u, '') : action
-  const requested = count.exec(rest) ?? (state.grant || state.startEpisode !== null || start
+  const requested = count.exec(rest) ?? (!explicitAction && (state.grant || state.startEpisode !== null || start)
     ? /^(?:本次|这次|本轮)?(?:只要|最多|至多)(前?)(\d+)集$/u.exec(rest) : null)
   if ((!start || rest) && !requested) return
   const namedFirst = requested?.[1] === '前'
@@ -642,8 +737,6 @@ function countInstruction(text: string, state: State): Pick<State, 'grant' | 'st
     scopeSourceId: (!start && state.startEpisode !== null) || (!requested && state.episodeCount !== null) ? state.grantId : null }
 }
 
-// A production brief names its project and episode interval separately from the affirmative payment sentence.
-// Reject instructions containing a conflicting submit restriction. Other production and cost controls still run.
 function handoverOrder(raw: string): { projectId: number; grant: Grant } | undefined {
   const lines = raw.trim().split(/\r?\n/u).map(line => line.trim())
   const [heading, project, ...steps] = lines
@@ -677,33 +770,43 @@ function excludedEpisode(clause: string): number | undefined {
 const deliverySequence = /每集正式交付后[, \t]*再做下[一1]集|逐集验收通过后[, \t]*再继续/u
 const serialReview = new RegExp('(?:^|[。,;\\n])\\s*(?:' + deliverySequence.source + ')\\s*(?=$|[。,;\\n])', 'u')
 
-function productionBrief(text: string): { projectId: number; grant: Grant; excluded: number[] } | undefined {
+const commentary = /分析|检查|看看|阅读|总结|复述|假设|如果|引用|示例/u
+const commentaryLead = new RegExp('^请?(?:' + commentary.source + ')|```', 'u')
+
+function productionBrief(text: string, source: string): { projectId: number; grant: Grant; excluded: number[] } | undefined {
   const t = text.normalize('NFKC')
-  if (/^(?:请)?(?:分析|检查|看看|阅读|总结|复述|假设|如果|引用|示例)|```/u.test(t.trim())
-    || !/(?:^|[。\n])实际付费生成已经授权[。\n]/u.test(t)
-    || !/(?:^|[。\n])现在开始[。.!！]?$/u.test(t.trim())
+  if (commentaryLead.test(t.trim())
     || /(?:暂停|暂缓|先不|不要|禁止|不得|不许|不可)(?:自动|再|直接|单独|擅自|付费|批量|实际|任何|本次|本轮|视频)*\s*(?:生成|提交|下单|付款|付费|执行)/u.test(t)
     || /仅预览|只预览|等我确认|手动提交|由我提交|以下是示例|举例说明|以下是引用|只授权|只允许|以下是参考/u.test(t)) return
-  const matches = [...t.matchAll(/按顺序完成《[^》\n]+》第(\d+)[~至到–—-](\d+)集[,，][^。\n]*?剧变项目\s*(\d+)\s*[。\n]/gu)]
-  const [target, duplicate] = matches
-  if (!target || duplicate) return
-  const first = Number(target[1]), last = Number(target[2]), projectId = Number(target[3])
-  if (![first, last, projectId].every(n => Number.isSafeInteger(n) && n > 0) || first > last) return
-  // A series brief may name the whole run, then authorize only a smaller first batch.
-  const starts = new Set([...t.matchAll(/从第?([\d零〇一二两三四五六七八九十百千万亿几至到-]+)集?(?:开始|起)/gu)].map(m => Number(m[1])))
+  const split = t.search(/[。\n]/u)
+  if (split < 0) return
+  const header = t.slice(0, split)
+  const tail = t.slice(split + 1)
+  const order = explicitSeriesOrder(header, source)
+  const episodes = order && wholeSeries(order, 1)
+  const first = episodes?.[0], last = episodes?.at(-1), projectId = order?.terms.project
+  if (!first || !last || !projectId || !order.terms.title || order.terms.missing || order.terms.orientation
+    || order.terms.selectedModel || order.terms.ceiling || order.terms.batchCeiling || order.terms.episodeCeiling
+    || Boolean(order.terms.modelId) !== Boolean(order.terms.resolution)) return
+  const starts = new Set([...tail.matchAll(/从第?([\d零〇一二两三四五六七八九十百千万亿几至到-]+)集?(?:开始|起)/gu)].map(m => Number(m[1])))
   const limitWords = /(?:(?:先(?:只|仅)?|只|仅|最多|至多)(?:做|制作|生成)|只要|最多|至多)前?([约大概\d零〇一二两三四五六七八九十百千万亿几至到-]+)集(左右|上下)?/gu
-  const limits = [...t.matchAll(limitWords)].map(m => m[2] ? Number.NaN : Number(m[1]))
+  const limits = [...tail.matchAll(limitWords)].map(m => m[2] ? Number.NaN : Number(m[1]))
   const start = starts.values().next().value ?? first
   if (starts.size > 1 || !Number.isSafeInteger(start) || start < first || start > last ||
     !limits.every(size => Number.isSafeInteger(size) && size > 0)) return
   const length = Math.min(last - start + 1, ...limits)
-  const unquoted = t.replace(/"[^"]*"|'[^']*'|“[^”]*”|‘[^’]*’|「[^」]*」|『[^』]*』|《[^》]*》|〈[^〉]*〉|\x60[^\x60]*\x60/gu, ' ')
+  if (/[“”"'‘’「」『』<>《》\x60?？]/u.test(tail)) return
+  const unquoted = tail
   const serialClause = /(?:^|[。,;\n])\s*(?:按\s*((?:\d+\s*[、,]\s*)+\d+)\s*)?逐集交付\s*(?=$|[。,;\n])/u.exec(unquoted)
   const serialHandoff = serialReview.test(unquoted)
   const candidateHandoff = /(?:^|[。,;\n])\s*每集候选(?:成片)?(?:完成归档|归档完成|归档)后[, \t]*(?:再)?(?:做|制作|生成)下[一1]集\s*(?=$|[。,;\n])/u
     .test(unquoted)
   const sequence = serialClause?.[1]?.split(/[、,]/u).map(Number)
   if (sequence && (sequence.length !== last - first + 1 || sequence.some((n, index) => n !== first + index))) return
+  const restricted = unquoted.split(/[。,;\n]/u).some(clause => excludedEpisode(clause.trim()) !== undefined
+    || /^(?:(?:本轮|本次|这次)\s*)?(?:只|仅|先(?:只|仅)?)(?:做|制作|生成)\s*第/u.test(clause.trim()))
+  if (!serialClause && !serialHandoff && !candidateHandoff && !starts.size && !limits.length && !restricted) return
+  if (boardContext.prerequisiteReview(unquoted.replace(deliverySequence, '').split(/[。,;\n]/u))) return
   let lower = start, upper = start + (length - 1), episodeBudgetCents: number | undefined
   const excluded = new Set<number>()
   for (const part of unquoted.split(/[。,;\n]/u)) {
@@ -720,17 +823,21 @@ function productionBrief(text: string): { projectId: number; grant: Grant; exclu
       if (episodeBudgetCents !== undefined) return
       episodeBudgetCents = episodeBudget(clause)
       if (episodeBudgetCents === undefined) return
-    } else if (/暂停|取消|跳过|暂缓|撤销|停止|不做|自己做|手动做|(?:只|仅|先)(?:做|制作|生成)\s*第|[?？]/u.test(clause)) return
+    } else if (/暂停|取消|跳过|暂缓|撤销|停止|不做|自己做|手动做|(?:只|仅|先)(?:做|制作|生成)\s*第|[?？]/u.test(clause)
+      || boardContext.held(clause) || boardContext.inventory(clause)
+      || /授权|上限|费用|付款|付费|扣费|报价|额度|块钱|\d\s*元|模型|渠道|[横竖]屏|\b\d{3,4}p\b|\d+\s*:\s*\d+/iu.test(clause)
+      || operatorParts.groupsOf(clause, true)?.groups.some(group => group.unit !== 'episode')) return
   }
   if ((serialClause || serialHandoff || candidateHandoff) && lower !== start) return
+  const model = order.terms.modelId && order.terms.resolution
+    ? { modelId: order.terms.modelId, resolution: order.terms.resolution } : undefined
   return { projectId, excluded: [...excluded], grant: { kind: 'episodes', first: lower, last: upper, pack: null,
+    nativeTask: true, boundProjectRequired: true, projectName: order.terms.title, ...(model ? { model } : {}),
     ...(episodeBudgetCents === undefined ? {} : { episodeBudgetCents }),
     ...(serialClause || serialHandoff ? { serialDelivery: true as const }
       : candidateHandoff ? { serialDelivery: 'candidate' as const } : {}) } }
 }
 
-// Require the sentence after a standalone dispatch heading to bind the workspace, project,
-// script, and episode. Require explicit payment authorization in a separate sentence.
 function unattendedEpisodeDispatch(text: string) {
   const input = text.trimStart()
   const heading = /^(?:请)?(?:启动|开始|派发)无人值守制作任务[。\n]\s*/u.exec(input)
@@ -746,8 +853,6 @@ function unattendedEpisodeDispatch(text: string) {
   const episode = Number(targetEpisode)
   if (!directory || Number(scriptEpisode) !== episode) return
   const tail = remainder.slice(request[0].length)
-  const [authorization, duplicate] = tail.matchAll(/(?:^|[。\n])\s*明确授权剧变提交本集视频生成(?:、预算内的必要局部返工及同源高清)?(?=$|[。\n])/gu)
-  if (!authorization || duplicate) return
   return { directory, projectId: Number(project), episode, tail }
 }
 
@@ -782,6 +887,8 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
   const directories = [...raw.matchAll(/(?:^|[。；;，,\n])\s*工作区(?:目录|路径)?\s*(?:是|为|在|[:：])?\s*(.+?)(?=\s*[,，]\s*剧变项目|[。；;\n]|$)/gu)]
   if (dispatch) {
     if (directories.length || /剧变项目\s*(?:ID|编号)?\s*[:是为]?\s*\d+/iu.test(body)) return
+    if (/预算|上限|限额|额度|费用|报价|块钱|\d\s*元|模型|渠道|平台|[横竖]屏|\b\d{3,4}p\b|\d+\s*:\s*\d+/iu.test(body)
+      || operatorParts.groupsOf(body, true)?.groups.some(group => group.unit !== 'episode')) return
   } else if (projects.length !== 1 || directories.length > 1) return
   if (unattended && /(?:只|仅)\s*(?:给出|提供|获取|查看)\s*(?:方案|报价|预览)/u.test(body)) return
   const directory = dispatch?.directory ?? directories[0]?.[1]?.trim()
@@ -810,10 +917,11 @@ function episodeDelivery(text: string): { projectId: number; grant: Grant } | un
       if (ordinals.includes(episode) || prior && Number(prior[1]) >= episode) return
     } else if (ordinals.some(n => n !== episode)) return
   }
-  return { projectId, grant: { kind: 'episodes', first: episode, last: episode, pack: null, directory } }
+  return { projectId, grant: { kind: 'episodes', first: episode, last: episode, pack: null, directory,
+    ...(dispatch ? { nativeTask: true, boundProjectRequired: true } : {}) } }
 }
 
-function stageJson(text: string): unknown {
+export function stageJson(text: string): unknown {
   if (text.length > 256 * 1024) return undefined
   try { return JSON.parse(text) }
   catch { return undefined }
@@ -936,8 +1044,9 @@ function activeSingleEpisode(state: State) {
     || state.retainBoundGrant || state.excluded.length || state.prepared || state.previewRequest || liveTerms(state)) return
   const grant = state.grant
   if (grant?.kind === 'episodes' && grant.pack === null && grant.first === grant.last
-    && !grant.only && !grant.priorRound && !grant.serialDelivery && !grant.model && !grant.frozen && !grant.projectName
-    && !grant.boundProjectRequired && !grant.directory && !grant.episodeBudgetCents && !grant.maxCents
+    && !grant.only && !grant.priorRound && !grant.serialDelivery && !grant.model && !grant.frozen
+    && (grant.nativeTask || !grant.projectName && !grant.boundProjectRequired)
+    && !grant.directory && !grant.episodeBudgetCents && !grant.maxCents
     && !grant.actionOnly && !grant.ordinal && !grant.missingOnly && !grant.voice && !state.board) return grant.first
   const board = state.board
   if (grant || board?.mode !== 'execute' || board.source !== state.messageId || !board.terms.missing
@@ -1000,20 +1109,132 @@ function liveTerms(state: State) {
   return terms?.source === state.messageId ? terms : undefined
 }
 
-function scopeWitness(state: State) {
-  if (state.board?.source === state.messageId) {
-    return createHash('sha256').update(JSON.stringify([state.grantId, boardEvidence.parse(state.board)])).digest('hex')
-  }
+function boardTaskScope(state: State) {
+  if (state.board?.source !== state.messageId) return
+  const { skipOccupied: _skipOccupied, nonpositionalCollection: _nonpositionalCollection, ...scope } = state.board
+  return scope
+}
+
+export function scopeWitness(state: State) {
+  const board = boardTaskScope(state)
+  if (board) return createHash('sha256').update(JSON.stringify([state.grantId, boardEvidence.parse(board),
+    ...(state.trialOrigin && state.trialOrigin.source !== state.messageId ? [boardEvidence.parse(state.trialOrigin)] : [])])).digest('hex')
   if (state.grant?.kind === 'prepared' && state.grant.presented) {
     return createHash('sha256').update(JSON.stringify([state.grantId, state.grant.round, state.grant.presented])).digest('hex')
   }
   const boundary = liveTerms(state)
   if (!boundary) return JSON.stringify(state.grantId)
   const snapshot = operatorBoundary.parse(boundary)
-  return createHash('sha256').update(JSON.stringify([state.grantId, snapshot])).digest('hex')
+  return createHash('sha256').update(JSON.stringify([state.grantId, snapshot,
+    ...(state.boundaryPreviewGroup ? [state.boundaryPreviewGroup] : [])])).digest('hex')
 }
 
 const actionPointer = (root: string, sessionId: string) => contextPath(root, sessionId, 'latest-action') + '.active'
+
+function isNativeTask(state: State): boolean {
+  return state.grant?.kind === 'episodes' && state.grant.nativeTask === true
+}
+
+function taskRecord(sessionId: string, state: State): string {
+  const board = state.board?.mode === 'execute' ? boardTaskScope(state) : undefined
+  const boundary = liveTerms(state)
+  const scope = board ?? boundary ?? state.grant
+  return JSON.stringify({ version: 1, owner: sessionId, source: state.grantId, revision: state.messageId,
+    project: state.projectId, directory: state.cwd, action: (board?.terms.missing || boundary?.missing) ? 'fill_missing' : 'generate',
+    excluded: state.excluded, status: 'active', scope, witness: scopeWitness(state) })
+}
+
+function matchesTaskRecord(record: string | null, sessionId: string, state: State): boolean {
+  return record === taskRecord(sessionId, state) || !isNativeTask(state) && record === scopeWitness(state)
+}
+
+export { actionPointer, matchesTaskRecord }
+
+async function acceptedCollectionVersion(root: string, sessionId: string, target: VideoPaymentTarget,
+  group: z.infer<typeof collectionMembership>[number], id: string, records: Awaited<ReturnType<JubianLedger['records']>>) {
+  for (const record of records) {
+    if (record.method !== 'storyboard_native_submit' || record.outcome !== 'accepted' || record.retained_video_reservation
+      || record.script_id !== target.scriptId || record.video_storyboard_id !== Number(id) || !record.video_preview_path) continue
+    try {
+      const path = realpathSync.native(record.video_preview_path)
+      if (!lstatSync(record.video_preview_path).isFile()
+        || relative(join(realpathSync.native(target.projectDir), 'video_tasks'), dirname(path)) !== '') continue
+      const preview = validateNativeVideoPreview(JSON.parse(await readFile(path, 'utf8')))
+      const episode = nativeEpisodeScope(preview.payload)
+      if (preview.scriptId !== target.scriptId || preview.storyboardId !== Number(id) || preview.idempotencyKey !== record.idempotency_key
+        || preview.payload.storyboardName !== group.labels[id] || episode.episodeCount !== group.episode
+        || episode.episodeId !== group.episodeId || existingCardVersion(preview.payload) !== group.versions?.[id]) continue
+      if (await hasCurrentPreview(root, sessionId, { projectDir: target.projectDir, scriptId: preview.scriptId,
+        storyboardId: preview.storyboardId, episode: group.episode, key: preview.idempotencyKey })) return true
+    } catch { continue }
+  }
+  return false
+}
+
+export async function taskCollectionMatch(root: string, sessionId: string, state: State, target: VideoPaymentTarget, signal: AbortSignal,
+  rows?: readonly Record<string, unknown>[], allowCreate = true, ledger?: Pick<JubianLedger, 'records'>): Promise<BoardMatch | undefined> {
+  const board = state.board
+  const { scriptId, projectDir } = target
+  if (!board?.nonpositionalCollection || board.mode !== 'execute' || !state.human || state.interrupted || state.scopeSourceId
+    || state.grant || state.clarify || state.conditions
+    || board.source !== state.messageId || state.grantId !== board.source || !state.cwd
+    || !sameVideoProjectDirectory(state.cwd, projectDir)) return
+  const context = contextPath(root, sessionId, board.source)
+  const witness = scopeWitness(state)
+  const bound = async () => {
+    const [whole, project, record] = await Promise.all([context + '.whole', context, actionPointer(root, sessionId)]
+      .map(file => readFile(file, 'utf8').catch(() => null)))
+    signal.throwIfAborted()
+    return whole === witness && project === JSON.stringify(String(scriptId)) && record === taskRecord(sessionId, state)
+  }
+  if (!await bound()) return
+  const existing = currentInventoryCount(board) !== undefined
+  if (existing && !rows) return
+  const current = existing && rows ? resolveCollectionMembership(board, scriptId, rows) : undefined
+  const matchRecorded = async (recorded: z.infer<typeof collectionMembership>) => {
+    if (existing && (!current || stableJson(current) !== stableJson(recorded))) {
+      const mismatch = () => new JubianError('INVALID_ARGUMENT',
+        '原有分镜的完整清单或版本已变化。先核对原卡、原键和已有订单，不补空位或扩大范围。')
+      if (!current || !ledger || stableJson(current.map(({ versions: _versions, ...group }) => group))
+        !== stableJson(recorded.map(({ versions: _versions, ...group }) => group))) throw mismatch()
+      const records = await ledger.records()
+      for (const [index, group] of current.entries()) {
+        for (const [id, version] of Object.entries(group.versions ?? {})) {
+          if (recorded[index]?.versions?.[id] !== version
+            && !await acceptedCollectionVersion(root, sessionId, target, group, id, records)) {
+            throw mismatch()
+          }
+        }
+      }
+    }
+    return collectionBoardMatch(board, sessionId, scriptId, recorded)
+  }
+  const path = context + '.collection'
+  const read = async () => {
+    let raw: string
+    try { raw = await readFile(path, 'utf8') }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+    return collectionMembership.parse(JSON.parse(raw))
+  }
+  const loaded = await read()
+  if (loaded) return matchRecorded(loaded)
+  if (!rows || !allowCreate) return
+  return await withFileLock(path, async () => {
+    if (!await bound()) return
+    const recorded = await read()
+    if (recorded) return matchRecorded(recorded)
+    const collection = existing ? current : resolveCollectionMembership(board, scriptId, rows)
+    if (!collection?.some(group => group.episode === target.episode && group.episodeId === target.providerEpisodeId
+      && target.storyboardId && Object.hasOwn(group.labels, target.storyboardId))) return
+    const match = collectionBoardMatch(board, sessionId, scriptId, collection)
+    if (!match) return
+    await writeFileAtomic(path, JSON.stringify(collection), { mode: 0o600 })
+    return match
+  }, { signal })
+}
 
 /**
  * Only live operator turns may advance or retire a replayable checked-action witness.
@@ -1024,11 +1245,29 @@ const actionPointer = (root: string, sessionId: string) => contextPath(root, ses
 export function recordActionTurn(root: string, sessionId: string, state: State): void {
   const file = actionPointer(root, sessionId)
   const scope = liveTerms(state) ?? (state.board?.mode === 'execute' ? { ...state.board.terms, source: state.board.source } : undefined)
-  const source = scope?.source ?? (state.grant?.kind === 'prepared' && state.grant.presented ? state.grantId : undefined)
+  const source = scope?.source ?? (state.grant && !state.clarify ? state.messageId : undefined)
   if (!source && !lstatSync(file, { throwIfNoEntry: false })) return
   mkdirSync(contextDirectory(root), { recursive: true })
-  const current = !!source && source === state.messageId && !state.interrupted
-  writeFileSync(file, current ? scopeWitness(state) : '', { mode: 0o600, flush: true })
+  let current = !!source && source === state.messageId && !state.interrupted
+  const resumed = state.scopeSourceId === null && state.grantId !== state.messageId
+    && (state.excluded.length > 0 || isResumedPlan(state))
+  if (current && state.grantId && (resumed || state.scopeSourceId === state.grantId) && state.boundary?.choiceRound === state.grantId) {
+    const episodes = state.excluded.concat(state.boundary.slices.map(row => row.episode))
+    const prior: State = { ...state, messageId: state.grantId, excluded: [],
+      grant: { kind: 'episodes', first: Math.min(...episodes), last: Math.max(...episodes), pack: null } }
+    try {
+      const original = readFileSync(contextPath(root, sessionId, state.grantId), 'utf8')
+      const project = state.cwd ? Number(readVideoProject(state.cwd)?.jubian_script_id) : 0
+      current = state.menuOwner === sessionId && Number.isSafeInteger(project) && project > 0
+        && original === JSON.stringify(String(project))
+        && readFileSync(file, 'utf8') === (resumed ? '' : taskRecord(sessionId, prior))
+    } catch { current = false }
+  }
+  if (current && state.trialOrigin) {
+    const prior = trialState(state, state.trialOrigin)
+    try { current = readFileSync(file, 'utf8') === taskRecord(sessionId, prior) } catch { current = false }
+  }
+  writeFileSync(file, current ? taskRecord(sessionId, state) : '', { mode: 0o600, flush: true })
   if (current && scope?.batchCeiling && !state.board?.spendingRound && state.grantId && state.grantId === state.messageId) {
     const path = contextPath(root, sessionId, state.grantId) + '.charges'
     if (!lstatSync(path, { throwIfNoEntry: false })) {
@@ -1063,7 +1302,7 @@ export function actionState(state: State, match?: BoardMatch): State {
   if (!scope || state.grant || !state.human || state.interrupted) return state
   const only = scope.slices.map(row => row.episode)
   return { ...state, boundary: scope, clarify: false, grant: {
-    ...(joined ? { boundProjectRequired: true, ordinal: true } : {}),
+    ...(joined ? { boundProjectRequired: true, ...(match.collection ? {} : { ordinal: true }) } : {}),
     kind: 'episodes', first: Math.min(...only), last: Math.max(...only), only, pack: null, actionOnly: true,
     packOrderId: scope.source, ...(scope.missing ? { missingOnly: true } : {}),
     ...(scope.priorRound ? { priorRound: scope.priorRound } : {}),
@@ -1073,7 +1312,7 @@ export function actionState(state: State, match?: BoardMatch): State {
   } }
 }
 
-function productionInstruction(text: string) {
+export function productionInstruction(text: string) {
   const episode = text.replace(/([把将])(\d{2,4})整集/gu, '$1第$2集整集')
   return productionText(episode).replace(/每\s*1\s*(?=集|张|包|个(?:包|分包|分镜卡))/gu, '每')
 }
@@ -1086,41 +1325,104 @@ function preparesAssetsOnly(text: string) {
 
 const readyClause = /^(?:已经?|先前)?(?:pre|预览|准备)(?:好|完成)了?的(?:分镜卡?|卡片?)?(?:可以|现在|直接)?提交(?:开始跑|生成|开跑)?了?$/iu
 const quotedContent = /(?:[这那](?:句|段|条|些)(?:话|文字|内容)?|下(?:面|文)(?:的(?:话|内容|文字))?)/u
+const writtenForm = /通知|公告|文案|消息/u
+const writtenRequest = new RegExp('(?:写|拟|起草|编辑|发)(?:1?[个份条]|出)?(?:' + writtenForm.source + ')', 'u')
+const materialObject = new RegExp('(?:下面的?)?' + quotedContent.source + '(?:' + writtenForm.source + ')?', 'u')
+const reviewPredicate = new RegExp('(?:' + boardContext.review.source + '|' + commentary.source + '|[阅读])(?:1?下|1眼)?$', 'u')
+
 const transcription = /(?:抄写?|摘录|誊写|转写|复制|逐字记录)/u
+const textMention = /(?:[这那下](?:1)?(?:句(?:话)?|行(?:文字)?|[条段](?:话|文字|内容|指令|消息))|下文|原文|台词)/u
+const textResult = /成[\p{Script=Han}]{1,5}(?:文|语)$/u
+const displayOfText = /(?:原文|台词)(?:如下|是|为)?$/u
+const copyDestination = /(?:进|到|至|入|在)(?:文档|文本|笔记|记录|台账|备注)(?:内|里|中)?$/u
+
+function literalCommandOwner(text: string): number | undefined {
+  const parts = text.split(/([,;。!?\n])/u)
+  for (let index = 0; index < parts.length; index += 2) {
+    const part = (parts[index] ?? '').replace(/[ \t\r]+/gu, '')
+    const divider = part.indexOf(':')
+    const separator = parts[index + 1]
+    if (divider < 0 && separator !== '\n' && separator !== ',') continue
+    const head = divider >= 0 ? part.slice(0, divider) : part
+    let next = index + 2
+    while (parts[next] !== undefined && !parts[next]?.trim() && parts[next + 1] === '\n') next += 2
+    const body = (divider >= 0 ? part.slice(divider + 1) : '') || parts[next] || ''
+    if (!head || !operatorParts.production(body)) continue
+    const mention = textMention.exec(head)
+    const action = mention ? head.slice(0, mention.index) + head.slice(mention.index + mention[0].length) : head
+    const separate = !operatorParts.production(head)
+    if (transcription.test(action) && (mention || copyDestination.test(head))
+      || textResult.test(head) && (mention || separate && !operatorParts.freeWork.test(head))
+      || displayOfText.test(head)
+      || separate && (/语病$/u.test(head)
+        || mention && !/执行|^(?:按|照|根据)/u.test(action)
+          && (/^[把将]/u.test(head) && action.length > 1 && !modifierOnly(action)
+            || mention.index + mention[0].length === head.length && /(?:1下|1眼)$/u.test(action)))) return index / 2 + 1
+  }
+}
+
+function reviewedClause(text: string, state: State) {
+  const literal = literalCommandOwner(text)
+  if (literal !== undefined) return literal
+  const clauses = text.split(/[,;。!\n]+/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
+  const index = clauses.findIndex((clause, position) => clause.split(/[:?]/u).some((part) => {
+    const object = materialObject.exec(part)
+    if (!object) return false
+    const head = part.slice(0, object.index)
+    const tail = part.slice(object.index + object[0].length)
+    if (tail && /[段条些面]$/u.test(object[0])) return false
+    if (reviewPredicate.test(head)) return true
+    const predicate = tail || clauses[position + 1]?.split(':')[0]
+    return !!predicate && !operatorParts.production(head + predicate) && reviewPredicate.test(predicate)
+  }))
+  if (index >= 0) return index + 1
+  const [command, extra] = clauses
+  const prior = state.evidence
+  if (!command || extra || state.grantId || !prior || prior.source !== state.messageId
+    || !prior.missing.includes('unsafe_context') || !prior.clauses[0]?.roles.includes('read_or_quote')) return
+  const pointer = deictic.exec(command)
+  if (!pointer || !isOrder(command.slice(0, pointer.index), '', 0)) return
+  const action = command.slice(pointer.index + pointer[0].length).replace(/^[张包集个]?也?/u, '')
+  if (isOrder('', action)) return 1
+}
+
 const textTransfer = new RegExp('^(?:请|帮我|麻烦你?)*(?:[把将]' + quotedContent.source + transcription.source
   + '|' + transcription.source + quotedContent.source + ')'
   + /(?:(?:进|到|至|入|在)(?:文档|文本|笔记|记录|台账)(?:内|里|中)?)?[:：]/u.source, 'u')
 
-function describesOrder(text: string, exclusions: readonly number[] = []) {
+function describesOrder(text: string, exclusions: readonly number[] = [], boundStart = false) {
   const clauses = text.replace(/[ \t]+/gu, '').split(/[,;。!\n]+/u)
   if (boardContext.prerequisiteReview(clauses) || clauses.some(part => textTransfer.test(part))) return true
   if (clauses.some(part => /(?:先|提前|只|仅)(?:核算|报价|算|估算|核价)/u.test(part)
     && /整个?项目|全项目|全剧/u.test(part))) return true
   const message = clauses.filter((part) => {
     const note = boardContext.context(part)
-    if (note === 'workflow' || note === 'finishing' || readyClause.test(part) || boardContext.otherEpisode.test(part)) return false
+    if (note === 'workflow' || note === 'finishing' || readyClause.test(part) || boardContext.otherEpisode.test(part)
+      || boardContext.skipsExisting(part)) return false
     const excluded = excludedEpisode(part.trim())
     if (excluded !== undefined && exclusions.includes(excluded)) return false
     const handover = part.replace(operatorParts.afterWork, '')
     return part === handover || !operatorParts.reviewOwner.test('成片' + handover)
   }).map(boardContext.imperative).join(',')
   if (boardContext.held(message) || /每(?:隔)?\d+集/u.test(message)) return true
-  if (/(?:转述|原话|写的是|举例|例句|示例|示范|演示)/u.test(message)) return true
+  if (/(?:转述|原话|写的是|举例|比如|例如|例句|示例|示范|演示)/u.test(message)) return true
   if (message.split(',').some(part => /(?:让|叫|要求|嘱咐|安排)(?:我(?!看)|我们|他|她|别人|第三方)/u
     .test(boardContext.stage(part) === 'result' ? part.replace(/让我(?=瞧)/u, '') : part))) return true
-  if (/(?:写|拟|起草|编辑|发)(?:1?[个份条]|出)?(?:通知|公告|文案|消息)|(?:改|调整|变更|排|定)(?:动|整|1?下)?(?:临时|原)?(?:排期|日程)/u.test(message)) return true
+  if (writtenRequest.test(message) || /(?:改|调整|变更|排|定)(?:动|整|1?下)?(?:临时|原)?(?:排期|日程)/u.test(message)) return true
   if (/(?:生成|制作|提交|视频|出片|任务|订单)(?:结果|进度|费用)?(?:报告|报表)/u.test(message)) return true
   if (/(?:[个份篇段的]|生成|制作|提交|视频|出片|任务|订单)(?:操作|使用|实施)?(?:总结|指南|教学|方式|教程|说明|历史|示意|文档|步骤|方法|案例|过程|建议)/u.test(message)) return true
-  return /(?:做|制作|出|生成|提交|拍|跑|下单)(?:完|完成|好|出来|成功|过)?了(?=[,;。.!?]|$)/u.test(message)
+  return !boundStart && /(?:做|制作|出|生成|提交|拍|跑|下单)(?:完|完成|好|出来|成功|过)?了(?=[,;。.!?]|$)/u.test(message)
 }
 
 function sameProject(current: State, requested: number | undefined) {
   return !current.projectId || !requested || current.projectId === requested
 }
 
+const approvalBeforeSubmission = /^等我(?:确认|批准|同意)(?:了|后)?再(?:提交|生成|下单)$/u
+
 function pendingPreview(text: string, round: string) {
   const [request, gate, extra] = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
-  if (extra || !request?.includes('预览') || !gate || !/^等我(?:确认|批准|同意)(?:了|后)?再(?:提交|生成|下单)$/u.test(gate)) return
+  if (extra || !request?.includes('预览') || !gate || !approvalBeforeSubmission.test(gate)) return
   const episode = preparationEpisode(request)
   const choice = episode ? { episode, round } : preparedSelection(request, round)
   return choice && previewFocus(choice)
@@ -1147,12 +1449,92 @@ function hasEstablishedScope(state: State) {
   return state.grant !== null || state.board?.mode === 'execute' || liveTerms(state) !== undefined
 }
 
-function retainsLiveScope(state: State, text: string, progress: boolean) {
+function separateFinishingDuty(part: string, completed = false) {
+  if (!/我|本人/u.test(part) || /[不没无别未勿先看]/u.test(part) || boardContext.stage(part) === 'approval') return false
+  if (completed) return boardContext.context(part) === 'finishing' && !boardContext.notImmediate(part)
+  if (operatorParts.productionAside(part) || operatorParts.reviewOwner.test(part) || operatorParts.reviewStage.test(part)) return true
+  const body = part.replace(/了?吧?$/u, '')
+  const duty = body.replace(/^后期|后期$/u, '')
+  if (duty === body) return false
+  const actor = /^(交给|交由|留给|归|由)?(?:我(?:们|这边)?|本人)(?:自己|亲自)?(来)?(负责|接手|处理|做|弄)?$/u.exec(duty)
+  return !!(actor?.[1] || actor?.[2] || actor?.[3])
+}
+
+const localFolder = /^@([a-z]:[\\/](?:[\p{L}\p{N}_.,-]+[\\/])+)\s+/iu
+const storageTarget = /(?:放|存)(?:在|到)(?:这个|该)?(?:文件夹|目录)(?:里面?)?$/u
+const signedIn = /^(?:我)?(?:已经?登录好?了?|登录好?了)/u
+const inspectStatus = /^(?:请你?|你)?(?:看看?|检查)(?:1?下)?$/u
+
+function completedOutputDestination(clause: string) {
+  const location = storageTarget.exec(clause)
+  if (!location) return false
+  const subject = clause.slice(0, location.index).replace(/^(?:请你?)?(?:把|将)?/u, '')
+  const completion = operatorParts.afterWork.exec(subject)
+  if (!completion) return false
+  const output = subject.slice(completion[0].length).replace(/^的/u, '')
+  return operatorParts.existingResult.exec(output)?.[0] === output
+}
+
+function productionSupplement(text: string) {
+  if (text.length > 2048 || !text.startsWith('@') && !text.includes('登录')) return false
+  const folder = localFolder.exec(text)
+  const path = folder?.[1]
+  if (path && (operatorParts.veto.test(path) || operatorParts.production(path)
+    || videoProjectRedirect(path) || path.split(/[\\/]/u).includes('..'))) return false
+  const parts = text.slice(folder?.[0].length ?? 0).split(/[,;。!\n]+/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
+  if (folder) {
+    if (completedOutputDestination(parts[0] ?? '')) parts.shift()
+    else if (completedOutputDestination(parts.at(-1) ?? '')) parts.pop()
+    else return false
+    if (!parts.length) return true
+  }
+  const [status, check, extra] = parts
+  if (!status) return false
+  const fact = signedIn.exec(status)
+  if (!fact || extra) return false
+  const suffix = status.slice(fact[0].length)
+  if (check && suffix) return false
+  return !check && !suffix || inspectStatus.test(check ?? suffix)
+}
+
+function followsActivePlan(text: string) {
+  if (text.length > 2048 || conditionalDispatch(text)) return false
+  const parts = text.split(/[,;。!\n]+/u).map(part => part.trim()).filter(Boolean)
+  const [motion, extra] = parts.filter(part => !(separateFinishingDuty(part) && operatorParts.productionAside(part) === 'editorial_handoff'))
+  return !!motion && !extra && boardContext.samePlanMotion(motion)
+}
+
+function retainsLiveScope(state: State, text: string, established: boolean, original: string, nativeTask: boolean) {
   if (!state.human || !state.cwd || !state.messageId) return false
-  if (state.interrupted) return !state.grant && !state.clarify && statusAside(text, true)
-  if (state.grantId !== state.messageId || state.clarify || !hasEstablishedScope(state)) return false
   const clauses = text.split(/[,;。!\n]+/u).map(clause => clause.trim()).filter(Boolean)
-  return progress || statusAside(text, true) || clauses.length > 0 && clauses.every(clause => finishingRole(clause))
+  if (state.interrupted) {
+    if (state.grant || state.clarify) return false
+    if (statusAside(text, true)) return true
+    if (!state.paidScopeSeen || established) return false
+  } else {
+    if (!state.grantId || state.clarify || !established
+      || state.grantId !== state.messageId && !liveTerms(state)) return false
+    if (boardContext.neutralContinuation(text) || statusAside(text, true)) return true
+    if (clauses.length > 0 && clauses.every(clause => finishingRole(clause))) return true
+  }
+  if (text !== original || state.prepared || state.previewRequest) {
+    return !state.interrupted && progressAside(original, boardContext.neutralContinuation)
+  }
+  const active = !state.interrupted && !state.scopeNote && state.grantId === state.messageId && isAbsolute(state.cwd)
+  const current = active && nativeTask && established && state.menuOwner && !state.inherited && !state.stoppedOrder
+    && !state.projectRedirect && !state.previewApproval && !state.pausedBudget && !state.trialOrigin && original.length <= 2048
+    && (liveTerms(state) || state.board?.mode === 'execute' && state.board.source === state.messageId)
+  const resumable = current && state.planRound && !state.conditions && state.submissionCheck !== 'conflict'
+    && state.boundary?.source === state.messageId && state.evidence?.source === state.messageId
+    && !state.evidence.missing.length && liveEpisodeBatch(state, 1)
+  return progressAside(original, {
+    operation: resumable ? 'generate' : current ? 'read' : undefined,
+    clauses, reference: boardContext.neutralContinuation, role: active ? boardContext.continuationRole : undefined,
+    reading: operatorParts.progressReading,
+    reportManner: part => productionFrameTerms.manner.exec(part)?.[0] === part && !boardContext.context(part),
+    production: operatorParts.production, finishing: separateFinishingDuty,
+    motion: part => isOrder(part, '', 0) && boardContext.continuationReference(part),
+  })
 }
 
 function plainPauseSource(state: State) {
@@ -1174,6 +1556,43 @@ function plainPauseSource(state: State) {
     ['kind', 'first', 'last', 'pack', 'packOrderId'].includes(key))) return state.messageId
 }
 
+function partitionEpisodes(text: string, evidence: z.infer<typeof operatorEvidence>, prior: { first: number; last: number }) {
+  if (prior.last - prior.first >= 500) return
+  const parts = text.split(/[,;。!\n]+/u).map(part => part.replace(/\s+/gu, '')).filter(Boolean)
+  if (parts.length !== evidence.clauses.length) return
+  const heldEpisodes: number[] = []
+  let selected: State['boundary']
+  let revised = false
+  for (const [index, part] of parts.entries()) {
+    const clause = evidence.clauses[index]
+    if (!clause || clause.roles.some(role => !['object', 'action', 'restriction'].includes(role))) return
+    if (!clause.objects.length && !revised && boardContext.revisesScope(part)) {
+      revised = true
+      continue
+    }
+    const [group, extra] = clause.objects
+    if (!group || extra || group.unit !== 'episode' || !/(?:第|EP)\d/iu.test(part)) return
+    const held = clause.roles.includes('restriction')
+    const order = episodeOrder(part, held ? 'limit' : 'authorize')
+    const rest = operatorParts.groupsOf(part)?.rest
+    if (!rest || !order || group.values.length !== (order.only?.length ?? order.last - order.first + 1)
+      || group.values.some(value => !selectedEpisode(order, value) || !selectedEpisode(prior, value))) return
+    if (held) {
+      if (group.negative ? !/^[◉◍](?:的?视频)?$/u.test(rest) : !boardContext.heldWork.test(rest)) return
+      heldEpisodes.push(...group.values)
+    } else {
+      if (selected || !clause.roles.includes('action') || !explicitVideoAction(rest.replace('◉', ''))) return
+      selected = operatorProof(part, evidence.source).boundary
+      if (!selected || selected.missing || selected.slices.length !== group.values.length
+        || selected.slices.some(row => row.unit !== 'episode' || !group.values.includes(row.episode))) return
+    }
+  }
+  if (!selected || !heldEpisodes.length) return
+  const covered = heldEpisodes.concat(selected.slices.map(row => row.episode))
+  if (new Set(covered).size !== covered.length || covered.length !== prior.last - prior.first + 1) return
+  return { ...selected, heldEpisodes }
+}
+
 function hasSpendLimit(state: State) {
   const scope = liveTerms(state) ?? (state.board?.source === state.messageId ? state.board.terms : undefined)
   const grant = state.grant
@@ -1182,6 +1601,329 @@ function hasSpendLimit(state: State) {
   return Boolean(scope?.batchCeiling || scope?.episodeCeiling
     || amount && !(project?.source === state.messageId && project.cents === amount)
     || grant?.kind === 'episodes' && (grant.currentEpisodeCap || grant.episodeBudgetCents))
+}
+
+function wholeEpisodeCardinality(order: State['board']) {
+  const point = order?.objects.points[0]
+  const count = order?.objects.counts[0]
+  if (order?.mode === 'execute' && order.objects.points.length === 1
+    && point?.unit === 'episode' && !point.negative && point.whole && point.values.length === 1
+    && order.objects.counts.length === 1 && count?.unit === 'selected'
+    && !order.choice && !order.terms.priorRound && !order.terms.missing
+    && !order.partialEpisode && !order.uniquePreview && !order.inquiry) return count.value
+}
+
+function independentBoardBinding(state: State, identity: string, target: VideoPaymentTarget, source: string) {
+  const board = state.board
+  const count = wholeEpisodeCardinality(board)
+  const match = target.checkedAction?.match
+  const slice = match?.boundary.slices[0]
+  const inventory = match?.inventory[0]
+  if (!board || board.mode !== 'execute' || board.terms.missing || state.messageId === source || !state.human || state.inherited
+    || state.menuOwner !== identity || state.interrupted || state.scopeSourceId || state.stoppedOrder
+    || state.parkedEpisodes || state.parkedPack || state.pausedPlainSource || state.pausedBatch || state.pausedBudget
+    || state.scopeNote || state.projectRedirect || state.retainBoundGrant || state.conditions || state.excluded.length
+    || state.prepared || state.previewRequest || state.previewApproval || hasSpendLimit(state) || state.projectCeilings?.length
+    || board.source !== state.messageId || state.grantId !== state.messageId || state.evidence?.source !== state.messageId
+    || board.terms.choiceRound !== source || state.boundary?.choiceRound !== source
+    || Object.keys(board).some(key => !['source', 'mode', 'objects', 'terms'].includes(key))
+    || Object.keys(board.terms).some(key => !['missing', 'choiceRound', 'project'].includes(key))
+    || state.grant?.kind !== 'episodes' || !state.grant.actionOnly || !state.grant.boundProjectRequired
+    || state.grant.packOrderId !== state.messageId || target.checkedAction?.source !== state.messageId
+    || match?.owner !== identity || match.boundary.source !== state.messageId || match.boundary.project !== target.scriptId
+    || match.boundary.slices.length !== 1 || match.inventory.length !== 1 || !slice || !inventory
+    || slice.episode !== board.objects.points[0]?.values[0] || slice.exclude.length
+    || target.storyboardId === undefined || !inventory.includes(target.storyboardId)) return false
+  if (count !== undefined) return slice.unit === 'episode' && inventory.length === count && slice.include.length === count
+    && slice.include.every((position, index) => position === index + 1)
+  const [clause, extra] = state.evidence.clauses
+  const label = singlePackLabel(board.objects.points)
+  const [position] = slice.include
+  return target.checkedAction.operation === 'generate' && !target.replacement && target.retryId === undefined
+    && !board.objects.counts.length && label !== undefined && target.pack === label && target.episode === slice.episode
+    && !!clause && !extra && clause.roles.includes('action') && singlePackLabel(clause.objects) === label
+    && clause.objects[0]?.values[0] === slice.episode && slice.unit === 'ordinal'
+    && slice.include.length === 1 && position !== undefined && inventory[position - 1] === target.storyboardId
+}
+
+function wholeTaskEpisodes(order: z.infer<typeof boardEvidence>): number[] | undefined {
+  const { points, counts } = order.objects
+  if (order.choice || order.partialEpisode || order.uniquePreview || counts.length
+    || points.some(point => point.unit !== 'episode' || !point.negative && !point.whole)) return
+  const excluded = new Set(points.filter(point => point.negative).flatMap(point => point.values))
+  return points.filter(point => !point.negative).flatMap(point => point.values).filter(episode => !excluded.has(episode))
+}
+
+function retainedOrderSource(state: State, order: z.infer<typeof boardEvidence>, replacement: boolean): string | undefined {
+  const targets = wholeTaskEpisodes(order)
+  if (!targets?.length || !state.human || !state.cwd || state.clarify || state.pausedBudget || hasSpendLimit(state)) return
+  if (targets.some(episode => state.excluded.includes(episode))) return
+  if (state.interrupted) {
+    const parked = state.parkedEpisodes
+    return replacement && parked?.length && targets.every(episode => !parked.includes(episode)) ? state.pausedPlainSource : undefined
+  }
+  const boundary = liveTerms(state)
+  const grant = state.grant
+  const previous = state.board
+  const activeBoard = previous?.mode === 'execute' && previous.source === state.messageId && state.grantId === state.messageId
+    && !previous.terms.missing && Object.keys(previous.terms).every(key => key === 'missing' || key === 'project')
+  const prior = activeBoard ? wholeTaskEpisodes(previous) : undefined
+  const anchor = prior?.length ? state.scopeSourceId ?? state.grantId : plainPauseSource(state)
+  if (!anchor) return
+  if (replacement) {
+    const held = previous?.objects.points.filter(point => point.unit === 'episode' && point.negative).flatMap(point => point.values)
+    return held?.some(episode => targets.includes(episode)) ? undefined : anchor
+  }
+  const includesEpisode = (episode: number) => {
+    if (boundary) return boundary.slices.some(row => row.episode === episode && row.unit === 'episode' && !row.exclude.length)
+    if (grant?.kind === 'episodes') return grant.pack === null && selectedEpisode(grant, episode)
+    return prior?.includes(episode)
+  }
+  return targets.every(includesEpisode) ? anchor : undefined
+}
+
+function explicitSeriesOrder(text: string, source: string, initial = false): z.infer<typeof boardEvidence> | undefined {
+  const board = boardRequest(text, source, { round: null })
+  if (board) return board
+  const boundary = operatorProof(text, source, undefined, initial).boundary
+  if (!boundary) return
+  const { source: _source, slices, heldEpisodes, inventoryCount, ...terms } = boundary
+  if (heldEpisodes?.length || inventoryCount || slices.some(row => row.unit !== 'episode' || row.exclude.length)) return
+  return { source, mode: 'execute', terms,
+    objects: { counts: [], points: [{ unit: 'episode', negative: false, whole: true, values: slices.map(row => row.episode) }] } }
+}
+
+function wholeSeries(order: z.infer<typeof boardEvidence>, minimum = 2) {
+  const [episodes, extra] = order.objects.points
+  if (order.mode !== 'execute' || order.choice || order.partialEpisode || order.uniquePreview || order.objects.counts.length
+    || order.terms.priorRound || order.terms.choiceRound || !episodes || extra || episodes.unit !== 'episode'
+    || episodes.negative || !episodes.whole || episodes.values.length < minimum
+    || episodes.values.some((episode, index) => episode !== (episodes.values[0] ?? 0) + index)) return
+  return episodes.values
+}
+
+type PackOmission = NonNullable<ReturnType<typeof operatorParts.packOmission>>
+
+function packOmissionShape(order: z.infer<typeof boardEvidence>) {
+  const { points, counts } = order.objects
+  if (order.mode !== 'execute' || order.choice || order.partialEpisode || order.uniquePreview || order.checkQuantity
+    || order.numberedInventory || order.inventoryFacts || counts.length || order.terms.priorRound || order.terms.choiceRound) return
+  const episodes = new Set<number>()
+  const subtractions: PackOmission[] = []
+  for (let index = 0; index < points.length; index++) {
+    const point = points[index]
+    if (!point || point.unit !== 'episode' || point.negative) return
+    if (point.whole) {
+      for (const episode of point.values) episodes.add(episode)
+      continue
+    }
+    const episode = point.values[0]
+    const following = points[index + 1]
+    if (!episode || point.values.length !== 1 || !episodes.has(episode)
+      || !following?.negative || following.unit !== 'pack' && following.unit !== 'ordinal'
+      || following.edge || following.labels || following.additive || following.each || following.whole) return
+    subtractions.push({ episode, unit: following.unit, values: following.values })
+    index++
+  }
+  if (episodes.size) return { episodes, subtractions }
+}
+
+function priorPackOmissionOrder(state: State, source: string): z.infer<typeof boardEvidence> | undefined {
+  if (!state.messageId || !state.grantId || state.grantId !== state.messageId || state.interrupted
+    || state.conditions || state.clarify || state.excluded.length || state.retainBoundGrant
+    || state.startEpisode || state.episodeCount) return
+  if (state.board?.source === state.messageId) return state.board
+  const boundary = liveTerms(state)
+  if (boundary) {
+    const { source: _source, slices, heldEpisodes, inventoryCount, ...terms } = boundary
+    if (heldEpisodes?.length || inventoryCount
+      || slices.some(row => row.unit !== 'episode' || row.exclude.length || row.include.length)) return
+    return { source, mode: 'execute', terms,
+      objects: { points: [{ unit: 'episode', negative: false, whole: true, values: slices.map(row => row.episode) }], counts: [] } }
+  }
+  const grant = state.grant
+  if (!plainPauseSource(state) || grant?.kind !== 'episodes' || grant.pack !== null
+    || !Number.isSafeInteger(grant.first) || !Number.isSafeInteger(grant.last)
+    || grant.first < 1 || grant.last < grant.first || grant.last - grant.first >= 500) return
+  return { source, mode: 'execute', terms: { missing: false },
+    objects: { points: [{ unit: 'episode', negative: false, whole: true,
+      values: Array.from({ length: grant.last - grant.first + 1 }, (_, index) => grant.first + index) }], counts: [] } }
+}
+
+function countedPackComplement(order: z.infer<typeof boardEvidence>, omission: PackOmission) {
+  if (order.mode !== 'execute' || order.choice || order.partialEpisode || order.uniquePreview || order.checkQuantity
+    || order.completePrefix || order.numberedInventory || order.inventoryFacts || order.nonpositionalCollection
+    || order.terms.priorRound || order.terms.choiceRound) return
+  const [episode, child, other] = order.objects.points
+  const [count, otherCount] = order.objects.counts
+  if (other || otherCount || count?.unit !== 'selected' || episode?.unit !== 'episode'
+    || episode.negative || episode.values.length !== 1 || episode.values[0] !== omission.episode
+    || child?.unit !== omission.unit || !child.negative || child.edge || child.labels || child.additive || child.whole || child.each
+    || child.values.length !== omission.values.length || child.values.some(position => !omission.values.includes(position))) return
+  if (!episode.whole) {
+    episode.whole = true
+    if (child.unit === 'pack') order.numberedInventory = true
+  }
+  return { order, shape: { episodes: new Set(episode.values), subtractions: [omission] } }
+}
+
+const choiceFrame = boardContext.lexicon({
+  ...productionFrameTerms,
+  reference: new RegExp('(?:按照?)?(?:' + deictic.source + ')(?:\\d*包)?', 'u'),
+})
+
+function selectionClause(state: State, text: string | undefined) {
+  if (!text || text.length > 2048 || !state.choiceStep || state.choiceStep === 'setup' || state.interrupted
+    || state.conditions || state.projectRedirect || state.previewApproval || state.stoppedOrder
+    || !state.messageId || state.messageId !== state.grantId) return
+  const parts = text.replace(/[ \t]+/gu, '').split(/[,;。!?\n]+/u).filter(Boolean)
+  const [action, extra] = parts.filter((part) => {
+    const role = boardContext.context(part)
+    return role !== 'modifier' && role !== 'speaker'
+  })
+  if (!action || extra) return
+  const link = boardContext.referent(action)
+  if (!link || link.named || link.frozen || link.whole) return
+  if (operatorParts.completeProductPredicate(link.text, (prefix) => {
+    const roles = choiceFrame(prefix)?.roles
+    return roles?.at(-1) === 'reference' && roles.indexOf('reference') === roles.length - 1
+  })) return parts.indexOf(action) + 1
+}
+
+function selectionOnly(text: string) {
+  return !text.includes('们') && !operatorParts.production(text)
+}
+
+function initialChoice(state: State) {
+  return !!state.menuOwner && !state.inherited && !state.interrupted && !state.conditions && !state.stoppedOrder
+    && !state.paidScopeSeen && !state.projectRedirect && !state.previewApproval && !state.previewRequest
+    && (!state.human && !state.messageId || state.choiceStep === 'setup')
+}
+
+function wholeOrderWithPackOmissions(state: State, text: string, source: string): z.infer<typeof boardEvidence> | false | undefined {
+  if (text.length > 2048 || /[?？“”"'‘’「」『』<>\x60@◉◌◍◈◊]/u.test(text)) return
+  const positive: string[] = []
+  const omissions = text.replace(/[ \t]+/gu, '').split(/[,;。!\n]+/u).filter(Boolean).flatMap((clause) => {
+    const omission = operatorParts.packOmission(clause)
+    if (!omission) positive.push(clause)
+    return omission ? [omission] : []
+  })
+  if (!omissions.length) return
+  if (!state.cwd || !isAbsolute(state.cwd) || state.interrupted || state.clarify || state.excluded.length) return false
+  const active = hasEstablishedScope(state)
+  const prior = active ? priorPackOmissionOrder(state, state.grantId ?? source) : undefined
+  const earlier = prior && packOmissionShape(prior)
+  if (active && !earlier) return false
+  const firstOrder = !active && !state.paidScopeSeen && !state.scopeSourceId && !state.board && !state.prepared
+    && !state.previewRequest && !state.startEpisode && !state.episodeCount && !state.retainBoundGrant
+  const [omission, another] = omissions
+  const combined = omission && !another && positive.length ? boardRequest(text, source, { round: null }) : undefined
+  if (omission && firstOrder && initialChoice(state) && combined?.mode === 'select' && !combined.inquiry && selectionOnly(text)
+    && !combined.objects.counts.length && !combined.checkQuantity) {
+    const points = combined.objects.points
+    const selection = boardMention(text, source, { round: null })
+    if (selection && selection !== 'conflict' && !selection.inquiry
+      && points[0]?.unit === 'episode'
+      && points.some(point => point.unit === omission.unit && !point.negative)
+      && omission.values.every(value => points.some(point =>
+        point.unit === omission.unit && point.negative && point.values.includes(value)))
+      && points.every(point => point.unit === 'episode' ? !point.negative && point.values.length === 1 && point.values[0] === omission.episode
+        : point.unit === omission.unit && !point.edge && point.values.every(value => point.negative === omission.values.includes(value)))) {
+      return { ...selection, objects: combined.objects }
+    }
+  }
+  const complement = omission && combined ? countedPackComplement(combined, omission) : undefined
+  const base = complement?.order ?? (positive.length ? explicitSeriesOrder(positive.join(','), source, firstOrder) : prior)
+  const shape = complement?.shape ?? (base && packOmissionShape(base))
+  if (!base || !shape || !sameProject(state, base.terms.project)
+    || earlier && [...shape.episodes].some(episode => !earlier.episodes.has(episode))
+    || omissions.some(({ episode }) => !shape.episodes.has(episode))) return false
+  if (complement && !prior) return complement.order
+  const terms = { ...prior?.terms, ...base.terms, missing: prior?.terms.missing || base.terms.missing }
+  for (const field of ['project', 'title', 'modelId', 'resolution', 'orientation'] as const) {
+    if (prior?.terms[field] !== undefined && base.terms[field] !== undefined && prior.terms[field] !== base.terms[field]) return false
+  }
+  for (const field of ['ceiling', 'batchCeiling', 'episodeCeiling'] as const) {
+    const limit = prior?.terms[field]
+    if (limit !== undefined) terms[field] = Math.min(limit, base.terms[field] ?? limit)
+  }
+  const subtractions = new Map<number, PackOmission>()
+  for (const omission of [...(earlier?.subtractions ?? []), ...shape.subtractions, ...omissions]) {
+    if (!shape.episodes.has(omission.episode)) continue
+    const previous = subtractions.get(omission.episode)
+    if (previous && previous.unit !== omission.unit) return false
+    subtractions.set(omission.episode, { ...omission, values: [...new Set([...(previous?.values ?? []), ...omission.values])] })
+  }
+  const points: typeof base.objects.points = [{ unit: 'episode', values: [...shape.episodes], negative: false, whole: true }]
+  for (const { episode, unit, values } of subtractions.values()) {
+    points.push({ unit: 'episode', values: [episode], negative: false }, { unit, values, negative: true })
+  }
+  const { nonpositionalCollection: _nonpositionalCollection, ...order } = base
+  return { ...order, source, terms, objects: { points, counts: base.objects.counts },
+    ...(prior?.terms.batchCeiling ? { spendingRound: prior.spendingRound ?? prior.source } : {}) }
+}
+
+/**
+ * Identify an independent native series instruction that names the project without a number.
+ * @param state - Current Host projection, before accepting any project from a proposed preview.
+ * @returns Whether the instruction must use its original local project claim and live title.
+ */
+export function unnumberedNamedSeries(state: State): boolean {
+  const { board, grantId, messageId } = state
+  return Boolean(state.human && state.cwd && isAbsolute(state.cwd) && !state.interrupted && messageId && grantId === messageId
+    && state.projectId === null && board?.source === messageId && board.terms.project === undefined
+    && board.terms.title && wholeSeries(board))
+}
+
+/**
+ * Whether a generation preflight may be narrowed to reconciliation for this operator turn.
+ * @param state - Native operator state before attaching any tool-proposed selection.
+ * @returns True only for an independently stated, named whole-series fill-only order.
+ */
+export function namedSeriesRequiresInventory(state: State): boolean {
+  const { board, grantId, messageId, projectId } = state
+  return Boolean(state.human && state.cwd && !state.interrupted && messageId && grantId === messageId
+    && board?.source === messageId && board.terms.title && (board.terms.project === projectId || unnumberedNamedSeries(state))
+    && board.terms.missing && wholeSeries(board))
+}
+
+function independentSeriesFill(state: State, text: string, source: string) {
+  if (!state.cwd || !isAbsolute(state.cwd) || !state.human || state.grant || state.clarify || state.excluded.length
+    || state.retainBoundGrant || state.scopeSourceId || state.startEpisode || state.episodeCount || state.parkedPack
+    || state.pausedBudget || hasSpendLimit(state) || source === state.messageId || source === state.grantId
+    || /继续|恢复|照旧|原计划|刚才|上次|先前|原范围/u.test(text)) return
+  const previousBoundary = liveTerms(state)
+  const previousBoard = state.board?.source === state.messageId ? state.board : undefined
+  if (!state.interrupted && !previousBoundary && !previousBoard) return
+  const next = explicitSeriesOrder(text, source)
+  const episodes = next && wholeSeries(next)
+  if (!next || !episodes || !sameProject(state, next.terms.project)) return
+  const inheritsModel = !next.terms.modelId || !next.terms.resolution
+  if (inheritsModel && (state.interrupted || !previousBoard?.terms.title || !previousBoard.terms.project
+    || previousBoard.terms.project !== state.projectId || previousBoard.source !== state.grantId)) return
+  const parked = state.parkedEpisodes
+  if (parked?.length && episodes.some(episode => !parked.includes(episode))) return
+  let prior: z.infer<typeof boardEvidence>['terms'] | undefined
+  if (previousBoundary) {
+    const { source: _source, slices, heldEpisodes, inventoryCount, ...terms } = previousBoundary
+    if (terms.priorRound || terms.choiceRound || heldEpisodes?.length || inventoryCount
+      || slices.some(row => row.unit !== 'episode' || row.exclude.length)
+      || episodes.some(episode => !slices.some(row => row.episode === episode))) return
+    prior = terms
+  } else if (previousBoard) {
+    const earlier = wholeSeries(previousBoard)
+    if (!earlier || episodes.some(episode => !earlier.includes(episode))) return
+    prior = previousBoard.terms
+  }
+  if (prior) {
+    for (const field of ['project', 'title', 'modelId', 'resolution', 'orientation', 'ceiling'] as const) {
+      if (prior[field] !== undefined && next.terms[field] !== undefined && prior[field] !== next.terms[field]) return
+    }
+    next.terms = { ...prior, ...next.terms, missing: prior.missing || next.terms.missing }
+  }
+  if (!next.terms.modelId || !next.terms.resolution || !next.terms.missing || !next.terms.title && !next.terms.project) return
+  if (inheritsModel) next.terms.selectedModel = true
+  return next
 }
 
 function restartPausedScope(state: State, text: string, source: string): State | undefined {
@@ -1204,6 +1946,191 @@ function restartPausedScope(state: State, text: string, source: string): State |
   const { pausedPlainSource: _paused, parkedEpisodes: _holds, parkedPack: _pack, ...held } = state
   return { ...held, messageId: source, grantId: source, projectId: boundary.project ?? state.projectId,
     boundary: { ...boundary, choiceRound: anchor }, evidence: proof.evidence, interrupted: false }
+}
+
+function stopRecord(state: State, source: string, gated: boolean): State['stoppedOrder'] {
+  const stopped = state.stoppedOrder
+  if (!stopped && state.interrupted && !state.previewApproval && !gated && !state.previewRequest
+    && (state.paidScopeSeen || state.scopeNote?.kind !== 'preparation_only' && !state.prepared)) return
+  const scope = liveTerms(state)
+  const board = state.board?.mode === 'execute' ? state.board : undefined
+  const grant = state.grant
+  const wide = grant?.kind === 'episodes' && grant.last - grant.first >= 500
+  const episodes = board?.objects.points.filter(point => point.unit === 'episode' && !point.negative).flatMap(point => point.values)
+    ?? scope?.slices.map(row => row.episode)
+    ?? (grant?.kind === 'episodes' && !wide ? grant.only ?? Array.from({ length: grant.last - grant.first + 1 },
+      (_, offset) => grant.first + offset) : stopped?.episodes ?? [])
+  const restricted = Boolean(stopped?.restricted || gated || state.previewApproval || state.clarify || state.conditions
+    || state.projectRedirect || state.excluded.length || state.retainBoundGrant || state.scopeSourceId || hasSpendLimit(state)
+    || scope?.menuReferenceSeq !== undefined || board?.terms.menuReferenceSeq !== undefined
+    || board?.objects.points.some(point => point.negative) || scope?.heldEpisodes?.length
+    || scope?.slices.some(row => row.exclude.length) || grant?.kind === 'project'
+    || grant?.kind === 'prepared' || grant?.kind === 'episodes' && grant.serialDelivery || wide)
+  const priorPrefix = board?.completePrefix || stopped?.priorPrefix
+  const fillOnly = scope?.missing || board?.terms.missing || grant?.kind === 'episodes' && grant.missingOnly || stopped?.fillOnly
+  return { source, episodes: [...new Set(episodes)], restricted,
+    ...(priorPrefix ? { priorPrefix: true } : {}), ...(fillOnly ? { fillOnly: true } : {}) }
+}
+
+function liveEpisodeBatch(state: State, minimum: 1 | 2 = 2) {
+  const source = plainPauseSource(state)
+  if (!source || !state.menuOwner || state.board || state.stoppedOrder || state.scopeNote || state.previewRequest
+    || state.prepared || state.projectCeilings?.length || state.trialOrigin) return
+  const scope = liveTerms(state)
+  if (scope ? scope.slices.some(row => row.unit !== 'episode' || row.include.length || row.exclude.length)
+    : state.grant?.kind !== 'episodes' || state.grant.pack !== null) return
+  const prior = stopRecord(state, source, false)
+  if (prior && !prior.restricted && prior.episodes.length >= minimum && prior.episodes.length <= 500) {
+    return { source, episodes: prior.episodes }
+  }
+}
+
+const directSubmit = z.object({ method: z.literal('submit_video'), preview_path: z.string(), idempotency_key: z.string() })
+const submittedBody = z.object({ [TOOL_BODY_META_KEY]: z.object({ binding: generationSessionBindingSchema,
+  generationWatchId: z.string().min(1), submission: directSubmit }) })
+const replayedSubmit = z.object({ replayed: z.literal(true), put_sent: z.literal(true) })
+
+function checkSubmissionOrigin(state: State, event: SessionEvent): State {
+  const pending = state.submissionCheck
+  if (!state.planRound || pending === 'conflict') return state
+  if (event.type === 'step/end' || event.type === 'turn/end' || event.type === 'turn/start') {
+    return pending ? { ...state, submissionCheck: undefined } : state
+  }
+  if (event.type !== 'tool/call' && event.type !== 'tool/result' || event.data.turn !== state.reviewTurn) return state
+  const digest = (request: z.infer<typeof directSubmit>) =>
+    fileIdentity(JSON.stringify([event.data.step, request.preview_path, request.idempotency_key]))
+  if (event.type === 'tool/call') {
+    if (event.data.name !== 'jubian_storyboard') return state
+    const input = directSubmit.safeParse(stageJson(event.data.arguments)).data
+    return input ? { ...state, submissionCheck: { callId: event.data.callId, digest: digest(input) } } : state
+  }
+  const { message, meta } = event.data
+  if (!pending || pending.callId !== message.toolCallId) return state
+  const body = submittedBody.safeParse(meta).data?.[TOOL_BODY_META_KEY]
+  const text = body && stageText.safeParse(message.content).data
+  const mismatch = body && (body.binding.sessionId !== state.menuOwner || body.binding.workingDirectory !== state.cwd
+    || digest(body.submission) !== pending.digest || text && replayedSubmit.safeParse(stageJson(text[0].text)).success)
+  return { ...state, submissionCheck: mismatch ? 'conflict' : undefined }
+}
+
+function survivingBatch(state: State) {
+  if (!state.requireOriginalProject || !state.menuOwner || !state.cwd || !isAbsolute(state.cwd)
+    || !state.messageId || state.planRound !== state.messageId || state.grantId !== state.messageId
+    || !state.human || state.interrupted || state.clarify || state.stoppedOrder || state.scopeNote
+    || state.previewRequest || state.prepared || !state.excluded.length) return false
+  if (state.board?.source === state.messageId) {
+    const targets = wholeTaskEpisodes(state.board)
+    return !!targets?.length && targets.every(episode => !state.excluded.includes(episode))
+  }
+  const scope = liveTerms(state)
+  return !!state.scopeSourceId && !!scope?.heldEpisodes && scope.heldEpisodes.length === state.excluded.length
+    && scope.heldEpisodes.every(episode => state.excluded.includes(episode))
+    && scope.slices.length === 1 && scope.slices.every(row => row.unit === 'episode' && !state.excluded.includes(row.episode))
+}
+
+function reassignEpisode(state: State, batch: NonNullable<State['pausedBatch']>, parts: string[], source: string) {
+  const restart = !!state.interrupted
+  const roles = parts.map(boardContext.batchDisposition)
+  const expected = restart ? 'holdOthers' : 'cancelPending'
+  if (roles.filter(role => role === expected).length !== 1
+    || roles.some(role => role && role !== expected && !(restart && role === 'divided'))) return
+  const clauses = parts.filter((_, index) => !roles[index])
+  const [target, reference, extra] = clauses
+  if (!target || extra || roles.includes('divided') && !target.includes('你')) return
+  const command = clauses.join(',')
+  const order = target.replace(boardContext.replacement, '')
+  const predicate = operatorParts.groupsOf(order)?.rest.replace('◉', '')
+  if (!/(?:第|EP)\d/iu.test(target) || !predicate || !/[只仅]/u.test(predicate) || !isOrder(predicate, '')
+    || /继续|接着/u.test(command) || conditionalDispatch(command) || describesOrder(command)) return
+  if (reference) {
+    const action = reference.replace(/[这该]1?集/u, '')
+    if (action === reference || !explicitVideoAction(action.replace(/做成(?=视频|成片)/u, '制作'))) return
+  } else if (!explicitVideoAction(predicate)) return
+  const proof = operatorProof(order, source)
+  const boundary = proof.boundary
+  const board = explicitSeriesOrder(command, source)
+  if (!boundary || !board || board.mode !== 'execute' || board.choice || board.partialEpisode || board.uniquePreview
+    || board.inquiry || board.terms.priorRound || board.terms.choiceRound || board.terms.missing
+    || boundary.slices.length !== 1 || boundary.missing
+    || Object.keys(boundary).some(key => !['source', 'slices', 'missing'].includes(key))) return
+  const [point, another] = board.objects.points
+  const [row] = boundary.slices
+  if (!row || row.unit !== 'episode' || row.include.length || row.exclude.length || !point || another
+    || point.unit !== 'episode' || !point.whole || point.negative || point.values.length !== 1 || point.values[0] !== row.episode
+    || batch.episodes.includes(row.episode) !== restart) return
+  if (!restart) return { board, scopeSourceId: batch.source, excluded: batch.episodes, grantId: source }
+  if (board.objects.counts.length) return
+  const heldEpisodes = batch.episodes.filter(episode => episode !== row.episode)
+  return { boundary: { ...boundary, choiceRound: batch.source, heldEpisodes }, evidence: proof.evidence,
+    excluded: heldEpisodes, grantId: batch.source }
+}
+
+function isResumedPlan(state: State) {
+  const scope = state.boundary
+  return state.grantId !== null && state.grantId !== state.messageId && scope?.choiceRound === state.grantId
+    && scope.source === state.messageId && !!scope.priorRound && scope.heldEpisodes !== undefined
+}
+
+function resumeEpisodePlan(state: State, text: string, source: string) {
+  const anchor = state.pausedPlainSource
+  const stopped = state.stoppedOrder
+  if (!anchor || !state.planRound || !stopped || stopped.source !== state.messageId || stopped.restricted
+    || !state.interrupted || !state.human || !state.menuOwner || state.grant || state.clarify || state.conditions
+    || state.projectRedirect || state.previewApproval || state.excluded.length || state.parkedPack
+    || source === anchor || source === state.messageId || text.length > 2048 || conditionalDispatch(text)
+    || describesOrder(text) || videoProjectRedirect(text)) return
+  const body = text.replace(/[ \t]+/gu, '').replace(/[。!]$/u, '')
+  const label = /(?:第[1-9]\d{0,3}集|EP[1-9]\d{0,3})/iu.exec(body)
+  if (!label) return
+  const offset = label.index === 0 ? label[0].length : 0
+  const basis = boardContext.unchangedRequirements.exec(body.slice(offset))
+  const [request, limit, remainder] = body.split(/[,;。!\n]+/u)
+  const narrowed = !basis && request && request.includes(label[0]) && limit && remainder === undefined
+    && state.pausedBatch?.source === anchor && state.pausedBatch.episodes.length > 1
+    && !stopped.fillOnly && boardContext.singularLimit(limit, 'episode')
+  if (!basis && !narrowed) return
+  const command = basis ? body.slice(0, offset) + body.slice(offset + basis[0].length) : request
+  if (!command) return
+  const predicate = operatorParts.groupsOf(command)?.rest.replace('◉', '')
+  if (!predicate || !explicitVideoAction(predicate)) return
+  const proof = operatorProof(command, source)
+  const boundary = proof.boundary
+  if (!boundary || boundary.missing || Object.keys(boundary).some(key => !['source', 'slices', 'missing'].includes(key))) return
+  const [row, extra] = boundary.slices
+  if (!row || extra || row.unit !== 'episode' || row.exclude.length || row.include.length
+    || !state.parkedEpisodes?.includes(row.episode) || !stopped.episodes.includes(row.episode)) return
+  const heldEpisodes = stopped.episodes.filter(episode => episode !== row.episode)
+  return { grantId: anchor, excluded: heldEpisodes, evidence: proof.evidence,
+    boundary: { ...boundary, choiceRound: anchor, priorRound: state.planRound, heldEpisodes } }
+}
+
+function independentOrderAfterStop(state: State, text: string, source: string) {
+  const stopped = state.stoppedOrder
+  if (!stopped || stopped.restricted || !state.human || !state.interrupted || !state.cwd || !isAbsolute(state.cwd)
+    || state.grant || state.clarify || state.excluded.length || state.projectRedirect
+    || source === stopped.source || source === state.messageId || text.length > 2048 || videoProjectRedirect(text)) return
+  const parts = text.replace(/[ \t]+/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+  const clauses = parts.filter(part => boardContext.productionStopPart(part) !== 'other')
+  const [leading] = clauses
+  if (leading && clauses.length > 1 && boardContext.taskTransition(leading)) clauses.shift()
+  const command = clauses.join(',')
+  if (!command || /[?？“”"'‘’「」『』<>\x60@◉◌◍]/u.test(text)
+    || !/视频|成片|正片|出片/u.test(command) || conditionalDispatch(command) || describesOrder(command)
+    || /继续|接着|照旧|原计划|刚才|上次|之前|先前|原范围/u.test(command)
+    || (state.paidScopeSeen || stopped.episodes.length) && /恢复/u.test(command)) return
+  const reservation = protectedEpisodeOrder(command, source, true)
+  const board = reservation?.order ?? (reservation ? undefined : explicitSeriesOrder(command, source, true))
+  if (!board || board.mode !== 'execute' || board.choice || board.uniquePreview || board.inquiry || board.partialEpisode
+    || board.terms.priorRound || board.terms.choiceRound || board.spendingRound
+    || !sameProject(state, board.terms.project)) return
+  const [episode, pack, extra] = board.objects.points
+  const [count, anotherCount] = board.objects.counts
+  if (!episode || episode.unit !== 'episode' || episode.negative || episode.values.length !== 1 || extra) return
+  if (count && (pack || anotherCount || count.unit !== 'selected')) return
+  if (pack ? pack.unit !== 'pack' || pack.negative || pack.values.length !== 1 || pack.edge || pack.labels
+    : !episode.whole || stopped.episodes.includes(episode.values[0] ?? 0)) return
+  if (stopped.fillOnly && stopped.episodes.includes(episode.values[0] ?? 0) && !board.terms.missing) return
+  return board
 }
 
 function shownChoice(action: string, source: string, focus: NonNullable<State['previewRequest']>) {
@@ -1229,24 +2156,114 @@ function previewChoice(focus: z.infer<typeof boardEvidence.shape.objects>): { ep
   return { episode: first, ...(selected === undefined ? {} : { pack: selected }) }
 }
 
+function presentedOperatorChoice(text: string, source: string, round: string,
+  focus: NonNullable<State['previewRequest']>, files: string[] | undefined) {
+  const [path, another] = files ?? []
+  if (!path || focus === true) return
+  const target = previewChoice(focus)
+  if (!target) return
+  const order = boardRequest(text, source, {
+    round, board: { source: round, mode: 'select', objects: focus, terms: { missing: false }, inquiry: 'preview' },
+  })
+  if (order?.mode !== 'execute' || order.choice?.source !== round || order.objects.points.length) return
+  const [count, extra] = order.objects.counts
+  if (!count || extra || count.unit !== 'selected' && count.unit !== 'antecedent') return
+  if (another) return count.value === 1 ? false : undefined
+  if (count.value !== 1) return false
+  if (order.terms.missing || Object.keys(order.terms)
+    .some(key => key !== 'missing' && !(key === 'priorRound' && order.terms.priorRound === round))) return
+  return { path, ...target }
+}
+
+function trialState(state: State, board: NonNullable<State['board']>): State {
+  return { ...state, messageId: board.source, grantId: board.source, board, scopeSourceId: null, trialOrigin: undefined }
+}
+
+function amendTrial(state: State, board: NonNullable<State['board']>, text: string, source: string, retry: boolean): State | undefined {
+  if (!state.human || state.grant || state.boundary || state.conditions || state.prepared || state.projectRedirect
+    || state.pausedBudget || state.stoppedOrder || state.previewApproval || state.previewRequest
+    || board.source !== state.messageId || board.source !== state.grantId
+    || Object.keys(board).some(key => !['source', 'mode', 'objects', 'terms'].includes(key))
+    || Object.keys(board.terms).some(key => key !== 'project' && key !== 'missing' && key !== 'choiceRound')) return
+  const selected = previewChoice(board.objects)
+  if (!selected?.pack
+    || board.objects.points.some(point => point.edge || point.labels || point.whole || point.each || point.additive)) return
+  if (retry) return { ...state, trialOrigin: board }
+  const next = replacementPack(selected.episode, selected.pack, text)
+  if (!next) return
+  const points = board.objects.points.map(point => point.unit === 'pack' ? { ...point, values: [next] } : point)
+  return { ...state, messageId: source, grantId: source, trialOrigin: board, scopeSourceId: board.source,
+    board: { ...board, source, objects: { points, counts: [] } } }
+}
+
+type TurnExistingOutput = { existingOutput?: NonNullable<ReturnType<typeof protectedEpisodeOrder>>['existingOutput'] }
+
+class TaskReviewTurn {
+  readonly #original: State
+
+  constructor(original: State) {
+    this.#original = original
+  }
+
+  static finish(state: State, turn: number): State {
+    return state instanceof TaskReviewTurn && turn === state.reviewTurn
+      ? state.#original : { ...state, reviewTurn: undefined, reviewCalls: undefined }
+  }
+}
+
 const scopeProjection = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 107,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 137,
   onHistoryLoss: (state, initial): State => ({
     ...initial, cwd: state.cwd, human: true, interrupted: true,
     ...(state.paidScopeSeen || hasEstablishedScope(state) ? { paidScopeSeen: true } : {}),
     ...(state.pausedBudget || hasSpendLimit(state) ? { pausedBudget: true } : {}),
     ...(state.projectCeilings ? { projectCeilings: state.projectCeilings } : {}),
+    ...(state.stoppedOrder ? { stoppedOrder: { ...state.stoppedOrder, restricted: true } } : {}),
+    ...(state.previewApproval ? { previewApproval: true } : {}),
   }),
   init: (header, inherited) => ({ cwd: header.cwd ?? null, inherited, human: false, grant: null, projectId: null,
+    ...(header.origin !== 'subagent' ? { menuOwner: header.id } : {}),
     excluded: [], messageId: null, grantId: null, clarify: false, startEpisode: null, episodeCount: null, scopeSourceId: null,
     serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }),
-  apply(state, event): State {
+  apply(state, event, turn?: TurnExistingOutput): State {
     const seq = event.seq
     if (seq < state.inherited) return state
-    const { singleCandidate: _singleCandidate, previewRequest, presentedPreviews, prepared: _prepared, boundary: _boundary,
-      pausedPlainSource: _pausedPlainSource, pausedBudget: budgetHold, projectRedirect: _projectRedirect,
-      evidence: _evidence, board: _board, parkedEpisodes: _parkedEpisodes, parkedPack: _parkedPack, ...reset } = state
+    state = checkSubmissionOrigin(state, event)
+    if (event.type === 'jubian/video-selection') {
+      if (state.submissionCheck) state = { ...state, submissionCheck: undefined }
+      const choice = state.menuOwner && event.data.menuSession === state.menuOwner
+        ? videoSelectionSchema.safeParse(event.data.selection).data : undefined
+      const menuSetting = choice && choice.modelId && choice.resolution && choice.platformId
+        && Number.isSafeInteger(choice.revision) && choice.revision > 0 && Number.isSafeInteger(choice.standardId)
+        && choice.standardId > 0 && choice.key === `${choice.standardId}:${choice.resolution}`
+        ? { modelId: choice.modelId.toLowerCase(), resolution: choice.resolution.toLowerCase() } : undefined
+      if (state.menuBound || isResumedPlan(state)) return { ...state, menuSetting, menuBound: undefined, boundary: undefined,
+        evidence: undefined, grantId: null, interrupted: true, clarify: false }
+      return { ...state, menuSetting, planRound: undefined }
+    }
+    if (event.type === 'turn/start') {
+      const review = { reviewTurn: event.data.turn, reviewCalls: undefined }
+      if (state.reviewTurn === undefined && !state.reviewCalls && hasEstablishedScope(state)) {
+        return Object.assign(new TaskReviewTurn(state), state, review)
+      }
+      return { ...state, ...review }
+    }
+    if (event.type === 'turn/end' && state.reviewTurn !== undefined) state = TaskReviewTurn.finish(state, event.data.turn)
+    if (event.type === 'tool/call' && event.data.name === 'present' && event.data.turn === state.reviewTurn
+      && (state.previewRequest || state.reviewRequested !== undefined || state.board?.inquiry === 'quote')) {
+      const calls = [...new Set([...(state.reviewCalls ?? []), event.data.callId])]
+      return calls.length <= reviewLimit ? { ...state, reviewCalls: calls } : state
+    }
+    const { menuBound: _menuBound, singleCandidate: _singleCandidate, previewRequest, presentedPreviews, reviewRequested,
+      reviewCalls: _reviewCalls, verifiedReviewPaths, displayRequested, boundaryPreviewGroup: _boundaryPreviewGroup,
+      presentationConflict: _presentationConflict, prepared: _prepared, boundary: _boundary, initialPreviewSource: _initialPreviewSource,
+      previewApproval: _previewApproval, pausedPlainSource: _pausedPlainSource, pausedBudget: budgetHold,
+      requireOriginalProject: _requireOriginalProject, submissionCheck: _submissionCheck,
+      projectRedirect: _projectRedirect, conditions: _conditions, choiceStep: _choiceStep,
+      evidence: _evidence, board: _board, trialOrigin: _trialOrigin, parkedEpisodes: _parkedEpisodes,
+      parkedPack: _parkedPack, pausedBatch: _pausedBatch, planRound: _planRound, ...reset } = state
     if (event.type === 'working-directory/change') return { ...reset, cwd: event.data.cwd, human: false, grant: null, interrupted: false,
+      stoppedOrder: undefined, menuSetting: undefined,
       projectId: null, excluded: [], messageId: null, grantId: null, clarify: false,
       startEpisode: null, episodeCount: null, scopeSourceId: null, serialPresentations: {}, candidateStageCalls: {},
       retainBoundGrant: false }
@@ -1268,13 +2285,27 @@ const scopeProjection = {
       }
     }
     if (event.type === presentedEventType && state.cwd) {
-      if (previewRequest && state.messageId && !state.interrupted) {
+      const quoted = state.board?.inquiry === 'quote' && state.board.source === state.messageId
+      if ((previewRequest || reviewRequested !== undefined || quoted) && state.messageId
+        && (!state.interrupted || state.previewApproval && displayRequested) && !state.presentationConflict) {
         const shown = presentedEvent.safeParse(event)
         const folder = join(state.cwd, 'video_tasks')
-        const paths = shown.success ? shown.data.data.files.map(file => file.path).filter(file =>
-          isAbsolute(file) && preparedPreviewName.test(basename(file))
-          && relative(folder, dirname(file)) === '') : []
-        if (paths.length) return { ...state, presentedPreviews: [...new Set([...(presentedPreviews ?? []), ...paths])].slice(0, 2) }
+        const conflict = { ...state, presentedPreviews: undefined, verifiedReviewPaths: undefined, presentationConflict: true as const }
+        if (!shown.success) return conflict
+        const paths = new Set(presentedPreviews)
+        for (const { path } of shown.data.data.files) {
+          if (!preparedPreviewName.test(basename(path))) continue
+          if (!isAbsolute(path) || relative(folder, dirname(path)) !== '') return conflict
+          paths.add(path)
+          if (paths.size > reviewLimit) return conflict
+        }
+        if (paths.size) {
+          const verified = shown.data.data.turn !== undefined && shown.data.data.turn === state.reviewTurn
+            && shown.data.data.callId !== undefined && state.reviewCalls?.includes(shown.data.data.callId)
+          const verifiedPaths = new Set(verifiedReviewPaths)
+          if (verified) for (const file of shown.data.data.files) if (paths.has(file.path)) verifiedPaths.add(file.path)
+          return { ...state, presentedPreviews: [...paths], ...(verifiedPaths.size ? { verifiedReviewPaths: [...verifiedPaths] } : {}) }
+        }
       }
       const episode = activeSingleEpisode(state)
       const presented = episode ? presentedEvent.safeParse(event) : undefined
@@ -1282,10 +2313,15 @@ const scopeProjection = {
         return { ...reset, grant: null, grantId: null, clarify: false, interrupted: true }
       }
     }
+    if (state.board?.inquiry === 'quote' && state.board.mode === 'select' && state.board.source === state.messageId) {
+      const priceLink = quoteEvent(state.board.priceLink, event, stageJson)
+      if (priceLink !== state.board.priceLink) return { ...state, board: { ...state.board, priceLink } }
+    }
     if (event.type !== 'user/message' || event.data.source.kind !== 'user') return voiceReceipt(state, event)
+    if ('principal' in event.data.source) return state.choiceStep ? { ...state, choiceStep: undefined } : state
     const blocks = event.data.content
     const [firstText, extra] = blocks.filter(block => block.type === 'text')
-    const native = blocks.length === 1 && !('principal' in event.data.source)
+    const native = blocks.length === 1
     const annotated = firstText && firstText.text.includes('@') && /\.wav/iu.test(firstText.text)
     const note = annotated && native && voiceNote.exec(firstText.text.trim())
     const voiceOrder = note && episodeOrder(productionInstruction(String(note[1])))
@@ -1293,22 +2329,57 @@ const scopeProjection = {
       return { ...reset, human: true, grant: null, clarify: false, interrupted: true, messageId: event.data.id }
     }
     const part = note ? { text: String(note[1]) } : firstText
-    const original = !extra && part ? bindCollectiveCards(productionInstruction(part.text)) : ''
+    const nativeInstruction = !extra && part ? productionInstruction(part.text) : ''
+    const original = bindCollectiveCards(nativeInstruction)
     if (original === undefined) {
       return { ...reset, human: true, grant: null, grantId: null, clarify: false, interrupted: true, messageId: event.data.id }
     }
     const text = native && !note ? trialSubject(original) ?? boardContext.directedText(original) : original
-    const pause = native && !note ? boardContext.pausedScope(text) : undefined
+    const stoppedProduction = native && !note ? boardContext.stoppedProduction(text) : undefined
+    const pause = native && !note ? boardContext.pausedScope(text) ?? stoppedProduction : undefined
     const assetPreparation = native && !note && preparesAssetsOnly(text)
     const upscaleOnly = native && !note && existingVideoUpscaleOnly(original)
+    const existingScope = hasEstablishedScope(state)
+    const reviewed = native && !note && reviewedClause(original, state)
+    if (reviewed) {
+      const source = event.data.id
+      return { ...reset, human: true, messageId: source, grantId: null, grant: null, clarify: false, clarifyCount: null,
+        interrupted: !!(existingScope || state.interrupted || pause || budgetHold), ...(budgetHold ? { pausedBudget: true } : {}),
+        evidence: { source, clauses: [{ index: reviewed, roles: ['read_or_quote'], objects: [] }], missing: ['unsafe_context'] } }
+    }
     if (native && !note && !pause && !upscaleOnly) {
-      const progress = progressAside(original)
-      if (progress && !hasEstablishedScope(state)) {
-        return previewRequest
-          ? { ...state, messageId: event.data.id, previewRequest: undefined, presentedPreviews: undefined }
+      if (existingScope && reportOnly(nativeInstruction)) return { ...reset, messageId: event.data.id, grantId: null, grant: null,
+        interrupted: true, clarify: false, ...(budgetHold ? { pausedBudget: true } : {}) }
+      if (boardContext.voiceWorkflowContinuation(original)) {
+        if (!state.clarify && !state.prepared && !state.previewRequest
+          && (!existingScope || !budgetHold && !state.interrupted && !state.stoppedOrder && !state.scopeNote && !state.projectRedirect
+            && state.human && state.menuOwner && !state.inherited && state.cwd && isAbsolute(state.cwd)
+            && state.grantId && state.grantId === state.messageId)) return state
+        return { ...reset, messageId: event.data.id, grant: null, grantId: null, clarify: false,
+          interrupted: true, ...(budgetHold ? { pausedBudget: budgetHold } : {}) }
+      }
+      if (!existingScope && progressAside(original)) {
+        return previewRequest || reviewRequested !== undefined
+          ? { ...state, messageId: event.data.id, previewRequest: undefined, presentedPreviews: undefined, reviewRequested: undefined,
+            displayRequested: undefined, verifiedReviewPaths: undefined, reviewCalls: undefined }
           : state
       }
-      if (retainsLiveScope(state, text, progress)) return state
+      if (existingScope && state.planRound && !state.inherited && !state.conditions && !state.pausedBudget
+        && !state.projectRedirect && !state.previewApproval && !budgetHold && !assetPreparation) {
+        const live = liveEpisodeBatch(state, 1)
+        const aside = activePlanAside(original, boardContext.neutralContinuation) && (live || survivingBatch(state))
+        if (aside || live && state.boundary?.source === live.source && text === original && original === nativeInstruction
+          && state.evidence?.source === live.source && state.evidence.missing.length === 0 && followsActivePlan(original)) {
+          return state.requireOriginalProject ? state : { ...state, requireOriginalProject: true }
+        }
+      }
+      const retained = retainsLiveScope(state, text, existingScope, original, !assetPreparation && original === nativeInstruction)
+      if (retained) return retained === 'original' && !state.requireOriginalProject ? { ...state, requireOriginalProject: true } : state
+      if (existingScope && !assetPreparation && !budgetHold && state.menuOwner && !state.inherited
+        && !state.stoppedOrder && !state.scopeNote && !state.projectRedirect && !state.prepared && !state.previewRequest
+        && !state.previewApproval && productionSupplement(original) && plainPauseSource(state)) {
+        return state.requireOriginalProject ? state : { ...state, requireOriginalProject: true }
+      }
     }
     if (upscaleOnly) {
       return { ...reset, human: true, grant: null, grantId: null, clarify: false, clarifyCount: null, messageId: event.data.id,
@@ -1320,6 +2391,102 @@ const scopeProjection = {
       return { ...reset, human: true, messageId: source, grantId: null, grant: null, clarify: false,
         interrupted: true, pausedBudget: budgetHold, evidence: { ...operatorProof(text, source).evidence, missing: ['settings'] } }
     }
+    const episodeBatchScope = state.interrupted ? state.pausedBatch : liveEpisodeBatch(state)
+    if (episodeBatchScope && native && !note && !assetPreparation && original === text && state.menuOwner
+      && state.human && !state.clarify && !state.projectRedirect && !state.conditions && !state.stoppedOrder?.restricted
+      && event.data.id !== state.messageId && event.data.id !== episodeBatchScope.source && original.length <= 2048
+      && !/[?？“”"'‘’「」『』<>\x60@◉◌◍]/u.test(original) && !videoProjectRedirect(original) && !pause) {
+      const clauses = original.replace(/[ \t]+/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+      const stopped = (part: string) => boardContext.batchDisposition(part) === 'stopAll'
+      if (!state.interrupted && clauses.some(stopped)
+        && clauses.every(part => stopped(part) || !part.includes('等') && boardContext.parked(part) === '')) {
+        return { ...reset, messageId: event.data.id, grant: null, grantId: null, interrupted: true, pausedBatch: episodeBatchScope,
+          scopeNote: { source: event.data.id, kind: 'paused' } }
+      }
+      const revised = reassignEpisode(state, episodeBatchScope, clauses, event.data.id)
+      if (!revised && !state.interrupted && !state.inherited && state.planRound && state.boundary
+        && state.boundary.source === state.messageId && !state.previewApproval && !state.stoppedOrder
+        && boardContext.revisesScope(clauses[0] ?? '') && !conditionalDispatch(original)) {
+        const episodes = episodeBatchScope.episodes
+        const first = episodes[0]
+        const proof = operatorProof(original, event.data.id)
+        const partition = first && episodes.every((episode, index) => episode === first + index)
+          && proof.evidence.missing.join() === 'immediate_action'
+          && partitionEpisodes(original, proof.evidence, { first, last: first + episodes.length - 1 })
+        if (partition && partition.slices.length === 1) return { ...reset, messageId: event.data.id,
+          grantId: event.data.id, planRound: event.data.id, grant: null, clarify: false, interrupted: false,
+          scopeSourceId: episodeBatchScope.source, excluded: partition.heldEpisodes, boundary: partition,
+          evidence: { ...proof.evidence, missing: [] }, requireOriginalProject: true }
+      }
+      if (revised) return { ...reset, ...revised, messageId: event.data.id, grant: null, interrupted: false,
+        stoppedOrder: undefined, scopeNote: undefined, clarifyCount: null }
+    }
+    if (native && !note && !pause && !assetPreparation && state.stoppedOrder) {
+      const resumed = original === text && resumeEpisodePlan(state, original, event.data.id)
+      if (resumed) return { ...reset, ...resumed, messageId: event.data.id, grant: null, interrupted: false,
+        stoppedOrder: undefined, scopeNote: undefined, clarifyCount: null }
+      const renewed = independentOrderAfterStop(state, original, event.data.id)
+      const verifiedPrefix = renewed && state.stoppedOrder.priorPrefix && restartPausedScope(state, original, event.data.id)
+      if (verifiedPrefix) return { ...verifiedPrefix, stoppedOrder: undefined, scopeNote: undefined }
+      if (renewed) return { ...reset, stoppedOrder: undefined, scopeNote: undefined, human: true,
+        messageId: event.data.id, grantId: event.data.id, grant: null, board: renewed,
+        projectId: renewed.terms.project ?? state.projectId, interrupted: false, clarify: false, clarifyCount: null }
+      if (state.stoppedOrder.restricted) return state
+      const clauses = original.split(/[,;。!\n]+/u)
+      if (!/[?？“”"'‘’「」『』<>\x60@]/u.test(original)
+        && (boardContext.prerequisiteReview(clauses)
+          || clauses.some(clause => boardContext.stage(clause) === 'approval') && clauses.some(operatorParts.production))) {
+        return { ...reset, stoppedOrder: { ...state.stoppedOrder, restricted: true }, messageId: event.data.id,
+          interrupted: true, grant: null, grantId: null, clarify: false }
+      }
+    }
+    const scopedOmission = native && !note && !pause && !assetPreparation
+      ? wholeOrderWithPackOmissions(state, original, event.data.id) : undefined
+    if (scopedOmission !== undefined) {
+      const previous = existingScope ? state.scopeSourceId ?? state.grantId : null
+      return { ...reset, human: true, messageId: event.data.id, grant: null, clarify: false, clarifyCount: null,
+        grantId: scopedOmission ? event.data.id : null, interrupted: !scopedOmission,
+        ...(scopedOmission && scopedOmission.mode === 'select' ? { choiceStep: 'omission' as const } : {}),
+        ...(scopedOmission ? { board: scopedOmission, scopeSourceId: previous,
+          projectId: scopedOmission.terms.project ?? state.projectId } : {}) }
+    }
+    const anchored = existingScope || state.interrupted || !!state.scopeSourceId || !!state.excluded.length
+    const standalone = native && !note && !anchored && !state.clarify && !state.board && !state.prepared
+    const initialHd = standalone && !state.paidScopeSeen
+    const setupOnly = state.human && !!state.menuOwner && !!state.messageId && state.grantId === state.messageId
+      && state.evidence?.source === state.messageId && state.evidence.missing[0] === 'preparation_only'
+      && !previewRequest && !state.previewApproval && !state.scopeNote && !state.stoppedOrder
+      && !state.projectRedirect && !state.conditions && !budgetHold
+    const initial = initialHd && !state.inherited && original === nativeInstruction && text === original
+      && (!state.human && !state.messageId || setupOnly)
+    const cardRound = initialHd && !state.inherited && !state.stoppedOrder && !state.projectRedirect && !state.conditions
+      && !state.previewApproval && state.messageId && state.evidence?.source === state.messageId
+      && (state.evidence.missing[0] === 'prior_selection' || state.evidence.missing[0] === 'preparation_only')
+      ? state.messageId : undefined
+    const episodeReservation = !pause && protectedEpisodeOrder(original, event.data.id, initial ? 'initial' : standalone,
+      initialHd && !previewRequest && !state.scopeNote && !state.stoppedOrder && !state.projectRedirect,
+      !!state.menuOwner && !state.inherited && !state.previewApproval && !state.conditions && !hasSpendLimit(state)
+        && original === nativeInstruction && text === original && (!state.human && !state.messageId
+          || !!state.messageId && state.messageId === state.initialPreviewSource && state.grantId === state.messageId), cardRound)
+    const priorSerial = episodeReservation && episodeReservation.serialNotes && native && !note
+      ? productionBrief(text, event.data.id) : undefined
+    const serialDelivery = priorSerial?.grant.kind === 'episodes' && priorSerial.grant.serialDelivery ? priorSerial : undefined
+    if (episodeReservation && !serialDelivery && (!episodeReservation.replacesPrior || existingScope || state.interrupted
+      || episodeReservation.excluded?.length)) {
+      const { order, excluded, replacesPrior } = episodeReservation
+      const needsAnchor = replacesPrior || anchored
+      const anchor = order && needsAnchor ? retainedOrderSource(state, order, !!replacesPrior) : undefined
+      const evidence = operatorProof(original, event.data.id).evidence
+      const update = { ...reset, human: true, messageId: event.data.id, grant: null, clarify: false as const, clarifyCount: null }
+      if (!order || !native || note || state.clarify || !state.cwd || !isAbsolute(state.cwd)
+        || !sameProject(state, order.terms.project) || needsAnchor && !anchor) {
+        return { ...update, grantId: null, interrupted: true, evidence: { ...evidence, missing: ['current_scope'] } }
+      }
+      if (turn && episodeReservation.existingOutput) turn.existingOutput = episodeReservation.existingOutput
+      return { ...update, grantId: event.data.id, board: order, interrupted: false, excluded: excluded ?? [],
+        ...(episodeReservation.retainedBatch ? { planRound: event.data.id, requireOriginalProject: true } : {}),
+        projectId: order.terms.project ?? state.projectId, scopeSourceId: anchor ?? null }
+    }
     if (assetPreparation && (state.interrupted || !hasEstablishedScope(state))) {
       return { ...reset, human: true, grant: null, grantId: null, clarify: false, interrupted: state.interrupted, messageId: event.data.id,
         scopeNote: { source: event.data.id, kind: 'preparation_only' } }
@@ -1328,7 +2495,7 @@ const scopeProjection = {
       && (statusAside(text) || boardContext.continuationReference(text))) return state
     if (previewRequest) state = { ...state, previewRequest: undefined }
     const isolated = native && !note && boardContext.isolatedEpisode(text)
-    const production = productionBrief(text)
+    const production = serialDelivery ?? (native && !note ? productionBrief(text, event.data.id) : undefined)
     const instruction = production ? text.replace(/原话是(?=“[^”]*”)/gu, '').replace(deliverySequence, '交付') : text
     if (isolated && isolated.inspection && !state.interrupted && !state.grant && !state.board && !liveTerms(state)
       && !state.scopeSourceId && !state.startEpisode && !state.episodeCount && !state.excluded.length && !state.retainBoundGrant) {
@@ -1340,9 +2507,35 @@ const scopeProjection = {
     const unbound = native && !note && !state.excluded.length && !state.scopeSourceId && !state.grant
       && !state.retainBoundGrant && !state.startEpisode && !state.episodeCount && !previous && state.board?.mode !== 'execute'
     const canBind = unbound && !state.interrupted
+    const waitingDisplay = displayRequested && state.previewApproval && !pause
+    const displayed = waitingDisplay && unbound && !state.clarify && state.messageId && !assignments && !production
+      && !state.presentationConflict && verifiedReviewPaths?.length
+    const approvedDisplay = displayed && reviewedSelection(text, false, true)
+    const approvedSingle = approvedDisplay && previewRequest === true && purpose && purpose !== 'view' && purpose.approved
+    if (waitingDisplay && !approvedSingle) {
+      if (displayed && state.messageId && state.board?.source === state.messageId && state.board.inquiry === 'preview'
+        && previewRequest && previewRequest !== true && purpose && purpose !== 'view' && purpose.approved
+        && text === original && original === nativeInstruction) {
+        const [answer, command, extra] = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+        const response = answer?.replace(boardContext.sourceTime, '').replace(/^的?预览/u, '')
+        if (!extra && command === purpose.action && response && boardContext.reviewed(response)) {
+          return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false,
+            interrupted: false, board: { source: event.data.id, mode: 'execute', objects: previewRequest,
+              terms: { missing: false, priorRound: state.messageId }, originalPreviewGroup: true, reviewPaths: verifiedReviewPaths } }
+        }
+      }
+      const order = approvedDisplay
+        && boardRequest(original, event.data.id, { round: state.messageId, board: state.board, review: true })
+      if (order && order.mode === 'execute' && order.terms.priorRound === state.messageId && sameProject(state, order.terms.project)
+        && (!state.board || order.choice?.source === state.messageId)) {
+        return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false,
+          interrupted: false, board: { ...order, originalPreviewGroup: true, reviewPaths: verifiedReviewPaths } }
+      }
+      return { ...reset, human: true, messageId: event.data.id, grantId: null, grant: null, interrupted: true, clarify: false }
+    }
     const previewAction = unbound && !state.clarify && previewRequest && purpose && purpose !== 'view'
       && (!state.interrupted || purpose.approved) ? purpose.action : undefined
-    if (state.interrupted && previewRequest && !previewAction) {
+    if (state.interrupted && previewRequest && !previewAction && !pause) {
       return { ...reset, human: true, grant: null, grantId: null, clarify: false, messageId: event.data.id }
     }
     const prior = state.grant
@@ -1371,13 +2564,44 @@ const scopeProjection = {
     const withdrawal = native && !note && prior?.kind === 'episodes' ? excludedEpisode(text) : undefined
     const exclusions = production?.excluded ?? (withdrawal === undefined ? [] : [withdrawal])
     const hdOrder = canBind && !pause && !previewAction && !assignments && !state.board && !state.prepared && !state.clarify
-      && original.includes('高清') ? postProductionOrder(original, event.data.id) : undefined
-    const described = describesOrder(previewAction ?? (assignments ? assignments.active : hdOrder?.production ?? instruction), exclusions)
+      && original.includes('高清') ? postProductionOrder(original, event.data.id, initialHd) : undefined
+    const boundStart = standalone && canBind && !state.paidScopeSeen && !pause && !previewRequest && !previewAction
+      && !production && !assignments && !hdOrder ? operatorParts.availablePackStart(original) : undefined
+    const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
+    const reviewHandoff = standalone && canBind && state.menuOwner && (!state.human || initial) && !state.paidScopeSeen
+      && !state.stoppedOrder && !continuing
+      && !pause && !previewAction && !production && !assignments && !hdOrder && nativeInstruction === text
+      ? boardContext.reviewHandoff(text) : undefined
+    const described = describesOrder(reviewHandoff ?? previewAction
+      ?? (assignments ? assignments.active : hdOrder?.production ?? instruction), exclusions, !!boundStart)
       || (assignments || hdOrder) && boardContext.prerequisiteReview(text.split(/[,;。!\n]+/u))
+    const episode = native && preparationEpisode(text)
+    const preparation = native && (episode ? { episode, round: event.data.id } : preparedSelection(text, event.data.id))
+    const freshInquiry = !state.prepared && !state.board && !previewRequest
+    const pending = described && !pause && canBind && !state.clarify && !state.prepared && !state.board
+      && pendingPreview(text, event.data.id)
+    if (canBind && !state.clarify && !pause && !production && !purpose && !preparation
+      && (freshInquiry || reviewRequested !== undefined) && (text.includes('预览') || reviewRequested === false)) {
+      const [request, condition, extra] = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+      const waiting = !!condition && approvalBeforeSubmission.test(condition)
+      const display = request && !extra && !/\d\s+\d/u.test(text)
+        && (!assignments || pending && waiting && assignments.active === condition)
+        && (!condition || waiting || boardContext.nonPayment.exec(condition.replace(/视频$/u, ''))?.index === 0)
+        && displayInquiry(request, event.data.id, reviewRequested === false && !!condition, waiting)
+      const inquiry = display || freshInquiry && !assignments && previewInquiry(text, event.data.id)
+      if (inquiry) {
+        const focus = inquiry === true ? (display ? true : undefined) : previewFocus(inquiry)
+        return { ...reset, human: true, messageId: event.data.id, grant: null, grantId: inquiry === true ? null : event.data.id,
+          ...(inquiry === true ? {} : { board: inquiry }), previewRequest: focus,
+          ...(display ? { displayRequested: true as const, ...(waiting ? { previewApproval: true as const } : {}) } : {}),
+          reviewRequested: !!display || boardContext.review.test(text),
+          interrupted: !!display && waiting, clarify: false, clarifyCount: null,
+          evidence: { ...operatorProof(text, event.data.id).evidence, missing: ['preparation_only'] } }
+      }
+    }
     if (described && !pause) {
-      const review = canBind && !state.clarify && !state.prepared && !state.board && pendingPreview(text, event.data.id)
-      if (review) return { ...reset, human: true, grantId: null, grant: null, clarify: false, interrupted: true,
-        messageId: event.data.id, previewRequest: review }
+      if (pending) return { ...reset, human: true, grantId: null, grant: null, clarify: false, interrupted: true,
+        messageId: event.data.id, previewRequest: pending, previewApproval: true }
       const counted = native && !state.grant && !state.board && !state.interrupted && !state.scopeSourceId
         && !state.excluded.length && !state.prepared && !liveTerms(state) && text.includes('校验通过就') && episodeBatch(text)
       if (counted) return { ...reset, human: true, grantId: event.data.id, messageId: event.data.id,
@@ -1386,10 +2610,9 @@ const scopeProjection = {
         && !state.scopeSourceId && !liveTerms(state) && assetCardProposal(text)
       if (proposal) return { ...reset, human: true, grantId: event.data.id, grant: null, clarify: proposal, clarifyCount: null,
         startEpisode: null, episodeCount: null, interrupted: false, messageId: event.data.id }
-      return { ...reset, human: true, grant: null, clarify: false, interrupted: true, messageId: event.data.id }
+      return { ...reset, human: true, grant: null, grantId: existingScope && state.planRound ? null : reset.grantId,
+        clarify: false, interrupted: true, messageId: event.data.id }
     }
-    const episode = native && preparationEpisode(text)
-    const preparation = native && (episode ? { episode, round: event.data.id } : preparedSelection(text, event.data.id))
     const previousBoard = state.board?.mode === 'execute' ? state.board : undefined
     const lastTerms: Partial<z.infer<typeof operatorBoundary>> | undefined = previousBoard?.terms ?? previous
     const simpleOrder = simple && prior.first === prior.last && !prior.only && !prior.priorRound
@@ -1400,12 +2623,14 @@ const scopeProjection = {
       && !lastTerms.priorRound && !previous?.heldEpisodes?.length && !previous?.slices.some(row => row.exclude.length > 0)
       && !previousBoard?.partialEpisode && !previousBoard?.objects.points.some(point => point.negative)
     const independent = (simpleOrder || unbounded) && state.grantId ? state.grantId : undefined
-    const canReselect = independent && native && !note && !state.interrupted && !state.excluded.length && !state.scopeSourceId
+    const canAmend = independent && native && !note && !state.interrupted && !state.excluded.length && !state.scopeSourceId
       && !state.startEpisode && !state.episodeCount && !state.retainBoundGrant && !state.clarify
-      && !previousBoard?.choice && !lastTerms?.choiceRound && !lastTerms?.inventoryCount
+      && !previousBoard?.choice && !lastTerms?.inventoryCount
+    const canReselect = canAmend && !lastTerms?.choiceRound
     const parts = text.replace(/[ \t]+/gu, '').split(/[,;。!\n]/u)
     if (pause) {
       const pausedBudget = hasSpendLimit(state)
+      const record = stopRecord(state, event.data.id, stoppedProduction?.gated === true)
       const pausedPlainSource = !pausedBudget && pause.episode === undefined ? plainPauseSource(state) : undefined
       const selection = canBind && (state.board?.mode === 'select'
         ? state.board.objects.points.filter(group => group.unit === 'episode').flatMap(group => group.values)
@@ -1423,22 +2648,73 @@ const scopeProjection = {
         ? { pack: prior.pack, source: independent, selection: state.messageId } : undefined
       return { ...reset, human: true, messageId: event.data.id, grantId: null, grant: null,
         interrupted: true, clarify: false, clarifyCount: null, ...(parkedEpisodes ? { parkedEpisodes, parkedPack } : {}),
-        ...(pausedPlainSource ? { pausedPlainSource } : {}), ...(pausedBudget ? { pausedBudget: true } : {}) }
+        ...(pausedPlainSource ? { pausedPlainSource } : {}), ...(pausedBudget ? { pausedBudget: true } : {}),
+        ...(pausedPlainSource && state.planRound && stoppedProduction?.gated === false && record && !record.restricted
+          && !boardContext.discardedPlan.test(original)
+          ? { planRound: state.planRound } : {}),
+        ...(episodeBatchScope && pausedPlainSource && !record?.restricted && boardContext.productionStopPart(text.replace(/[。!]$/u, '')) === 'all'
+          ? { pausedBatch: episodeBatchScope } : {}),
+        ...(record ? { stoppedOrder: record, scopeNote: { source: event.data.id, kind: 'paused' as const } } : {}) }
+    }
+    const namedSeries = native && !note && !assignments && independentSeriesFill(state, text, event.data.id)
+    if (namedSeries) {
+      return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, grant: null,
+        board: namedSeries, projectId: namedSeries.terms.project ?? state.projectId,
+        evidence: operatorProof(text, event.data.id).evidence, interrupted: false, clarify: false, clarifyCount: null }
     }
     const renewed = native && !note && restartPausedScope(state, text, event.data.id)
     if (renewed) return renewed
-    if (native && !note && boardContext.shownPreview.test(original.replace(/[ \t]+/gu, ''))) {
+    if (canBind && reviewRequested !== undefined && parts.some(previewHandoff)) {
+      return { ...reset, human: true, grantId: null, grant: null, clarify: false, interrupted: true, messageId: event.data.id }
+    }
+    const addressed = native && !note && boardContext.shownPreview.test(original.replace(/[ \t]+/gu, ''))
+    const explicitReview = displayRequested || boardContext.review.test(text) || reviewRequested && reviewedSelection(text, false)
+    const reviewedPreview = (canBind || approvedSingle) && previewAction
+      && (state.presentationConflict || presentedPreviews?.length || explicitReview)
+    if (addressed || reviewedPreview) {
       const source = event.data.id
-      const action = boardContext.shownPreviewAction(text.replace(/[ \t]+/gu, ''))
+      const action = addressed ? boardContext.shownPreviewAction(text.replace(/[ \t]+/gu, '')) : previewAction
       const next = { ...reset, human: true, messageId: source, grantId: null, grant: null, clarify: false as const }
       if (!action) return next
-      const choice = previewRequest && shownChoice(action, source, previewRequest)
-      const [path, extraPath] = presentedPreviews ?? []
-      if (!state.interrupted && unbound && state.messageId && path && !extraPath && choice) {
-        return { ...next, grantId: source, grant: { kind: 'prepared', round: state.messageId, unique: true, presented: { path, ...choice } } }
+      const focus = previewRequest ?? (reviewRequested !== undefined && !state.board && !state.prepared ? true : undefined)
+      const choice = focus && shownChoice(action, source, focus)
+      const originalPaths = explicitReview ? verifiedReviewPaths : presentedPreviews
+      const [path, extraPath] = originalPaths ?? []
+      if ((!state.interrupted || approvedSingle) && (!displayRequested || !state.board)
+        && unbound && state.messageId && path && !extraPath && choice
+        && (addressed || focus === true || 'pack' in choice && choice.pack !== undefined || deictic.test(text))) {
+        return { ...next, grantId: source, interrupted: false, grant: { kind: 'prepared', round: state.messageId, unique: true,
+          presented: { path, ...choice } } }
+      }
+      const namedOriginal = addressed && reviewRequested === false && !explicitReview && !state.presentationConflict
+        && !presentedPreviews?.length && choice && 'pack' in choice && choice.pack !== undefined && 'episode' in choice
+      if (canBind && !state.clarify && reviewRequested !== undefined && state.messageId && (path || namedOriginal) && (!focus || choice)
+        && !assignments && !production) {
+        const order = boardRequest(original, source, { round: state.messageId, board: state.board, prepared: state.prepared,
+          review: reviewRequested })
+        if (order?.mode === 'execute' && order.terms.priorRound === state.messageId && sameProject(state, order.terms.project)) {
+          const named = order.objects.points.some(point => point.unit === 'pack' && !point.negative && !point.edge && point.values.length === 1)
+          if (named && (order.choice?.source === state.messageId || focus === true && !order.choice)
+            || !addressed && order.choice?.source === state.messageId && !order.objects.points.length && !order.objects.counts.length) {
+            return { ...next, grantId: source, board: namedOriginal ? { ...order, originalPreviewGroup: true }
+              : { ...order, reviewPaths: verifiedReviewPaths ?? [] } }
+          }
+        }
       }
       const evidence = operatorProof(action, source).evidence
       return { ...next, evidence: { ...evidence, missing: ['preview_presentation'] } }
+    }
+    if (canBind && !state.clarify && previewRequest && state.messageId && !assignments && !production) {
+      const presented = presentedOperatorChoice(original, event.data.id, state.messageId, previewRequest, presentedPreviews)
+      if (presented === false) {
+        const evidence = operatorProof(original, event.data.id).evidence
+        return { ...reset, human: true, messageId: event.data.id, grantId: null, grant: null, clarify: false,
+          evidence: { ...evidence, missing: ['preview_presentation'] } }
+      }
+      if (presented) {
+        return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, clarify: false, interrupted: false,
+          grant: { kind: 'prepared', round: state.messageId, unique: true, presented } }
+      }
     }
     if ((canBind || previewAction) && !state.clarify && (previewRequest || !state.prepared && !state.board)) {
       if (purpose === 'view' && !previewRequest) return { ...reset, human: true, messageId: event.data.id, grantId: null, grant: null,
@@ -1454,10 +2730,15 @@ const scopeProjection = {
         return { ...reset, human: true, messageId: event.data.id, grantId: null, grant: null, clarify: false }
       }
     }
-    const annotatedTarget = reconciledOrder(text, part?.text ?? '', event.data.id, state.messageId, !!assignments || !!production)
+    const qualified = native && !note ? qualifiedPackOrder(text, event.data.id) : undefined
+    const annotatedTarget = qualified ?? reconciledOrder(text, part?.text ?? '', event.data.id, state.messageId, !!assignments || !!production)
     if (annotatedTarget !== undefined) {
-      const board = annotatedTarget && !assignments && !production && (canBind || canReselect) && !filteredProposal(text)
-        && sameProject(state, annotatedTarget.terms.project)
+      const freshAfterUnbound = qualified && qualified.terms.project && qualified.terms.batchCeiling && unbound
+        && state.interrupted && state.human && !state.clarify && !state.paidScopeSeen && !state.parkedEpisodes
+        && !state.pausedPlainSource && state.scopeNote?.kind !== 'paused' && state.cwd && isAbsolute(state.cwd)
+        && event.data.id !== state.messageId && event.data.id !== state.grantId
+      const board = annotatedTarget && !assignments && !production && (canBind || canReselect || freshAfterUnbound)
+        && !filteredProposal(text) && sameProject(state, annotatedTarget.terms.project)
         ? annotatedTarget : undefined
       if (board && canReselect) board.terms.choiceRound = independent
       return { ...reset, human: true, grant: null, messageId: event.data.id, grantId: board ? event.data.id : null,
@@ -1552,7 +2833,7 @@ const scopeProjection = {
       return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false,
         clarifyCount: null, interrupted: !board, ...(board ? { board, projectId: board.terms.project ?? state.projectId } : {}) }
     }
-    const brief = production ?? (!extra && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
+    const brief = production ?? (native && !note && part ? handoverOrder(part.text) ?? episodeDelivery(part.text) : undefined)
     const operands = boardContext.subjectOnly(text, !!brief)
     const declared = operands !== text
     const reviewing = canReselect && /^(?:改|换)(?:成|为)?只?(?:选|圈|挑)/u.test(operands)
@@ -1574,6 +2855,7 @@ const scopeProjection = {
     })
     const directed = !brief && parts.some(clause => /[横竖]屏/u.test(clause))
     const fillOnly = parts.some(boardContext.inventory)
+    const skipsOrders = fillOnly && parts.some(boardContext.skipsExisting)
     const running = state.board?.mode === 'execute' && state.board.source === state.messageId ? state.board.terms : undefined
     const protectedOrder = running && (running.batchCeiling || running.ceiling || running.episodeCeiling || running.missing)
     if (withheld || directed || declared || fillOnly && !protectedOrder) {
@@ -1583,19 +2865,28 @@ const scopeProjection = {
         return { ...reset, ...direct, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false,
           clarifyCount: null, interrupted: false, projectId: direct.boundary.project ?? state.projectId }
       }
-      const request = canBind && boardRequest(operands, event.data.id, {
+      const priorEpisodes = previous?.slices.every(row => row.unit === 'episode' && !row.exclude.length)
+        ? previous.slices.map(row => row.episode) : previousBoard && wholeSeries(previousBoard, 1)
+      const narrowingExisting = skipsOrders && (activeRange || canReselect && priorEpisodes)
+      const request = (canBind || narrowingExisting) && boardRequest(operands, event.data.id, {
         round: state.messageId, board: state.board, prepared: state.prepared,
+        initialProduction: initial && !!state.menuOwner && canBind && skipsOrders,
       })
+      const episodes = request && wholeSeries(request, 1)
+      const compatible = canBind || request && request.skipOccupied && episodes
+        && episodes.every(episode => activeRange ? selectedEpisode(activeRange.grant, episode) : priorEpisodes?.includes(episode))
       const board = request && request.mode === 'execute' && (!withheld || request.objects.points.some(point => point.negative))
-        && (!directed || request.terms.orientation) && (!fillOnly || request.terms.missing)
+        && compatible && (!directed || request.terms.orientation) && (!fillOnly || request.terms.missing)
         && sameProject(state, request.terms.project) ? request : undefined
       return { ...reset, human: true, messageId: event.data.id, grantId: event.data.id, grant: null, clarify: false,
-        clarifyCount: null, interrupted: !board, ...(board ? { board, projectId: board.terms.project ?? state.projectId } : {}) }
+        clarifyCount: null, interrupted: !board, ...(board ? { board, projectId: board.terms.project ?? state.projectId,
+          ...(!canBind && state.grantId ? { scopeSourceId: state.grantId } : {}) } : {}) }
     }
     if (parts.some(clause => !operatorParts.detachedHold.test(clause)
       && !boardContext.peripheral(clause) && boardContext.referent(clause))) {
       const board = canBind
-        && boardRequest(text, event.data.id, { round: state.messageId, board: state.board, prepared: state.prepared })
+        && boardRequest(text, event.data.id, { round: state.messageId, board: state.board, prepared: state.prepared,
+          review: reviewRequested })
       if (!board || !board.choice || board.choice.source !== state.messageId
         || !sameProject(state, board.terms.project)) {
         return { ...reset, human: true, messageId: event.data.id, grant: null, interrupted: true, clarify: false }
@@ -1652,20 +2943,24 @@ const scopeProjection = {
       }
       return { ...updated, board: next, evidence: operatorProof(text, event.data.id).evidence }
     }
-    if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
+    if (native && !state.interrupted && !state.excluded.length
       && previous && !state.grant) {
       const changed = revisePack(previous, text, event.data.id)
       if (changed) return { ...state, boundary: changed, messageId: event.data.id }
     }
     const live = state.grant
-    if (blocks.length === 1 && !('principal' in event.data.source) && !state.interrupted && !state.excluded.length
+    if (native && !state.interrupted && !state.excluded.length
       && !state.clarify && live?.kind === 'episodes' && typeof live.pack === 'number' && live.first === live.last
       && !live.serialDelivery && !live.frozen && !live.ordinal && !live.only && !live.boundProjectRequired) {
       const pack = replacementPack(live.first, live.pack, text)
       if (pack) return { ...state, messageId: event.data.id, grant: { ...live, pack, packOrderId: event.data.id } }
     }
-    if (blocks.length === 1 && state.grant?.kind === 'episodes' && state.grant.packOrderId
-      && typeof state.grant.pack === 'number' && /^(?:再)?重试1次[。.!]?$/u.test(text)) return state
+    const retry = native && /^(?:再)?重试1次[。.!]?$/u.test(text)
+    if (canAmend && previousBoard && original === text) {
+      const amended = amendTrial(state, previousBoard, original, event.data.id, retry)
+      if (amended) return amended
+    }
+    if (retry && state.grant?.kind === 'episodes' && state.grant.packOrderId && typeof state.grant.pack === 'number') return state
     const resume = blocks.length === 1 ? continuationEpisode(text) : undefined
     if (resume !== undefined && state.grant?.kind === 'episodes' && selectedEpisode(state.grant, resume)) {
       return { ...state, messageId: event.data.id, grant: { ...state.grant, only: [resume] } }
@@ -1684,6 +2979,21 @@ const scopeProjection = {
     if (count && 'limited' in count) return { ...state, grant: count.limited, messageId: event.data.id }
     if (count) return { ...state, ...count, human: true, messageId: event.data.id, interrupted: false,
       grantId: event.data.id, clarify: false, serialPresentations: {}, candidateStageCalls: {}, retainBoundGrant: false }
+    if (standalone && !state.paidScopeSeen && state.startEpisode === null && state.episodeCount === null
+      && !conditionalDispatch(original)) {
+      const clauses = original.split(/[,;。!\n]/u).map(clause => clause.replace(/[ \t]+/gu, '')).filter(Boolean)
+      const [instruction, extra] = clauses.filter(clause => operatorParts.productionAside(clause) !== 'editorial_handoff')
+      const counted = instruction && !extra && instruction.endsWith('视频')
+        ? countInstruction(instruction.slice(0, -'视频'.length), state, true) : undefined
+      const selection = counted && 'grant' in counted ? counted.grant : undefined
+      if (selection?.kind === 'episodes' && selection.last - selection.first < 500 && selection.last <= 9999) {
+        const source = event.data.id
+        const values = Array.from({ length: selection.last - selection.first + 1 }, (_, index) => selection.first + index)
+        return { ...reset, human: true, messageId: source, grantId: source, grant: null, interrupted: false, clarify: false,
+          board: { source, mode: 'execute', objects: { points: [{ unit: 'episode', negative: false, whole: true, values }], counts: [] },
+            terms: { missing: false } } }
+      }
+    }
     const clauses = text.split(/[,，。.!！\n]/u).map(s => s.trim()).filter(Boolean)
     const outputClause = /^(?:跑完|完成|生成)(?:之后|以后|后)?你?(?:把|将)?(?:视频|成片)下载(?:下来)?(?:放进|放到|保存到)?.*$/u
     const ready = !state.prepared?.targets && state.board?.mode !== 'select' && state.messageId
@@ -1775,9 +3085,28 @@ const scopeProjection = {
     const prepared = state.prepared?.round === state.messageId ? state.prepared : undefined
     const filtered = filteredProposal(text)
     const language = native && part && (!scope || previous)
-      ? boardContext.directedText(bindCollectiveCards(productionInstruction(
+      ? boundStart ?? boardContext.directedText(bindCollectiveCards(productionInstruction(
         part.text.normalize('NFKC').replace(/(?<=\d)\s+(?=一(?:起|并|下|遍|次性|边))/gu, ''))) ?? '') : ''
-    const proof = language ? operatorProof(language, event.data.id, prepared) : undefined
+    const menu = !note && state.menuSetting ? { ...state.menuSetting, label: boardContext.modelLabel } : undefined
+    let menuBoard: ReturnType<typeof wholeMenuBoardRequest>
+    let proof = language ? operatorProof(language, event.data.id, prepared, standalone && !state.paidScopeSeen, menu,
+      continuing ? undefined : nativeInstruction) : undefined
+    if (initial && !state.human && proof?.evidence.missing[0] === 'prior_selection'
+      && proof.evidence.clauses.every(clause => !clause.objects.length) && unboundPreparation(original)) {
+      proof.evidence.missing = ['preparation_only']
+    }
+    if (menu && proof?.evidence.missing.length === 1 && proof.evidence.missing[0] === 'settings'
+      && language.split(/[,;。!\n]/u).some(clause => boardContext.menuModelReference(clause.trim()) !== undefined)
+      && !boardRequest(reviewHandoff ?? language, event.data.id, { round: state.messageId, board: state.board, prepared,
+        independent: independent ?? activeRange?.source, review: reviewRequested })) {
+      const pinnedMenu = { ...menu, reference: { seq, read: boardContext.menuModelReference,
+        style: (clause: string) => boardContext.retainedStyle.test(clause) } }
+      proof = operatorProof(language, event.data.id, prepared, standalone && !state.paidScopeSeen, pinnedMenu,
+        continuing ? undefined : nativeInstruction)
+      if (proof.evidence.missing.length === 1 && proof.evidence.missing[0] === 'immediate_action') {
+        menuBoard = wholeMenuBoardRequest(language, event.data.id, pinnedMenu)
+      }
+    }
     const freshInterruptedOrder = state.interrupted && state.human && unbound && !state.paidScopeSeen
       && !state.parkedEpisodes && !state.clarify && state.cwd && isAbsolute(state.cwd)
       && event.data.id !== state.messageId && event.data.id !== state.grantId
@@ -1791,7 +3120,6 @@ const scopeProjection = {
       const priorEpisode = plain && prior.first === prior.last && !prior.only && !prior.packOrderId && !prior.priorRound
         ? prior.first : undefined
       const boundary = proof.boundary ?? proposalRelation(language, event.data.id, prepared, state.messageId, priorEpisode)
-      const continuing = /继续|接着|原计划|照旧|刚才|先前|原范围/u.test(text)
       if (boundary && (!countToReview || boundary.priorRound || boundary.choiceRound)
         && sameProject(state, boundary.project)
         && (!state.interrupted || freshInterruptedOrder || prepared && boundary.priorRound === prepared.round)
@@ -1803,12 +3131,13 @@ const scopeProjection = {
           || previous.selectedModel || previous.orientation
           || previous.inventoryCount || previous.choiceRound)) {
           const narrowed = narrowPlan(previous, boundary)
-          if (narrowed) return { ...state, boundary: narrowed, evidence, messageId: event.data.id }
+          if (narrowed) return { ...state, boundary: narrowed, evidence, messageId: event.data.id,
+            ...(proof.boundary?.selectedModel ? { menuBound: true } : {}) }
           return { ...reset, grant: null, interrupted: true, clarify: false, messageId: event.data.id }
         }
         const replacement = priorEpisode && !continuing && !boundary.priorRound && boundary.heldEpisodes?.includes(priorEpisode)
         if (!scope && (!prior || replacement || plain && boundary.slices.every(row => selectedEpisode(prior, row.episode)))) {
-          const terms = proof.boundary ? { boundary, evidence } : {
+          const terms = proof.boundary ? { boundary, evidence, ...(boundary.selectedModel ? { menuBound: true as const } : {}) } : {
             evidence: { ...evidence, relations: boundary, ...(boundary.priorRound ? { prior_round: boundary.priorRound } : {}) },
           }
           return { ...reset, ...terms, projectId: boundary.project ?? state.projectId, human: true, interrupted: false,
@@ -1817,25 +3146,55 @@ const scopeProjection = {
         }
       }
     }
+    if (initialHd && hdOrder && !scope && !packOrder && !countToReview && !batch
+      && state.cwd && isAbsolute(state.cwd) && sameProject(state, hdOrder.order.terms.project)) {
+      return { ...reset, board: hdOrder.order, human: true, messageId: event.data.id, grantId: event.data.id,
+        projectId: hdOrder.order.terms.project ?? state.projectId, grant: null, interrupted: false, clarify: false, clarifyCount: null }
+    }
+    const unresolvedTurn = state.interrupted && unbound && state.human && state.messageId && state.grantId === state.messageId
+      && state.paidScopeSeen && state.cwd && isAbsolute(state.cwd) && !state.scopeNote && !state.stoppedOrder
+      && !state.parkedEpisodes && !state.parkedPack && !state.pausedPlainSource
+      && !state.conditions && !state.projectRedirect && !state.clarify
+      && !state.prepared && !state.previewRequest && !state.previewApproval && !hasSpendLimit(state)
     const candidate = !scope && !packOrder && native && !note && language
       && (!previous && !previousBoard && !prior || independent || activeRange)
-      && !state.interrupted && !state.excluded.length && !state.scopeSourceId && !state.startEpisode && !state.episodeCount
+      && (!state.interrupted || unresolvedTurn) && !state.excluded.length && !state.scopeSourceId
+      && !state.startEpisode && !state.episodeCount
       && (!state.retainBoundGrant || independent) && !batch && !filtered
-      ? boardRequest(language, event.data.id, { round: state.messageId, board: state.board, prepared,
-        independent: independent ?? activeRange?.source }) ?? hdOrder?.order
+      ? boardRequest(reviewHandoff ?? language, event.data.id, { round: state.messageId, board: state.board, prepared,
+        independent: independent ?? activeRange?.source, review: reviewRequested }) ?? hdOrder?.order ?? menuBoard
+        ?? (initial && canBind && state.menuOwner && !state.conditions && !state.previewApproval && !state.stoppedOrder
+          && !state.scopeNote && !state.projectRedirect && !hasSpendLimit(state) && !continuing
+          && !previewRequest && !previewAction && !assignments && !production && language === original
+          ? finishingEpisodeOrder(original, event.data.id) : undefined)
       : undefined
     const point = candidate?.objects.points[0]
-    const board = candidate && sameProject(state, candidate.terms.project) && (!activeRange
+    const wholeCountedEpisode = wholeEpisodeCardinality(candidate) !== undefined && !candidate?.terms.choiceRound
+      && /(?<![第\d])\d+个(?:分包|视频包|包)/u.test(language)
+    const board = candidate && (!state.interrupted || unresolvedTurn && wholeCountedEpisode)
+      && sameProject(state, candidate.terms.project) && (!activeRange
       || candidate.mode === 'execute' && !candidate.choice && !candidate.terms.priorRound && !candidate.objects.counts.length
         && candidate.objects.points.length === 1 && point?.unit === 'episode' && !point.negative && point.whole
         && point.values.length === 1 && selectedEpisode(activeRange.grant, point.values[0] ?? null))
       ? candidate : undefined
+    if (activeRange && !scope && !packOrder && !candidate && !filtered && !countToReview && !batch
+      && proof && !proof.boundary && proof.evidence.missing.length === 1 && proof.evidence.missing[0] === 'immediate_action'
+      && !assetPreparation && !assignments && !production && !state.conditions && !state.stoppedOrder
+      && !state.scopeNote && !state.projectRedirect && state.menuOwner && event.data.id !== activeRange.source
+      && language === original && plainPauseSource(state)) {
+      const partition = partitionEpisodes(language, proof.evidence, activeRange.grant)
+      if (partition) return { ...reset, messageId: event.data.id, grant: null, clarify: false, clarifyCount: null,
+        interrupted: false, scopeSourceId: activeRange.source, excluded: partition.heldEpisodes,
+        boundary: { ...partition, choiceRound: activeRange.source }, evidence: { ...proof.evidence, missing: [] } }
+    }
     const unboundReference = !prepared && !prior && !previous && !previousBoard && /[这那]1?(?:个)?(?:镜|卡|包|段|集)/u.test(text)
       && !/第?\d+集|EP\d+/iu.test(text.replace(/[这那]1集/gu, ''))
       && (state.interrupted || state.evidence?.clauses.some(clause =>
         clause.roles.includes('condition') || clause.roles.includes('restriction')))
+    const withdrawsProduction = (clause: string) => boardContext.context(clause) !== 'finishing'
+      && (boardContext.pausedScope(clause.replace(operatorParts.limitOwner, '')) || operatorParts.transferredProduction(clause))
     return { ...reset, human: true, grant: packOrder ? { ...packOrder, packOrderId: event.data.id } : scope,
-      ...(board ? { board } : {}),
+      ...(board ? { board, ...(board.terms.menuReferenceSeq !== undefined ? { menuBound: true as const } : {}) } : {}),
       ...(!scope && proof ? { evidence: proof.boundary ? { ...proof.evidence, missing: ['current_scope' as const] } : proof.evidence } : {}),
       interrupted: !scope && !board && state.grant !== null,
       projectId: brief?.projectId ?? request?.frozen?.scriptId ?? (board ? board.terms.project ?? state.projectId : null),
@@ -1846,29 +3205,114 @@ const scopeProjection = {
       clarify: board || !scope && (state.board?.mode === 'select' || state.prepared?.choiceOnly || /排期|日程|通知(?:里|中|书|稿|内容)/u.test(text)
         || unboundReference || assetPreparation
         || /停(?:下|住|掉|止)?(?:1下|了)?(?:吧|啊|呀|啦)?(?:$|[,。;!?\n])/u.test(text)
+        || initial && clauses.some(part => operatorParts.materialOutcome(part)?.kind === 'edit')
         || !filtered && videoProposalHasOtherPurpose(clauses)) ? false
         : shot || (resume !== undefined && !scope
           ? { kind: 'episodes', first: resume, last: resume, pack: null, continuation: true }
           : !scope && (batch?.limit ?? filtered
-            ?? (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit') ?? true)))) }
+            ?? (countToReview !== null || canProposeVideoBatch(text) && (episodeOrder(text, 'limit')
+              ?? !clauses.some(withdrawsProduction))))) }
   },
 } satisfies ProjectionDefinition<'jubianPaidVideoIntent', State>
+
+function reviewProof(state: State, text: string, referenced: boolean, original: boolean, quoted = false) {
+  const reviewed = reviewedSelection(text, quoted)
+  const preparedOnly = original && state.reviewRequested === false
+  const review = preparedOnly ? reviewTargetsPreview(text) : boardContext.review.test(text)
+  const requested = referenced && (state.displayRequested || state.presentationConflict || state.presentedPreviews?.length)
+    || (referenced || text.includes('预览')) && (review || state.reviewRequested && reviewed)
+  if (!(quoted ? reviewed : requested)) return
+  const direct = preparedOnly && referenced && !review && !reviewed && !state.presentationConflict
+    && !!state.verifiedReviewPaths?.length && state.verifiedReviewPaths.length === state.presentedPreviews?.length
+  return { reviewPaths: state.verifiedReviewPaths ?? [], ...(direct ? { directPreviewGroup: true as const } : {}) }
+}
 
 /** Rebuild the currently authorized scope from operator input even after compaction or restart. */
 export const paidVideoIntent = {
   ...scopeProjection,
   apply(state, event): State {
-    let next = scopeProjection.apply(state, event)
     const humanTurn = event.type === 'user/message' && event.data.source.kind === 'user' && !('principal' in event.data.source)
+    const [request, other] = humanTurn ? event.data.content : []
+    const message = !other && request?.type === 'text' ? productionInstruction(request.text) : undefined
+    const reference = selectionClause(state, message)
+    if (state.choiceStep === 'omission' && event.type === 'user/message' && event.data.source.kind === 'user' && !reference) {
+      state = { ...state, choiceStep: undefined, board: undefined, grantId: null, interrupted: true }
+    }
+    const turn: TurnExistingOutput | undefined = humanTurn ? {} : undefined
+    let next = scopeProjection.apply(state, event, turn)
     if (next === state) return next
     if (humanTurn && next.messageId === event.data.id) {
-      const [part, extra] = event.data.content
-      const redirect = !extra && part?.type === 'text' ? videoProjectRedirect(productionInstruction(part.text)) : undefined
+      const text = message
+      if (text && !next.interrupted && !next.clarify && !hasEstablishedScope(next)) {
+        if (initialChoice(state) && !next.choiceStep && next.grantId === event.data.id) {
+          if (selectionOnly(text) && (next.board?.mode === 'select' && next.board.mention && !next.board.inquiry || next.prepared?.choiceOnly)) {
+            next = { ...next, choiceStep: 'selected' }
+          } else if (!state.human && !next.board && !next.prepared && !boardContext.review.test(text)
+            && !operatorParts.nonOrder.test(text) && !operatorParts.deferred.test(text)
+            && (preparationTerms(text) || operatorParts.freeWork.exec(text)?.index === 0 && preparationTerms(text.replace(operatorParts.freeWork, '')))) {
+            next = { ...next, choiceStep: 'setup' }
+          }
+        }
+        if (text.includes('预览') && (next.previewRequest || next.board?.inquiry === 'preview' || next.prepared)) {
+          next = { ...next, reviewRequested: next.reviewRequested ?? boardContext.review.test(text) }
+        }
+      }
+      const order = next.board
+      if (text && order?.mode === 'execute' && state.messageId && order.terms.priorRound === state.messageId && !state.previewApproval) {
+        const quoted = state.board?.inquiry === 'quote'
+        const referenced = order.choice?.source === state.messageId || order.objects.counts.some(term => term.unit === 'selected')
+          || state.reviewRequested !== undefined && text.includes('预览')
+            && order.objects.points.some(point => point.unit === 'episode' && point.whole && !point.negative)
+        const originalPreviewGroup = !quoted && !order.uniquePreview && state.reviewRequested !== undefined
+          && (referenced || text.includes('预览'))
+        const proof = reviewProof(state, text, referenced, originalPreviewGroup, quoted)
+        if (originalPreviewGroup || proof) {
+          const choice = quoted && order.choice?.source === state.messageId ? { ...order.choice, inquiry: 'quote' as const } : order.choice
+          next = { ...next, board: { ...order, ...(originalPreviewGroup ? { originalPreviewGroup: true as const } : {}),
+            ...(proof ? { choice, ...proof } : {}) } }
+        }
+      }
+      const boundary = next.boundary ?? (state.reviewRequested !== undefined ? liveTerms(next) : undefined)
+      if (text && !order && boundary?.priorRound && !next.interrupted) {
+        const round = boundary.priorRound
+        if (state.boundaryPreviewGroup?.round === round) next = { ...next, boundaryPreviewGroup: state.boundaryPreviewGroup }
+        else if (round === state.messageId && (state.reviewRequested !== undefined || state.prepared && !state.prepared.choiceOnly)) {
+          const choice = state.board?.source === round && state.board.inquiry === 'preview'
+            ? { source: round, objects: state.board.objects } : undefined
+          next = { ...next, boundaryPreviewGroup: { round, slices: state.prepared?.targets?.slices ?? boundary.slices,
+            ...(choice ? { choice } : {}), ...reviewProof(state, text, true, true) } }
+        }
+      }
+      const redirect = text && videoProjectRedirect(text)
       if (redirect) next = { ...next, projectRedirect: { source: event.data.id, ...redirect } }
+      if (!state.human && !state.inherited && !state.messageId && !state.interrupted && !state.paidScopeSeen
+        && text && text.length <= 2048 && text.includes('预览') && !text.includes('付费')
+        && next.evidence?.source === event.data.id && next.evidence.clauses.every(clause => !clause.objects.length)
+        && next.evidence.missing.some(reason => reason === 'prior_selection' || reason === 'preparation_only')
+        && preparationTerms(text.replace(deictic, '')) && text.split(/[,;。!\n]+/u).every(part =>
+        !part || part.includes('预览') || /^[先暂]/u.test(part) && boardContext.nonPayment.test(part))) {
+        next = { ...next, initialPreviewSource: event.data.id }
+      }
+      if (text && (next.clarify || !next.interrupted && (hasEstablishedScope(next) || next.board || next.prepared))) {
+        const related = state.grantId && (state.grantId === next.grantId || next.scopeSourceId || next.board?.spendingRound
+          || next.board?.choice || next.board?.terms.choiceRound || next.board?.terms.priorRound
+          || next.boundary?.choiceRound || next.boundary?.priorRound)
+        const linked = reference && order?.mode === 'execute' && order.source === event.data.id && order.choice?.source === state.messageId
+          && !order.objects.points.length && !order.terms.priorRound && !order.terms.choiceRound
+        const conditions = retainVideoConditions(text, event.data.id, next, related ? state.conditions : undefined,
+          turn?.existingOutput, linked ? reference : undefined)
+        if (conditions) next = { ...next, conditions }
+      }
     }
     if (humanTurn && next.messageId === event.data.id && !next.interrupted && hasEstablishedScope(next)) {
       const [part, extra] = event.data.content
       const terms = liveTerms(next) ?? (next.board?.source === next.messageId ? next.board.terms : undefined)
+      if (!extra && part?.type === 'text' && !state.interrupted && !state.paidScopeSeen && !hasEstablishedScope(state)
+        && !state.previewApproval && !state.stoppedOrder && !state.projectRedirect && !state.conditions && liveEpisodeBatch(next, 1)) {
+        const setup = state.human && !state.clarify && !state.scopeSourceId && (state.scopeNote?.kind === 'preparation_only'
+          || state.evidence?.missing.some(reason => reason === 'preparation_only' || reason === 'prior_selection'))
+        next = { ...next, planRound: setup && state.messageId ? state.messageId : event.data.id }
+      }
       const ceiling = terms?.ceiling ?? (next.grant?.kind === 'episodes' ? next.grant.maxCents : undefined)
       if (!extra && part?.type === 'text' && ceiling && ceiling === explicitProjectCeiling(productionInstruction(part.text).replace(/[ \t]+/gu, ''))) {
         next = { ...next, projectCeilings: [...(state.projectCeilings ?? []), { source: event.data.id, cents: ceiling,
@@ -1877,8 +3321,11 @@ export const paidVideoIntent = {
     }
     const scoped = !next.paidScopeSeen && !hasEstablishedScope(next) && (state.paidScopeSeen || hasEstablishedScope(state))
       ? { ...next, paidScopeSeen: true as const } : next
-    const fenced = !scoped.pausedBudget && !hasEstablishedScope(scoped) && hasSpendLimit(state) && humanTurn
-      ? { ...scoped, pausedBudget: true as const, interrupted: true } : scoped
+    const stopped = humanTurn && scoped.stoppedOrder && hasEstablishedScope(scoped)
+      ? { ...scoped, stoppedOrder: undefined } : humanTurn && scoped.stoppedOrder
+        ? { ...scoped, grantId: null, interrupted: true, clarify: false, clarifyCount: null } : scoped
+    const fenced = !stopped.pausedBudget && !hasEstablishedScope(stopped) && hasSpendLimit(state) && humanTurn
+      ? { ...stopped, pausedBudget: true as const, interrupted: true } : stopped
     if (event.type !== 'user/message' || event.data.source.kind !== 'user' || 'principal' in event.data.source
       || fenced.messageId !== event.data.id || fenced.grant || fenced.boundary || fenced.board?.mode === 'execute') return fenced
     const [part, extra] = event.data.content
@@ -1911,6 +3358,7 @@ function wrongRedirectedProject(state: State, scriptId: number): boolean {
  * @returns Whether project and any independently read episodes agree.
  */
 export function canOfferPreview(state: State, target: VideoPaymentTarget): boolean {
+  if (state.conditions) return false
   if (state.grant?.kind === 'episodes' && state.grant.currentEpisodeCap) return false
   if (wrongRedirectedProject(state, target.scriptId) || state.projectId !== null && state.projectId !== target.scriptId
     || state.excluded.length && (target.episode === null || state.excluded.includes(target.episode))) return false
@@ -1958,7 +3406,17 @@ export function needsWholeEpisode(state: State): boolean {
 /** Identity read from the verified provider board or failed job before a new paid operation. */
 export interface VideoPaymentTarget {
   verifyVoice?: (name: string, receipt: string) => Promise<boolean>
-  checkedAction?: { source: string; operation: 'generate' | 'fill_missing'; match?: BoardMatch | undefined }
+  checkedAction?: {
+    source: string
+    operation: 'generate' | 'fill_missing'
+    match?: BoardMatch | undefined
+    trial?: {
+      ledger: Pick<JubianLedger, 'root' | 'find'>
+      rows: readonly Record<string, unknown>[]
+      current: (prior: VideoPaymentTarget) => Promise<boolean>
+    }
+    sequence?: readonly { id: number; episode: number | null }[]
+  }
   providerEpisodeId?: number | null
   shotLabel?: number
   shotMarkers?: readonly number[]
@@ -1969,6 +3427,7 @@ export interface VideoPaymentTarget {
   reservedPacks?: readonly (number | undefined)[]
   replacement?: true
   scriptName?: string
+  readProjectTitle?: () => Promise<string | undefined>
   projectDir: string
   previewPath?: string
   scriptId: number
@@ -1998,6 +3457,7 @@ export function assertCompleteEpisode(target: VideoPaymentTarget, cards: readonl
 
 /** Return the operator's per-episode ceiling in CNY cents when it is stricter than the ordinary submit policy. */
 export type AssertVideoPaymentIntent = ((target: VideoPaymentTarget) => Promise<number | void>) & {
+  checkQuote?: CheckVideoQuote
   reviewRetake?: (target: VideoPaymentTarget, previous: string[], amount: string) => Promise<boolean>
 }
 
@@ -2036,6 +3496,8 @@ export function compoundRepairScopeFeedback(ctx: Context, projection: IntentRead
     const state = projection.stateOf(actor.session)
     if (state.grant || !state.human || !state.cwd || pendingOperator(actor)
       || !sameVideoProjectDirectory(state.cwd, target.projectDir)) continue
+    const slices = liveTerms(state)?.slices
+    if (!state.interrupted && state.grantId && slices?.some(slice => slice.episode !== slices[0]?.episode)) continue
     const message = actor.session.deriveMessages().find(item => item.role === 'user'
       && item.source.kind === 'user' && item.id === state.messageId)
     if (!message) continue
@@ -2194,7 +3656,9 @@ async function projectCeiling(root: string, sessionId: string, state: State, scr
   for (const entry of (state.projectCeilings ?? []).toReversed()) {
     if (entry.project !== null && entry.project !== scriptId) continue
     const original = contextPath(root, sessionId, entry.source)
-    const binding = await read(original)
+    const raw = await read(original)
+    const claim = raw === undefined ? await read(original + '.named-project') : undefined
+    const binding = claim === undefined ? raw : JSON.stringify(String(namedProjectClaim.parse(JSON.parse(claim)).scriptId))
     if (!binding || !/^"[1-9]\d*"$/u.test(binding)) throw new JubianError('BUDGET_EXCEEDED',
       '无法核实原项目上限绑定的剧变项目。请保留预览，核对原项目、上限和已占账，不要下单或拆单。')
     if (binding !== JSON.stringify(String(scriptId))) continue
@@ -2219,24 +3683,143 @@ function previewRound(root: string, session: string, round: string): string {
   return join(root, 'video-prepared-receipts', createHash('sha256').update(JSON.stringify([session, round])).digest('hex'))
 }
 
+const roundPreviewMember = z.strictObject({ directory: z.string().min(1), project: z.number().int().positive(),
+  card: z.number().int().positive(), key: z.string().min(1), episode: z.number().int().positive().nullable(),
+  pack: z.number().int().positive().optional() })
+
+type RoundPreviewMember = z.infer<typeof roundPreviewMember>
+
 /**
  * Validate a count against the complete preview group, even when the proposal contains only one card.
  * @param root - Private ledger directory.
  * @param match - Host resolution of the operator's original selection and current limits.
  * @param directory - Project directory of the verified preview.
+ * @param context - Live inventory and version reader for the complete referenced group.
  * @returns Whether each required card has a current key from the referenced turn.
  */
-export async function hasPreviewGroup(root: string, match: BoardMatch, directory: string): Promise<boolean> {
+export async function hasPreviewGroup(root: string, match: BoardMatch, directory: string, context?: {
+  rows: readonly Record<string, unknown>[]
+  current: (target: VideoPaymentTarget) => Promise<boolean>
+}): Promise<boolean> {
   const { project, priorRound } = match.boundary
   if (!project || !priorRound || !match.receiptCards?.length) return false
   const projectDir = realpathSync.native(directory)
-  for (const storyboardId of match.receiptCards) {
+  const shown = match.reviewPaths && new Set(match.reviewPaths)
+  const others = new Map(match.otherReviews?.map(row => [row.id, row]))
+  const cards = match.receiptCards
+  if (shown && shown.size !== (match.otherEpisodesOnly ? 0 : cards.length) + others.size) return false
+  const expected = new Map<string, VideoPaymentTarget>()
+  const members = new Map<number, RoundPreviewMember>()
+  for (const storyboardId of cards) {
     const path = latestPreview(root, match.owner, project, storyboardId)
     const record = await readFile(path, 'utf8').then<unknown>(value => JSON.parse(value)).catch(() => null)
     if (!Array.isArray(record) || record.length !== 2 || record[0] !== projectDir || typeof record[1] !== 'string') return false
     const file = receiptPath(root, match.owner, priorRound, { scriptId: project, storyboardId, key: record[1] })
     if (await readFile(file, 'utf8').catch(() => null) !== 'prepared') return false
+    expected.set(basename(file), { projectDir, scriptId: project, storyboardId, key: record[1], episode: null })
+    if (shown && !match.otherEpisodesOnly) {
+      const preview = join(projectDir, 'video_tasks', `storyboard-${storyboardId}-${record[1].slice(0, 12)}.storyboard-native.prepared.json`)
+      if (!shown.delete(preview)) return false
+      try {
+        if (realpathSync.native(preview) !== preview || !lstatSync(preview).isFile()) return false
+        const frozen = validateNativeVideoPreview(JSON.parse(await readFile(preview, 'utf8')))
+        if (frozen.scriptId !== project || frozen.storyboardId !== storyboardId || frozen.idempotencyKey !== record[1]) return false
+      } catch { return false }
+    }
   }
+  if (shown) for (const [storyboardId, other] of others) {
+    const [preview, duplicate] = [...shown].filter(path => basename(path).startsWith(`storyboard-${storyboardId}-`))
+    if (!preview || duplicate || relative(join(projectDir, 'video_tasks'), dirname(preview)) !== '') return false
+    try {
+      if (realpathSync.native(preview) !== preview || !lstatSync(preview).isFile()) return false
+      const frozen = validateNativeVideoPreview(JSON.parse(await readFile(preview, 'utf8')))
+      const scope = nativeEpisodeScope(frozen.payload)
+      const file = receiptPath(root, match.owner, priorRound, { scriptId: project, storyboardId, key: frozen.idempotencyKey })
+      if (match.otherEpisodesOnly
+        && basename(preview) !== `storyboard-${storyboardId}-${frozen.idempotencyKey.slice(0, 12)}.storyboard-native.prepared.json`) return false
+      if (frozen.scriptId !== project || frozen.storyboardId !== storyboardId || scope.episodeId !== other.episodeId
+        || scope.episodeCount !== other.episodeCount || frozen.payload.storyboardName !== other.title
+        || await readFile(file, 'utf8').catch(() => null) !== 'prepared') return false
+      shown.delete(preview)
+    } catch { return false }
+  }
+  const group = previewRound(root, match.owner, priorRound)
+  let entries: string[]
+  try { entries = await readdir(group) } catch (error) {
+    if (!match.priceLink || !error || typeof error !== 'object' || !('code' in error) || error.code !== 'ENOENT') return false
+    entries = []
+  }
+  const legacy = new Set<string>()
+  const extras: RoundPreviewMember[] = []
+  if (entries.length || !match.priceLink) {
+    if ([...expected.keys()].some(name => !entries.includes(name))) return false
+    for (const name of entries) {
+      const path = join(group, name)
+      if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) return false
+      const content = await readFile(path, 'utf8').catch(() => null)
+      if (content === '') {
+        if (!expected.has(name)) legacy.add(name)
+        continue
+      }
+      try {
+        const member = roundPreviewMember.parse(JSON.parse(content ?? 'null'))
+        if (member.project !== project || member.directory !== projectDir
+          || basename(receiptPath(root, match.owner, priorRound,
+            { scriptId: member.project, storyboardId: member.card, key: member.key })) !== name) return false
+        if (expected.has(name)) members.set(member.card, member)
+        else extras.push(member)
+      } catch { return false }
+    }
+  }
+  if (legacy.size && context) {
+    for (const row of context.rows) {
+      const id = Number(row.id)
+      if (!Number.isSafeInteger(id) || cards.includes(id)) continue
+      const pointer = await readFile(latestPreview(root, match.owner, project, id), 'utf8').then<unknown>(JSON.parse).catch(() => null)
+      if (!Array.isArray(pointer) || pointer[0] !== projectDir || typeof pointer[1] !== 'string') continue
+      const name = basename(receiptPath(root, match.owner, priorRound, { scriptId: project, storyboardId: id, key: pointer[1] }))
+      if (!legacy.delete(name)) continue
+      const pack = inventoryVideoPack(row.storyboardName).pack
+      extras.push({ directory: projectDir, project, card: id, key: pointer[1], episode: nativeEpisodeScope(row).episodeCount ?? null,
+        ...(pack === undefined ? {} : { pack }) })
+    }
+    if (legacy.size) {
+      const folder = join(projectDir, 'video_tasks')
+      const files = await readdir(folder, { withFileTypes: true }).catch(() => [])
+      for (const entry of files) {
+        if (!legacy.size) break
+        if (!entry.isFile() || !preparedPreviewName.test(entry.name)) continue
+        const path = join(folder, entry.name)
+        try {
+          if (realpathSync.native(path) !== path) continue
+          const frozen = validateNativeVideoPreview(JSON.parse(await readFile(path, 'utf8')))
+          if (frozen.scriptId !== project
+            || entry.name !== `storyboard-${frozen.storyboardId}-${frozen.idempotencyKey.slice(0, 12)}.storyboard-native.prepared.json`) continue
+          const name = basename(receiptPath(root, match.owner, priorRound,
+            { scriptId: project, storyboardId: frozen.storyboardId, key: frozen.idempotencyKey }))
+          if (!legacy.delete(name)) continue
+          const pack = inventoryVideoPack(frozen.payload.storyboardName).pack
+          extras.push({ directory: projectDir, project, card: frozen.storyboardId, key: frozen.idempotencyKey,
+            episode: nativeEpisodeScope(frozen.payload).episodeCount ?? null, ...(pack === undefined ? {} : { pack }) })
+        } catch (error) {
+          if (!(error instanceof Error)) throw error
+        }
+      }
+    }
+  }
+  if (context) for (const target of expected.values()) {
+    if (target.storyboardId === undefined || target.key === undefined || members.has(target.storyboardId)) continue
+    const row = context.rows.find(current => Number(current.id) === target.storyboardId)
+    if (!row) return false
+    const pack = inventoryVideoPack(row.storyboardName).pack
+    members.set(target.storyboardId, { directory: projectDir, project, card: target.storyboardId, key: target.key,
+      episode: nativeEpisodeScope(row).episodeCount ?? null, ...(pack === undefined ? {} : { pack }) })
+  }
+  if (legacy.size || extras.some(member => cards.includes(member.card) || member.episode === null
+    || match.receiptEpisodes?.includes(member.episode)
+    || [...members.values()].some(original => original.episode === member.episode
+      && (original.pack === undefined || member.pack === undefined || original.pack === member.pack)))) return false
+  if (context) for (const target of expected.values()) if (!await context.current(target)) return false
   return true
 }
 
@@ -2254,14 +3837,53 @@ export async function hasCurrentPreview(root: string, session: string, target: V
     && (!round || await readFile(receiptPath(root, session, round, target), 'utf8').catch(() => null) === 'prepared')
 }
 
-/** Compare the actual directories used by the operator and a validated preview.
- * @param left - First project directory.
- * @param right - Second project directory.
- * @returns Whether both names resolve to the same existing directory path.
+/**
+ * Match the immutable event-time project claim for a free local handoff, without confirming a provider title.
+ * @param root - Host-owned ledger.
+ * @param identity - Owning native session.
+ * @param owner - Original operator event that captured the project.
+ * @param title - Exact title recorded in the current operator scope.
+ * @param target - Project ID and physical directory from the validated preview.
+ * @param signal - Cancellation of the local read.
+ * @returns The matching receipt's byte digest, not evidence of payment approval.
  */
-export function sameVideoProjectDirectory(left: string, right: string): boolean {
-  try { return relative(realpathSync.native(left), realpathSync.native(right)) === '' }
-  catch { return false }
+export async function readNamedProjectWitness(root: string, identity: string, owner: string, title: string,
+  target: Pick<VideoPaymentTarget, 'projectDir' | 'scriptId'>, signal: AbortSignal): Promise<string | undefined> {
+  const path = contextPath(root, identity, owner)
+  try {
+    if (await readEpisodeBytes(path, 256, signal)) return
+    const bytes = await readEpisodeBytes(path + '.named-project', 256 * 1024, signal)
+    if (!bytes) return
+    const receipt = namedProjectClaim.parse(JSON.parse(bytes.toString('utf8')))
+    if (receipt.title === title && receipt.scriptId === target.scriptId && isAbsolute(receipt.directory)
+      && sameVideoProjectDirectory(receipt.directory, target.projectDir)) return createHash('sha256').update(bytes).digest('hex')
+  } catch {
+    signal.throwIfAborted()
+  }
+}
+
+/**
+ * Confirm an event-time workspace claim against the current project and exact provider title.
+ * @param root - Host-owned ledger.
+ * @param identity - Native owning session.
+ * @param state - Current operator scope.
+ * @param target - Project and physical folder derived from the original preview, with a same-ID read.
+ */
+export async function assertNamedVideoProject(root: string, identity: string, state: State,
+  target: Pick<VideoPaymentTarget, 'projectDir' | 'scriptId' | 'readProjectTitle'>): Promise<void> {
+  const name = state.board?.terms.title
+  if (!state.grantId || !state.cwd || !name || state.board?.source !== state.messageId) throw new NamedVideoProjectUnverified()
+  const receipt = await readFile(contextPath(root, identity, state.grantId) + '.named-project', 'utf8').then(raw =>
+    namedProjectClaim.parse(JSON.parse(raw))).catch(() => null)
+  if (!receipt || receipt.title !== name || receipt.scriptId !== target.scriptId
+    || !sameVideoProjectDirectory(receipt.directory, state.cwd)
+    || !sameVideoProjectDirectory(receipt.directory, target.projectDir)) throw new NamedVideoProjectUnverified()
+  const config = await readFile(join(receipt.directory, 'project_config.json'), 'utf8').then(raw =>
+    projectConfig.parse(JSON.parse(raw.replace(/^\uFEFF/u, '')))).catch(() => null)
+  const localTitle = productionText(config?.project_bible?.title ?? '').toLowerCase()
+  const liveTitle = config && Number(config.jubian_script_id) === receipt.scriptId && (!localTitle || localTitle === name)
+    ? await target.readProjectTitle?.() : undefined
+  if (!liveTitle || productionText(liveTitle).toLowerCase() !== name) throw new NamedVideoProjectUnverified()
 }
 
 /** The native submission check needs an explicit card selection proposal. */
@@ -2291,7 +3913,7 @@ export async function missingActionContext(
     || scope.slices.some(row => row.unit !== 'episode' && row.unit !== 'pack')) return
   const project = await readFile(contextPath(root, sessionId, scope.source), 'utf8').catch(() => null)
   const witness = await readFile(actionPointer(root, sessionId), 'utf8').catch(() => null)
-  if (project !== JSON.stringify(String(target.scriptId)) || witness !== scopeWitness(state)) return
+  if (project !== JSON.stringify(String(target.scriptId)) || !matchesTaskRecord(witness, sessionId, state)) return
   const carried = await projectCeiling(root, sessionId, state, target.scriptId)
   return { scope, limit: Math.min(scope.ceiling ?? Infinity, carried ?? Infinity, Number.MAX_SAFE_INTEGER) }
 }
@@ -2306,29 +3928,74 @@ export async function missingActionContext(
  * @returns Native prepare callback for the current invocation, if there is a live operator.
  */
 export function preparedVideoRecorder(ctx: Context, projection: IntentReader | undefined, agent: Agent | undefined,
-  root: string, warnings: Set<string>): ((target: VideoPaymentTarget) => void) | undefined {
+  root: string, warnings: Set<string>): ((target: VideoPaymentTarget) => true | void) | undefined {
   if (!projection || !agent) return
   const scopes = operatorScopes(ctx, agent).map(actor => ({ actor, initial: projection.stateOf(actor.session) }))
   return (target: VideoPaymentTarget) => {
+    let quote: true | undefined
     for (const { actor, initial } of scopes) {
       if (!initial.messageId || !initial.cwd || pendingOperator(actor)
         || projection.stateOf(actor.session).messageId !== initial.messageId) continue
       const path = receiptPath(root, actor.id, initial.messageId, target)
       try {
         mkdirSync(dirname(path), { recursive: true })
-        if (initial.previewRequest) {
-          const group = previewRound(root, actor.id, initial.messageId)
-          mkdirSync(group, { recursive: true })
-          writeFileSync(join(group, basename(path)), '', { mode: 0o600 })
-        }
         if (target.storyboardId && target.key) {
           const pointer = [realpathSync.native(target.projectDir), target.key]
           writeFileSync(latestPreview(root, actor.id, target.scriptId, target.storyboardId), JSON.stringify(pointer), { mode: 0o600 })
         }
-        if (sameVideoProjectDirectory(initial.cwd, target.projectDir)) writeFileSync(path, 'prepared', { mode: 0o600 })
-      } catch { warnings.add('预览已保留；本机未能保存本轮预览回执。如需付费生成，可直接指定分镜卡 ID。') }
+        if (sameVideoProjectDirectory(initial.cwd, target.projectDir)) {
+          if (target.storyboardId && target.key) {
+            const group = previewRound(root, actor.id, initial.messageId)
+            mkdirSync(group, { recursive: true })
+            const member: RoundPreviewMember = { directory: realpathSync.native(target.projectDir), project: target.scriptId,
+              card: target.storyboardId, key: target.key, episode: target.episode,
+              ...(target.pack === undefined ? {} : { pack: target.pack }) }
+            writeFileSync(join(group, basename(path)), JSON.stringify(member), { mode: 0o600 })
+          }
+          writeFileSync(path, 'prepared', { mode: 0o600 })
+          if (actor === agent && initial.board?.inquiry === 'quote' && initial.board.source === initial.messageId) quote = true
+        }
+      } catch { warnings.add('预览已保留；本机未能保存本轮预览回执。按原键只读核对原单与预览记录，不补写授权。') }
     }
+    return quote
   }
+}
+
+async function verifiedTrial(state: State, identity: string, target: VideoPaymentTarget, origin: NonNullable<State['board']>) {
+  const trial = target.checkedAction?.trial
+  if (!trial || target.checkedAction?.operation !== 'generate' || target.checkedAction.match?.owner !== identity
+    || !state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir) || !target.storyboardId
+    || !target.pack || !state.board || target.pack !== previewChoice(state.board.objects)?.pack) return false
+  const original = resolveBoard(origin, identity, target.scriptId, trial.rows)
+  const slice = original?.boundary.slices[0]
+  const priorId = original?.inventory[0]?.[(slice?.include[0] ?? 0) - 1]
+  const pack = previewChoice(origin.objects)?.pack
+  if (!priorId || !pack || slice?.episode !== target.episode || (target.pack === pack) !== (target.storyboardId === priorId)) return false
+  const root = trial.ledger.root
+  const { choiceRound, ...terms } = origin.terms
+  const instructions = choiceRound ? [origin, { ...origin, source: choiceRound, terms }] : [origin]
+  try {
+    let slot: string | undefined
+    for (const instruction of instructions) {
+      const file = contextPath(root, identity, instruction.source)
+      if (await readFile(file + '.pack', 'utf8') !== scopeWitness(trialState(state, instruction))
+        || await readFile(file, 'utf8') !== JSON.stringify(String(target.scriptId))) return false
+      const receipt = join(root, 'video-intent-projects', basename(file, '.json') + '.' + String(target.episode) + '.' + String(pack))
+      const entry = lstatSync(receipt, { throwIfNoEntry: false })
+      if (!entry) continue
+      if (!entry.isFile() || slot) return false
+      slot = receipt
+    }
+    if (!slot) return false
+    const [scriptId, storyboardId, key] = z.tuple([z.number(), z.number(), z.string().min(1)]).parse(JSON.parse(await readFile(slot, 'utf8')))
+    const prior = { projectDir: target.projectDir, scriptId, storyboardId, key, episode: target.episode, pack }
+    if (scriptId !== target.scriptId || storyboardId !== priorId || target.pack === pack && target.key !== key
+      || !await hasCurrentPreview(root, identity, prior)) return false
+    const record = await trial.ledger.find(key)
+    return record?.outcome === 'accepted' && !record.retained_video_reservation && record.method === 'storyboard_native_submit'
+      && record.script_id === scriptId && record.video_storyboard_id === storyboardId
+      && (target.pack === pack || await trial.current(prior))
+  } catch { return false }
 }
 
 /**
@@ -2351,11 +4018,28 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   signal = new AbortController().signal, chooseProject?: (labels: string[]) => Promise<string | undefined>,
   reportProjectCeiling?: (cents: number) => void): Promise<number | undefined> {
   signal.throwIfAborted()
+  const readFence = async (): Promise<CoordinatedVideoFence> => {
+    const reader = ctx.get('jubianCoordinatedVideoFence')
+    const fence = agent && reader ? await reader(agent, target, signal) : { kind: 'direct' as const }
+    if (fence.kind === 'blocked') throw new JubianError('INVALID_ARGUMENT', fence.reason
+      + ' 保留原预览、原键和原订单，主会话处理已有指令，无需用户重述。')
+    if (fence.kind === 'direct' && fence.sourceId && agent && projection) {
+      const state = projection.stateOf(agent.session)
+      if (state.messageId !== fence.sourceId || state.grantId !== fence.sourceId || state.scopeSourceId
+        || state.grant?.kind === 'episodes' && state.grant.priorRound || state.board?.terms.priorRound) {
+        throw new JubianError('INVALID_ARGUMENT', '当前真人输入未建立独立的新制作任务，仍需遵守原主会话派工及停改。保留原订单和原预览。')
+      }
+    }
+    return fence
+  }
+  const assignmentFence = await readFence()
   const permits = (state: State) => {
     if (!state.cwd
       || wrongRedirectedProject(state, target.scriptId)
+      || state.requireOriginalProject && !sameVideoProjectDirectory(state.cwd, target.projectDir)
       || (state.projectId !== null && state.projectId !== target.scriptId)
       || (state.excluded.length && (target.episode === null || state.excluded.includes(target.episode)))) return false
+    if (state.conditions) assertVideoConditions(state, target)
     if (state.boundary?.source === state.messageId) {
       if (state.board && (state.boundary.project !== target.scriptId || !target.checkedAction?.match)) return false
       const selection = state.boundary.slices.find(row => row.episode === target.episode)
@@ -2378,6 +4062,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       case 'storyboard': return scope.id === target.storyboardId
       case 'storyboards': return target.retryId === undefined && target.storyboardId !== undefined && scope.ids.includes(target.storyboardId)
       case 'episodes': return (scope.directory === undefined || sameVideoProjectDirectory(scope.directory, target.projectDir))
+        && (!scope.nativeTask || sameVideoProjectDirectory(state.cwd, target.projectDir))
         && (!scope.actionOnly && !scope.missingOnly || target.checkedAction?.source === state.messageId
           && (!scope.missingOnly || target.checkedAction.operation === 'fill_missing'))
         && (!scope.currentEpisodeCap || !!scope.episodeBudgetCents && !!target.providerEpisodeId
@@ -2396,6 +4081,14 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   }
   const pin = async (identity: string, state: State) => {
     if (!state.grantId) throw new Error('制作授权缺少原始用户消息。')
+    const match = target.checkedAction?.match
+    const directMember = state.board?.directPreviewGroup && match?.otherEpisodesOnly && target.storyboardId
+      && match.receiptCards?.includes(target.storyboardId)
+    if (state.board?.reviewPaths && (!target.previewPath || !directMember && !state.board.reviewPaths.includes(target.previewPath)
+      || match?.owner !== identity || !state.board.terms.priorRound
+      || !await hasCurrentPreview(ledgerRoot, identity, target, state.board.terms.priorRound))) {
+      throw new JubianError('INVALID_ARGUMENT', previewPresentationRequired)
+    }
     const shown = state.grant?.kind === 'prepared' ? state.grant.presented : undefined
     if (shown && persist && target.checkedAction?.source !== state.messageId) {
       throw new JubianError('INVALID_ARGUMENT', '请用实际卡片及原预览、原键和报价先核对 check_video_scope，再带回 actions。无需用户重说。')
@@ -2403,7 +4096,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     if (shown && state.grant?.kind === 'prepared' && (!target.previewPath || relative(shown.path, target.previewPath) !== ''
       || shown.episode !== undefined && shown.episode !== target.episode || shown.pack !== undefined && shown.pack !== target.pack
       || !state.cwd || !sameVideoProjectDirectory(state.cwd, target.projectDir)
-      || await readFile(actionPointer(ledgerRoot, identity), 'utf8').catch(() => null) !== scopeWitness(state)
+      || !matchesTaskRecord(await readFile(actionPointer(ledgerRoot, identity), 'utf8').catch(() => null), identity, state)
       || !await hasCurrentPreview(ledgerRoot, identity, target, state.grant.round))) {
       throw new JubianError('INVALID_ARGUMENT', previewPresentationRequired)
     }
@@ -2431,11 +4124,14 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       assertCompleteEpisode(target, target.reservedCards ?? [target.storyboardId])
     }
     const original = contextPath(ledgerRoot, identity, state.grantId)
-    if (state.boundary?.source === state.messageId) {
+    if (state.trialOrigin && (identity !== agent?.id || !await verifiedTrial(state, identity, target, state.trialOrigin))) {
+      throw new JubianError('INVALID_ARGUMENT', '无法核实同一项目、同集原卡的受理记录。请按原键查单，不换卡或重发。')
+    }
+    if (state.boundary?.source === state.messageId || isNativeTask(state)) {
       const record = await readFile(actionPointer(ledgerRoot, identity), 'utf8').catch((error: unknown) => {
         throw new ActionRecordError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'action_record_missing' : 'action_record_unreadable')
       })
-      if (record !== scopeWitness(state)) {
+      if (!matchesTaskRecord(record, identity, state)) {
         throw new ActionRecordError(record === '' ? 'action_record_inactive' : 'action_record_mismatch')
       }
     }
@@ -2482,16 +4178,33 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         }
       }
       if (await readFile(file, 'utf8').catch(() => null) !== 'prepared') throw new JubianError('INVALID_ARGUMENT',
-        '这张卡的当前预览不在用户本轮批准的预览清单中。请保留预览；用户可以直接指定需要提交的卡。')
-    }
-    const sourceId = state.scopeSourceId ?? state.boundary?.choiceRound
-    if (sourceId !== undefined) {
-      const sourceProject = await readFile(contextPath(ledgerRoot, identity, sourceId), 'utf8').catch(() => null)
-      if (sourceProject !== JSON.stringify(String(target.scriptId))) throw new JubianError('INVALID_ARGUMENT',
-        '不能核实前一条集数或起点与当前剧变项目相同。请在当前项目用一句话指定起始集和集数。')
+        '这张卡的当前预览不在用户本轮批准的可核实清单中。保留原键，只读核对原单、原清单和预览版本，不替换提交。')
     }
     const originalProject = await readFile(original, 'utf8').catch(() => null)
-    if (originalProject === null && (state.retainBoundGrant
+    const sourceId = state.scopeSourceId ?? state.boundary?.choiceRound
+    if (sourceId !== undefined) {
+      const prior = contextPath(ledgerRoot, identity, sourceId)
+      let absent = false
+      let sourceProject: string | null = null
+      try {
+        sourceProject = await readFile(prior, 'utf8')
+      } catch (error) {
+        absent = (error as NodeJS.ErrnoException).code === 'ENOENT'
+      }
+      const currentBinding = absent && originalProject === JSON.stringify(String(target.scriptId))
+        && identity === agent?.id && agent.session.header.origin !== 'subagent'
+        && independentBoardBinding(state, identity, target, sourceId)
+        && lstatSync(original, { throwIfNoEntry: false })?.isFile()
+        && !['', '.named-project', '.episode', '.children', '.roots', '.selection', '.project-ceiling', '.whole', '.preview', '.manifest']
+          .some(suffix => lstatSync(prior + suffix, { throwIfNoEntry: false }))
+        && !lstatSync(join(ledgerRoot, 'video-intent-projects', basename(prior)), { throwIfNoEntry: false })
+      if (sourceProject !== JSON.stringify(String(target.scriptId)) && !currentBinding) throw new JubianError('INVALID_ARGUMENT',
+        '不能核实前一条范围属于当前剧变项目。先按原键只读对账，并核对原会话的项目绑定。'
+        + '只有目标项目仍不明确时才请本人选择一次，不重问已知集数或费用；选择项目不等于批准付费。')
+    }
+    if (originalProject === null && state.board?.source === state.messageId && state.board.terms.title) {
+      await assertNamedVideoProject(ledgerRoot, identity, state, target)
+    } else if (originalProject === null && (state.retainBoundGrant || state.requireOriginalProject
       || state.grant?.kind === 'episodes' && state.grant.boundProjectRequired)) {
       throw new JubianError('INVALID_ARGUMENT', '无法核实原制作指令绑定的剧变项目。请在对应项目工作区确认项目后再提交。')
     }
@@ -2557,8 +4270,21 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
     }
     const approved = scopes()
     if (approved.length) {
+      const verifyReference = async (actor: Agent, state: State) => {
+        const sequence = state.boundary?.menuReferenceSeq
+        if (sequence === undefined) return
+        const service = ctx.get('jubianVideoSelection')
+        const choice = service?.selectionFor(actor.session)
+        if (actor !== agent || !choice || choice.modelId !== target.model?.modelId
+          || choice.platformId !== target.model.platformId || choice.resolution !== target.model.resolution
+          || !await service?.verifiedMenuReference(actor.session, sequence)) {
+          throw new JubianError('INVALID_ARGUMENT', '无法核实本次指代对应的原模型选择。保留预览和原单，不新增付费提交。')
+        }
+      }
       for (const { actor, state } of approved) {
-        if (state.grant?.kind === 'prepared' && state.grant.presented && actor !== agent) {
+        if (state.boundary?.menuReferenceSeq !== undefined) await verifyReference(actor, state)
+        if (actor !== agent && (state.board?.reviewPaths || state.boundaryPreviewGroup?.reviewPaths
+          || state.grant?.kind === 'prepared' && state.grant.presented)) {
           throw new JubianError('INVALID_ARGUMENT', previewPresentationRequired)
         }
         if (state.grant?.kind === 'episodes' && state.grant.serialDelivery && actor !== agent) {
@@ -2567,7 +4293,12 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
         await assertSerialEpisode(ctx, actor, state, target, signal)
         await pin(actor.id, state)
       }
+      for (const { actor, state } of approved) if (state.boundary?.menuReferenceSeq !== undefined) await verifyReference(actor, state)
       signal.throwIfAborted()
+      const freshFence = await readFence()
+      if (JSON.stringify(freshFence) !== JSON.stringify(assignmentFence)) {
+        throw new JubianError('INVALID_ARGUMENT', '本次派工或原任务已经变更，保留原预览及订单，按最新范围重新核对。')
+      }
       const current = scopes()
       if (approved.length === current.length && approved.every(({ actor, state }, index) =>
         actor === current[index]?.actor && state.messageId === current[index].state.messageId
@@ -2582,7 +4313,7 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
   }
   const currentIntent = agent && projection?.stateOf(agent.session)
   if (currentIntent?.pausedBudget) {
-    throw new JubianError('INVALID_ARGUMENT', '这批制作已暂停且有原预算限制。先只读核对原订单、已占用费用和原上限。不能将续做当成新预算，也不必重发固定口令。')
+    throw new JubianError('INVALID_ARGUMENT', '这批制作已暂停且有原预算限制。先只读核对原订单、已占用费用和原上限。不能将续做当成新预算，不重问、不新增付费。')
   }
   if (currentIntent && liveTerms(currentIntent)) {
     if (!target.checkedAction) throw new VideoActionsRequired()
@@ -2612,25 +4343,22 @@ export async function assertPaidVideoIntent(ctx: Context, projection: IntentRead
       if (target.episode === null) {
         throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务：无法从卡名核实集号。保留预览，先核对分镜卡及所属集数。这不是付费通道故障，不要反复重试或扩大范围。')
       }
-      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的集数，或用户已排除该集。保留预览，仅继续原范围内的工作，不要扩大范围或切换为无人值守。')
+      const reason = restricted.excluded.includes(target.episode) ? `第 ${target.episode} 集已排除` : `当前会话没有覆盖第 ${target.episode} 集`
+      throw new JubianError('INVALID_ARGUMENT', reason + '。保留预览，按原委托核对清单与排除项，不扩大范围。')
     }
     if (states.some(state => state.grant?.kind === 'episodes' && !includesPack(state.grant.pack, target.pack))) {
-      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖该分包，或无法核实卡名中的包号。保留预览，先核对集号、包号和原订单。可一次指定同集连续分包，无需逐包发送或改为整集。')
+      throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖该分包，或无法核实卡名中的包号。保留预览，先只读核对集号、包号和原订单，不改选或扩大为整集。')
     }
   }
-  const missingStart = currentIntent?.episodeCount
-  if (missingStart != null) throw new JubianError('INVALID_ARGUMENT',
-    `本次只做 ${missingStart} 集，尚未指定从哪一集开始。请在此项目会话告知“从第几集开始”；收到起点后按这个数量连续制作。已保留预览。`)
   if (currentIntent?.scopeNote?.kind === 'upscale_only' && currentIntent.scopeNote.source === currentIntent.messageId) {
     throw new JubianError('INVALID_ARGUMENT', existingVideoUpscaleGuidance)
   }
   if (currentIntent && wrongRedirectedProject(currentIntent, target.scriptId)) throw new VideoProjectRedirectMismatch()
   const feedback = compoundRepairScopeFeedback(ctx, projection, agent, target)
   if (feedback) throw new JubianError('INVALID_ARGUMENT', compoundRepairExplanation(feedback))
-  if (currentIntent?.interrupted && !currentIntent.clarify) {
-    throw new JubianError('INVALID_ARGUMENT', '最新消息没有覆盖这次付费提交，已停止沿用之前的制作范围。保留预览，尊重暂停或取消，不要重试。若用户希望继续，只需确认要生成的集数或分镜，不必逐卡发送或开启无人值守。')
-  }
-  throw new JubianError('INVALID_ARGUMENT', '当前会话没有覆盖这个视频任务的制作指令。Muse 在本地拦截了本次新增请求，不代表剧变账号缺权限。请核对原项目、集包、卡和预览，不要绕过检查、反复重试或建议开启无人值守。普通生成无需逐卡确认。')
+  const stopped = currentIntent?.interrupted && !currentIntent.clarify ? '已停止沿用之前的制作范围。' : ''
+  throw new JubianError('INVALID_ARGUMENT', 'Muse 本地核验没有覆盖这次付费提交，不代表平台拒单。'
+    + stopped + videoScopeGuidance(currentIntent).next)
 }
 
 function countedBatchHint(count: number): string {

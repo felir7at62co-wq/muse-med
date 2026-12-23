@@ -13,6 +13,7 @@
  */
 
 import { isAbsolute, relative, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { fileSha256 } from './cache.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { readVideoBans } from './video.ts'
@@ -491,13 +492,18 @@ export interface VerifyInput {
   readonly subtitleSrt: string
 }
 
+type CurrentLayout = {
+  readonly input: Parameters<typeof measureSubtitleLayout>[0]
+  readonly result: Awaited<ReturnType<typeof measureSubtitleLayout>>
+}
+
 /**
  * Check one delivered file against its timeline and its subtitle.
  * @param input - The resolved call.
  * @returns The canonical result; every failed check carries its own Chinese repair instruction.
  * @throws {Error} When the delivered file cannot be probed or a detection pass fails.
  */
-export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderReport> {
+export async function verifyEpisode(input: VerifyInput & { readonly currentLayout?: CurrentLayout }): Promise<DramaRenderReport> {
   const timeline = await readTimeline(input.timelinePath, input.settings.enforceSubtitleVisual)
   const policy = await resolveDeliveryPolicy(
     input.project, timeline.delivery, input.settings.defaultSubtitleVisual, input.settings.enforceSubtitleVisual,
@@ -509,11 +515,12 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
   const black = await detectBlackSegments(input.toolkit, input.output, media.durationSeconds)
   const silence = await detectSilenceSegments(input.toolkit, input.output, media.durationSeconds)
   const cues = await readSubtitleCues(input.subtitleSrt)
-  const layout = policy.delivery.subtitle_visual?.schema_version === 1
-    ? await measureSubtitleLayout({ toolkit: input.toolkit,
-      settings: deliveryRenderSettings(input.settings, policy.delivery), delivery: policy.delivery,
-      cues, directory: episodePaths(input.project, input.episode).cacheDir })
-    : undefined
+  const current = input.currentLayout
+  const layoutInput = { toolkit: input.toolkit, settings: deliveryRenderSettings(input.settings, policy.delivery),
+    delivery: policy.delivery, cues, directory: episodePaths(input.project, input.episode).cacheDir }
+  const layout = policy.delivery.subtitle_visual?.schema_version !== 1 ? undefined
+    : current?.input.toolkit === input.toolkit && isDeepStrictEqual(current.input, layoutInput)
+      ? current.result : await measureSubtitleLayout(layoutInput)
   const checks: RenderCheck[] = [
     ...(layout === undefined ? [] : subtitleVisualChecks(layout.report)),
     ...deliveryChecks(media, expectedDurationSeconds, policy.delivery),

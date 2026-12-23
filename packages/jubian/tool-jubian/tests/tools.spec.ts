@@ -447,6 +447,23 @@ describe('tool-jubian registration', () => {
     expect(storyboard?.description.includes('不得用终端、脚本、浏览器或供应商 API 代交')).toBe(enabled)
   })
 
+  it('explains the four-card batch envelope and stops before dispatch on missing fields', async () => {
+    const dispatch = vi.spyOn(Methods, 'storyboardMethod').mockRejectedValue(new Error('unexpected dispatch'))
+    onTestFinished(() => { dispatch.mockRestore() })
+    const { registered, root } = await mount()
+    const storyboard = registered.find(tool => tool.name === 'jubian_storyboard')!
+    const storyboards = Array.from({ length: 4 }, (_, index) => ({
+      idempotency_key: `part-${index}`, body_path: join(root, `part-${index}.json`),
+    }))
+    for (const [missing, fields] of [['script_id', { storyboards }], ['storyboards', { script_id: 2708 }]] as const) {
+      const result = storyboard.execute({ method: 'create_batch', ...fields }, {})
+      await expect(result).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(result).rejects.toThrow(new RegExp(`requires ${missing}.*当前选定项目.*完整分集.*原卡.*原键.*路径.*暂停`))
+    }
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(storyboard.description).toContain('create_batch 顶层必填 script_id 和 storyboards')
+  })
+
   it('keeps a video budget refusal actionable without routing to another submission', async () => {
     const method = vi.spyOn(Methods, 'storyboardMethod').mockRejectedValue(new JubianError('BUDGET_EXCEEDED', '项目额度不足。'))
     onTestFinished(() => { method.mockRestore() })

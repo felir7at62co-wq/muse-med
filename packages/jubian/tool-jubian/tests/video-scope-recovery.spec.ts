@@ -1,5 +1,14 @@
 import { expect, it } from 'vitest'
 import { videoScopeRecovery } from '../src/video-scope-recovery.ts'
+import { videoActionArgument } from '../src/video-actions.ts'
+
+it('separates fresh proposals from submission receipts', () => {
+  const fields = videoActionArgument.properties
+  for (const field of [fields.target_refs, fields.evidence_refs, fields.checked_ref]) {
+    expect(field.description).toContain('新目标预检不传')
+  }
+  expect(videoActionArgument.description).toContain('同一目标提交时原样回传核准的 actions')
+})
 
 it('carries native object and restriction evidence, not a new approval', () => {
   const objects = [{ unit: 'episode' as const, values: [11], negative: false }, { unit: 'pack' as const, values: [2], negative: true }]
@@ -13,6 +22,10 @@ it('carries native object and restriction evidence, not a new approval', () => {
     recognized: { actions: [1], restrictions: [1], coordinates: objects.map(object => ({ clause: 1, ...object })) },
     clarification: 'none_from_this_result', paid_provider_decision: 'not_requested',
   })
+  expect(result.next).toContain('保留停做、排除和交接条件')
+  expect(result.next).toContain('不要求删条件、照抄或重发')
+  expect(result.next).toContain('同一阻塞不再问')
+  expect(result.next).toContain('暂缓该项')
 })
 
 it.each([

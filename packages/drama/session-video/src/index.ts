@@ -2,6 +2,7 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
+import { relative } from 'node:path'
 import { z } from 'zod'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -128,6 +129,7 @@ export default class SessionVideo extends TypertRemoteService {
   private readonly streams = new Set<AbortController>()
   private readonly analyses = new Map<string, { value: SessionVideoAnalysis; fileVersion: FsVersion }>()
   private readonly downloads = new Map<string, { version: string; attachment: FileAttachmentRef }>()
+  private readonly verifiedDownloads = new Map<string, boolean>()
   private detecting = 0
 
   /**
@@ -150,7 +152,7 @@ export default class SessionVideo extends TypertRemoteService {
 
   protected async [Service.init](): Promise<void> {
     // Fold limits affect persisted state; each configuration must replay incompatible checkpoints.
-    const stateVersion = Number.parseInt(digest(JSON.stringify([4, this.config.maxSources, this.config.maxResultBytes])).slice(0, 12), 16)
+    const stateVersion = Number.parseInt(digest(JSON.stringify([6, this.config.maxSources, this.config.maxResultBytes])).slice(0, 12), 16)
     this.sources = await this.ctx.sessionProjections.register({ key: 'sessionVideoSources', stateVersion,
       stateSchema: sourceStateSchema, init: () => ({ sources: [], calls: [], complete: true, issues: [] }),
       apply: (state, event) => foldVideoSources(state, event, this.config) })
@@ -468,8 +470,12 @@ export default class SessionVideo extends TypertRemoteService {
     const production = state.productionBySource?.[candidate.key]
     let source: SessionVideoSource = { id, label: candidate.label, origin: candidate.origin, path: candidate.path,
       eventSeq: candidate.eventSeq, presentedIndex: candidate.presentedIndex, callId: candidate.callId, remoteUrl: candidate.remoteUrl,
-      status: 'missing', version: null, playbackUrl: null, issue: null, ...(production === undefined ? {} : { production }) }
+      status: 'missing', version: null, playbackUrl: null, issue: null,
+      ...(production === undefined || candidate.nativeDownload !== undefined ? {} : { production }) }
     let path = candidate.path
+    if (candidate.nativeDownload !== undefined) {
+      path = path === null ? null : this.ctx.fs.processPathFromHostPath(path) ?? null
+    }
     let downloadedIdentity: string | null = null
     if (candidate.attachment !== null) {
       const hostPath = this.ctx.attachments.fileHostPath({ ...candidate.attachment,
@@ -497,6 +503,12 @@ export default class SessionVideo extends TypertRemoteService {
         return { source: { ...source, status: 'missing', issue: 'Recorded video file is missing' }, target: null, fileVersion: null }
       }
       if (info.size === undefined || info.size > this.config.maxSourceBytes) return { source: { ...source, status: 'unsupported', issue: 'Recorded video exceeds the configured byte limit' }, target: null, fileVersion: null }
+      if (candidate.nativeDownload !== undefined) {
+        if (!await this.verifyNativeDownload(candidate.nativeDownload, path, target, info.size, info.version, signal)) {
+          return { source: { ...source, status: 'unsupported', issue: 'Downloaded video no longer matches its recorded receipt' }, target: null, fileVersion: null }
+        }
+        if (production !== undefined) source = { ...source, production }
+      }
       const version = downloadedIdentity === null ? info.version : `${downloadedIdentity}:${info.version}`
       const binding = state.bindings?.[candidate.key]
       if (binding?.sourceVersion === version) source = { ...source, production: binding.production }
@@ -506,6 +518,34 @@ export default class SessionVideo extends TypertRemoteService {
       signal.throwIfAborted()
       return { source: { ...source, issue: error instanceof Error ? error.message : 'Recorded video is unreadable' }, target: null, fileVersion: null }
     }
+  }
+
+  private async verifyNativeDownload(download: NonNullable<VideoCandidate['nativeDownload']>, path: string,
+    target: FsTarget, size: number, version: FsVersion, signal: AbortSignal): Promise<boolean> {
+    const rootPath = this.ctx.fs.processPathFromHostPath(download.output_root)
+    if (rootPath === undefined || size !== download.bytes || relative(path, this.ctx.fs.processPath(target)) !== '') return false
+    const root = await this.ctx.fs.resolve(rootPath, { signal })
+    if (relative(rootPath, this.ctx.fs.processPath(root)) !== '' || !this.ctx.fs.contains(root, target)
+      || (await this.ctx.fs.lstat(rootPath, undefined, signal))?.type !== 'directory'
+      || (await this.ctx.fs.lstat(path, undefined, signal))?.type !== 'file') return false
+    const key = JSON.stringify([target.targetKey, version, download.sha256])
+    const cached = this.verifiedDownloads.get(key)
+    if (cached !== undefined) return cached
+    const hash = createHash('sha256')
+    for (let offset = 0; offset < size;) {
+      signal.throwIfAborted()
+      const length = Math.min(4 * 1024 * 1024, size - offset)
+      const bytes = await this.ctx.fs.readByteRange(target, { offset, length }, signal)
+      if (bytes.byteLength !== length) return false
+      hash.update(bytes)
+      offset += length
+    }
+    const current = await this.ctx.fs.stat(target, signal)
+    if (current?.version !== version) return false
+    const valid = `sha256:${hash.digest('hex')}` === download.sha256
+    this.verifiedDownloads.set(key, valid)
+    trimCache(this.verifiedDownloads, this.config.maxCachedAnalyses)
+    return valid
   }
 
   private tracked<T>(run: () => Promise<T>): Promise<T> {

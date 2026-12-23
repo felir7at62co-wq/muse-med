@@ -2,7 +2,7 @@ import { expect, it, vi } from 'vitest'
 import * as Inventory from '../src/ordered-cards.ts'
 import { namedVideoPack } from '../src/native.ts'
 import { assignedOrder, boardContext, boardEvidence, boardMention, boardRequest, nextBoardOrder, reconciledOrder, reduceBatch,
-  resolveBoard, splitAssignments } from '../src/board-intent.ts'
+  protectedEpisodeOrder, resolveBoard, resolveCollectionMembership, splitAssignments, wholeMenuBoardRequest } from '../src/board-intent.ts'
 import { preparedSelection } from '../src/operator-boundary.ts'
 
 type Request = ReturnType<typeof boardEvidence.parse>
@@ -21,6 +21,23 @@ const request = (...points: Point[]): Request => boardEvidence.parse({
   source: 'now', mode: 'execute', terms: { missing: false }, objects: { points, counts: [] },
 })
 const resolve = (evidence: Request, inventory = rows) => resolveBoard(evidence, 'owner', 15, inventory)
+
+it('binds the explicitly filmed whole storyboard collection to the verified menu round', () => {
+  const menu = { modelId: 'happywan', resolution: '480p', label: boardContext.modelLabel,
+    reference: { seq: 10, read: boardContext.menuModelReference, style: (clause: string) => boardContext.retainedStyle.test(clause) } }
+  const order = wholeMenuBoardRequest('老样子,按选好的模型开拍第8集全部分镜', 'now', menu)
+  expect(order).toMatchObject({ completeInput: true, mode: 'execute', terms: { selectedModel: true, modelId: 'happywan',
+    resolution: '480p', menuReferenceSeq: 10 }, objects: { points: [{ unit: 'episode', values: [8], whole: true }] } })
+  expect(resolve(order!)?.inventory).toEqual([[803, 801, 802]])
+  expect(resolve(order!)?.completeInput).toBe(true)
+  expect(wholeMenuBoardRequest('按选好的模型开拍第8集全部分镜', 'now', undefined)).toBeUndefined()
+  for (const instruction of ['第8集全部分镜', '制作第8集全部分镜', '生成第8集全部分镜', '先写第8集全部分镜',
+    '第8集全部分镜开拍吗?', '先看第8集全部分镜', '第8集全部分镜不拍', '开拍第8集全部分镜中的第1包',
+    '开拍第8集全部分镜,先报价再定', '开拍第8集全部分镜,第12集暂缓', '开拍第8集和第12集全部分镜',
+    '开拍第8集全部分镜,换模型', '开拍第8集全部分镜,拍完再决定是否生成']) {
+    expect(wholeMenuBoardRequest('按选好的模型' + instruction, 'now', menu), instruction).toBeUndefined()
+  }
+})
 
 it('binds labels to current ordinals, without assuming the provider page is sorted', () => {
   const reversed = rows.toReversed()
@@ -122,6 +139,60 @@ it('preserves prior spending and rejects excluded, stale or incompatible follow-
 })
 
 const parse = (input: string) => boardRequest(input, 'current', { round: 'old' })
+
+it.each([
+  ['剪辑我来;第2集 视频你接手。', 'episode', undefined],
+  ['按现有卡给我出视频。第2集我来审核', 'episode', undefined],
+  ['第2集第1包!请把这包的文字分镜制成动态影像', 'pack', undefined],
+  ['第2集视频你接手,上限5元,剪辑我来', 'episode', 500],
+] as const)('keeps the prepared scope and costs across role clauses: %s', (input, unit, ceiling) => {
+  const order = protectedEpisodeOrder(input, 'current', 'initial', true, true, 'prepared')?.order
+  expect(order?.mode).toBe('execute')
+  expect(order?.terms.priorRound).toBe('prepared')
+  expect(order?.terms.ceiling).toBe(ceiling)
+  expect(order?.objects.points[0]?.values).toEqual([2])
+  expect(order?.objects.points.at(-1)?.unit).toBe(unit)
+})
+
+it('verifies tied handover cards by full episode membership without inferring positions', () => {
+  const inventory = [2, 3].flatMap(number => [2, 1].map(label => ({ ...card(number, label, 0), prompt: 'shot' })))
+  const plan = (text: string) => protectedEpisodeOrder(text, 'current', 'initial', true, true)?.order
+  const work = '这部剧第2到3集,按交接文档接着出视频'
+  const keep = ',原分镜卡都建好了,不用再建'
+  const order = plan(work + keep)
+  expect(order).toBeDefined()
+  if (!order) return
+  const groups = resolveCollectionMembership(order, 15, inventory)
+  expect(plan(work + ',原分镜卡都建好了,不要重复建')?.objects).toEqual(order.objects)
+  for (const input of [work, work + ',原分镜卡都建好了']) {
+    expect(boardRequest(input, 'current', { round: null })?.nonpositionalCollection).toBe(true)
+  }
+  expect(groups?.map(group => Object.keys(group.labels))).toEqual([['201', '202'], ['301', '302']])
+  expect(resolveCollectionMembership(order, 15, inventory.slice(1))).toBeUndefined()
+  expect(resolveCollectionMembership(order, 15, inventory.map(row => ({ ...row, storyboardName: `EP${row.episodeCount}-P1` }))))
+    .toBeUndefined()
+  for (const command of ['第2集生成最后一包视频', '只生成第2集第1包视频', work + ',先暂停', work + ',视频交给同事做',
+    work + ',费用上限1元', work + ',先等我审核', work + ',只生成第一张']) {
+    expect(plan(command + keep)?.nonpositionalCollection).not.toBe(true)
+  }
+})
+
+it('binds an omitted rebuild object only to the adjacent existing storyboard inventory', () => {
+  const request = '这部剧第2到4集,按交接文档接着出视频'
+  const existing = '原分镜卡都建好了'
+  const resolve = (text: string) => protectedEpisodeOrder(text, 'current', 'initial', true, true)?.order
+  expect(resolve(request + ';' + existing + ',不用再建')?.objects.points[0]?.values).toEqual([2, 3, 4])
+  expect(resolve(existing + ';不用再建。请生成第 2 集视频。')?.objects.points[0]?.values).toEqual([2])
+  for (const tail of ['不用再建', '视频都建好了,不用再建', existing + ',不用再建视频', existing + ',不用再建,先不要生成']) {
+    expect(resolve(request + ',' + tail)?.mode).not.toBe('execute')
+  }
+})
+
+it.each(['第2集视频你接手,剪辑我来,先让我看完再做', '第2集我来审核,按现有卡等我确认后出视频',
+  '第2集第1包,把另一包的分镜制成视频', '第2集视频我接手,剪辑你来', '第2集视频你接手,剪辑我来,先做第3集',
+])('preserves unresolved conditions and ownership: %s', (input) => {
+  expect(protectedEpisodeOrder(input, 'current', 'initial', true, true, 'prepared')?.order?.mode).not.toBe('execute')
+})
 
 it('checks shorthand against the native text and brackets against the actual physical order', () => {
   const paired = '生成12的1包和15的2包视频'

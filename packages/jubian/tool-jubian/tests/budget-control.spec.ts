@@ -38,7 +38,7 @@ it('keeps an episode description on an exact-source upscale allowance separate f
   const approved = user('项目2708第11集高清专项预算100元，来源任务 [101,102]')
   expect(budgetApproval([approved], 'session-1', 2708, 10000, true, [101, 102])).toMatchObject({ kind: 'user-message' })
   expect(() => budgetApproval([approved], 'session-1', 2708, 10000, true)).toThrow('ask_user_question')
-  expect(() => budgetApproval([approved], 'session-1', 2708, 10000, true, [101, 103])).toThrow('ask_user_question')
+  expect(() => budgetApproval([approved], 'session-1', 2708, 10000, true, [101, 103])).toThrow('同项目原片和原单')
 })
 
 it.each(['项目2708每集预算上限是多少？', '项目2708第11集预算上限是多少？', '项目2708本集预算上限是多少？',

@@ -15,7 +15,7 @@ const messages = {
   MALFORMED_RESPONSE: 'Muse could not parse the model response. Check previous tool results before continuing.',
   CONTENT_FILTER: 'Upstream content safety refused this request. Repeating the same request will not resolve the refusal.',
   SERVER: 'Upstream model service failed. Please retry later.',
-  TIMEOUT: 'Upstream model request timed out. Please retry later.',
+  TIMEOUT: 'Model request timed out. Check the status of any existing video tasks before continuing.',
   TRANSPORT: 'Upstream model connection interrupted. Please retry later.',
   STREAM_CLOSED: 'Upstream model stream ended before completion. Please retry later.',
   EMPTY_RESPONSE: 'Upstream model returned no content. Please retry later.',

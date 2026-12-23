@@ -9,7 +9,7 @@
  * process-local activation arrives through the injected activation hook.
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import type { GoalActivation, GoalSnapshot, GoalWait } from '@deepseek-ai/dsh-goal/client'
 import {
   IconCheckOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular, IconGoalOutlineRegular,
@@ -23,6 +23,8 @@ import css from './GoalBar.module.css'
 export interface GoalBarProps extends GoalBarActions {
   /** Current goal snapshot; undefined = capability absent or loading, null = no goal set. */
   goal: GoalSnapshot | null | undefined
+  /** Admitted rounds in the durable goal projection. */
+  roundsStarted?: number
   /** Process-local continuation activation; absent while the live read is pending. */
   activation?: GoalActivation
   /** Durable continuation deferral; the goal remains active while waiting. */
@@ -42,13 +44,14 @@ function activeLabel(activation: GoalActivation | undefined, t: TranslateNS<'goa
   return t(PHASE_LABELS.active)
 }
 
-export function GoalBar({ goal, activation, wait, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
+export function GoalBar({ goal, roundsStarted, activation, wait, onEdit, onPause, onResume, onClear, t }: GoalBarProps & PropsLocale<'goal'>) {
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState('')
   const [pending, setPending] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
   const [clearedGoalId, setClearedGoalId] = useState<GoalSnapshot['id'] | null>(null)
   const pendingRef = useRef(false)
+  const roundLimitHintId = useId()
 
   // A new goal identity (cleared/completed/replaced externally) invalidates the local edit
   // state: without the reset a surviving draft's Enter would write over the NEW goal.
@@ -129,12 +132,16 @@ export function GoalBar({ goal, activation, wait, onEdit, onPause, onResume, onC
     )
   }
 
-  const title = goal.phase === 'blocked' ? goal.blockedReason?.message : wait?.message
+  const atRoundLimit = roundsStarted !== undefined && roundsStarted >= goal.maxGoalRounds
+  const blocker = goal.phase === 'blocked' ? goal.blockedReason : undefined
+  const title = goal.phase !== 'blocked' ? wait?.message
+    : blocker?.code === 'round-limit' && roundsStarted !== undefined && !atRoundLimit ? undefined : blocker?.message
   const label = goal.phase === 'active'
     ? wait !== undefined && activation === 'armed' ? t('phase.waiting') : activeLabel(activation, t)
     : t(PHASE_LABELS[goal.phase])
   const resume = goal.phase !== 'active' || activation === 'disarmed' || wait !== undefined
   const toggleLabel = t(resume ? 'action.resume' : 'action.pause')
+  const resumeAtLimit = resume && atRoundLimit
   return (
     <div className={css.dock} data-goal-bar>
       <div className={css.bar} title={title}>
@@ -171,15 +178,19 @@ export function GoalBar({ goal, activation, wait, onEdit, onPause, onResume, onC
             <button
               type="button"
               className={css.iconBtn}
-              disabled={pending || (!resume && activation === undefined)}
+              disabled={pending || resumeAtLimit || (!resume && activation === undefined)}
               onClick={() => { void runAction(resume ? onResume : onPause) }}
               aria-label={toggleLabel}
+              aria-describedby={resumeAtLimit ? roundLimitHintId : undefined}
             >
               {resume ? <IconPlayOutlineRegular size={14} /> : <IconPauseOutlineRegular size={14} />}
             </button>
           </Tooltip>
         </div>
       </div>
+      {resumeAtLimit && <p id={roundLimitHintId} className={css.roundLimitHint} role="status">
+        {t('roundLimit.reached', { used: roundsStarted, limit: goal.maxGoalRounds })}
+      </p>}
     </div>
   )
 }
@@ -205,6 +216,7 @@ export function GoalDock({
   return (
     <GoalBar
       goal={goal}
+      {...projection == null ? {} : { roundsStarted: projection.roundsStarted }}
       {...projection?.wait === undefined ? {} : { wait: projection.wait }}
       {...activation === undefined ? {} : { activation }}
       onEdit={onEdit}

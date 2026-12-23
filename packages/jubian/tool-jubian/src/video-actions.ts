@@ -1,5 +1,5 @@
 /** A checked action selects frozen cards. It cannot confer authority on an agent. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { JubianError, type BudgetDecision, type JubianLedger } from '@deepseek-ai/dsh-jubian'
@@ -9,6 +9,7 @@ import type { BoardMatch } from './board-intent.ts'
 import { previewEpisode, type FrozenBatchItem } from './native.ts'
 import { operatorBoundary, type operatorEvidence } from './operator-boundary.ts'
 import { estimatedCostReservation } from './write.ts'
+import { checkedQuote, VideoQuoteMismatch, type CheckVideoQuote } from './video-quote.ts'
 import { assertProposalExposure } from './request-exposure.ts'
 
 const id = z.number().int().positive()
@@ -26,23 +27,67 @@ const proposal = z.strictObject({
 /** Model-facing proposal; only native scope checks decide whether these cards can be submitted. */
 export const videoActionArgument = {
   type: 'object', additionalProperties: false,
-  description: 'check_video_scope：按用户意图提出动作和实际卡 ID 子集，同时传原预览、原键、逐卡估价与依据。按返回的 actions 和选中原预览提交；改意、换卡、改价或恢复先重新核对。提案不是授权。',
+  description: 'check_video_scope 只读预检。按本人委托传本次操作、项目和真实卡 ID，保留排除项、限额、原预览、原键、逐卡报价与依据。新目标不复制上次回执。仅同一目标提交时原样回传核准的 actions 和选中原预览。改意、换卡、改价或恢复先重新核对。提案不是授权。',
   properties: {
     operation: { type: 'string', enum: ['generate', 'fill_missing'], required: true, description: '生成或只补无原单的缺项。' },
     script_id: { type: 'integer', required: true, description: '原预览所属剧变项目。' },
     include: { type: 'array', items: { type: 'integer' }, required: true, description: '要执行的真实分镜卡 ID，不是序号、镜号或包号。' },
     exclude: { type: 'array', items: { type: 'integer' }, description: '从候选中排除的分镜卡 ID。' },
     target_refs: { type: 'array', items: { type: 'integer' },
-      description: '由宿主按 include 顺序签回的原任务目标序号。首次不填，重检和提交原样带回，不可用卡号或包号代替。' },
+      description: '宿主按 include 顺序返回的目标序号。首次或新目标预检不传，不用卡号或包号代替。' },
     evidence_refs: { type: 'array', items: { type: 'string' },
-      description: '可选，按选中原预览顺序关联 evidence：事件ID#动作分句号:对象分句号（上轮用 prior），从1开始。首次可省略，提交原样带回，不能用引用解除限制。' },
+      description: '宿主按选中原预览顺序返回的用户指令证据。首次或新目标预检不传，不自行编写或用引用解除限制。' },
     max_cents: { type: 'integer', description: '可选：本组新增报价合计的额外上限（人民币分），不能提高用户或项目限额。' },
-    checked_ref: { type: 'string', description: '提交时原样携带检查结果，不自填。' },
+    checked_ref: { type: 'string', description: '仅用于对应提交。首次或新目标预检不传，不自填。' },
   },
 } as const
 
+const staleReference = '新目标预检不传旧引用 target_refs、evidence_refs、checked_ref。仅按当前委托修正提案，不改目标、排除项、报价、限额或原键，不要求用户重发。'
+
 function invalid(detail: string): never {
   throw new JubianError('INVALID_ARGUMENT', detail + ' 请保留原键，先查原单，再按当前指令和原预览重新核对 check_video_scope。')
+}
+
+export function videoOrderContext(path: string) {
+  let pending: Promise<void> | undefined
+  const read = async () => {
+    const write = pending
+    let value: string | undefined
+    try {
+      await write
+      value = await readFile(path, 'utf8').catch((error: unknown) => {
+        if (!write && error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
+        throw error
+      })
+    } catch {
+      return invalid('结算配置变更记录无法核实。')
+    }
+    if (pending !== write || value !== undefined && !z.uuid().safeParse(value).success) {
+      invalid('结算配置记录已变动或无法核实。')
+    }
+    return value
+  }
+  return {
+    read,
+    invalidate() {
+      const next = randomUUID()
+      const previous = pending ?? Promise.resolve()
+      pending = previous.catch(() => undefined).then(() => writeFileAtomic(path, next, { mode: 0o600, dirMode: 0o700 }))
+      return pending
+    },
+    async assertCurrent(previous: string | undefined) {
+      const observed = pending
+      const current = await read()
+      if (observed !== pending || current !== previous) invalid('结算配置已更新，旧付费预检已失效。')
+    },
+  }
+}
+
+/** A rejected reference with a proposal for a fresh read-only check, never a receipt. */
+export class VideoActionRecheck extends JubianError {
+  constructor(detail: string, readonly recheck: Omit<z.infer<typeof proposal>, 'target_refs' | 'evidence_refs' | 'checked_ref'>) {
+    super('INVALID_ARGUMENT', detail + ' 保留原键，先查原单，不重投。')
+  }
 }
 
 /** An otherwise valid selection lacks a per-card price or its basis. */
@@ -65,6 +110,7 @@ function previewOrientation(raw: unknown) {
 }
 
 interface CheckedVideoPlan {
+  checkQuote?: CheckVideoQuote
   selected: FrozenBatchItem[]
   actions: z.infer<typeof proposal> & { checked_ref: string }
   match?: BoardMatch
@@ -101,7 +147,8 @@ function locateActions(evidence: z.infer<typeof operatorEvidence>, boundary: z.i
  */
 export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[], source: readonly [string, string], submitting: boolean,
   loadOccupied: (included: FrozenBatchItem[]) => Promise<ReadonlySet<number>>,
-  boundary?: z.infer<typeof operatorBoundary>, evidence?: z.infer<typeof operatorEvidence>, match?: BoardMatch): Promise<CheckedVideoPlan> {
+  boundary?: z.infer<typeof operatorBoundary>, evidence?: z.infer<typeof operatorEvidence>, match?: BoardMatch,
+  orderContext?: string): Promise<CheckedVideoPlan> {
   const parsed = proposal.safeParse(raw)
   if (!parsed.success) invalid('操作提案字段不完整或不支持。')
   const { operation, script_id, include, exclude = [], max_cents, checked_ref } = parsed.data
@@ -112,6 +159,12 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
       || !submitting && blocked.has(preview.storyboardId)))
     || cards.filter(({ preview }) => requested.has(preview.storyboardId)).length !== requested.size) {
     invalid('提案项目、目标、排除项与原预览不一致，不猜测卡号。')
+  }
+  if (match?.completeInput && !submitting) {
+    const [episode, extra] = match.inventory
+    if (!episode || extra || requested.size !== episode.length || episode.some(card => !requested.has(card))) {
+      invalid('整集已建分镜与提案不一致。请先按本集原卡完整核对，再按原单只补缺项。')
+    }
   }
   const included = cards.filter(({ preview }) => requested.has(preview.storyboardId))
   const occupied = operation === 'fill_missing' && !submitting ? await loadOccupied(included) : new Set<number>()
@@ -129,12 +182,25 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     return scope.slices.findIndex(row => row.episode === episode) + 1
   })
   if (parsed.data.target_refs && JSON.stringify(parsed.data.target_refs) !== JSON.stringify(refs)) {
-    invalid('所引用的目标与当前任务或分镜顺序不一致。请核对当前会话的原始选择。')
+    const detail = '所引用的目标与当前任务或分镜顺序不一致。' + staleReference
+    const prior = parsed.data.target_refs
+    const [card] = cards
+    if (!submitting && !checked_ref && operation === 'generate' && card && cards.length === 1 && prior.length === 1
+      && scope?.source === source[1] && evidence?.source === source[1] && !evidence.missing.length
+      && refs?.[0] && locateActions(evidence, scope, refs) && parsed.data.evidence_refs
+      && JSON.stringify(parsed.data.evidence_refs) === JSON.stringify(locateActions(evidence, scope, prior))) {
+      const price = estimatedCostReservation(card)
+      if (price && (max_cents === undefined || budgetCents(price.amount) <= max_cents)) {
+        const { target_refs: _targets, evidence_refs: _links, checked_ref: _receipt, ...recheck } = parsed.data
+        throw new VideoActionRecheck(detail, recheck)
+      }
+    }
+    invalid(detail)
   }
   const links = refs && evidence?.source === source[1] && (derived || !evidence.missing.length)
     ? locateActions(evidence, scope, refs) : undefined
   if (parsed.data.evidence_refs && JSON.stringify(parsed.data.evidence_refs) !== JSON.stringify(links)) {
-    invalid('动作与对象没有对应当前用户事件，不能用旧引用或局部原话代替本轮要求。')
+    invalid('动作与对象没有对应当前用户事件，不能用旧引用或局部原话代替本轮要求。' + staleReference)
   }
   let total = 0
   const facts = selected.map((item) => {
@@ -155,11 +221,29 @@ export async function checkedVideoActions(raw: unknown, cards: FrozenBatchItem[]
     ...(links ? { evidence_refs: links } : {}),
     ...(max_cents === undefined ? {} : { max_cents }) }
   const fingerprint = createHash('sha256').update(JSON.stringify([source, binding, facts, scope,
-    ...(match ? [match.inventory] : [])])).digest('hex')
+    ...(match ? [match.inventory] : []), ...(match?.placeholders ? [match.placeholders] : []),
+    ...(match?.collection ? [match.collection] : []),
+    ...(orderContext === undefined ? [] : [{ orderContext }])])).digest('hex')
   if (submitting && !checked_ref || checked_ref && checked_ref !== fingerprint) {
-    invalid('提案未核对或用户任务、卡片、顺序、原键、报价已变动。')
+    const changed = orderContext === undefined ? '' : '结算配置或提案已变动，先免费重新核对。'
+    invalid(changed + '提案未核对或用户任务、卡片、顺序、原键、报价已变动。' + staleReference)
   }
-  return { selected, actions: { ...binding, checked_ref: fingerprint }, ...(match ? { match } : {}) }
+  let checkQuote: CheckVideoQuote | undefined
+  if (match?.priceLink !== undefined) checkQuote = checkedQuote(match.priceLink, match.receiptCards, selected)
+  else if (match?.completeInput && match.boundary.menuReferenceSeq !== undefined) {
+    const quotes = new Map<string, number>()
+    for (const item of selected) {
+      const quote = estimatedCostReservation(item)
+      if (!quote) throw new VideoEstimateRequired()
+      quotes.set(item.idempotency_key, budgetCents(quote.amount))
+    }
+    checkQuote = (key, current) => {
+      if (!current || quotes.get(key) !== current.cents) {
+        throw new VideoQuoteMismatch('INVALID_ARGUMENT', '整集原卡的当前目录估价与本次提案不一致。保留原键，先免费核对同规格报价。')
+      }
+    }
+  }
+  return { selected, actions: { ...binding, checked_ref: fingerprint }, ...(match ? { match } : {}), ...(checkQuote ? { checkQuote } : {}) }
 }
 
 /**

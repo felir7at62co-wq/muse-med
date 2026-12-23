@@ -61,6 +61,27 @@ async function fixture(defaultModel?: { modelId: string; platformId: string; res
     setBoard(value: Record<string, unknown>) { board = value } }
 }
 
+it('records same-revision menu provenance without republishing the selected model', async () => {
+  const { ctx, agent, service } = await fixture()
+  const choice = (await service.catalogue())[0]!
+  const changed = vi.fn()
+  const unsubscribe = ctx.sessionProjections.onChanged((session, key, value) => {
+    if (session === agent.session && key === 'jubianVideoSelection') changed(value)
+  })
+  try {
+    const selected = await service.select(agent, choice.key, 0)
+    const published = service.current(agent)
+    expect(changed).toHaveBeenCalledTimes(1)
+    changed.mockClear()
+    agent.session.append('jubian/video-selection', { selection: { ...selected }, menuSession: agent.id })
+    expect(service.current(agent)).toBe(published)
+    expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection).toMatchObject({
+      ver: 2, val: { selection: selected, menuSession: agent.id },
+    })
+    expect(changed).not.toHaveBeenCalled()
+  } finally { unsubscribe() }
+})
+
 it('records the parent video choice before a fresh spawned child requests its model', async () => {
   const f = await fixture(defaults)
   await f.ctx.plugin(Subagents)

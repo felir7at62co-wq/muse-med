@@ -7,7 +7,7 @@ import { requireNewAudioOutput, requireProjectAudioFile } from './audio.ts'
 import { fileSha256 } from './cache.ts'
 import { requireRenderedPicturePts, type DeliveryPictureClock } from './picture-clock.ts'
 import { readSourceRecord, sourceRecordPathFor, type DeliverySourceRecord } from './source-record.ts'
-import { verifyEpisode, type VerifyInput } from './verify.ts'
+import { verifyEpisode } from './verify.ts'
 import type { DramaRenderReport } from './types.ts'
 
 /** File bytes used by a resumable render. `null` records an absent project configuration. */
@@ -91,7 +91,7 @@ async function entry(path: string): Promise<Awaited<ReturnType<typeof lstat>> | 
 type RenderResumeCandidate = { output: string; verified?: undefined }
   | { output: string; verified: DramaRenderReport; record: DeliverySourceRecord }
 
-type RenderResumeVerification = VerifyInput & {
+type RenderResumeVerification = Parameters<typeof verifyEpisode>[0] & {
   readonly requireSubtitleVisualVerification?: boolean
   readonly expectedPictureClock?: DeliveryPictureClock
 }

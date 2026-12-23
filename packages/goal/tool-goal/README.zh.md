@@ -83,6 +83,14 @@ kind: "package-reference"
 | [`src/authority.ts`](src/authority.ts) | 执行时权限检查与 Goal Round 接受 |
 | [`src/wrapup.ts`](src/wrapup.ts) | 终局自主更新的结束消息指令 |
 
+### 宿主观察回调
+
+目标工具可以使用项目集成提供的三个可选宿主回调。缺少回调或返回未定义时，工具没有可用于继续工作的依据。
+
+- `goalReadObservationSource` 为当前会话及其事件历史返回已核实的本人消息 ID。
+- `goalReadProgressNote` 根据同一条本人原始消息和后续事件返回只读进度。
+- `goalLocalReadHandoff` 返回本地观察结果及原任务能否推进的标志。恢复已有目标后，回调可以重新核对原任务。
+
 ### 工具输出
 
 三个工具共用一种规范输出：紧凑 JSON `{ goal: null }`，或 `{ goal: { id, revision, objective, phase, roundsStarted, maxGoalRounds, blockedReason? }, activation }`。结果中的 `activation` 是实时观察值，绝不会成为回放权限依据。UI 客户端收到纯通用卡片——`get_goal` 为 read，变更使用 other。

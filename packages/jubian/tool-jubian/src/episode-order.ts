@@ -38,14 +38,17 @@ export const productionDispatch = new RegExp(
 export const productionDestination = /^(?:出去|去)?(?:到|进|给|至|往|去|上|入(?=(?:视频)?生成队列))(?:剧变|(?=(?:视频)?生成队列))/u
 /** A statement that source material is ready, independent of any instruction to submit. */
 export const preparedMaterialState = /(?:已(?:经)?|都|早已)*(?:做|写|备|准备|建|排)好(?:了)?/u
+export const productionMaterial = /(?:按照?|照|根据|沿用|用|拿)(?:现在|现成|已有|现有|原来|当前|原)?的?(?:剧本|脚本|分镜卡片?|分镜(?!头))(?:的?顺序)?/gu
 /** Directional endings that may follow an already recognized video task. */
 export const productionTaskDirection = /^(?:上去|出去|进去|过去)(?=$|吧|即可|就行|就好)/u
 /** A closing phrase that limits a request to the action already stated. */
-export const requestSufficiency = /(?:就(?:好|行|够|可以)|(?:即|便)可)了?[吧啦呀啊]?[。!]?$/u
+export const requestSufficiency = /(?:就(?:好|行|成|够|可以)|(?:即|便)可)了?[吧啦呀啊]?[。!]?$/u
+
+export const separatedProduction = /分(?:开|别)/u
 
 const objectFrameToken = new RegExp([
   productionFrameTerms.scope.source, productionFrameTerms.manner.source, productionFrameTerms.request.source,
-  /今天|接下来|统一|集体|分(?:开|批|别)|[1一]起|(?:每|逐)(?:张|包|卡片?)/.source,
+  /今天|接下来|统一|集体|分批|[1一]起|(?:每|逐)(?:张|包|卡片?)/.source, separatedProduction.source,
   /[把将、与和及跟]|[◉◌]的?|[\s_-]+/.source,
   modifier.source,
 ].join('|'), 'iuy')
@@ -162,7 +165,8 @@ interface DispatchOrder {
   switchPack?: true
 }
 
-const amountClause = /^(?:总共|累计(?:花费)?|总费用|总额|合计|预算|费用)?(?:上限(?:为|是)?|(?:不能|不准|不|别)超过?|最多(?:花|用)?|封顶)(\d+)(?:\.(\d{1,2}))?(元|块钱?|分)$/u
+const packLimit = /(?:上限(?:为|是)?|(?:不能|不准|不|别)超过?|最多(?:花|用)?|封顶)(\d+)(?:\.(\d{1,2}))?(元|块钱?|分)$/u
+const amountClause = new RegExp(/^(?:总共|累计(?:花费)?|总费用|总额|合计|预算|费用)?/.source + packLimit.source, 'u')
 const omission = /^(?:请)?(?:排除|跳过|略过|先不做|不要生成)|(?:都)?(?:先)?(?:别动|不要做|不做|不要生成|跳过)$/u
 const packItem = /^(?:P(\d+)|第(\d+)(?:个|段)?(?:视频包|分包|包)|(?:首|头1)(包|个包))$/iu
 const ordinalItem = /^第(\d+)(?:个分镜|分镜卡)$/u
@@ -190,7 +194,11 @@ function packNumbers(value: string, unit: RegExp) {
  * @param instruction - Normalized human message; never tool output or model text.
  * @returns A finite positive target set, or no authority when any clause is unaccounted for.
  */
-export function boundedPackOrder(instruction: string): DispatchOrder | undefined {
+export function boundedPackOrder(instruction: string | { request: string; packLimit: string }): DispatchOrder | undefined {
+  if (typeof instruction !== 'string') {
+    if (packLimit.exec(instruction.packLimit)?.index !== 0) return
+    instruction = instruction.request + ',' + instruction.packLimit
+  }
   if (instruction.length > 4096 || /#|\d\s+\d/u.test(instruction)) return
   const text = instruction.replace(/\s+/gu, '').replace(/[。.!]$/u, '')
   const subjects = [...text.matchAll(/(?:第?(\d+)集|EP(\d+))/giu)]

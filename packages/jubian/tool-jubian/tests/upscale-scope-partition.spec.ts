@@ -1,0 +1,260 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import GoalService from '@deepseek-ai/dsh-goal'
+import { JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
+import Llm from '@deepseek-ai/dsh-llm'
+import SessionStore, { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import * as Persistence from '@deepseek-ai/dsh-session-persistence-jsonl'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
+import { expect, it, onTestFinished, vi } from 'vitest'
+import { MockAdapter, textResponse, toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
+import { configurationFixture } from '../../../settings/settings/tests/configuration-fixture.ts'
+import * as Jubian from '../src/index.ts'
+
+const projectId = 2713
+const origin = 'https://scope-partition.invalid'
+const episodeIds = [11, 13, 14]
+const cardId = (episode: number, pack = 1) => episode * 10 + pack
+const fixtureRows = episodeIds.flatMap(episode => [1, 2].map((pack) => {
+  const id = cardId(episode, pack)
+  return { episode, pack, id, taskId: 1000 + id, result: 2000 + id, subtaskId: 3000 + id, url: origin + '/file/' + String(id) }
+}))
+
+async function fixture(reads: number[] = []) {
+  const home = await mkdtemp(join(tmpdir(), 'jubian-upscale-partition-'))
+  const ledgerRoot = join(home, 'ledger')
+  const ledger = new JubianLedger({ root: ledgerRoot })
+  const sent: number[] = []
+  const asked = vi.fn(() => { throw new Error('Unexpected approval request') })
+  await mkdir(ledgerRoot)
+  await writeFile(join(ledgerRoot, 'authorization.json'),
+    JSON.stringify({ version: 1, projects: { [projectId]: { limit: '35', unit: 'CNY' } } }))
+  await writeFile(join(home, 'project_config.json'), JSON.stringify({ jubian_script_id: projectId }))
+  let corruptPack = false
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input))
+    expect(url.origin).toBe(origin)
+    const method = init?.method ?? 'GET'
+    const body = typeof init?.body === 'string' ? JSON.parse(init.body) as {
+      aigcVideoTaskId?: number
+      firstResultId?: number
+      parentResultId?: number
+      episodeId?: number
+      scriptId?: number
+    } : undefined
+    const key = url.pathname.split('/').at(-1)
+    let data: unknown
+    if (method === 'GET' && url.pathname === '/admin/aigc/video/task/list') {
+      expect(url.searchParams.get('scriptId')).toBe(String(projectId))
+      data = { rows: [], total: 0 }
+    } else if (method === 'GET' && url.pathname.startsWith('/admin/aigc/video/task/')) {
+      const row = fixtureRows.find(value => value.taskId === Number(key))
+      if (!row) throw new Error('Unexpected video source')
+      data = { id: row.taskId, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
+        taskType: 1, taskStatus: 'succeeded', storyboardId: row.id, taskName: `EP${row.episode}-P${row.pack}` }
+    } else if (method === 'POST' && url.pathname === '/admin/aigc/video/task/sub/list') {
+      const row = fixtureRows.find(value => value.taskId === body?.aigcVideoTaskId)
+      if (!row) throw new Error('Unexpected video result')
+      data = { total: 1, rows: [{ id: row.subtaskId, aigcVideoTaskId: row.taskId, taskStatus: 'succeeded',
+        storyboardId: row.id, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
+        duration: 13.5, firstResultId: row.result, parentResultId: row.result, resultList: [{ tosVideoUrl: row.url }] }] }
+    } else if (reads.length && method === 'GET' && url.pathname.startsWith('/aigc/storyboard/byStoryboard/')) {
+      const row = fixtureRows.find(value => value.id === Number(key))
+      if (!row) throw new Error('Unexpected history')
+      data = { total: 1, rows: [{ id: row.taskId, scriptId: projectId, storyboardId: row.id }] }
+    } else if (method === 'GET' && url.pathname.startsWith('/aigc/storyboard/')) {
+      const row = fixtureRows.find(value => value.id === Number(key))
+      if (!row) throw new Error('Unexpected storyboard')
+      data = { id: row.id, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
+        storyboardName: `EP${row.episode}-P${corruptPack ? 9 : row.pack}` }
+    } else if (method === 'GET' && url.pathname === '/model/charge/getSelectList') {
+      data = [{ id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', unit: '元/分钟(1系数)', unitPrice: 0.375,
+        genTypes: [], videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0 }] }]
+    } else if (method === 'POST' && url.pathname === '/aigc/storyboard/hdConversion') {
+      const row = fixtureRows.find(value => value.result === body?.firstResultId)
+      if (!row) throw new Error('Unexpected paid target')
+      expect(body).toMatchObject({ scriptId: projectId, episodeId: 400 + row.episode,
+        firstResultId: row.result, parentResultId: row.result, videoUrl: row.url, taskType: 20 })
+      expect(await ledger.find('hd-' + String(row.id))).toMatchObject({ quoted_amount: '1.50', quote_unit: 'CNY', script_id: projectId })
+      sent.push(row.id)
+      data = 7000 + row.id
+    } else throw new Error(`Unexpected offline request: ${method} ${url.pathname}`)
+    return Response.json({ code: 200, data })
+  })
+  const sid = SessionId('upscale-partition')
+  const mount = async (resume: boolean) => {
+    const { ctx } = await configurationFixture({ hmr: false, rows: [
+      { id: 'prompt', name: 'cordis:prompt' }, { id: 'tools', name: 'cordis:tools' },
+      { id: 'executor', name: 'cordis:executor' },
+      { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'fixture' } },
+      { id: 'jubian', name: 'cordis:jubian',
+        config: { baseUrl: origin, ledgerRoot, workspaceSecrets: false, requireVideoIntent: true, generationWatch: false } },
+    ], builtins: { prompt: SystemPrompt, tools: Tools, executor: NativeToolExecutor, credentials: MemoryCredentials, jubian: Jubian } })
+    await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
+    await ctx.plugin(AgentRegistry); await ctx.plugin(Persistence, { root: join(home, 'sessions'), compression: 'none' })
+    await ctx.plugin(AgentLoop, { agents: [] })
+    ctx.provide('userQuestions', { ask: asked })
+    const sources = resume ? [] : reads.map(id => toolCallResponse('source-' + String(id), 'jubian_video',
+      { method: 'sources', script_id: projectId, storyboard_id: id }))
+    ctx.llm.registerAdapter(['fixture'], new MockAdapter([...sources, ...Array.from({ length: 8 }, () => textResponse('OK'))]))
+    const agent = resume ? (await ctx.agents.resume({ resumeSessionId: sid })).agent
+      : await ctx.agentLoop.create(sid, { provider: 'fixture', model: 'fixture' }, { cwd: home })
+    return { ctx, agent }
+  }
+  let active = await mount(false)
+  onTestFinished(async () => {
+    await active.ctx.fiber.dispose()
+    fetch.mockRestore()
+    await rm(home, { recursive: true, force: true })
+  })
+  const cold = async () => {
+    const session = active.agent.session
+    await active.ctx.sessions.flush(session)
+    const projections = active.ctx.sessionProjections
+    const checkpoint = projections.checkpoint(session).jubianUpscaleIntent!
+    const older = { jubianUpscaleIntent: { ...checkpoint, ver: 5 } }
+    const zero = SessionLogOffset(0)
+    expect(projections.restoreFloor(older)).toBe(zero)
+    const reader = await active.ctx.sessionPersistence.open(session.id, 'read')
+    try {
+      const events = (await reader.read()).events
+      expect(projections.restore(older, events, zero, session.header, zero).checkpoint.jubianUpscaleIntent).toEqual(checkpoint)
+    } finally {
+      await reader.close()
+    }
+    await active.ctx.fiber.dispose()
+    active = await mount(true)
+    expect(active.agent.session).not.toBe(session)
+  }
+  const say = async (text: string) => {
+    active.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+    await active.agent.whenIdle()
+  }
+  let calls = 0
+  const upscale = (id: number) => executeToolFixture(active.ctx, {
+    callId: ToolCallId('hd-partition-' + String(++calls)), name: 'jubian_video',
+    arguments: { method: 'upscale', script_id: projectId, task_id: 1000 + id, resolution: '1080p', idempotency_key: 'hd-' + String(id) },
+    agent: active.agent, signal: new AbortController().signal,
+  })
+  const choice = () => active.ctx.sessionProjections.checkpoint(active.agent.session).jubianUpscaleIntent?.val
+  const blockGoal = async () => {
+    await active.ctx.plugin(GoalService)
+    const goal = active.ctx.goals.create(active.agent, { objective: 'Deliver the original production' })
+    return active.ctx.goals.block(active.agent, { id: goal.id, revision: goal.revision }, { code: 'model-reported', message: 'Waiting for a sample' })
+  }
+  const currentGoal = () => active.ctx.goals.get(active.agent)
+  return { asked, cold, say, choice, upscale, sent, blockGoal, currentGoal, corruptPack: () => { corruptPack = true } }
+}
+
+const both = '请把第11集、第13集和第14集的原片转高清。'
+it.each([
+  { label: 'existing result baseline', turns: [both], allowed: [111, 131, 141] },
+  { label: 'separate editorial work', turns: ['把第11集的原片转高清，第13集只用原片剪辑就好。'], allowed: [111] },
+  { label: 'separate production', turns: ['第11集的视频交给你生成，第13集现有的视频帮我转高清。'], allowed: [131] },
+  { label: 'overlapping production is not a source selection',
+    turns: ['第11集的视频交给你生成，第11集现有的视频帮我转高清。'], allowed: [] },
+  { label: 'local reassignment', turns: [both, '第13集的高清我来处理，先前第11集的安排不变。'], allowed: [111, 141] },
+  { label: 'local hold with an unchanged remainder', turns: [both, '第13集先不转高清，其他集照旧。'], allowed: [111, 141] },
+  { label: 'hold an unenumerated pack without widening the same episode',
+    turns: [both, '第13集的第二包不要动，其他集照旧。'], allowed: [111, 141] },
+  { label: 'global hold wins', turns: [both, '全部暂停，不要再提交任何付费操作。', '其他集照旧。'], allowed: [] },
+  { label: 'existing clips are not a new batch output', turns: ['第11到13集按剧本制作视频，做好以后都要转高清。'], allowed: [] },
+  { label: 'unmet approval wins', turns: [both, '第13集我来转高清，其他集等我确认后再转。'], allowed: [] },
+  { label: 'conflicting reaffirmation', turns: [both, '第13集先不转高清，先前第13集的安排不变。'], allowed: [] },
+  { label: 'an unrequested episode cannot be reaffirmed', turns: [both, '第13集先不转高清，先前第15集的安排不变。'], allowed: [] },
+])('MED-230 submits only the original verified source after $label', async ({ turns, allowed, label }) => {
+  const host = await fixture()
+  for (const text of turns) await host.say(text)
+  if (label === 'local reassignment' || label === 'global hold wins') await host.cold()
+  expect(host.sent).toEqual([])
+  for (const id of [111, 131, 141]) {
+    const result = await host.upscale(id)
+    expect(result.isError, JSON.stringify(result.value ?? result.content)).toBe(!allowed.includes(id))
+    if (allowed.includes(id)) await host.upscale(id)
+  }
+  expect(host.sent).toEqual(allowed)
+  expect(host.asked).not.toHaveBeenCalled()
+})
+
+const production = '第13至14集请你按照剧本制作视频，做好以后都要转高清。'
+const originals = '请把第13集和第14集现有的视频都转高清。'
+const completed = '第13集我这边已经转好了，只要你转第14集。'
+
+it.each([
+  { turns: [production], allowed: [131, 141] },
+  { turns: [originals, completed], allowed: [141] },
+  { turns: [originals, completed, '全部暂停。', '现在进度怎么样？'], allowed: [] },
+  { turns: [originals, '第13集我这边已经转好了，只要你转第11集。'], allowed: [] },
+  { turns: [originals, '第13集我这边已经转好了，只要你转第13集。'], allowed: [] },
+  { turns: [originals, '第13集我这边已经转好了，只要同事转第14集。'], allowed: [] },
+  { turns: ['第13至14集请你制作视频，等我确认以后都要转高清。'], allowed: [] },
+])('MED-252 keeps the returned source and the original assignment across restart: $turns', async ({ turns, allowed }) => {
+  const host = await fixture([131, 141])
+  for (const text of turns) await host.say(text)
+  await host.cold()
+  expect(host.sent).toEqual([])
+  for (const id of [111, 142, 131, 141]) {
+    const result = await host.upscale(id)
+    expect(result.isError, JSON.stringify(result.content)).toBe(!allowed.includes(id))
+    if (!result.isError) await host.upscale(id)
+  }
+  expect(host.sent).toEqual(allowed)
+  expect(host.asked).not.toHaveBeenCalled()
+})
+
+it.each([{ turns: [production] }, { turns: [originals, completed] }])(
+  'MED-252 rejects changed pack identity even with the original receipt: $turns', async ({ turns }) => {
+    const host = await fixture([131, 141])
+    for (const text of turns) await host.say(text)
+    host.corruptPack()
+    expect((await host.upscale(141)).isError).toBe(true)
+    expect(host.sent).toEqual([])
+    expect(host.asked).not.toHaveBeenCalled()
+  },
+)
+
+it('MED-230 narrows a production-output selection without turning it into existing footage', async () => {
+  const host = await fixture()
+  await host.say('第11到14集按剧本做成视频，全部转高清。')
+  const before = host.choice() as { choice: { source: string } }
+  expect(before).toMatchObject({ choice: { output: true, slots: [{ episodes: [11, 12, 13, 14] }] } })
+  await host.say('第11集先不转高清，其他集照旧。')
+  expect(host.choice()).toMatchObject({ choice: { source: before.choice.source, output: true, slots: [{ episodes: [12, 13, 14] }] } })
+  expect(host.sent).toEqual([])
+})
+
+it.each([false, true])('MED-230 requires matching task and storyboard pack identity: %s', async (wrongPack) => {
+  const host = await fixture()
+  await host.say('第11集的第二包不要动。只转第13集第一包的视频到高清。')
+  if (wrongPack) host.corruptPack()
+  expect((await host.upscale(112)).isError).toBe(true)
+  expect((await host.upscale(132)).isError).toBe(true)
+  const result = await host.upscale(131)
+  expect(result.isError, JSON.stringify(result.value ?? result.content)).toBe(wrongPack)
+  if (!wrongPack) await host.upscale(131)
+  expect(host.sent).toEqual(wrongPack ? [] : [131])
+})
+
+it('MED-238 preserves the selection but cannot reactivate a blocked goal', async () => {
+  const host = await fixture()
+  await host.say('第11到14集按剧本做成视频，全部转高清。')
+  const blocked = await host.blockGoal()
+  expect(blocked.phase).toBe('blocked')
+  const before = host.choice()
+  expect(before).toMatchObject({ goal: { active: false }, choice: { output: true } })
+  await host.say('从生成的模型里自己提取首个对白后 继续任务 电话音暂时可以做首个对白')
+  expect(host.choice()).toEqual(before)
+  expect(host.currentGoal()).toMatchObject({ id: blocked.id, revision: blocked.revision, phase: 'blocked' })
+  expect((await host.upscale(131)).isError).toBe(true)
+  expect(host.sent).toEqual([])
+  expect(host.asked).not.toHaveBeenCalled()
+})

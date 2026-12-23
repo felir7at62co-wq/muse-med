@@ -1,8 +1,9 @@
-import { conditionalDispatch, holdsOtherEpisodes, isOrder, modifierOnly, productionDestination as destination,
+import { conditionalDispatch, explicitVideoAction, holdsOtherEpisodes, isOrder, modifierOnly, productionDestination as destination,
   preparedMaterialState as materialReady, productionDispatch as dispatch, productionFrameTerms,
-  productionTaskDirection } from './episode-order.ts'
-import { operatorParts, statusAside } from './operator-boundary.ts'
+  productionObjectFrame, productionTaskDirection } from './episode-order.ts'
+import { finishingRole, operatorParts, statusAside } from './operator-boundary.ts'
 
+const choiceNoun = /选择|选项/u
 const topic = {
   handling: /审核|过目|确认|核准|审批|询问|请示|问我?|弹窗/u,
   review: /终审|审片|看成片|验收|复核/u,
@@ -18,7 +19,7 @@ const perItem = /(?:每|逐|挨)(?:1?个)?(?:张|包|条|份|卡|集|项|个)|(?
 const aspect = /^(?:已经?|之前|刚刚?|刚才|都|也|亲自|现在|先|这次|这边|就|再|了)+|(?:了|啦|吧|就行|即可|就好|就可以|呢)+$/gu
 const time = /^(?:出片|成片|视频|制作|提交|生成|交付|做|跑)(?:好了?|完了?|完成|结束)?(?:以后|之后|后)|^(?:最后|最终|然后|接着)/u
 const delivered = /^(?:成片|视频|出片|正片)?(?:转|升)?高清(?:完成)?(?:以后|之后|后)/u
-const handover = /^(?:每集|全部|所有)?(?:成片|视频|片子|成品|正片)?(?:统一|都|全)?(?:归|由|交给?|给|留给|让)?(?:我(?:们)?|人工)?(?:自己|统一|人工|负责|来|会|处理|把关|完成)*$/u
+const handover = /^(?:每集|全部|所有)?(?:成片|视频|片子|成品|正片)?(?:统[一1]|都|全)?(?:归|由|交给?|给|留给|让)?(?:我(?:们)?|人工)?(?:自己|统[一1]|人工|负责|来|会|处理|把关|完成)*$/u
 const blockers = /[?？#@《》"'“”]|条件|假如|如果|取决|等我|才能|待我|审批|上限|预算|元|块钱|付款|扣款|扣费|限额|授权|撤销|取消/u
 const task = /(?:视频|成片|正片)(?:生成|制作)?的?(?:任务|工单|订单|单|队列)|(?:生成|制作)(?:视频)?的?(?:任务|工单|队列)/u
 const decision = /问(?:过|清楚|明白|1?下)?|确认|回复|审核?|过目|看(?:完|过|好)|批准|同意|决定/u
@@ -26,7 +27,9 @@ const prerequisite = /先|之前|事前|等|待|需|务必|必须|得|才|取决
 const reviewer = /(?:先|事先|提前|之前|等)(?:给|让|发|传|交|拿)(?:给)?(?:我|本人|领导|同事|客户|负责人)/u
 const sequential = /(?:清楚|过|完|好了?|了|以|之)*(?:后|再|才|之后|以后)/u
 const pastOutput = /(?:做|制[作成]|拍|生成|出|跑)(?:好|完|过|出来|完成)了?的(?:视频|正片|成品|成片|片子)/u
-const tentative = /(?:值不值得|值得|适合|合适|理应|应当|是否|为什么|有必要|差点|还差|就差)|(?:我|咱们)(?:猜|觉得|认为|建议|提议)|(?:有人|别人|[他她]|同事)(?:们)?(?:想|打算|希望|计划|建议|要)/u
+const thirdParty = /(?:有人|别人|[他她]|同事)(?:们)?/u
+const tentative = new RegExp(/(?:值不值得|值得|适合|合适|理应|应当|是否|为什么|有必要|差点|还差|就差)|(?:我|咱们)(?:猜|觉得|认为|建议|提议)/.source
+  + '|' + thirdParty.source + /(?:想|打算|希望|计划|建议|要)/.source, 'u')
 const scheduled = /(?:下|上)(?:个)?(?:周|月|星期|礼拜)|稍后|日后|(?:届时|到时)(?=[^,;。!?]*(?:制作|下单|提交|付费|出片|做|生成|拍))|次日|改[日天]|过[几2]天|过1会|明天|明晚|后天|昨天|前天/u
 const attribution = /(?:下单|生成|提交|出片|开拍|制作|拍摄)(?:视频|正片|成片|任务)?(?:这件事)?(?:是|属于|只是)[^,;。!?]*(?:要求|指令|想法|意愿|原话|意见|建议|提议|计划|意图|设想|假设)/u
 const waivedWait = /(?:不(?:用|必|需要)|无[需须])(?:再)?等待?(?:我)?(?:的)?(?:答复|回复|回话|核准|批准|同意|确认|审核|过目|点头)/u
@@ -43,6 +46,7 @@ const advanceReport = /(?:先|事先|提前|之前|等)(?:给我|向我|跟我|�
 const consult = /(?:询问|请示|征询|问(?:清楚|过|明白|1?下)?)(?:我|本人|领导|负责人|客户|主管|同事|权限|意见|许可)/u
 const result = /(?:成片|正片|成品|片子|视频)(?:出来|出炉|做完|生成完|完成|做好)?|(?:制作|生成|拍|做|出片|跑)(?:完成|完|好|出来)|出了(?:视频|片子|成片)|交(?:付|片)后|最后|最终|终审/u
 const review = /终审|审片|验收|审核?|过目|看看?|检查/u
+const reviewOwner = /我|本人|人工/u
 const reviewActors = /(?:我(?:们)?|人工|本人|给|请|由|让|归|负责|来|交给|自己|就|再|会|到时|亲自|统一|都|把|每|了|吧|的|后|以后|之后|结果|效果|下|1下|1眼|明[早晚天]|今晚)/gu
 
 const returnResult = /(?:发|交|送)回来?(?:给?我(?:看看?)?)?/u
@@ -51,14 +55,29 @@ const deliverResult = new RegExp('^' + deliveryTail.source, 'u')
 const finished = /^(?:(?:正片|成片|视频|片子)(?:生成|制作|出来|做好|做完|完成)|(?:制作|生成|拍|做|跑)(?:完成|完|好)|出片|完成)(?:了|以后|之后|后)?/u
 
 function delivery(text: string) {
+  if (finishingRole(text) === 'final_review') return true
   const output = finished.exec(text)
   if (output && deliverResult.test(text.slice(output[0].length))) return true
   const plain = text.replace(perItem, '')
   if (/^(?:人工|由我|我自己)?(?:终审|验收|审片)(?:通过)?后(?:再)?(?:正式)?交付$/u.test(plain)) return true
   const body = plain.replace(delivered, '').replace(/^(?:转|升)?高清(?:版)?(?:的)?/u, '')
-  if (!result.test(body) || !review.test(body) || !/我|本人|人工/u.test(body)) return false
+  if (!result.test(body) || !review.test(body) || !reviewOwner.test(body)) return false
   const content = body.replace(result, '').replace(review, '')
   return !content.replace(reviewActors, '') && !/审后|过目后|看后|再做|再生成|再提交|再下单/u.test(plain)
+}
+
+const away = /^(?:要|得|快|马上|准备|先|去)*(?:下班|离开|走|休息|睡觉|开会|忙别的)/u
+const personalApproval = /^(?:交给|给|由)?我(?:自己|来|负责)?审核?$/u
+
+function personalReview(text: string) {
+  if (blockers.test(text) || prerequisite.test(text) || !reviewOwner.test(text) || !review.test(text)) return false
+  const moment = operatorParts.finishedMoment.exec(text)
+  if (moment && !topic.finishing.test(moment[0]) && personalApproval.test(text.slice(moment[0].length))) return true
+  if (!text.match(operatorParts.productName)) return false
+  const owner = party.exec(text)?.[0]
+  const activity = owner && away.exec(text.slice(owner.length))?.[0]
+  const duty = owner && activity ? owner + text.slice(owner.length + activity.length).replace(/^回来/u, '') : text
+  return delivery(duty)
 }
 
 function requiresDecision(plain: string) {
@@ -165,7 +184,7 @@ function reviewStage(text: string) {
   const subject = result.replace(delivered, '')
   const review = withoutTopic(subject, topic.review)
   if (review !== undefined && handover.test(review)) return true
-  if ((subject !== result || time.test(text)) && /^(?:交给|给|由)?我(?:自己|来|负责)?审核?$/u.test(subject)) return true
+  if ((subject !== result || time.test(text)) && personalApproval.test(subject)) return true
   const finish = withoutTopic(review ?? result, topic.finishing)
   if (finish === undefined) return false
   if (handover.test(finish)) return true
@@ -229,6 +248,8 @@ function adjunct(text: string) {
   return roles.indexOf('actor') < negation && roles.includes('actor') && negative === '不'
 }
 
+const planDecision = /决定|定/u
+
 const discourse = lexicon({
   result: /成片|正片|成品|片子|结果|效果|视频|片/u,
   review: /终审|审片|看[看到]?|验收|审核?|过目|把关|检查/u,
@@ -236,7 +257,7 @@ const discourse = lexicon({
   finished: /已(?:经)?|过了?|看过|验过|审过|检查过|核对过|核实过|看完|验完|通过/u,
   next: /完成后|交付后|出来|出炉|生成完|做好|后面|后边|后头|最后|结尾|收尾|之后|以后|完了|最终/u,
   later: /今[天晚]上?|明[早晚天]|稍后|回头|晚点|后续|晚些|到时|待会儿?/u,
-  post: /剪映(?:可编辑)?(?:草稿|工程)?|草稿|剪辑|后期|字幕条?|配乐|音乐|转高清|去字幕/u,
+  post: /剪映(?:可编辑)?(?:草稿|工程)?|草稿|剪辑?|后期|字幕条?|配乐|音乐|转高清|去字幕/u,
   incident: /遇到|碰到|出现/u,
   failure: /失败|异常|没做成|没生成(?:成功)?|没出片|没成功|出错|不成功/u,
   log: /记录|登记|记下|记上|标注|标记/u,
@@ -250,7 +271,7 @@ const discourse = lexicon({
   region: /集数|集号|编号|范围|片段|包号|卡号/u,
   agreement: /交付(?:要求|标准)?|约定|标准|习惯|做法|惯例|样子/u,
   consistent: /照着?|还是|按(?:照)?|那样|这样|一样|沿用|保持/u,
-  topic: /讨论过?|说过?|提过?|讲过?|决定|想|考虑|定/u,
+  topic: new RegExp(/讨论过?|说过?|提过?|讲过?|想|考虑/.source + '|' + planDecision.source, 'u'),
   aside: /别的|其[他它余]|剩下/u,
   skip: /不(?:用|必|再)?(?:管|做|动|处理|碰|理|考虑)|不用/u,
   positive: /没(?:有|啥|什么)?(?:问题|毛病|疑问|意见)|正确|清楚|明白|定了|好了|可以|行|说定/u,
@@ -258,10 +279,15 @@ const discourse = lexicon({
   grammar: /各自|统[一1]|逐个|逐张|每个|[这那][批份]|[一1][遍轮下次眼]|仔细|认真|亲自|自己|提前|直接|马上|全部|单独|只是|处理|然后|[只该能到都得要会来弄放留做再先把将给就的后那好这轮个是在由并跟和与及、了吧哈啊下也]/u,
 })
 
+const distributed = /(?:逐|每|挨)(?:[一1]?个)?/u
 const reviewTerms = lexicon({
   waive: /无需|无须|不用|不必|不需要/u,
   addressed: /你们?|这边/u,
-  each: /(?:逐|每|挨)(?:[一1]?个)?(?:张|包|条|份|卡|集|项|个)|[一1](张|包|条|份|卡|集|个)(?:[一1]?\1)|逐[一1]|一一/u,
+  each: new RegExp(distributed.source + /(?:张|包|条|份|卡|集|项|个)|[一1](张|包|条|份|卡|集|个)(?:[一1]?\1)|逐[一1]|一一/.source, 'u'),
+  shot: new RegExp(distributed.source + '镜头?', 'u'),
+  gate: /卡在/u,
+  speech: /说/u,
+  count: /[一1]遍/u,
   wait: /等待?|等候/u,
   reviewer: /我(?:们)?|本人/u,
   decision: /答复|点头|核准|批准|同意|确认|过目|回话|回复|审核/u,
@@ -279,12 +305,50 @@ function waivedReview(text: string) {
     || terms.roles.includes('each') && (chain === 'reviewer:waive:decision' || chain === 'waive:ask:reviewer')
 }
 
+function reviewHandoff(text: string) {
+  if (text.length > 2048 || /[;\r\n\u2028\u2029]|\d\s+\d/u.test(text)) return
+  const [action, next, last, extra] = text.replace(/[ \t]+/gu, '').replace(/[。!]$/u, '').split(',')
+  if (!action || !next || extra !== undefined || last !== undefined && (!reviewOwner.test(next) || !delivery(next))) return
+  const note = last ?? next
+  const words = reviewTerms(note)
+  if (!words || words.roles[0] !== 'waive') return
+  const { roles, terms } = words
+  const relation = roles.filter(role => role !== 'each' && role !== 'shot')
+  const recurring = roles.length === relation.length + 1 && roles.at(-1) === 'decision'
+  const owner = relation[1] === 'wait' && relation[2] === 'reviewer'
+  const signoff = last && relation[1] === 'gate' && relation.length === 3 && review.test(note)
+  const repeated = owner && roles.length === relation.length && relation.slice(3).join(':') === 'modifier:speech:count'
+    && terms[3]?.startsWith('再')
+  if (!repeated && !(recurring && (signoff || owner && relation.length === 4))) return
+  const input = inputFrame(action)
+  const parsed = operatorParts.groupsOf(input?.body ?? action)
+  const [target, other] = parsed?.groups ?? []
+  if (input?.frozen || !parsed || !target || other || target.unit !== 'episode' || target.negative
+    || !action.match(operatorParts.productName) || !operatorParts.completeProductPredicate(parsed.rest, productionObjectFrame)) return
+  return text.slice(0, text.lastIndexOf(','))
+}
+
 const layout = lexicon({
   basis: /按照?|照着?|沿用|用|保持|就|根据|请/u,
   chosen: /当前|现有|之前|先前|前面|原(?:有|来)?|已(?:经)?|选定|选好|定下|定过|确定|确认好|确认|选中|的/u,
   field: /画幅|设置|格式|规格|比例|模式|视频|参数/u,
   orientation: /横屏|竖屏/u,
 })
+
+function modelLabel(prefix: string) {
+  const field = topic.selected.exec(prefix)
+  if (!field?.[0].endsWith('模型')) return
+  const link = prefix.slice(field.index + field[0].length)
+  const parsed = layout(link)
+  if (!parsed?.roles.length || parsed.roles.some(role => role !== 'basis' && role !== 'chosen')) return
+  const roles = discourse(link)?.roles
+  if (roles?.length === 1 && roles[0] === 'consistent') return field.index
+  const relation = link + field[0]
+  const reference = operatorParts.modelInput.exec(relation)
+  if (!reference || reference.index + reference[0].length !== relation.length) return
+  const leading = discourse(link.slice(0, reference.index))?.roles
+  if (!reference.index || leading?.length === 1 && leading[0] === 'grammar') return field.index
+}
 
 function orientation(text: string) {
   const field = /[横竖]屏(?:设置|参数|规格|比例|画幅|格式|模式)?/u.exec(text)
@@ -295,6 +359,21 @@ function orientation(text: string) {
   const found = layout(text.slice(start, field.index + field[0].length))
   if (found?.roles.filter(role => role === 'orientation').length !== 1) return
   return { value: found.terms.includes('竖屏') ? 'portrait' as const : 'landscape' as const, rest: left.slice(0, start) + ' ' + right }
+}
+
+function ownEdit(actor: string, duty: string) {
+  if (!actor || party.exec(actor)?.[0] !== actor) return false
+  const words = discourse(actor + duty)
+  return words?.roles.join(':') === 'actor:grammar:post' && words.terms[1] === '自己'
+}
+
+function separateEditor(text: string) {
+  const work = topic.finishing.exec(text)
+  if (!work || work.index || work[0].includes('高清')) return false
+  const actor = thirdParty.exec(text)
+  if (!actor || text.slice(work[0].length, actor.index) !== '另') return false
+  const duty = text.slice(actor.index + actor[0].length)
+  return operatorParts.finishingDuty.exec(duty)?.[0] === duty
 }
 
 function peripheral(raw: string) {
@@ -311,7 +390,7 @@ function peripheral(raw: string) {
   if (includes('later') && includes('actor') && includes('review') && only('later', 'actor', 'review')
     && roles.indexOf('later') < roles.indexOf('review') && !/先|得|提前|再做|做完|做了/u.test(raw)) return 'finishing'
   if (includes('post') && (includes('next') || includes('later')) && only('post', 'next', 'later', 'actor')) return 'finishing'
-  if (includes('post') && includes('actor') && only('post', 'actor') && !/先|只|要|得/u.test(raw)) return 'finishing'
+  if (includes('post') && includes('actor') && only('post', 'actor', 'result') && !/先|只|要|得/u.test(raw)) return 'finishing'
   if (includes('log') && includes('failure') && only('incident', 'failure', 'log')) return 'workflow'
   if (roles[0] === 'waive' && roles.lastIndexOf('waive') === 0
     && only('waive', 'expect', 'send', 'actor', 'contact', 'review', 'source')
@@ -337,15 +416,26 @@ const assetMaterial = `(?:(?:(?:${assetKind.source})(?:参考)?|参考)图(?:片
 const assetList = `${assetMaterial}(?:[与和及、]${assetMaterial})*`
 const assetActor = '(?:我(?:们|这边)?|[他她]们?|同事|(?:美术|素材|资产|制作)组)'
 const assetResult = '(?:准备(?:好|齐(?:全)?)|[补备]齐|补全|就绪|上传(?:好|完)?)'
-const assetAspect = '(?:都|均|也)?(?:已经?|现已)'
+const completedAspect = '(?:已经?|现已)'
+const assetAspect = '(?:都|均|也)?' + completedAspect
+const finalizedStoryboards = new RegExp('^的?分镜' + assetAspect + '定稿了?$', 'u')
 const assetAssertion = `(?:${assetAspect}(?:${assetResult}|有)了?|(?:都|均|也)?${assetResult}了)`
 const completedAsset = new RegExp('^(?:(?:' + assetActor + '?' + assetList + '|' + assetList + assetActor + '?)' + assetAssertion
   + '|' + assetActor + '?' + assetAspect + '(?:' + assetResult + '|有)' + assetList + '了?)$', 'u')
 const restSubject = `(?:${topic.untouched.source}|余下|后(?:面|续)的)的?(?:集|分?包|卡片?|任务)?`
 const remainderWait = new RegExp('^' + restSubject + '(?:都|先|暂(?:时|且))*等(?:[一1](?:下|会儿?)|(?:我|用户)(?:安排|通知|指示))$', 'u')
 
+const companionHd = lexicon({
+  output: /高清/u,
+  additive: /[一1](?:起|并)|同时|同步|也/u,
+  process: /转|升|做|处理/u,
+  particle: /把|将|都|就|即可|了|吧/u,
+})
+
 function context(text: string) {
   if (operatorParts.productionAside(text)) return 'finishing'
+  const hd = text.includes('高清') ? companionHd(text)?.roles : undefined
+  if (hd?.filter(role => role === 'output').length === 1 && hd.includes('additive') && hd.includes('process')) return 'finishing'
   if (workflowNote(text)) return 'workflow'
   if (completedAsset.test(text)) return 'modifier'
   if (remainderWait.test(text)) return 'others'
@@ -389,7 +479,7 @@ function context(text: string) {
   if (party.test(text) && /^(?:现在|今天|今晚|明天|明早|接下来|暂时|待会儿?)?不(?:在线|在场|在电脑前|在)$/u.test(decision)) return 'speaker'
   if (/^(?:决定|考虑|想|选)(?:好|清楚|定)了?$/u.test(decision)) return 'speaker'
   if (party.test(text) && /^(?:现在|这次|刚才)?(?:改|换)(?:了)?(?:主意|想法|决定)$/u.test(decision)) return 'correction'
-  if (party.test(text) && /^(?:要|得|快|马上|准备|先|去)*(?:下班|离开|走|休息|睡觉|开会|忙别的)$/u.test(decision)) return 'speaker'
+  if (party.test(text) && away.exec(decision)?.[0] === decision) return 'speaker'
   if (/^(?:统一|无人值守|分批|批量|就|按|照|就按|请|直接|都|麻烦)+$/u.test(text)
     || /^(?:按照?|照着?|遵照|沿用)(?:(?:老|旧|原来?的?)规矩|(?:老|旧|原来?的?|以往的?)?惯例)$/u.test(text)) return 'modifier'
 }
@@ -399,7 +489,9 @@ const taskChannel = /^(?:出去|到剧变|给剧变|至剧变|去剧变)?(?:吧|
 const issueAnchor = /(?:[◉◌集镜包卡张\d]|[这那]些|全部|各自?|直接|请|马上|现在|先|都|剧变|分镜|帮我|帮忙|正式|给我|给它们?)$/u
 const videoIssue = /(?:投递?|派发)(?=(?:[◉◌、和及与跟_-]+的?)?视频(?:吧|就行|即可)?$)/u
 const existingMedia = /现成|现有|已有|原有|成品|做好的|成片|回片|下载|保存|本地|文件|链接|发布|上传|转发|平台|视频号/u
-const nominalScope = /(?<!待)(?:视频)?(?:生成|制作|提交|拍摄)的?(?:范围|对象|清单|名单)(?:就?是|仅限|只限|限于|为|包括|包含)?/gu
+const scopeObject = /范围|对象|清单|名单/u
+const nominalScope = new RegExp('(?<!待)(?:视频)?(?:生成|制作|提交|拍摄)的?(?:' + scopeObject.source
+  + ')(?:就?是|仅限|只限|限于|为|包括|包含)?', 'gu')
 const adjacent = /(?:上|下|前|后)(?:面)?[那这]?1?集/u
 const forbid = /(?:也|都|就|先)*(?:不许|禁止|不要|不用|别)(?:又|再)?/u
 const repeatAction = /(?:又|再|重[复新]?|给我)*(?:做|拍|生成|提交|制作|动)/u
@@ -409,17 +501,30 @@ const otherEpisode = new RegExp('^(?:' + adjacent.source + forbid.source + repea
 const suspension = /(?:现在|[当目]前|现阶段|本次|先|暂[时且]?|这1?轮)*(?:不(?:要|用)?|别)(?:先|急着|实际|真[正的]?)?/u
 const noPay = new RegExp(suspension.source + /(?:付款|扣[费钱]|付费|下单|提交|交|花钱|买|动钱|发(?:单|任务)?|生成|出片|开?拍|跑)(?:了|吧)?$/.source, 'u')
 
-const revision = lexicon({
+const revisionTerms = {
   past: /原(?:定|来)|上(?:次|1?个|1?条)|之前|先前/u,
   region: /本次|这次|这轮/u,
   episode: /整集|全集/u,
   series: /全(?:套|量|剧|交付)|整部(?:剧)?/u,
   batch: /整批|全部|全批/u,
   plan: /计划|方案|安排|提议|提案/u,
+  revise: /调整|变更|改换|改|换/u,
   discard: /取消|撤销|作废|不算|撤回/u,
   withhold: /(?:先|暂时?)?(?:不做|不拍|别做|别拍)/u,
-  particle: /的|了|把|将/u,
-})
+  particle: /[一1]下|的|了|把|将/u,
+}
+const revision = lexicon(revisionTerms)
+const scopeRevision = lexicon({ revise: revisionTerms.revise, particle: revisionTerms.particle, plan: scopeObject })
+
+function revisesPlan(part: string, parse = revision) {
+  const change = parse(part)?.roles
+  return !!change && change.filter(role => role === 'plan').length === 1 && change.filter(role => role === 'revise').length === 1
+    && change.every(role => ['past', 'region', 'plan', 'revise', 'particle'].includes(role))
+}
+
+function revisesScope(part: string) {
+  return revisesPlan(part, scopeRevision)
+}
 
 function revisionScope(part: string) {
   if (/^(?:这次|本轮|暂时|先)?(?:不必|不用|无需)(?:全都|都|全部|全)(?:做|拍|生成|提交)(?:了)?$/u.test(part)) return 'batch'
@@ -436,6 +541,56 @@ function revisionScope(part: string) {
 
 const halt = /(?:暂停|停下?|停单|取消|暂缓|搁置|放[下着]|放[1一]放|搁[1一]搁|撤回|撤销|作废|[不别][做拍])/u
 const haltSubject = /(?:◉|[本这该]1?[集条]|它)(?:的?(?:视频)?(?:生成|制作|拍摄)?(?:任务|授权|订单|计划|要求|指令)?)?/u
+const priorTime = /(?:上[1一]?(?:轮|条|次)|刚才|先前|之前|前面)/u
+const stopTerms = lexicon({
+  remainder: new RegExp(restSubject + '|后(?:面|续)', 'u'),
+  project: /全项目|整个?项目|全剧|整部(?:剧)?/u,
+  ...productionFrameTerms,
+  halt,
+  reject: /不要?|别|勿/u,
+  resume: /恢复/u,
+  maintain: /继续/u,
+  prior: priorTime,
+  production: new RegExp(task.source + '|视频|正片|成片|生成|制作|出片|提交|做|拍', 'u'),
+  aspect: /仍然?|依旧|暂时?|暂且|了/u,
+})
+
+function productionStopPart(part: string) {
+  const facts = stopTerms(part)
+  if (!facts) return
+  const { roles, terms } = facts
+  const remainder = roles.indexOf('remainder')
+  const halt = roles.indexOf('halt')
+  const reject = roles.indexOf('reject')
+  const resume = roles.indexOf('resume')
+  const maintain = roles.indexOf('maintain')
+  if (halt !== -1 && reject === -1 && resume === -1 && roles.lastIndexOf('halt') === halt) {
+    if (maintain !== -1 && (maintain >= halt || roles.lastIndexOf('maintain') !== maintain)) return
+    if (roles.includes('prior')) return roles[0] === 'prior' && roles.lastIndexOf('prior') === 0
+      && terms.at(-1) === '了' && remainder === -1 && !roles.includes('project') ? 'past' : undefined
+    return remainder === -1 ? maintain !== -1 ? undefined : roles.includes('project') ? 'project' : 'all'
+      : !roles.includes('project') && remainder < halt && roles.lastIndexOf('remainder') === remainder ? 'other' : undefined
+  }
+  if (remainder !== -1 && roles.lastIndexOf('remainder') === remainder && !roles.includes('project')
+    && !roles.includes('prior') && halt === -1 && reject !== -1 && roles.lastIndexOf('reject') === reject
+    && (resume === -1 && reject + 1 === maintain && roles.lastIndexOf('maintain') === maintain
+      || maintain === -1 && reject + 1 === resume && roles.lastIndexOf('resume') === resume)) return 'other'
+}
+
+function stoppedProduction(text: string) {
+  if (text.length > 128) return
+  const [command, ...notes] = text.replace(/[ \t]+/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
+  const stop = command && productionStopPart(command)
+  if (stop !== 'all' && stop !== 'project') return
+  const preceding = notes.filter(note => productionStopPart(note) !== 'other')
+  if (!preceding.length) return { episode: undefined, gated: stop === 'project' }
+  const [wait, extra] = preceding
+  if (!wait || extra) return
+  if (holdsOtherEpisodes('其他集' + wait) && stage(wait) !== 'approval') return { episode: undefined, gated: stop === 'project' }
+  if (!operatorParts.production(wait) && (conditionalDispatch(wait) || stage(wait) === 'approval')) {
+    return { episode: undefined, gated: true }
+  }
+}
 
 function pausedScope(text: string) {
   if (text.length > 128 || /[◉?]/u.test(text)) return
@@ -454,7 +609,6 @@ function pausedScope(text: string) {
   return { episode: [...episodes][0] }
 }
 
-const priorTime = /(?:上[1一]?(?:轮|条|次)|刚才|先前|之前|前面)/u
 const correction = new RegExp('^(?:(?:先|请)?(?:更正|纠正)(?:[一1]下)?' + priorTime.source + '?的?集[号数]|'
   + priorTime.source + '的?集[号数](?:说|写|报)?错了?)[,;。!\n]\\s*', 'u')
 
@@ -534,7 +688,9 @@ function assignment(input: string) {
   if (!work) {
     const material = input.replace(preparedCard, '')
     if (productRoute.test(material) && !existingMedia.test(material) && !finishedObject.test(material)
-      && !/重新|重投|投稿|转交|发给|剪辑|投放/u.test(material)) return material.replace(productRoute, '提交视频')
+      && !material.includes(operatorParts.transferVerb) && !/重新|重投|投稿|发给|剪辑|投放/u.test(material)) {
+      return material.replace(productRoute, '提交视频')
+    }
     return input.replace(videoIssue, '提交').replace(/(?<=提交视频)(?:即可|就行)$/u, '')
   }
   const noun = input.replace(task, '视频')
@@ -601,14 +757,20 @@ function schedulesProduction(part: string) {
     || /生成|提交|下单|派发|下发|制作|出片|开拍|(?<!不)(?:做|拍|跑)(?:成?(?:视频|正片|成片|片子)|完|吧|$)/u.test(action.replace(/(?:别|不要|不)(?:生成|提交|下单|制作|出片|开拍)/gu, ''))
 }
 
+function finishingDuty(part: string) {
+  return reviewOwner.test(part) && !prerequisite.test(part) && reviewStage(part) && !notImmediate(part)
+}
+
 function held(message: string) {
   const original = message.split(',').filter(part => context(part) !== 'workflow')
   if (original.some((part, index) => remainderWait.test(part)
     && original.slice(0, index).some(schedulesProduction) && original.slice(index + 1).some(schedulesProduction))) return true
-  if (operatorParts.conflictingMaker(original)) return true
+  const makers = original.some(operatorParts.directedClause) ? original.filter(part => !finishingDuty(part)) : original
+  if (operatorParts.conflictingMaker(makers, part => completedAsset.test(part) || !!acknowledgement(part, true))) return true
   if (original.some(part => returnResult.test(part) && !delivery(part) && !beforeDelivery(part))) return true
   if (original.some(part => /(?:让|委托|交由)(?!你|我|Muse|剧变)(?=[\p{Script=Han}a-z])/iu.test(part)
-    && !delivery(part) && /提交|下单|制作|生成|出片|开拍|拍|做|视频|正片|片子/u.test(part))) return true
+    && operatorParts.productionAside(part) !== 'editorial_handoff' && !delivery(part)
+    && /提交|下单|制作|生成|出片|开拍|拍|做|视频|正片|片子/u.test(part))) return true
   if (original.some(part => /不等于|不能不等|任务书|任务链接|订单副本|投放|转发/u.test(part)
     || /(?:转|送|发)给(?:他|她|同事|负责人)/u.test(part) && !/生成|制作|开拍|出片/u.test(part)
     || /(?:投|发)(?:到|给|至|向|往)?(?:平台|群里?|我|他们?)$/u.test(part) && existingMedia.test(part))) return true
@@ -658,19 +820,54 @@ function reserved(text: string) {
     || /^(?:先|暂时|暂且|就|也|都)*(?:别动|不要|不动|留着|搁置|暂缓|放着|暂?停(?:[1一]下)?)(?:了|吧|就行)?$/u.test(owner)
 }
 
+const incomplete = /尚未|还没|未|没有|没/u
+const pendingPlan = lexicon({ incomplete, decision: planDecision })
+
+function unresolvedDecision(text: string) {
+  return pendingPlan(text)?.roles.join(':') === 'incomplete:decision'
+}
+
 const signals = {
-  gap: /(?:尚未|还没|未|没有|没)(?:生成|出片|完成|下过?单|提交|做)(?:过)?|缺(?:失|少)?|漏单/u,
-  existing: /(?:已(?:经)?|现有|有)(?:生成|出片|完成|下过?单|提交|受理|有?订单)|(?:已经?|之前)?有(?:订)?单|(?:原|旧)(?:有)?(?:订)?单|已有(?=的)|(?:生成|出片|提交)过/u,
+  gap: new RegExp('(?:' + incomplete.source + ')'
+    + /(?:生成|出片|完成|下过?单|提交|做)(?:过)?|缺(?:失|少)?|漏单/.source, 'u'),
+  existing: new RegExp(/(?:早?已(?:经)?|现有|有)(?:生成|出片|完成|下过?单|(?:提|递)?交|受理|有?订单)(?:过)?/u.source
+    + /|(?:已经?|之前)?有(?:订)?单|(?:原|旧)(?:有)?(?:订)?单|已有(?=的)|(?:生成|出片|(?:提|递)?交)过/u.source, 'u'),
   limit: /只要?|仅限?|单独|才/u,
   repeat: /重复|重新|再|重/u,
   skip: /不要|不用|无需|别|不再|不/u,
-  send: /下单?|生成|制作|出片|做|发单?|提交|买|扣费|付费|拍/u,
+  send: /下单?|生成|制作|出片|做|发单?|(?:提|递)?交|买|扣费|付费|拍/u,
   patch: /补齐|补上|补/u,
   omit: /跳过|略过|不重复下单|不再提交/u,
   material: /分镜(?:卡片?)?|分包|视频包|包|卡片?|部分|正片|视频/u,
   carrier: /的|把|将|和|都|全部|也|还|了|吧|就行|就|即可/u,
 }
 const tokens = new RegExp(Object.entries(signals).map(([name, word]) => '(?<' + name + '>' + word.source + ')').join('|'), 'gu')
+
+const issueOrder = /(?:发单?|提交|下单)/u
+const pendingBatch = new RegExp('^[把将]?' + priorTime.source + '(?:[那这]1?)?批(?:里)?(?:' + incomplete.source
+  + ')' + issueOrder.source + '的(?:就|都)?(?:' + revisionTerms.discard.source + ')(?:了|吧)?$', 'u')
+const noFurtherOrder = new RegExp('^(?:接下来)?1单(?:也|都)' + forbid.source + issueOrder.source + '了?$', 'u')
+const otherEpisodes = new RegExp('^(?:' + topic.untouched.source + ')的?集', 'u')
+const replacement = new RegExp('^(?:' + productionFrameTerms.manner.source + ')?(?:' + revisionTerms.revise.source + ')为', 'u')
+
+const division = /^我?(?:刚刚?|已经?)?(?:跟|和|与)同事分(?:好|完)了?(工)?$/u
+
+function singularLimit(part: string, unit: 'episode' | 'pack') {
+  const pointer = /[这该]1(个|包|集)$/u.exec(part)
+  if (!pointer || (pointer[1] === '集') !== (unit === 'episode')) return false
+  const action = part.slice(0, pointer.index)
+  return /^(?:只|仅)/u.test(action) && (isOrder(action, '') || pointer[1] === '个' && isOrder(action + part.slice(pointer.index + 1), ''))
+}
+
+function batchDisposition(part: string) {
+  if (pendingBatch.test(part)) return 'cancelPending'
+  if (noFurtherOrder.test(part)) return 'stopAll'
+  if (otherEpisodes.test(part)) {
+    const hold = part.replace(/着$/u, '')
+    if (productionStopPart(hold) === 'other' && !stopTerms(hold)?.roles.includes('production')) return 'holdOthers'
+  }
+  if (division.exec(part)?.[1]) return 'divided'
+}
 
 function inventory(raw: string) {
   if (/^(?:(?:老|旧|原|已有)(?:订)?单(?:都|优先)?复用|(?:优先)?复用(?:老|旧|原|已有)(?:订)?单)$/u.test(raw)) return true
@@ -693,14 +890,31 @@ function inventory(raw: string) {
   return roles.indexOf('send') > skip || roles.includes('existing') && words[repeat]?.[0] === '重复'
 }
 
-const scopeName = /范围|选择|选项|清单/u
+function skipsExisting(raw: string) {
+  if (!inventory(raw)) return false
+  const words = [...raw.matchAll(tokens)]
+  return words.some(word => word.groups?.existing !== undefined) && !words.some(word => word.groups?.gap !== undefined)
+}
+
+const scopeName = new RegExp('范围|' + choiceNoun.source + '|清单', 'u')
+const choiceEnding = new RegExp('(?:' + choiceNoun.source + ')$', 'u')
+const retainedStyle = /^(?:还是|仍然)?(?:老|旧|原来的?)(?:规矩|做法|样子|习惯)$/u
+function menuModelReference(text: string): string | undefined {
+  const field = topic.selected.exec(text)
+  if (field?.[0].endsWith('模型') && choiceEnding.test(text) && context(text) === undefined
+    && context(text.replace(choiceEnding, '选择')) === 'selected') return ' '
+  const prefix = operatorParts.modelInput.exec(text)
+  if (prefix?.index === 0 && prefix[0].length < text.length) return text.slice(prefix[0].length)
+}
 const stable = /(?:保持)?(?:照旧|没变|不(?:用|需要|必|再)?(?:改动?|变动?|调整|更改))/u
 const recall = new RegExp('(?:' + scopeName.source + ')(?:' + stable.source + ')了?|(?:保持|不(?:再)?(?:改动?|变更|调整))(?:我的?|原来的?)?(?:选择|范围|清单)了?', 'u')
 const gapObject = /(?:还?没(?:有)?|尚?未)(?:生成(?:完|过)?(?:视频|成片|正片)?|(?:完成|提交|出片|下过?单)(?:完|过)?)的|缺失的?/u
 const partName = /^(?:视频包|分包|分镜(?:卡片?)?(?!头)|卡片?|包|视频|成片|部分)/u
 const speaker = /(?:请|让|帮忙|麻烦)?Muse(?=按|把|将|给|做|提|生|出|拍|制|用|在|第|EP|◉|◌)/iu
 const saved = /^(?:先|暂时)?(?:存|保存|记)(?:好|下|住)(?:了|吧)?$/u
-const accepted = /^(?:上次|刚才|这次|这个)?(?:报价|价钱|价格|费用)(?:我)?(?:已经?|能|可以)?(?:同意|接受|合适|没问题|可以|了解了)了?$/u
+export const priceSubject = /(?:报价|价钱|价格|费用)/u
+const accepted = new RegExp(/^(上次|刚才|这次|这个)?/.source + priceSubject.source
+  + /(?:我)?(?:已经?|能|可以)?(?:同意|接受|合适|没问题|可以|了解了)了?$/.source, 'u')
 const previous = /(?:上1?(?:条|次|轮|回)|前1?(?:条|轮)|刚刚|刚才?|原先|先前|前面|之前|上面|当初)/u
 const choice = /(?:选择?|挑|圈|定|指定|排|列|讨论|提过|提到|谈到|说到?)(?:中|好|定|出来|出|下来|下)?/u
 const receipt = /(?:[报估询问核]过?价|查(?:看)?过?|看[过完]?|预览过?|核(?:对|实)?过?)/u
@@ -710,8 +924,9 @@ const modelReference = new RegExp('(?:按照?|沿用|照|使用|用)(?:' + curre
   + '|原来?|我选)的?(?:视频|生成)?(?:设置|规格|模型)', 'u')
 const standards = /(?:按照?|沿用|遵照|照着?)(?:之前|上次|原来|既有|现有|原|约定|定好|定下|先前|的)+(?:制作|交付)(?:标准|要求|规范)(?:来|(?:执行|制作)$)?/u
 const agreement = /(?:我?(?:定|排|说|约定?)(?:好|过)?)/u
-const planBasis = new RegExp(/^(?:还是|仍然)?(?:按照?|照)(?:原先|原来|原|上1?(?:次|轮)|先前|之前|前面|以前)/.source
-  + '(?:' + agreement.source + '?的?(?:计划|安排)|' + agreement.source + '的|的?约定)', 'u')
+const planReference = /(?:原先|原来|原|上1?(?:次|轮)|先前|之前|前面|以前)/.source
+  + '(?:' + agreement.source + '?的?(?:计划|安排)|' + agreement.source + '的|的?约定)'
+const planBasis = new RegExp('^(?:还是|仍然)?(?:按照?|照)' + planReference, 'u')
 const recentPlanBasis = new RegExp('^(?:那|就)*(?:按照?|照着?|沿用)(?:刚才|刚刚|上1?(?:条|次|轮|回))(?:'
   + agreement.source + ')?的', 'u')
 const continuationAside = lexicon({
@@ -728,6 +943,162 @@ function continuationReference(text: string) {
   const phrase = text.trim().replace(/[。!]$/u, '').replace(/\s+/gu, '').replace(planBasis, '')
   if (continuationScopeChange.test(phrase) || /开始|1遍/u.test(phrase) || !modifierOnly(phrase)) return false
   return discourse(phrase)?.roles.filter(role => role === 'discourse').length === 1
+}
+
+function acknowledgement(text: string, addressed = false) {
+  const words = asideWords(text)
+  return words?.roles.includes('social') && words.roles.every((role, index) => role === 'social'
+    || role === 'particle' && (addressed && words.terms[index] === '你' || /^[的了啦吧呢啊呀哈]$/u.test(words.terms[index] ?? '')))
+}
+
+const planVerb = /^(?:照着?|按(?:照)?|沿用)/u
+const priorPlan = /(?:之前|先前|此前|原(?:先|来)?|既定)的?/u
+const planObject = /(?:要求|计划|安排|约定|任务)/u
+const unchangedRequirements = new RegExp(planVerb.source + priorPlan.source + planObject.source, 'u')
+const agreedBasis = new RegExp('(?:' + priorPlan.source + '|已经?' + agreement.source + '(?<=好|过)的)', 'u')
+const retainedPlan = new RegExp(planVerb.source + agreedBasis.source + '(?:' + planObject.source + '|范围)来?$', 'u')
+const taskMotion = /^(?:继续|接着)?(?:往下)?(?:推进|做(?:下去)?)(?:就(?:行|好)|即可)?[吧啊呀]?$/u
+const decisionSpeech = lexicon({
+  actor: /我(?:们)?|本人/u,
+  decision: /确认|批准|同意/u,
+  time: currentSetting,
+  aspect: /已(?:经)?|了/u,
+})
+
+function taskTransition(part: string) {
+  if (part.length > 128) return false
+  if (revisesPlan(part) || revisionScope(part) === 'plan' || productionStopPart(part) === 'past' || acknowledgement(part)) return true
+  const decision = decisionSpeech(part)?.roles
+  if (decision?.includes('actor') && decision.filter(role => role === 'decision').length === 1
+    && decision.indexOf('actor') < decision.indexOf('decision')) return true
+  for (let index = 1; index < part.length; index++) {
+    const action = part.slice(index).replace(/了$/u, '')
+    if (!taskMotion.test(action) || /继续|接着|往下/u.test(action)) continue
+    const speech = asideWords(part.slice(0, index))
+    if (speech?.roles.includes('social') && speech.roles.every(role => role === 'social' || role === 'object')) return true
+  }
+  return false
+}
+
+const reviewObject = new RegExp('(?:最后|最终)?(?:' + topic.review.source + ')$', 'u')
+
+const unfinished = /(?:剩下|余下|剩余)的/u
+const assignedPlan = new RegExp(planVerb.source + planReference, 'u')
+
+function samePlanMotion(part: string) {
+  const rest = unfinished.exec(part)
+  const task = rest?.index === 0 ? part.slice(rest[0].length) : part
+  const reference = assignedPlan.exec(task)
+  if (!reference) return false
+  const action = task.slice(reference[0].length)
+  const scope = action.match(nominalScope)?.[0]
+  if (scope) return action.startsWith(scope) && scope.endsWith('范围') && taskMotion.test(action.slice(scope.length))
+  return taskMotion.test(action) || repeatAction.exec(action)?.[0] === action && isOrder(action, '') && !dispatch.test(action)
+}
+
+const unchangedMotion = /^(?:照常|照旧|按原样)/u
+const continueRest = new RegExp('^' + unfinished.source + unchangedMotion.source.slice(1), 'u')
+const priorPractice = new RegExp(planVerb.source + priorPlan.source + '来$', 'u')
+const carryOn = /继续|接着/u
+
+function ongoingPlan(part: string) {
+  const transition = carryOn.exec(part)
+  if (transition && transition.index + transition[0].length === part.length) {
+    const request = reviewTerms(part.slice(0, transition.index))
+    if (request?.roles.join(':') === 'waive:wait:reviewer:speech') return 'withoutWait'
+  }
+  if (conditionalDispatch(part)) return
+  if (priorPractice.test(part) || retainedPlan.test(part)) return 'basis'
+  const reference = unchangedRequirements.exec(part) ?? assignedPlan.exec(part)
+  if (reference) {
+    const action = part.slice(reference[0].length)
+    if (taskMotion.test(action)) return 'motion'
+    const verb = transition?.index === reference[0].length && action.slice(transition[0].length)
+    if (verb && repeatAction.exec(verb)?.[0] === verb && isOrder(action, '') && !dispatch.test(verb)) return 'motion'
+  }
+  const usual = unchangedMotion.exec(part)
+  if (usual?.index === 0 && taskMotion.test(part.slice(usual[0].length))) return 'unchanged'
+}
+const heldWork = new RegExp('^◉(?:' + unfinished.source + ')?' + forbid.source + repeatAction.source + '(?:视频)?$', 'u')
+
+function continuationRole(part: string) {
+  if (retainedPlan.test(part)) return 'plan'
+  const rest = part.replace(continueRest, '')
+  if (rest !== part && taskMotion.test(rest)) return 'plan'
+  const action = /^(?:你们?|您)(.+)着$/u.exec(part)
+  if (action?.[1] && taskMotion.test(action[1])) return 'requiresDuty'
+  const review = reviewObject.exec(part)
+  if (!review || part.includes('看')) return
+  const owner = part.slice(0, review.index)
+  if (reviewTerms(owner)?.roles.join(':') === 'waive:wait:reviewer') return 'requiresDuty'
+  if (reviewOwner.test(owner) && handover.test(owner) && delivery(part)) return 'review'
+}
+
+function neutralContinuation(text: string) {
+  if (text.length > 128 || blockers.test(text) || /[「」『』`<>]/u.test(text) || conditionalDispatch(text)) return false
+  const clauses = text.split(/[,;。!\n]+/u).map(clause => clause.replace(/\s+/gu, '')).filter(Boolean)
+  let seen = false
+  return clauses.length > 0 && clauses.every((clause) => {
+    if (acknowledgement(clause)) return true
+    if (seen) return false
+    for (let prefix = 0; prefix < Math.min(clause.length, 20); prefix++) {
+      if (prefix > 0 && !acknowledgement(clause.slice(0, prefix))) continue
+      const addressed = clause.slice(prefix).replace(/^(?:请|你们?)+/u, '')
+      const reference = unchangedRequirements.exec(addressed)
+      if (reference && taskMotion.test(addressed.slice(reference[0].length))) {
+        seen = true
+        return true
+      }
+      const action = reference ? addressed.slice(reference[0].length) : addressed
+      const unchanged = /^(?:继续|接着)/u.test(action) ? action.replace(/做(?:下去)?(?=[吧啊呀]?$)/u, '') : action
+      if (continuationReference(unchanged)) {
+        seen = true
+        return true
+      }
+    }
+    return false
+  })
+}
+
+function remainderContinuation(part: string): boolean {
+  for (let offset = 1; offset < part.length; offset++) {
+    if (operatorParts.isolatedComplement.test(part.slice(0, offset))) {
+      const motion = part.slice(offset).replace(unchangedMotion, '')
+      if (neutralContinuation(motion)) return true
+    }
+  }
+  return false
+}
+
+const samplingWords = lexicon({
+  source: new RegExp('从(?:已经?)?生成的(?:' + operatorParts.existingResult.source + '|模型)(?:中|里)', 'u'),
+  actor: /自己|你(?:自己)?/u,
+  extract: /提取|截取/u,
+  utterance: /(?:首个|第1个)(?:对白|台词)/u,
+  sequence: /之后|以后|后|然后/u,
+  motion: carryOn,
+  task: /(?:原(?:来|先)?的?)?任务/u,
+  channel: /电话(?:音|声)/u,
+  temporal: /暂时/u,
+  permission: /可以|可/u,
+  role: /作为|做/u,
+  separator: /[\s,;。!]+/u,
+})
+
+function voiceWorkflowContinuation(text: string) {
+  if (text.length > 256) return false
+  const parsed = samplingWords(text)
+  if (!parsed) return false
+  const sequence = parsed.roles.filter(role => role !== 'separator')
+  const reference = sequence.indexOf('motion')
+  if (reference < 0 || sequence[reference + 1] !== 'task'
+    || !parsed.terms.some((term, index) => parsed.roles[index] === 'motion' && neutralContinuation(term))) return false
+  const channel = sequence.indexOf('channel')
+  if (channel < 0) return false
+  const samplePolicy = channel === 0 ? sequence.slice(0, sequence.indexOf('source')) : sequence.slice(channel)
+  if (!/^channel:(?:temporal:)?permission:role:utterance$/u.test(samplePolicy.join(':'))) return false
+  const sampling = channel === 0 ? sequence.slice(samplePolicy.length) : sequence.slice(0, channel)
+  return /^(?:actor:)?source:(?:actor:)?extract:utterance:sequence:motion:task$/u.test(sampling.join(':'))
 }
 
 function continuation(text: string, acknowledgement: (clause: string) => boolean) {
@@ -827,6 +1198,8 @@ function shownPreviewAction(text: string) {
   if (action && /生成|制作|出片|提交|出(?:视频|正片|成片)/u.test(action)) return action
 }
 
+const previewDecision = /确认|通过|没问题/u
+
 function previewTurn(text: string) {
   if (text.length > 4096) return
   const parts = text.replace(/[ \t]/gu, '').split(/[,;。!\n]+/u).filter(Boolean)
@@ -848,7 +1221,7 @@ function previewTurn(text: string) {
     const approval = part.replace(/没问题$/u, '')
     if (!action && (reviewed(part) || approval !== part && verified.test(approval) && !/[些批]/u.test(approval)
       && (singlePreview.test(approval) || preview >= 0))) {
-      approved ||= /确认|通过|没问题/u.test(part)
+      approved ||= previewDecision.test(part)
       continue
     }
     if (/^(?:好[的了]?|可以|没问题)$/u.test(part)) continue
@@ -888,6 +1261,27 @@ function accounting(text: string) {
   const note = text.startsWith('(') && text.endsWith(')') ? text.slice(1, -1) : text
   const categories = note.replace(/^(?:费用|预算)?(?:包含|包括|含|算上)/u, '').replace(/(?:全都|都|一并|一起)?算在内$/u, '')
   return categories !== note && categories.split(/以及|[、和与及+]/u).every(category => costCategory.test(category))
+}
+
+function preparedCardAction(fact: string, command: string) {
+  const ready = materialReady.exec(fact)
+  if (!ready || ready.index + ready[0].length !== fact.length || !/^的?(?:分镜)?卡片?$/u.test(fact.slice(0, ready.index))) return
+  const basis = sourceFrame.exec(command)
+  const frame = inputFrame(command)
+  if (basis && /^这[些批]$/u.test(basis[2] ?? '') && /^(?:分镜)?卡片?$/u.test(basis[3] ?? '')
+    && frame && !frame.frozen && frame.body === command.replace(sourceFrame, '') && explicitVideoAction(frame.body)) return frame.body
+}
+
+function preparedCards(fact: string, command: string) {
+  const description = fact.replace(party, '')
+  if (fact === description || !description.startsWith('已')) return false
+  const state = description.replace(/完(?=(?:分镜)?卡片?了?$)/u, '好')
+  const ready = materialReady.exec(state)
+  if (!ready || ready.index || !/^(?:分镜)?卡片?了?$/u.test(state.slice(ready[0].length))) return false
+  const basis = sourceFrame.exec(command)
+  const frame = inputFrame(command)
+  return basis?.index === 0 && /^这[些批]$/u.test(basis[2] ?? '') && basis[3]?.startsWith('卡')
+    && !!frame && !frame.frozen && explicitVideoAction(frame.body)
 }
 
 function inputFrame(raw: string) {
@@ -944,7 +1338,8 @@ function reviewed(text: string) {
   return !!result && (!!result[1] || text.includes('已'))
 }
 
-function citedPreview(raw: string, next: string): { text: string; previewCount?: number | undefined } | undefined {
+function citedPreview(raw: string, next: string, review = false):
+  { text: string; previewCount?: number | undefined; reviewedSet?: true } | undefined {
   if (!raw.includes('预览')) return
   const subject = timedSubject.exec(raw)
   if (subject?.[2]) {
@@ -954,7 +1349,7 @@ function citedPreview(raw: string, next: string): { text: string; previewCount?:
       return { text: subject[2] + (previewDispatch(raw) ?? tail), previewCount }
     }
     const accepted = reviewed(tail)
-    const submitNow = directsPreview('', next) || accepted && /^(?:现在|直接|马上)*(?:提交|下单)吧?$/u.test(next)
+    const submitNow = directsPreview('', next) || accepted && (review && next || /^(?:现在|直接|马上)*(?:提交|下单)吧?$/u.test(next))
     if (!subject[1] && (accepted || previewCount && !tail) && !/\d/u.test(next) && submitNow) {
       return { text: subject[2], previewCount }
     }
@@ -967,7 +1362,7 @@ function citedPreview(raw: string, next: string): { text: string; previewCount?:
     const [episode, target, extra] = operatorParts.groupsOf(next, true)?.groups ?? []
     if (!extra && episode?.unit === 'episode' && !episode.negative && episode.values.length === 1
       && target && !target.negative && !target.edge && (target.unit === 'pack' || target.unit === 'ordinal')) {
-      return { text: '', previewCount: Number(measure[1] ?? 1) }
+      return { text: '', previewCount: Number(measure[1] ?? 1), reviewedSet: true }
     }
   }
   if (!verified.test(prefix) || !sourceTime.test(prefix) && !sourcePointer.test(prefix)
@@ -1004,12 +1399,35 @@ function beforeDelivery(text: string) {
   return order.replace(/制成(?=视频|正片|成片)/u, '制作')
 }
 
-const existingCardState = '(?:(?:当前|现在|目前)?(?:已有|现有|现成)|' + materialReady.source + ')的?'
+const currentCards = '(?:当前|现在|目前)?(?:已有|现有|现成)'
+const existingCardState = '(?:' + currentCards + '|' + materialReady.source + ')的?'
 const storyboardCard = '(?:分镜(?:卡片?)?|卡片?)'
 const existingCardOperand = new RegExp('(?:◉的?' + existingCardState + '|' + existingCardState + '◉的?)' + storyboardCard, 'u')
-const wholeCardOperand = new RegExp('◉的?(?:(?:全部|所有)的?(?:' + existingCardState + ')?' + storyboardCard
-  + '|' + storyboardCard + '(?:全都|全部|全|都))', 'u')
+const cardTotal = '(?:全部|所有)的?'
+const wholeShots = new RegExp('^' + cardTotal + '镜头$', 'u')
+const existingBasis = new RegExp('^' + existingCardState + '$', 'u')
+const cardExtent = '(?:全都|全部|全|都)'
+const wholeCardOperand = new RegExp('◉的?(?:' + cardTotal + '(?:(?<existing>' + existingCardState + ')'
+  + '|(?<authored>' + completedAspect + '建)的)?' + storyboardCard
+  + '|' + storyboardCard + cardExtent + ')', 'u')
 const readyEpisodeInput = new RegExp('^((?:第?\\d+集|EP\\d+))的?' + storyboardCard + '◈$', 'iu')
+
+const currentInventory = new RegExp('(?:' + cardTotal + ')?' + currentCards + '的?' + storyboardCard + cardExtent + '?', 'u')
+
+function inventoryTopic(clauses: string[], unresolvedChoice = false) {
+  const slot = clauses.findIndex(part => currentInventory.test(part))
+  const action = clauses[slot]?.trim()
+  if (!action || !action.includes('视频') || result.test(action.replace('视频', '')) || !operatorParts.production(action)) return
+  const cards = currentInventory.exec(action)
+  if (!cards || !productionFrameTerms.scope.test(cards[0]) || operatorParts.groupsOf(action, true)) return
+  const [label, conflict] = clauses.filter((part, index) => index !== slot && part.trim()).map(part => part.trim())
+  if (conflict) return
+  if (!label) return unresolvedChoice ? null : undefined
+  const topic = operatorParts.groupsOf(label, true)
+  if (!topic?.groups.every(group => group.unit === 'episode' && !group.negative)) return
+  if (topic.rest !== '◉' || topic.groups[0]?.values.length !== 1) return null
+  return { text: action.slice(0, cards.index) + label + action.slice(cards.index), checkQuantity: /^\d/u.test(label) }
+}
 
 function narrowsReadyEpisode(label: string, action: string) {
   const [episode, target, extra] = operatorParts.groupsOf(action, true)?.groups ?? []
@@ -1019,22 +1437,53 @@ function narrowsReadyEpisode(label: string, action: string) {
   return declared === episode.values[0]
 }
 
-function episodeCardInventoryOrder(raw: string) {
+function singleEpisodeOperand(raw: string) {
   const parsed = operatorParts.groupsOf(raw, true)
   const [episode, extra] = parsed?.groups ?? []
   if (!parsed || extra || episode?.unit !== 'episode' || episode.negative || episode.values.length !== 1) return
-  const card = existingCardOperand.exec(parsed.rest) ?? wholeCardOperand.exec(parsed.rest)
+  return { episode, rest: parsed.rest }
+}
+
+function storyboardProduction(predicate: string) {
+  return explicitVideoAction(predicate) && operatorParts.production(predicate.replace(dispatch, ''))
+    && !result.test(predicate.replace('视频', ''))
+}
+
+function wholeShotBasis(raw: string, main: string) {
+  const input = sourceFrame.exec(raw)
+  if (!input || !input[3]?.startsWith('分镜') || input.index + input[0].length !== raw.length
+    || !existingBasis.test(input[2] ?? '') || !wholeShots.test(raw.slice(0, input.index))) return false
+  const predicate = singleEpisodeOperand(main)?.rest.replace('◉', ' ')
+  return !!predicate && storyboardProduction(predicate)
+}
+
+function videoPredicate(value: string) {
+  return value.replace(/做成(?=视频|成片)|制作成(?=视频|成片)/gu, '制作').replace(/[一1]下$/u, '')
+}
+
+function episodeCardInventoryOrder(raw: string, allowBasis: boolean) {
+  const parsed = singleEpisodeOperand(raw)
+  if (!parsed) return
+  const { episode } = parsed
+  const input = allowBasis && sourceFrame.exec(parsed.rest)
+  if (input && input[3]?.startsWith('分镜') && /^◉的?$/u.test(input[2] ?? '')
+    && modifierOnly(parsed.rest.slice(0, input.index)) && storyboardProduction(parsed.rest.slice(input.index + input[0].length))) {
+    return { episode: episode.values[0], completeInput: true }
+  }
+  const existing = existingCardOperand.exec(parsed.rest)
+  const card = existing ?? wholeCardOperand.exec(parsed.rest)
   if (!card) return
   const before = parsed.rest.slice(0, card.index).replace(/用$/u, '')
   const after = parsed.rest.slice(card.index + card[0].length)
-  const predicate = (value: string) => value.replace(/做成(?=视频|成片)|制作成(?=视频|成片)/gu, '制作')
-    .replace(/[一1]下$/u, '')
-  if (isOrder(predicate(before), predicate(after))) return episode.values[0]
+  const completeInput = !!card.groups?.authored
+  if (completeInput && (!after.includes('视频') || !operatorParts.production((before + '◉' + after).replace(dispatch, '')))) return
+  if (!existing && !card.groups?.existing && !completeInput && !explicitVideoAction(videoPredicate(before) + ' ' + videoPredicate(after))) return
+  if (episode.values[0] && isOrder(videoPredicate(before), videoPredicate(after))) return { episode: episode.values[0], completeInput }
 }
 
-function operandFrame(raw: string) {
-  const inventory = episodeCardInventoryOrder(raw)
-  if (inventory) return { text: `第${inventory}集全部分包都生成视频`, inventoryInput: true }
+function operandFrame(raw: string, allowBasis: boolean) {
+  const inventory = episodeCardInventoryOrder(raw, allowBasis)
+  if (inventory) return { text: `第${inventory.episode}集全部分包都生成视频`, inventoryInput: true, completeInput: inventory.completeInput }
   raw = beforeDelivery(raw) ?? raw
   const before = raw.replace(viewComplement, '')
   const order = before !== raw && /(?:视频|正片|成片|生成|出片|拍|做|制作)(?:好|完|出来|了)?$/u.test(before)
@@ -1065,8 +1514,8 @@ function imperative(raw: string) {
   return /(?:把|将)◉的?(?:正片|视频|成片)(?:做|拍|跑)了$/u.test(terms) ? raw.slice(0, -1) : raw
 }
 
-function collect(clauses: string[]) {
-  const citations = clauses.map((clause, index) => citedPreview(clause.trim(), clauses[index + 1]?.trim() ?? ''))
+function collect(clauses: string[], allowBasis = clauses.filter(clause => clause.trim()).length === 1, review = false) {
+  const citations = clauses.map((clause, index) => citedPreview(clause.trim(), clauses[index + 1]?.trim() ?? '', review))
   return clauses.map((clause, index) => {
     const raw = clause.trim()
     const cited = citations[index]
@@ -1089,17 +1538,28 @@ function collect(clauses: string[]) {
     if (inventory(raw)) return { raw, text: raw, note: 'inventory' as const }
     if (saved.test(raw)) return { raw, text: raw, note: 'store' as const }
     if (accepted.test(raw)) return { raw, text: raw, note: 'quote' as const }
+    if (index === 1 && clauses.slice(2).every(clause => !clause.trim()) && wholeShotBasis(raw, clauses[0] ?? '')) {
+      return { raw, text: '', inventoryInput: true, completeInput: true }
+    }
     const unchanged = recall.test(raw) && !conditionalDispatch(raw)
-    const frame = operandFrame(mainClause(imperative(raw)))
+    const frame = operandFrame(mainClause(imperative(raw)), allowBasis)
     let text = frame.text.replace(speaker, '').replace(/另1位(?=同事)/gu, '另位')
     if (unchanged) text = text.replace(recall, ' ')
-    return { raw, text: text.trim(), note, unchanged, missing: frame.missing, frozen: frame.frozen, inventoryInput: frame.inventoryInput }
+    return { raw, text: text.trim(), note, unchanged, missing: frame.missing, frozen: frame.frozen,
+      inventoryInput: frame.inventoryInput, completeInput: frame.completeInput }
   })
 }
 
 /** Collect non-payment roles before interpreting the relationships between operator clauses. */
 export const boardContext = { collect, context, assignment, notImmediate, held, reserved, inspection, referent, stage, prerequisiteReview,
-  accounting, pricedItems, orientation, lexicon, boundMaterial, parked, disposition, peripheral, imperative, accepted,
-  subjectOnly, otherEpisode, nonPayment: noPay, inventory, standards, restatedPlan, revisionScope,
-  isolatedEpisode, pausedScope, directedText, modelReference, previewTurn, shownPreview, shownPreviewAction,
-  continuation, continuationReference }
+  accounting, pricedItems, orientation, modelLabel, lexicon, boundMaterial, inventoryTopic, materialCue, finalizedStoryboards, no,
+  parked, disposition, peripheral, imperative, accepted, reviewHandoff, personalReview, personalApproval, ownEdit, separateEditor,
+  preparedCards, videoPredicate,
+  subjectOnly, otherEpisode, nonPayment: noPay, inventory, skipsExisting, standards, restatedPlan, revisionScope, taskTransition,
+  isolatedEpisode, pausedScope, productionStopPart, stoppedProduction, directedText, modelReference, menuModelReference, retainedStyle,
+  previewTurn, previewDecision, shownPreview, shownPreviewAction, revisesScope, heldWork, sourceTime, reviewed,
+  batchDisposition, division, replacement, singularLimit, preparedCardAction,
+  unchangedRequirements, discardedPlan: revisionTerms.discard,
+  continuation, continuationReference, neutralContinuation, continuationRole, remainderContinuation, samePlanMotion, ongoingPlan,
+  review, unresolvedDecision,
+  repeat: signals.repeat, voiceWorkflowContinuation }

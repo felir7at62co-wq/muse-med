@@ -283,6 +283,12 @@ export class JubianClient {
     return snapshot
   }
 
+  async sharesCredentialWith(other: JubianClient): Promise<boolean> {
+    if (this.baseUrl !== other.baseUrl) return false
+    const [current, compared] = await Promise.all([this.resolveToken(), other.resolveToken()])
+    return current === compared
+  }
+
   /**
    * Read the credential for an authenticated Muse gateway request that verifies access against the official Jubian API.
    * @returns The normalized secret for the exact official base URL, or undefined for any other URL.

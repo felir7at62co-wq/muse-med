@@ -5,6 +5,7 @@ import { copyFile, link, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm,
 import { basename, dirname, extname, format, isAbsolute, parse, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { hasSeparateAudio, verifySelectedSourceReviews } from './approved-sources.ts'
 import { checkMusicDecision } from './bgm.ts'
 import { fileSha256 } from './cache.ts'
@@ -258,22 +259,34 @@ function draftPictureFiles(input: DraftPicturePolicy & {
   return files
 }
 
-/** Use the renderer's exact consumed inputs when checking the episode's music decision. */
-async function checkBoundMusicDecision(input: VerifyInput, music: DeliveryRenderInputs['music'], bodyEnd: number,
+function musicBindings(project: string, music: DeliveryRenderInputs['music'],
   checked: ReadonlyMap<string, string | null>) {
   const mode: unknown = music?.mode
   if (!object(music) || (mode !== 'music' && mode !== 'none') || typeof music.gain !== 'number') {
-    throw new Error('工作成片缺少严格配乐来源，请以当前配乐决定重新执行 resume=true 渲染。')
+    return { problem: '工作成片缺少严格配乐来源，请以当前配乐决定重新执行 resume=true 渲染。' }
   }
+  const missing: string[] = []
   const bound = (path: string | undefined, label: string) => {
-    const sha = typeof path === 'string' && isAbsolute(path) && inside(input.project, path)
+    const sha = typeof path === 'string' && isAbsolute(path) && inside(project, path)
       ? checked.get(resolve(path)) : undefined
-    if (path === undefined || !digest(sha)) throw new Error(`严格配乐归档需要渲染回执绑定本集${label}。`)
-    return { path, sha }
+    if (path !== undefined && digest(sha)) return { path, sha }
+    missing.push(label)
+    return undefined
   }
   const plan = bound(music.plan_path, '配乐计划 bgm_plan')
   const bed = music.mode === 'music' || music.bed_path !== undefined ? bound(music.bed_path, '实际采用的 BGM') : undefined
   const generation = music.mode === 'music' ? bound(music.generation_path, 'drama_bgm 合成收据 bgm_generation') : undefined
+  if (plan === undefined || missing.length > 0) {
+    return { problem: `严格配乐归档需要渲染回执绑定本集${missing.join('、')}。stage_delivery 不能补绑；`
+      + '保留原件，先核对同版工作成片，确实缺失时在 render 补齐并用 resume=true。' }
+  }
+  return { music, plan, bed, generation }
+}
+
+/** Use the renderer's exact consumed inputs when checking the episode's music decision. */
+async function checkBoundMusicDecision(input: VerifyInput, bindings: ReturnType<typeof musicBindings>, bodyEnd: number) {
+  if (bindings.problem !== undefined) throw new HarnessError(bindings.problem, 'STAGE_MUSIC_BINDING')
+  const { music, plan, bed, generation } = bindings
   if (generation !== undefined) {
     const file = await localEntry(generation.path)
     if (!file?.isFile() || file.size > 2_097_152) throw new Error('配乐合成收据必须是普通文件且不能超过 2 MiB。')
@@ -683,6 +696,36 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
   for (const path of [output, timelinePath, subtitleSrt]) {
     if (!(await localEntry(path))?.isFile()) throw new Error(`归档需要可读取的工作文件：${path}`)
   }
+  const paths = episodePaths(project, episode)
+  const checked = new Map<string, string | null>()
+  for (const file of inputFiles) {
+    if (!object(file) || typeof file.path !== 'string' || !isAbsolute(file.path)
+      || (file.sha256 !== null && !digest(file.sha256))) {
+      throw new Error('工作成片记录的输入路径或摘要无效。')
+    }
+    checked.set(resolve(file.path), file.sha256)
+  }
+  const required = [
+    [timelinePath, render.timeline_sha256, 'timeline'],
+    [subtitleSrt, render.subtitle_sha256, 'subtitle_srt'],
+    [paths.masterAudio, render.master_audio_sha256, '整集原声'],
+  ] as const
+  const mismatched = required.filter(([path, sha]) => !digest(sha) || checked.get(resolve(path)) !== sha).map(row => row[2])
+  const bindings = musicBindings(project, render.music, checked)
+  let musicProblem = ''
+  if (bindings.problem !== undefined && render.music !== undefined && !mismatched.includes('timeline')) {
+    const text = await readBoundText(timelinePath, render.timeline_sha256)
+    const timeline = parseTimelineDocument(JSON.parse(text.replace(/^\uFEFF/u, '')), timelinePath)
+    if ((await resolveDeliveryPolicy(project, timeline.delivery)).delivery.audio?.require_music_decision === true) {
+      musicProblem = bindings.problem
+    }
+  }
+  if (mismatched.length > 0) {
+    throw new HarnessError(`工作成片未记录当前时间线、烧录字幕、整集原声或选片的文件摘要。不匹配：${mismatched.join('、')}。`
+      + '先核对实际 output 的 .source-record.json，使用 input_files 中路径与 delivery_inputs 摘要均匹配的原文件；'
+      + '另存的同文字幕不能替代。' + (musicProblem || '原件一致时只需重试 stage_delivery。'), 'STAGE_INPUT_BINDING')
+  }
+  if (musicProblem) throw new HarnessError(musicProblem, 'STAGE_MUSIC_BINDING')
   const verified = { ...await verifyEpisode(input), method: 'stage_delivery' as const }
   if (!verified.ok) {
     if (input.settings.unattendedReview === true && await fileSha256(output) === record.output.sha256) {
@@ -699,24 +742,12 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     !object(item) || item.shot !== shots[index] || !digest(item.sha256))) throw new Error('归档要求成片覆盖完整时间线选片。')
 
   return await withFileLock(receipt, async () => {
-    const paths = episodePaths(project, episode)
-    const checked = new Map<string, string | null>()
     for (const file of inputFiles) {
-      if (!object(file) || typeof file.path !== 'string' || !isAbsolute(file.path)
-        || (file.sha256 !== null && !digest(file.sha256))) {
-        throw new Error('工作成片记录的输入路径或摘要无效。')
-      }
       if (await localDigest(file.path, file.sha256 === null) !== file.sha256) {
         throw new Error(`工作成片记录的输入已变化：${file.path}`)
       }
-      checked.set(resolve(file.path), file.sha256)
     }
-    const expected: readonly [string, string][] = [
-      [timelinePath, render.timeline_sha256], [subtitleSrt, render.subtitle_sha256],
-      [paths.masterAudio, render.master_audio_sha256],
-      ...render.videos.map(({ shot, sha256 }): [string, string] => [resolve(paths.videoDir, shotFileName(shot)), sha256]),
-    ]
-    if (expected.some(([path, sha]) => !digest(sha) || checked.get(resolve(path)) !== sha)) {
+    if (render.videos.some(({ shot, sha256 }) => checked.get(resolve(paths.videoDir, shotFileName(shot))) !== sha256)) {
       throw new Error('工作成片未记录当前时间线、烧录字幕、整集原声或选片的文件摘要。')
     }
     const timelineText = await readBoundText(timelinePath, render.timeline_sha256)
@@ -724,7 +755,7 @@ export async function stageEpisodeDelivery(input: StageDeliveryInput, draft: str
     const policy = await resolveDeliveryPolicy(project, timeline.delivery)
     const shortDrama = await findShortDramaProject(project) !== undefined
     const musicDecision = policy.delivery.audio?.require_music_decision === true
-      ? await checkBoundMusicDecision(input, render.music, timeline.bodyEndSeconds, checked) : undefined
+      ? await checkBoundMusicDecision(input, bindings, timeline.bodyEndSeconds) : undefined
     const requireSpeech = shortDrama || policy.delivery.subtitle?.require_speech_coverage === true
     const requireSourceReview = shortDrama || policy.delivery.require_source_review === true
     if (requireSpeech && !verified.checks.some(check => check.id === 'av_stream_clock' && check.ok)) {

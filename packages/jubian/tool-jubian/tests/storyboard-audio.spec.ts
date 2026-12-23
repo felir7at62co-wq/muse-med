@@ -189,6 +189,39 @@ it('preserves distinct file and role names without requiring the relationship ta
   expect((JSON.parse(String(board.modelConfig)) as Row).materialList).toEqual([image, named])
 })
 
+it('uses the exact registered audio name already present in the prompt without a duplicate field', async () => {
+  const { fileName: _name, ...unnamed } = voice
+  const plan = await preview([{ ...unnamed, audio_asset_id: 77 }])
+  expect(plan.audio_references).toEqual([voice])
+  expect(calls.map(call => call.path)).toEqual(['/aigc/storyboard/1745324', '/aigc/asset/77'])
+  const explicit = await preview([{ ...unnamed, audio_asset_id: 77, fileName: voice.fileName }])
+  expect(plan.fingerprint).toBe(explicit.fingerprint)
+  expect(writes()).toEqual([])
+  expect(await apply(plan)).toMatchObject({ status: 'applied', verified_readback: true })
+  expect((board.storyboardMaterialList as Row[])[1]).toMatchObject({ fileName: voice.fileName })
+  expect(writes()).toHaveLength(1)
+})
+
+it.each([
+  { assetName: '另一位角色' }, { assetName: null }, { delFlag: undefined },
+  { assetUrl: `${voice.materialUrl}?Expires=1` }, { assetName: '周海生\n声音' },
+])('does not infer an audio name from incomplete or conflicting evidence %j', async (change) => {
+  const { fileName: _name, ...unnamed } = voice
+  assets.set(77, { ...assets.get(77), ...change })
+  const prompt = change.assetName?.includes('\n') ? audioPrompt.replace(voice.fileName, change.assetName) : audioPrompt
+  await expect(preview([{ ...unnamed, audio_asset_id: 77 }], prompt)).rejects.toThrow('nonempty fileName or materialName')
+  expect(writes()).toEqual([])
+})
+
+it('does not infer a name for a missing or inconsistent audio marker or an explicit blank name', async () => {
+  const { fileName: _name, ...unnamed } = voice
+  const registered = { ...unnamed, audio_asset_id: 77 }
+  await expect(preview([registered], basePrompt)).rejects.toThrow('nonempty fileName or materialName')
+  await expect(preview([registered], `${audioPrompt}，@[另一个人](zhou-voice)`)).rejects.toThrow('Audio prompt labels')
+  await expect(preview([{ ...registered, fileName: ' ' }])).rejects.toThrow('nonempty fileName or materialName')
+  expect(writes()).toEqual([])
+})
+
 it.each([{}, { fileName: null }, { fileName: ' ', materialName: '' }, { fileName: 123, materialName: null }])(
   'rejects a new voice without a usable persisted name %j', async (names) => {
     const unnamed: Row = { ...voice }

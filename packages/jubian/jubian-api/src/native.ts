@@ -642,6 +642,28 @@ function promptOrderedVideoMaterials(materials: Record<string, unknown>[], promp
   return references.map(key => byKey.get(key) as Record<string, unknown>)
 }
 
+function assertSavedAudioAssetIdentity(config: Record<string, unknown>, materials: Record<string, unknown>[]): void {
+  if (!materials.some(row => row.materialType === 'audio')) return
+  let saved: unknown
+  try { saved = storyboardObject(config.materialList) } catch { return }
+  if (!Array.isArray(saved)) return
+  for (const row of materials) {
+    if (row.materialType !== 'audio') continue
+    const actual = Number(wireText(row.materialAssetId))
+    if (!Number.isSafeInteger(actual) || actual <= 0) continue
+    for (const raw of saved) {
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) continue
+      const model = object(raw)
+      if (model.materialType !== 'audio' || model.materialKey !== row.materialKey) continue
+      const expected = Number(wireText(model.materialAssetId))
+      if (Number.isSafeInteger(expected) && expected > 0 && expected !== actual) {
+        throw new JubianError('CONTRACT_CHANGED',
+          'AUDIO_REFERENCE_CONFLICT: 同一音频标记的两份已存资产 ID 不一致；仅核对本镜对应角色及时期，用 audio_preview 修正并回读。')
+      }
+    }
+  }
+}
+
 /**
  * Read and check the keyed materials one live storyboard already carries.
  *
@@ -667,6 +689,7 @@ export function validatedVideoMaterials(storyboard: Record<string, unknown>, ass
   }
   const prompt = config.prompt
   const scriptId = integer(storyboard.scriptId)
+  assertSavedAudioAssetIdentity(config, materials)
   const orderedMaterials = promptOrderedVideoMaterials(withSavedAudioMetadata(config, materials), prompt)
   const imageMaterials = orderedMaterials.filter(material => material.materialType === 'image')
   const assetsByParent = new Map<number, Record<string, unknown>>()

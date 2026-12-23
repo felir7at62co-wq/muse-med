@@ -2446,7 +2446,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote async select(agent: Agent, key: string, expectedRevision: number): Promise<SessionVideoSelection>',
         description: 'Save an exact live option with optimistic revision checking.',
         parameters: [{ name: 'agent', description: 'Authenticated conversation identity.' }, { name: 'key', description: 'Catalogue row and resolution key.' }, { name: 'expectedRevision', description: 'Revision displayed to the user, zero before selection.' }],
-        returns: 'Committed choice; identical choices produce no event.',
+        returns: 'Committed choice. A verified menu confirmation can record the source of an identical choice.',
+      },
+      {
+        signature: 'async verifiedMenuReference(session: Session, sequence: number): Promise<boolean>',
+        description: 'Check whether a conversation turn can refer to the Session\'s current operator-selected video model.',
+        parameters: [{ name: 'session', description: 'Session whose menu selection supplies the reference.' }, { name: 'sequence', description: 'Conversation turn sequence to compare with the recorded menu selection.' }],
+        returns: 'True when the selection was recorded by that turn and the current selection and order context still match.',
       },
       {
         signature: '@Remote({ mode: \'stream\' }) async *watch(agent: Agent, signal: AbortSignal): AsyncIterable<SessionVideoSelection | null>',
@@ -3946,6 +3952,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Recognize the current explicitly unattended assignment or its actively leased original watcher.',
         parameters: [{ name: 'agent', description: 'The live Host tool execution owner, including a child of the assigned worker.' }],
         returns: 'Whether this task still owns the original request and the current work.',
+      },
+      {
+        signature: 'async videoPaymentFence( agent: Agent, target: CoordinatedVideoTarget, checkOwner: CheckCoordinatedVideoOwner, ): Promise<CoordinatedVideoFence>',
+        description: 'Fence a fresh video payment to the current ordinary worker assignment and its owner\'s changes.',
+        parameters: [{ name: 'agent', description: 'Current native execution subject.' }, { name: 'target', description: 'Provider-verified project and episode.' }, { name: 'checkOwner', description: 'The video tool\'s live restriction check for the durable owner and source sequence.' }],
+        returns: 'Independent input or the exact active assignment, with unsafe changes blocked.',
       },
       {
         signature: 'isUnattendedProductionStep(agent: Agent, messages: readonly UserMessage[]): boolean',
@@ -7493,6 +7505,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type CharacterRoleClass = \'lead\' | \'important_support\' | \'support\' | \'extra\';',
   },
   {
+    name: 'CheckCoordinatedVideoOwner',
+    declaration: 'export type CheckCoordinatedVideoOwner = (owner: SessionId, sourceSeq: number) => Promise<boolean>;',
+  },
+  {
     name: 'ChecksRollup',
     declaration: 'export type ChecksRollup = \'none\' | \'pending\' | \'success\' | \'failure\';',
   },
@@ -7683,6 +7699,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'ContinuableCreateSpec',
     declaration: 'export interface ContinuableCreateSpec {\n    readonly seed?: readonly SessionEvent[];\n}',
+  },
+  {
+    name: 'CoordinatedVideoFence',
+    declaration: 'export type CoordinatedVideoFence = {\n    readonly kind: \'direct\';\n    readonly sourceId?: string;\n} | {\n    readonly kind: \'managed\';\n} | {\n    readonly kind: \'assigned\';\n    readonly identity: string;\n} | {\n    readonly kind: \'blocked\';\n    readonly reason: string;\n};',
+  },
+  {
+    name: 'CoordinatedVideoTarget',
+    declaration: 'export interface CoordinatedVideoTarget {\n    readonly scriptId: number;\n    readonly episode: number | null;\n    readonly projectDir: string;\n}',
   },
   {
     name: 'CoordinationReport',

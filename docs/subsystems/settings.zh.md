@@ -369,9 +369,17 @@ registerContextReviewer(reviewer: (agent: Agent, selection: SessionVideoSelectio
  * @param agent - Authenticated conversation identity.
  * @param key - Catalogue row and resolution key.
  * @param expectedRevision - Revision displayed to the user, zero before selection.
- * @returns Committed choice; identical choices produce no event.
+ * @returns Committed choice. A verified menu confirmation can record the source of an identical choice.
  */
 @Remote async select(agent: Agent, key: string, expectedRevision: number): Promise<SessionVideoSelection>
+
+/**
+ * Check whether a conversation turn can refer to the Session's current operator-selected video model.
+ * @param session - Session whose menu selection supplies the reference.
+ * @param sequence - Conversation turn sequence to compare with the recorded menu selection.
+ * @returns True when the selection was recorded by that turn and the current selection and order context still match.
+ */
+async verifiedMenuReference(session: Session, sequence: number): Promise<boolean>
 
 /**
  * Follow committed changes without polling or waking the dialogue model.

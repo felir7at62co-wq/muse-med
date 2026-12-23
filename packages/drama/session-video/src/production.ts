@@ -86,11 +86,32 @@ export function productionFacts(call: ProductionCall, result: Record<string, unk
       }
     }
   }
-  if (call.name === 'jubian_storyboard' && call.method === 'read') {
+  if (call.name === 'jubian_storyboard' && (call.method === 'read' || call.method === 'get')) {
     const board = object(result.storyboard), snapshot = object(board?.snapshot)
     const scriptId = positive(board?.script_id), storyboardId = positive(board?.storyboard_id)
-    if (scriptId !== undefined && storyboardId !== undefined && (call.storyboardId === undefined || call.storyboardId === storyboardId)) {
+    if (scriptId !== undefined && storyboardId !== undefined
+      && (call.scriptId === undefined || call.scriptId === scriptId)
+      && (call.storyboardId === storyboardId || call.method === 'read' && call.storyboardId === undefined)) {
       add({ scriptId, storyboardId, ...(positive(snapshot?.episodeId) === undefined ? {} : { episodeId: snapshot?.episodeId }) })
+    }
+  }
+  if (call.name === 'jubian_storyboard' && call.method === 'list' && call.scriptId !== undefined) {
+    const addCard = (card: Record<string, unknown>, episodeId?: number) => {
+      if (card.script_id !== call.scriptId || positive(card.episode_id) === undefined
+        || (episodeId !== undefined && card.episode_id !== episodeId)) return
+      add({ scriptId: call.scriptId, storyboardId: positive(card.storyboard_id), episodeId: card.episode_id })
+    }
+    for (const card of rows(object(result.storyboards)?.rows)) {
+      if (positive(card.storyboard_id) !== undefined) addCard(card)
+    }
+    if (result.script_id === call.scriptId && result.complete === true) {
+      for (const group of rows(result.episodes)) {
+        const episodeId = positive(group.episode_id)
+        if (episodeId === undefined) continue
+        for (const card of rows(group.storyboards)) {
+          if (positive(card.storyboard_id) !== undefined) addCard(card, episodeId)
+        }
+      }
     }
   }
   if (call.name === 'jubian_video') {

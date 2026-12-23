@@ -77,9 +77,26 @@ it('replaces thrown typed errors without keeping their cause', async () => {
   const upstream = new LlmError('Secret', 'TIMEOUT', { status: 504, providerRetryAfterMs: 2000, cause: new Error('Secret') })
   const pending = collect(safeMuseModelStream(() => { throw upstream }))
   await expect(pending).rejects.toMatchObject({ code: 'TIMEOUT', failure: {
-    message: 'Upstream model request timed out. Please retry later.', status: 504, providerRetryAfterMs: 2000,
+    message: 'Model request timed out. Check the status of any existing video tasks before continuing.',
+    status: 504, providerRetryAfterMs: 2000,
   } })
   await expect(pending).rejects.not.toHaveProperty('cause')
+})
+
+it('reports a model timeout with no source without disclosing diagnostic details', async () => {
+  const usage: StreamChunk = { type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+  async function* source(): AsyncGenerator<StreamChunk> {
+    yield usage
+    yield { type: 'finish', reason: { kind: 'error', failure: {
+      code: 'TIMEOUT', message: 'Connection timed out at https://fixture.invalid/private',
+      requestId: ProviderRequestId('private-diagnostic-id'),
+    } } }
+  }
+  expect(await collect(safeMuseModelStream(source))).toEqual([usage, { type: 'finish', reason: {
+    kind: 'error', failure: { code: 'TIMEOUT',
+      message: 'Model request timed out. Check the status of any existing video tasks before continuing.',
+    },
+  } }])
 })
 
 it('reclassifies an early relay refusal and preserves authentication failures after output', async () => {

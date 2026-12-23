@@ -22,6 +22,7 @@
  */
 
 import { Zip, ZipDeflate } from 'fflate'
+import { phaseReport } from './phases.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type {
   AttachmentStore, FileAttachmentRef, ImageAttachmentRef,
@@ -287,7 +288,7 @@ function collectEventAttachmentRefs(
  * @param content - the stored artifact text.
  * @returns image and file dedupe maps.
  */
-function attachmentRefsInArtifact(content: string): {
+function attachmentRefsInArtifact(content: string, observe?: (event: unknown) => void): {
   readonly images: Map<string, ImageAttachmentRef>
   readonly files: Map<string, FileAttachmentRef>
 } {
@@ -301,6 +302,7 @@ function attachmentRefsInArtifact(content: string): {
     } catch {
       continue
     }
+    observe?.(event)
     collectEventAttachmentRefs(event, images, files)
   }
   return { images, files }
@@ -353,13 +355,16 @@ export async function* sessionLogZipEntries(
 ): AsyncGenerator<SessionLogZipEntry> {
   const media = new Map<string, ImageAttachmentRef>()
   const files = new Map<string, FileAttachmentRef>()
-  const rememberAttachments = (content: string): void => {
-    const refs = attachmentRefsInArtifact(content)
+  const rememberAttachments = (content: string, observe?: (event: unknown) => void): void => {
+    const refs = attachmentRefsInArtifact(content, observe)
     for (const [id, ref] of refs.images) media.set(id, ref)
     for (const [id, ref] of refs.files) files.set(id, ref)
   }
-  rememberAttachments(rootContent)
+  const phases = phaseReport()
+  rememberAttachments(rootContent, phases.observe)
   yield { path: SESSION_LOG_FILENAME, content: rootContent }
+  const timings = phases.content()
+  if (timings !== undefined) yield { path: 'turn-phases.json', content: timings }
   if (includeDescendants) {
     const seen = new Set<SessionId>([sessionId])
     const collect = async function* (
@@ -580,7 +585,12 @@ export function streamSessionLogZip(
       void (async () => {
         try {
           for await (const entry of sessionLogZipEntries(deps, rootContent, sessionId, includeDescendants, producerSignal)) {
-            const deflate = new ZipDeflate(entry.path, { level: compressionLevel })
+            const sizeBound = 'data' in entry ? entry.data.byteLength
+              : 'content' in entry ? entry.content.length * 3 : Infinity
+            const deflate = new ZipDeflate(entry.path, {
+              level: compressionLevel,
+              ...(sizeBound <= 32768 ? { mem: sizeBound <= 4096 ? 0 : 3 } : {}),
+            })
             archive.add(deflate)
             if ('content' in entry) {
               await pushArtifactChunks(deflate, entry.content, controller, capacity, producerSignal)

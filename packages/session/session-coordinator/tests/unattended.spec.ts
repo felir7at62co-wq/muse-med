@@ -235,6 +235,110 @@ describe('unattended Main Session', () => {
     } finally { gate.resolve(true) }
   })
 
+  it('keeps the same progress question neutral for personal review without skipping a pause', async () => {
+    const test = await fixture({ unattended: false }, reporting('blocked', '待核'), undefined, true)
+    await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+    const say = async (text: string) => {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await test.main.whenIdle()
+    }
+    const submit = (episode: number) => test.service.dispatch(test.main, {
+      ...request, title: '做剧', key: String(episode), humanReviewEpisode: episode, cwd: test.root,
+    })
+    const inquiry = '不打断，问一下现在做到哪一集了？'
+    await say('做1到4集，我自己审')
+    const first = await submit(1)
+    await waitTask(test, item => item.id === first.id && latest(item).notifiedStatus === 'blocked')
+    await say(inquiry)
+    const second = await submit(2)
+    expect(latest(second).sourceSeq).toBe(latest(first).sourceSeq)
+    await waitTask(test, item => item.id === second.id && latest(item).notifiedStatus === 'blocked')
+    await say('暂停制作，等我看过再说')
+    await say(inquiry)
+    await expect(submit(3)).rejects.toThrow('终审')
+  })
+
+  const queuedInputs = ['progress', 'pause', 'directory', 'handoff', 'budget', 'wait', 'mixed', 'video', 'model', 'goal',
+    'pending', 'worker', 'worker directory', 'late pause', 'cloud', 'project', 'new session', 'preview', 'amount']
+  it.each(queuedInputs)('checks queued stage input after a progress question: %s', async (scenario) => {
+    vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
+    onTestFinished(() => { vi.unstubAllEnvs() })
+    const config = { unattended: true, maxWorkers: 1, redispatchLimit: 0 }
+    const test = await fixture(config, reporting('completed', 'ok'), undefined, true)
+    const worker = await test.makeAgent('progress-worker', 'short-drama', test.root)
+    const held = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'local output',
+      run: () => ({ done: held.promise, cancel() { held.resolve({ status: 'killed' }) } }) })
+    const say = async (text: string) => {
+      test.main.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
+      await test.main.whenIdle()
+    }
+    const original = '请启动一次无人值守制作。'
+    const direct = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '先暂停制作' }] })
+    const category = scenario === 'cloud' ? 'cloud' as const : 'check' as const
+    const stage = { ...request, sessionId: worker.id, production: { episode: 1, stage: category, unit: 'caption', after: [] } }
+    try {
+      await say(original)
+      expect(latest(await test.service.dispatch(test.main, stage)).status).toBe('dispatching')
+      if (scenario === 'pause') await say('暂停制作，等我确认')
+      if (scenario === 'directory') test.main.session.append('working-directory/change', { cwd: join(test.root, 'other') })
+      if (scenario === 'video') test.main.session.append('jubian/video-selection', { selection: { key: 'changed', modelId: 'model', modelName: 'Model',
+        platformId: 'platform', standardId: 1, resolution: '720p', genTypes: [1], ratios: ['16:9'], maxDurationSeconds: null, revision: 1 } })
+      if (scenario === 'model') test.main.session.append('model/selection', { provider: 'mock', model: 'other' })
+      if (scenario === 'goal') {
+        await test.ctx.plugin(Goals)
+        const goal = test.ctx.goals.create(test.main, { objective: '等待批准' })
+        test.ctx.goals.wait(test.main, goal, { reason: 'input', message: '先等明确通知' })
+      }
+      if (scenario === 'handoff') await say('转给同事，另开子会话')
+      if (scenario === 'budget') await say('费用上限改为十元，先报价')
+      if (scenario === 'amount') await say('费用是多少？')
+      if (scenario === 'preview') await say('只看预览，不授权付费')
+      if (scenario === 'project') await say('转到另一个项目')
+      if (scenario === 'new session') await say('去新子会话继续')
+      if (scenario === 'wait') await say('先等我通知')
+      if (scenario === 'mixed') await say('现在做到哪一集了？先别往下做')
+      await say('不打断，问一下现在做到哪一集了？')
+      if (scenario === 'pending') test.main.send(createUserMessage({
+        source: { kind: 'user' }, content: [{ type: 'text', text: '先暂停' }],
+      }), 'next-turn', false)
+      if (scenario === 'worker directory') worker.session.append('working-directory/change', { cwd: join(test.root, 'other') })
+      if (scenario === 'worker') {
+        worker.followup(direct)
+        await worker.whenIdle()
+      }
+      await expect(test.service.dispatch(test.main, { ...stage, key: 'another-stage',
+        production: { ...stage.production, episode: 2 } })).rejects.toThrow('无人值守')
+      await test.fiber.dispose()
+      await test.ctx.plugin(Coordinator, config)
+      const dispatch = () => test.ctx.sessionCoordinator.dispatch(test.main, stage)
+      const [first, second] = await Promise.all([dispatch(), dispatch()])
+      expect(first.id).toBe(second.id)
+      if (scenario === 'late pause') {
+        const resolve = test.ctx.sessionController.resolveAgent.bind(test.ctx.sessionController)
+        vi.spyOn(test.ctx.sessionController, 'resolveAgent').mockImplementation(async (...args) => {
+          const resolved = await resolve(...args)
+          if (args[0] === worker.id) await say('暂停，等我通知')
+          return resolved
+        })
+      }
+    } finally {
+      held.resolve({ status: 'completed' })
+      await test.ctx.jobs.wait(job, 15000, worker.id)
+    }
+    const result = await waitTask(test, item => latest(item).notifiedStatus !== null)
+    expect(result.attempts).toHaveLength(1)
+    expect(latest(result).status).toBe(scenario === 'progress' ? 'completed' : 'blocked')
+    const received = await forwarded(test, worker.id)
+    expect(received.filter(message => message.id === direct.id)).toEqual(scenario === 'worker' ? [direct] : [])
+    expect(received.filter(message => message.id !== direct.id).map(message => message.content))
+      .toEqual(scenario === 'progress' ? [[{ type: 'text', text: original }]] : [])
+    const log = await test.ctx.sessionQuery.readSession(worker.id)
+    expect(log.events.filter(event => event.type === 'user/message' && event.data.id === latest(result).briefId))
+      .toHaveLength(scenario === 'progress' ? 1 : 0)
+    expect(test.ctx.sessionCoordinator.list(test.main.id)).toHaveLength(1)
+  })
+
   it.each(['disabled', 'new instruction'])('holds queued stages on %s without starting work', async (scenario) => {
     vi.stubEnv('MUSE_UNATTENDED_QUEUE', '1')
     onTestFinished(() => { vi.unstubAllEnvs() })

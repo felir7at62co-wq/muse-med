@@ -146,8 +146,15 @@ def parse_subtitles(path: Path, *, allow_empty: bool = False) -> list[dict]:
     pattern = re.compile(r'^(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*'
                          r'(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*$')
     raw = path.read_text(encoding='utf-8-sig')
-    if not raw.strip() and allow_empty:
-        return []
+    if not raw.strip():
+        if allow_empty:
+            return []
+        raise ValueError('所选 SRT 为空。不要删掉 subtitle_srt 或编造占位字幕。'
+                         '有烧字决定时核对同版原字幕、resolved_srt 与 decision_report。'
+                         '否则检查本次 prepare 的 render_preview.subtitle.path 所指文件，只复用与选片和切点一致的有效字幕。'
+                         '若也为空，已有本项目本集同版 shots、lines 和 align_subtitles.py 按视频原声生成的同源 alignment 时，'
+                         '用 drama_render method=subtitles 指定新的 subtitle_srt 路径，核对 written 中的 SRT 正文、时码和 .clock.json。'
+                         '缺对齐或未写出有效字幕时不要重试草稿。')
 
     def clock(parts):
         hours, minutes, seconds, millis = map(int, parts)

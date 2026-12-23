@@ -3,11 +3,140 @@ import { bindCollectiveCards, existingVideoUpscaleOnly, narrowPlan, operatorPart
   proposalRelation, replacementPack, revisePack, statusAside, videoProjectRedirect, videoProposalHasOtherPurpose, withinSelection } from '../src/operator-boundary.ts'
 import { neutralVideoAssignment } from '../src/episode-order.ts'
 import { physicalShots } from '../src/native.ts'
+import { boardContext, postProductionOrder } from '../src/board-intent.ts'
 import { uniqueShot } from '../src/ordered-cards.ts'
 
 const select = (text: string) => operatorRequest(text.normalize('NFKC'), 'operator')
 const pack = { unit: 'pack' as const, episode: 8, include: [1], exclude: [] }
 const live = { source: 'operator', slices: [pack], missing: false }
+
+it('retains the original menu-reference event restriction instead of selecting a model on behalf of the user', () => {
+  const menu = { modelId: 'happywan', resolution: '480p', label: boardContext.modelLabel,
+    reference: { seq: 42, read: boardContext.menuModelReference, style: (clause: string) => boardContext.retainedStyle.test(clause) } }
+  const instruction = '请生成第8集视频,模型保持当前选项'
+  expect(operatorProof(instruction, 'current').boundary).toBeUndefined()
+  const boundary = operatorProof(instruction, 'current', undefined, true, menu, instruction).boundary
+  expect(boundary).toMatchObject({ selectedModel: true, menuReferenceSeq: 42, modelId: 'happywan', resolution: '480p' })
+  expect(narrowPlan(boundary!, { ...live, slices: [pack], source: 'later' })?.menuReferenceSeq).toBe(42)
+  for (const text of ['模型保持当前选项', '第8集视频沿用现在的模型选项吗？', '第8集别生成视频,模型保持当前选项',
+    '生成第8集视频,模型保持当前选项,用Other720p', '生成第8集视频,沿用现在的模型选项或用Other720p',
+    '生成第8集视频,模型保持当前更便宜的选项']) {
+    expect(operatorProof(text, 'current', undefined, true, menu, text).boundary, text).toBeUndefined()
+  }
+})
+
+it('MED-051 keeps a complete editorial assignment separate from the same turn’s video request', () => {
+  const request = '请把第8集P1做成视频'
+  for (const note of [
+    '字幕和音乐都别加', '剪辑的事我这边来', '音乐我自己配', '配乐让同事来选',
+    '你先不用做字幕', '不用你加片尾', '剪辑先不用你做', '后面的背景音乐留给我',
+  ]) {
+    expect(select(note), note).toBeUndefined()
+    for (const clauses of [[request, note], [note, request]]) {
+      const text = clauses.join(';')
+      const proof = operatorProof(text, 'operator')
+      expect(proof.boundary, text).toEqual(live)
+      expect(proposalRelation(text, 'operator'), text).toEqual(live)
+      expect(proof.evidence.clauses[clauses.indexOf(note)], text).toMatchObject({
+        roles: ['finishing', 'editorial_handoff'], objects: [],
+      })
+    }
+  }
+})
+
+it('MED-051 keeps HD assignments on the inventory-checked path without accepting a conflicting episode', () => {
+  const request = '请把第8集P1做成视频,用HappyWan480p,本集最多0.50元'
+  for (const note of [
+    '转高清这个环节由我来处理', '后续的高清交给后期同事', '高清不用你管', '我自己做高清', '先不要你升高清',
+    '等回片我负责字幕和高清', '由我负责转高清和剪辑', '每个镜头都升高清', '把生成的画面统一转高清',
+    '第9集用旧片升高清', '第9集我让同事转高清',
+  ]) {
+    expect(postProductionOrder(note, 'operator'), note).toBeUndefined()
+    for (const text of [request + ';' + note, note + ';' + request]) {
+      expect(postProductionOrder(text, 'operator'), text).toMatchObject({
+        production: request,
+        order: { source: 'operator', mode: 'execute', terms: { modelId: 'happywan', resolution: '480p', episodeCeiling: 50 },
+          objects: { points: [{ unit: 'episode', values: [8] }, { unit: 'pack', values: [1] }] } },
+      })
+    }
+  }
+  for (const note of ['第8集用旧片转高清', '第8集我让同事转高清', '第9集P1用旧片升高清', '第9集先转高清',
+    '高清交给我,但现在别生成', '第9集高清费用是多少?', '只给我转高清', '等我转高清后再提交']) {
+    expect(postProductionOrder(request + ';' + note, 'operator'), note).toBeUndefined()
+  }
+})
+
+it('MED-051 keeps one named episode as the topic of an immediately following explicit video action', () => {
+  for (const note of ['不需要你转高清', '的字幕交给我', '我自己配音乐', '剪辑先别做']) {
+    const text = '第8集' + note + ',直接生成视频吧'
+    expect(select(text), text).toEqual(select('直接生成第8集视频'))
+    expect(operatorProof(text, 'operator').evidence.clauses[0]?.objects, text)
+      .toEqual([{ unit: 'episode', values: [8], negative: false }])
+  }
+  for (const tail of ['现在看进度', '生成视频吗?', '生成字幕', '只转高清', '做吧', '等通知再生成视频', '视频由同事生成']) {
+    expect(select('第8集不需要你转高清,' + tail), tail).toBeUndefined()
+  }
+})
+
+it('MED-051 keeps video settings and limits when a different person handles editing', () => {
+  const order = '项目2708,第8集P1按剧本生成视频,用HappyWan480p,本集最多0.50元'
+  const result = select(order + ',音乐和字幕的部分由我负责')
+  expect(result).toEqual({ ...live, project: 2708, modelId: 'happywan', resolution: '480p', episodeCeiling: 50 })
+  expect(result?.slices.some(row => withinSelection(row, { pack: 2 }))).toBe(false)
+  expect(select(order + ',不用做剪辑,本集最多1元')).toBeUndefined()
+})
+
+it('MED-051 distinguishes the speaker as beneficiary or collaborator from a different producer', () => {
+  for (const lead of ['请帮我们', '替我', '麻烦你来', '给我们', '你们来', '我们一起来', '咱们开']) {
+    const request = lead + '做第8集P1视频吧'
+    expect(select(request), request).toEqual(live)
+    expect(select(request + ',剪辑留给我'), request).toEqual(live)
+  }
+  for (const lead of ['我们自己', '我们负责', '同事来', '交给同事', '请小张']) {
+    const request = lead + '做第8集P1视频,字幕我来'
+    expect(select(request), request).toBeUndefined()
+    expect(proposalRelation(request, 'operator'), request).toBeUndefined()
+  }
+})
+
+it('MED-051 does not infer a producer from a request preface, address or manner of production', () => {
+  for (const [request, plain] of [
+    ['我现在需要你把第8集P1做成视频', '生成第8集P1视频'],
+    ['需要你把7到9集做成视频', '生成第7到9集视频'],
+    ['第8集P1交给你去生成视频', '生成第8集P1视频'],
+    ['第8集P1单独出视频', '生成第8集P1视频'],
+  ] as const) {
+    const expected = select(plain)
+    expect(expected, plain).toBeDefined()
+    for (const note of ['', ',剪辑留给我', ',你先不要做字幕']) {
+      expect(select(request + note), request).toEqual(expected)
+      expect(proposalRelation(request + note, 'operator'), request).toEqual(expected)
+      expect(select(request + note + ',先暂停'), request).toBeUndefined()
+    }
+  }
+  expect(videoProposalHasOtherPurpose(['第8集交给你去生成视频', '成片剪辑我自己来'])).toBe(false)
+})
+
+it('MED-051 does not treat an editing object or another maker as a video order', () => {
+  for (const text of [
+    '第8集只生成音乐', '制作第8集背景音乐', '第8集生成音效', '第8集只做字幕', '第8集成片只转高清',
+    '第8集视频的字幕同事做', '第8集已有视频只需要剪辑', '我自己生成第8集视频', '第8集由同事负责生成视频',
+    '第8集请交给别人生成视频', '交给小林生成第8集视频', '麻烦李老师制作第8集视频', '转告小赵生成第8集视频',
+    '小林把第8集生成视频', '第8集小赵生成视频', '小林,生成第8集视频', '生成第8集视频,你只负责后期',
+    '请王明负责生成第8集视频', '第8集彭工来生成视频', '我去生成第8集视频',
+    '请帮忙告诉小林,生成第8集视频', '生成第8集视频,我只是在问',
+    '生成第8集视频,你只负责音乐', '生成第8集视频,视频归我', '生成第8集视频,交给小林', '第8集视频我来,你只做高清',
+    '别生成第8集视频', '暂停第8集视频制作', '生成第8集视频,请先停下', '生成第8集视频,不用你做',
+    '生成第8集视频,等字幕通过再下单', '如果要生成第8集视频', '“生成第8集视频”', '生成第8集视频需要多少钱?',
+    '用第8集的旧片做高清', '请把第8集已经生成的视频转高清', '先生成第8集视频的音乐', '第8集视频剪辑我来做',
+  ]) {
+    for (const instruction of [text, text + ',先不用做字幕', '转高清交给我,' + text]) {
+      expect(select(instruction), instruction).toBeUndefined()
+      expect(proposalRelation(instruction, 'operator'), instruction).toBeUndefined()
+      expect(postProductionOrder(instruction, 'operator'), instruction).toBeUndefined()
+    }
+  }
+})
 
 it('MED-042 distinguishes explicit upscale of existing results from generation and unrelated instructions', () => {
   for (const text of ['给第6集的原片转高清。', '只把第18集现有视频都做高清。', '请对第7集已采用的正片升高清。',
@@ -336,4 +465,16 @@ it('distinguishes an explicit production pack from references to an episode sche
   expect(select('第8集先暂停，生成第9集视频。')).toMatchObject({
     heldEpisodes: [8], slices: [{ episode: 9, unit: 'episode' }],
   })
+})
+
+it('keeps every pack on the episode named in its own production clause', () => {
+  const selected = '第27集第2包我选好了,请生成视频'
+  const detached = '第28集第1包和第29集生成视频,第3包生成视频'
+  for (const text of [selected + ';' + detached, detached + ';' + selected]) {
+    expect(operatorProof(text, 'operator', undefined, true).boundary).toBeUndefined()
+  }
+  expect(operatorProof(selected + ';第28集第1包生成视频', 'operator', undefined, true).boundary?.slices).toEqual([
+    { episode: 27, unit: 'pack', include: [2], exclude: [] },
+    { episode: 28, unit: 'pack', include: [1], exclude: [] },
+  ])
 })

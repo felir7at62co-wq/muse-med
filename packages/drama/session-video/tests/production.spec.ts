@@ -162,3 +162,32 @@ it('rejects mismatched generated-source cards and retains observed timing withou
     { scriptId: 10, storyboardId: 51, episodeId: 2, shotNumbers: [2] },
   ])).toEqual({ scriptId: 10, taskId: 17, storyboardId: 51 })
 })
+
+it('joins native storyboard get and list results to catalog episodes without inferring package order', () => {
+  const catalog = { name: 'jubian_catalog', method: 'episodes', scriptId: 10, taskId: null }
+  const episodes = productionFacts(catalog, { episodes: { rows: [{ episode_id: 131, episode_count: 24 }] } })
+  const get = { name: 'jubian_storyboard', method: 'get', storyboardId: 51, taskId: null }
+  const result = { storyboard: { script_id: 10, storyboard_id: 51, snapshot: { episodeId: 131, sortOrder: 9 } } }
+  const list = { name: 'jubian_storyboard', method: 'list', scriptId: 10, taskId: null }
+  const card = { script_id: 10, storyboard_id: 51, episode_id: 131, name: 'EP30-P1' }
+  const direct = productionFacts(get, result)
+  const page = productionFacts(list, { storyboards: { rows: [card] } })
+  const grouped = productionFacts(list, { script_id: 10, complete: true, episodes: [{ episode_id: 131, storyboards: [card] }] })
+  const expected = { scriptId: 10, storyboardId: 51, episodeId: 131 }
+  expect(direct).toEqual([expected])
+  expect(page).toEqual([expected])
+  expect(grouped).toEqual([expected])
+  const source = { scriptId: 10, storyboardId: 51, taskId: 17, subtaskId: 170 }
+  for (const facts of [direct, page, grouped]) {
+    expect(resolveVideoProduction(source, [...episodes, ...facts])).toEqual({ ...source, episodeId: 131, episodeNumber: 24 })
+  }
+  expect(productionFacts({ ...get, storyboardId: 52 }, result)).toEqual([])
+  expect(productionFacts({ ...get, scriptId: 99 }, result)).toEqual([])
+  expect(productionFacts({ ...get, storyboardId: undefined }, result)).toEqual([])
+  expect(productionFacts(list, { storyboards: { rows: [
+    { ...card, script_id: 99 }, { ...card, storyboard_id: null }, { ...card, episode_id: null },
+  ] } })).toEqual([])
+  expect(productionFacts(list, { script_id: 10, complete: true, episodes: [{ episode_id: 132, storyboards: [card] }] })).toEqual([])
+  expect(productionFacts(list, { script_id: 99, complete: true, episodes: [{ episode_id: 131, storyboards: [card] }] })).toEqual([])
+  expect(resolveVideoProduction(source, [...episodes, ...direct, { ...expected, episodeId: 132 }])).toEqual(source)
+})

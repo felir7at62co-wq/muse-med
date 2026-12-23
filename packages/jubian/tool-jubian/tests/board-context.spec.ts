@@ -7,6 +7,31 @@ it('requires a production action before treating an already shown preview as a s
   expect(context.shownPreviewAction('按这张预览核对分镜')).toBeUndefined()
 })
 
+it('distinguishes an authored input from a request to create or select storyboards', () => {
+  for (const text of [
+    '第3集所有已建的分镜都生成视频', '请生成EP03全部已经建的分镜卡视频', '请把第3集全部现已建的分镜卡制作成视频',
+  ]) {
+    expect(context.collect([text])[0]).toMatchObject({ inventoryInput: true, text: '第3集全部分包都生成视频' })
+  }
+  for (const text of [
+    '生成第3集所有已建的分镜', '生成第3集所有未建的分镜视频', '生成第3集所有已选的分镜视频',
+    '生成第3集已建的分镜视频', '不要生成第3集所有已建的分镜视频', '生成本集所有已建的分镜视频',
+    '生成第3集所有已建的分镜视频吗', '生成第3集所有已建的分镜视频前先问我', '生成第3集所有已建的分镜视频只选第一张',
+    '提交第3集所有已建的分镜视频', '给我第3集所有已建的分镜视频', '第3集所有已建的分镜视频',
+  ]) expect(context.collect([text])[0]).not.toHaveProperty('inventoryInput', true)
+})
+
+it('does not supply a video action for an unqualified whole storyboard object', () => {
+  for (const text of ['生成第8集全部分镜', '制作第8集所有分镜卡', '第8集分镜全部生成']) {
+    expect(context.collect([text])[0]).toMatchObject({ text })
+    expect(context.collect([text])[0]).not.toHaveProperty('inventoryInput', true)
+  }
+  for (const text of ['生成第8集所有分镜的视频', '第8集全部分镜都生成视频',
+    '生成第8集全部现有分镜', '第8集所有已有分镜制作视频']) {
+    expect(context.collect([text])[0]).toMatchObject({ inventoryInput: true, text: '第8集全部分包都生成视频' })
+  }
+})
+
 it('distinguishes compulsory review from a waived wait and an output handoff', () => {
   expect(context.stage('先给我审核')).toBe('approval')
   expect(context.stage('不用再等我确认')).toBe('workflow')

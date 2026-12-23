@@ -204,6 +204,18 @@ async function build(client: JubianClient, scriptId: number, edits: Edit[], vers
   const plan = { version, operation: 'storyboard_edit', script_id: scriptId, edits, targets } as const
   return { plan: { ...plan, fingerprint: stableSha256(plan) }, catalogue }
 }
+function previewEdits(plan: Plan, args: MethodArgs) {
+  if (args.compact_preview !== true || plan.edits.some((edit, index) => edit.storyboard_id !==
+    (args.method === 'edit_preview' ? args.storyboard_id : args.edits?.[index]?.storyboard_id))) return plan.edits
+  return plan.edits.map((edit, index) => {
+    const target = plan.targets[index]
+    const { prompt, ...other_changes } = edit.changes
+    if (target?.storyboard_id !== edit.storyboard_id || typeof prompt !== 'string'
+      || prompt !== target.after.prompt || Buffer.byteLength(prompt) < 1024) return edit
+    return { storyboard_id: edit.storyboard_id, changed_fields: Object.keys(edit.changes),
+      prompt_from: { field: `targets[${index}].after.prompt` }, other_changes }
+  })
+}
 function destination(root: string, key: string): string { return join(root, 'video_tasks', `${key}.storyboard-edit.prepared.json`) }
 function parsePlan(value: unknown, limits: ImageBatchOptions): Plan {
   const row = object(value)
@@ -329,7 +341,8 @@ export async function storyboardEditMethod(client: JubianClient, ledger: JubianL
   const { plan } = await build(client, scriptId, edits)
   const path = destination(binding.project_root, plan.fingerprint)
   await atomicWriteJson(path, plan)
-  return { ...plan, status: plan.targets.some(target => target.selection_status === 'needs_reselect') ? 'needs_reselect' : 'ready',
+  return { ...plan, edits: previewEdits(plan, args),
+    status: plan.targets.some(target => target.selection_status === 'needs_reselect') ? 'needs_reselect' : 'ready',
     preview_path: path, paid_requests: 0,
     ...promptRiskReview(plan.targets.map(target => ({ storyboard_id: target.storyboard_id,
       card_name: typeof target.after.name === 'string' ? target.after.name : null,

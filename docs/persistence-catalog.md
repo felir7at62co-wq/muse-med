@@ -52,7 +52,7 @@ The [format references](persistence-changes/historical-formats/README.md) cover 
 | `event:job/registered` | event | `f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1` | [`{ type: "job/registered" }`](#persistence-type-sha256-f5520c1d261ca86ea03735799c311a0a9ede8babb588cf0a65422576d2ee0ad1) |
 | `event:job/settled` | event | `edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf` | [`{ type: "job/settled" }`](#persistence-type-sha256-edd37b1e4974af648633014435572089b1e8fb71910468a0767a7e28fdd22abf) |
 | `event:jubian/generation-notice-parked` | event | `982bd7ddda1aaac568bb802815acdb1a2321eedf020858982a4667226dd0bd52` | [`{ type: "jubian/generation-notice-parked" }`](#persistence-type-sha256-982bd7ddda1aaac568bb802815acdb1a2321eedf020858982a4667226dd0bd52) |
-| `event:jubian/video-selection` | event | `5d51147a01535f1aa01a7c6cd9d2a27ba2f9262c6f51e81d59c90de0dfa7128b` | [`{ type: "jubian/video-selection" }`](#persistence-type-sha256-5d51147a01535f1aa01a7c6cd9d2a27ba2f9262c6f51e81d59c90de0dfa7128b) |
+| `event:jubian/video-selection` | event | `a9198a484260bfdc7648e12064931455d3adde7a221455e1f3642bfcc16f9946` | [`{ type: "jubian/video-selection" }`](#persistence-type-sha256-a9198a484260bfdc7648e12064931455d3adde7a221455e1f3642bfcc16f9946) |
 | `event:llm/retry` | event | `525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336` | [`{ type: "llm/retry" }`](#persistence-type-sha256-525254db03b1d1e6b74cf55aced52817568331ac1f96c0818728910b6692e336) |
 | `event:llm/retry-started` | event | `48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3` | [`{ type: "llm/retry-started" }`](#persistence-type-sha256-48e5c9861f16ac07e78cb7b5ae9dabdf7bb85c58baed5a51b4ad275050ea58e3) |
 | `event:model/selection` | event | `35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc` | [`{ type: "model/selection" }`](#persistence-type-sha256-35203ba7ad5ef6f97d556b85df20ae98f04f09c65748cecdf8eefdb8b6405ffc) |
@@ -764,7 +764,7 @@ Source: [`packages/jubian/tool-jubian/src/generation-watch-delivery.ts:15`](../p
 
 ```ts persistence-catalog
 /** Configured, delegated or explicit user video selection; independent of the dialogue model and remote project defaults. */
-'jubian/video-selection': { selection: SessionVideoSelection }
+'jubian/video-selection': { selection: SessionVideoSelection; menuSession?: string }
 ```
 
 Source: [`packages/jubian/tool-jubian/src/video-session-types.ts:58`](../packages/jubian/tool-jubian/src/video-session-types.ts)
@@ -9509,6 +9509,19 @@ Sources: [`packages/team/agent-team/src/types.ts:179`](../packages/team/agent-te
 | `teamId` | required | `string` |
 | `version` | required | `2` |
 
+<a id="persistence-type-sha256-6c2ff8cf66db0de9f27dfbd113fa72bc15005f0c438a17e1e9f50ce25e0da214"></a>
+
+### `{ menuSession?, selection }`
+
+SHA-256: `6c2ff8cf66db0de9f27dfbd113fa72bc15005f0c438a17e1e9f50ce25e0da214`
+
+Sources: [`packages/jubian/tool-jubian/src/video-session-types.ts:58`](../packages/jubian/tool-jubian/src/video-session-types.ts)
+
+| Property | Presence | Type |
+|---|---|---|
+| `menuSession` | optional | `string` |
+| `selection` | required | [`SessionVideoSelection`](#persistence-type-sha256-34ffea2b49d0fb384aefb364d8d0e9e6121a1ae40dccacb77c61bb1bb08df8a0) |
+
 <a id="persistence-type-sha256-183dcf9571a2902213b0e7e9df1261e42aa3a963964b6c0e7b05fa0e0441a8b8"></a>
 
 ### `{ message, step, turn }`
@@ -9700,18 +9713,6 @@ Sources: [`packages/web/web-search-deepseek/src/provider.ts:64`](../packages/web
 |---|---|---|
 | `content` | required | [`tuple (1 positions)`](#persistence-type-sha256-8f6d609794bf5afc01d7ccf3e03811d32f4b8047f58a2c9a98db0154c2ad7cb9) |
 | `role` | required | `"user"` |
-
-<a id="persistence-type-sha256-be95d182aef39a3613e14a7fe8e5bcb9c87ea67fe74883764a6754e63772629e"></a>
-
-### `{ selection }`
-
-SHA-256: `be95d182aef39a3613e14a7fe8e5bcb9c87ea67fe74883764a6754e63772629e`
-
-Sources: [`packages/jubian/tool-jubian/src/video-session-types.ts:58`](../packages/jubian/tool-jubian/src/video-session-types.ts)
-
-| Property | Presence | Type |
-|---|---|---|
-| `selection` | required | [`SessionVideoSelection`](#persistence-type-sha256-34ffea2b49d0fb384aefb364d8d0e9e6121a1ae40dccacb77c61bb1bb08df8a0) |
 
 <a id="persistence-type-sha256-8bb8c3751a6ce64b61aba1ec7ae798c00a5803c4d868a0430873216c6569ed52"></a>
 
@@ -10369,17 +10370,17 @@ SHA-256: `982bd7ddda1aaac568bb802815acdb1a2321eedf020858982a4667226dd0bd52`
 | `time` | required | `number` |
 | `type` | required | `"jubian/generation-notice-parked"` |
 
-<a id="persistence-type-sha256-5d51147a01535f1aa01a7c6cd9d2a27ba2f9262c6f51e81d59c90de0dfa7128b"></a>
+<a id="persistence-type-sha256-a9198a484260bfdc7648e12064931455d3adde7a221455e1f3642bfcc16f9946"></a>
 
 <a id="persistence-type-eventjubianvideo-selection"></a>
 
 ### `{ type: "jubian/video-selection" }`
 
-SHA-256: `5d51147a01535f1aa01a7c6cd9d2a27ba2f9262c6f51e81d59c90de0dfa7128b`
+SHA-256: `a9198a484260bfdc7648e12064931455d3adde7a221455e1f3642bfcc16f9946`
 
 | Property | Presence | Type |
 |---|---|---|
-| `data` | required | [`{ selection }`](#persistence-type-sha256-be95d182aef39a3613e14a7fe8e5bcb9c87ea67fe74883764a6754e63772629e) |
+| `data` | required | [`{ menuSession?, selection }`](#persistence-type-sha256-6c2ff8cf66db0de9f27dfbd113fa72bc15005f0c438a17e1e9f50ce25e0da214) |
 | `ignorable` | optional | `true` |
 | `seq` | required | `number` |
 | `time` | required | `number` |

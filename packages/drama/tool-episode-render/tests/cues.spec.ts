@@ -348,6 +348,43 @@ describe('drama_render subtitles', () => {
     ].join('\n'))
   })
 
+  it('defers editor subtitle typography while timing cues but still validates it for preparation', async () => {
+    const { project, shots, plan, aligned } = await cueProject(LINES)
+    const settings = settingsWith(stubChannel([cueProbes(project), placeholderHandler('audio')]).channel)
+    const subtitleSrt = join(project, 'selected.srt')
+    const input = { project, episode: 2, shots, subtitleSrt }
+    const configure = (delivery: unknown) => writeFile(join(project, 'project_config.json'), JSON.stringify({ project_bible: { delivery } }))
+    const build = () => runDramaRender({ ...input, method: 'subtitles', lines: plan, alignment: aligned }, settings)
+    const draft = { subtitle: { font_size_ui: 101 } }
+    await configure({ draft_style: draft })
+    expect((await build()).written).toContain(subtitleSrt)
+    expect(await readFile(subtitleSrt, 'utf8')).toContain('00:00:04,300 --> 00:00:05,600')
+    await expect(runDramaRender({ ...input, method: 'prepare' }, settings)).rejects.toThrow('draft_style.subtitle.font_size_ui')
+    await configure({ draft_style: { ...draft, watermark: { font_size_ui: 101 } } })
+    await expect(build()).rejects.toThrow('draft_style.watermark.font_size_ui')
+    await configure({ draft_style: draft, fps: 0 })
+    await expect(build()).rejects.toThrow('delivery.fps')
+  })
+
+  it.each(['lines', 'alignment'] as const)('only requires the counterpart of %s when the generated clock needs repair', async (field) => {
+    const { project, shots, plan, aligned } = await cueProject(LINES)
+    const settings = settingsWith(stubChannel([cueProbes(project), placeholderHandler('audio')]).channel)
+    const subtitleSrt = join(project, 'selected.srt')
+    const input = { project, episode: 2, shots, subtitleSrt }
+    await runDramaRender({ ...input, method: 'subtitles', lines: plan, alignment: aligned }, settings)
+    const partial = field === 'lines' ? { lines: plan } : { alignment: aligned }
+    const prepare = () => runDramaRender({ ...input, method: 'prepare', ...partial }, settings)
+    const paths = episodePaths(project, '02')
+    const original = await readFile(subtitleSrt, 'utf8')
+    expect((await prepare()).written).toContain(paths.subtitle)
+    expect(await readFile(paths.subtitle, 'utf8')).toBe(original)
+    const manifest = await readFile(paths.sources, 'utf8')
+    await writeFile(join(project, 'media', 'p1.mp4'), 'replaced source')
+    await expect(prepare()).rejects.toThrow('自动修复须同时提供台词计划和同源对齐')
+    expect(await readFile(paths.sources, 'utf8')).toBe(manifest)
+    expect(await readFile(paths.subtitle, 'utf8')).toBe(original)
+  })
+
   it('refuses a substituted prepared master even when the generated subtitle and per-shot sources still match', async () => {
     const { project, shots, plan, aligned } = await cueProject(LINES)
     const subtitleSrt = join(project, 'selected.srt')

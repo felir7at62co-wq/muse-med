@@ -83,6 +83,14 @@ This section explains how the tools enforce authority and render output; the obs
 | [`src/authority.ts`](src/authority.ts) | Execution-time authority checks and goal-round acceptance |
 | [`src/wrapup.ts`](src/wrapup.ts) | Closing-message instruction for terminal autonomous updates |
 
+### Host observation callbacks
+
+The Goal tools can use three optional Host callbacks supplied by the project integration. An absent callback or an undefined result supplies no evidence for continuing work.
+
+- `goalReadObservationSource` returns the verified human message ID for the live conversation and its event history.
+- `goalReadProgressNote` returns a read-only progress observation for the same original message and subsequent events.
+- `goalLocalReadHandoff` returns a local observation with a flag indicating whether the original work can advance. The callback can recheck an existing goal after resume.
+
 ### Tool output
 
 All three tools share one canonical output: the compact JSON `{ goal: null }` or `{ goal: { id, revision, objective, phase, roundsStarted, maxGoalRounds, blockedReason? }, activation }`. `activation` in a result is a live observation and never becomes replay authority. UI clients receive pure generic cards — read for `get_goal`, other for mutations.

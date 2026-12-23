@@ -1,9 +1,13 @@
 /** Reconcile the project's cloud conversion orders with the exact source result before paying. */
 import { JubianError, type JubianClient, type UpscaleCharge } from '@deepseek-ai/dsh-jubian'
-import { FAILED_STATUSES, readEpisodes, readSubtaskPage, readTaskList, readTaskPage, responseRecords, SUCCESS_STATUSES,
+import { createHash } from 'node:crypto'
+import { FAILED_STATUSES, MEDIAKIT_UPSCALE_MODEL, readEpisodes, readSubtaskPage, readTaskList, readTaskPage,
+  resolvePostProcessModel, responseRecords, SUCCESS_STATUSES,
   type VideoSubtask, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
+import { inventoryVideoPack } from './native.ts'
 import { defaultProjectInventoryLimits, productionRows } from './project-inventory.ts'
+import { readUpscaleQuote } from './upscale-price.ts'
 
 const totalSchema = z.object({ total: z.number().int().nonnegative() })
 type ResultIdentity = { firstResultId: number; parentResultId: number; episodeId?: number; episodeCount?: number }
@@ -26,7 +30,7 @@ function pageTotal(raw: unknown) {
   return parsed.success ? parsed.data.total : incomplete()
 }
 
-async function projectOrders(client: JubianClient, scriptId: number, signal?: AbortSignal) {
+export async function projectOrders(client: JubianClient, scriptId: number, signal?: AbortSignal) {
   const orders = new Map<number, VideoTask>()
   const options = signal === undefined ? {} : { signal }
   let expected: number | undefined
@@ -131,6 +135,52 @@ async function readConversionOrders(client: JubianClient, scriptId: number, sour
 export async function readUpscaleCharges(client: JubianClient, scriptId: number, sourceTaskIds: readonly number[], signal?: AbortSignal,
   selected?: ResultIdentity): Promise<UpscaleCharge[]> {
   return (await readConversionOrders(client, scriptId, sourceTaskIds, signal, selected)).map(row => row.charge)
+}
+
+const succeeded = (value: string | null) => SUCCESS_STATUSES.some(status => status === value)
+
+/**
+ * Verify the source identities and live prices shown before approving a new cloud 1080p allowance.
+ * @param client - Read-only access to the original video and conversion inventory.
+ * @param scriptId - Project already bound to the requesting Session.
+ * @param taskIds - Proposed original tasks, verified independently of tool arguments.
+ * @param signal - Cancellation for the provider reads.
+ * @returns Existing orders, or unambiguous source coordinates and live quotes without media URLs.
+ */
+export async function readUpscaleBudgetProposal(client: JubianClient, scriptId: number, taskIds: readonly number[], signal: AbortSignal) {
+  if (!taskIds.length || taskIds.some(id => !Number.isSafeInteger(id) || id < 1) || new Set(taskIds).size !== taskIds.length) {
+    throw new JubianError('INVALID_ARGUMENT', '请先核对同项目的原选片。高清额度需要一组互不重复的原生成任务。')
+  }
+  const charges = await readUpscaleCharges(client, scriptId, taskIds, signal)
+  if (charges.length) return { status: 'existing_order' as const, charges }
+  const catalogue = (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=20', signal })).data
+  const standard = resolvePostProcessModel(catalogue, { ...MEDIAKIT_UPSCALE_MODEL, resolution: '1080p' })
+  const slots = new Set<string>()
+  const sources = []
+  for (const taskId of [...taskIds].sort((left, right) => left - right)) {
+    const task = readTaskPage((await client.request({ method: 'GET', path: `/admin/aigc/video/task/${taskId}`, signal })).data)
+    const { episode, pack } = inventoryVideoPack(task.task_name)
+    if (task.task_id !== taskId || task.script_id !== scriptId || task.task_type !== 1 || !succeeded(task.status)
+      || episode === null || episode !== task.episode_count || pack === undefined) incomplete()
+    const slot = `${episode}/${pack}`
+    if (slots.has(slot)) incomplete()
+    slots.add(slot)
+    const raw = (await client.request({ method: 'POST', path: '/admin/aigc/video/task/sub/list?orderByColumn=createTime&orderBy=desc',
+      body: { aigcVideoTaskId: taskId }, signal })).data
+    const { rows } = readSubtaskPage(raw)
+    const [source] = rows
+    if (pageTotal(raw) !== 1 || rows.length !== 1 || !source || source.parent_task_id !== taskId
+      || !succeeded(source.status) || !source.first_result_id || source.video_url === null || source.upscaled
+      || source.duration_seconds === null || source.duration_seconds <= 0) incomplete()
+    const quote = readUpscaleQuote(catalogue, standard, source.duration_seconds)
+    if (quote.unit !== 'CNY' || quote.amount === undefined) {
+      throw new JubianError('CONTRACT_CHANGED', '未核实本批高清的实时价格，未登记额度。请先核对规格与报价。')
+    }
+    sources.push({ task_id: taskId, episode, pack, result_id: source.first_result_id,
+      parent_result_id: source.parent_result_id ?? source.first_result_id, duration: source.duration_seconds,
+      media_identity: createHash('sha256').update(source.video_url).digest('hex'), quote_cny: quote.amount })
+  }
+  return { status: 'verified' as const, standardId: standard.standardId, videoStandardId: standard.videoStandardId, sources }
 }
 
 /** Inspect the original order's actual result and requested selectors before presenting it for reuse.

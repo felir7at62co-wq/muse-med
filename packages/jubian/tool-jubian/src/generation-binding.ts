@@ -104,6 +104,18 @@ declare module '@deepseek-ai/cordis' {
     generationWorkspaceAuthority: GenerationWorkspaceAuthority
     /** Read the exact run behind a native generation notice currently executing under its original Session lease. */
     jubianNativeWatchRunForNotice: (agent: Agent, noticeId: MessageId) => string | undefined
+    /** Host-only checkpoint observation for the original, still assigned, idle worker. */
+    jubianManagedVideoReceipt: (agent: Agent, assignment: {
+      owner: SessionId
+      taskId: string
+      revision: number
+      briefId: MessageId
+      cwd: string
+      humanMessageId: MessageId
+      humanSeq: number
+      throughSeq: number
+      runId: string
+    }) => Promise<'accepted' | 'succeeded' | 'failed' | 'unverified' | undefined>
   }
 }
 

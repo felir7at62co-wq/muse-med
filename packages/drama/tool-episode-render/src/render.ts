@@ -17,12 +17,13 @@
  * @module @deepseek-ai/dsh-tool-episode-render/render
  */
 
+import { createHash } from 'node:crypto'
 import { appendFile, link, lstat, mkdir, mkdtemp, readFile, rename, rm, stat, unlink, writeFile } from 'node:fs/promises'
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { dirname, extname, resolve } from 'node:path'
 import { audioMixReport, loadAudioMixProfile, requireNewAudioOutput, requireProjectAudioFile } from './audio.ts'
-import { readBgmPlan } from './bgm.ts'
+import { checkMusicDecision, readBgmPlan } from './bgm.ts'
 import { fileSha256, readCacheIdentity } from './cache.ts'
 import { buildSourceRecord, sourceRecordPathFor, writeSourceRecord, type DeliveryRenderInputs } from './source-record.ts'
 import {
@@ -130,6 +131,36 @@ function requiredEndingPaths(input: RenderInput): { audio: string; effect: strin
   return { audio: input.endingAudio, effect: input.endingEffect }
 }
 
+async function candidateMusicInputs(input: RenderInput, music: NonNullable<DeliveryRenderInputs['music']>, bodyEnd: number) {
+  const signal = input.sourceSubtitleScan?.signal
+  signal?.throwIfAborted()
+  const { plan_path: plan, generation_path: generation, bed_path: bed } = music
+  const missing = [plan === undefined ? 'bgm_plan' : '', music.mode === 'music' && generation === undefined ? 'bgm_generation' : '']
+    .filter(Boolean)
+  if (plan === undefined || missing.length > 0) {
+    throw new HarnessError(`本集严格配乐候选缺少 ${missing.join('、')}。请在 render 时传本集配乐计划`
+      + (music.mode === 'music' ? '和与实际 BGM 同版的 drama_bgm 合成收据' : '及明确不加配乐的决定')
+      + '，使用 resume=true；stage_delivery 不能补绑。', 'RENDER_MUSIC_INPUTS_REQUIRED')
+  }
+  const hashes = new Map<string, string>()
+  const text = async (path: string) => {
+    const file = await requireProjectAudioFile(input.project, path)
+    if (path === generation && (await stat(file)).size > 2_097_152) {
+      throw new HarnessError('配乐合成收据不能超过 2 MiB。', 'RENDER_MUSIC_RECEIPT_SIZE')
+    }
+    const bytes = await readFile(file, { signal })
+    hashes.set(path, createHash('sha256').update(bytes).digest('hex'))
+    return bytes.toString('utf8')
+  }
+  const bedSha = bed === undefined ? undefined : await fileSha256(await requireProjectAudioFile(input.project, bed), signal)
+  if (bed !== undefined && bedSha !== undefined) hashes.set(bed, bedSha)
+  checkMusicDecision({ project: input.project, episode: input.episode, timelinePath: input.timelinePath, bodyEnd,
+    mode: music.mode, gain: music.gain, planPath: plan, planText: await text(plan),
+    ...(bedSha === undefined ? {} : { bedSha }),
+    ...(generation === undefined ? {} : { generationText: await text(generation) }) })
+  return hashes
+}
+
 /** Fail loud when one required input is not a readable file. */
 async function requireFile(path: string, label: string, fix: string): Promise<void> {
   let size = 0
@@ -235,6 +266,23 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   if (captured !== undefined && clips.length !== timeline.clips.length) {
     throw new Error('drama_render render 的 resume 只支持完整单集时间线。')
   }
+  const bodyEndSeconds = bodyEndSecondsOf(clips)
+  const profile = input.mixProfile === undefined ? undefined
+    : await loadAudioMixProfile(input.project, input.mixProfile, effectiveSettings)
+  const bgm = profile?.mode === 'no_bgm' ? undefined : input.bgm
+  if (bgm === undefined && profile?.mode !== 'no_bgm') {
+    throw new Error('drama_render render 需要 bgm；无新增配乐请显式使用 no_bgm 音频配置。')
+  }
+  const strictMusic = policy.delivery.audio?.require_music_decision === true
+  const music = !strictMusic ? undefined : {
+    mode: bgm === undefined ? 'none' as const : 'music' as const,
+    gain: bgm === undefined ? 0 : profile?.music_gain ?? effectiveSettings.bgmVolume,
+    ...(input.bgmPlan === undefined ? {} : { plan_path: input.bgmPlan }),
+    ...(bgm === undefined ? {} : { bed_path: bgm,
+      ...(input.bgmGeneration === undefined ? {} : { generation_path: input.bgmGeneration }) }),
+  }
+  const checkedMusic = captured !== undefined && settings.resumeCandidates === true && music !== undefined
+    ? await candidateMusicInputs(input, music, bodyEndSeconds) : undefined
   const selectedVideos = clips.map(clip => resolve(paths.videoDir, shotFileName(clip.shot)))
   const beforeEncode = unattendedPreflight === undefined ? undefined : await preflightPreparedSourceSubtitles(
     paths, document, clips, await readSubtitleCues(input.subtitleSrt), unattendedPreflight)
@@ -270,15 +318,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     throw new Error('Host 指定的源片审核未在严格交付策略下核验。')
   }
   await assertVideosAllowed(input.project, [...selectedVideos, ...(endingAssets === undefined ? [] : [endingAssets.effect])])
-  const bodyEndSeconds = bodyEndSecondsOf(clips)
   const totalSeconds = bodyEndSeconds + policy.endingSeconds
   const expectedDurationSeconds = Number(totalSeconds.toFixed(6))
-  const profile = input.mixProfile === undefined ? undefined
-    : await loadAudioMixProfile(input.project, input.mixProfile, effectiveSettings)
-  const bgm = profile?.mode === 'no_bgm' ? undefined : input.bgm
-  if (bgm === undefined && profile?.mode !== 'no_bgm') {
-    throw new Error('drama_render render 需要 bgm；无新增配乐请显式使用 no_bgm 音频配置。')
-  }
   if (profile !== undefined) {
     await requireProjectAudioFile(input.project, paths.masterAudio)
     if (bgm !== undefined) await requireProjectAudioFile(input.project, bgm)
@@ -318,14 +359,6 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const expectedPictureClock = sourcesSupportClock ? plannedClock : undefined
 
   let resumeRequest: RenderResumeRequest | undefined
-  const strictMusic = policy.delivery.audio?.require_music_decision === true
-  const music = !strictMusic ? undefined : {
-    mode: bgm === undefined ? 'none' as const : 'music' as const,
-    gain: bgm === undefined ? 0 : profile?.music_gain ?? effectiveSettings.bgmVolume,
-    ...(input.bgmPlan === undefined ? {} : { plan_path: input.bgmPlan }),
-    ...(bgm === undefined ? {} : { bed_path: bgm,
-      ...(input.bgmGeneration === undefined ? {} : { generation_path: input.bgmGeneration }) }),
-  }
   const emitsStem = profile !== undefined && bgm !== undefined
   const bodyEndFrame = expectedPictureClock?.body_end_frame ?? Math.round(bodyEndSeconds * fps)
   const bodyEndSample = Math.round(bodyEndFrame * DELIVERY_AUDIO_SAMPLE_RATE / fps)
@@ -336,14 +369,22 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const plannedAudioEndSample = Math.round(plannedFrames * DELIVERY_AUDIO_SAMPLE_RATE / fps)
   let output = input.output
   if (captured !== undefined) {
-    const more = [paths.masterAudio, ...selectedVideos, ...(strictSpeech || sourceQa !== undefined ? [paths.sources] : []),
+    const preparedCandidate = input.resume === true && selections.length === clips.length
+      && document !== null && typeof document === 'object'
+      && 'master_audio_sha256' in document && typeof document.master_audio_sha256 === 'string'
+      && 'timeline_clips' in document && Array.isArray(document.timeline_clips)
+    const more = [paths.masterAudio, ...selectedVideos,
+      ...(strictSpeech || sourceQa !== undefined || preparedCandidate ? [paths.sources] : []),
       ...(localDialoguePatch ? [subtitleClockPath(input.subtitleSrt)] : []),
       ...(sourceQa?.files.map(file => input.sourceQaStage?.stagedPath(file.path) ?? file.path) ?? []),
       ...(bgm === undefined ? [] : [bgm]),
       ...((strictMusic || bgm !== undefined) && input.bgmPlan !== undefined ? [input.bgmPlan] : []),
       ...(music?.generation_path === undefined ? [] : [music.generation_path]),
       ...(endingAssets === undefined ? [] : [endingAssets.audio, endingAssets.effect])]
-    const files = [...captured, ...await Promise.all(more.map(file => readRenderResumeFile(file)))]
+    const files = [...captured, ...await Promise.all(more.map(async (path) => {
+      const sha256 = checkedMusic?.get(path)
+      return sha256 === undefined ? await readRenderResumeFile(path) : { path, sha256 }
+    }))]
     if (files.some(file => beforeEncode?.hashes.has(file.path) && beforeEncode.hashes.get(file.path) !== file.sha256)) {
       throw new Error('源片 OCR 完成后选源发生变化，请重新 prepare。')
     }
@@ -427,9 +468,8 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   const previewWarnings = renderPreviewWarnings(preview, profile?.mode !== 'no_bgm')
   subtitleWarnings.push(...(overlay?.warnings ?? []), ...subtitleTextWarnings(cues))
   if (resumeRequest !== undefined) await assertRenderResumeDirectory(input.project, paths.cacheDir)
-  const layout = policy.delivery.subtitle_visual?.schema_version === 1
-    ? await measureSubtitleLayout({ toolkit, settings: effectiveSettings, delivery: policy.delivery, cues, directory: paths.cacheDir })
-    : undefined
+  const layoutInput = { toolkit, settings: effectiveSettings, delivery: policy.delivery, cues, directory: paths.cacheDir }
+  const layout = policy.delivery.subtitle_visual?.schema_version === 1 ? await measureSubtitleLayout(layoutInput) : undefined
   const layoutChecks = layout === undefined ? [] : subtitleVisualChecks(layout.report)
   if (layout !== undefined) subtitleWarnings.push(...layout.warnings)
   const layoutLog = layout === undefined ? []
@@ -464,6 +504,7 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
     const candidate = await findRenderResumeCandidate({ toolkit, settings: effectiveSettings,
       project: input.project, episode: input.episode, timelinePath: input.timelinePath,
       subtitleSrt: renderedSubtitle, output, requireSubtitleVisualVerification: visualVerification !== undefined,
+      ...(visualVerification === undefined || layout === undefined ? {} : { currentLayout: { input: layoutInput, result: layout } }),
       ...(expectedPictureClock === undefined ? {} : { expectedPictureClock }) },
     publicationRequest, emitsStem)
     await assertRenderResumeInputs(publicationRequest)

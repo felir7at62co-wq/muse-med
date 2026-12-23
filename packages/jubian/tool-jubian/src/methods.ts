@@ -43,10 +43,10 @@ import { ASSET_CATEGORY_TYPES } from './naming.ts'
 import type { AssetCategory, Naming } from './naming.ts'
 import { uploadAudioReferenceMethod, uploadReferenceMethod } from './reference.ts'
 import type { ReferenceUploadDeps } from './reference.ts'
-import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger } from './write.ts'
+import { bodyHash, estimatedCostReservation, need, recordedWriteBudget, requireKey, writeUnderLedger, type WriteOptions } from './write.ts'
 import { storyboardEditMethod } from './storyboard-edit.ts'
 import { storyboardCreateReadback } from './storyboard-create-readback.ts'
-import { defaultProjectInventoryLimits } from './project-inventory.ts'
+import { defaultProjectInventoryLimits, readEpisodeStoryboards } from './project-inventory.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { storyboardDeleteMethod } from './storyboard-delete.ts'
 import { resolveDeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
@@ -59,6 +59,7 @@ import { registerAudioAsset } from './audio-asset-register.ts'
 import { registerImageAsset, resolveAssetRegistrationScanOptions, type AssetRegistrationScanOptions } from './asset-register.ts'
 import { readUpscaleQuote } from './upscale-price.ts'
 import { existingUpscaleOrders, readUpscaleCharges, sourceEpisodeLookup } from './upscale-orders.ts'
+import type { upscaleCheck } from './upscale-intent.ts'
 import { readSubtitleEraseQuote } from './subtitle-price.ts'
 import type { VoiceCoordinator } from './voice-coordination.ts'
 import type { SelectedVideoOption } from './native.ts'
@@ -95,6 +96,7 @@ export interface MethodArgs {
   storyboards?: { idempotency_key: string; body?: Record<string, unknown>; body_path?: string }[]
   /** Explicit existing-card changes for one frozen free edit batch. */
   edits?: { storyboard_id: number; changes: Record<string, unknown> }[]
+  compact_preview?: boolean
   /** `jubian_model preview`: exact remote scope and partial model intent. */
   scope?: 'storyboards' | 'episodes' | 'project'
   /** Exact remote card IDs for model changes or inspected deletion. */
@@ -365,8 +367,9 @@ export interface MethodDeps {
   assertVideoModel?: (model: Record<string, unknown>) => void
   /** Host-owned permission for the next video generation. Existing operations remain reconcilable. */
   assertVideoIntent?: AssertVideoPaymentIntent
+  checkUpscale?: ReturnType<typeof upscaleCheck> | undefined
   /** Called with a frozen native preview, before returning it to the conversation. */
-  onVideoPrepared?: ((target: VideoPaymentTarget) => void) | undefined
+  onVideoPrepared?: ((target: VideoPaymentTarget) => true | void) | undefined
   /** Current working directory of the Session that requested a provider retry. */
   retryProjectDir?: string | undefined
   /** Model chosen by the calling Session for selection readback. */
@@ -418,12 +421,12 @@ async function taskAndSubtasks(client: JubianClient, taskId: number, order: 'pro
 
 /** Resolve the selected media version and provider identities for paid video processing. */
 async function taskMediaRequest(client: JubianClient, taskId: number, fallbackScriptId: number | undefined,
-  version: 'original' | 'current', signal?: AbortSignal) {
+  version: 'original' | 'current', signal?: AbortSignal, result?: number) {
   const { task, page } = await taskAndSubtasks(client, taskId, version === 'current' ? 'newest' : 'provider')
-  const source = version === 'current'
-    ? page.rows.find(row => row.video_url !== null && (row.status === null
-      || (SUCCESS_STATUSES as readonly string[]).includes(row.status.trim().toLowerCase())))
-    : page.rows.find(row => row.video_url !== null) ?? page.rows[0]
+  const candidates = page.rows.filter(row => row.video_url !== null && (row.status === null
+    || (SUCCESS_STATUSES as readonly string[]).includes(row.status.trim().toLowerCase())))
+  const selected = result === undefined ? candidates : candidates.filter(row => row.first_result_id === result)
+  const source = version === 'current' ? selected[0] ?? candidates[0] : page.rows.find(row => row.video_url !== null) ?? page.rows[0]
   if (source === undefined) throw new JubianError('CONTRACT_CHANGED')
   const sourceUrl = version === 'current' ? source.video_url : source.base_video_url ?? source.video_url
   if (sourceUrl === null || source.duration_seconds === null) throw new JubianError('CONTRACT_CHANGED')
@@ -438,7 +441,11 @@ async function taskMediaRequest(client: JubianClient, taskId: number, fallbackSc
     }
     episodeId = await sourceEpisodeLookup(client, task.script_id, signal)(task.episode_count)
   }
-  return { task, media: {
+  const original = task.task_type === 1 && (SUCCESS_STATUSES as readonly string[]).includes((task.status ?? '').trim().toLowerCase())
+    && source.parent_task_id === taskId && source.first_result_id !== null
+    && source.parent_result_id !== null && selected.length === 1 && page.total === page.rows.length
+    && (SUCCESS_STATUSES as readonly string[]).includes((source.status ?? '').trim().toLowerCase())
+  return { task, original, slot: source, media: {
     scriptId: need(task.script_id ?? fallbackScriptId, 'script_id'),
     episodeId,
     episodeCount: task.episode_count ?? 1,
@@ -1138,7 +1145,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     }
     case 'sources':
       return { sources: await readVideoSources(client, { script_id: need(args.script_id),
-        storyboard_id: need(args.storyboard_id) }, deps.videoSources ?? resolveVideoSourceOptions(), deps.signal,
+        storyboard_id: need(args.storyboard_id),
+        ...(args.page_num !== undefined ? { page_num: args.page_num } : {}),
+      }, deps.videoSources ?? resolveVideoSourceOptions(), deps.signal,
       deps.recordHistoricalVideoSources) }
     case 'tasks': {
       const scriptId = need(args.script_id)
@@ -1511,14 +1520,15 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       const key = requireKey(args.idempotency_key)
       const taskId = positiveInteger(args.task_id)
       return await withMediaPostprocessLock(ledger, key, async () => {
+        const account = deps.checkUpscale ? await client.snapshotCredential() : client
         let source: ReturnType<typeof taskMediaRequest> | undefined
         const resolution = args.resolution ?? '1080p'
         const direct = args.upscale_provider === 'jubian'
-        const readSource = () => source ??= taskMediaRequest(client, taskId, args.script_id, 'current', deps.signal)
+        const readSource = () => source ??= taskMediaRequest(account, taskId, args.script_id, 'current', deps.signal, deps.checkUpscale?.result)
           .then(async (result) => {
             const { task, media } = result
-            if (!direct && task.episode_id === null) {
-              const orders = await readUpscaleCharges(client, media.scriptId, [taskId], deps.signal, media)
+            if (!direct && !deps.checkUpscale && task.episode_id === null) {
+              const orders = await readUpscaleCharges(account, media.scriptId, [taskId], deps.signal, media)
               if (orders.length) throw new JubianError('INVALID_ARGUMENT',
                 '原片已有剧变高清订单，未重复提交。请用原任务查询或指定 upscale_provider=jubian 回读原单。')
             }
@@ -1527,14 +1537,15 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         const modelId = args.model_id ?? MEDIAKIT_UPSCALE_MODEL.modelId
         const platformId = args.platform_id ?? (args.model_id === undefined || (direct && modelId === MEDIAKIT_UPSCALE_MODEL.modelId)
           ? MEDIAKIT_UPSCALE_MODEL.platformId : undefined)
-        if (direct) {
+        const check = deps.checkUpscale
+        if (direct || check && !await ledger.find(mediaPostprocessLedgerKey(key)) && !await ledger.find(key)) {
           const { media } = await readSource()
           const prior = await ledger.find(key)
           if (prior?.upscale_source_task_id !== undefined
             && (prior.upscale_source_task_id !== taskId || prior.script_id !== media.scriptId)) {
             throw new JubianError('CONTRACT_CHANGED', '该提交键已经绑定其他高清来源，请核对原任务。')
           }
-          const orders = await existingUpscaleOrders(client, media.scriptId, taskId, media,
+          const orders = await existingUpscaleOrders(account, media.scriptId, taskId, media,
             { modelId, platformId, resolution }, deps.signal)
           const [first, ...others] = orders
           if (first) {
@@ -1551,23 +1562,27 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           && (args.model_id === undefined || args.model_id === MEDIAKIT_UPSCALE_MODEL.modelId)
           && (args.platform_id === undefined || args.platform_id === MEDIAKIT_UPSCALE_MODEL.platformId)
           ? deps.postprocess : undefined
-        const route = await routeMediaPostprocess(client, ledger, key, 'upscale', taskId, gateway, async () => {
+        const checkUpscale: WriteOptions['checkUpscale'] = check && (async (phase) => {
+          await check.verify(account, client, await readSource(), phase, deps.videoSources)
+        })
+        const route = await routeMediaPostprocess(account, ledger, key, 'upscale', taskId, gateway, async () => {
           const { media } = await readSource()
           return { operation: 'upscale', scriptId: media.scriptId, taskId, videoUrl: media.videoUrl,
             resolution: resolution === '720p' ? '720p' : '1080p' }
-        }, deps.signal, deps.readJubianCredential, undefined, direct ? deps.postprocess : undefined)
+        }, deps.signal, check ? () => account.readOfficialCredential() : deps.readJubianCredential,
+        undefined, direct ? deps.postprocess : undefined, checkUpscale)
         if (route.route === 'mediakit') return route.result
         let projectId: number | undefined
         let quote: ReturnType<typeof readUpscaleQuote> & { standardId: number; observedAt: string } | undefined
         const writeKey = route.route === 'backup' ? route.ledgerKey : key
-        const result = await writeUnderLedger(client, ledger, writeKey, 'video_upscale',
+        const result = await writeUnderLedger(account, ledger, writeKey, 'video_upscale',
           async () => {
           // The upscale body needs identities the provider splits across two
           // reads: the parent task carries the episode, the child result carries
           // the source identities and duration.
             const { task, media } = await readSource()
             projectId = media.scriptId
-            const catalogue = (await client.request({ method: 'GET',
+            const catalogue = (await account.request({ method: 'GET',
               path: '/model/charge/getSelectList?taskType=20' })).data
             const selected = resolvePostProcessModel(catalogue, {
               modelId,
@@ -1582,9 +1597,12 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
               ?? `${stagePrefix(args, deps.naming)}${task.task_name ?? `task-${taskId}`}-高清转换`,
             }, selected)
           },
-          sent => client.request({ method: 'POST', path: '/aigc/storyboard/hdConversion', body: need(sent) }),
+          async (sent) => {
+            if (checkUpscale) await checkUpscale('dispatch')
+            return account.request({ method: 'POST', path: '/aigc/storyboard/hdConversion', body: need(sent) })
+          },
           () => ({ ...quote, scriptId: projectId as number }),
-          { ...(route.route === 'backup' ? { beforeReserve: route.beforeReserve } : {}),
+          { checkUpscale, ...(route.route === 'backup' ? { beforeReserve: route.beforeReserve } : {}),
             ...(resolution === '1080p' && modelId === MEDIAKIT_UPSCALE_MODEL.modelId
               && platformId === MEDIAKIT_UPSCALE_MODEL.platformId ? { upscaleSourceTaskId: taskId } : {}) })
         // Upscaling is asynchronous and was measured taking minutes, so this
@@ -1662,6 +1680,27 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
   }
 }
 
+async function checkBatchEpisodeLinks(ledger: JubianLedger, items: { key: string; body: Record<string, unknown> }[]) {
+  const counts = new Map<number, number | null>()
+  const ids = new Map<number, number | null>()
+  const links = []
+  for (const { key, body } of items) {
+    const id = Number(body.episodeId)
+    const raw = body.episodeCount
+    const count = typeof raw === 'string' && /^[1-9]\d*$/u.test(raw) ? Number(raw) : raw
+    if (typeof count !== 'number' || !Number.isSafeInteger(count) || count < 1) continue
+    counts.set(id, counts.has(id) && counts.get(id) !== count ? null : count)
+    ids.set(count, ids.has(count) && ids.get(count) !== id ? null : id)
+    links.push({ key, id, count })
+  }
+  for (const { key, id, count } of links) {
+    if (counts.get(id) !== null && ids.get(count) !== null) continue
+    if (await ledger.find(key)) continue
+    throw new JubianError('INVALID_ARGUMENT',
+      `同批分镜的 episodeId 与 episodeCount 对应冲突（ID ${id}，第 ${count} 集），本次未建卡。请核对当前项目完整分集列表与原卡，保留原键，不按标题猜测。`)
+  }
+}
+
 /** Reject existing card IDs and unverified material bindings before creation. */
 function assertNewStoryboard(body: Record<string, unknown>): Record<string, unknown> | undefined {
   for (const field of ['id', 'storyboardId']) {
@@ -1729,6 +1768,16 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     throw new JubianError('INVALID_ARGUMENT', 'only_if_verified_free must be a boolean for erase_subtitle')
   }
   const storyboardId = (): number => need(args.storyboard_id)
+  const submit = async () => {
+    requireKey(args.idempotency_key)
+    const receipt = await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
+      project_dir: args.project_dir, storyboard_id: args.storyboard_id,
+      idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
+      estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
+    deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.historicalVideoSourceVerification)
+    return receipt.status === 'already_submitted' && receipt.claim_status === 'reconcile_conflict'
+      ? { ...receipt, status: receipt.claim_status, task_id: null } : receipt
+  }
   switch (args.method) {
     case 'audio_preview': case 'audio_apply':
       return storyboardAudioMethod(client, ledger, args)
@@ -1782,6 +1831,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         prepared.push({ key, body: resolveSelectors
           ? creationBody(request, model, await (catalogue ??= videoCatalogue(client))) : request })
       }
+      await checkBatchEpisodeLinks(ledger, prepared)
       const results: Record<string, unknown>[] = Array.from({ length: prepared.length }, () => ({}))
       const runBatch = async (operation: (item: (typeof prepared)[number], index: number) => Promise<void>) => {
         let cursor = 0
@@ -1830,6 +1880,14 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
 
     case 'list': {
       const scriptId = positiveInteger(need(args.script_id, 'script_id'))
+      if (args.episode_ids !== undefined) {
+        const ids = args.episode_ids
+        if (!Array.isArray(ids) || !ids.length || ids.length > 20 || ids.some(id => !Number.isSafeInteger(id) || id < 1)
+          || new Set(ids).size !== ids.length || args.page_num !== undefined || args.page_size !== undefined) {
+          throw new JubianError('INVALID_ARGUMENT', '逐集清单需要 1 至 20 个不同的分集 ID；不要混传分页参数。')
+        }
+        return readEpisodeStoryboards(client, scriptId, ids, deps.projectInventoryLimits, deps.signal)
+      }
       return { storyboards: await storyboardWindow(client, scriptId, args, deps.signal), page_num: args.page_num ?? 1,
         page_size: args.page_size ?? 20,
         next: '按 total 与分页读取当前项目；total 未返回时继续到空页。先按内容确定视频包，不按空卡数量分包，多余空卡保留不用。'
@@ -1895,13 +1953,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal, deps.onVideoPrepared),
         canonical_method: method }
       }
-      requireKey(args.idempotency_key)
-      return { ...await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
-        project_dir: args.project_dir, storyboard_id: args.storyboard_id,
-        idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
-      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.historicalVideoSourceVerification),
-      canonical_method: method }
+      return { ...await submit(), canonical_method: method }
     }
     case 'select_assets': {
       return await selectAssetsMethod(client, ledger, { storyboard_id: args.storyboard_id,
@@ -1913,14 +1965,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       return await prepareVideoMethod(client, ledger, { storyboard_id: args.storyboard_id,
         project_dir: args.project_dir, content_duration_ms: args.content_duration_ms },
       deps.promptRiskReview, deps.videoSources, deps.signal, deps.onVideoPrepared)
-    case 'submit_video': {
-      requireKey(args.idempotency_key)
-      return await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
-        project_dir: args.project_dir, storyboard_id: args.storyboard_id,
-        idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
-        estimate_basis: args.estimate_basis }, deps.assertVideoModel, false, deps.signal,
-      deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent, deps.historicalVideoSourceVerification)
-    }
+    case 'submit_video':
+      return submit()
     case 'submit_video_batch':
       return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews, signal: deps.signal },
         deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, deps.warnings, deps.assertVideoIntent,
