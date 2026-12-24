@@ -6,6 +6,7 @@ import type { FanqieBoard, FanqieChannel, FanqieDetail, FanqieTarget, FanqieUnav
 import type { FanqieDetailCache } from './fanqie/cache.ts';
 import { createFanqieMetadataReader, FanqieCollectionError } from './fanqie/http.ts';
 import { sliceText } from '../../shared/text.ts';
+import { boundedInteger } from './options.ts';
 
 /** Official category discovery, complete bounded rankings, and resumable plaintext metadata. */
 export interface FanqieOptions {
@@ -28,11 +29,6 @@ export interface FanqieOptions {
 
 export { FanqieCollectionError } from './fanqie/http.ts';
 
-function integer(value: number, name: string, minimum: number, maximum: number): number {
-  if (!Number.isInteger(value) || value < minimum || value > maximum) throw new TypeError(`${name} must be an integer in ${minimum}..${maximum}`);
-  return value;
-}
-
 function selections<T extends string>(value: T[] | undefined, allowed: Record<T, string>, name: string): T[] {
   const list = value ?? Object.keys(allowed) as T[];
   if (!Array.isArray(list) || !list.length || list.some(item => !Object.hasOwn(allowed, item))) throw new TypeError(`Invalid Fanqie ${name}`);
@@ -43,13 +39,13 @@ function selections<T extends string>(value: T[] | undefined, allowed: Record<T,
 export async function collectFanqie(options: FanqieOptions = {}): Promise<CollectionBatch> {
   const channels = selections(options.channels, CHANNEL_IDS, 'channels');
   const boards = selections(options.boards, BOARD_IDS, 'boards');
-  const perWindow = integer(options.perWindowLimit ?? 100, 'perWindowLimit', 1, 100);
-  const detailBudget = integer(options.maxDetailRequests ?? 10_000, 'maxDetailRequests', 1, 20_000);
-  const timeout = integer(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
-  const interval = integer(options.requestIntervalMs ?? 250, 'requestIntervalMs', 0, 60_000);
-  const maximum = integer(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216);
-  const retries = integer(options.maxRetries ?? 2, 'maxRetries', 0, 3);
-  const retryDelay = integer(options.retryDelayMs ?? 1000, 'retryDelayMs', 0, 60_000);
+  const perWindow = boundedInteger(options.perWindowLimit ?? 100, 'perWindowLimit', 1, 100);
+  const detailBudget = boundedInteger(options.maxDetailRequests ?? 10_000, 'maxDetailRequests', 1, 20_000);
+  const timeout = boundedInteger(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
+  const interval = boundedInteger(options.requestIntervalMs ?? 250, 'requestIntervalMs', 0, 60_000);
+  const maximum = boundedInteger(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216);
+  const retries = boundedInteger(options.maxRetries ?? 2, 'maxRetries', 0, 3);
+  const retryDelay = boundedInteger(options.retryDelayMs ?? 1000, 'retryDelayMs', 0, 60_000);
   for (const categories of Object.values(options.categories ?? {})) {
     if (!Array.isArray(categories) || !categories.length || categories.length > 100 || categories.some(id => !/^\d{1,8}$/.test(id))) throw new TypeError('Fanqie categories must be decimal official category IDs');
   }

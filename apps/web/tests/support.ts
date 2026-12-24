@@ -349,7 +349,9 @@ export function workspaceComposer(page: Page, locale: 'en' | 'zh' = 'en', editab
   const native = locale === 'zh'
     ? '描述你想要构建的内容, / 调用指令, @ 文件或对话'
     : 'Describe what you want to build, / commands, @ files or sessions'
-  return page.locator(`html[data-muse] ${input}[data-placeholder="${muse}"], html:not([data-muse]) ${input}[data-placeholder="${native}"]`)
+  // Muse uses the same prompt in an active chat. Wait for the blank Session before typing.
+  const hero = 'div[data-phase="hero"]'
+  return page.locator(`html[data-muse] ${hero} ${input}[data-placeholder="${muse}"], html:not([data-muse]) ${hero} ${input}[data-placeholder="${native}"]`)
 }
 
 /**

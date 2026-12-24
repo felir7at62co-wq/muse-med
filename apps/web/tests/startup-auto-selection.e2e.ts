@@ -7,18 +7,43 @@ import {
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot, workspaceComposer } from './support.ts'
 
-/**
- * The conversation root's own phase attribute. `div` disambiguates it from the
- * composer textarea, which carries an unrelated `data-phase` of its own.
- */
-const ROOT_PHASE = 'div[data-phase]'
+/** The contenteditable composer also has a phase of its own. */
+const ROOT_PHASE = 'div[data-phase]:not([data-composer-input])'
+
+/** Check the visible greeting while the Session snapshot may still be held. */
+async function expectGreeting(page: Page, brand: 'muse' | 'native'): Promise<void> {
+  const hero = page.locator(`${ROOT_PHASE}[data-phase="hero"]`)
+  const headline = hero.getByText('Into the Unknown', { exact: true })
+  const poetry = hero.locator('[data-muse-poetry]')
+  expect(await page.locator('html[data-muse]').count()).toBe(brand === 'muse' ? 1 : 0)
+  if (brand === 'native') {
+    expect(await poetry.count()).toBe(0)
+    expect(await headline.isVisible()).toBe(true)
+    expect(await hero.locator('[data-slot="conversation.hero.brand.mark"] svg[width="34"]').isVisible()).toBe(true)
+    return
+  }
+
+  expect(await headline.count()).toBe(0)
+  const verse = poetry.locator('[data-muse-poetry-line]')
+  expect(await verse.isVisible()).toBe(true)
+  expect(await verse.textContent()).toBe('你站在桥上看风景，')
+  const mark = poetry.locator('[data-slot="conversation.hero.brand.mark"] canvas[width="192"][height="192"][aria-hidden="true"]')
+  expect(await mark.isVisible()).toBe(true)
+  // Both upper legs are dotted around a transparent gap even as the particles move.
+  await expect.poll(() => mark.evaluate((canvas: HTMLCanvasElement) => {
+    const row = canvas.getContext('2d')?.getImageData(0, 16, canvas.width, 1).data
+    if (!row) throw new Error('Missing Muse canvas context')
+    const ink = (x: number) => row[x * 4 + 3] !== 0
+    return [ink(57), ink(96), ink(135)]
+  })).toEqual([true, false, true])
+}
 
 /** Every distinct conversation-root phase observed during one page load. */
 function recordedPhases(page: Page): Promise<string[]> {
-  return page.evaluate(() => (window as unknown as { __conversationPhases: string[] }).__conversationPhases)
+  return page.evaluate(() => (window as typeof window & { __conversationPhases: string[] }).__conversationPhases)
 }
 
-describe('web e2e: startup auto-selection', () => {
+describe.each(['muse', 'native'] as const)('web e2e: startup auto-selection (%s)', (brand) => {
   let scaffold: WebScaffold
   let browser: Browser
   let page: Page
@@ -26,6 +51,12 @@ describe('web e2e: startup auto-selection', () => {
 
   beforeAll(async () => {
     scaffold = await launchWebScaffold({})
+    if (brand === 'native') {
+      const official = [...scaffold.ctx.loader.entries()].find(entry => entry.options.id === 'ui-brand-official')
+      if (!official) throw new Error('Missing official Web brand entry')
+      await official.update({ disabled: true })
+      await scaffold.ctx.loader.await()
+    }
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     tripwire = watchConsole(page)
@@ -34,32 +65,40 @@ describe('web e2e: startup auto-selection', () => {
   }, 180_000)
 
   afterAll(async () => {
-    await browser?.close()
-    await scaffold?.close()
+    try { await browser?.close() }
+    finally { await scaffold?.close() }
   })
 
   it('keeps the resident Hero and composer nodes when the first Workspace session appears', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-first-workspace-stable-tree'))
+    onTestFailed(() => saveFailureShot(page, `web-e2e-first-workspace-stable-tree-${brand}`))
     await page.locator(`${ROOT_PHASE}[data-phase="hero"]`).waitFor({ timeout: 15_000 })
-    const headline = page.getByText('Into the Unknown', { exact: true })
-    // The headline text sits in its own span inside the title group; the fish
-    // hitbox precedes the group, not the text span.
-    const fishHitbox = headline.locator('xpath=../preceding-sibling::span[1]')
-    const artwork = fishHitbox.locator('img')
-    await expect.poll(() => artwork.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1254)
-    expect(await artwork.getAttribute('src')).toBe('./muse-med-logo-black.webp')
-    await fishHitbox.hover()
-    expect(await artwork.getAttribute('src')).toBe('./muse-med-logo-black.webp')
+    await expectGreeting(page, brand)
+    if (brand === 'muse') {
+      const artwork = page.locator('[data-slot="sidebar.brand.mark"] img')
+      await expect.poll(() => artwork.evaluate((node: HTMLImageElement) => node.naturalWidth)).toBe(1254)
+      expect(await artwork.getAttribute('src')).toBe('./muse-med-logo-black.webp')
+      await artwork.hover()
+      expect(await artwork.getAttribute('src')).toBe('./muse-med-logo-black.webp')
+    } else {
+      const fish = page.locator('[data-slot="conversation.hero.brand.mark"] svg')
+      const swim = fish.locator('path > animate[attributeName="d"][dur="1.6s"][repeatCount="indefinite"]')
+      expect(await swim.count()).toBe(0)
+      await fish.hover()
+      await expect.poll(() => swim.count()).toBe(1)
+      await page.mouse.move(0, 0)
+      await expect.poll(() => swim.count()).toBe(0)
+    }
     await page.evaluate(() => {
       const refs = {
         root: document.querySelector('div[data-phase="hero"]'),
-        workspaceChip: document.querySelector('[aria-label="Choose workspace"]'),
+        workspaceChip: document.querySelector('button[aria-label="Choose workspace"]'),
         scrollBody: document.querySelector('[data-conversation-scroll]'),
         composerSeat: document.querySelector('[data-composer-seat]'),
+        composerCard: document.querySelector('[data-composer-card]'),
         composer: document.querySelector('[data-composer-input]'),
       }
       if (Object.values(refs).some(node => node === null)) throw new Error('incomplete initial Hero tree')
-      ;(window as unknown as { __heroTree: typeof refs }).__heroTree = refs
+      Object.assign(window, { __heroTree: refs })
     })
     // The input card's distance from the conversation top, once it holds for three frames.
     const heroCardOffset = (): Promise<number> => page.evaluate(async () => {
@@ -87,19 +126,21 @@ describe('web e2e: startup auto-selection', () => {
     // this first connection is also the no-Workspace → Workspace path.
     await connectFreshWorkspace(page, scaffold.workspaceCwd, 'startup-auto-selection')
     await page.locator('[data-slot="conversation.session.header"]').waitFor({ timeout: 15_000 })
+    await expectGreeting(page, brand)
     // Binding the Workspace keeps the input card at the same height in the Hero.
     // This holds for the default plugin set: `conversation.hero.options` entries
     // render only with a Session and can change the Hero's height.
     expect(Math.abs(await heroCardOffset() - sessionlessOffset)).toBeLessThanOrEqual(0.5)
 
     expect(await page.evaluate(() => {
-      const before = (window as unknown as { __heroTree: Record<string, Element> }).__heroTree
+      const before = (window as typeof window & { __heroTree: Record<string, Element> }).__heroTree
       return {
-        phase: document.querySelector('div[data-phase]')?.getAttribute('data-phase'),
+        phase: document.querySelector('div[data-phase]:not([data-composer-input])')?.getAttribute('data-phase'),
         root: document.querySelector('div[data-phase="hero"]') === before.root,
-        workspaceChip: document.querySelector('[aria-label="Choose workspace"]') === before.workspaceChip,
+        workspaceChip: document.querySelector('button[aria-label="Choose workspace"]') === before.workspaceChip,
         scrollBody: document.querySelector('[data-conversation-scroll]') === before.scrollBody,
         composerSeat: document.querySelector('[data-composer-seat]') === before.composerSeat,
+        composerCard: document.querySelector('[data-composer-card]') === before.composerCard,
         composer: document.querySelector('[data-composer-input]') === before.composer,
         composerEnabled: document.querySelector('[data-composer-input]')?.getAttribute('aria-disabled') !== 'true',
       }
@@ -109,6 +150,7 @@ describe('web e2e: startup auto-selection', () => {
       workspaceChip: true,
       scrollBody: true,
       composerSeat: true,
+      composerCard: true,
       composer: true,
       composerEnabled: true,
     })
@@ -116,16 +158,16 @@ describe('web e2e: startup auto-selection', () => {
   }, 120_000)
 
   it('keeps the hero and composer visible while the opening follow snapshot is pending', async () => {
-    onTestFailed(() => saveFailureShot(page, 'web-e2e-startup-auto-selection'))
-    await page.addInitScript(() => {
+    onTestFailed(() => saveFailureShot(page, `web-e2e-startup-auto-selection-${brand}`))
+    await page.addInitScript((rootPhase) => {
       const phases: string[] = []
-      ;(window as unknown as { __conversationPhases: string[] }).__conversationPhases = phases
+      Object.assign(window, { __conversationPhases: phases })
       setInterval(() => {
-        const phase = document.querySelector('div[data-phase]')?.getAttribute('data-phase')
+        const phase = document.querySelector(rootPhase)?.getAttribute('data-phase')
         if (phase === null || phase === undefined) return
         if (phases[phases.length - 1] !== phase) phases.push(phase)
       }, 8)
-    })
+    }, ROOT_PHASE)
 
     let releaseOpening = (): void => {}
     const openingHeld = new Promise<void>((resolve) => { releaseOpening = resolve })
@@ -154,7 +196,7 @@ describe('web e2e: startup auto-selection', () => {
       // seat with `visibility:hidden`, which Playwright reports as not visible).
       await page.waitForSelector(ROOT_PHASE, { timeout: 15_000 })
       expect(await page.locator(ROOT_PHASE).first().getAttribute('data-phase')).toBe('hero')
-      expect(await page.getByText('Into the Unknown').isVisible()).toBe(true)
+      await expectGreeting(page, brand)
       expect(await page.locator('[data-composer-input]').first().isVisible()).toBe(true)
 
       releaseOpening()

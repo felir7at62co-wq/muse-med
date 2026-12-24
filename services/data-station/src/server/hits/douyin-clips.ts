@@ -15,7 +15,7 @@ import { createHash } from 'node:crypto';
 import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
 import type { DouyinTopicCheck } from '../../shared/hits.ts';
-import { DouyinSearchError, douyinPost, titleKey, type DtkReader } from '../douyin-search.ts';
+import { DouyinSearchError, douyinPost, titleKey, waitForDouyinRead, type DtkReader } from '../douyin-search.ts';
 import type { DouyinTopicLatest } from './topic-daily.ts';
 
 const DAY_MS = 86_400_000;
@@ -132,13 +132,6 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 const count = (value: unknown): number | null => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.round(value) : null;
 const iso = (value: Date | string | null | undefined): string | null => value === null || value === undefined ? null : new Date(value).toISOString();
 
-const sleeping = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  if (signal.aborted) { reject(signal.reason); return; }
-  const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, ms);
-  const stop = () => { clearTimeout(timer); reject(signal.reason); };
-  signal.addEventListener('abort', stop, { once: true });
-});
-
 /**
  * Comment text as stored: `@handle` mentions masked, whitespace collapsed, at most 500 characters.
  * @param text - The comment as Douyin returned it.
@@ -192,7 +185,7 @@ export class DouyinClipCollector {
       hotEveryDays: z.number().int().min(1).max(60), otherEveryDays: z.number().int().min(1).max(90), gainLine: z.number().min(0) })
       .refine(value => value.startHour < value.endHour, 'startHour must be before endHour').parse(options);
     this.#now = options.now ?? Date.now;
-    this.#sleep = options.sleep ?? sleeping;
+    this.#sleep = options.sleep ?? waitForDouyinRead;
   }
 
   /** Creates the tables. Readings and comments are append-only. */

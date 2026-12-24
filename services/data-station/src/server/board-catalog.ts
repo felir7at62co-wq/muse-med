@@ -1,5 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite';
 import type { BoardBatch, BoardBatchList, BoardComparisonEntry, ComparedWork, DataOrigin, Observation, Platform, Work } from '../shared/types.ts';
+import { BEIJING_OFFSET_MS } from '../shared/board-period.ts';
 
 /**
  * One board within one data origin, optionally limited to one platform's works.
@@ -32,6 +33,17 @@ function scopeJson(works: Work[]): string {
 
 function key(id: string, origin: DataOrigin): string {
   return `${id}\u0000${origin}`;
+}
+
+/** SQL for Beijing midnight at the start of the day containing `d.observed_at` in a recursive board query. */
+export const BEIJING_DAY_START_SQL = "((date_trunc('day', (d.observed_at AT TIME ZONE 'UTC') + interval '8 hours') - interval '8 hours') AT TIME ZONE 'UTC')";
+
+/**
+ * @param date Beijing calendar date in YYYY-MM-DD format.
+ * @returns The UTC instant of midnight at the start of that date.
+ */
+export function beijingMidnight(date: string): string {
+  return new Date(Date.parse(`${date}T00:00:00.000Z`) - BEIJING_OFFSET_MS).toISOString();
 }
 
 /** Formats a timestamptz column as the millisecond UTC ISO text used for batch times. */

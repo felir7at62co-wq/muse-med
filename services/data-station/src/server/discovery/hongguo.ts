@@ -5,6 +5,7 @@ import { z } from 'zod';
 import type { CollectionBatch, Work } from '../../shared/types.ts';
 import { HongguoCollectionError, readHongguoHtml } from '../collectors/hongguo.ts';
 import { ORIGIN, routeData } from '../collectors/hongguo-parser.js';
+import { boundedInteger } from '../collectors/options.ts';
 import type { DiscoveryTask } from './crawler.ts';
 import type { DiscoveryAdapter } from './manager.ts';
 
@@ -34,11 +35,6 @@ const categorySchema = z.object({
   recommendList: z.array(seriesSchema).max(100),
   pagination: z.object({ total: nonnegative, pageNum: pageNumber, pageSize: positive.max(100), totalPages: nonnegative.max(10_000) }),
 });
-
-function bounded(value: number, name: string, min: number, max: number): number {
-  if (!Number.isInteger(value) || value < min || value > max) throw new TypeError(`${name} must be an integer in ${min}..${max}`);
-  return value;
-}
 
 /** Accept only the three observed drama types and source-linked topic slugs. */
 function categoryUrl(value: string, base: string = ORIGIN): { url: URL; page: number; contentType: string } {
@@ -139,9 +135,9 @@ function extract(html: string, requested: ReturnType<typeof categoryUrl>, observ
  * @returns A Hongguo adapter without database, queue or browser side effects.
  */
 export function createHongguoDiscovery(options: HongguoDiscoveryOptions = {}): DiscoveryAdapter {
-  const interval = bounded(options.requestIntervalMs ?? 1000, 'requestIntervalMs', 0, 60_000);
-  const timeout = bounded(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
-  const maxBytes = bounded(options.maxResponseBytes ?? 8_388_608, 'maxResponseBytes', 1024, 16_777_216);
+  const interval = boundedInteger(options.requestIntervalMs ?? 1000, 'requestIntervalMs', 0, 60_000);
+  const timeout = boundedInteger(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
+  const maxBytes = boundedInteger(options.maxResponseBytes ?? 8_388_608, 'maxResponseBytes', 1024, 16_777_216);
   const fetchPage = options.fetch ?? globalThis.fetch;
   const now = options.now ?? (() => new Date());
   let requests = 0;

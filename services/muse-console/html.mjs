@@ -11,6 +11,17 @@ import {exactMicros,MICROS_PER_YUAN} from './generations.mjs';
 /** Escape text for HTML element content and quoted attribute values. */
 export const escape=value=>String(value??'').replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 export const number=value=>value===null||value===undefined?'—':Number(value).toLocaleString('zh-CN');
+/**
+ * Format a board or reserve count in units, 万 or 亿.
+ * @param {number|null|undefined} value Observed count.
+ * @returns {string} The rounded count, or an em dash for a missing observation.
+ */
+export function compactCount(value){
+ if(value===null||value===undefined)return '—';
+ if(value>=1e8)return (value/1e8).toFixed(1)+'亿';
+ if(value>=1e4)return (value/1e4).toLocaleString('zh-CN',{maximumFractionDigits:value>=1e7?0:1})+'万';
+ return number(Math.round(value));
+}
 export const yuan=value=>value===null||value===undefined?'—':'¥'+(value>0&&value<1?value.toFixed(4):value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}));
 /** Yuan to the fen, as the 用量 and 额度 pages print every amount; an amount above nothing that rounds to it says so. */
 export const yuanCents=value=>value===null||value===undefined?'—':value>0&&value<0.005?'<¥0.01':'¥'+value.toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -19,6 +30,25 @@ export const clock=ms=>ms?new Date(ms).toLocaleTimeString('zh-CN',{timeZone:'Asi
 export const day=ms=>new Date(ms).toLocaleDateString('zh-CN',{timeZone:'Asia/Shanghai',month:'numeric',day:'numeric'});
 export const seconds=ms=>ms===null||ms===undefined?'—':(ms/1000).toFixed(1)+' 秒';
 export const percent=(part,whole)=>whole?(100*part/whole).toFixed(part/whole<0.01&&part>0?2:1)+'%':'—';
+
+const queryFor=include=>params=>{
+ const search=new URLSearchParams();
+ for(const [key,value] of Object.entries(params))if(include(value))search.set(key,String(value));
+ return search.size?'?'+search.toString():'';
+};
+/**
+ * Keep zero and false in board and reserve links.
+ * @param {object} params Query parameters. Omit null, undefined and empty strings.
+ * @returns {string} Encoded query including the leading question mark, or an empty string.
+ */
+export const pageQuery=queryFor(value=>value!==null&&value!==undefined&&value!=='');
+/**
+ * Connector and script links omit all falsy values, including numeric zero.
+ * @param {object} params Query parameters.
+ * @returns {string} Encoded query including the leading question mark, or an empty string.
+ */
+export const truthyQuery=queryFor(Boolean);
+
 // Avatar tints; no violet (owner). Slate takes the place the violet had.
 const PALETTE=['#4d6bfe','#e8770e','#16a36a','#5b7083','#d6457a','#0e9aa7','#6b6b6b'];
 /**

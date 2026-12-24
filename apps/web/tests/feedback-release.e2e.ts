@@ -13,13 +13,13 @@ import { afterAll, beforeAll, describe, expect, it, onTestFailed } from 'vitest'
 import {
   acknowledgeReloadConnectionLoss, assertFixtureInventory, captureExpandedTurnProcessAria, captureStableAria,
   compareOrRefreshGolden, fixtureUserPrompts,
-  launchWebScaffold, readPersistedEvents, watchConsole, webSnapshotMode, type WebScaffold,
+  launchWebScaffold, readPersistedEvents, selectedSessionFixture, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
 import { connectFreshWorkspace, newEnglishPage, saveFailureShot, workspaceComposer } from './support.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/feedback-release', import.meta.url))
 // Both routes borrow the same settled turn; this manifest references its owner.
-const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/feedback-command/session.v3.jsonl', import.meta.url))
+const FIXTURE = fileURLToPath(new URL('../../../snapshots/web/feedback-command/session.jsonl', import.meta.url))
 const ACK_EXPECTED = join(SNAPSHOT_DIR, 'ack.expected.md')
 const ACK_EXPANDED_EXPECTED = join(SNAPSHOT_DIR, 'ack-expanded.expected.md')
 const RELEASE_EXPECTED = join(SNAPSHOT_DIR, 'feedback-release.expected.json')
@@ -120,7 +120,7 @@ describe.each(MODE === 'record' ? ['deepseek-official'] : ['deepseek-official', 
           { id: 'feedback-mock', name: 'Feedback mock', contextWindow: 128_000 },
         ] },
       ],
-      // The replayed session.v3.jsonl belongs to the feedback-command scenario;
+      // The selected Session generation belongs to the feedback-command scenario;
       // comparing (or refreshing) the persisted session here would rewrite
       // that shared source with this lane's feedback events. Persistence and
       // collector assertions belong to this lane.
@@ -158,7 +158,7 @@ describe.each(MODE === 'record' ? ['deepseek-official'] : ['deepseek-official', 
     onTestFailed(() => saveFailureShot(page, 'web-e2e-feedback-release-drive'))
     if (MODE !== 'record') {
       // Drift guard: the shared fixture must carry exactly the drive prompt.
-      expect(fixtureUserPrompts(await readFile(FIXTURE, 'utf8'))).toEqual([PROMPT])
+      expect(fixtureUserPrompts(await readFile(await selectedSessionFixture(FIXTURE), 'utf8'))).toEqual([PROMPT])
     }
     const input = page.locator('[data-composer-input]').first()
     await input.waitFor({ timeout: 10_000 })
@@ -199,6 +199,12 @@ describe.each(MODE === 'record' ? ['deepseek-official'] : ['deepseek-official', 
       scaffold.workspaceCwd,
     )
     await compareOrRefreshGolden(ACK_EXPANDED_EXPECTED, expanded, MODE)
+    // This header width leaves room for Chat. The other view stays reachable in the overflow menu.
+    const more = page.getByRole('button', { name: 'More conversation views', exact: true })
+    await more.click()
+    await page.getByRole('menu').getByText('Trajectory', { exact: true }).waitFor({ timeout: 5_000 })
+    await page.keyboard.press('Escape')
+    await expect.poll(() => more.getAttribute('aria-expanded')).toBe('false')
     expect(tripwire.pageErrors).toEqual([])
     expect(tripwire.warnings).toEqual([])
   }, 60_000)

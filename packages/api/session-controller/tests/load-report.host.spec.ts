@@ -23,6 +23,20 @@ function reportingContext(): { ctx: Context; lines: string[] } {
 }
 
 describe('the load report', () => {
+  it('leaves counters and timers alone on a worker without Node heap diagnostics', () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+    const { ctx, lines } = reportingContext()
+    const take = vi.fn(() => ({ evictions: 0, listCalls: 0 }))
+    const timers = vi.getTimerCount()
+    const lookup = vi.spyOn(process, 'getBuiltinModule').mockReturnValueOnce(undefined)
+    mountLoadReport(ctx, 1_000, take)
+    expect(lookup).toHaveBeenCalledWith('node:v8')
+    expect(vi.getTimerCount()).toBe(timers)
+    vi.advanceTimersByTime(1_000)
+    expect(take).not.toHaveBeenCalled()
+    expect(lines).toEqual([])
+  })
+
   it('logs one line per interval with the controller counts and the JSON walks, and reads each count once', () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { ctx, lines } = reportingContext()

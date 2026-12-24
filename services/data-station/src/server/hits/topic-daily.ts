@@ -8,7 +8,7 @@
 import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
 import type { DouyinTopicCheck } from '../../shared/hits.ts';
-import { DouyinSearchError, type DtkReader } from '../douyin-search.ts';
+import { DouyinSearchError, waitForDouyinRead, type DtkReader } from '../douyin-search.ts';
 import { readHashtag } from './douyin-topic.ts';
 
 const SETTINGS_KEY = 'douyin_topic_daily_v1';
@@ -108,13 +108,6 @@ const heatOf = (metrics: unknown): number => {
   return typeof heat?.value === 'number' ? heat.value : -1;
 };
 
-const sleeping = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
-  if (signal.aborted) { reject(signal.reason); return; }
-  const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, ms);
-  const stop = () => { clearTimeout(timer); reject(signal.reason); };
-  signal.addEventListener('abort', stop, { once: true });
-});
-
 /**
  * Reads every known Douyin topic once a Beijing day and answers the daily curves. The budget rarely covers every topic,
  * so a run reads in two parts until the budget stops it:
@@ -143,7 +136,7 @@ export class DouyinTopicDaily {
       keep: z.number().int().min(0).max(10_000).optional() })
       .parse({ hour: options.hour, intervalMs: options.intervalMs, risingDays: options.risingDays, keep: options.keep });
     this.#now = options.now ?? Date.now;
-    this.#sleep = options.sleep ?? sleeping;
+    this.#sleep = options.sleep ?? waitForDouyinRead;
   }
 
   /** Creates the table of daily readings. */

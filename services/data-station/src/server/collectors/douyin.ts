@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { CollectionBatch, Metric, Work } from '../../shared/types.ts';
 import { DEFAULT_MANAGED_DOUYIN_SOURCES, MAX_DOUYIN_SOURCES } from '../../shared/douyin-sources.ts';
 import { sliceText } from '../../shared/text.ts';
+import { boundedInteger } from './options.ts';
 
 const ORIGIN = 'https://jingxuan.douyin.com';
 const MOBILE_USER_AGENT = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0 Mobile Safari/537.36';
@@ -123,11 +124,6 @@ export function parseDouyinPublicPage(html: string, expectedId: string): PublicD
   };
 }
 
-function bounded(value: number, name: string, min: number, max: number): number {
-  if (!Number.isInteger(value) || value < min || value > max) throw new TypeError(`${name} must be an integer in ${min}..${max}`);
-  return value;
-}
-
 function failureCode(error: unknown): string | null {
   let current = record(error);
   for (let depth = 0; current && depth < 5; depth++) {
@@ -217,17 +213,17 @@ export async function collectDouyin(options: DouyinOptions = {}): Promise<Collec
     videoId(source.videoId);
     if (!['creator', 'video'].includes(source.mode)) throw new TypeError('Invalid Douyin source mode');
     if (source.expectedAuthorId != null && !/^\d{1,30}$/.test(source.expectedAuthorId)) throw new TypeError('Invalid Douyin expected author ID');
-    if (source.maxVideos !== undefined) bounded(source.maxVideos, 'maxVideos', 1, 20);
+    if (source.maxVideos !== undefined) boundedInteger(source.maxVideos, 'maxVideos', 1, 20);
     for (const values of [source.includeKeywords, source.excludeKeywords]) {
       if (values && (!Array.isArray(values) || values.length > 30 || values.some(value => typeof value !== 'string' || !value || value.length > 80))) throw new TypeError('Invalid Douyin source keywords');
     }
   }
-  const limit = bounded(options.maxVideosPerSource ?? 8, 'maxVideosPerSource', 1, 20);
-  const timeout = bounded(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
-  const interval = bounded(options.requestIntervalMs ?? 800, 'requestIntervalMs', 0, 60_000);
-  const retries = bounded(options.requestRetries ?? 2, 'requestRetries', 0, 3);
-  const retryDelay = bounded(options.retryDelayMs ?? 1000, 'retryDelayMs', 0, 30_000);
-  const maxBytes = bounded(options.maxResponseBytes ?? 3_145_728, 'maxResponseBytes', 1024, 8_388_608);
+  const limit = boundedInteger(options.maxVideosPerSource ?? 8, 'maxVideosPerSource', 1, 20);
+  const timeout = boundedInteger(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
+  const interval = boundedInteger(options.requestIntervalMs ?? 800, 'requestIntervalMs', 0, 60_000);
+  const retries = boundedInteger(options.requestRetries ?? 2, 'requestRetries', 0, 3);
+  const retryDelay = boundedInteger(options.retryDelayMs ?? 1000, 'retryDelayMs', 0, 30_000);
+  const maxBytes = boundedInteger(options.maxResponseBytes ?? 3_145_728, 'maxResponseBytes', 1024, 8_388_608);
   const fetchPage = options.fetch ?? globalThis.fetch;
   const observedAt = (options.now ?? (() => new Date()))().toISOString();
   const pageCache = new Map<string, PublicDouyinPage>();

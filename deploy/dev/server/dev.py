@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import copy
 import fcntl
-import grp
 import hashlib
 import http.client
 import json
@@ -56,7 +55,6 @@ import stat
 import subprocess
 import sys
 import tarfile
-import tempfile
 import threading
 import time
 from pathlib import Path

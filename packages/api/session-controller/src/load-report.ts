@@ -1,7 +1,6 @@
 /** One line a minute on how loaded the Host's main thread is, for the next time it stalls. */
 
-import { PerformanceObserver, constants, monitorEventLoopDelay, performance } from 'node:perf_hooks'
-import { getHeapStatistics } from 'node:v8'
+import perfHooks from 'node:perf_hooks'
 import type { Context } from '@deepseek-ai/cordis'
 import { takeJsonWalkStats } from '@deepseek-ai/dsh-util-values'
 
@@ -37,7 +36,7 @@ export class GcTally {
     this.pauses++
     this.longest = Math.max(this.longest, entry.duration)
     const kind: unknown = typeof entry.detail === 'object' && entry.detail !== null ? Reflect.get(entry.detail, 'kind') : undefined
-    if (typeof kind === 'number' && (kind & constants.NODE_PERFORMANCE_GC_MAJOR) !== 0) this.major += entry.duration
+    if (typeof kind === 'number' && (kind & perfHooks.constants.NODE_PERFORMANCE_GC_MAJOR) !== 0) this.major += entry.duration
   }
 
   /**
@@ -68,6 +67,11 @@ const milliseconds = (nanoseconds: number): number => Number.isFinite(nanosecond
  */
 export function mountLoadReport(ctx: Context, intervalMs: number, take: () => LoadCounts): void {
   if (intervalMs === 0) return
+  // The browser worker has a clock but no V8 heap or event loop diagnostics.
+  // Resolve the Node-only module when starting a report so the worker image can load.
+  const v8 = process.getBuiltinModule('node:v8') as typeof import('node:v8') | undefined
+  if (v8 === undefined) return
+  const { PerformanceObserver, monitorEventLoopDelay, performance } = perfHooks
   ctx.effect(() => {
     const delay = monitorEventLoopDelay({ resolution: 20 })
     delay.enable()
@@ -89,7 +93,7 @@ export function mountLoadReport(ctx: Context, intervalMs: number, take: () => Lo
       const p99 = milliseconds(delay.percentile(99))
       const max = milliseconds(delay.max)
       delay.reset()
-      const heap = getHeapStatistics()
+      const heap = v8.getHeapStatistics()
       const heapMb = (bytes: number): number => Math.round(bytes / 2 ** 20)
       ctx.logger.info(`session-controller load, last ${Math.round(intervalMs / 1000)} s: event loop delay p99 ${p99.toFixed(1)} ms, `
         + `max ${max.toFixed(1)} ms; Agents disposed for idleness ${counts.evictions}; session/list calls ${counts.listCalls}; `

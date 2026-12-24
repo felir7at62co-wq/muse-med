@@ -1,21 +1,11 @@
 import type { PGlite } from '@electric-sql/pglite';
 import type { Observation, Work } from '../shared/types.ts';
 import { heatMetricOf, type ThemeBoard, type ThemeDay, type ThemeRow, type ThemeWork } from '../shared/themes.ts';
-import { addDays, beijingDate, BEIJING_OFFSET_MS } from '../shared/board-period.ts';
-import { isoText, scopedQuery, type BoardScope } from './board-catalog.ts';
+import { addDays, beijingDate } from '../shared/board-period.ts';
+import { BEIJING_DAY_START_SQL, beijingMidnight, isoText, scopedQuery, type BoardScope } from './board-catalog.ts';
 
 /** A board scope that always names its platform. */
 export type PlatformBoardScope = BoardScope & Required<Pick<BoardScope, 'platform'>>;
-
-/** SQL for Beijing midnight at the start of the day containing a timestamptz expression. */
-function dayStart(column: string): string {
-  return `((date_trunc('day', (${column} AT TIME ZONE 'UTC') + interval '8 hours') - interval '8 hours') AT TIME ZONE 'UTC')`;
-}
-
-/** Returns the UTC instant of Beijing midnight at the start of `date`. */
-function beijingMidnight(date: string): string {
-  return new Date(Date.parse(`${date}T00:00:00.000Z`) - BEIJING_OFFSET_MS).toISOString();
-}
 
 /** Metric value of one observation by key, or null when absent or unknown. */
 function metricOf(payload: Observation, key: string): number | null {
@@ -54,7 +44,7 @@ export async function projectBoardThemes(database: PGlite, lookup: (id: string) 
         AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${upper}::timestamptz ORDER BY o.observed_at DESC LIMIT 1)
       UNION ALL
       SELECT (SELECT o.observed_at FROM observations o WHERE ${where('o')}
-        AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${dayStart('d.observed_at')} ORDER BY o.observed_at DESC LIMIT 1)
+        AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${BEIJING_DAY_START_SQL} ORDER BY o.observed_at DESC LIMIT 1)
       FROM days d WHERE d.observed_at IS NOT NULL
     )
     SELECT ${isoText('d.observed_at')} AS observed_at, o.work_id, o.payload

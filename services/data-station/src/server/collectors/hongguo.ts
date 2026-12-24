@@ -2,6 +2,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import type { CollectionBatch, Work } from '../../shared/types.ts';
 import { BOARDS, IncompletePageError, ORIGIN, parseRanking } from './hongguo-parser.js';
 import type { Board, RankingEntry } from './hongguo-parser.js';
+import { boundedInteger } from './options.ts';
 
 export const BOARD_LABELS: Record<Board, string> = {
   'hot-drama': '综合热播榜',
@@ -34,13 +35,6 @@ export class HongguoCollectionError extends Error {
     super(`红果采集失败：${message}`, options);
     this.name = 'HongguoCollectionError';
   }
-}
-
-function boundedInteger(value: number, name: string, min: number, max: number): number {
-  if (!Number.isInteger(value) || value < min || value > max) {
-    throw new TypeError(`${name} must be an integer in ${min}..${max}`);
-  }
-  return value;
 }
 
 /**

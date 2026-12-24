@@ -4,6 +4,7 @@ import { BOARDS, CHANNELS, ORIGIN, PERIODS, QimaoError, parseRanking, parseRanki
 import type { Board, Channel, Period, QimaoRankingItem } from './qimao/parser.js';
 import { rankingApiPath, readMetadata } from './qimao/transport.js';
 import type { MetadataConfig } from './qimao/transport.js';
+import { boundedInteger } from './options.ts';
 
 /** Official ranking selections; each selected board collects all declared positions up to 100. */
 export interface QimaoOptions {
@@ -28,11 +29,6 @@ export class QimaoCollectionError extends Error {
     this.name = 'QimaoCollectionError';
     this.retryable = options?.retryable ?? true;
   }
-}
-
-function integer(value: number, name: string, minimum: number, maximum: number): number {
-  if (!Number.isInteger(value) || value < minimum || value > maximum) throw new TypeError(`${name} must be an integer in ${minimum}..${maximum}`);
-  return value;
 }
 
 function choose<T extends string>(value: T[] | undefined, labels: Readonly<Record<T, string>>, name: string): T[] {
@@ -65,9 +61,9 @@ export async function collectQimao(options: QimaoOptions = {}): Promise<Collecti
   const channels = choose(options.channels, CHANNELS, 'channels');
   const boards = choose(options.boards, BOARDS, 'boards');
   const periods = choose(options.periods, PERIODS, 'periods');
-  const timeout = integer(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
-  const interval = integer(options.requestIntervalMs ?? 1000, 'requestIntervalMs', 0, 60_000);
-  const maxBytes = integer(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216);
+  const timeout = boundedInteger(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
+  const interval = boundedInteger(options.requestIntervalMs ?? 1000, 'requestIntervalMs', 0, 60_000);
+  const maxBytes = boundedInteger(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216);
   if (options.allowLegacyResponseHeaders !== undefined && typeof options.allowLegacyResponseHeaders !== 'boolean') throw new TypeError('allowLegacyResponseHeaders must be boolean');
   const config: MetadataConfig = { maxResponseBytes: maxBytes, allowLegacyResponseHeaders: options.allowLegacyResponseHeaders ?? true };
   const observedAt = (options.now ?? (() => new Date()))().toISOString();

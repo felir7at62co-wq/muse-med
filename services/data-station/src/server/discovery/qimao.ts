@@ -7,6 +7,7 @@ import { QimaoCollectionError } from '../collectors/qimao.ts';
 import { parseQimaoCatalog, type QimaoCatalogCategory, type QimaoCatalogSelection } from '../collectors/qimao/catalog.ts';
 import { ORIGIN, QimaoError } from '../collectors/qimao/parser.js';
 import { metadataUrl, readMetadata } from '../collectors/qimao/transport.js';
+import { boundedInteger } from '../collectors/options.ts';
 import type { DiscoveryTask } from './crawler.ts';
 import type { DiscoveryAdapter } from './manager.ts';
 
@@ -36,11 +37,6 @@ export interface QimaoDiscoveryOptions {
   now?: () => Date;
 }
 
-function bounded(value: number, name: string, min: number, max: number): number {
-  if (!Number.isInteger(value) || value < min || value > max) throw new TypeError(`${name} must be an integer in ${min}..${max}`);
-  return value;
-}
-
 function path(data: Pick<TaskData, 'category' | 'order' | 'page'>): string {
   return `/shuku/a-${data.category?.parentId ?? 'a'}-${data.category?.id ?? 'a'}-a-a-a-a-${data.order}-${data.page}/`;
 }
@@ -58,10 +54,10 @@ function job(category: QimaoCatalogCategory | null, order: TaskData['order'], pa
  * @returns Periodic all/latest roots and stable historical pagination tasks, preserving full source IDs.
  */
 export function createQimaoDiscovery(options: QimaoDiscoveryOptions = {}): DiscoveryAdapter {
-  const latestCategories = bounded(options.latestCategoriesPerCycle ?? 8, 'latestCategoriesPerCycle', 1, 100);
-  const interval = bounded(options.requestIntervalMs ?? 1000, 'requestIntervalMs', 0, 60_000);
-  const timeout = bounded(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
-  const maxBytes = bounded(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216);
+  const latestCategories = boundedInteger(options.latestCategoriesPerCycle ?? 8, 'latestCategoriesPerCycle', 1, 100);
+  const interval = boundedInteger(options.requestIntervalMs ?? 1000, 'requestIntervalMs', 0, 60_000);
+  const timeout = boundedInteger(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000);
+  const maxBytes = boundedInteger(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216);
   if (options.allowLegacyResponseHeaders !== undefined && typeof options.allowLegacyResponseHeaders !== 'boolean') throw new TypeError('allowLegacyResponseHeaders must be boolean');
   const now = options.now ?? (() => new Date());
   let requests = 0;

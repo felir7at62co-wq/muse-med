@@ -5,6 +5,7 @@ import type { Work } from '../../shared/types.ts';
 import type { FanqieDetailCache } from '../collectors/fanqie/cache.ts';
 import { createFanqieMetadataReader, FanqieCollectionError } from '../collectors/fanqie/http.ts';
 import { FanqieSourceError, parseFanqieDetailApi } from '../collectors/fanqie/parser.ts';
+import { boundedInteger } from '../collectors/options.ts';
 import type { DiscoveryTask } from './crawler.ts';
 import type { DiscoveryAdapter } from './manager.ts';
 
@@ -47,11 +48,6 @@ export interface FanqieDiscoveryOptions {
   maxResponseBytes?: number;
   fetch?: typeof globalThis.fetch;
   now?: () => Date;
-}
-
-function bounded(value: number, name: string, min: number, max: number): number {
-  if (!Number.isInteger(value) || value < min || value > max) throw new TypeError(`${name} must be an integer in ${min}..${max}`);
-  return value;
 }
 
 function libraryUrl(partition: Partition, pageIndex: number): string {
@@ -109,11 +105,11 @@ function validate(task: DiscoveryTask): z.infer<typeof taskSchema> {
  * @returns Periodic latest seeds, stable historical windows and one-book plaintext detail tasks.
  */
 export function createFanqieDiscovery(options: FanqieDiscoveryOptions = {}): DiscoveryAdapter {
-  const latestCategories = bounded(options.latestCategoriesPerCycle ?? 8, 'latestCategoriesPerCycle', 1, 100);
+  const latestCategories = boundedInteger(options.latestCategoriesPerCycle ?? 8, 'latestCategoriesPerCycle', 1, 100);
   const read = createFanqieMetadataReader({ allowedPaths: [DIRECTORY, LIBRARY, DETAIL],
-    requestIntervalMs: bounded(options.requestIntervalMs ?? 250, 'requestIntervalMs', 0, 60_000),
-    requestTimeoutMs: bounded(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000),
-    maxResponseBytes: bounded(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216), fetch: options.fetch });
+    requestIntervalMs: boundedInteger(options.requestIntervalMs ?? 250, 'requestIntervalMs', 0, 60_000),
+    requestTimeoutMs: boundedInteger(options.requestTimeoutMs ?? 15_000, 'requestTimeoutMs', 100, 60_000),
+    maxResponseBytes: boundedInteger(options.maxResponseBytes ?? 5_242_880, 'maxResponseBytes', 1024, 16_777_216), fetch: options.fetch });
   const now = options.now ?? (() => new Date());
   return {
     platform: 'fanqie',

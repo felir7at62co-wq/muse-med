@@ -1,8 +1,8 @@
 import type { PGlite } from '@electric-sql/pglite';
 import type { BoardDay, BoardDayList, BoardPeriod, BoardPeriodItem, BoardPeriodView, Observation, Work } from '../shared/types.ts';
 import type { RankCategory } from '../shared/rank.ts';
-import { addDays, BEIJING_OFFSET_MS, beijingDate, MAX_LISTED_DAYS, periodRange, rangeDays } from '../shared/board-period.ts';
-import { byRank, isoText, project, scopedQuery, type BoardScope } from './board-catalog.ts';
+import { addDays, beijingDate, MAX_LISTED_DAYS, periodRange, rangeDays } from '../shared/board-period.ts';
+import { BEIJING_DAY_START_SQL, beijingMidnight, byRank, isoText, project, scopedQuery, type BoardScope } from './board-catalog.ts';
 
 
 /** A board scope that always names its platform. */
@@ -16,16 +16,6 @@ export type BoardSelection = { period: BoardPeriod; date?: string } | { from: st
 
 /** Keeps only the rows of one 大类: the category it names and whether a current work belongs to it. */
 export interface BoardFilter { category: RankCategory; keep: (work: Work) => boolean; }
-
-/** Returns the UTC instant of Beijing midnight at the start of `date`. */
-function beijingMidnight(date: string): string {
-  return new Date(Date.parse(`${date}T00:00:00.000Z`) - BEIJING_OFFSET_MS).toISOString();
-}
-
-/** SQL for Beijing midnight at the start of the day containing a timestamptz expression. */
-function dayStart(column: string): string {
-  return `((date_trunc('day', (${column} AT TIME ZONE 'UTC') + interval '8 hours') - interval '8 hours') AT TIME ZONE 'UTC')`;
-}
 
 /**
  * Lists the collected Beijing days of one platform's board with each day's last collection, newest first.
@@ -42,7 +32,7 @@ export async function listBoardDays(database: PGlite, scope: PlatformBoardScope,
     WITH RECURSIVE days(observed_at) AS (
       (SELECT o.observed_at FROM observations o WHERE ${where('o')} ORDER BY o.observed_at DESC LIMIT 1)
       UNION ALL
-      SELECT (SELECT o.observed_at FROM observations o WHERE ${where('o')} AND o.observed_at < ${dayStart('d.observed_at')}
+      SELECT (SELECT o.observed_at FROM observations o WHERE ${where('o')} AND o.observed_at < ${BEIJING_DAY_START_SQL}
         ORDER BY o.observed_at DESC LIMIT 1)
       FROM days d WHERE d.observed_at IS NOT NULL
     )
@@ -102,7 +92,7 @@ export async function projectBoardPeriod(database: PGlite, lookup: (id: string) 
         AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${upper}::timestamptz ORDER BY o.observed_at DESC LIMIT 1)
       UNION ALL
       SELECT (SELECT o.observed_at FROM observations o WHERE ${where('o')}
-        AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${dayStart('d.observed_at')} ORDER BY o.observed_at DESC LIMIT 1)
+        AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${BEIJING_DAY_START_SQL} ORDER BY o.observed_at DESC LIMIT 1)
       FROM days d WHERE d.observed_at IS NOT NULL
     )
     SELECT ${isoText('d.observed_at')} AS observed_at, o.work_id, o.payload

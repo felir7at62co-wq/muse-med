@@ -49,6 +49,19 @@ export function dtkKey(value: string): string {
   return key;
 }
 
+/**
+ * Pace consecutive clip and topic reads without retaining an abort listener after the interval.
+ * @param ms Time between reads in milliseconds.
+ * @param signal Cancels the wait with the caller's original reason.
+ * @returns A promise that resolves when the interval elapses or rejects on cancellation.
+ */
+export const waitForDouyinRead = (ms: number, signal: AbortSignal) => new Promise<void>((resolve, reject) => {
+  if (signal.aborted) { reject(signal.reason); return; }
+  const timer = setTimeout(() => { signal.removeEventListener('abort', stop); resolve(); }, ms);
+  const stop = () => { clearTimeout(timer); reject(signal.reason); };
+  signal.addEventListener('abort', stop, { once: true });
+});
+
 type Fetch = (input: string, init: RequestInit) => Promise<Response>;
 
 /** Reads DTK REST list endpoints with a read-only key, following a queued task until it settles. */

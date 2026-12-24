@@ -4,17 +4,14 @@
  * drafts that wait for an edit and the edited ones in 剧本库. The drama's name goes back to the 数据榜. No script: filters
  * are links, search and 移出 are forms.
  */
-import {escape,number,time,seg,pager} from '../html.mjs';
-import {DATA_CSS} from './data.mjs';
+import {escape,number,compactCount as big,pageQuery as query,time,seg,pager} from '../html.mjs';
+import {DATA_CSS,dot} from './data.mjs';
 import {RESERVE_PLATFORMS,RESERVE_CATEGORY_PLATFORMS,BOARD_PLATFORMS,filterReserve} from '../reserve.mjs';
 
 const PAGE_SIZE=50;
 const CSS=`.rsv{grid-template-columns:minmax(200px,1.6fr) 92px 92px minmax(130px,.9fr) 104px minmax(110px,.8fr);min-width:860px}
 .rsv a{color:inherit;text-decoration:none}.rsv a:hover b,.rsv .scr a:hover{text-decoration:underline}.scr{display:flex;flex-direction:column;gap:3px;font-size:12px;min-width:0}.scr a{color:var(--accent);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .in{display:flex;align-items:center;gap:6px;font-size:12px}.in form{display:inline}.in button{height:22px;padding:0 6px;font-size:11px}`;
-const dot=(state,label)=>`<span class="sd ${escape(state)}"><i></i>${escape(label)}</span>`;
-const big=value=>value===null||value===undefined?'—':value>=1e8?(value/1e8).toFixed(1)+'亿':value>=1e4?(value/1e4).toLocaleString('zh-CN',{maximumFractionDigits:value>=1e7?0:1})+'万':number(Math.round(value));
-const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value!==null&&value!==undefined&&value!=='')search.set(key,String(value));const text=search.toString();return text?'?'+text:'';};
 const day=ms=>Number.isFinite(ms)?new Date(ms+8*3_600_000).toISOString().slice(5,10):'—';
 const PLATFORM_NAMES=Object.fromEntries(RESERVE_PLATFORMS);
 const KIND_NAMES={transcribe:'转写稿',shell:'剧壳稿'};

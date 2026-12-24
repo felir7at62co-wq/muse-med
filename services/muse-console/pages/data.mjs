@@ -5,7 +5,7 @@
  * 设置 for administrators. No script: views, filters and the open row are links (the title's link covers its row, so
  * the row can hold the link to our script); 放进储备, 自选 dates, search and settings are forms.
  */
-import {escape,number,time,seg,icon,pager} from '../html.mjs';
+import {escape,number,compactCount as big,pageQuery as query,time,seg,icon,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
 import {ADX_CSS,ADX_REASONS,adxConnectorCard} from './adx-connector.mjs';
 import {adxTopicCells,adxTopicCoverage,adxTopicDetail,fanqieTopicDetail} from './adx-topics.mjs';
@@ -72,9 +72,13 @@ export const DATA_CSS=`.dy{display:flex;flex-direction:column;gap:4px;margin-top
 @media (max-width:760px){.rkl{width:100%}.rkc{padding-left:0}.xp{grid-template-columns:1fr}.stats.s3{grid-template-columns:1fr 1fr}.dirs{grid-template-columns:1fr 1fr}.af{grid-template-columns:1fr}}`;
 
 const PLATFORMS=[['hongguo','红果'],['douyin','抖音'],['lvpaopao','绿泡泡'],['fanqie','番茄'],['qimao','七猫']];
-const dot=(state,label)=>`<span class="sd ${escape(state)}"><i></i>${escape(label)}</span>`;
-const big=value=>value===null||value===undefined?'—':value>=1e8?(value/1e8).toFixed(1)+'亿':value>=1e4?(value/1e4).toLocaleString('zh-CN',{maximumFractionDigits:value>=1e7?0:1})+'万':number(Math.round(value));
-const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value!==null&&value!==undefined&&value!=='')search.set(key,String(value));const text=search.toString();return text?'?'+text:'';};
+/**
+ * Script progress shared by the board and reserve pages.
+ * @param {string} state Status class in DATA_CSS.
+ * @param {string} label Progress text.
+ * @returns {string} HTML with escaped state and label.
+ */
+export const dot=(state,label)=>`<span class="sd ${escape(state)}"><i></i>${escape(label)}</span>`;
 const md=date=>date?Number(date.slice(5,7))+'-'+date.slice(8,10):'';
 
 /** The views of the data board; 设置 only for administrators. */

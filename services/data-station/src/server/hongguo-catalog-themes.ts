@@ -1,7 +1,7 @@
 import type { PGlite } from '@electric-sql/pglite';
-import { addDays, beijingDate, BEIJING_OFFSET_MS } from '../shared/board-period.ts';
+import { addDays, beijingDate } from '../shared/board-period.ts';
 import type { Observation, Topic, Work } from '../shared/types.ts';
-import { isoText, scopedQuery } from './board-catalog.ts';
+import { BEIJING_DAY_START_SQL, beijingMidnight, isoText, scopedQuery } from './board-catalog.ts';
 
 const scope = { platform: 'hongguo', board: '综合热播榜', origin: 'live' } as const;
 
@@ -191,16 +191,14 @@ async function boardDays(database: PGlite, catalog: readonly Work[], windowDays:
   const newest = latest.rows[0]?.observed_at;
   if (!newest) return new Map();
   const end = beijingDate(newest), start = addDays(end, -(windowDays - 1));
-  const midnight = (date: string) => new Date(Date.parse(`${date}T00:00:00.000Z`) - BEIJING_OFFSET_MS).toISOString();
-  const lower = add(midnight(start)), upper = add(midnight(addDays(end, 1)));
-  const dayStart = "((date_trunc('day', (d.observed_at AT TIME ZONE 'UTC') + interval '8 hours') - interval '8 hours') AT TIME ZONE 'UTC')";
+  const lower = add(beijingMidnight(start)), upper = add(beijingMidnight(addDays(end, 1)));
   const result = await database.query<{ observed_at: string; work_id: string; payload: Observation }>(`
     WITH RECURSIVE days(observed_at) AS (
       (SELECT o.observed_at FROM observations o WHERE ${where('o')}
         AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${upper}::timestamptz ORDER BY o.observed_at DESC LIMIT 1)
       UNION ALL
       SELECT (SELECT o.observed_at FROM observations o WHERE ${where('o')}
-        AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${dayStart} ORDER BY o.observed_at DESC LIMIT 1)
+        AND o.observed_at >= ${lower}::timestamptz AND o.observed_at < ${BEIJING_DAY_START_SQL} ORDER BY o.observed_at DESC LIMIT 1)
       FROM days d WHERE d.observed_at IS NOT NULL
     )
     SELECT ${isoText('d.observed_at')} AS observed_at, o.work_id, o.payload

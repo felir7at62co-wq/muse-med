@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { Work } from '../../shared/types.ts';
 
 /** One source-declared chapter, indexed from one in reading order. */
@@ -22,6 +23,17 @@ export interface NovelDirectory {
   declaredChapterCount: number;
   finished: boolean;
   chapters: NovelChapter[];
+}
+
+/**
+ * Identify the exact directory snapshot for chapter reads and release within a source adapter.
+ * @param directory Verified work details and ordered chapter metadata.
+ * @returns A key scoped to this observation, including its timestamp and every chapter.
+ */
+export function directoryKey(directory: NovelDirectory): string {
+  return createHash('sha256').update(JSON.stringify([directory.workId, directory.sourceId, directory.platform, directory.title, directory.author,
+    directory.sourceUrl, directory.observedAt, directory.declaredChapterCount, directory.finished,
+    directory.chapters.map(chapter => [chapter.id, chapter.index, chapter.title, chapter.sourceUrl, chapter.wordCount, chapter.sourceUpdatedAt])])).digest('hex');
 }
 
 /** Source access and identity validation belong to the adapter; the library independently validates durable values. */

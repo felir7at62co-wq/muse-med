@@ -1,11 +1,10 @@
 /** Anonymous official Qimao directory and exact target-chapter reads, independent from metadata collection. */
-import { createHash } from 'node:crypto';
 import { parse, parseFragment, type DefaultTreeAdapterMap } from 'parse5';
 import { z } from 'zod';
 import type { Work } from '../../shared/types.ts';
 import { parseQimaoState } from '../collectors/qimao/state.ts';
 import { createQimaoOriginalReader } from './qimao-http.ts';
-import { NovelSourceError, type NovelChapter, type NovelDirectory, type NovelSourceAdapter } from './source.ts';
+import { directoryKey, NovelSourceError, type NovelChapter, type NovelDirectory, type NovelSourceAdapter } from './source.ts';
 
 const ORIGIN = 'https://www.qimao.com';
 const identifier = z.string().regex(/^\d{1,24}(?:_0)?$/);
@@ -77,12 +76,6 @@ function paragraphs(root: Node): string {
   const list = nodes(root).filter(node => node.nodeName === 'p');
   if (!list.length || nodes(root).some(node => node.nodeName === 'script' || node.nodeName === 'style' || node.nodeName === 'iframe')) throw invalid();
   return list.map(content).filter(Boolean).join('\n\n');
-}
-
-function directoryKey(directory: NovelDirectory): string {
-  return createHash('sha256').update(JSON.stringify([directory.workId, directory.sourceId, directory.platform, directory.title, directory.author,
-    directory.sourceUrl, directory.observedAt, directory.declaredChapterCount, directory.finished,
-    directory.chapters.map(chapter => [chapter.id, chapter.index, chapter.title, chapter.sourceUrl, chapter.wordCount, chapter.sourceUpdatedAt])])).digest('hex');
 }
 
 /**

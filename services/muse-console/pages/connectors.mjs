@@ -1,5 +1,5 @@
 /** Connector pages: one card per connector with a write-only token box, and the record of calls made with the tokens. No script; every dynamic value passes through `escape`. */
-import {escape,number,time,seg,pill,chip,pager} from '../html.mjs';
+import {escape,number,truthyQuery as query,time,seg,pill,chip,pager} from '../html.mjs';
 import {ACCESS_CONNECTOR,CONNECTORS} from '../connectors.mjs';
 
 /** Extra classes for these pages; the bodies embed it in a style element. */
@@ -18,7 +18,6 @@ const ERRORS={connector_not_configured:'连接器服务还没配置好，请联�
 const RESULTS={ok:['ok','成功'],unauthorized:['warn','已过期'],failed:['bad','失败']};
 const nameOf=id=>CONNECTORS.find(item=>item.id===id)?.name??id;
 const TINTS={jubian:'rose',nexus:'blue','drama-shell':'teal','jubian-billing':'rose'};
-const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value)search.set(key,value);const text=search.toString();return text?'?'+text:'';};
 
 /**
  * The connector cards. The 剧变 access token card (shown when the gateway lists it, to the owner only) also takes the 剧变 user id.

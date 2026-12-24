@@ -1,5 +1,4 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, relative, resolve, sep } from 'node:path';
@@ -7,7 +6,7 @@ import { z } from 'zod';
 import type { Work } from '../../shared/types.ts';
 import { createFanqieMetadataReader } from '../collectors/fanqie/http.ts';
 import { readInitialState } from '../collectors/fanqie/parser.ts';
-import { NovelSourceError, type NovelChapter, type NovelDirectory, type NovelSourceAdapter } from './source.ts';
+import { directoryKey, NovelSourceError, type NovelChapter, type NovelDirectory, type NovelSourceAdapter } from './source.ts';
 
 /** Limits for an isolated one-book anonymous free-reading worker; no Muse runtime is loaded. */
 export interface FanqieNovelOptions {
@@ -161,12 +160,6 @@ async function workerDirectory(directory: string): Promise<string> {
   await mkdir(directory, { recursive: true, mode: 0o700 });
   if (await realpath(directory) !== directory) throw invalid('正文运行目录不能使用符号链接');
   return directory;
-}
-
-function directoryKey(directory: NovelDirectory): string {
-  return createHash('sha256').update(JSON.stringify([directory.workId, directory.sourceId, directory.platform, directory.title, directory.author,
-    directory.sourceUrl, directory.observedAt, directory.declaredChapterCount, directory.finished,
-    directory.chapters.map(c => [c.id, c.index, c.title, c.sourceUrl, c.wordCount, c.sourceUpdatedAt])])).digest('hex');
 }
 
 /**

@@ -6,7 +6,7 @@
  * script are its 溯源. 受众 and 题材 are one block with 受众 first. 做法, the original drama's spend, 上线平台 and 授权 are
  * kept and still read by the JSON answers, not shown.
  */
-import {escape,number,time,day,seg,icon,ICONS,pill,chip,pager,tint,initial} from '../html.mjs';
+import {escape,number,truthyQuery as query,time,day,seg,icon,ICONS,pill,chip,pager,tint,initial} from '../html.mjs';
 import {MUSE,whoReader,whoText} from '../who.mjs';
 import {wordCount} from '../words.mjs';
 import {unconfirmedFinal,versionsAfterFinal,LOW_DENSITY,KIND_LABELS,WEB_EPISODE_MAX,OFFICIAL_KINDS,FROM_LABELS} from '../scripts.mjs';
@@ -155,7 +155,6 @@ function changedText(orders){
  return runs.length>3?number(orders.length)+' 集':'第 '+runs.map(([a,b])=>a===b?number(a):number(a)+'–'+number(b)).join('、')+' 集';
 }
 const SORTS=[['heat','按热度'],['finished','按完成时间'],['chars','按字数']];
-const query=params=>{const search=new URLSearchParams();for(const [key,value] of Object.entries(params))if(value)search.set(key,value);const text=search.toString();return text?'?'+text:'';};
 
 // What an official script's record says: 剧目 and 上线剧名 when they differ from the title, and unsplit text.
 function originFacts(origin,title,kind){

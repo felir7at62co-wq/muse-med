@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { unzipSync, type UnzipFileInfo } from 'fflate';
 import { z } from 'zod';
 import type { Work } from '../../shared/types.ts';
-import { NovelSourceError, type NovelChapter, type NovelDirectory, type NovelSourceAdapter } from './source.ts';
+import { directoryKey, NovelSourceError, type NovelChapter, type NovelDirectory, type NovelSourceAdapter } from './source.ts';
 
 const ORIGIN = 'https://www.qimao.com';
 const API_ORIGINS = { bc: 'https://api-bc.wtzw.com', ks: 'https://api-ks.wtzw.com' } as const;
@@ -78,12 +78,6 @@ function apiErrorCode(payload: unknown): string | null {
 
 function apiNumber(sourceId: string): string {
   return sourceId.replace(/_0$/u, '');
-}
-
-function directoryKey(directory: NovelDirectory): string {
-  return createHash('sha256').update(JSON.stringify([directory.workId, directory.sourceId, directory.platform, directory.title, directory.author,
-    directory.sourceUrl, directory.observedAt, directory.declaredChapterCount, directory.finished,
-    directory.chapters.map(chapter => [chapter.id, chapter.index, chapter.title, chapter.sourceUrl, chapter.wordCount, chapter.sourceUpdatedAt])])).digest('hex');
 }
 
 function decodeEntities(value: string): string {
