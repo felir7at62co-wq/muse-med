@@ -614,7 +614,7 @@ interface ToolArgsMap {
     /** Optional new timestamped text path inside the workspace. Existing files are never replaced. */
     merged_text_path?: string;
   } & Record<string, JsonValue>;
-  /** 查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录具体画面、变化和疑点。status读取全部进度与记录。完成当前用途后可自主close结束后续跟进，不改真实完成度；reopen校验原视频版本后恢复跟进。review_id可选择已保存记录，status和close无需读取原视频。events可把已记录帧归为动作事件；transcript_path读取已保存ASR并保留原段，列出连续发言候选。timeline按实际时间并列记录、事件笔记和ASR；时间窗不是换场或动作分界，不自动编造动作。compare配合draft_path只读对照事件、对白时间与实际正文，不自动判定覆盖或拦截交付。待查看或未记录帧保留为当前视频的证据缺口，不拦截Word导出或present。不把声学编号当角色身份，不凭单帧编造动作。 */
+  /** 查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录画面事实、变化和可由相邻画面澄清的疑点。status读取进度与记录。完成当前用途后可自主close结束后续跟进，不改真实完成度；reopen校验原视频版本后恢复跟进。review_id可选择已保存记录，status和close无需读取原视频。events可把已记录帧归为动作事件；transcript_path读取已保存ASR并保留原段，列出连续发言候选。timeline按实际时间并列记录、事件笔记和ASR；时间窗不是换场或动作分界，不自动编造动作。compare配合draft_path只读对照事件、对白时间与实际正文，不自动判定覆盖或拦截交付。待查看或未记录帧保留为当前视频的证据缺口，不拦截Word导出或present。不把声学编号当角色身份，不凭单帧编造动作。 */
   video_source_review: {
     /** 当前集实际完整视频路径；与review_id至少提供一项，同时提供时须指向同一记录。 */
     file_path?: string;
@@ -660,7 +660,7 @@ interface ToolArgsMap {
       visible: string;
       /** 与邻近画面的变化；无变化也需据实说明。 */
       change: string;
-      /** 需要补看前后画面才能澄清的具体疑点；没有时可省略。填写具体疑点会安排前后补帧。 */
+      /** 只填相邻画面有望澄清的具体视觉疑点，例如道具是否交到另一人手中。没有可补看的疑点时省略。描述可见范围时写入visible；用实际音频或视听证据核对声音、说话者和声画同步。补帧受部署帧数上限约束。 */
       uncertainty?: string;
       /** 短剧源片角色核对。实际并排看正式参考和本帧，记录角色、正式参考资产ID、结果和可见理由。证据不足填needs_review，缺参考时可省略其ID。同一帧角色用同一标识；复看后更新该角色，其余旧记录保留。mismatch与needs_review会停住该源片的正式选源。 */
       character_checks?: ({

@@ -52,6 +52,8 @@ function refusedIntervals(frames: VideoReview['frames']) {
 
 function taskResult(review: VideoReview, limit: number, batch = false) {
   const pending = review.frames.filter(frame => frame.observation === undefined)
+  const unresolved = review.frames.filter(frame => frame.observation !== undefined
+    && hasReviewUncertainty(frame.observation.uncertainty)).length
   const refused = pending.filter(frame => frame.refused_request_seq !== undefined)
   const intervals = refused.length ? refusedIntervals(review.frames) : []
   const selected = (pending.length ? pending : review.frames)
@@ -61,6 +63,7 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
     scan_complete: review.scan_complete, scanned_until: review.scanned_until, duration: review.duration,
     total: review.frames.length, recorded: review.frames.length - pending.length, pending: pending.length,
     complete: pendingReview(review) === 0,
+    ...unresolved > 0 ? { unresolved_observation_count: unresolved } : {},
     ...refused.length ? { refused_sample_count: refused.length, refused_interval_count: intervals.length,
       refused_intervals: intervals.slice(0, 100), refused_samples: refused.slice(0, 100).map(frame => ({
         frame_id: frame.id, time_seconds: frame.time, request_seq: frame.refused_request_seq,
@@ -76,7 +79,8 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
     }),
     next: review.follow_up?.status === 'closed' ? 'closed' : !review.scan_complete ? 'scan' : pending.length > refused.length ? 'next' : refused.length ? 'human_review' : 'complete',
     notice: review.follow_up?.status === 'closed' ? '已结束本视频的后续跟进；原扫描、观察和证据缺口保留，不自动继续。'
-      : '逐张记录画面中可见的人物、位置、动作、神态或道具，以及相对前后画面的变化；不清楚的内容写入uncertainty并定点补看。'
+      : '逐张记录实际可见的人物、位置、动作、神态或道具及其变化。看不清或被遮挡时说明可见范围；只有相邻画面可能澄清的具体疑点写入uncertainty。'
+      + '说话者、声音和声画同步须用实际音频或视听证据核对。样本全部记录时complete表示观察进度；未解决的观察疑点由unresolved_observation_count记录。'
       + '图片进入模型请求不代表语义判断正确。待查看或未记录帧是当前视频的证据缺口，不代表已完成；不拦截Word导出或present。'
       + 'frames仅列本批；其余仍保留在完整清单，不能据此声称全片已看完。'
       + '画面变化候选不是人物身份或动作结论；独立画面交代、人物进出、位置变化、道具操作和无对白反应按实际先后写入▲，括注只交代这句台词的表演，不重复同一动作或按帧数凑行。'
@@ -88,6 +92,7 @@ type ReviewResult = ReturnType<typeof taskResult> & {
   observation_report?: string
   observation_report_sha256?: string
   observation_session_id?: string
+  deferred_visual_context?: { status: 'frame_limit'; frame_ids: string[]; notice: string }
   source_records?: ReturnType<typeof savedSourceRecords>
   comparison?: ReturnType<typeof compareReviewDraft>
   source_timeline?: VideoSourceTimeline
@@ -315,7 +320,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
 
   ctx.tools.register(defineTool({ name: toolName,
     description: '查看视频并完成逐集画面观察。scan自动扫描整集的切镜和镜头内显著画面变化，不能选择帧数或跳过区间；默认scan。'
-      + 'next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录具体画面、变化和疑点。status读取全部进度与记录。'
+      + 'next逐批返回全部关键帧的真实图片；observe按frame_id逐张记录画面事实、变化和可由相邻画面澄清的疑点。status读取进度与记录。'
       + '完成当前用途后可自主close结束后续跟进，不改真实完成度；reopen校验原视频版本后恢复跟进。review_id可选择已保存记录，status和close无需读取原视频。'
       + 'events可把已记录帧归为动作事件；transcript_path读取已保存ASR并保留原段，列出连续发言候选。'
       + 'timeline按实际时间并列记录、事件笔记和ASR；时间窗不是换场或动作分界，不自动编造动作。'
@@ -346,7 +351,8 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         items: { type: 'object', additionalProperties: false, properties: {
           frame_id: { type: 'string', required: true }, visible: { type: 'string', required: true, description: '具体可见人物、位置、动作、神态或道具；至少8个字符。' },
           change: { type: 'string', required: true, description: '与邻近画面的变化；无变化也需据实说明。' },
-          uncertainty: { type: 'string', description: '需要补看前后画面才能澄清的具体疑点；没有时可省略。填写具体疑点会安排前后补帧。' },
+          uncertainty: { type: 'string', description: '只填相邻画面有望澄清的具体视觉疑点，例如道具是否交到另一人手中。没有可补看的疑点时省略。'
+            + '描述可见范围时写入visible；用实际音频或视听证据核对声音、说话者和声画同步。补帧受部署帧数上限约束。' },
           character_checks: { type: 'array', description: '短剧源片角色核对。实际并排看正式参考和本帧，记录角色、正式参考资产ID、结果和可见理由。证据不足填needs_review，缺参考时可省略其ID。同一帧角色用同一标识；复看后更新该角色，其余旧记录保留。mismatch与needs_review会停住该源片的正式选源。', items: {
             type: 'object', additionalProperties: false, properties: {
               character: { type: 'string', required: true },
@@ -516,6 +522,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
             { cwd: policy.workspaceRoot, signal })
           return { contents, report }
         }
+        const deferredContext = new Set<string>()
         const prepareDescription = async (review: VideoReview, batch = false,
           revisitedFrames?: (ReviewResult['frames'][number] & { revisited: true })[]) => {
           const link = await speechFor(review)
@@ -528,6 +535,8 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           const reportReference = report === undefined ? undefined : { path: report.report.displayPath,
             sha256: createHash('sha256').update(report.contents).digest('hex') }
           const materialize = (link: ReviewSpeechLink): ReviewResult => ({ ...taskResult(linked, batchFrames, batch),
+            ...deferredContext.size > 0 ? { deferred_visual_context: { status: 'frame_limit', frame_ids: [...deferredContext],
+              notice: '已保存观察和疑点。达到帧数上限，本次未补齐列出帧的相邻画面；继续记录已排队的帧，保留尚未解决的疑点。' } } : {},
             ...revisitedFrames === undefined ? {} : {
               frames: revisitedFrames, frames_not_shown: linked.frames.length - revisitedFrames.length,
             },
@@ -712,7 +721,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           for (const frame of contextual) for (const offset of [-1, 1]) {
             const time = Math.max(0, Math.min(closing, frame.time + offset / config.reviewAnalysisFps))
             if (frames.some(existing => Math.abs(existing.time - time) < 0.001)) continue
-            if (frames.length >= config.reviewMaxFrames) throw Error('VIDEO_SCAN_LIMIT: context observations exceed deployment budget')
+            if (frames.length >= config.reviewMaxFrames) { deferredContext.add(frame.id); continue }
             frames.push({ id: `F${String(frames.length + 1).padStart(5, '0')}`, time,
               reasons: ['uncertainty_context', `context_for:${frame.id}`], exposed: false })
           }
