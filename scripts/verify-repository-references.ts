@@ -15,11 +15,10 @@ const kitRepositoryUrl = new RegExp(`\\bgithub\\.com/${organization}/libreoffice
 // Decimal-only tokens collide with sizes, counts, and version components; see docs/AGENTS.md#repository-references.
 const commitCandidate = /(?<![a-z0-9])(?=[\da-f]{0,39}[a-f])[\da-f]{7,40}(?![a-z0-9])/gi
 // The imported data station names the Muse commits that its extracted parsers and its upload input come from.
-// The r40 to r55 gateway release scripts name the commit they built, checked and switched to.
-// The dated team handover names the commits that were live and the ones on main but not yet live.
+// Dated gateway release scripts record the commit they built, checked and switched to.
 // 体验测试 requests name the main commits a tester checks a build against.
 const excludedPrefixes = [
-  'vendor/', '.agents/notes/archived/', 'services/data-station/', '交接说明.md', '体验测试/',
+  'vendor/', '.agents/notes/archived/', 'services/data-station/', '体验测试/',
   'deploy/gateway/r40-20261127/', 'deploy/gateway/r41-20261128/', 'deploy/gateway/r41.1-20261128/', 'deploy/gateway/r42-20261128/',
   'deploy/gateway/r43-20261128/', 'deploy/gateway/r44-20261201/', 'deploy/gateway/r45-20261201/', 'deploy/gateway/r46-20261201/', 'deploy/gateway/r47-20261201/', 'deploy/gateway/r48-20261201/', 'deploy/gateway/r49-20261201/', 'deploy/gateway/r50-20261202/', 'deploy/gateway/r51-20261202/',
   'deploy/gateway/r52-20261203/',

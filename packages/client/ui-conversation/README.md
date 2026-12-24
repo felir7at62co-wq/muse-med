@@ -7,15 +7,9 @@ kind: "package-reference"
 
 English | [中文](README.zh.md)
 
-Desktop product events use the optional [product analytics service](../product-analytics/README.md); ordinary Web interactions are excluded.
-
 ## Summary
 
-The Muse greeting keeps the native composer, attachments, permission controls and model menu. Sending the first message moves the composer into the conversation. Reduced motion skips this transition.
-
-`ui-conversation` owns target-neutral Conversation assembly and the shared browser shell. It consumes Session Controller `SessionEventLikeEntry` feeds, exposes React-free registries and per-Session bindings through `ctx.uiConversation`, and contributes the `useConversation`, `useInput`, and `inputActions` standard props through `ctx.uiSession`. It also owns the per-session durable image URL cache: `ctx.uiConversation.imageUrl(sessionId, attachment)` resolves one Gateway-authorized browser URL per attachment and revokes it with the Session binding, so every Conversation target shares one `session.attachment` read. Concrete targets such as Chat are separate packages that register their own Definitions, snapshot builders, Views, and renderers.
-
-Muse Desktop greets blank Sessions with the workroom’s original Chinese poetry.
+Build conversation views that share one session feed, composer and attachment cache. Each view controls how it groups and displays events. Muse Desktop greets a new session with Chinese poetry and keeps the native attachment, permission and model controls. On the first message, the composer moves to the bottom of the conversation. Reduced motion skips the transition.
 
 ## Table of Contents
 
@@ -31,6 +25,10 @@ Muse Desktop greets blank Sessions with the workroom’s original Chinese poetry
 
 <a id="conversation-assembly"></a>
 ## Conversation assembly
+
+The Session Controller supplies the `SessionEventLikeEntry` feed. `ctx.uiConversation` exposes React-free registries and per-session bindings. Targets such as Chat register their own Definitions, snapshot builders, Views and renderers.
+
+All targets in a session share one `session.attachment` read and one Gateway-authorized browser URL per durable image. `ctx.uiConversation.imageUrl(sessionId, attachment)` resolves that URL. Releasing the session binding clears its cache and revokes its blob URLs.
 
 `UiConversation.events` is the single registry for event Definitions, and `UiConversation.views` is the single registry for target snapshot builders. Both registries reject duplicate keys, preserve registration order, return idempotent disposers, and rebuild existing bindings when their contribution roster changes. `UiConversation.binding(bindingOrSessionId)` returns one identity-stable Conversation binding for the current Session Controller binding. It does not open another event source. A View Definition may declare `toolCallFocus` to translate a tool-call id into its focus identity. Conversation supplies an Inspect callback only while such a target has a visible View entry; Chat consumes this callback without selecting a target.
 
@@ -71,6 +69,10 @@ The existing semantic `DraftSnapshot` retains quote text and clipboard-coordinat
 
 <a id="shell-and-standard-props"></a>
 ## Shell and standard props
+
+The shared browser shell contributes `useConversation`, `useInput` and `inputActions` as standard props through `ctx.uiSession`.
+
+Desktop product events use the optional [product analytics service](../product-analytics/README.md); ordinary Web interactions are excluded.
 
 The Host configuration `headerPresentation` defaults to `standard`. Plugins may register a reversible `{ id, presentation }` preference with `ctx.uiConversation.headerPresentations.register()`. The last registration takes precedence; disposal restores the preceding registration or the Host default without replacing the transcript or composer. The optional Muse video presentation selects `floating` for Chat: the current Session title stays on one truncated line at the top left with the More views button beside it, while native controls stay at the top right. The More views button remains clickable when the title truncates and provides every View. The title and controls float above a pointer-transparent fading backdrop without reserving vertical space; the tab row is hidden. Other Views use the standard header in normal flow, so their toolbars remain below the title and tabs.
 

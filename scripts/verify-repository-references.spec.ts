@@ -125,6 +125,7 @@ describe('maintained repository reference policy', () => {
     ['python/sdk/uv.lock', 'size = "HASH"', 1],
     ['fixture.json', '{"revision": "HASH"}', 1],
     ['notes.md', 'release\ncommit HASH', 2],
+    ['交接说明.md', 'commit HASH', 1],
     ['source.ts', '// commit HASH', 1],
   ] as const)('rejects commit tokens containing a hex letter in %s', (file, template, line) => {
     const hash = `${numericCommit}a`

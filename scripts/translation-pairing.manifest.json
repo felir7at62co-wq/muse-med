@@ -12,7 +12,6 @@
     "services/data-station/deploy/README.md",
     "services/data-station/mac-collectors/",
     "services/data-station/src/",
-    "services/data-station/third_party/",
-    "交接说明.md"
+    "services/data-station/third_party/"
   ]
 }

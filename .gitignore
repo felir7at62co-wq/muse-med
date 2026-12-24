@@ -58,6 +58,7 @@ apps/cli/docs/
 worktrees/
 .agents/worktrees/
 .typert-*/
+/packages/typert/generator/tests/.generated-model-*/
 native/system/test/bin/
 
 # Real secrets that live beside maintained source, never in it.

@@ -14,6 +14,16 @@ muse-med and its underlying harness are in _developer preview_. **THERE WILL BE 
 
 Review the [safety notice](SAFETY.md) before running the project. Desktop development builds the current source with `pnpm run dev:desktop` and still requires Node.js and pnpm on the developer's machine. See the [desktop guide](apps/desktop/README.md) and the [community plugin source snapshots](third_party/plugins/README.md).
 
+## Repository map
+
+| Area | Start here |
+| --- | --- |
+| Desktop and chat | [Desktop shell](apps/desktop/README.md) · [Desktop Host](apps/desktop-host/README.md) · [Client UI](packages/client/README.md) |
+| Short drama and media | [Production tools](packages/drama/README.md) · [Jubian](packages/jubian/README.md) |
+| Rankings and accounts | [Data station](services/data-station/README.md) · [Account gateway](services/muse-accounts/README.md) · [Services](services/README.md) |
+| Harness and SDK | [Packages](packages/README.md) · [Session storage](packages/session/README.md) · [Python SDK](docs/user/guide/python-sdk.md) |
+| Development | [Architecture](docs/architecture.md) · [Setup](docs/development.md) · [Tests](docs/testing.md) |
+
 ## Short-drama workflow
 
 The desktop preview combines script preparation, user-provided visual references, asset review, shot planning, BGM selection, and episode delivery in one short-drama preset. Reference images come from the user; Xiaohongshu access is not required or bundled. Reference review and user confirmation are skill-level workflow requirements, not an authorization check enforced by every paid tool.

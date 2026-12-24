@@ -42,8 +42,6 @@ Regenerating `docs/tool-catalog.md` also brought two lines current that were sta
 
 `pnpm vitest run packages/drama/tool-episode-render` passes, including the new exact-count assertion on the mark.
 
-`pnpm run verify-tool-catalog` and `pnpm run verify-doc-budgets` pass. `pnpm run verify-translation-pairing` reports three unpaired documents under `docs/superpowers/` and none of the pairs this change touches; `pnpm run verify-md-links` reports ten dead targets in other notes and none in this one.
-
 The outline value was measured rather than asserted: `ffmpeg -f lavfi -i color=white:s=1440x2560 -vf ass=<probe>.ass` with SimHei 68 at PlayRes 1080x1920, then the black band width across the raster — 10px at the original Outline 7 with `ScaledBorderAndShadow: yes`. That probe burned the script straight onto the delivery frame and its own header omitted the key, which is why it read 8px for the shipped header and why the replacement it justified rendered 1-2px through the renderer's supersampled chain; [the outline note](2026-09-28-subtitle-outline-and-decode-verification.md) records the corrected measurement.
 
 `python -B -m unittest discover` over `packages/drama/skills/tests` covers the Python renderer, whose ASS header keeps its own font expectations.

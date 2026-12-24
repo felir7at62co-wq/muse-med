@@ -14,15 +14,23 @@ muse-med 与底层框架目前都处于 _开发者预览_ 阶段。**未来将�
 
 运行前请阅读[安全说明](SAFETY.zh.md)。桌面开发版可从源码执行 `pnpm run dev:desktop`，开发机器仍需 Node.js 和 pnpm。详见[桌面端说明](apps/desktop/README.zh.md)和[社区插件源码快照](third_party/plugins/README.zh.md)。
 
+## 仓库导航
+
+| 要找的内容 | 从这里开始 |
+| --- | --- |
+| 桌面与对话 | [桌面外壳](apps/desktop/README.zh.md) · [桌面宿主](apps/desktop-host/README.zh.md) · [客户端界面](packages/client/README.zh.md) |
+| 短剧与媒体 | [制作工具](packages/drama/README.zh.md) · [剧变](packages/jubian/README.zh.md) |
+| 数据榜与账号 | [数据站](services/data-station/README.zh.md) · [账号网关](services/muse-accounts/README.zh.md) · [服务总览](services/README.zh.md) |
+| 底层框架与 SDK | [包目录](packages/README.zh.md) · [会话存储](packages/session/README.zh.md) · [Python SDK](docs/user/guide/python-sdk.zh.md) |
+| 开发 | [架构](docs/architecture.zh.md) · [环境准备](docs/development.zh.md) · [测试](docs/testing.zh.md) |
+
 ## 短剧工作流
 
 桌面预览版在一个短剧预设中结合剧本准备、用户提供的视觉参考、资产审核、镜头规划、BGM 选择和分集交付。参考图由用户提供，不要求或附带小红书接入。参考审核和用户确认是技能层面的工作流要求，不是每个收费工具都会强制执行的授权检查。
 
 Windows 媒体运行时为本地渲染准备了依赖及锁定的 OFL 许可字幕与水印字体；其中不含本地 Whisper 依赖或模型，转写默认使用登录后的云端 ASR。这不代表在线模型提供方、剧变账号或公开 BGM 下载能够离线使用。可选的 MERT 分析需要另行准备模型资源，且仅限非商业用途。最新安装包仍需完成新配置与干净机器验收；未签名测试产物不等于已签名的公开发行版。运行时与凭据限制详见[桌面端说明](apps/desktop/README.zh.md)。
 
-<a id="run"></a>
-
-## 运行
+## 运行 <a id="run"></a>
 
 ### 通过 `npm` 运行上游 `dsh` 命令行
 
@@ -34,9 +42,7 @@ npx @deepseek-ai/dsh web
 
 该命令默认会在 `http://127.0.0.1:3080` 启动 Web UI，本机启动时还会用默认浏览器打开页面。通过 SSH 启动时只打印宿主机 URL，因为本地转发地址由 SSH 客户端或编辑器持有。传入 `--no-open` 可仅运行服务器而不打开浏览器。详见 [Web UI 指南](docs/user/guide/index.zh.md)。
 
-<a id="run-from-source"></a>
-
-### 从源码运行
+### 从源码运行 <a id="run-from-source"></a>
 
 如需从仓库源码运行：
 
@@ -67,22 +73,7 @@ pnpm muse:desktop:start
 
 - muse-med 的问题请提交到 [muse-med 仓库](https://github.com/felir7at62co-wq/muse-med/issues)。
 - 上游 dsh 的问题请到 [DeepSeek Harness Discussions](https://github.com/deepseek-ai/deepseek-harness/discussions) 或 [Discord 社区](https://discord.gg/4MrtZUhpxg)。
-- 兼容插件可使用 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题；下方企微群是 DeepSeek Harness 上游社区，并非 muse-med 的官方支持渠道。
-
-<table>
-  <thead>
-    <tr>
-      <th align="center">入群问卷</th>
-      <th align="center">微信公众号</th>
-    </tr>
-  </thead>
-  <tbody>
-    <tr>
-      <td align="center"><a href="https://trtgsjkv6r.feishu.cn/share/base/form/shrcnIt5twSVdLGD52KJBckGCgg"><img src="https://cdn.deepseek.com/harness/readme/community-wecom-survey.png" alt="DeepSeek Harness 入群问卷二维码" width="180" height="180"></a></td>
-      <td align="center"><img src="https://cdn.deepseek.com/harness/readme/community-wechat-official-account.png" alt="DeepSeek Harness 团队微信公众号二维码" width="180" height="180"></td>
-    </tr>
-  </tbody>
-</table>
+- 兼容插件可使用 [`dsh-plugin`](https://github.com/topics/dsh-plugin) 话题。
 
 ## 参与贡献
 

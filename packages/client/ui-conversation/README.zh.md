@@ -7,15 +7,9 @@ kind: "package-reference"
 
 [English](README.md) | 中文
 
-桌面端产品事件使用可选的[产品埋点服务](../product-analytics/README.zh.md)，不包含普通 Web 交互。
-
 ## 概述
 
-Muse 首页复用原生输入框、附件、权限和模型菜单。发送首条消息时，输入框平滑移到会话底部。开启减少动态效果时跳过过渡。
-
-`ui-conversation` 拥有与 target 无关的 Conversation 组装和共享浏览器 shell。它消费 Session Controller 的 `SessionEventLikeEntry` feed，通过 `ctx.uiConversation` 暴露不依赖 React 的注册表与逐 Session binding，并通过 `ctx.uiSession` 提供 `useConversation`、`useInput` 和 `inputActions` 标准 props。它还拥有按会话的持久化图片 URL 缓存：`ctx.uiConversation.imageUrl(sessionId, attachment)` 为每个附件解析一个经 Gateway 授权的浏览器 URL，并随 Session binding 释放而撤销，因此所有 Conversation target 共享一次 `session.attachment` 读取。Chat 等具体 target 位于独立包，由各自包注册 Definition、快照 builder、View 和 renderer。
-
-Muse 桌面版使用工作间原有的中文诗句迎接空白会话。
+多个对话视图可以共用一个会话事件源、输入框和附件缓存，各自决定如何分组和展示事件。Muse 桌面端在新会话中显示中文诗句，保留原生附件、权限和模型控件。首条消息发出后，输入框移至对话底部。开启减少动态效果时会跳过过渡。
 
 ## 目录
 
@@ -31,6 +25,10 @@ Muse 桌面版使用工作间原有的中文诗句迎接空白会话。
 
 <a id="conversation-assembly"></a>
 ## Conversation 组装
+
+Session Controller 提供 `SessionEventLikeEntry` 事件流。`ctx.uiConversation` 提供不依赖 React 的注册表和逐会话绑定。Chat 等 target 在各自的包中注册 Definition、快照 builder、View 和 renderer。
+
+同一会话的所有 target 对每张持久化图片共用一次 `session.attachment` 读取和一个经 Gateway 授权的浏览器 URL。`ctx.uiConversation.imageUrl(sessionId, attachment)` 解析该 URL。会话绑定释放时会清空该会话的缓存，并撤销其中的 Blob URL。
 
 `UiConversation.events` 是 event Definition 的唯一 registry，`UiConversation.views` 是 target snapshot builder 的唯一 registry。两者都拒绝重复 key、保持注册顺序、返回幂等 disposer，并在 contribution roster 变化时重建现有 binding。`UiConversation.binding(bindingOrSessionId)` 为当前 Session Controller binding 返回 identity 稳定的 Conversation binding，不会另开事件源。 View Definition 可以声明 `toolCallFocus`，将工具调用 id 转换为自身的焦点标识。仅当此目标拥有可见的 View 条目时，Conversation 才提供 Inspect 回调；Chat 直接使用回调，不选择目标。
 
@@ -71,6 +69,10 @@ Queue 预览启用空白折叠和文档边缘 trim，保留 emoji，并使用 CS
 
 <a id="shell-and-standard-props"></a>
 ## Shell 与标准 props
+
+共享浏览器 shell 通过 `ctx.uiSession` 提供 `useConversation`、`useInput` 和 `inputActions` 标准 props。
+
+桌面端产品事件使用可选的[产品埋点服务](../product-analytics/README.zh.md)，不包含普通 Web 交互。
 
 Host 配置 `headerPresentation` 默认为 `standard`。插件可通过 `ctx.uiConversation.headerPresentations.register()` 注册可撤销的 `{ id, presentation }` 偏好。最后注册的偏好优先；卸载时恢复前一个注册或 Host 默认值，不替换聊天记录或输入框。可选的 Muse 视频界面为 Chat 使用 `floating`：当前 Session 标题在左上角单行显示并在过长时省略，更多视图按钮紧邻标题，原生操作保留在右上方。标题省略时，更多视图按钮仍可点击，并提供所有 View。标题与操作悬浮在不拦截指针的顶部渐隐遮罩上方，不占据垂直流空间；标签栏保持隐藏。其他 View 使用正常文档流中的标准顶栏，使其工具栏位于标题和标签栏下方。
 

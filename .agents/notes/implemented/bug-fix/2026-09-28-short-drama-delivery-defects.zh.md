@@ -42,8 +42,6 @@ Status: implemented
 
 `pnpm vitest run packages/drama/tool-episode-render` 通过，其中包含新增的「标记恰好一次」断言。
 
-`pnpm run verify-tool-catalog` 与 `pnpm run verify-doc-budgets` 通过。`pnpm run verify-translation-pairing` 报出 `docs/superpowers/` 下三份未成对的文档，本次改动涉及的配对一个都没有；`pnpm run verify-md-links` 报出其它笔记里十处失效目标，本笔记一处都没有。
-
 描边取值是实测而不是断言：`ffmpeg -f lavfi -i color=white:s=1440x2560 -vf ass=<probe>.ass`，SimHei 68、PlayRes 1080x1920，然后量取整幅画面上的黑带宽度——原先的 Outline 7 配 `ScaledBorderAndShadow: yes` 为 10px。那次探测是把脚本直烧到成片尺寸，且它自己的表头省略了该键：这既解释了随包表头为何量到 8px，也解释了它支持的替换值在渲染器的超采样链上只有 1–2px；[描边与解码校验那份 Note](2026-09-28-subtitle-outline-and-decode-verification.zh.md) 记录了修正后的实测。
 
 `python -B -m unittest discover` 覆盖 `packages/drama/skills/tests`，含 Python 渲染器各自的字族断言。

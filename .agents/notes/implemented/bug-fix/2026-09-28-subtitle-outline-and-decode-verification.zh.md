@@ -53,5 +53,3 @@ Status: implemented
 `packages/drama/skills/tests` 下的 `python -B -m unittest` 三个套件全部通过（共 162 项测试），包括新增的 `tests/render/test_subtitle_contracts.py`：`render_episode.py` 里同一条推导与同样的链顺序、三处解码探测在尾部解不出时抛错（另用真实 FFmpeg 量过：一份 30 秒 / 1800 帧元数据在截断后仍完好，头部解出 2 帧，15.0 秒与 29.9 秒解出 0 帧）、唯一一条右下角标记、草稿 UI 取值与库导出的 `0.04`，以及草稿模块既不含水印文字、除 `字幕轨道` 外不建任何轨道。
 
 描边是量出来的，不是断言出来的：`color=c=gray:s=1440x2560` 经 `buildAssHeader` 与 `subtitleBurnFilter` 烧录后，扫描紧邻白色字形的黑色行程，在推导字段 5 下得到最细行程 5px、中位行程 7px；同一脚本去掉 `ScaledBorderAndShadow` 得到 2px，改动前的 `Outline 3` 配该头得到 1–2px。
-
-重新生成工具目录并重录本次涉及的配对记录后，`pnpm run verify-tool-catalog` 与 `pnpm run verify-translation-pairing` 通过；配对检查仍只报 `docs/superpowers/` 下那三份早于本次改动、没有对照文档的文件。

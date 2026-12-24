@@ -3,7 +3,9 @@
  * or `class` of the same name is a SyntaxError that stops that whole script. These tests read every shell document's
  * scripts for such clashes and run the boot document's scripts in one page.
  */
+import { execFileSync } from 'node:child_process'
 import { readdirSync, readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
 import { runInContext } from 'node:vm'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
@@ -73,6 +75,20 @@ it('finds a top-level name declared lexically by two scripts, and allows repeate
 
 it.each(readdirSync(renderer).filter(file => file.endsWith('.html')))('%s declares each top-level name in one script', (document) => {
   expect(clashes(classicScripts(document))).toEqual([])
+})
+
+it('ships the greeting particle mark used by the boot screen and installer', () => {
+  const generator = fileURLToPath(new URL('../scripts/render-muse-mark.mjs', import.meta.url))
+  execFileSync(process.execPath, [generator, '--check'], { env: {}, timeout: 10_000 })
+  const svg = readFileSync(new URL('assets/muse-mark.svg', renderer), 'utf8')
+  const dom = new JSDOM(svg, { contentType: 'image/svg+xml' })
+  try {
+    const mark = dom.window.document.documentElement
+    expect(mark.getAttribute('viewBox')).toBe('0 0 192 192')
+    expect(mark.children.length).toBeGreaterThan(0)
+    expect(mark.querySelectorAll(':not(rect)')).toHaveLength(0)
+    expect(mark.querySelector('[style], [href]')).toBeNull()
+  } finally { dom.window.close() }
 })
 
 it('renders only the particle mark and actual milestones, keeping the latest revision through handoff', async () => {
