@@ -56,7 +56,7 @@ it('forwards company methods only from the calling writer and preserves exact re
         name: 'fixture-company',
         async list() {
           const candidate: SkillCandidate = { name: 'novel-to-script', description: 'Synthetic company method',
-            source: 'company', provider: 'fixture-company', rank: -1, locator: 'synthetic-v1',
+            source: 'company', provider: 'fixture-company', rank: 550, locator: 'synthetic-v1',
             invocation: { modelInvocable: true, userInvocable: true },
             metadata: { knowledge: { id: 'doc-synthetic', sha256: '1'.repeat(64) } } }
           const scoped = ctx.agents.currentInitiator() !== undefined
@@ -141,7 +141,7 @@ async function fixture(prepare?: (ctx: Context) => Promise<void>) {
     }
     await ctx.plugin(SkillFilesystem, { includeDefaultRoots: false, includeProjectRoots: true, watch: false,
       bundledSkillDir: fileURLToPath(new URL('../../../packages/drama/skills/skills/', import.meta.url)),
-      customSkillDirs: [fileURLToPath(new URL('../skills/', import.meta.url)), join(root, 'user-skills')] })
+      additionalBundledSkillDirs: [fileURLToPath(new URL('../skills/', import.meta.url))], customSkillDirs: [join(root, 'user-skills')] })
     ctx.skills.register({ name: 'hidden-authoring', description: 'Launch a team', source: 'runtime', content: 'hidden body' })
     await prepare?.(ctx)
     await ctx.plugin(ToolSkill)
@@ -331,6 +331,8 @@ it('serves approved resources and user skills from an isolated Host-forwarded re
     const names = (await skills.list({ cwd: f.root, scope: f.agent })).map(skill => skill.name)
     expect(names).not.toContain('muse-creation')
     expect(names).toContain('audio-transcribe')
+    expect(names).toContain('muse-bind-existing-assets')
+    expect(await skills.get('muse-bind-existing-assets', { cwd: f.root, scope: f.agent })).toMatchObject({ source: 'bundled' })
     expect(names).not.toContain('tweet-drama-pipeline')
     expect(names).not.toContain('muse-script-editing')
     expect(names).not.toContain('xiaohongshu-reference')

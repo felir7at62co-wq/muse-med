@@ -70,10 +70,11 @@ interface DesktopComposition {
 const ARCHIVED_DESKTOP_UI = [
   'ds-bot', 'deep-view', '@deepseek-ai/dsh-client-ui-session-video',
   '@nagi-ovo/dsh-visualize', '@nagi-ovo/dsh-visualize/bridge',
+  '@deepseek-ai/dsh-client-ui-muse-market', '@deepseek-ai/dsh-muse-market/cloud',
 ] as const
 
 /**
- * Retire the separate Bot, card and review interfaces for the native Desktop session shell.
+ * Retire the separate Bot, card, review and Skill market interfaces for the native Desktop session shell.
  * @param source - Loaded bundle and profile layers, retained unchanged for other hosts.
  * @param home - Shared home patches which the launcher reads after the profile.
  * @param modules - Existing application module redirects.
@@ -210,7 +211,8 @@ async function desktopComposition(
     config: {
       ...skillConfig,
       bundledSkillDir,
-      customSkillDirs: desktopSkillDirectories(productSkillDir, userSkillDir, configuredSkillFilesystem?.config),
+      additionalBundledSkillDirs: [productSkillDir],
+      customSkillDirs: desktopSkillDirectories(userSkillDir, configuredSkillFilesystem?.config),
     },
   }])
   // Resolve bridge Config only after the setup service installs its startup hook.

@@ -91,7 +91,9 @@ export interface Config {
   watchFollowSymlinks?: boolean
   /** Bundled skill root; defaults to `$DSH_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
   bundledSkillDir?: string
-  /** Skill names retired from the bundled root. User and project providers retain their own selections. */
+  /** Additional host bundles, in priority order before the default bundle. These directories are never custom roots. */
+  additionalBundledSkillDirs?: string[]
+  /** Skill names retired from all bundled roots. User and project providers retain their own selections. */
   excludedBundledSkills?: string[]
 }
 
@@ -113,6 +115,7 @@ export const Config: Schema<Config> = z.object({
   watchReadyTimeoutMs: z.number().default(DEFAULT_WATCH_READY_TIMEOUT_MS),
   discoveryTimeoutMs: z.number().default(DEFAULT_DISCOVERY_TIMEOUT_MS),
   bundledSkillDir: z.string(),
+  additionalBundledSkillDirs: z.array(z.string().min(1)).default([]),
   excludedBundledSkills: z.array(z.string()).default([]),
 })
 
@@ -192,7 +195,7 @@ export class FileSystemSkillProvider implements SkillProvider {
   private readonly agentsHome: string
   private readonly customSkillDirs: string[]
   private readonly watchManager: SkillWatchManager
-  private readonly bundledSkillDir: string | undefined
+  private readonly bundledSkillDirs: string[]
   private readonly excludedBundledSkills: ReadonlySet<string>
   private readonly discoveryTimeoutMs: number
   private readonly signal: AbortSignal
@@ -212,7 +215,6 @@ export class FileSystemSkillProvider implements SkillProvider {
     this.dshHome = resolveDshHome(config.dshHome)
     this.museHome = resolveMuseHome(config.museHome)
     this.agentsHome = resolveAgentsHome(config.agentsHome)
-    this.customSkillDirs = (config.customSkillDirs ?? []).map(root => resolve(root))
     this.excludedBundledSkills = new Set(config.excludedBundledSkills)
     this.watchManager = new SkillWatchManager(ctx, control.invalidate, resolveWatchConfig(config))
     control.signal.addEventListener('abort', () => { void this.dispose() }, { once: true })
@@ -221,7 +223,11 @@ export class FileSystemSkillProvider implements SkillProvider {
     // re-discover the app's bundled skills under its own provider name.
     const bundledSkillDir = config.bundledSkillDir
       ?? (this.includeDefaultRoots ? process.env.DSH_BUNDLED_SKILL_DIR : undefined)
-    this.bundledSkillDir = bundledSkillDir === undefined ? undefined : resolve(bundledSkillDir)
+    const additional = (config.additionalBundledSkillDirs ?? []).map(root => resolve(root))
+    // A legacy profile can still include a product directory in its deferred list of custom roots.
+    this.customSkillDirs = (config.customSkillDirs ?? []).map(root => resolve(root))
+      .filter(root => !additional.some(bundle => relative(bundle, root) === ''))
+    this.bundledSkillDirs = [...new Set(bundledSkillDir === undefined ? additional : [...additional, resolve(bundledSkillDir)])]
   }
 
   /**
@@ -340,8 +346,8 @@ export class FileSystemSkillProvider implements SkillProvider {
       }
       roots.push({ path: join(this.agentsHome, 'skills'), source: 'user-agents', rank: USER_AGENTS_RANK })
     }
-    if (this.bundledSkillDir !== undefined) {
-      roots.push({ path: this.bundledSkillDir, source: 'bundled', rank: BUNDLED_SKILL_RANK, trustedHost: true })
+    for (const path of this.bundledSkillDirs) {
+      roots.push({ path, source: 'bundled', rank: BUNDLED_SKILL_RANK, trustedHost: true })
     }
     return roots
   }

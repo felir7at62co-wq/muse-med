@@ -3064,7 +3064,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:94`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:95`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3369,6 +3369,8 @@ export interface Config {
 
 /** Deployment-owned bounds for the optional knowledge skill source. */
 export interface KnowledgeSkillsConfig {
+  /** Use the desktop gateway's read-only knowledge tools with the current Muse sign-in. */
+  readonly desktopMcp: boolean
   /** Same-layer priority; project, custom and personal filesystem skills normally precede this source. */
   readonly rank: number
   /** Maximum console pages used by one complete directory or body read. */
@@ -4583,7 +4585,7 @@ export interface Config {
 
 ## `@deepseek-ai/dsh-skill`
 
-- `source`: [`packages/skill/skill/src/index.ts:273`](../packages/skill/skill/src/index.ts)
+- `source`: [`packages/skill/skill/src/index.ts:286`](../packages/skill/skill/src/index.ts)
 
 ```ts config-catalog
 /** Skill registry configuration. */
@@ -4642,7 +4644,9 @@ export interface Config {
   watchFollowSymlinks?: boolean
   /** Bundled skill root; defaults to `$DSH_BUNDLED_SKILL_DIR` when default roots are included, otherwise mounts none. */
   bundledSkillDir?: string
-  /** Skill names retired from the bundled root. User and project providers retain their own selections. */
+  /** Additional host bundles, in priority order before the default bundle. These directories are never custom roots. */
+  additionalBundledSkillDirs?: string[]
+  /** Skill names retired from all bundled roots. User and project providers retain their own selections. */
   excludedBundledSkills?: string[]
 }
 

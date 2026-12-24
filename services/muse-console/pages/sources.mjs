@@ -1,8 +1,8 @@
 /**
- * Page bodies for the feedback, data-station and skills pages. Plain HTML strings without script; every dynamic value
+ * Feedback page and shared styles for the data station. Plain HTML strings without script; every dynamic value
  * passes through `escape`, and every status is a dot plus a word. Forms exist only where the viewer may act.
  */
-import {escape,number,time,seg,icon,ICONS,tint,initial,pager} from '../html.mjs';
+import {escape,number,time,seg,icon,tint,initial,pager} from '../html.mjs';
 
 /** Extra styles for these pages, appended to the shared console style. */
 export const SOURCES_CSS=`.sd{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}.sd i{width:8px;height:8px;border-radius:50%;background:var(--line2);flex:none}
@@ -22,10 +22,6 @@ export const SOURCES_CSS=`.sd{display:inline-flex;align-items:center;gap:6px;whi
 .up{color:var(--green)}.down{color:var(--danger)}.fresh{color:var(--accent)}
 .chips{display:flex;gap:6px;flex-wrap:wrap}.chips a{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 12px;border-radius:999px;background:var(--hover);color:var(--ink2);text-decoration:none;font-size:12px}.chips a[aria-current=page]{background:var(--thumb);box-shadow:var(--thumb-shadow);color:var(--ink);font-weight:500}
 @media (max-width:760px){.chips a{height:40px}.fsave .btn{height:40px}}
-.grid3{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}.sk{padding:14px 16px;display:flex;flex-direction:column;gap:8px}.sk .who b{font-weight:500}
-.sk .desc{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.skguide{padding:0 2px}
-.pend{display:flex;flex-direction:column;padding:4px 8px 8px}.pend a{display:flex;align-items:center;gap:10px;padding:10px 8px;border-radius:10px;text-decoration:none}.pend a:hover{background:var(--hover)}
 @media (max-width:900px){.split{grid-template-columns:1fr}}`;
 
 const KIND={bug:'问题',suggestion:'建议',other:'其他'};
@@ -117,23 +113,3 @@ ${composer}</div>`;
 }
 
 const bytes=size=>!Number.isFinite(size)?'':size>=1048576?(size/1048576).toFixed(1)+' MB':size>=1024?Math.round(size/1024)+' KB':size+' B';
-
-
-/**
- * Skills page body: review queue (reviewers only), category chips and skill cards. The published catalog is all this
- * page reads, so a card shows the catalog's own description and the page says where a skill is installed and used.
- * @param {{base:string,catalog:{id:string,name:string,category:string,version:string,description?:string}[],pending:{id:string,name:string,publisher?:string,version?:string,createdAt?:string}[],category:string,canReview:boolean}} data `category` '' means all.
- * @returns {string} Page body.
- */
-export function skillsBody({base,catalog,pending,category,canReview}){
- const counts=new Map();for(const item of catalog)counts.set(item.category||'其他',(counts.get(item.category||'其他')??0)+1);
- const chip=(id,label,count)=>`<a href="${escape(base+'/skills'+query({category:id}))}"${category===id?' aria-current="page"':''}>${escape(label)} ${number(count)}</a>`;
- const chips=chip('','全部',catalog.length)+[...counts].sort((a,b)=>b[1]-a[1]||a[0].localeCompare(b[0])).map(([name,count])=>chip(name,name,count)).join('');
- const shown=category?catalog.filter(item=>(item.category||'其他')===category):catalog;
- const cards=shown.map(item=>`<div class="card sk"><span class="who"><span class="av sq" style="background:${tint(item.id)}" aria-hidden="true">${escape(initial(item.name))}</span><span class="two"><b>${escape(item.name)}</b><span>${escape(item.version?'v'+item.version:'')}</span></span></span><span><span class="tag">${escape(item.category||'其他')}</span></span>${item.description?`<p class="note desc">${escape(item.description)}</p>`:''}</div>`).join('');
- const queue=canReview?`<div class="card"><p class="st" style="margin:12px 16px 0">等待审核 · ${number(pending.length)}</p><div class="pend">${pending.length?pending.map(item=>`<a href="/market/manage"><span class="two" style="flex:1"><b>${escape(item.name)}</b><span>${escape([item.publisher,item.version?'v'+item.version:''].filter(Boolean).join(' · '))}</span></span>${dot('new','待审核')}</a>`).join(''):'<p class="note" style="padding:6px 8px">没有待审核</p>'}</div></div>`:'';
- return `<div class="head"><h1>技能</h1><span class="sp"></span>${canReview?`<a class="btn" href="/market/manage">${icon(ICONS.records)}管理</a>`:''}</div>${queue}
-<p class="note skguide">这里只陈列；安装、更新和使用技能请在 Muse 客户端里打开「技能」。</p>
-<div class="chips" role="group" aria-label="分类">${chips}</div>
-<div class="grid3">${cards||'<p class="note">没有技能</p>'}</div>`;
-}

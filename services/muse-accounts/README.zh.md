@@ -62,7 +62,7 @@ kind: "package-reference"
 | `MUSE_GEN_DB` | 开启：启动时在账号文件旁建 `generations/generations.sqlite`（目录 0700，文件 0600），并拉取剧变的公开价目；对象存储的变量配好之前，出图和出视频接口回 503 `gen_not_configured`（它们还用模型目录里的剧变钥匙）；画质提升和擦字幕还需要 MediaKit 的变量 | 改成其他数据库路径 |
 | `MUSE_GEN_HOLD_CHECK` | `on`：网关按生成恢复一节所述去剧变查结果不明的冻结 | `off`：只留管理员的按钮 |
 | `MUSE_SHUTDOWN_DRAIN_MS`、`MUSE_SHUTDOWN_DEADLINE_MS` | 开启：收到 SIGTERM 或 SIGINT 后，进行中的请求最多再给 10 秒，进程最迟在信号后 20 秒退出 | 在各自范围内改成别的毫秒数；见[监听与停止](#listening-and-shutdown) |
-| 市场策略 `web` | `bots-and-skills`：正式环境的 Bot 与 Skill 页面 | `skills` 需要构建好的市场浏览器模块，且目录服务在 `/me` 中返回 `accountId`；见 [Skill 市场代理](#skill-market-proxy) |
+| `MUSE_MARKET_CONFIG` | 已停用 | 旧配置无法重启[独立市场入口](#skill-market-proxy) |
 
 `deployment/` 下的补丁工具只接受已退役的 `20261117-r24-native-company` 和 `20261117-r25-account-profile` 输入。
 
@@ -84,31 +84,9 @@ kind: "package-reference"
 <a id="skill-market-proxy"></a>
 ## Skill 市场代理
 
-`MUSE_MARKET_CONFIG` 启用 `/market`、同源网页资源和 `/api/market/v1/*`；省略时这些路由返回 HTTP 404。将它设为发布目录之外、绝对路径且仅所有者可读的普通 JSON 文件。网关将市场请求转发给单独配置的回环目录服务，不启动工作区 Agent。[市场包](../../packages/host/muse-market/README.zh.md) 定义发布物校验、审核、下载和本地安装。
+历史配置 `MUSE_MARKET_CONFIG` 不再由 Muse 账号网关读取。即使组合服务传入旧代理，`/market`、`/market/*`、`/api/market` 和 `/api/market/*` 仍返回 HTTP 404。根路径和 `/desktop/<设备 UUID>` 下的这些请求均受限制，也包括已登录的协议升级请求。网关不向市场转发浏览、下载、上传、邀请发布者或审核请求。已安装的本地技能和通过管理台读取的公司技能使用各自原有路径。
 
-`upstream`、`secretFile`、`archiveBytes` 和 `requestTimeoutMs` 必填。`jsonRequestBytes`（默认 16384）、`jsonResponseBytes`（默认 64 MiB）和 `requestRatePerMinute`（默认 120）可选；`web` 也可选：`"bots-and-skills"`（默认）提供正式环境的 Bot 与 Skill 页面，`"skills"` 提供下文所述的 Skill 页面，后者需要发布目录旁有构建好的市场包浏览器模块，并且目录服务在 `/me` 中返回 `accountId`。`MUSE_MARKET_CONFIG` 为相对路径、出现未知字段或无效值时，启动失败：
-
-```json
-{
-  "upstream": "http://127.0.0.1:8921/",
-  "secretFile": "/etc/muse/market-gateway-secret",
-  "archiveBytes": 16777216,
-  "jsonRequestBytes": 65536,
-  "jsonResponseBytes": 4194304,
-  "requestTimeoutMs": 30000,
-  "requestRatePerMinute": 120
-}
-```
-
-`upstream` 只允许不含凭据、路径、查询参数或片段的 HTTP 回环源地址。原始请求路径和查询参数始终发往配置的主机与端口；含歧义的源目标会被拒绝。`secretFile` 为绝对路径、仅所有者可读且不是符号链接的普通文件，保存与目录服务共享的 32–256 字符 URL 安全密钥。浏览器凭据和权限标头会被移除；网关使用自己的共享 Bearer 凭据，并填写当前账号的 `id`、`username` 和 `admin`。密钥不进入浏览器或桌面端。
-
-`archiveBytes` 限制每次完整 ZIP 上传或下载；`jsonRequestBytes` 和 `jsonResponseBytes` 分别限制每次完整 JSON 请求与响应。字节限额均为不超过 64 MiB 的正整数。完整目录响应可能包含多条记录，必须整体满足 `jsonResponseBytes`；目录服务的单记录 `recordBytes` 是独立存储限额。`requestTimeoutMs` 为不超过 300000 的正整数，使用同一个截止时间覆盖邀请请求正文缓冲、上游传输和响应完成。`requestRatePerMinute` 为不超过 10000 的正整数，沿用网关按 IP 进行的准入控制。请求超限返回 413，上游响应超限返回 502，超过时限返回 504。若已发送部分响应，则关闭流，不把截断内容作为成功响应完成。关闭服务时停止新的准入、取消所属上游请求，并等待其连接清理。
-
-目录浏览向公众开放。身份、私有目录、下载和写入要求当前 Muse Cookie；写入还要求与配置一致的同源 `Origin`。邀请发布者另外要求当前管理员权限，以及目标账号已存在且未停用。每次请求重新检查登录有效性、账号 revision 和停用状态。网页写请求在 `x-muse-market-account` 中携带真实身份接口返回的账号 ID；若与当前登录不符，网关在联系目录服务前返回 409。该字段只作前置匹配，不提供身份或管理员权限，代理转发前会移除它。不带该标头的既有调用者保留原准入行为。撤权会影响下一次准入，不承诺取消目录服务已经接收的工作。伪造浏览器管理员标头不能获得权限。
-
-网页支持公开搜索、当前账号的发布、ZIP 私有草稿上传、独立提交审核及按 revision 审核。每次目录响应最多 100 条；按名称或发布编号搜索不表示完整目录。身份接口返回当前 `accountId`、发布团队和管理员能力。服务器接受原始字节并返回已校验元数据之前，所选 ZIP 只显示文件名与大小；浏览器不解析或改写包。原上传编号、账号、团队及不可变字节会在当前页内存中跨标签切换、结果不明、退出登录及同账号重新登录保留；其他账号不能复用。只有显式放弃或关闭站点才释放它，刷新页面或离开当前页也会丢失这份内存恢复状态。登录链接在另一个标签页打开，让市场页可保留结果不明的上传。审核结果不明时，网页读取原发布物及其 revision，不会自动使用新 revision 再次写入。
-
-`/market/config.json` 只公开当前代理策略的 `archiveBytes`、`jsonRequestBytes`、`jsonResponseBytes` 和 `requestTimeoutMs`。`/market/protocol.js` 提供市场包共享云端值解析器对应的独立浏览器构建；网关网页资源须与匹配的正常包构建一起交付。保存 Blob 前，下载会检查发布元数据、完整 ZIP 字节数、摘要标头及 WebCrypto SHA-256。网页下载不安装 Skill，也不改变默认选择。私有结果绑定当前账号和权限代次；退出、权限丢失或身份变化会阻止较早的异步回复恢复私有卡片、草稿正文或成功提示。网页提供中英文文案，以及浅色、深色和跟随系统主题。
+旧版 `bots-and-skills` 和 `skills` 曾通过单独的回环目录处理私有草稿和发布审核。保留的[历史代理](market.mjs)可用于离线协议核对。其他独立部署的目录服务和静态站点拥有各自的访问策略。
 
 组合服务的调用者可向 `createAccountServer` 传入空的 `httpServer`。它可先监听回环端口零，让调用者取得实际源地址。工厂拒绝已有 request 或 upgrade 处理器的服务器，将自己的处理器挂到同一实例，并负责关闭清理。省略时仍创建新服务器。
 
@@ -307,6 +285,12 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 **门**（`gen-mcp.mjs`）：MCP 的 Streamable HTTP，在登录检查之前用普通 JSON 回答：不认 Cookie，没有 SSE，`GET` 和 `DELETE` 回 405，通知回 202，批量回 400。只认 `Authorization: Bearer <通行凭据>`；别的一律 401 `{code: "unauthorized", reason}`，带 `WWW-Authenticate: Bearer resource_metadata="<origin>/.well-known/oauth-protected-resource/api/muse/mcp", scope="<first enabled scope>"`，送了凭据的再加 `error="invalid_token"`，从不说原因。连接没有工具要的范围时回 403，带 `error="insufficient_scope"`。`Origin` 不是公开地址的回 403。两代协议都接：握手的几版 `2025-11-25`、`2025-06-18`、`2025-03-26`、`2024-11-05`（`initialize`；不发也不要会话号），和不握手的 `2026-07-28`（`server/discover`；`MCP-Protocol-Version`、`Mcp-Method`、`Mcp-Name` 这几个头要和正文对得上，错误 `-32020`、`-32022`）。发现时只返回已启用且本人同意的工具和对应的 `instructions`。启用公司知识时，发现结果仅供当前连接使用，缓存有效期为零。
 
 四个 `gen.read` 工具按连接所属账号调用原有读取接口（`gen-relay.mjs` 的 `read`、`credit-http.mjs` 的 `me`）。要开启两个 `knowledge.read` 工具，把 `MUSE_COMPANY_KNOWLEDGE_SOCKET` 指向[管理台私有套接字](../muse-console/README.zh.md)。网关传入已核实的账号和连接，收到答复时核对两者，交付前再查授权。私有连接不可用时返回 `knowledge_unavailable`，不返回文档。
+
+桌面端通过同源 `POST /api/muse/desktop/knowledge/mcp` 使用当前登录的 `x-muse-account-token`。此入口只提供 `company_knowledge_search` 和 `company_knowledge_read`。网关拒绝浏览器来源、Cookie 和其他认证头，公共 OAuth 入口保持独立。网关收到完整的私有响应后，再经 `/v1/member` 核对当前组织成员资格，发出结果前复核账号和登录。验证失败时不交付内容。
+
+无凭据的 `HEAD` 探测返回 405 和 `x-muse-desktop-knowledge: 1`。携带当前登录和 `x-muse-knowledge-revalidate: 1` 的 `HEAD` 会复核成员资格。204 表示通过，401 要求重新登录，403 表示未授权，503 表示服务不可用。这项检查不读取目录或正文，也不绑定任务。
+
+管理台提供版本选择摘要时，桌面端可从搜索结果的 `catalogEpoch` 和已授权的 204 响应头 `x-muse-knowledge-epoch` 读取该值。摘要涵盖当前版和保留版。值发生变化时，即使任务固定在旧版，缓存中的目录摘要也会失效。私有读取与最终复核期间该值若有变化，网关会扣留待交付的目录、方法正文或附件。旧管理台可以在两次响应中都省略该值。值不合法或前后不一致时，网关拒绝交付。
 
 六个 `data.read` 工具要单独请求并同意 `data.read`，不会扩展旧连接。网关以已核实的 Muse 用户名和账号，经同一私有套接字查询管理台；管理台须配置并验证数据站管理台专用套接字。缺少有效用户名、组织成员资格、独立授权或可用服务时，不列出这些工具。`data_station_search` 沿用数据站的收录目录权限，只给作品编号、标题、作者和采集时间，不给剧本、正文、指标或个人业绩。榜单工具要求管理台状态带 `boards: true`。两项 ADX 题材工具和指定日期查 ADX 榜还需要 `adxTopics: true`。网关启动时问一次管理台状态，上次答复满 15 秒（`STATION_STATUS_TTL_MS`）后再问，所以管理台比网关晚起或被换掉时（开发站部署先重启网关），不用重启网关就会加上或去掉这些工具。启动时管理台答复没有配置数据站，`data.read` 到网关重启前都不开。运行中管理台答复没有配置数据站时，登录发现文档、登记答复和同意页都不再列出 `data.read`，直到管理台再报有数据站；只有管理台第一次答复以前，才会在没确认数据站时列出 `data.read`。管理台以调用人自己的数据站身份，用同名的 Muse 读取能力（`data.boards`、`data.adx`、`data.adx.themes`、`data.adx.works`、`data.shortdramas`）回答，智能体看到的条目、考试可见范围和失败原因与 Muse 相同。它们不发起采集，不返回自营消耗。
 

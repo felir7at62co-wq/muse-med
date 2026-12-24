@@ -130,6 +130,13 @@ test('abilities answer for the viewer, and what only an administrator sees stays
  } finally{await app.close();stub.server.close();}
 });
 
+test('an old knowledge suggestion plan cannot be committed even with no release selection',async()=>{
+ const plans=createPlans(),ctx={plans,config:{},scope:{role:'owner'},me:{id:'u0'}};
+ const token=plans.put(ctx.me.id,{do:'knowledge.suggest',page:'rule-quality',expected:1,body:'历史待处理建议',references:[]});
+ const answer=await answerMuse(ctx,'muse/commit',{token});
+ assert.equal(answer.status,404);assert.equal(answer.value.error,'not_found');assert.equal(plans.held(ctx.me.id),0);
+});
+
 test('the Muse interface refuses a browser origin, a missing token and unknown routes',async()=>{
  const stub=inboxStub();await gatewayOf(stub);
  const app=await serve(stub);
@@ -1165,12 +1172,11 @@ test('daily edits ask no card, while deleting, dropping a tag and the data stati
   assert.equal(confirmOf(name),'none',name);
   assert.match(admin.get(name).summary,/不弹卡/,`${name} tells Muse it asks no card`);
  }
- // The two lists are the whole set of changes, so a new change has to be decided here. A knowledge suggestion is only
- // handed to an administrator to adopt, so it has never asked a card.
+ // The two lists cover every change, including actions that need no confirmation.
  const changes=[...admin.values()].filter(item=>item.kind==='change'&&item.available!==false);
  const named=items=>items.map(item=>item.name).sort();
  assert.deepEqual(named(changes.filter(item=>item.card===true)),['assets.library.import.apply','data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop']);
- assert.deepEqual(named(changes.filter(item=>item.card!==true)),[...daily,'knowledge.suggest'].sort());
+ assert.deepEqual(named(changes.filter(item=>item.card!==true)),[...daily].sort());
  for(const name of ['assets.library.import.apply','data.collect','data.settings','data.topic','scripts.categories.apply','tasks.delete','tasks.tags.drop'])assert.equal(confirmOf(name),'card',name);
  // 撤回 and 恢复 tell Muse to look for someone else's newer change first.
  for(const name of ['tasks.undo','tasks.restore'])assert.match(admin.get(name).summary,/恢复前先看有没有别人更新的改动，有就先问/,name);

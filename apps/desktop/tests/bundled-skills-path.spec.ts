@@ -51,17 +51,16 @@ it('exports product skill scripts on the native filesystem outside ASAR', async 
 })
 
 
-it('retains normalized explicit skill directories without changing product and user precedence', () => {
-  const product = resolve('fixture/product')
+it('reserves custom roots for the user directory and normalized explicit skill directories', () => {
   const user = resolve('fixture/user')
   const extra = resolve('fixture/extra')
-  const configured = [extra, 'fixture/../fixture/extra', user, product]
-  expect(skillPaths.desktopSkillDirectories(product, user, { customSkillDirs: configured })).toEqual([product, user, extra])
-  expect(configured).toEqual([extra, 'fixture/../fixture/extra', user, product])
-  expect(skillPaths.desktopSkillDirectories(product, user, undefined)).toEqual([product, user])
-  expect(skillPaths.desktopSkillDirectories(product, user, { customSkillDirs: [] })).toEqual([product, user])
-  expect(() => skillPaths.desktopSkillDirectories(product, user, false)).toThrow('object config')
+  const configured = [extra, 'fixture/../fixture/extra', user]
+  expect(skillPaths.desktopSkillDirectories(user, { customSkillDirs: configured })).toEqual([user, extra])
+  expect(configured).toEqual([extra, 'fixture/../fixture/extra', user])
+  expect(skillPaths.desktopSkillDirectories(user, undefined)).toEqual([user])
+  expect(skillPaths.desktopSkillDirectories(user, { customSkillDirs: [] })).toEqual([user])
+  expect(() => skillPaths.desktopSkillDirectories(user, false)).toThrow('object config')
   for (const invalid of [null, false, 'skills', [42], [''], ['  ']]) {
-    expect(() => skillPaths.desktopSkillDirectories(product, user, { customSkillDirs: invalid })).toThrow('customSkillDirs')
+    expect(() => skillPaths.desktopSkillDirectories(user, { customSkillDirs: invalid })).toThrow('customSkillDirs')
   }
 })

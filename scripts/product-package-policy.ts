@@ -18,7 +18,11 @@ export interface ProductPackagePolicy {
 export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolicy>> = {
   'packages/bundle/muse-video-ui': {
     category: 'optional',
-    reason: 'Explicitly selected Web bundle that installs Muse video presentation and its recorded-video service together; Desktop directly mounts its constituents.',
+    reason: 'Explicitly selected Web bundle that installs Muse video presentation and its recorded-video service together.',
+  },
+  'packages/client/ui-session-video': {
+    category: 'optional',
+    reason: 'The optional muse-video-ui Web bundle mounts the review panel. Muse Desktop keeps only the recorded-video service active.',
   },
   'packages/guard/composition-guard': { category: 'optional', reason: 'Explicit profile-reload diagnostics for deployments that opt into tool-withdrawal notices.' },
   'packages/util/session-workspace': { category: 'optional', reason: 'Maintained Node plugin compatibility helpers for recorded initial session directories and trusted production-root checks; not effective-directory or sandbox authority.' },
@@ -35,6 +39,10 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/storage/storage-sqlite': { category: 'optional', reason: 'Persistent storage requires an explicit database path and backend selection.' },
   'packages/drama/tool-hit-queue': { category: 'optional', reason: 'Requires a data station service token reference; selected by the cloud transcription composition, not the Desktop default.' },
   'packages/drama/tool-drama-tos-upload': { category: 'optional', reason: 'Requires deployment TOS credential references; selected by the cloud transcription composition, not the Desktop default.' },
+  'packages/client/ui-muse-market': {
+    category: 'optional',
+    reason: 'The standalone apps/market-web application uses these Skill market components. Muse Desktop leaves the market unmounted.',
+  },
   'packages/client/ui-session-coordinator': { category: 'optional', reason: 'Main Session navigation client; unmounted since DS Bot became the product shell and the Router was archived; kept until its removal or move to experimental is decided.' },
   'packages/session/session-coordinator': { category: 'optional', reason: 'Routing-only Main Session service; unmounted since DS Bot became the product shell and the Router was archived; kept until its removal or move to experimental is decided.' },
   'packages/session/session-activity': { category: 'optional', reason: 'Worker activity digests for the Main Session; unmounted since DS Bot became the product shell and the Router was archived; kept until its removal or move to experimental is decided.' },

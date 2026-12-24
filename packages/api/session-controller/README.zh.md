@@ -76,6 +76,10 @@ Session 对象还承载本地提交回显：`session.beginSubmission` 在调用�
 
 Fork 将 `atSeq` 选定的含边界事件前缀（包括开放轮次内的截点）复制到不带 `parentSession` 的独立 Session。客户端占位项同样省略 `parentSessionId`；列表缩进仅适用于 subagent 来源的行，历史普通 fork 即使保留父 ID 也不缩进。工作区绑定及可选标题递增使用本次操作选定的源会话；递增时会跳过其他由 Host 列出的标题已使用的编号。子会话在合成的 fork 结果和结束事件之前记录继承标记。省略 `atSeq` 时选择最近已结束轮次及其独立尾部，在下一轮次或排队输入之前停止；不存在的事件会被拒绝。聊天操作选择已结束轮次。
 
+子会话的 Agent 发布后，Host 在其作用域内发出 `session/fork-created`。即使源会话已关闭，监听器也能从选定的事件前缀恢复状态。源会话自身继承的事件数可以和子会话的截点不同。只有子会话截点之前的事件来自源会话。
+
+普通新会话独立开始。Host 插件可通过 `session/workspace-sources` 读取指定会话的投影，无需恢复源 Agent 或复制对话。两个会话都必须保持未归档、属于同一工作区，并使用相同预设的普通 Agent。插件披露或采用候选信息前必须核对账号权限。
+
 恢复会话时若已有写句柄占用，返回 `session/writer-held`，并携带会话 id；其他恢复失败仍返回 `gateway/internal`。
 
 Agent 失败以 `api-session/error` 送达客户端，其文字由同步的 `api-session/error-message` waterfall 组成：最内层返回失败链，Host 插件可以追加诊断行，例如 [Muse 失败记录](../../host/muse-account/README.zh.md#failure-traces)。组成的文字不写入日志，也从不进入模型请求。

@@ -19,7 +19,6 @@ const changes: ReadonlyMap<string, 'direct' | 'confirm' | 'feedback'> = new Map(
   ['data.topic', 'confirm'],
   ['feedback.archive', 'confirm'],
   ['feedback.handle', 'feedback'],
-  ['knowledge.suggest', 'direct'],
   ['scripts.assign', 'confirm'],
   ['scripts.categories.apply', 'confirm'],
   ['scripts.claim', 'direct'],
@@ -34,10 +33,10 @@ const changes: ReadonlyMap<string, 'direct' | 'confirm' | 'feedback'> = new Map(
 /**
  * Check the exact name and operation kind before listing or executing a native console action.
  * @param name - Console ability name.
- * @param kind - Operation requested by the caller.
+ * @param kind - Operation supplied by the console. Unrecognized kinds grant no access.
  * @returns Whether Desktop supports this operation. The current turn and server account must also allow it.
  */
-export function isNativeConsoleAbility(name: string, kind: 'read' | 'change'): boolean {
+export function isNativeConsoleAbility(name: string, kind: string): boolean {
   return (kind === 'read' && reads.has(name)) || (kind === 'change' && changes.has(name))
 }
 

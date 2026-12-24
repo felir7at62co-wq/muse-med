@@ -14,6 +14,7 @@ export const CREATION_SKILL_NAMES: readonly string[] = [
   'character-reference-library',
   'douyin-download',
   'media-link-import',
+  'muse-bind-existing-assets',
   'muse-dialogue-polish',
   'muse-episode-design',
   'muse-script-doctor',

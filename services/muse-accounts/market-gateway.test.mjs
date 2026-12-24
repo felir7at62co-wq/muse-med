@@ -1,4 +1,4 @@
-/** Actual HTTP account admission, proxy bounds, fixed-origin market transport and the original production policy fields. */
+/** Retired public routes plus isolated protocol, proxy and policy coverage for archived releases. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -8,6 +8,7 @@ import {tmpdir} from 'node:os';
 import {createMarketProxy,marketPolicyDefaults} from './market-proxy.mjs';
 import {loadMarket,catalogStyle} from './market.mjs';
 import {createAccountServer,installGatewayShutdown} from './gateway.mjs';
+import {archivedMarketServer} from './test-fixtures/archived-market.mjs';
 import {openStore} from './store.mjs';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
@@ -38,6 +39,56 @@ async function fixture(t,{handler,policy:overrides={}}={}){
   requestTimeoutMs:5000,requestRatePerMinute:1000,...overrides};market=await createMarketProxy(policy);
  return {root,servers,seen,secret,secretFile,market,policy,upstreamUrl};
 }
+
+test('a configured market cannot reactivate Muse read, upload, invitation or moderation routes',async t=>{
+ const f=await fixture(t),store=await openStore(join(f.root,'accounts.json'));
+ const account=await store.create('admin','pw',{admin:true});
+ const device='12345678-abcd-4def-8234-0123456789ab',prefix='/desktop/'+device;
+ await store.bindDesktop(account.id,{id:device,name:'Fixture',platform:'unknown',lastSeenAt:1});
+ const file=join(f.root,'market.json');
+ await writeFile(file,JSON.stringify(f.policy),{mode:0o600});
+ const market=await loadMarket({MUSE_MARKET_CONFIG:file});
+ t.after(()=>market.close());
+ for(const workspaceMode of ['cloud','desktop']){
+  const origin='https://muse.test';
+  const gateway=createAccountServer({store,market,workspaceMode,publicOrigin:origin,runtime:{
+   ensure:async()=>{throw Error('Retired endpoints must not start a tenant');},
+  }});
+  f.servers.push(gateway);
+  const base=await listen(gateway);
+  const login=await request(base,'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'admin',password:'pw'})});
+  await login.arrayBuffer();
+  assert.equal(login.status,303);
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  for(const mount of ['',prefix])for(const [method,suffix] of [
+   ['GET','/market'],['GET','/market/manage'],['GET','/market/catalog.json'],['HEAD','/market/client.js'],
+   ['GET','/api/market'],['GET','/market/'],['GET','/api/market/'],
+   ['GET','/api/market/v1/me'],['GET','/api/market/v1/catalog?mine=true'],['GET','/api/market/v1/releases/old/download'],
+   ['POST','/api/market/v1/uploads'],['POST','/api/market/v1/publishers'],['POST','/api/market/v1/releases/old/review'],
+   ['PUT','/api/market/v1/releases/old'],['DELETE','/api/market/v1/releases/old'],
+  ]){
+   const path=mount+suffix;
+   const response=await request(base,path,{method,headers:{origin,cookie,'content-type':'application/json'},
+    ...['GET','HEAD'].includes(method)?{}:{body:JSON.stringify({title:'Fixture',accountId:account.id})}});
+   assert.equal(response.status,404,path);
+   if(method!=='HEAD')assert.deepEqual(await response.json(),{error:'market-disabled'});
+  }
+  for(const path of ['/market','/api/market/v1/catalog',prefix+'/market/manage',prefix+'/api/market/v1/uploads']){
+   const upgrade=await raw(base,path,{headers:{origin,cookie,connection:'Upgrade',upgrade:'websocket'}});
+   assert.equal(upgrade.status,404,path);
+  }
+  if(workspaceMode==='desktop'){
+   const response=await request(base,prefix+'/api/desktop/devices',{headers:{origin,cookie}});
+   assert.equal(response.status,200);
+   assert.deepEqual((await response.json()).devices.map(item=>item.id),[device]);
+   const nearby=await request(base,prefix+'/marketplace',{headers:{origin,cookie}});
+   assert.equal(nearby.status,503);
+   assert.equal((await nearby.json()).error,'desktop-offline');
+  }
+  assert.equal((await request(base,'/logout',{method:'POST',headers:{origin,cookie}})).status,303);
+ }
+ assert.deepEqual(f.seen,[]);
+});
 
 test('market policy is explicit, administrator-owned and disabled without configuration',async t=>{
  const f=await fixture(t);assert.equal(await loadMarket({}),undefined);
@@ -82,7 +133,7 @@ test('raw ambiguous origin targets never reach either configured upstream or a s
  const trapUrl=await listen(trap),trapHost=new URL(trapUrl).host;
  const direct=http.createServer((req,res)=>{void f.market.handle(req,res,{id:'0123456789abcdef',username:'actor',admin:false});});f.servers.push(direct);const directUrl=await listen(direct);
  const store=await openStore(join(f.root,'accounts.json'));await store.create('author','pw');
- const origin='https://muse.test',gateway=createAccountServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:origin,
+ const origin='https://muse.test',gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:origin,
   runtime:{ensure:async()=>{throw Error('Market must not start a tenant');}}});f.servers.push(gateway);const gatewayUrl=await listen(gateway);
  const login=await request(gatewayUrl,'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'author',password:'pw'})});
  const cookie=login.headers.get('set-cookie').split(';')[0];await login.arrayBuffer();
@@ -97,10 +148,10 @@ test('raw ambiguous origin targets never reach either configured upstream or a s
  }
 });
 
-test('gateway uses current login, CSRF, administrator and enabled target-account authority',async t=>{
+test('archived market uses current login, CSRF, administrator and enabled target-account authority',async t=>{
  const f=await fixture(t),store=await openStore(join(f.root,'accounts.json'));
  const admin=await store.create('admin','pw',{admin:true}),author=await store.create('author','pw');let tenantStarts=0;
- const origin='https://muse.test',gateway=createAccountServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:origin,
+ const origin='https://muse.test',gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:origin,
   runtime:{ensure:async()=>{tenantStarts++;throw Error('No tenant needed');}}});f.servers.push(gateway);const base=await listen(gateway);
  const login=async username=>{const response=await request(base,'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'})});await response.arrayBuffer();return response.headers.get('set-cookie').split(';')[0];};
  const adminCookie=await login('admin'),authorCookie=await login('author');
@@ -128,7 +179,7 @@ test('gateway uses current login, CSRF, administrator and enabled target-account
 
 test('configured market rate and shutdown admission apply before upstream work',async t=>{
  const f=await fixture(t,{policy:{requestRatePerMinute:2}}),store=await openStore(join(f.root,'accounts.json'));
- const gateway=createAccountServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:'https://muse.test'});f.servers.push(gateway);const base=await listen(gateway);
+ const gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:'https://muse.test'});f.servers.push(gateway);const base=await listen(gateway);
  for(let index=0;index<2;index++)assert.equal((await request(base,'/api/market/v1/catalog')).status,200);
  assert.equal((await request(base,'/api/market/v1/catalog')).status,429);assert.equal(f.seen.length,2);
  gateway.stopAdmission();assert.equal((await request(base,'/api/market/v1/catalog')).status,503);assert.equal(f.seen.length,2);
@@ -137,7 +188,7 @@ test('configured market rate and shutdown admission apply before upstream work',
 test('publisher invitation buffering obeys the same request deadline and JSON byte budget',async t=>{
  const f=await fixture(t,{policy:{requestTimeoutMs:50,jsonRequestBytes:64}}),store=await openStore(join(f.root,'accounts.json'));
  await store.create('admin','pw',{admin:true});const origin='https://muse.test';
- const gateway=createAccountServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:origin});f.servers.push(gateway);const base=await listen(gateway);
+ const gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:origin});f.servers.push(gateway);const base=await listen(gateway);
  const login=await request(base,'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'admin',password:'pw'})});
  await login.arrayBuffer();const cookie=login.headers.get('set-cookie').split(';')[0];
  const headers={origin,cookie,'content-type':'application/json'};
@@ -161,7 +212,8 @@ test('the account factory attaches to the same reserved HTTP carrier with its ac
  assert.equal(gateway,carrier);assert.equal(carrier.listenerCount('request'),1);assert.equal(carrier.listenerCount('upgrade'),1);
  const response=await request(origin,'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username:'author',password:'pw'})});
  assert.equal(response.status,303);await response.arrayBuffer();const cookie=response.headers.get('set-cookie').split(';')[0];
- assert.equal((await request(origin,'/api/market/v1/me',{headers:{cookie,origin}})).status,200);
+ assert.equal((await request(origin,'/api/market/v1/me',{headers:{cookie,origin}})).status,404);
+ assert.deepEqual(f.seen,[]);
  assert.throws(()=>createAccountServer({store,httpServer:carrier}),/no request or upgrade handlers/);
  await close(carrier);assert.equal(store.listenerCount('change'),0);
 });
@@ -209,7 +261,7 @@ test('gateway shutdown stops listening first and awaits the optional market clos
 
 test('the default Bot and Skill catalog page keeps its assets and omits the Skill page protocol',async t=>{
  const f=await fixture(t),store=await openStore(join(f.root,'accounts.json'));
- const gateway=createAccountServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:'https://muse.test',
+ const gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:'https://muse.test',
   runtime:{ensure:async()=>{throw Error('Market must not start a tenant');}}});f.servers.push(gateway);const base=await listen(gateway);
  const page=await request(base,'/market'),html=await page.text();assert.equal(page.status,200);assert.match(html,/Bot 与 Skills 市场/);
  assert.match(html,/<script type="module" src="\/market\/client\.js"><\/script>/u);assert.match(html,/<link rel="stylesheet" href="\/market\/catalog\.css">/u);
@@ -230,7 +282,7 @@ test('the original four-field policy keeps the JSON request bound and market rat
  assert.equal(exact.status,200);await exact.arrayBuffer();assert.equal(f.seen.at(-1).body.byteLength,16384);
  const oversized=await request(directUrl,'/api/market/v1/review',{method:'POST',headers:{'content-type':'application/json'},body:Buffer.alloc(16385)});
  assert.equal(oversized.status,413);assert.deepEqual(await oversized.json(),{error:'request-too-large'});
- const store=await openStore(join(f.root,'accounts.json')),gateway=createAccountServer({store,market,workspaceMode:'desktop',publicOrigin:'https://muse.test'});
+ const store=await openStore(join(f.root,'accounts.json')),gateway=archivedMarketServer({store,market,workspaceMode:'desktop',publicOrigin:'https://muse.test'});
  f.servers.push(gateway);const base=await listen(gateway),before=f.seen.length;
  for(let index=0;index<120;index++){const response=await request(base,'/api/market/v1/catalog');assert.equal(response.status,200);await response.arrayBuffer();}
  assert.equal((await request(base,'/api/market/v1/catalog')).status,429);assert.equal(f.seen.length,before+120);

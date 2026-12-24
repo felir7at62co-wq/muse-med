@@ -150,7 +150,9 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
   ctx.on('session/event', (session, event) => {
-    if (event.type !== 'user/message' || event.data.source.kind !== 'skill-invocation' || !skills.has(event.data.source.name)) return
+    // Replacing a superseded instruction in model history is not another user invocation.
+    if (event.type !== 'user/message' || event.surfaceOp !== 'append'
+      || event.data.source.kind !== 'skill-invocation' || !skills.has(event.data.source.name)) return
     const agent = ctx.agents.get(session.id)
     if (agent?.session === session) marked.add(agent)
   })

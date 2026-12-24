@@ -2,12 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {once} from 'node:events';
-import {createFeedbackSource,createDataSource,createMarketSource,createMediaSource,SourceError,dataViewer} from './sources.mjs';
+import {createFeedbackSource,createDataSource,createMediaSource,SourceError,dataViewer} from './sources.mjs';
 import {createServer} from 'node:http';
 import {mkdtempSync,rmSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {feedbackBody,skillsBody} from './pages/sources.mjs';
+import {feedbackBody} from './pages/sources.mjs';
 import {adxBoardBody,dataBoardBody} from './pages/data.mjs';
 import {rankChoice} from './rank-choice.mjs';
 import {RANK_OPTIONS} from './test/rank-options.mjs';
@@ -296,28 +296,6 @@ test('on the station socket the console names the viewer and role, sends no cook
  await assert.rejects(gone.health(),{code:'unreachable'});
 });
 
-test('market catalog is public and cached; pending is admin-only',async()=>{
- let clock=0,admin=true,status=200;
- const {fetch,calls}=fake(({url})=>{
-  if(url.pathname==='/market/catalog.json')return json({schemaVersion:1,entries:[{kind:'skill',id:'muse/skills/a',slug:'a',name:'甲',category:'写作',version:'1.0'},{kind:'bot',id:'b'}]});
-  if(status!==200)return json({},status);
-  if(url.pathname==='/api/market/v1/me')return json({admin});
-  return json({items:[{id:'r1',status:'pending',publisher:'团队',manifest:{title:'乙',name:'b',version:'2',category:'图'},createdAt:'t'},{id:'r2',status:'published',manifest:{}}]});
- });
- const source=createMarketSource({origin:'http://g',catalogOrigin:'http://n',cookieName:'c',fetch,now:()=>clock});
- const list=await source.catalog();
- assert.deepEqual(list.map(item=>[item.id,item.name,item.category,item.version]),[['muse/skills/a','甲','写作','1.0']]);
- assert.equal(calls[0].url.origin,'http://n');assert.equal(calls[0].init.headers.cookie,undefined);
- await source.catalog();assert.equal(calls.length,1);
- clock=600_001;await source.catalog();assert.equal(calls.length,2);
- const pending=await source.pending('t');
- assert.equal(pending.forbidden,false);assert.deepEqual(pending.items.map(item=>[item.id,item.name,item.publisher]),[['r1','乙','团队']]);
- assert.match(calls.at(-1).url.search,/mine=true/);assert.equal(calls.at(-1).init.headers.cookie,'c=t');
- admin=false;assert.deepEqual(await source.pending('t'),{items:[],forbidden:true});
- admin=true;status=403;assert.deepEqual(await source.pending('t'),{items:[],forbidden:true});
- status=500;await assert.rejects(source.pending('t'),{code:'unavailable',status:502});
-});
-
 const record={id:ID,title:'<b>标题</b>',body:'正文 <script>x</script>',category:'bug',status:'new',reply:'',revision:4,username:'小明',createdAt:'2026-11-20T00:00:00Z',attachments:[]};
 const feedbackArgs={base:'/console',filter:{status:'',kind:''},counts:{all:1,new:1},items:[record],selected:record,weeks:[{label:'11/17',bug:2,suggestion:1}],csrf:'tok"1',
  logo:'/console/assets/muse-logo.png',draft:'d'.repeat(24),attachmentHref:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
@@ -335,14 +313,6 @@ test('feedback body escapes, shows status words and gates the form',()=>{
  assert.match(readonly,/<input type="radio" name="category" id="ck-suggestion" value="suggestion" checked>/);
  assert.match(readonly,/<script src="\/console\/assets\/feedback\.js" defer><\/script>/);
  assert.match(feedbackBody({...feedbackArgs,selected:null,items:[],canManage:true}),/没有意见/);
-});
-
-test('skills body shows the review queue only to reviewers',()=>{
- const args={base:'/console',catalog:[{id:'a',name:'甲<x>',category:'写作',version:'1'},{id:'b',name:'乙',category:'图',version:'2'}],pending:[{id:'r',name:'待<审>',version:'3'}],category:'写作'};
- const reviewer=skillsBody({...args,canReview:true});
- assert.match(reviewer,/href="\/market\/manage"/);assert.match(reviewer,/待&lt;审&gt;/);assert.match(reviewer,/甲&lt;x&gt;/);assert.ok(!reviewer.includes('>乙<'));
- const member=skillsBody({...args,canReview:false});
- assert.ok(!member.includes('/market/manage'));assert.ok(!member.includes('待&lt;审'));assert.match(member,/全部 2/);
 });
 
 test('the Douyin daily readers return the station\'s answers, and null where the station has none',async()=>{

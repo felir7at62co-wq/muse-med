@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/company-skill-version/guide.md
 /:
-  en: a70e3e0875535ad4
-  zh: 72c45d57a0b24fbc
+  en: 1e8f4b56b48f2394
+  zh: e037dae015d7d4dc
 /company-skill-source-versions:
   en: 6f03417a42198f74
   zh: ca4f908b209f3d94
 /company-skill-source-versions/change:
-  en: 6fc2add92901c92a
-  zh: 824f2910906c8202
+  en: afe60239fa456445
+  zh: 28d6aa6f7682cb8a
 /company-skill-source-versions/migration:
-  en: 6e7bfa76a72a06c2
-  zh: 436fe8720a8e19f1
+  en: c1da9d82ef0d4826
+  zh: acb3a5674e18aef7

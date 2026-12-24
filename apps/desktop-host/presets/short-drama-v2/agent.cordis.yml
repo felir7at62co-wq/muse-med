@@ -102,7 +102,8 @@
     scopedCatalogOwner: true
     # Every loaded skill stays in effect and is restored after compaction; the agent releases it with end_task_skill.
     taskSkills: ['*']
-    taskSkillMaxChars: 20000
+    # Includes the resource links and recovery notice around a 20,000-character company method.
+    taskSkillMaxChars: 24576
     taskSkillLimit: 8
     # A production call runs only once the skills holding its working method are in effect. Every matching
     # rule applies, and the Host adds the missing skills to the conversation before the call is repeated.

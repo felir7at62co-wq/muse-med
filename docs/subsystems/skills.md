@@ -10,11 +10,13 @@ Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/ind
 
 `ctx.skills` combines local, embedded, remote, or other providers. Registration is synchronous; remote initialization and discovery belong in awaited `list()`. Provider objects, options, and candidates are borrowed readonly, while semantic fields are validated.
 
-The registry is host+per-scope layered, the shape the [tools registry](tools.md) established over [dsh-scope](../../packages/core/scope): a registration files into the layer of its calling context's scope, so host rows and repository plugins land in the global layer while a plugin mounted by an agent preset's standing composition lands in that preset's layer, and provider names are unique per layer rather than process-wide. A read merges the global layer with the viewing scope's chain — the nearest layer's entry wins a duplicate skill name outright, and the rank order below decides duplicates only within one layer. Discovery caches are keyed by the resolved scope chain, so re-parenting a scope (a blank-session recompose) is visible to the next read without a registry mutation.
+Like the [tools registry](tools.md), the skill registry uses [dsh-scope](../../packages/core/scope) to assign registrations to layers. Host rows and repository plugins register globally. Plugins mounted by an agent preset's standing composition register in that preset's layer. Provider names are unique within each layer. Reads merge the global layer with the viewing scope's chain. The nearest layer wins a duplicate name by default. Only explicit bundled fallbacks compare ranks across layers. Discovery caches use the resolved scope chain as a key, so changing a scope's parent during blank-session recomposition takes effect on the next read without a registry mutation.
 
-Within one layer, duplicate names resolve by rank, provider order, then local order; summaries sort by name. A rejected `list()` is logged and omitted from an incomplete observation, while an explicit incomplete observation contributes usable candidates without making the result cacheable; malformed candidates fail fast. Each provider factory receives a registration-scoped control whose `invalidate()` clears completed catalogs only while that exact registration remains active and whose signal aborts on failed registration or disposal. An in-flight discovery retries once when its provider generation changes; a second change returns the latest candidates incomplete and uncached. Provider and runtime mutations emit the unfiltered `skills/change` invalidation event; it carries no diff, so consumers refetch `snapshot()` with their own lookup options.
+Within one layer, duplicate names resolve by rank, provider order, then local order; summaries sort by name. A rejected `list()` is logged and omitted from an incomplete observation, while an explicit incomplete observation contributes usable candidates without making the result cacheable; malformed candidates fail fast. Each provider factory receives a registration-scoped control whose `invalidate()` clears completed catalogs only while that exact registration remains active and whose signal aborts on failed registration or disposal. An in-flight discovery retries once when its provider generation changes; a second change omits candidates that require a live cache check and returns an incomplete, uncached observation. Provider and runtime mutations emit the unfiltered `skills/change` invalidation event; it carries no diff, so consumers refetch `snapshot()` with their own lookup options.
 
 An array returned by `SkillProvider.list()` is complete-discovery shorthand. `SkillProviderObservation` lets a provider expose candidates that remain directly loadable while reporting that the observation is not authoritative.
+
+The registry calls each optional `validateCache` before reusing a catalog. The check receives the original candidates, including shadowed entries. Returning `false` triggers fresh discovery. Rejecting ends the lookup. Providers that omit the check rely on explicit invalidation.
 
 ```ts type-equiv
 /** Provider candidates plus whether the current discovery is authoritative. */
@@ -41,6 +43,15 @@ interface SkillProvider {
    *   observation when usable candidates came from incomplete discovery.
    */
   readonly list: (options: SkillLookupOptions) => Promise<readonly SkillCandidate[] | SkillProviderObservation>
+  /**
+   * Check a completed catalog before reusing it. Providers with changing access can verify the
+   * current caller without loading the catalog again. Omit this to trust registry invalidation.
+   * @param options - current lookup options, including the caller's cancellation signal.
+   * @param candidates - this provider's original observation, including any shadowed candidates.
+   * @returns True to reuse the observation. False discards it and repeats discovery. A rejection
+   *   stops the lookup without requesting the directory again.
+   */
+  readonly validateCache?: (options: SkillLookupOptions, candidates: readonly SkillCandidate[]) => Promise<boolean>
   /**
    * Load a complete skill body for a previously listed candidate.
    * @param candidate - the winning candidate originally returned by this provider.
@@ -74,7 +85,7 @@ The shipped local provider scans roots in rank order:
 | 390 | `user-muse` | `<museHome>/skills` |
 | 400 | `user-dsh` | `<dshHome>/skills` |
 | 500 | `user-agents` | `<agentsHome>/skills` |
-| 600 | `bundled` | `Config.bundledSkillDir` when configured |
+| 600 | `bundled` | `Config.additionalBundledSkillDirs` in order, then `Config.bundledSkillDir` or its environment default |
 
 The project root is the nearest ancestor containing `.git`; without one, the current cwd is used. When `ctx.fs` is available, the git-root walk probes `.git` through the filesystem service so remote or sandboxed workspaces do not fall back to the host filesystem boundary. The user DSH root skips its `.system` child. The local provider does not synthesize built-in system skills; deployments supply packaged skills through configured bundled roots or dedicated providers. A failed root contributes no candidates, so a lower-priority same-name skill from another root may supply both the catalog description and loaded body until recovery.
 
@@ -175,7 +186,9 @@ interface SkillDefinition extends SkillSummary {
 }
 ```
 
-Runtime skill inputs may omit invocation controls and the provider label. The registry resolves both defaults once, then uses the same complete definition shape and first-wins collection order as providers. The returned disposer removes the contribution and invalidates discovery caches.
+Runtime skill inputs may omit invocation controls and the provider label. The registry resolves defaults at registration and keeps the first runtime registration of a name within each layer. The returned disposer removes the contribution and invalidates discovery caches.
+
+When a preset passes both `source: 'bundled'` and `bundledFallback: true` to `ctx.skills.register()`, the skill competes at rank 600 within its layer. A same-name ancestor entry with a rank below 600 takes precedence. At equal rank, the nearer entry wins. The fallback stays in its original scope.
 
 ```ts type-equiv
 /** Runtime skill contribution accepted by `ctx.skills.register()`. */
@@ -184,6 +197,8 @@ type SkillRegistration = Omit<SkillDefinition, 'invocation' | 'provider'> & {
   readonly invocation?: SkillInvocationPolicy
   /** Provider label; omission uses the registry-owned runtime provider. */
   readonly provider?: string
+  /** Register bundled content at the bundled rank and defer to higher-priority entries in ancestor layers. */
+  readonly bundledFallback?: boolean
 }
 ```
 
@@ -216,7 +231,7 @@ interface SkillViewOptions extends SkillLookupOptions {
 }
 ```
 
-The registry owns only its discovery-cache bound. The local provider owns filesystem roots (`dshHome`, `agentsHome`, `customSkillDirs`, and optional `bundledSkillDir`/`DSH_BUNDLED_SKILL_DIR`) plus watcher enablement, polling, stability, symlink, and project-capacity controls. The consumer owns its catalog description bound. Exact defaults and validation are in the generated [config catalog](../config-catalog.md).
+The registry controls its discovery-cache bound. The local provider controls project, user, custom and bundled roots along with watcher enablement, polling, stability, symlinks and project capacity. Paths listed in both `customSkillDirs` and `additionalBundledSkillDirs` count only as bundles. `excludedBundledSkills` applies to all bundles. The consumer controls the catalog description bound. See the generated [config catalog](../config-catalog.md) for exact defaults and validation.
 
 ```ts type-equiv
 /** Skill registry configuration. */
@@ -233,6 +248,10 @@ interface Config {
 Before each later model step, the consumer applies exact tool visibility and compares the entries and completeness with the newest recognizable visible catalog message in the session log. A changed observation contributes a durable replacement to the pre-step decision; deleting every skill appends an explicit empty replacement. Incomplete discovery publishes the available subset with a warning and optional `incomplete: true` source metadata; absence of that flag means complete. Recovery republishes the catalog even when its entries are unchanged. If compaction hides every historical catalog message, the next observation re-establishes the current catalog; a complete empty view with no prior catalog emits nothing. These catalog messages are session history, not World State.
 
 The model-facing `skill({ name })` tool validates the kebab-case name, finds the summary in the invocation-neutral catalog, rejects it before loading unless `isModelInvocable` permits access, then rereads the complete definition for the calling agent cwd and rechecks the policy before returning content. It reports an unresolved skill as unknown or no longer available and returns a tool result containing `<skill_content name="...">`, `<skill_resources>`, and `<skill_instructions>`. `resourceBase` resolves explicitly referenced scripts, references, and assets only as needed; the loaded result does not enumerate a skill directory. Body-only edits therefore change later tool calls without producing catalog messages or rewriting earlier tool results.
+
+When task skills are enabled, `select_skill_task` accepts `list`, `new` and `resume` for independent tasks and their versions in one Session. Across Sessions, `sources` lists tasks the current account may still continue in this workspace. `continue` rechecks a returned short identifier and rejects raw Session ids. A native fork carries skills active at the selected cut. A new independent task starts with its own selection.
+
+Providers use `skills/task-access` for on-demand authorization and `skills/load-problem` for safe load diagnostics. Before admitting a step, the loader sends `skills/task-history` serially. It includes the task start, the message sequences to keep, the providers and metadata of all revalidated skills, any recovery instructions and the proposed messages. Earlier invocations may omit provider information. Provider names alone never grant access.
 
 ## Browser Session catalog
 
@@ -296,7 +315,7 @@ Source: [`packages/api/session-controller/src/skill-catalog.ts`](../../packages/
 
 ### `ctx.skills` — `SkillRegistry`
 
-Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context's scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset's standing composition lands in that preset's layer. A read merges the global layer with the viewing scope's chain — the nearest layer's entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.
+Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context's scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset's standing composition lands in that preset's layer. A read merges the global layer with the viewing scope's chain. The nearest entry wins a duplicate name unless a bundled runtime fallback defers to a higher-priority ancestor. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.
 
 ```ts cordis-catalog
 /**
@@ -315,7 +334,8 @@ registerProvider(create: (control: SkillProviderControl) => SkillProvider): () =
 /**
  * Register a borrowed readonly runtime skill into the calling context's
  * layer. Project entries outrank runtime entries, which outrank user
- * entries, within one layer. Same-name runtime entries in one layer are
+ * entries, within one layer. A `bundledFallback` instead uses the bundled
+ * rank and yields to better-ranked ancestors. Same-name runtime entries in one layer are
  * first-wins; a duplicate logs a warning and receives a no-op disposer so
  * it cannot remove the winner.
  * @param skill - the skill definition input; omitted invocation and provider fields receive defaults.
@@ -451,6 +471,97 @@ A skill provider, runtime contribution, or provider-backed catalog may have chan
 
 Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
 
+<a id="skillsload-problem--bail"></a>
+
+#### `skills/load-problem` — bail
+
+Ask a provider for a safe explanation of a failed skill load.
+
+```ts cordis-catalog
+/**
+ * Ask a provider for a safe explanation of a failed skill load.
+ * @param payload.scope - Live Agent that requested the skill.
+ * @param payload.name - Requested skill name.
+ * @returns A diagnostic safe to show the caller, or undefined for the loader's default message.
+ * @mode bail
+ */
+'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined
+```
+
+Types: [ScopeKey](scope.md) · [Scoped](scope.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
+<a id="skillstask-access--bail"></a>
+
+#### `skills/task-access` — bail
+
+Resolve the current provider's permission check for a proposed continuation.
+
+```ts cordis-catalog
+/**
+ * Resolve the current provider's permission check for a proposed continuation.
+ * @param payload.scope - Live Agent receiving the task.
+ * @returns A check for the source Session and task start, or undefined when no provider handles access.
+ * @mode bail
+ */
+'skills/task-access'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey }): ((from: { id: string; start: number; providers?: readonly string[] }, signal: AbortSignal) => Promise<boolean>) | undefined
+```
+
+Types: [ScopeKey](scope.md) · [Scoped](scope.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
+<a id="skillstask-boundary--bail"></a>
+
+#### `skills/task-boundary` — bail
+
+Read the task tracked by the visible skill loader. Dispatch with the Agent's scope carrier. The first task starts after the fork-inherited events. Each later task starts after the last active skill ends. A pending handoff also identifies the source task until the receiving step consumes it. An explicit selection of a transferred skill takes priority during discovery.
+
+```ts cordis-catalog
+/**
+ * Read the task tracked by the visible skill loader. Dispatch with the Agent's scope carrier.
+ * The first task starts after the fork-inherited events. Each later task starts after the last
+ * active skill ends. A pending handoff also identifies the source task until the receiving step
+ * consumes it. An explicit selection of a transferred skill takes priority during discovery.
+ * @param payload.scope - Live Agent that owns the skill lookup.
+ * @param payload.id - Session id of that same Agent.
+ * @returns The first event offset, whether any skills are active, and the pending source if present.
+ * Returns undefined without a matching live Agent and task-aware loader.
+ * @mode bail
+ */
+'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }): { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined
+```
+
+Types: [ScopeKey](scope.md) · [Scoped](scope.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
+<a id="skillstask-history--serial"></a>
+
+#### `skills/task-history` — serial
+
+Publish the visible loader's revalidated task skill history before admitting a step.
+
+```ts cordis-catalog
+/**
+ * Publish the visible loader's revalidated task skill history before admitting a step.
+ * @param payload.scope - Live Agent whose history is being prepared.
+ * @param payload.id - Session id of that Agent.
+ * @param payload.start - First event offset of the current task.
+ * @param payload.active - Complete, authorized skill activations to keep at their original sequences.
+ * @param payload.verified - Providers and metadata of all authorized skills, including those due for recovery.
+ * @param payload.recovery - Pending task skill instructions, empty if none are due.
+ * @param payload.messages - Messages proposed for the next step.
+ * @mode serial
+ */
+'skills/task-history'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey id: string start: number active: readonly { name: string; seq: number }[] verified: readonly { provider: string; metadata?: SkillDefinition['metadata'] }[] recovery: string messages: readonly UserMessage[] }): void
+```
+
+Types: [ScopeKey](scope.md) · [Scoped](scope.md) · [UserMessage](session.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
 <a id="task-skill-events"></a>
 
 ### `task-skill/*` events
@@ -459,15 +570,15 @@ Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/ind
 
 #### `task-skill/carry` — emit
 
-A conversation continues in another Session, such as the next part of a long-lived conversation. The owner of the skill loader both agents use moves the task skills in effect to the continuation: on its next admitted step, each skill's current instructions arrive as a skill invocation and are in effect there. A skill that is gone, or that only the model may load, is left behind, because a skill invocation is recovered under the user-invocation rule. Other owners ignore the event.
+A conversation continues in another Session, such as the next part of a long-lived conversation. Only the loader shared by both agents handles the transfer. On the next admitted step it restores matching task skills as user-invocable instructions. The provider, body, opaque resource description and required permissions must still match. The model receives a notice for each unavailable version. An explicit selection of the same skill takes precedence.
 
 ```ts cordis-catalog
 /**
  * A conversation continues in another Session, such as the next part of a long-lived conversation.
- * The owner of the skill loader both agents use moves the task skills in effect to the continuation:
- * on its next admitted step, each skill's current instructions arrive as a skill invocation and are in
- * effect there. A skill that is gone, or that only the model may load, is left behind, because a skill
- * invocation is recovered under the user-invocation rule. Other owners ignore the event.
+ * Only the loader shared by both agents handles the transfer. On the next admitted step it restores
+ * matching task skills as user-invocable instructions. The provider, body, opaque resource description
+ * and required permissions must still match. The model receives a notice for each unavailable version.
+ * An explicit selection of the same skill takes precedence.
  * @param payload.from - Agent of the Session being left; its task skills are read when the event is emitted.
  * @param payload.to - Agent that continues the conversation.
  * @mode emit

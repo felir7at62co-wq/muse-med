@@ -204,7 +204,7 @@
     },
     {
       "name": "muse_console_change",
-      "description": "根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置、意见或提交知识建议。遵守当前账号权限。本机敏感操作会显示一次确认，取消、过期或拒绝后不提交。只按实际回执汇报。结果不确定时先查询原记录，不得自动重复提交。",
+      "description": "根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置或处理意见。遵守当前账号权限。本机敏感操作会显示一次确认，取消、过期或拒绝后不提交。只按实际回执汇报。结果不确定时先查询原记录，不得自动重复提交。",
       "parameters": {
         "type": "object",
         "properties": {

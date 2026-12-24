@@ -242,7 +242,7 @@ test('公司图 opens first for everyone, draws the company, and shows money onl
   const node=(data,id)=>data.nodes.find(item=>item.id===id);
   assert.ok(node(owner.data,'company'));assert.ok(node(owner.data,'person:u3'));
   assert.equal(node(owner.data,'person:u3').fen,70000,'administrators see everyone\'s month');
-  assert.ok(owner.data.nodes.every(item=>item.kind!=='bot'&&item.kind!=='skill'),'no Bots or skills unless MUSE_CONSOLE_GRAPH_EXTRA names them (owner 12-02)');
+  assert.ok(owner.data.nodes.every(item=>item.kind!=='bot'&&item.kind!=='skill'),'Bots are optional and archived market entries are never drawn');
   const lead=await graphOf('lead');
   assert.equal(node(lead.data,'person:u3').fen,70000,'a lead sees their own group');
   assert.equal(node(lead.data,'person:u4').fen,undefined,'and nobody else');
@@ -864,17 +864,34 @@ test('意见箱 detail saves only after a change, and says so before one',async(
  }finally{await app.close();}
 });
 
-test('技能市场 card explains what a skill does and where to use it',async()=>{
- const market={catalog:async()=>[{id:'muse/skills/storyboard',name:'分镜助手',category:'写作',version:'1.2',description:'把剧本拆成分镜列表。'}],
-  pending:async()=>({items:[],forbidden:false})};
+test('archived market URLs, navigation, graph and Muse discovery stay closed with old settings and sources',async()=>{
+ const calls=[];
+ const market={catalog:async()=>{calls.push('catalog');return [{id:'old',name:'旧目录条目'}];},
+  pending:async()=>{calls.push('pending');return {items:[{id:'old',name:'旧审核条目'}]};}};
  const app=await serve({market});
  try{
-  const page=await (await app.get('c','/console/skills')).text();
-  assert.match(page,/分镜助手/);
-  assert.match(page,/把剧本拆成分镜列表。/,'the catalog\'s own description is shown');
-  assert.match(page,/这里只陈列/,'the page says the console is for browsing');
-  assert.match(page,/Muse/,'and names where the skill is used');
-  assert.doesNotMatch(page,/<a[^>]+storyboard/,'no dead detail link');
+  app.config.graphExtras=['skills'];
+  assert.equal((await app.get(null,'/console/skills')).status,404);
+  for(const who of ['c','lead','adm','own']){
+   const signed=path=>app.get(null,'/console/api/muse/abilities'+path,{headers:{'x-muse-account-token':who}});
+   for(const path of ['/console/skills','/console/skills?category=all','/console/skills/manage','/console/market/manage','/console/api/market/v1/me']){
+    assert.equal((await app.get(who,path)).status,404,path);
+   }
+   assert.equal((await app.post(who,'/console/skills',{action:'approve'})).status,404);
+   const page=await (await app.get(who,'/console/graph')).text();
+   assert.match(page,/知识库/);assert.match(page,/意见箱/);assert.match(page,/剧本库/);
+   assert.doesNotMatch(page,/技能市场|旧目录条目|旧审核条目|\/console\/skills|\/market\//);
+   const data=await (await app.get(who,'/console/graph/data')).json();
+   assert.equal(data.kinds.skill,undefined);assert.equal(data.counts.skill,undefined);
+   assert.ok(data.nodes.every(item=>item.kind!=='skill'));
+   const {abilities}=await (await signed('')).json();
+   assert.doesNotMatch(JSON.stringify(abilities),/技能市场|\/console\/skills|\/market\//);
+   const links=abilities.find(item=>item.name==='knowledge.links');
+   assert.doesNotMatch(JSON.stringify(links),/技能|skill/);
+   assert.equal((await signed('/knowledge.links?node=skill:old')).status,404);
+   assert.deepEqual((await (await signed('/knowledge.links?kind=skill')).json()).result.nodes,[]);
+  }
+  assert.deepEqual(calls,[]);
  }finally{await app.close();}
 });
 
@@ -1033,8 +1050,10 @@ test('the data station is only read through the site itself or loopback, since r
    MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
   assert.equal(loadConfig(env).dataOrigin,null);
   assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
-  assert.deepEqual(loadConfig(env).graphExtras,[],'公司图 draws no Bots or skills unless asked');
-  assert.deepEqual(loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:' bots, skills,bots '}).graphExtras,['bots','skills']);
+  assert.deepEqual(loadConfig(env).graphExtras,[]);
+  assert.deepEqual(loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:' bots, skills,bots '}).graphExtras,['bots']);
+  const archived=loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:'skills',MUSE_CONSOLE_MARKET_ORIGIN:'http://127.0.0.1:1234'});
+  assert.deepEqual(archived.graphExtras,[]);assert.equal(archived.marketOrigin,undefined);
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:'memories'}),/MUSE_CONSOLE_GRAPH_EXTRA/);
   assert.equal(loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'/opt/muse/console/current/download-web'}).downloadRoot,'/opt/muse/console/current/download-web');
   assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_DOWNLOAD_ROOT:'download-web'}),/MUSE_CONSOLE_DOWNLOAD_ROOT must be an absolute path/);
@@ -3083,14 +3102,14 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
   assert.deepEqual(own.map(group=>group.items.map(item=>item[0])),[
    ['公司图','数据榜','储备栏','剧本库','任务表','项目','资产库','意见箱','生成记录'],
    ['用量监控','用户管理','额度管理','放行记录'],
-   ['知识库','技能市场','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09) and 剧本库 → 任务表 → 项目 → 资产库 (12-11)');
+   ['知识库','连接器','服务器状态','我的电脑','下载 Muse']],'the owner\'s order (12-04), with 储备栏 under 数据榜 (12-09) and 剧本库 → 任务表 → 项目 → 资产库 (12-11)');
   const desktop=html.slice(html.indexOf('<div class="nav" id="console-nav">'),html.indexOf('<div class="nav navd" id="console-drawer">'));
   assert.doesNotMatch(desktop,/<button|data-collapsed|aria-expanded/,'no group folds or has a title to click');
   for(const title of ['干活','找人找钱','>管理<'])assert.ok(!desktop.includes(title),'no group title: '+title);
   assert.doesNotMatch(desktop,/对照考试/,'对照考试 stays out of the sidebar until the owner decides');
   const links=[...desktop.matchAll(/<a href="([^"]+)"/g)].map(match=>match[1]);
-  assert.equal(links.length,19,'every entry stays');
-  assert.equal(new Set(links).size,19,'and only once');
+  assert.equal(links.length,18,'every active entry stays');
+  assert.equal(new Set(links).size,18,'and only once');
   const icons=[...desktop.matchAll(/<svg[^>]*>([^]*?)<\/svg>/g)].map(match=>match[1]);
   assert.equal(new Set(icons).size,icons.length,'every item has its own icon');
   // Every entry fits one window: rows shrink from 36px to 28px with the window height, sized for 19 entries.
@@ -3100,15 +3119,15 @@ test('the sidebar is one column in the owner\'s three untitled groups, never fol
   assert.deepEqual(sidebarGroups(member).map(group=>group.items.map(item=>item[0])),[
    ['公司图','数据榜','储备栏','剧本库','任务表','项目','资产库','意见箱','生成记录'],
    ['我的用量','放行记录'],
-   ['知识库','技能市场','连接器','我的电脑','下载 Muse']]);
+   ['知识库','连接器','我的电脑','下载 Muse']]);
   assert.doesNotMatch(member,/>额度管理<|>用户管理<|>服务器状态</,'a member has no quota, account or server page');
   const lead=sidebarGroups(await (await app.get('lead','/console/usage')).text());
   assert.deepEqual(lead.map(group=>group.items.map(item=>item[0])),[
    ['公司图','数据榜','储备栏','剧本库','任务表','项目','资产库','意见箱','生成记录'],
    ['用量监控','额度管理','放行记录'],
-   ['知识库','技能市场','连接器','我的电脑','下载 Muse']],'a lead lacks 用户管理 and 服务器状态');
+   ['知识库','连接器','我的电脑','下载 Muse']],'a lead lacks 用户管理 and 服务器状态');
   const admin=sidebarGroups(await (await app.get('adm','/console/usage')).text());
-  assert.deepEqual(admin.map(group=>group.items.length),[9,4,6],'a full administrator sees what the owner sees');
+  assert.deepEqual(admin.map(group=>group.items.length),[9,4,5],'a full administrator sees what the owner sees');
  }finally{await app.close();}
 });
 
@@ -3289,6 +3308,12 @@ test('冻住的额度 lists frozen holds with their evidence for administrators 
  }finally{await app.close();}
 });
 
+// Pre-existing state from a console that allowed edits. Serving a page must not change the saved revision.
+function seedKnowledgeRevision(db,{page,revision=1,kind='rule',title='剧本写作质量',body}){
+ db.prepare('INSERT INTO knowledge_revisions(page,revision,kind,title,body,"references",actor,at) VALUES(?,?,?,?,?,?,?,?)')
+  .run(page,revision,kind,title,body,'[]','u0',Date.now());
+}
+
 test('knowledge links a drama from the company graph to its rules, script and scoped character sources',async()=>{
  const title='雨夜来信',app=await serve({jobs:[{id:'knowledge-job',account:'u3',project:title,purpose:'asset',ago:3500}]});
  try{
@@ -3312,7 +3337,7 @@ test('knowledge links a drama from the company graph to its rules, script and sc
   assert.doesNotMatch(await get('d',role.knowledgeHref),/资产卡原资料/);
   assert.match(await get('c',role.knowledgeHref),/资产卡原资料/);
   assert.match(await get('d','/console/knowledge/rule-platform?source=1'),/不少于 45 秒、600–800 字/);
-  assert.equal((await app.post('own',role.knowledgeHref,{action:'save',expected:1,body:'林秋是这一剧的角色。'})).status,303);
+  seedKnowledgeRevision(app.state,{page:role.knowledgeHref.split('/').at(-1),kind:'role',title:'林秋',body:'林秋是这一剧的角色。'});
   app.state.prepare('DELETE FROM asset_cards WHERE project=?').run(title);
   const retained=await get('d',role.knowledgeHref);
   assert.match(retained,/原资料已移除/);assert.match(retained,/林秋是这一剧的角色/);
@@ -3341,12 +3366,12 @@ test('markdown knowledge pages follow their privacy on the web and through Muse,
   assert.match(page,/<h2>口径<\/h2>/);assert.match(page,/&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.match(page,new RegExp(`<a href="/console/knowledge/${audience}">观众页</a>`));
   assert.doesNotMatch(page,new RegExp(admin),'a link to a page the viewer may not read is only its words');
-  assert.match(page,/全员可读/);assert.match(page,/网页上只读/);assert.doesNotMatch(page,/最近谁读过/);assert.doesNotMatch(page,/\?edit=1/);
+  assert.match(page,/全员可读/);assert.match(page,/公司知识库只读/);assert.doesNotMatch(page,/最近谁读过/);assert.doesNotMatch(page,/\?edit=1/);
   assert.equal((await app.get('c','/console/knowledge/'+admin)).status,404);
   assert.equal((await app.get('c','/console/knowledge/'+docId('company','没有.md'))).status,404);
   assert.equal((await app.get('c','/console/knowledge/'+rule+'?revision=2')).status,404);
   const edit=await app.post('own','/console/knowledge/'+rule,{action:'save',expected:1,body:'改一改'});
-  assert.equal(edit.status,409);assert.match(await edit.text(),/存在 git 里，只读/);
+  assert.equal(edit.status,403);assert.match(await edit.text(),/公司知识库只读/);
   // Muse reads the same pages under the same rule, and cannot suggest a change to one.
   const listed=(await (await muse('c','abilities/knowledge.list?q=原片')).json()).result;
   assert.deepEqual(listed.docs.map(row=>row.id),[rule]);assert.deepEqual(listed.sources,[{id:'company',title:'公司',unavailable:false,copied:0},{id:'cloud',title:'云上笔记',unavailable:true,copied:0}]);
@@ -3356,7 +3381,7 @@ test('markdown knowledge pages follow their privacy on the web and through Muse,
   assert.equal(shown.readOnly,true);assert.equal(shown.source,'company');assert.equal(shown.path,'转写/口径.md');assert.match(shown.sha256,/^[0-9a-f]{64}$/);
   assert.match(shown.body,/集界跟原片走/);assert.equal(shown.more,null);assert.deepEqual(shown.links.map(link=>link.title),['弹幕说明']);
   assert.equal((await muse('c','abilities/knowledge.read?page='+admin)).status,404);
-  assert.equal((await muse('c','prepare',{ability:'knowledge.suggest',page:rule,revision:1,body:'建议'})).status,409);
+  assert.equal((await muse('c','prepare',{ability:'knowledge.suggest',page:rule,revision:1,body:'建议'})).status,404);
   // An exam on 雨夜来信 holds the page that names it and the drama's own page, for every Muse call but a grading Bot's.
   const script=handIn(app.state,{body:{title:'雨夜来信',kind:'transcribe',status:'final',episodes:[{order:1,content:'正文'}]},account:'u3',accountName:'丙',group:'一组',canEditAny:false,now:Date.now()});
   addExam({state:app.state,scope:{role:'owner'},me:{id:'u0'},now:Date.now()},{category:'exam',hide:'script',names:'雨夜来信'});
@@ -3509,65 +3534,42 @@ test('owner pages on the server: only the owner and the owner\'s Bots read them,
  }finally{await app.close();}
 });
 
-test('knowledge revisions and pending Muse suggestions are separate, with current-version checks and human adoption',async()=>{
+test('without a selected release every role reads historical versions while old forms and proposals stay closed',async()=>{
  const app=await serve();
- const path='/console/knowledge/rule-quality';
- const draft={action:'save',expected:1,body:'新的正文 <脚本>',reference:'rule-platform'};
- const muse=(who,path,fields,origin)=>app.get(null,'/console/api/muse/'+path,{
-  ...(fields?{method:'POST',body:JSON.stringify(fields)}:{}),
-  headers:{'x-muse-account-token':who,...fields?{'content-type':'application/json'}:{},...origin?{origin}:{}}
+ const page='rule-quality',path='/console/knowledge/'+page;
+ const muse=(who,route,body)=>app.get(null,'/console/api/muse/'+route,{
+  ...body?{method:'POST',body:JSON.stringify(body)}:{},
+  headers:{'x-muse-account-token':who,...body?{'content-type':'application/json'}:{}}
  });
- const read=async()=>await (await muse('c','abilities/knowledge.read?page=rule-quality')).json();
- const propose=async(body,revision)=>{
-  const response=await muse('c','prepare',{ability:'knowledge.suggest',page:'rule-quality',revision,body});
-  assert.equal(response.status,200);const {token,card}=await response.json();
-  assert.match(card,/提交知识页建议/);
-  assert.equal((await muse('own','commit',{token})).status,403);
-  const committed=await muse('c','commit',{token});assert.equal(committed.status,200);
-  return (await committed.json()).result;
- };
  try{
-  assert.equal((await app.get('c',path+'?edit=1')).status,403);
-  assert.equal((await app.post('c',path,draft)).status,403);
-  assert.equal((await app.post('lead',path,draft)).status,403);
-  assert.equal((await app.post('adm',path,draft,{token:null})).status,403);
-  assert.equal((await muse('own','prepare',{ability:'knowledge.save',page:'rule-quality'})).status,404);
-  assert.equal((await muse('c','prepare',{ability:'knowledge.suggest'},PUBLIC)).status,403);
-  const stale=await propose('已经过期的建议',1);
-  assert.equal((await read()).result.revision,1);
-  assert.equal((await app.post('adm',path,draft)).status,303);
-  const conflict=await app.post('own',path,{...draft,body:'另一份草稿'});
-  assert.equal(conflict.status,409);assert.match(await conflict.text(),/另一份草稿/);
-  assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:stale.id})).status,409);
-  assert.equal((await read()).result.body,'新的正文 <脚本>');
-  const pending=await propose('经人工采纳的正文',2);
-  assert.equal(pending.state,'pending');
-  assert.deepEqual((await propose('经人工采纳的正文',2)),pending);
-  const alreadyPrepared=async body=>{
-   const prepared=await muse('c','prepare',{ability:'knowledge.suggest',page:'rule-quality',revision:2,body});
-   assert.equal(prepared.status,200);
-   return (await prepared.json()).token;
-  };
-  const sameSuggestion=await alreadyPrepared('经人工采纳的正文');
-  const anotherSuggestion=await alreadyPrepared('另一条待提交的建议');
-  const readOnly=await (await app.get('c',path)).text();
-  assert.doesNotMatch(readOnly,/经人工采纳的正文|Muse 建议/);
-  assert.match(readOnly,/新的正文 &lt;脚本&gt;/);
-  const admin=await (await app.get('adm',path)).text();
-  assert.match(admin,/已过期/);assert.match(admin,/当前正文/);assert.match(admin,/建议正文/);
-  assert.equal((await app.post('lead',path,{action:'adopt',expected:2,suggestion:pending.id})).status,403);
-  assert.equal((await app.post('own',path,{action:'adopt',expected:2,suggestion:pending.id})).status,303);
-  const repeated=await muse('c','commit',{token:sameSuggestion});
-  assert.equal(repeated.status,200);
-  assert.deepEqual((await repeated.json()).result,{...pending,state:'adopted',adopted:3});
-  assert.equal((await muse('c','commit',{token:anotherSuggestion})).status,409);
-  assert.equal((await read()).result.body,'经人工采纳的正文');
-  assert.equal((await read()).result.revision,3);
-  assert.deepEqual((await read()).result.references,['rule-platform']);
-  assert.equal((await app.post('own',path,{action:'restore',expected:3})).status,400);
-  assert.equal((await app.post('own',path,{action:'restore',expected:3,revision:2})).status,303);
-  assert.equal((await read()).result.revision,4);
-  assert.equal((await read()).result.body,'新的正文 <脚本>');
+  assert.equal(app.config.skillReleases,undefined);
+  seedKnowledgeRevision(app.state,{page,body:'旧版正文'});
+  seedKnowledgeRevision(app.state,{page,revision:2,body:'现有正文 <脚本>'});
+  app.state.prepare('INSERT INTO knowledge_suggestions(page,expected,body,"references",author,at) VALUES(?,?,?,?,?,?)')
+   .run(page,2,'等待处理的建议','[]','u3',Date.now());
+  const saved=()=>[app.state.prepare('SELECT * FROM knowledge_revisions ORDER BY revision').all(),
+   app.state.prepare('SELECT * FROM knowledge_suggestions ORDER BY id').all()];
+  const before=saved();
+  for(const who of ['c','lead','adm','own']){
+   const current=await (await app.get(who,path)).text(),old=await (await app.get(who,path+'?revision=1')).text();
+   assert.match(current,/现有正文 &lt;脚本&gt;/);assert.match(current,/版本历史/);assert.match(old,/旧版正文/);
+   assert.equal(current.includes('最近谁读过'),['adm','own'].includes(who));
+   assert.doesNotMatch(current+old,/编辑正文|编辑<|采用建议|等待处理的建议|恢复为新版本|Muse 建议|edit=1|<form|name="csrf"/);
+   const edit=await app.get(who,path+'?edit=1');
+   assert.equal(edit.status,403);
+   const refused=await edit.text();assert.match(refused,/公司知识库只读/);assert.doesNotMatch(refused,/找管理员开通/);
+   const listed=(await (await muse(who,'abilities')).json()).abilities.filter(item=>item.name.startsWith('knowledge.'));
+   assert.deepEqual(listed.map(item=>item.name).sort(),['knowledge.links','knowledge.list','knowledge.read']);
+   assert.doesNotMatch(JSON.stringify(listed),/发建议|提建议|提交建议/);
+   const {result}=await (await muse(who,'abilities/knowledge.read?page='+page)).json();
+   assert.equal(result.readOnly,true);assert.equal(result.body,'现有正文 <脚本>');assert.equal(result.revision,2);
+   for(const action of ['edit','save','restore','adopt','approve','publish','unpublish','withdraw','suggest','submit']){
+    const fields={action,expected:2,revision:1,suggestion:1,body:'应拒绝'};
+    assert.equal((await app.post(who,path,fields)).status,403,who+' '+action);
+    assert.equal((await muse(who,'prepare',{...fields,page,ability:'knowledge.'+action})).status,404,who+' '+action);
+   }
+  }
+  assert.deepEqual(saved(),before);
  }finally{await app.close();}
 });
 

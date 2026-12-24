@@ -50,9 +50,12 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 ### What the registry gives you
 
 - **One merged catalog.** A consumer asks for the current catalog of a workspace and receives every winning skill summary from every provider, sorted by name — no provider-specific ordering or deduplication to do.
-- **On-demand loading.** Asking for one skill by name returns the full instruction body from whichever provider owns the winning candidate; the registry re-validates the loaded definition and rejects a stale selection whose name changed between discovery and load.
+- **On-demand loading.** The registry requests the winning candidate’s full instructions and verifies the name, provider and source before returning them.
 - **Embedded skills.** Plugins register an in-memory skill with `ctx.skills.register(...)`; the registry fills in a default invocation policy and the `runtime` provider label. Same-name runtime registrations in one layer are first-wins with a warning.
 - **Provider registration.** A provider contributes its catalog with `ctx.skills.registerProvider(...)`; registration is synchronous, and the returned disposer removes the provider. `runtime` is a reserved provider name.
+- **Task-aware providers.** For a live Agent, use `ctx.bail(agentCarrier(agent), 'skills/task-boundary', { scope: agent, id: agent.id })` to ask the visible [skill loader](../tool-skill/README.md#recover-a-task-skill) which task owns a lookup. An absent answer gives the provider no task identity. Providers still check permission on every read.
+
+For a preset's built-in instructions, pass `source: 'bundled'` and `bundledFallback: true` to `ctx.skills.register(...)`. This registers the skill at rank 600. A same-name entry with a lower rank number takes precedence even in an ancestor scope. At equal rank the nearer scope wins. The fallback stays in its preset and retains its runtime provider identity.
 
 An invocation policy on every skill decides which surfaces may advertise and load it: `modelInvocable` for model-facing tools and catalogs, `userInvocable` for human-facing commands. The registry keeps all four combinations, so one discovery result can serve both surfaces without conflating their catalogs.
 
@@ -83,7 +86,7 @@ This section explains how the registry merges, caches, and invalidates provider 
 
 The package is built on one separation: the registry owns merging, winning resolution, and validation, while providers own where skills come from. A provider is a borrowed same-process object with a `list()` that returns candidates and a `get()` that loads a body; the registry never inspects skill content beyond validating its semantic fields.
 
-The registry is host+per-scope layered, the shape the tools registry established: a registration is filed into the layer of its calling context's scope — host rows and repository plugins land in the global layer, a plugin mounted by an agent preset's standing composition lands in that preset's layer. A read merges the global layer with the viewing scope's chain; the nearest layer wins a duplicate name outright, and within one layer duplicates resolve by rank, provider registration order, then provider-local order.
+The registry places host rows and repository plugins in the global layer. A plugin mounted by an agent preset's standing composition registers in that preset's layer. A read merges the global layer with the viewing scope's chain. The nearest layer wins a duplicate name by default. Only explicit bundled fallbacks compare ranks across layers. Within one layer, the registry compares rank, provider registration order, then provider-local order.
 
 ### Source map
 
@@ -93,11 +96,13 @@ The registry is host+per-scope layered, the shape the tools registry established
 
 ### Catalog collection
 
-A read (`list`/`snapshot`) collects each layer's candidates: runtime skills first, then each provider's `list()` result, awaiting providers sequentially and containing failures. Candidates are validated, deduplicated within the layer, and merged across layers; summaries sort by name. Completed collections are cached per cwd, scope chain, and visible layer revisions up to `collectCacheMaxEntries`. An in-flight collection retries once if the scope chain or a visible layer changes, and a second such change returns the latest candidates as an incomplete, uncached observation.
+The registry collects runtime and provider candidates in layer order, awaiting each provider and isolating discovery failures. It validates each candidate, resolves duplicates within layers, merges layers and sorts summaries by name. It caches up to `collectCacheMaxEntries` completed catalogs by cwd, scope chain and visible layer revisions. A scope or layer change during discovery allows one retry. A second change omits candidates requiring live checks and returns an incomplete, uncached observation.
+
+Providers may implement `validateCache(options, candidates)` to check the current caller against their entire original candidate list. Returning `true` permits reuse. Returning `false` triggers fresh discovery. Rejection stops the lookup. Providers that omit this method rely on registry invalidation.
 
 ### Loading and staleness
 
-`get()` selects the winning candidate, races the provider's load against the lookup's abort signal, and rechecks cancellation after selection or a cache hit. Cancelled discovery and loading reject with the signal's original reason, including non-Error values; a provider that cancels synchronously still has its pending rejection contained. The returned definition must match the selected candidate's name; a mismatch invalidates the cached catalogs so the next snapshot rediscovers the provider's skills. Definitions are never cached — every load asks the provider for the current body.
+The registry rechecks cancellation after selection or a cache hit. Discovery, validation and loading preserve the original abort reason, including non-Error values. A change in name, provider or source invalidates the catalog. For providers requiring live checks, a scope or visible layer change during loading also discards the body. Each load requests the current body from its provider. The registry never caches definitions.
 
 ### Invalidation
 
@@ -139,7 +144,7 @@ These limits define when the registry is a poor fit or needs special operational
 - **Invalidation is provider-driven** — the registry has no TTL and cannot infer that an arbitrary remote source changed; each mutable provider must retain and call its registration-scoped `invalidate()` capability from its own observation mechanism.
 - **Providers are queried sequentially** — one slow provider delays every provider registered after it; cancellation stops the caller's wait but cannot terminate work an uncooperative provider keeps running.
 - **Incomplete observations are not retained** — rejected providers are omitted and explicitly supplied candidates remain available only to the current lookup; the registry owns neither a last-good catalog nor per-provider diagnostics.
-- **Duplicate resolution is first-wins** — later lower-priority candidates within a layer are logged and hidden, and a nearer layer shadows a farther one silently; there is no API to inspect all shadowed definitions.
+- **Shadowed definitions** — the registry logs lower-priority duplicates within one layer. It merges layers silently and exposes only the winning definition.
 
 <a id="dev-note"></a>
 ### Dev Note

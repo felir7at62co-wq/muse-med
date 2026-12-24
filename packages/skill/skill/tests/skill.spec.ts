@@ -698,6 +698,146 @@ describe('SkillRegistry registry', () => {
     expect(flakyCalls).toBe(3)
   })
 
+  it('checks all candidates once per cached lookup and revokes a directory without exposing the old body', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const originals = [memorySkill('one', 'First summary', 400), memorySkill('two', 'Second summary', 400)]
+    const memory = new MemoryProvider(originals)
+    const signal = new AbortController().signal
+    let allowed = true
+    const validateCache = vi.fn(async (options: SkillLookupOptions, items: readonly SkillCandidate[]) => {
+      expect(options.signal).toBe(signal)
+      expect(items).toBe(originals)
+      return allowed
+    })
+    const get = vi.fn(memory.get.bind(memory))
+    registerProvider(ctx, { name: memory.name, validateCache, list: memory.list.bind(memory), get })
+    ctx.skills.register({ name: 'two', description: 'Local', source: 'runtime', content: 'Local instructions' })
+    expect((await ctx.skills.list({ signal })).map(row => row.description)).toEqual(['First summary', 'Local'])
+    expect((await ctx.skills.snapshot({ signal })).complete).toBe(true)
+    expect(memory.listCalls).toBe(1)
+    expect(validateCache).toHaveBeenCalledTimes(1)
+    allowed = false
+    memory.replace([])
+    expect(await ctx.skills.get('one', { signal })).toBeUndefined()
+    expect(get).not.toHaveBeenCalled()
+    expect(memory.listCalls).toBe(2)
+    expect(validateCache).toHaveBeenCalledTimes(2)
+    validateCache.mockImplementation(async (_options, items) => items.length === 0)
+    expect((await ctx.skills.list({ signal })).map(row => row.description)).toEqual(['Local'])
+    expect((await ctx.skills.get('two', { signal }))?.content).toBe('Local instructions')
+    expect(memory.listCalls).toBe(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('does not automatically retry discovery after a rejected cache check', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const memory = new MemoryProvider([memorySkill('one', 'First', 10)])
+    registerProvider(ctx, {
+      name: memory.name, list: memory.list.bind(memory), get: memory.get.bind(memory),
+      async validateCache() { throw new Error('authority unavailable') },
+    })
+    await ctx.skills.list()
+    await expect(ctx.skills.snapshot()).rejects.toThrow('authority unavailable')
+    expect(memory.listCalls).toBe(1)
+    memory.replace([memorySkill('second', 'Other', 10)])
+    expect((await ctx.skills.list()).map(row => row.name)).toEqual(['second'])
+    await ctx.fiber.dispose()
+  })
+
+  it('rechecks authorization after provider invalidation during an asynchronous cache check', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const memory = new MemoryProvider([memorySkill('first', 'First', 10)])
+    const started = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<boolean>()
+    let invalidate = (): void => {}
+    ctx.skills.registerProvider((control) => {
+      invalidate = control.invalidate
+      return {
+        name: memory.name, list: memory.list.bind(memory), get: memory.get.bind(memory),
+        validateCache() { started.resolve(undefined); return resume.promise },
+      }
+    })
+    await ctx.skills.list()
+    const pending = ctx.skills.list()
+    await started.promise
+    memory.replace([memorySkill('second', 'Second', 10)])
+    invalidate()
+    resume.resolve(true)
+    expect((await pending).map(row => row.name)).toEqual(['second'])
+    expect(memory.listCalls).toBe(2)
+    await ctx.fiber.dispose()
+  })
+
+  it('withholds a protected body if the provider is revoked during loading', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const item = memorySkill('example', 'Example', 10)
+    const started = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<undefined>()
+    const dispose = registerProvider(ctx, {
+      name: item.provider, async list() { return [item] }, async validateCache() { return true },
+      async get() { started.resolve(undefined); await resume.promise; return { ...item, content: 'Previous body' } },
+    })
+    const pending = ctx.skills.get(item.name)
+    await started.promise
+    dispose()
+    resume.resolve(undefined)
+    expect(await pending).toBeUndefined()
+    expect(await ctx.skills.list()).toEqual([])
+    await ctx.fiber.dispose()
+  })
+
+  it('cancels an outstanding cache check before loading the body', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const caller = new AbortController()
+    const started = Promise.withResolvers<undefined>(), resume = Promise.withResolvers<boolean>()
+    const get = vi.fn(async () => undefined)
+    registerProvider(ctx, {
+      name: 'memory', async list() { return [memorySkill('first', 'First', 10)] }, get,
+      validateCache() { started.resolve(undefined); return resume.promise },
+    })
+    await ctx.skills.list()
+    const loading = ctx.skills.get('first', { signal: caller.signal })
+    await started.promise
+    caller.abort(new Error('change of caller'))
+    await expect(loading).rejects.toBe(caller.signal.reason)
+    resume.resolve(true)
+    expect(get).not.toHaveBeenCalled()
+    await ctx.fiber.dispose()
+  })
+
+  it('omits a protected source if both discovery attempts are invalidated', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    ctx.skills.register({ name: 'local', source: 'runtime', description: 'Local', content: 'Local body' })
+    let calls = 0
+    ctx.skills.registerProvider(control => ({
+      name: 'memory',
+      async list() { calls += 1; control.invalidate(); return [memorySkill('stale', 'Expired', 10)] },
+      async get() { throw new Error('a superseded candidate must never reach the provider') },
+      async validateCache() { return true },
+    }))
+    const result = await ctx.skills.snapshot()
+    expect(result.complete).toBe(false)
+    expect(result.skills.map(row => row.name)).toEqual(['local'])
+    expect(calls).toBe(2)
+    await ctx.fiber.dispose()
+  })
+
+  it.each(['provider', 'source'] as const)('rejects a loaded body from a different %s', async (key) => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const item = memorySkill('example', 'Example', 10)
+    registerProvider(ctx, {
+      name: item.provider, async list() { return [item] },
+      async get() { return { ...item, [key]: 'other', content: 'Unrelated body' } },
+    })
+    expect(await ctx.skills.get(item.name)).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
   it('keeps candidates from incomplete provider observations loadable without caching them', async () => {
     const ctx = new Context()
     await ctx.plugin(SkillRegistry)
@@ -1333,6 +1473,38 @@ describe('SkillRegistry scoped layers', () => {
     expect((await ctx.skills.list({ scope: scopeOf(presetB.ctx) })).map(skill => skill.name)).toEqual(['b-only'])
     await presetA.dispose()
     await presetB.dispose()
+  })
+
+  it('lets only opted-in bundled runtime entries defer to a better-ranked ancestor without changing the provider', async () => {
+    const ctx = new Context()
+    await ctx.plugin(SkillRegistry)
+    const preset = createScope(ctx, { preset: 'bundles' })
+    const scoped = scopedSkills(preset.ctx)
+    const options = { scope: scopeOf(preset.ctx) }
+    try {
+      const fallback = { name: 'writing', description: 'Preset', source: 'bundled', content: 'Offline', bundledFallback: true }
+      expect(() => scoped.register({ ...fallback, source: 'runtime' })).toThrow('requires source "bundled"')
+      expect(() => scoped.register({ ...fallback, bundledFallback: 'true' as never })).toThrow('boolean bundledFallback')
+      scoped.register(fallback)
+      scoped.register({ ...fallback, name: 'ordinary', bundledFallback: false })
+      scoped.register({ ...fallback, name: 'tied' })
+      const ancestor = new MemoryProvider([memorySkill('writing', 'Company', 550), memorySkill('ordinary', 'Project', 90),
+        memorySkill('tied', 'Global bundle', 600)])
+      const remove = registerProvider(ctx, ancestor)
+      expect((await ctx.skills.list(options)).map(skill => skill.description)).toEqual(['Preset', 'Preset', 'Company'])
+      expect(await ctx.skills.get('writing', options)).toMatchObject({ provider: 'memory', description: 'Company' })
+      expect(ancestor.listCalls).toBe(1)
+      remove()
+      expect(await ctx.skills.get('writing')).toBeUndefined()
+      const offline = await ctx.skills.get('writing', options)
+      expect(offline).toMatchObject({ provider: 'runtime', source: 'bundled', content: 'Offline' })
+      expect(offline).not.toHaveProperty('bundledFallback')
+      scoped.registerProvider(() => new MemoryProvider([memorySkill('writing', 'Installed', 350)]))
+      expect(await ctx.skills.get('writing', options)).toMatchObject({ provider: 'memory', description: 'Installed' })
+    } finally {
+      await preset.dispose()
+      await ctx.fiber.dispose()
+    }
   })
 
   it('keeps runtime duplicate handling per layer and shadows a global runtime name', async () => {

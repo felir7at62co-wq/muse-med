@@ -14,9 +14,10 @@ const confirm = [
   'data.reserve.remove', 'scripts.assign', 'scripts.finalize', 'scripts.release', 'scripts.save',
   'scripts.shelve', 'scripts.unfinal', 'feedback.archive',
 ]
-const direct = ['knowledge.suggest', 'data.reserve.add', 'scripts.lineage', 'scripts.claim']
+const direct = ['data.reserve.add', 'scripts.lineage', 'scripts.claim']
 const changes = [...confirm, ...direct, 'feedback.handle']
 const archived = [
+  'knowledge.suggest', 'knowledge.edit', 'knowledge.publish',
   'assets.characters', 'assets.library.add', 'assets.library.edit', 'assets.library.import.apply',
   'assets.library.import.plan', 'assets.library.list', 'assets.library.read', 'assets.library.remove',
   'assets.library.restore', 'assets.library.undo', 'assets.list', 'assets.project',
@@ -26,9 +27,13 @@ const archived = [
 ]
 const separate = ['feedback.download', 'feedback.status', 'feedback.submit', 'scripts.hand_in']
 
-it('covers 81 distinct console actions with no overlap', () => {
-  expect([reads.length, changes.length, archived.length, separate.length]).toEqual([29, 17, 31, 4])
-  expect(new Set([...reads, ...changes, ...archived, ...separate]).size).toBe(81)
+it('covers 83 distinct console actions with no overlap', () => {
+  expect([reads.length, changes.length, archived.length, separate.length]).toEqual([29, 16, 34, 4])
+  expect(new Set([...reads, ...changes, ...archived, ...separate]).size).toBe(83)
+})
+
+it('does not treat an unknown operation as a change', () => {
+  expect(isNativeConsoleAbility('scripts.lineage', 'future')).toBe(false)
 })
 
 it.each(reads)('admits %s only as a read', (name) => {

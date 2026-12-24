@@ -196,6 +196,22 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     const ambient = (await ctx.skills.list({ cwd: home })).map(skill => skill.name)
     expect(ambient).not.toContain('muse-script-refine')
     expect(ambient).not.toContain('muse-retrope')
+    const options = { cwd: home, scope: agent }
+    const offline = await ctx.skills.get('muse-retrope', options)
+    expect(offline).toMatchObject({ source: 'bundled', provider: 'runtime' })
+    const removeCompany = ctx.skills.registerProvider(() => ({
+      name: 'authorized-methods',
+      async list() {
+        return [{ name: 'muse-retrope', source: 'company', description: 'Company version', provider: 'authorized-methods',
+          invocation: { userInvocable: true, modelInvocable: true }, rank: 550, locator: 'reviewed' }]
+      },
+      async get(candidate) { return { ...candidate, content: 'Reviewed company instructions' } },
+    }))
+    try {
+      expect((await ctx.skills.list(options)).filter(skill => skill.name === 'muse-retrope')).toMatchObject([{ source: 'company' }])
+      expect(await ctx.skills.get('muse-retrope', options)).toMatchObject({ source: 'company', content: 'Reviewed company instructions' })
+    } finally { removeCompany() }
+    expect(await ctx.skills.get('muse-retrope', options)).toEqual(offline)
   } finally { await ctx.fiber.dispose() }
 })
 

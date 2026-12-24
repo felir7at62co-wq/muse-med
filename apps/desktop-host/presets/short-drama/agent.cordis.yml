@@ -104,7 +104,8 @@
   config:
     scopedCatalogOwner: true
     taskSkills: ['*']
-    taskSkillMaxChars: 20000
+    # Includes the resource links and recovery notice around a 20,000-character company method.
+    taskSkillMaxChars: 24576
     taskSkillLimit: 4
 - id: character-reference
   name: cordis:group

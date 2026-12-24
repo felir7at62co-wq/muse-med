@@ -4819,7 +4819,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   {
     key: 'skills',
     summary: 'Layered registry of skill providers, the host+per-scope shape the tools registry established.',
-    description: 'Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context\'s scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset\'s standing composition lands in that preset\'s layer. A read merges the global layer with the viewing scope\'s chain — the nearest layer\'s entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.',
+    description: 'Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context\'s scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset\'s standing composition lands in that preset\'s layer. A read merges the global layer with the viewing scope\'s chain. The nearest entry wins a duplicate name unless a bundled runtime fallback defers to a higher-priority ancestor. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.',
     methods: [
       {
         signature: 'registerProvider(create: (control: SkillProviderControl) => SkillProvider): () => void',
@@ -4829,7 +4829,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: 'register(skill: SkillRegistration): () => void',
-        description: 'Register a borrowed readonly runtime skill into the calling context\'s layer. Project entries outrank runtime entries, which outrank user entries, within one layer. Same-name runtime entries in one layer are first-wins; a duplicate logs a warning and receives a no-op disposer so it cannot remove the winner.',
+        description: 'Register a borrowed readonly runtime skill into the calling context\'s layer. Project entries outrank runtime entries, which outrank user entries, within one layer. A `bundledFallback` instead uses the bundled rank and yields to better-ranked ancestors. Same-name runtime entries in one layer are first-wins; a duplicate logs a warning and receives a no-op disposer so it cannot remove the winner.',
         parameters: [{ name: 'skill', description: 'the skill definition input; omitted invocation and provider fields receive defaults.' }],
         returns: 'the exact Cordis effect disposer, preserving composite teardown order and invalidating caches.',
       },
@@ -6848,6 +6848,22 @@ export const EVENT_API: readonly EventApiEntry[] = [
     parameters: [{ name: 'session', description: 'the session whose buffered events must reach durable storage.' }],
   },
   {
+    name: 'session/fork-created',
+    mode: 'emit',
+    signature: '\'session/fork-created\'(this: Scoped<Agent>, payload: { readonly from: SessionId readonly inherited: SessionLogOffset readonly agent: Agent readonly seed: readonly SessionEvent[] }): void',
+    summary: 'The Session controller created a fork.',
+    description: 'The Session controller created a fork. The child scope receives only the selected prefix and its synthetic tail.',
+    parameters: [{ name: 'payload', description: '.seed - Borrowed fork seed including the child-owned marker and any closing events.' }],
+  },
+  {
+    name: 'session/workspace-sources',
+    mode: 'bail',
+    signature: '\'session/workspace-sources\'(this: Scoped<Agent>, payload: { agent: Agent }): WorkspaceSessionSources | undefined',
+    summary: 'Request optional Host access to other Sessions in the live Agent\'s Workspace.',
+    description: 'Request optional Host access to other Sessions in the live Agent\'s Workspace.',
+    parameters: [{ name: 'payload', description: '.agent - Target Agent of the current operation.' }],
+  },
+  {
     name: 'settings/document-updated',
     mode: 'emit',
     signature: '\'settings/document-updated\'(ns: SettingsNamespace, revision: number): void',
@@ -6862,6 +6878,38 @@ export const EVENT_API: readonly EventApiEntry[] = [
     summary: 'A skill provider, runtime contribution, or provider-backed catalog may have changed.',
     description: 'A skill provider, runtime contribution, or provider-backed catalog may have changed. This is an unfiltered invalidation notification; consumers refetch the catalog for their own lookup options. Listener failures are contained and cannot veto the registry mutation.',
     parameters: [],
+  },
+  {
+    name: 'skills/load-problem',
+    mode: 'bail',
+    signature: '\'skills/load-problem\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined',
+    summary: 'Ask a provider for a safe explanation of a failed skill load.',
+    description: 'Ask a provider for a safe explanation of a failed skill load.',
+    parameters: [{ name: 'payload', description: '.name - Requested skill name.' }],
+  },
+  {
+    name: 'skills/task-access',
+    mode: 'bail',
+    signature: '\'skills/task-access\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey }): ((from: { id: string; start: number; providers?: readonly string[] }, signal: AbortSignal) => Promise<boolean>) | undefined',
+    summary: 'Resolve the current provider\'s permission check for a proposed continuation.',
+    description: 'Resolve the current provider\'s permission check for a proposed continuation.',
+    parameters: [{ name: 'payload', description: '.scope - Live Agent receiving the task.' }],
+  },
+  {
+    name: 'skills/task-boundary',
+    mode: 'bail',
+    signature: '\'skills/task-boundary\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }): { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined',
+    summary: 'Read the task tracked by the visible skill loader.',
+    description: 'Read the task tracked by the visible skill loader. Dispatch with the Agent\'s scope carrier. The first task starts after the fork-inherited events. Each later task starts after the last active skill ends. A pending handoff also identifies the source task until the receiving step consumes it. An explicit selection of a transferred skill takes priority during discovery.',
+    parameters: [{ name: 'payload', description: '.id - Session id of that same Agent.' }],
+  },
+  {
+    name: 'skills/task-history',
+    mode: 'serial',
+    signature: '\'skills/task-history\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey id: string start: number active: readonly { name: string; seq: number }[] verified: readonly { provider: string; metadata?: SkillDefinition[\'metadata\'] }[] recovery: string messages: readonly UserMessage[] }): void',
+    summary: 'Publish the visible loader\'s revalidated task skill history before admitting a step.',
+    description: 'Publish the visible loader\'s revalidated task skill history before admitting a step.',
+    parameters: [{ name: 'payload', description: '.messages - Messages proposed for the next step.' }],
   },
   {
     name: 'subagent/end',
@@ -6916,7 +6964,7 @@ export const EVENT_API: readonly EventApiEntry[] = [
     mode: 'emit',
     signature: '\'task-skill/carry\'(payload: { from: Agent; to: Agent }): void',
     summary: 'A conversation continues in another Session, such as the next part of a long-lived conversation.',
-    description: 'A conversation continues in another Session, such as the next part of a long-lived conversation. The owner of the skill loader both agents use moves the task skills in effect to the continuation: on its next admitted step, each skill\'s current instructions arrive as a skill invocation and are in effect there. A skill that is gone, or that only the model may load, is left behind, because a skill invocation is recovered under the user-invocation rule. Other owners ignore the event.',
+    description: 'A conversation continues in another Session, such as the next part of a long-lived conversation. Only the loader shared by both agents handles the transfer. On the next admitted step it restores matching task skills as user-invocable instructions. The provider, body, opaque resource description and required permissions must still match. The model receives a notice for each unavailable version. An explicit selection of the same skill takes precedence.',
     parameters: [{ name: 'payload', description: '.to - Agent that continues the conversation.' }],
   },
   {
@@ -11881,7 +11929,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SkillProvider',
-    declaration: 'export interface SkillProvider {\n    readonly name: string;\n    readonly list: (options: SkillLookupOptions) => Promise<readonly SkillCandidate[] | SkillProviderObservation>;\n    readonly get: (candidate: SkillCandidate, options: SkillLookupOptions) => Promise<SkillDefinition | undefined>;\n}',
+    declaration: 'export interface SkillProvider {\n    readonly name: string;\n    readonly list: (options: SkillLookupOptions) => Promise<readonly SkillCandidate[] | SkillProviderObservation>;\n    readonly validateCache?: (options: SkillLookupOptions, candidates: readonly SkillCandidate[]) => Promise<boolean>;\n    readonly get: (candidate: SkillCandidate, options: SkillLookupOptions) => Promise<SkillDefinition | undefined>;\n}',
   },
   {
     name: 'SkillProviderControl',
@@ -11893,7 +11941,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'SkillRegistration',
-    declaration: 'export type SkillRegistration = Omit<SkillDefinition, \'invocation\' | \'provider\'> & {\n    readonly invocation?: SkillInvocationPolicy;\n    readonly provider?: string;\n};',
+    declaration: 'export type SkillRegistration = Omit<SkillDefinition, \'invocation\' | \'provider\'> & {\n    readonly invocation?: SkillInvocationPolicy;\n    readonly provider?: string;\n    readonly bundledFallback?: boolean;\n};',
   },
   {
     name: 'SkillResourceBase',
@@ -13214,6 +13262,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'WorkspaceRenameRequest',
     declaration: 'export interface WorkspaceRenameRequest {\n    readonly workspaceId: WorkspaceId;\n    readonly title: string;\n}',
+  },
+  {
+    name: 'WorkspaceSessionSources',
+    declaration: 'export interface WorkspaceSessionSources {\n    readonly ids: readonly SessionId[];\n    inspect<T>(id: SessionId, read: (session: Session) => T, signal: AbortSignal): Promise<T | undefined>;\n}',
   },
   {
     name: 'WorkspaceUnarchiveSessionRequest',

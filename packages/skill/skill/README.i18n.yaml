@@ -22,10 +22,10 @@
   zh: 3262ebdaf645cb9a
 /deepseek-ai-dsh-skill/use-this-package/mount-and-configure:
   en: b8f130e081d14307
-  zh: d227ad3298b20238
+  zh: bc1c1264651a5c71
 /deepseek-ai-dsh-skill/use-this-package/what-the-registry-gives-you:
-  en: 0cb7936c76a84e45
-  zh: a1fb8572481af54c
+  en: e28be541c8bc4509
+  zh: 4d8360e9f5e502ca
 /deepseek-ai-dsh-skill/use-this-package/observable-success-and-failures:
   en: b9708e51fcd5ad18
   zh: b22237406a0df5ff
@@ -33,17 +33,17 @@
   en: 89be1dad151abb04
   zh: 9a1915c4d55bb9d2
 /deepseek-ai-dsh-skill/understand-the-implementation/design-concept:
-  en: c0fb1850f00f24b1
-  zh: 226883ab5635435d
+  en: 8981eb94cb687bcb
+  zh: e7e22cdbb388a774
 /deepseek-ai-dsh-skill/understand-the-implementation/source-map:
   en: c7f6f2ecb227c68b
   zh: b2e924975aec9692
 /deepseek-ai-dsh-skill/understand-the-implementation/catalog-collection:
-  en: 9c281d51c3746dcb
-  zh: 182215ca89880cf9
+  en: c8c1298f39eea96e
+  zh: 5e64a2e8bbfdd9f2
 /deepseek-ai-dsh-skill/understand-the-implementation/loading-and-staleness:
-  en: eacdcad468107520
-  zh: 4ca3b8cf53492f2a
+  en: ddc0ec7f7f3b9985
+  zh: cf53faa063ddedbb
 /deepseek-ai-dsh-skill/understand-the-implementation/invalidation:
   en: 6eddf1ec5eb7821a
   zh: 6a9883e5a620905b
@@ -57,8 +57,8 @@
   en: 628a45ff9f6b0e74
   zh: fda70b0eed2df1d7
 /deepseek-ai-dsh-skill/known-limitations-and-deferred-work:
-  en: c5456e001203fd7a
-  zh: 3cc6fa50700eec13
+  en: d85687d2e07ff8b0
+  zh: 199bd7dc9116904e
 /deepseek-ai-dsh-skill/known-limitations-and-deferred-work/dev-note:
   en: 259ce6914314397d
   zh: d500b1f988a83999

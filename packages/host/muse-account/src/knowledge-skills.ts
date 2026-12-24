@@ -8,9 +8,13 @@ import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { z } from 'zod'
 import { callBotOf } from './call-labels.ts'
 import { MuseConsoleError, type MuseConsoleClient } from './console.ts'
+import { taskId, type CompanyLink, type CompanyReader, type DesktopKnowledge } from './knowledge-desktop.ts'
+import { knowledgeFailure } from './knowledge-tool.ts'
 
 /** Deployment-owned bounds for the optional knowledge skill source. */
 export interface KnowledgeSkillsConfig {
+  /** Use the desktop gateway's read-only knowledge tools with the current Muse sign-in. */
+  readonly desktopMcp: boolean
   /** Same-layer priority; project, custom and personal filesystem skills normally precede this source. */
   readonly rank: number
   /** Maximum console pages used by one complete directory or body read. */
@@ -25,10 +29,11 @@ export interface KnowledgeSkillsConfig {
 
 /** Optional source settings; no skill names, task keywords, or method bodies are configured here. */
 export const KnowledgeSkillsConfig: Schema<Partial<KnowledgeSkillsConfig>, KnowledgeSkillsConfig> = Schema.object({
+  desktopMcp: Schema.boolean().default(false),
   rank: Schema.number().step(1).min(501).max(599).default(550),
   maxPages: Schema.number().step(1).min(1).max(100).default(20),
   maxChars: Schema.number().step(1).min(512).max(100_000).default(20_000),
-  requestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(1000),
+  requestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5000),
   retryMs: Schema.number().step(1).min(0).max(300_000).default(10_000),
 })
 
@@ -43,68 +48,140 @@ const page = z.object({
 })
 const directoryAnswer = z.object({ version: z.literal(2), do: z.literal('knowledge.list'), result: z.object({
   audience: z.literal('company'), skillCatalog: z.literal(true), docs: z.array(page),
-  docsNext: z.number().int().nonnegative().nullable(), docsSha256: version,
+  skillRelease: version.optional(), taskBound: z.boolean().optional(),
+  docsNext: z.number().int().nonnegative().nullable(), docsSha256: version, catalogEpoch: version.optional(),
   sources: z.array(z.object({ unavailable: z.boolean() })),
 }) })
 const bodyAnswer = z.object({ version: z.literal(2), do: z.literal('knowledge.read'), result: page.extend({
   audience: z.literal('company'), body: z.string(), more: z.number().int().nonnegative().nullable(),
 }) })
-const locator = z.object({ id: pageId, name: identifier, sha256: version })
+const locator = z.object({
+  id: pageId, name: identifier, sha256: version, source: z.string(), mcp: z.boolean(), release: version.optional(),
+})
+const originAnswer = z.object({
+  audience: z.literal('company'), skillCatalog: z.literal(true), taskBound: z.boolean(), skillRelease: version,
+  sources: z.array(z.object({ unavailable: z.boolean() })).min(1),
+})
+
+interface DirectoryOwner {
+  readonly epoch: number
+  readonly catalogEpoch: string | undefined
+  readonly task: string | undefined
+  readonly account: MuseConsoleClient
+}
+
+// Never reflect an exception, upstream response text, or a source Session identifier to a model.
+function loadProblem(error: unknown): string {
+  if (error instanceof MuseConsoleError && error.reason === 'knowledge_too_long') {
+    return '公司技能正文超过本次可完整加载的长度。请核对长度限制，未加载截断的正文。'
+  }
+  if (error instanceof MuseConsoleError && error.reason === 'knowledge_page_limit') {
+    return '公司知识的分页超过读取上限。请核对分页和版本，未使用不完整的内容。'
+  }
+  if (error instanceof z.ZodError) return knowledgeFailure(new MuseConsoleError('invalid-response')).guidance
+  if (error instanceof DOMException && error.name === 'TimeoutError') return knowledgeFailure(new MuseConsoleError('timeout')).guidance
+  return knowledgeFailure(error).guidance
+}
 
 /**
  * Register company-approved knowledge pages as an optional, on-demand native skill source.
  * @param ctx - Global account scope; registering nearer an Agent would change existing personal-name precedence.
  * @param client - The same authorized console client used by `muse_kb`.
  * @param config - Read bounds and priority resolved by the plugin schema.
+ * @param desktop - Login-bound MCP and attachment resolver for the desktop account profile.
  */
-export function mountMuseKnowledgeSkills(ctx: Context, client: MuseConsoleClient, config: KnowledgeSkillsConfig): void {
+export function mountMuseKnowledgeSkills(
+  ctx: Context, client: MuseConsoleClient, config: KnowledgeSkillsConfig, desktop?: DesktopKnowledge,
+): void {
   if (scopeOf(ctx) !== undefined) throw new TypeError('knowledgeSkills requires the global account scope to preserve personal skills')
-  const fingerprints = new WeakMap<Agent, string>()
-  let unavailableUntil = 0
+  let fingerprints = new WeakMap<Agent, string>()
+  let generation = 0
+  let unavailable = new WeakMap<Agent | MuseConsoleClient, number>()
+  let problems = new WeakMap<object, { name?: string; guidance: string }>()
+  const owners = new WeakMap<SkillCandidate, DirectoryOwner>()
+  const taskOf = (agent: Agent | undefined) => agent && desktop?.taskOf(agent)
   let status = ''
   const report = (code: string) => {
-    if (code !== status && code !== 'ready') ctx.logger.warn(
+    if (code !== status && code !== 'ready' && code !== 'sign-in-required') ctx.logger.warn(
       `company knowledge skills unavailable: ${code}; directory discarded, read it again after resolving the failure`,
     )
     status = code
   }
-  const read = async (name: string, args: Record<string, unknown>, agent: Agent | undefined, signal: AbortSignal) =>
-    client.ability(name, { ...args, audience: 'company' }, { bot: callBotOf(ctx, agent?.id) }, signal)
+  // A Bot must retain its console label and exam restrictions. The desktop route is only for direct account reads.
+  const open = async (agent: Agent | undefined, signal: AbortSignal): Promise<CompanyReader> => {
+    if (desktop && !callBotOf(ctx, agent?.id)) return desktop.open(agent, signal)
+    return { account: client, mcp: false }
+  }
   const directory = async (agent: Agent | undefined, signal: AbortSignal): Promise<SkillCandidate[]> => {
+    const epoch = generation
+    const task = taskOf(agent)
+    const reader = await open(agent, signal)
     const found: z.infer<typeof page>[] = []
     let from = 0
     let catalogVersion: string | undefined
+    let catalogEpoch: string | undefined
+    let release: string | undefined
     for (let count = 0; count < config.maxPages; count += 1) {
-      const result = directoryAnswer.parse(await read('knowledge.list', { skills: true, doc_from: from }, agent, signal)).result
-      if (result.sources.some(source => source.unavailable)) throw new MuseConsoleError('unavailable')
-      if (catalogVersion !== undefined && catalogVersion !== result.docsSha256) throw new MuseConsoleError('conflict')
+      const args = { skills: true, doc_from: from }
+      const input = reader.mcp
+        ? { version: 2, do: 'knowledge.list', result: await reader.account.knowledgeMcp('company_knowledge_search', {
+          ...args, task_ref: reader.task, expected_docs_sha256: catalogVersion, expected_release: release,
+          ...reader.resume ? { resume_from_task: reader.resume } : {},
+        }) }
+        : await reader.account.ability('knowledge.list', { ...args, audience: 'company' }, { bot: callBotOf(ctx, agent?.id) }, signal)
+      const result = directoryAnswer.parse(input).result
+      if (result.sources.some(source => source.unavailable) || reader.mcp && !result.sources.length) throw new MuseConsoleError('unavailable')
+      if (reader.task && (result.skillRelease === undefined || result.taskBound === undefined)) throw new MuseConsoleError('invalid-response')
+      if (catalogVersion !== undefined && (catalogVersion !== result.docsSha256
+        || catalogEpoch !== result.catalogEpoch || release !== result.skillRelease)) {
+        throw new MuseConsoleError('conflict')
+      }
+      release = result.skillRelease
+      catalogEpoch = result.catalogEpoch
       catalogVersion = result.docsSha256
       found.push(...result.docs)
       if (result.docsNext === null) {
         const counts = new Map<string, number>()
         for (const item of found) counts.set(item.skill, (counts.get(item.skill) ?? 0) + 1)
         if ([...counts.values()].some(count => count > 1)) throw new MuseConsoleError('invalid-response')
-        return found.map(item => ({
-          name: item.skill, description: `${item.title}（公司知识页 ${item.sha256.slice(0, 12)}）：${item.summary}`, source: 'company', provider,
-          rank: config.rank, invocation: { modelInvocable: true, userInvocable: true },
-          locator: { id: item.id, name: item.skill, sha256: item.sha256 },
-          metadata: { knowledge: { id: item.id, sha256: item.sha256, updated: item.updated } },
-        }))
+        if (epoch !== generation || task !== taskOf(agent)) throw new MuseConsoleError('conflict')
+        const candidates: SkillCandidate[] = found.map((item) => {
+          const edition = reader.mcp && item.source === 'company-methods' ? release : undefined
+          if (reader.mcp && item.source === 'company-methods' && !edition) throw new MuseConsoleError('invalid-response')
+          return {
+            name: item.skill, description: `${item.title}（公司知识页 ${item.sha256.slice(0, 12)}）：${item.summary}`,
+            source: 'company', provider, rank: config.rank, invocation: { modelInvocable: true, userInvocable: true },
+            locator: { id: item.id, name: item.skill, sha256: item.sha256, source: item.source, mcp: reader.mcp, release: edition },
+            metadata: { knowledge: { id: item.id, sha256: item.sha256, updated: item.updated, release: edition } },
+          }
+        })
+        if (reader.mcp) {
+          const owner = { account: reader.account, epoch, catalogEpoch, task }
+          for (const candidate of candidates) owners.set(candidate, owner)
+        }
+        return candidates
       }
       if (result.docsNext <= from) throw new MuseConsoleError('invalid-response')
       from = result.docsNext
     }
-    throw new MuseConsoleError('invalid-response')
+    throw new MuseConsoleError('invalid-response', 'knowledge_page_limit')
   }
   const available = async (agent: Agent | undefined, signal: AbortSignal): Promise<SkillCandidate[]> => {
-    if (Date.now() < unavailableUntil) return []
+    if (Date.now() < (unavailable.get(agent ?? client) ?? 0)) return []
+    const started = generation
     try {
       const candidates = await directory(agent, AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)]))
+      if (started !== generation) return []
+      if (agent && !problems.get(agent)?.name) problems.delete(agent)
       report('ready')
       return candidates
     } catch (error) {
       if (signal.aborted) throw signal.reason
-      unavailableUntil = Date.now() + config.retryMs
+      if (started !== generation) return []
+      if (agent) problems.set(agent, { guidance: loadProblem(error) })
+      if (!(error instanceof MuseConsoleError && error.code === 'sign-in-required')) {
+        unavailable.set(agent ?? client, Date.now() + config.retryMs)
+      }
       report(error instanceof MuseConsoleError ? error.code : 'unavailable')
       // This optional provider advertises only currently loadable methods. A failed source contributes none;
       // personal/local providers remain usable, and the next preparation retries after the bounded cooldown.
@@ -112,22 +189,105 @@ export function mountMuseKnowledgeSkills(ctx: Context, client: MuseConsoleClient
     }
   }
   ctx.skills.registerProvider((control) => {
+    const reset = ctx.on('muse-account/session-changed', () => {
+      generation += 1
+      fingerprints = new WeakMap()
+      unavailable = new WeakMap()
+      problems = new WeakMap()
+      status = ''
+      control.invalidate()
+    })
+    control.signal.addEventListener('abort', reset, { once: true })
     const signalFor = (signal?: AbortSignal) => AbortSignal.any([control.signal, ...signal === undefined ? [] : [signal]])
     const fingerprint = (candidates: readonly SkillCandidate[]) => JSON.stringify(candidates.map(item => [
       item.name, item.description, item.metadata,
     ]))
-    const removePreparation = ctx.on('agent/pre-step', async ({ agent, signal }, next) => {
-      const current = fingerprint(await available(agent, signalFor(signal)))
+    const prepared = new WeakMap<Agent, { epoch: number; items: SkillCandidate[]; signal: AbortSignal; task: string }>()
+    const known = new WeakMap<object, Agent>()
+    const removeProblem = ctx.on('skills/load-problem', ({ scope, name }) => {
+      const problem = problems.get(scope)
+      return problem && (!problem.name || problem.name === name) ? problem.guidance : undefined
+    })
+    control.signal.addEventListener('abort', removeProblem, { once: true })
+    const removeAccess = ctx.on('skills/task-access', ({ scope }) => {
+      const agent = ctx.agents.currentInitiator() ?? known.get(scope)
+      if (!desktop || !agent || agent !== scope || callBotOf(ctx, agent.id)) return
+      const epoch = generation
+      let owner: MuseConsoleClient | undefined
+      // A page grants no access itself. Check each opaque source with the live login, including on selection.
+      return async (from, signal) => {
+        if (epoch !== generation) throw new MuseConsoleError('sign-in-required')
+        if (from.providers && !from.providers.includes(provider)) return false
+        const deadline = AbortSignal.any([signalFor(signal), AbortSignal.timeout(config.requestTimeoutMs)])
+        const reader = await desktop.open(undefined, deadline)
+        owner ??= reader.account
+        if (epoch !== generation || !owner.sameLogin(reader.account)) throw new MuseConsoleError('sign-in-required')
+        const origin = originAnswer.parse(await reader.account.knowledgeMcp('company_knowledge_search', {
+          skills: true, source: 'company-methods', task_ref: taskId(from.id, from.start), doc_from: 0,
+        }))
+        deadline.throwIfAborted()
+        if (epoch !== generation) throw new MuseConsoleError('sign-in-required')
+        if (origin.sources.some(source => source.unavailable)) throw new MuseConsoleError('unavailable')
+        return origin.taskBound
+      }
+    })
+    control.signal.addEventListener('abort', removeAccess, { once: true })
+    // A prepared directory and the registry's collected directory are independent caches. Authorize
+    // both, even between model steps that share a signal. An older gateway may require a fresh list.
+    const currentOwner = (owner: DirectoryOwner | undefined, agent: Agent | undefined, account: MuseConsoleClient) =>
+      owner !== undefined && owner.epoch === generation && owner.task === taskOf(agent) && owner.account.sameLogin(account)
+    const reusable = async (agent: Agent | undefined, candidates: readonly SkillCandidate[], signal: AbortSignal) => {
+      if (!desktop || callBotOf(ctx, agent?.id)) return !candidates.some(item => owners.has(item))
+      const owner = candidates[0] && owners.get(candidates[0])
+      if (!owner || owner.epoch !== generation || owner.task !== taskOf(agent)) return false
+      try {
+        const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)])
+        const account = await client.forDesktop(deadline)
+        if (!currentOwner(owner, agent, account)) return false
+        const valid = await account.revalidateKnowledgeMember(owner.catalogEpoch)
+        deadline.throwIfAborted()
+        return valid && currentOwner(owner, agent, account)
+      } catch (error) {
+        if (signal.aborted) throw signal.reason
+        if (owner.epoch === generation) {
+          if (agent) {
+            prepared.delete(agent)
+            problems.set(agent, { guidance: loadProblem(error) })
+          }
+          unavailable.set(agent ?? client, Date.now() + Math.max(1, config.retryMs))
+          report(error instanceof MuseConsoleError ? error.code : 'unavailable')
+        }
+        return false
+      }
+    }
+    const removePreparation = ctx.on('agent/pre-step', async ({ agent, signal, step }, next) => {
+      known.set(agent, agent)
+      const epoch = generation
+      const task = desktop?.taskOf(agent)
+      const earlier = prepared.get(agent)
+      // Internal model steps in the same turn can share summaries. Every body and reference still reaches the server.
+      if (step > 1 && earlier?.epoch === epoch && earlier.signal === signal && earlier.task === task
+        && await reusable(agent, earlier.items, signalFor(signal))) return next()
+      prepared.delete(agent)
+      const items = await available(agent, signalFor(signal))
+      if (epoch !== generation || task !== taskOf(agent)) return next()
+      const current = fingerprint(items)
       const previous = fingerprints.get(agent)
       fingerprints.set(agent, current)
+      if (task && items.length) prepared.set(agent, { epoch, items, signal, task })
+      else prepared.delete(agent)
       if (previous !== undefined && previous !== current) control.invalidate()
       return next()
     })
     control.signal.addEventListener('abort', removePreparation, { once: true })
     return {
       name: provider,
+      ...desktop ? { validateCache: (options, items) => reusable(ctx.agents.currentInitiator(), items, signalFor(options.signal)) } : {},
       async list(options) {
         const agent = ctx.agents.currentInitiator()
+        const recent = agent && prepared.get(agent)
+        if (agent && recent && recent.epoch === generation && recent.signal === options.signal && !recent.signal.aborted
+          && recent.task === desktop?.taskOf(agent) && await reusable(agent, recent.items, signalFor(options.signal))) return recent.items
         const candidates = await available(agent, signalFor(options.signal))
         if (agent !== undefined) fingerprints.set(agent, fingerprint(candidates))
         return candidates
@@ -136,28 +296,65 @@ export function mountMuseKnowledgeSkills(ctx: Context, client: MuseConsoleClient
         const target = locator.parse(candidate.locator)
         const signal = signalFor(options.signal)
         const agent = ctx.agents.currentInitiator()
+        const epoch = generation
+        const owner = owners.get(candidate)
         let from = 0, text = ''
+        let proof: { chars: unknown; digest: unknown } | undefined
         try {
+          const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)])
+          const reader = await open(agent, deadline)
+          if (reader.mcp !== target.mcp || reader.mcp && !currentOwner(owner, agent, reader.account)) throw new MuseConsoleError('conflict')
+          const links = new Map<string, CompanyLink>()
           for (let count = 0; count < config.maxPages; count += 1) {
-            const result = bodyAnswer.parse(await read('knowledge.read', { page: target.id, from }, agent,
-              AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)]))).result
-            if (result.id !== target.id || result.skill !== target.name || result.sha256 !== target.sha256) {
+            const args = { page: target.id, from }
+            const remote = reader.mcp ? await reader.account.knowledgeMcp('company_knowledge_read', {
+              ...args, expected_sha256: target.sha256, expected_skill: target.name,
+              ...target.release ? { task_ref: reader.task, expected_release: target.release,
+                ...reader.resume ? { resume_from_task: reader.resume } : {} } : {},
+            }) : undefined
+            const input = remote ? { version: 2, do: 'knowledge.read', result: remote }
+              : await reader.account.ability('knowledge.read', { ...args, audience: 'company' }, { bot: callBotOf(ctx, agent?.id) }, deadline)
+            const result = bodyAnswer.parse(input).result
+            if (epoch !== generation || reader.mcp && !currentOwner(owner, agent, reader.account)
+              || result.id !== target.id || result.skill !== target.name
+              || result.source !== target.source || result.sha256 !== target.sha256) {
               throw new MuseConsoleError('invalid-response')
             }
+            if (remote && desktop) {
+              const references = desktop.links(remote, target.release, reader.task, from, text)
+              proof ??= { chars: remote.bodyChars, digest: remote.bodySha256 }
+              if (proof.chars !== remote.bodyChars || proof.digest !== remote.bodySha256) throw new MuseConsoleError('invalid-response')
+              if (typeof proof.chars === 'number' && proof.chars > config.maxChars) {
+                throw new MuseConsoleError('invalid-response', 'knowledge_too_long')
+              }
+              for (const link of references) {
+                if (links.has(link.id) && links.get(link.id)?.sha256 !== link.sha256) throw new MuseConsoleError('conflict')
+                links.set(link.id, link)
+              }
+            }
             text += result.body
-            if (text.length > config.maxChars) throw new MuseConsoleError('invalid-response')
+            if (text.length > config.maxChars) throw new MuseConsoleError('invalid-response', 'knowledge_too_long')
             if (result.more === null) {
               if (!text.trim()) throw new MuseConsoleError('invalid-response')
+              const files = [...links.values()]
+              if (agent) problems.delete(agent)
+              desktop?.remember(agent, reader, files, target.release)
+              const edition = target.release ? ` Release ${target.release}.` : ''
+              const refs = files.map(link => `\n${link.target} → muse_kb(do="read", page="${link.id}")`).join('')
               return { ...candidate, content: text, resourceBase: { kind: 'opaque',
-                description: `Company knowledge page ${result.id}; SHA-256 ${result.sha256}. Read related pages with muse_kb.` },
-              metadata: { knowledge: { id: result.id, sha256: result.sha256, updated: result.updated } } }
+                description: `Company knowledge page ${result.id}; SHA-256 ${result.sha256}.${edition} Read related pages with muse_kb.${refs}` } }
             }
             if (result.more !== from + result.body.length || result.more <= from) throw new MuseConsoleError('invalid-response')
             from = result.more
           }
-          throw new MuseConsoleError('invalid-response')
+          throw new MuseConsoleError('invalid-response', 'knowledge_page_limit')
         } catch (error) {
           if (signal.aborted) throw signal.reason
+          if (generation !== epoch) return undefined
+          if (agent) {
+            prepared.delete(agent)
+            problems.set(agent, { name: candidate.name, guidance: loadProblem(error) })
+          }
           report(error instanceof MuseConsoleError ? error.code : 'unavailable')
           control.invalidate()
           return undefined

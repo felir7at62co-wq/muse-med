@@ -40,6 +40,7 @@ async function fixture(approval = true) {
     entry('usage.person', 'read'), entry('records.save', 'read'), entry('knowledge.links', 'read'),
     entry('scripts.finalize', 'change'), entry('feedback.handle', 'change'), entry('data.reserve.add', 'change'),
     entry('knowledge.suggest', 'change', { confirm: 'card' }),
+    entry('scripts.lineage', 'change', { confirm: 'card' }),
     ...['scripts.claim', 'scripts.release', 'scripts.assign'].map(name => entry(name, 'change', { detachedClaim: true })),
     entry('tasks.list', 'read'), entry('projects.add', 'change'), entry('scripts.hand_in', 'change'),
     entry('people.list', 'read', { available: false }), entry('data.settings', 'change', { available: false }),
@@ -106,7 +107,7 @@ it('intersects the offer before advertising, reading or changing anything, inclu
   const list = await read('abilities')
   expect((list.abilities as MuseConsoleAbility[]).map(item => item.name)).toEqual([
     'usage.person', 'records.save', 'knowledge.links', 'scripts.finalize', 'feedback.handle', 'data.reserve.add',
-    'knowledge.suggest', 'scripts.claim', 'scripts.release', 'scripts.assign',
+    'scripts.lineage', 'scripts.claim', 'scripts.release', 'scripts.assign',
   ])
   expect(list.abilities).toContainEqual(expect.objectContaining({ name: 'scripts.finalize', confirm: 'once' }))
   expect(list.abilities).toContainEqual(expect.objectContaining({ name: 'feedback.handle', confirm: 'when-replying-or-archiving' }))
@@ -115,7 +116,7 @@ it('intersects the offer before advertising, reading or changing anything, inclu
   expect(await read('usage.person')).toMatchObject({ state: 'done', result: { result: { subject: 'private-result' } } })
   paths.length = 0
   for (const action of ['tasks.list', 'scripts.save', 'unknown', 'scripts.finalize']) expect(await read(action)).toMatchObject({ state: 'refused' })
-  for (const action of ['projects.add', 'scripts.hand_in', 'usage.overview', 'unknown']) expect(await write(action)).toMatchObject({ state: 'unavailable' })
+  for (const action of ['projects.add', 'scripts.hand_in', 'knowledge.suggest', 'usage.overview', 'unknown']) expect(await write(action)).toMatchObject({ state: 'unavailable' })
   expect(paths).toEqual([])
   expect(await write('data.settings')).toMatchObject({ state: 'unavailable' })
   expect(await read('people.list')).toMatchObject({ state: 'refused' })
@@ -150,7 +151,9 @@ it('keeps stricter server requirements and distinguishes internal feedback updat
   for (const args of [{ status: 'read' }, { reply: '答复' }, { archive: true }]) {
     expect(await write('feedback.handle', args)).toMatchObject({ state: 'done' })
   }
-  expect(await write('knowledge.suggest')).toMatchObject({ confirmed: 'allowed-once' })
+  expect(await write('knowledge.suggest')).toMatchObject({ state: 'unavailable' })
+  expect(ask).toHaveBeenCalledTimes(2)
+  expect(await write('scripts.lineage')).toMatchObject({ confirmed: 'allowed-once' })
   expect(ask).toHaveBeenCalledTimes(3)
   plan.ownerOnly = true
   expect(await write('data.reserve.add')).toMatchObject({ confirmed: 'allowed-once' })

@@ -1,4 +1,4 @@
-/** Built Desktop Host, real Bot composition, and synthetic loopback device authorization. */
+/** Built native-session Host, loopback device authorization, and optional company knowledge discovery. */
 import { createServer, type Server } from 'node:http'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -42,7 +42,12 @@ it.skipIf(!existsSync(join(artifacts, 'ds-bot-0.4.2.tgz'))).each(['fresh', 'stal
       createAccountServer({ httpServer: server, store, publicOrigin: origin, environment: 'development',
         cookieName: '__Host-muse-dev', devOnlyAdmin: false })
       let staleCookieSent = false
-      server.on('request', (request) => { if (request.headers.cookie?.includes('stale-fixture')) staleCookieSent = true })
+      let catalogReads = 0
+      server.on('request', (request) => {
+        if (request.headers.cookie?.includes('stale-fixture')) staleCookieSent = true
+        if (request.url === '/api/muse/desktop/knowledge/mcp' && request.method === 'POST' &&
+            request.headers['mcp-name'] === 'company_knowledge_search' && request.headers['x-muse-account-token']) catalogReads++
+      })
       const project = prepareDevelopmentProject({
         repositoryRoot: repository, communityArtifactsDir: artifacts, projectDir: join(root, 'project'),
         cliDir: join(repository, 'apps/cli'), hostDir: join(repository, 'apps/desktop-host'),
@@ -97,13 +102,24 @@ it.skipIf(!existsSync(join(artifacts, 'ds-bot-0.4.2.tgz'))).each(['fresh', 'stal
         return answer.result.value
       }
       let client = await boot()
+      // This gateway has no company knowledge source. A failed discovery must leave native skills usable.
+      const checkSession = async (signedIn: boolean) => {
+        const before = catalogReads
+        const { sessionId } = await rpc<{ sessionId: string }>(client, 'session/create', { request: { cwd: project } })
+        const { skills } = await rpc<{ skills: { name: string; description: string }[] }>(client, 'skills/list', { request: { sessionId } })
+        expect(skills.length).toBeGreaterThan(0)
+        expect(new Set(skills.map(skill => skill.name)).size).toBe(skills.length)
+        expect(skills.some(skill => skill.description.includes('公司知识页 '))).toBe(false)
+        if (signedIn) expect(catalogReads).toBeGreaterThan(before)
+        else expect(catalogReads).toBe(before)
+      }
       expect(await rpc(client, 'museAccount/status', { request: { verify: true } })).toMatchObject({ state: 'signed-out' })
       if (homeState === 'stale') expect(readFileSync(join(home, 'muse-account/session.json'), 'utf8')).toBe(oldSession)
-      const bot = await rpc<{ ok: boolean; value: { bots: { name: string }[] } }>(client, 'dsBot/call', {
+      await expect(rpc(client, 'dsBot/call', {
         endpoint: 'state', payload: { avatars: 'ref', locale: 'zh-CN' },
-      })
-      expect(bot.ok).toBe(true)
-      expect(bot.value.bots.some(item => item.name === 'Muse')).toBe(true)
+      })).rejects.toThrow('Desktop Host returned HTTP 404 for dsBot/call')
+      await checkSession(false)
+      expect(catalogReads).toBe(0)
       const attempt = await rpc<{ id: string; authorizeUrl: string }>(client, 'museAccount/startBrowserLogin', {})
       expect(attempt.authorizeUrl).toBe(`${origin}/desktop-login?attempt=${attempt.id}`)
       const signIn = await fetch(origin + '/login', { method: 'POST', redirect: 'manual', headers: { origin },
@@ -122,10 +138,16 @@ it.skipIf(!existsSync(join(artifacts, 'ds-bot-0.4.2.tgz'))).each(['fresh', 'stal
       expect(stored.cookie).not.toBe(browserCookie)
       expect(readFileSync(officialFixture, 'utf8')).toBe(oldSession)
       expect(staleCookieSent).toBe(false)
+      await checkSession(true)
       await host!.stop()
       client = await boot()
       const restored = await rpc<{ state: string; username: string; verified: boolean }>(client, 'museAccount/status', { request: { verify: true } })
       expect(restored).toMatchObject({ state: 'signed-in', username: 'dev-review', verified: true })
+      await checkSession(true)
+      expect(await rpc(client, 'museAccount/logout', {})).toMatchObject({ state: 'signed-out' })
+      await checkSession(false)
+      expect(staleCookieSent).toBe(false)
+      expect(readFileSync(officialFixture, 'utf8')).toBe(oldSession)
     } finally {
       await host?.stop()
       if (server !== undefined) {

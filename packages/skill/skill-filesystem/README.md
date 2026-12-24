@@ -81,7 +81,8 @@ Load the plugin alongside the skill registry; it requires `ctx.skills`.
 | `watchReadyTimeoutMs` | `10000` | Deadline for each existing-root watcher to become ready |
 | `discoveryTimeoutMs` | `30000` | Deadline for one complete discovery, including root lookup, watching, and reads |
 | `bundledSkillDir` | — | Bundled skill root scanned at rank 600 when configured |
-| `excludedBundledSkills` | `[]` | Names to skip in the bundled root. Project, custom and user roots may supply skills with the same names. |
+| `additionalBundledSkillDirs` | `[]` | Extra host bundles at rank 600, scanned in order before `bundledSkillDir`. A matching path in `customSkillDirs` is ignored. |
+| `excludedBundledSkills` | `[]` | Names to skip in all bundled roots. Project, custom and user roots may supply skills with the same names. |
 
 `watchStrategy` chooses how an existing root is watched: `auto` (default) opens one native recursive handle per root on macOS and Chokidar elsewhere; `chokidar` and `recursive` force one or the other. The remaining `watch*` fields tune that watching — polling, stability window, interval, project cap, and symlink following. The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-skill-filesystem) is the exhaustive source for every field.
 

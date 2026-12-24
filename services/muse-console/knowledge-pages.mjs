@@ -33,9 +33,9 @@
  * read that owner page too, so a Bot's note that copies one is not passed on to others; each page lists them in `copies`.
  * Which way the text went is not known: an owner page that quotes a company page holds the company page as well.
  */
-import {readdirSync,readFileSync,lstatSync,existsSync,openSync,closeSync,fstatSync,constants} from 'node:fs';
+import {readdirSync,readFileSync,lstatSync,realpathSync,existsSync,openSync,closeSync,fstatSync,constants} from 'node:fs';
 import {execFileSync} from 'node:child_process';
-import {join,isAbsolute,posix} from 'node:path';
+import {join,isAbsolute,posix,relative,resolve,dirname,basename,sep} from 'node:path';
 import {createHash} from 'node:crypto';
 import {inDepartments,manages} from './access.mjs';
 import {foldText,indexRuns,sharedRuns} from './shared-runs.mjs';
@@ -251,7 +251,32 @@ function fileStateAt(path){
  try{return fileState(lstatSync(path));}
  catch(error){if(READ_FAILURES.has(error?.code))return null;throw error;}
 }
-const sourceState=source=>['','.git','.projection.json'].map(path=>fileStateAt(join(source.path,path))).join('|');
+/**
+ * Keep ordinary sources disjoint from the version store. The terminal directory may not
+ * exist yet during startup, so resolve its nearest existing ancestor and recheck on use.
+ * @param {object} source Index source with an optional operator-only release boundary.
+ * @returns {boolean} True when the source cannot enumerate the release tree or any part of it.
+ */
+export function separateSource(source){
+ if(!source.excludedStore)return true;
+ const unavailable=[];
+ let probe=resolve(source.path);
+ for(;;){
+  try{
+   const path=join(realpathSync(probe),...unavailable);
+   const outside=(a,b)=>{
+    const rel=relative(a,b);
+    return rel==='..'||rel.startsWith('..'+sep)||isAbsolute(rel);
+   };
+   return outside(path,source.excludedStore)&&outside(source.excludedStore,path);
+  }catch(error){
+   if(error?.code!=='ENOENT'||dirname(probe)===probe)return false;
+   unavailable.unshift(basename(probe));probe=dirname(probe);
+  }
+ }
+}
+
+const sourceState=source=>['','.git','.projection.json',...source.hashes?['../manifest.json']:[]].map(path=>fileStateAt(join(source.path,path))).join('|');
 
 function readSource(source,{maxBytes}){
  const pages=[],stamps=new Map(),skipped={hidden:0,link:0,other:0,large:0,unreadable:0,more:0};
@@ -276,7 +301,7 @@ function readSource(source,{maxBytes}){
    try{
     const stat=lstatSync(file);
     stamps.set(path,fileState(stat));
-    if(!stat.isFile()){skipped.link++;continue;}
+    if(!stat.isFile()||source.hashes&&stat.nlink!==1){skipped.link++;continue;}
     if(stat.size>maxBytes){skipped.large++;continue;}
     const fd=openSync(file,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
     try{
@@ -293,7 +318,16 @@ function readSource(source,{maxBytes}){
   }
   return true;
  };
+ if(source.hashes){
+  const control=join(source.path,'..','manifest.json'),stat=lstatSync(control);
+  if(!stat.isFile()||stat.nlink!==1||stat.size>1024*1024
+   ||createHash('sha256').update(readFileSync(control)).digest('hex')!==source.manifestHash)return {error:'RELEASE_MISMATCH'};
+ }
  if(!walk(source.path,'',0))return {error:'ENOTDIR'};
+ // Immutable releases are all-or-nothing, including files not named in the search.
+ if(source.hashes&&(pages.length!==source.hashes.size||Object.values(skipped).some(Boolean)
+   ||pages.some(p=>p.privacy!=='company'||p.departments.length||p.sha256!==source.hashes.get(p.path)
+    ||p.path.endsWith('/SKILL.md')&&p.skill!==p.path.split('/')[1])))return {error:'RELEASE_MISMATCH'};
  return {pages,skipped,stamps};
 }
 
@@ -444,18 +478,18 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
   const value=new Map();
   let refreshed=cached===null;
   for(const source of sources){
-   const previous=cached?.entries.get(source.id),signal=sourceState(source);
+   const previous=cached?.entries.get(source.id),allowed=separateSource(source),signal=allowed?sourceState(source):'reserved';
    const unavailable=error=>({source,pages:[],byPath:new Map(),skipped:null,stamps:new Map(),manifest:null,error,signal,at:now()});
-   if(previous&&now()-previous.at<ttlMs&&previous.signal===signal
-     &&(!listing||!changedPaths(source,previous))
+   if(allowed&&previous&&now()-previous.at<ttlMs&&previous.signal===signal
+     &&(!listing&&!source.hashes||!changedPaths(source,previous))
      &&(target?.source!==source.id||!changedPaths(source,previous,target.path))){value.set(source.id,previous);continue;}
    refreshed=true;
    try{
-    const loaded=readSource(source,{maxBytes});
+    const loaded=allowed?readSource(source,{maxBytes}):{error:'RESERVED'};
     if(loaded.error)value.set(source.id,unavailable(loaded.error));
     else{
      const {pages,skipped,stamps}=loaded,authors=authorsOf(source),manifest=manifestOf(source.path);
-     if(sourceState(source)!==signal)value.set(source.id,unavailable('EAGAIN'));
+     if(!separateSource(source)||sourceState(source)!==signal)value.set(source.id,unavailable('EAGAIN'));
      else{
       if(authors)for(const page of pages)page.author??=authors.get(page.path)??null;
       value.set(source.id,{source,pages,byPath:new Map(pages.map(page=>[page.path,page])),skipped,stamps,manifest,error:null,signal,at:now()});
@@ -483,6 +517,18 @@ export function createKnowledgePages({sources,now=Date.now,ttlMs=60_000,maxBytes
  return {
   /** @returns {ReadonlyArray<object>} The configured sources. */
   sources:()=>sources,
+  /**
+   * Evaluate archived company pages against the live owner's copy index, including
+   * guards for previously seen private originals that have since disappeared.
+   * @param {object[]} candidates Pages from a retained release.
+   * @returns {Set<string>} Page ids that cannot be returned to a company-wide reader.
+   */
+  restrictedCopies(candidates){
+   const entries=read({listing:true}).entries;
+   const owners=[...entries.values()].flatMap(entry=>[...entry.guardPages??[],...entry.pages.filter(p=>p.privacy==='owner')]);
+   const matches=ownerCopies([...owners,...candidates]);
+   return new Set(candidates.filter(p=>matches.has(p.id)).map(p=>p.id));
+  },
   /**
    * Pages a viewer may read, in source order and then by path.
    * @param {{scope:object,org:object|null,source?:string}} viewer Scope, organization copy and an optional source id.

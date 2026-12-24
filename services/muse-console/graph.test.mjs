@@ -40,12 +40,13 @@ test('dramas: one node per title, who is on it, its project and characters, the 
  assert.equal(find(graph,'task:4').late,undefined,'not due yet');
 });
 
-test('Bots hang off their person and are 在做 the projects they named; skills belong to the company; nothing else is invented',()=>{
+test('Bots hang off their person and are 在做 the projects they named; archived catalog entries stay out',()=>{
  const graph=buildGraph({base:'/console',people,projects:[{name:'闪婚后',members:[]}],bots:[{account:'u2',name:'剧本助手',projects:['闪婚后']},{account:'nobody',name:'孤儿'}],
   skills:[{id:'novel-to-script',name:'小说转剧本',category:'剧本'}]});
  assert.ok(linked(graph,'person:u2','bot:u2:剧本助手','有'));assert.ok(linked(graph,'bot:u2:剧本助手','project:闪婚后','在做'));
  assert.equal(graph.counts.bot,1,'a Bot of someone not in the company is left out');
- assert.ok(linked(graph,'company','skill:novel-to-script','有'));
+ assert.equal(graph.counts.skill,undefined);
+ assert.ok(graph.nodes.every(item=>item.kind!=='skill'&&item.href!=='/console/skills'));
  const empty=buildGraph({base:'/console',people:[]});
  assert.deepEqual(empty.nodes.map(node=>node.kind),['company']);assert.equal(empty.edges.length,0);
 });

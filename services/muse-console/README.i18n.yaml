@@ -3,8 +3,8 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write services/muse-console/README.md
 /:
-  en: 62a418d91fe8c6d3
-  zh: 0aa5acbd5df20aa9
+  en: 7852590e369c14e0
+  zh: 03fab27dda19af4a
 /muse-console:
   en: 246f2e81bcaccf35
   zh: b6916c0bb2f7f5ef
@@ -12,8 +12,8 @@
   en: 232ed9166042824d
   zh: 363e1cf8cea5992b
 /muse-console/pages:
-  en: 5df7abb35cdf4deb
-  zh: 5b157f4b394296a1
+  en: 5342ef0857023c5a
+  zh: 4a42c0c3fb4d57d8
 /muse-console/pages/novel-access:
   en: ced82cb6846c0721
   zh: f980aabfee0a7114
@@ -21,8 +21,8 @@
   en: 6928bb544ac79227
   zh: d70a5fe533027f1c
 /muse-console/roles:
-  en: e1a2ab40a01b6819
-  zh: 32b1246d85651592
+  en: f0af8b59760e7211
+  zh: fce912b03b31085c
 /muse-console/stopped-accounts:
   en: b0afdbd5967eab8d
   zh: f30b2a7a931ae0ce
@@ -33,8 +33,8 @@
   en: 9d26806cc6c37f7a
   zh: 7211e319b5a8f918
 /muse-console/muse-interface/approved-company-methods:
-  en: e2bebc9acea23f16
-  zh: d388d1b8cf851f9d
+  en: d5eada93e02037ff
+  zh: abe1a827da26d074
 /muse-console/muse-interface/the-inbox-command-on-one-person-s-own-computer:
   en: 6af42ce18e55a068
   zh: bf79b53e7dae1e00
@@ -45,14 +45,14 @@
   en: 3214a5d70e1fafb4
   zh: 7dfe19016edae2bd
 /muse-console/configuration:
-  en: ec3d656af4abc34f
-  zh: 9468d2744e843524
+  en: b2cfbd9304042106
+  zh: fa30067f414f424f
 /muse-console/android-download:
   en: 24917c9884d454f6
   zh: 7e5ee13f5f5aaa48
 /muse-console/deployment:
-  en: 92e8e55dfabcf316
-  zh: 5398340912e0774b
+  en: 0aecf7d1cf4ba5f9
+  zh: 2c7df76d78fee744
 /muse-console/tests:
   en: e20caec52ec868a5
   zh: 3dbd00e759cfd56d

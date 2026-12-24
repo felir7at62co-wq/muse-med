@@ -17,8 +17,8 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { z as zod } from 'zod'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import { freezeMessage } from '@deepseek-ai/dsh-llm'
-import type { ContextSnapshotSection, MessageSource, UserMessage } from '@deepseek-ai/dsh-llm'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
+import { isRuntimeContext, snapshotSectionsOf, withSnapshotSections } from './runtime-snapshot.ts'
 import { isReplacementSurfaceEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition, ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -295,18 +295,6 @@ const snapshotNodesSchema = zod.object({
 })
 type SnapshotNodes = zod.infer<typeof snapshotNodesSchema>
 
-/** Whether a message comes from the agent loop's runtime context, under any form. */
-function isRuntimeContext(source: MessageSource): boolean {
-  // The agent loop's published declarations omit the module that declares this kind, so it is compared as text.
-  const kind: string = source.kind
-  return kind === 'runtime-context'
-}
-
-/** The contributions of a runtime-context snapshot; undefined for any other source or form. */
-function snapshotSectionsOf(source: MessageSource): readonly ContextSnapshotSection[] | undefined {
-  return isRuntimeContext(source) && 'form' in source && source.form === 'snapshot' ? source.sections : undefined
-}
-
 /**
  * The snapshots one session still carries. A replacement that cites a tracked snapshot removes it;
  * a replacement that is itself a snapshot is tracked again under its own sequence. The state grows
@@ -327,35 +315,6 @@ const snapshotNodesProjection = {
     return kept.length === state.nodes.length ? state : { nodes: kept }
   },
 } satisfies ProjectionDefinition<'museMachineSnapshots', SnapshotNodes>
-
-/** The closing tag the agent loop puts after a snapshot's sections. */
-const SNAPSHOT_END = '\n</system-reminder>'
-
-/** The agent loop's escaping of closing tags inside a snapshot's joined sections. */
-function snapshotBody(sections: readonly ContextSnapshotSection[]): string {
-  return sections.map(section => section.text).join('\n\n').replace(/<\/system-reminder\s*>/giu, tag => `<\\${tag.slice(1)}`)
-}
-
-/**
- * Copy a recorded snapshot with another machine description, keeping its wording, its other
- * sections and its identity.
- * @param message - The snapshot as the model receives it.
- * @param machine - The description to put in place of the recorded one.
- * @returns the replacement, or undefined when the message is not a snapshot framed as the agent loop frames one.
- */
-function withMachineContext(message: UserMessage, machine: string): UserMessage | undefined {
-  const [block] = message.content
-  const recordedSections = snapshotSectionsOf(message.source)
-  if (message.content.length !== 1 || block?.type !== 'text' || recordedSections === undefined) return undefined
-  const recorded = `${snapshotBody(recordedSections)}${SNAPSHOT_END}`
-  if (!block.text.endsWith(recorded)) return undefined
-  const sections = recordedSections.map(section => section.name === MACHINE_CONTEXT ? { name: section.name, text: machine } : section)
-  return freezeMessage({
-    ...message,
-    content: [{ ...block, text: `${block.text.slice(0, -recorded.length)}${snapshotBody(sections)}${SNAPSHOT_END}` }],
-    source: { ...message.source, sections },
-  })
-}
 
 /**
  * Replace earlier snapshots whose machine description reports more than the current configuration.
@@ -388,7 +347,8 @@ function replaceDisallowedSnapshots(ctx: Context, session: Session, nodes: Snaps
     if (!redact && node !== latest) continue
     const message = messages.get(node.id)
     if (message === undefined) throw new Error(`runtime-context snapshot at seq ${String(node.seq)} is not in the derived history`)
-    const replacement = redact ? withMachineContext(message, current) : message
+    const replacement = redact ? withSnapshotSections(message, sections =>
+      sections.map(section => section.name === MACHINE_CONTEXT ? { name: section.name, text: current } : section)) : message
     if (replacement === undefined) throw new Error(`runtime-context snapshot at seq ${String(node.seq)} is not framed as a snapshot`)
     const seq = SessionSeq(node.seq)
     session.append('compaction/prune', {

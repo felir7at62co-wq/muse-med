@@ -1,11 +1,14 @@
 /** Native provider behavior with a typed console wire fixture; real Markdown parsing is covered by the console lane. */
 import { Context } from '@deepseek-ai/cordis'
-import SkillRegistry from '@deepseek-ai/dsh-skill'
+import SkillRegistry, { renderSkillContent } from '@deepseek-ai/dsh-skill'
+import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
+import { createHash } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { agentEvents } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, agentEvents } from '@deepseek-ai/dsh-agent'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { createScope } from '@deepseek-ai/dsh-scope'
@@ -13,6 +16,8 @@ import { expect, it, onTestFinished, vi } from 'vitest'
 import { MuseConsoleClient, MuseConsoleError } from '../src/console.ts'
 import type { MuseCallLabels } from '../src/call-labels.ts'
 import { KnowledgeSkillsConfig, mountMuseKnowledgeSkills } from '../src/knowledge-skills.ts'
+import { desktopKnowledge, taskId } from '../src/knowledge-desktop.ts'
+import { KNOWLEDGE_TOOL, mountMuseKnowledgeTool } from '../src/knowledge-tool.ts'
 
 const settings = { rank: 550, maxPages: 20, maxChars: 20_000, requestTimeoutMs: 1000, retryMs: 0 }
 const method = { id: 'doc-fixture', title: 'Adaptation', source: 'company', path: 'methods/adapt.md',
@@ -342,4 +347,370 @@ it('rejects a complete body whose first version differs from the advertised nati
   await list()
   client.reply = name => name === 'knowledge.list' ? directory([method]) : body('Unadvertised revision.', null, '2'.repeat(64))
   expect(await get()).toBeUndefined()
+})
+
+const release = 'e'.repeat(64)
+const desktopMethod = { ...method, source: 'company-methods', path: 'methods/adaptation/SKILL.md' }
+const reference = { source: desktopMethod.source, id: 'doc-writing-guide', target: 'references/guide.md',
+  path: 'methods/adaptation/references/guide.md', sha256: 'b'.repeat(64) }
+const digest = (text: string) => createHash('sha256').update(text).digest('hex')
+
+/** Only the sign-in and MCP transport are synthetic. Inherited ability calls record any legacy fallback. */
+class DesktopConsole extends ConsoleFixture {
+  sessionPresent = true
+  probes = 0
+  searches: Record<string, unknown>[] = []
+  reads: Record<string, unknown>[] = []
+  readChanges: Record<string, unknown> = {}
+  secondPage?: Record<string, unknown>
+  searchPage?: Record<string, unknown>
+  membership: boolean | MuseConsoleError = true
+  validations = 0
+  pageSize?: number
+  corrupt: Record<string, unknown> = {}
+
+  override async forDesktop(signal: AbortSignal): Promise<MuseConsoleClient> {
+    signal.throwIfAborted()
+    if (!this.sessionPresent) throw new MuseConsoleError('sign-in-required')
+    return this
+  }
+
+  override sameLogin(other: MuseConsoleClient): boolean { return this === other }
+
+  override async revalidateKnowledgeMember(): Promise<boolean> {
+    this.validations++
+    if (this.membership instanceof MuseConsoleError) throw this.membership
+    return this.membership
+  }
+
+  override async hasDesktopKnowledge(): Promise<boolean> {
+    this.probes++
+    return true
+  }
+
+  override async knowledgeMcp(
+    name: Parameters<MuseConsoleClient['knowledgeMcp']>[0], args: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    if (name === 'company_knowledge_search') {
+      this.searches.push(args)
+      if (this.searchPage && args.source === desktopMethod.source) return this.searchPage
+      const first = args.doc_from === 0
+      return {
+        ...directory(first ? [{ ...desktopMethod, summary: this.summary }] : [], first && this.secondPage ? 1 : null).result,
+        skillRelease: release, taskBound: this.reads.length > 0, ...first ? {} : this.secondPage,
+      }
+    }
+    this.reads.push(args)
+    const result = {
+      audience: 'company', readOnly: true, more: null, skillRelease: release, taskBound: true,
+      ...args.page === reference.id ? { ...reference, body: 'Linked writing guide.', linkedDocs: [] }
+        : { ...desktopMethod, body: this.body, linkedDocs: [reference] },
+      ...this.readChanges,
+    }
+    const start = Number(args.from ?? 0)
+    const part = result.body.slice(start, this.pageSize ? start + this.pageSize : undefined)
+    const end = start + part.length
+    const more = end < result.body.length ? end : result.more
+    const refs = result.linkedDocs.map(item => [item.target, item.id, item.source, item.path, item.sha256])
+    return {
+      ...result, body: part, more, bodyChars: result.body.length, bodySha256: digest(result.body),
+      segmentSha256: digest(JSON.stringify([result.id, result.sha256, result.skillRelease, start, more, part, refs])),
+      ...this.corrupt,
+    }
+  }
+}
+
+/** A direct desktop Session has no Bot label. Keep its real projection, provider and knowledge tool together. */
+async function desktopSetup(overrides: Partial<typeof settings> = {}) {
+  const ctx = new Context()
+  const client = new DesktopConsole()
+  onTestFinished(async () => { await ctx.fiber.dispose(); client.dispose() })
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin(SkillRegistry)
+  const desktop = desktopKnowledge(ctx, client)
+  mountMuseKnowledgeSkills(ctx, client, KnowledgeSkillsConfig({ ...settings, ...overrides, desktopMcp: true }), desktop)
+  mountMuseKnowledgeTool(ctx, client, desktop)
+  const harness = await mountAgentLoopTestHarness(ctx)
+  const agent = await harness.create(SessionId('desktop-writer'))
+  const boundary: {
+    start: number
+    active: boolean
+    from?: { id: string; start: number; providers?: string[] }
+  } = { start: 0, active: false }
+  ctx.on('skills/task-boundary', ({ scope, id }) => scope === agent && id === agent.id ? boundary : undefined)
+  const run = <T>(action: () => Promise<T>) => ctx.agents.withInitiator(agent, action)
+  const signal = new AbortController().signal
+  const prepare = (step: number) => run(async () => agentEvents(ctx, agent).waterfall('agent/pre-step', {
+    modelSelection: { provider: 'fixture', model: 'fixture' }, messages: [], turn: 1, step, signal,
+  }, async () => ({ kind: 'enter' as const, messages: [] })))
+  const list = () => run(() => ctx.skills.list({ scope: agent, signal }))
+  const get = () => run(() => ctx.skills.get(method.skill, { scope: agent, signal }))
+  const read = (page: string) => executeToolFixture(ctx, { agent, name: KNOWLEDGE_TOOL,
+    callId: ToolCallId('read-reference'), signal, arguments: { do: 'read', page } })
+  const problem = () => ctx.bail(agentCarrier(agent), 'skills/load-problem', { scope: agent, name: method.skill })
+  const access = () => ctx.bail(agentCarrier(agent), 'skills/task-access', { scope: agent })
+  return { ctx, agent, client, desktop, signal, prepare, list, get, read, boundary, problem, access }
+}
+
+it('reuses the desktop directory within a turn but reads every body and linked page against the same task', async () => {
+  const { client, prepare, list, get, read } = await desktopSetup()
+  await prepare(1)
+  expect(await list()).toMatchObject([{ name: method.skill, source: 'company' }])
+  expect(client.reads).toHaveLength(0)
+  const skill = await get()
+  if (!skill) throw new Error('Missing desktop instructions')
+  const rendered = renderSkillContent(skill)
+  expect(rendered).toContain(client.body)
+  expect(rendered).toContain(`Release ${release}.`)
+  expect(rendered).toContain(`${reference.target} → muse_kb(do="read", page="${reference.id}")`)
+  await prepare(2)
+  expect((await get())?.content).toBe(client.body)
+  const page = rendered.match(/muse_kb\(do="read", page="([^"]+)"\)/u)?.[1]
+  if (!page) throw new Error('Missing model-visible attachment')
+  expect((await read(page)).value).toMatchObject({ state: 'done', result: { result: { body: 'Linked writing guide.' } } })
+  expect(client.searches).toHaveLength(1)
+  const task = client.searches[0]?.task_ref
+  expect(task).toMatch(/^[a-f0-9]{64}$/u)
+  const pinned = { task_ref: task, expected_release: release, from: 0 }
+  const instructions = { ...pinned, page: method.id, expected_skill: method.skill, expected_sha256: method.sha256 }
+  expect(client.reads).toEqual([instructions, instructions, { ...pinned, page, expected_sha256: reference.sha256 }])
+  expect(client.calls).toHaveLength(0)
+})
+
+for (const field of ['skillRelease', 'docsSha256', 'catalogEpoch']) {
+  it(`discards the first desktop directory page if the next page changes ${field}`, async () => {
+    const { client, list } = await desktopSetup()
+    client.secondPage = { [field]: 'c'.repeat(64) }
+    expect(await list()).toEqual([])
+    expect(client.searches).toHaveLength(2)
+    expect(client.searches[1]).toMatchObject({ doc_from: 1, task_ref: client.searches[0]?.task_ref,
+      expected_release: release, expected_docs_sha256: directory([]).result.docsSha256 })
+    expect(client.reads).toHaveLength(0)
+    expect(client.calls).toHaveLength(0)
+  })
+}
+
+for (const [field, value] of [['skillRelease', 'c'.repeat(64)], ['sha256', 'd'.repeat(64)], ['taskBound', false]] as const) {
+  it(`withholds a desktop skill with a mismatched ${field} and publishes no attachment`, async () => {
+    const { client, desktop, agent, signal, get } = await desktopSetup()
+    client.readChanges = { [field]: value }
+    expect(await get()).toBeUndefined()
+    expect(await desktop.reference(agent, reference.id, 0, signal)).toBeUndefined()
+    expect(client.reads).toHaveLength(1)
+    expect(client.calls).toHaveLength(0)
+  })
+
+  it(`refuses a linked page with a mismatched ${field} without retrying the legacy read`, async () => {
+    const { client, get, read } = await desktopSetup()
+    expect((await get())?.content).toBe(client.body)
+    client.readChanges = { [field]: value }
+    const result = await read(reference.id)
+    expect(result.value).toMatchObject({ state: 'failed', code: field === 'sha256' ? 'invalid-response' : 'conflict' })
+    expect(JSON.stringify(result.content)).not.toContain('Linked writing guide.')
+    expect(client.reads).toHaveLength(2)
+    expect(client.calls).toHaveLength(0)
+  })
+}
+
+it('clears the desktop directory, transport and attachment grants on sign-out before another preparation', async () => {
+  const { ctx, client, desktop, agent, signal, prepare, list, get } = await desktopSetup()
+  await prepare(1)
+  expect((await get())?.content).toBe(client.body)
+  expect(client.probes).toBe(1)
+  client.sessionPresent = false
+  ctx.emit('muse-account/session-changed')
+  expect(await desktop.reference(agent, reference.id, 0, signal)).toBeUndefined()
+  expect(await list()).toEqual([])
+  expect(await get()).toBeUndefined()
+  client.sessionPresent = true
+  client.summary = 'New sign-in method.'
+  ctx.emit('muse-account/session-changed')
+  await prepare(2)
+  expect((await list())[0]?.description).toContain(client.summary)
+  expect(client.probes).toBe(2)
+  expect(client.reads).toHaveLength(1)
+  expect(client.calls).toHaveLength(0)
+})
+
+it('uses the loader boundary and rejects stale references when the final active skill ends', async () => {
+  const { boundary, client, get, prepare, read } = await desktopSetup()
+  await prepare(1)
+  expect((await get())?.content).toBe(client.body)
+  boundary.active = true
+  await prepare(2)
+  expect(client.searches).toHaveLength(1)
+  expect((await read(reference.id)).value).toMatchObject({ state: 'done' })
+  boundary.active = false
+  boundary.start = 18
+  await prepare(3)
+  expect(client.searches).toHaveLength(2)
+  expect(client.searches[1]?.task_ref).not.toBe(client.searches[0]?.task_ref)
+  expect((await read(reference.id)).value).toMatchObject({ state: 'failed', code: 'conflict' })
+  expect(client.reads).toHaveLength(2)
+  expect(client.calls).toHaveLength(0)
+})
+
+const retainedPage = {
+  ...reference, id: 'doc-' + Buffer.from(reference.source + ':' + reference.path).toString('base64url'),
+}
+const previousRelease = 'a'.repeat(64)
+const referenceSearch = { audience: 'company', sources: [{ unavailable: false }], docsNext: null,
+  docs: [retainedPage], taskBound: true, skillRelease: previousRelease }
+
+it('reconstructs a missing reference after restart with the retained task digest, even for nested pages', async () => {
+  const { boundary, client, read } = await desktopSetup()
+  boundary.active = true
+  client.searchPage = referenceSearch
+  client.readChanges = { ...retainedPage, skillRelease: previousRelease, body: 'Original version.', linkedDocs: [] }
+  expect((await read(retainedPage.id)).value).toMatchObject({ state: 'done' })
+  expect(client.searches).toHaveLength(1)
+  const task = client.searches[0]?.task_ref
+  expect(task).toMatch(/^[0-9a-f]{64}$/u)
+  expect(client.searches[0]).toMatchObject({ q: retainedPage.path, source: retainedPage.source })
+  expect(client.reads[0]).toMatchObject({ page: retainedPage.id, task_ref: task,
+    expected_sha256: retainedPage.sha256, expected_release: previousRelease })
+  expect((await read(retainedPage.id)).value).toMatchObject({ state: 'done' })
+  expect(client.searches).toHaveLength(1)
+  expect(client.reads).toHaveLength(2)
+  expect(client.calls).toHaveLength(0)
+})
+
+for (const [reason, change] of [
+  ['task missing', { taskBound: false }], ['no such file', { docs: [] }], ['changed path', { docs: [{ ...retainedPage, path: 'other' }] }],
+  ['missing source', { sources: [{ unavailable: true }] }], ['repeating cursor', { docs: [], docsNext: 0 }],
+] as const) {
+  it('rejects a stale company attachment without an unversioned fallback: ' + reason, async () => {
+    const { boundary, client, read } = await desktopSetup()
+    boundary.active = true
+    client.searchPage = { ...referenceSearch, ...change }
+    expect((await read(retainedPage.id)).value).toMatchObject({ state: 'failed' })
+    expect(client.reads).toHaveLength(0)
+    expect(client.calls).toHaveLength(0)
+  })
+}
+
+it('carries the original task only while an explicit continuation is pending and its account binding is confirmed', async () => {
+  const { boundary, client, get, prepare } = await desktopSetup()
+  boundary.from = { id: 'earlier-session', start: 7 }
+  client.searchPage = { ...referenceSearch, skillRelease: release }
+  await prepare(1)
+  expect((await get())?.content).toBe(client.body)
+  const source = client.searches[0]?.task_ref
+  const task = client.searches[1]?.task_ref
+  expect(source).toMatch(/^[0-9a-f]{64}$/u)
+  expect(task).toMatch(/^[0-9a-f]{64}$/u)
+  expect(task).not.toBe(source)
+  expect(client.searches[1]).toMatchObject({ resume_from_task: source, task_ref: task })
+  expect(client.reads[0]).toMatchObject({ resume_from_task: source, task_ref: task, expected_release: release })
+  delete boundary.from
+  boundary.active = true
+  await prepare(2)
+  expect((await get())?.content).toBe(client.body)
+  expect(client.reads[1]?.task_ref).toBe(task)
+  expect(client.reads[1]).not.toHaveProperty('resume_from_task')
+  expect(client.calls).toHaveLength(0)
+})
+
+it('does not try to transfer a local-only task that lacks a prior company release', async () => {
+  const { boundary, client, get, prepare } = await desktopSetup()
+  boundary.from = { id: 'local-only-session', start: 0 }
+  client.searchPage = { ...referenceSearch, skillRelease: release, taskBound: false }
+  await prepare(1)
+  expect((await get())?.content).toBe(client.body)
+  expect(client.searches[1]).not.toHaveProperty('resume_from_task')
+  expect(client.reads[0]).not.toHaveProperty('resume_from_task')
+})
+
+it('rechecks a warm directory before returning it again and drops it on revocation without a fresh search', async () => {
+  const { client, prepare, list, get, problem } = await desktopSetup({ retryMs: 60_000 })
+  await prepare(1)
+  expect(await list()).toHaveLength(1)
+  const before = client.validations
+  client.membership = new MuseConsoleError('forbidden', 'untrusted upstream text')
+  expect(await list()).toEqual([])
+  expect(client.validations).toBeGreaterThan(before)
+  expect(await get()).toBeUndefined()
+  await prepare(2)
+  expect(await list()).toEqual([])
+  expect(client.searches).toHaveLength(1)
+  expect(client.reads).toHaveLength(0)
+  expect(problem()).toContain('权限')
+  expect(problem()).not.toContain('upstream')
+})
+
+it('discards summaries from an older gateway that has no live member probe', async () => {
+  const { client, list } = await desktopSetup()
+  expect(await list()).toHaveLength(1)
+  client.membership = false
+  client.summary = 'Updated method'
+  expect((await list())[0]?.description).toContain(client.summary)
+  expect(client.searches).toHaveLength(2)
+})
+
+it('authorizes source choices with the original task and makes a logout invalidate the running choice', async () => {
+  const { client, access, ctx, prepare, signal } = await desktopSetup()
+  await prepare(1)
+  const validate = access()
+  if (!validate) throw new Error('Missing access hook')
+  const from = { id: 'old', start: 28 }
+  const before = client.searches.length
+  expect(await validate({ ...from, providers: ['personal'] }, signal)).toBe(false)
+  expect(client.searches).toHaveLength(before)
+  client.searchPage = { ...referenceSearch, skillCatalog: true, taskBound: false }
+  expect(await validate(from, signal)).toBe(false)
+  client.searchPage = { ...referenceSearch, skillCatalog: true }
+  expect(await validate(from, signal)).toBe(true)
+  expect(await validate({ ...from, providers: ['company-knowledge'] }, signal)).toBe(true)
+  expect(client.searches.at(-1)).toMatchObject({ task_ref: taskId(from.id, from.start), source: desktopMethod.source })
+  ctx.emit('muse-account/session-changed')
+  await expect(validate(from, signal)).rejects.toMatchObject({ code: 'sign-in-required' })
+  expect(client.reads).toHaveLength(0)
+})
+
+it('never promotes an unbound transfer with a required previous company skill to the latest release', async () => {
+  const { client, get, boundary, problem } = await desktopSetup()
+  boundary.from = { id: 'origin', start: 2, providers: ['company-knowledge'] }
+  client.searchPage = { ...referenceSearch, taskBound: false }
+  expect(await get()).toBeUndefined()
+  expect(problem()).toContain('原任务')
+  expect(client.searches).toHaveLength(1)
+  expect(client.reads).toHaveLength(0)
+})
+
+it('verifies every page and the full desktop body before publishing a single attachment', async () => {
+  const { client, get, read, problem } = await desktopSetup()
+  client.pageSize = 12
+  client.body = '一段正文接续到下一页，先核实完整的文字和全部附件。'
+  expect((await get())?.content).toBe(client.body)
+  expect(client.reads.map(call => call.from)).toEqual([0, 12, 24])
+  delete client.pageSize
+  expect((await read(reference.id)).value).toMatchObject({ state: 'done' })
+  expect(problem()).toBeUndefined()
+})
+
+for (const [field, value] of [
+  ['body', 'changed'], ['linkedDocs', []], ['bodyChars', 0],
+  ['segmentSha256', '0'.repeat(64)], ['bodySha256', 'a'.repeat(64)],
+] as const) {
+  it('rejects a wire substitution in ' + field + ' and gives a safe explanation', async () => {
+    const { client, get, problem, desktop, agent, signal } = await desktopSetup()
+    client.corrupt = { [field]: value }
+    expect(await get()).toBeUndefined()
+    expect(problem()).toContain('校验')
+    expect(await desktop.reference(agent, reference.id, 0, signal)).toBeUndefined()
+    client.corrupt = {}
+    expect((await get())?.content).toBe(client.body)
+    expect(problem()).toBeUndefined()
+  })
+}
+
+it('reports the text and page ceilings separately without loading a prefix', async () => {
+  const { client, get, problem } = await desktopSetup({ maxChars: 512, maxPages: 1 })
+  client.body = '字'.repeat(513)
+  expect(await get()).toBeUndefined()
+  expect(problem()).toContain('长度')
+  client.body = '分页'.repeat(100)
+  client.pageSize = 128
+  expect(await get()).toBeUndefined()
+  expect(problem()).toContain('分页')
 })

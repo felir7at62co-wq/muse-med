@@ -2,6 +2,7 @@
 import {isAbsolute} from 'node:path';
 import {readFileSync} from 'node:fs';
 import {loadKnowledgeSources} from './knowledge-pages.mjs';
+import {loadSkillReleases} from './skill-releases.mjs';
 import {categoryId} from './categories.mjs';
 
 const fail=message=>{throw Error('Invalid console configuration: '+message);};
@@ -36,10 +37,6 @@ function optionalPath(env,name){
  if(!value)return null;
  if(!isAbsolute(value))fail(name+' must be an absolute path');
  return value;
-}
-
-function optionalOrigin(env,name){
- return env[name]?.trim()?loopbackOrigin(env,name):null;
 }
 
 function publicOrigin(env,name){
@@ -87,15 +84,14 @@ function companyKnowledgeSocket(env){
 }
 
 /**
- * 公司图's extra kinds named in MUSE_CONSOLE_GRAPH_EXTRA (comma-separated `bots`, `skills`); none by default (owner 12-02:
- * 「bot,技能可以先不搞」).
+ * Only Bots can extend the company graph. Ignore an old skills entry so archived settings cannot reopen the catalog.
  * @param {Record<string,string|undefined>} env Process environment.
  * @returns {string[]} The extra kinds.
  */
 function graphExtras(env){
  const named=String(env.MUSE_CONSOLE_GRAPH_EXTRA??'').split(',').map(item=>item.trim()).filter(Boolean);
- for(const item of named)if(!['bots','skills'].includes(item))fail('MUSE_CONSOLE_GRAPH_EXTRA takes bots and skills');
- return [...new Set(named)];
+ for(const item of named)if(!['bots','skills'].includes(item))fail('MUSE_CONSOLE_GRAPH_EXTRA takes bots');
+ return named.includes('bots')?['bots']:[];
 }
 
 /** Sign-in methods a site can offer at its login path. */
@@ -198,7 +194,7 @@ export function loadConfig(env=process.env){
   graphExtras:graphExtras(env),
   // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
   companyKnowledgeSocket:companyKnowledgeSocket(env),
-  knowledgeSources:loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES')),
+  ...loadSkillReleases(optionalPath(env,'MUSE_CONSOLE_SKILL_RELEASES'),loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES'))),
   knowledgeReadsDays:wholeNumber(env,'MUSE_CONSOLE_KNOWLEDGE_READS_DAYS',180,7,3650),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
   scriptsRoot:optionalPath(env,'MUSE_CONSOLE_SCRIPTS_ROOT'),
@@ -209,7 +205,6 @@ export function loadConfig(env=process.env){
   segmentsFile:optionalPath(env,'MUSE_CONSOLE_SEGMENTS_FILE'),
   dataSocket:dataSocket(env),
   dataOrigin:dataOrigin(env),
-  marketOrigin:optionalOrigin(env,'MUSE_CONSOLE_MARKET_ORIGIN'),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
   mediaCapacity:flag(env,'MUSE_CONSOLE_MEDIA_CAPACITY'),
   mediaStatusTimeoutMs:wholeNumber(env,'MUSE_CONSOLE_MEDIA_STATUS_TIMEOUT_MS',10_000,100,30_000),

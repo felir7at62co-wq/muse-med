@@ -198,6 +198,38 @@ describe('dsh-skill-filesystem plugin exports', () => {
 })
 
 describe('FileSystemSkillProvider', () => {
+  it('ranks extra host bundles below private and remote skills even when an old custom path repeats a bundle', async () => {
+    const home = await tempDir('skill-product-home')
+    const bundled = join(home, 'bundled')
+    const product = join(home, 'product')
+    const custom = join(home, 'custom')
+    await writeSkill(bundled, 'writing', 'Default bundle')
+    await writeSkill(product, 'writing', 'Product bundle', 'Product instructions')
+    await writeSkill(product, 'owned', 'Product copy')
+    await writeSkill(product, 'retired', 'Retired product copy')
+    await writeSkill(custom, 'owned', 'User selection')
+    const ctx = await setupLocal(home, { includeDefaultRoots: false, bundledSkillDir: bundled,
+      additionalBundledSkillDirs: [product], customSkillDirs: [product, custom], excludedBundledSkills: ['retired'] })
+    try {
+      const offline = await ctx.skills.get('writing')
+      expect(offline).toMatchObject({ provider: 'filesystem', source: 'bundled', content: 'Product instructions',
+        resourceBase: { kind: 'directory', path: join(product, 'writing') } })
+      const remove = ctx.skills.registerProvider(() => ({
+        name: 'remote',
+        async list() {
+          return ['writing', 'owned'].map(name => ({ name, description: 'Remote', source: 'company', provider: 'remote',
+            rank: 550, invocation: { modelInvocable: true, userInvocable: true }, locator: name }))
+        },
+        async get(candidate) { return { ...candidate, content: 'Remote instructions' } },
+      }))
+      expect((await ctx.skills.list()).map(skill => skill.name)).toEqual(['owned', 'writing'])
+      expect(await ctx.skills.get('writing')).toMatchObject({ source: 'company', content: 'Remote instructions' })
+      expect(await ctx.skills.get('owned')).toMatchObject({ source: 'custom', description: 'User selection' })
+      remove()
+      expect(await ctx.skills.get('writing')).toEqual(offline)
+    } finally { await ctx.fiber.dispose() }
+  })
+
   it('retires bundled guidance while keeping a user-authored skill with the same name', async () => {
     const home = await tempDir('skill-retired-home')
     const bundled = await tempDir('skill-retired-bundled')

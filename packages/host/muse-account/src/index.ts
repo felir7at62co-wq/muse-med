@@ -36,6 +36,7 @@ import { MuseAdminConsoleClient } from './admin-console.ts'
 import { MuseConsoleClient } from './console.ts'
 import { mountMuseConsoleTools } from './console-tools.ts'
 import { mountMuseKnowledgeTool } from './knowledge-tool.ts'
+import { desktopKnowledge } from './knowledge-desktop.ts'
 import { KnowledgeSkillsConfig, mountMuseKnowledgeSkills } from './knowledge-skills.ts'
 import { createExamTextCheck, mountKnowledgeGuard } from './knowledge-guard.ts'
 import type { KnowledgeGuardConfig } from './knowledge-guard.ts'
@@ -778,10 +779,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       mountMuseReleaseStore(ctx, console_)
       provideMuseConsoleSession(ctx, baseUrl, join(accountHome, 'session.json'))
     }
-    if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
+    const company = config.knowledgeSkills?.desktopMcp ? desktopKnowledge(ctx, console_) : undefined
+    if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_, company)
     if (config.knowledgeSkills !== undefined) {
       const settings = config.knowledgeSkills
-      await ctx.inject(['skills', 'agents'], (scope) => { mountMuseKnowledgeSkills(scope, console_, settings) })
+      await ctx.inject(['skills', 'agents'], (scope) => { mountMuseKnowledgeSkills(scope, console_, settings, company) })
     }
   }
   if (config.knowledgeGuard !== undefined && examCheck !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard.root, examCheck)

@@ -548,6 +548,7 @@ export const LINK_MAP: Readonly<Record<string, string>> = {
   UserMessage: 'session.md',
   ApiSessionAgentResult: 'session.md',
   PreStepDecision: 'core.md',
+  WorkspaceSessionSources: 'core.md',
   PreStepContext: 'core.md',
   RequestErrorAction: 'core.md',
   RequestFailureContext: 'core.md',

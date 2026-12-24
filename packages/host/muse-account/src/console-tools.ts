@@ -171,7 +171,12 @@ export async function readInTurn(client: MuseConsoleClient, who: ConsoleAsker | 
   try {
     list = await client.abilities()
     if (who === 'desktop') list = desktopAbilities(list)
-  } catch (error) { return failedOf(error) }
+  } catch (error) {
+    if (error instanceof MuseConsoleError && error.reason === 'knowledge_task_required') {
+      return { kind: 'unavailable', reason: '请先在当前任务加载对应的公司技能，再用 muse_kb 读取附件。未切换其他版本。' }
+    }
+    return failedOf(error)
+  }
   if (name === 'abilities') return { kind: 'list', list }
   const item = list.abilities.find(entry => entry.name === name)
   if (item === undefined) return { kind: 'missing' }
@@ -385,7 +390,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
 
   ctx.tools.register(defineTool({
     name: CONSOLE_CHANGE_TOOL, deferLoading: true,
-    description: '根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置、意见或提交知识建议。'
+    description: '根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置或处理意见。'
       + '遵守当前账号权限。本机敏感操作会显示一次确认，取消、过期或拒绝后不提交。'
       + '只按实际回执汇报。结果不确定时先查询原记录，不得自动重复提交。',
     parameters: {

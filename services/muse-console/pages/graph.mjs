@@ -11,7 +11,7 @@ import {escape,number} from '../html.mjs';
 import {GRAPH_KINDS,pageFolders} from '../graph.mjs';
 
 /** The colour token each record kind is drawn in, as a ring; assets/graph.js reads the same tokens. Pages take their folder's colour (`PAGE_FOLDERS`). */
-const KIND_COLORS=Object.freeze({company:'--ink',dept:'--ink',group:'--ink2',person:'--ink2',bot:'--k-image',drama:'--accent',project:'--link',role:'--k-language',work:'--amber',skill:'--green',page:'--green'});
+const KIND_COLORS=Object.freeze({company:'--ink',dept:'--ink',group:'--ink2',person:'--ink2',bot:'--k-image',drama:'--accent',project:'--link',role:'--k-language',work:'--amber',page:'--green'});
 /** What 按谁看 calls each role. */
 const ROLE_LABELS=Object.freeze({owner:'主人',admin:'管理员',lead:'组长',member:'员工'});
 

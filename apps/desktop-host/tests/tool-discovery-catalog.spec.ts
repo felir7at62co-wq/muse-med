@@ -51,7 +51,7 @@ it('does not register or expose the removed daemon memory integration', () => {
     .toThrow(expect.objectContaining({ code: 'ERR_PACKAGE_PATH_NOT_EXPORTED' }))
 })
 
-it.each([undefined, '0', '1', 'true'])('enables the shared company directory only for explicit Desktop opt-in (%s)', (flag) => {
+it.each([undefined, '0', '1', 'true'])('offers company skills with Desktop sign-in unless explicitly disabled (%s)', (flag) => {
   const account = loadOverlayPatches('desktop-company-methods', patchPath)
     .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
   const baseUrl = 'http://127.0.0.1:12345'
@@ -64,10 +64,20 @@ it.each([undefined, '0', '1', 'true'])('enables the shared company directory onl
   expect(settings.baseUrl).toBe(baseUrl)
   expect(settings.knowledgeTool).toBe(true)
   expect(settings.consoleTools).toBe(true)
-  if (flag === '1') expect(settings.knowledgeSkills).toMatchObject({ requestTimeoutMs: 1000, retryMs: 10_000 })
+  if (flag !== '0') expect(settings.knowledgeSkills).toMatchObject({ desktopMcp: true, requestTimeoutMs: 5000, retryMs: 10_000 })
   else expect(settings.knowledgeSkills).toBeUndefined()
   expect(config.alwaysLoad).not.toContain('muse_kb')
   expect(capabilityMemberships('muse_kb', config.capabilities ?? [])).toEqual(['knowledge'])
+})
+
+it('offers the task selector before a project starts and keeps session switching searchable in Chinese', () => {
+  expect(config.alwaysLoad).toContain('select_skill_task')
+  expect(config.keywords?.select_skill_task).toEqual(expect.arrayContaining([
+    '接着上个会话续写', '继续其他会话的任务', '继续上次的项目', '新开一本', '切换项目', '切回项目',
+  ]))
+  for (const name of ['select_skill_task', 'end_task_skill']) {
+    expect(capabilityMemberships(name, config.capabilities ?? [])).toEqual(['knowledge'])
+  }
 })
 
 it('keeps account feedback submission and receipt queries resident in ordinary conversations', () => {

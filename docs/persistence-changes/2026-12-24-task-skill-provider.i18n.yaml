@@ -1,0 +1,28 @@
+# Bilingual-pair consistency record for 2026-12-24-task-skill-provider.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/persistence-changes/2026-12-24-task-skill-provider.md
+/:
+  en: 3d5a424ae7d7e46b
+  zh: c22a8e4a62d8cc1a
+/2026-12-24-task-skill-provider:
+  en: c3fcc4522cb80f7e
+  zh: db11ed03229a5705
+/2026-12-24-task-skill-provider/summary:
+  en: 242d789a5f448652
+  zh: 7d8e7aacb0b3b423
+/2026-12-24-task-skill-provider/table-of-contents:
+  en: 6cf314a069ceb451
+  zh: 9adff678e9ecab3b
+/2026-12-24-task-skill-provider/declaration:
+  en: 6907136f28e48c90
+  zh: 02f8298485f3d8e7
+/2026-12-24-task-skill-provider/compatibility:
+  en: db9fda91a38f6380
+  zh: e3843f9b04514e68
+/2026-12-24-task-skill-provider/verification:
+  en: b5fa44b228e3495e
+  zh: e9bceeb6094e559e
+/2026-12-24-task-skill-provider/dev-note:
+  en: b75c8458928b72b9
+  zh: 003ba4e17b4b5269

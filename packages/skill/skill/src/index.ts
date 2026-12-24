@@ -11,10 +11,10 @@
  */
 
 import { Context, Service } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-llm'
+import type { UserMessage } from '@deepseek-ai/dsh-llm'
 import { assertNever } from '@deepseek-ai/dsh-util-values'
 import { NamedEntries, ScopedLayers, scopeChainOf, scopeOf } from '@deepseek-ai/dsh-scope'
-import type { ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
+import type { Scoped, ScopeKey, ScopeLayer } from '@deepseek-ai/dsh-scope'
 import z from '@deepseek-ai/schemastery'
 import type Schema from '@deepseek-ai/schemastery'
 
@@ -90,6 +90,8 @@ export type SkillRegistration = Omit<SkillDefinition, 'invocation' | 'provider'>
   readonly invocation?: SkillInvocationPolicy
   /** Provider label; omission uses the registry-owned runtime provider. */
   readonly provider?: string
+  /** Register bundled content at the bundled rank and defer to higher-priority entries in ancestor layers. */
+  readonly bundledFallback?: boolean
 }
 
 /** Caller context used for cwd-sensitive and abortable provider work. */
@@ -144,6 +146,8 @@ export interface SkillInvocationSource {
   readonly form: 'instructions'
   /** Digest of the skill name, provider and exact instructions for a recoverable task phase. */
   readonly taskVersion?: string
+  /** Provider of the selected task skill. Earlier invocations may omit the provider. */
+  readonly taskProvider?: string
 }
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -253,6 +257,15 @@ export interface SkillProvider {
    */
   readonly list: (options: SkillLookupOptions) => Promise<readonly SkillCandidate[] | SkillProviderObservation>
   /**
+   * Check a completed catalog before reusing it. Providers with changing access can verify the
+   * current caller without loading the catalog again. Omit this to trust registry invalidation.
+   * @param options - current lookup options, including the caller's cancellation signal.
+   * @param candidates - this provider's original observation, including any shadowed candidates.
+   * @returns True to reuse the observation. False discards it and repeats discovery. A rejection
+   *   stops the lookup without requesting the directory again.
+   */
+  readonly validateCache?: (options: SkillLookupOptions, candidates: readonly SkillCandidate[]) => Promise<boolean>
+  /**
    * Load a complete skill body for a previously listed candidate.
    * @param candidate - the winning candidate originally returned by this provider.
    * @param options - lookup options; `cwd` selects workspace-sensitive skills and `signal` cancels work.
@@ -289,6 +302,56 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'skills/change'(): void
+
+    /**
+     * Read the task tracked by the visible skill loader. Dispatch with the Agent's scope carrier.
+     * The first task starts after the fork-inherited events. Each later task starts after the last
+     * active skill ends. A pending handoff also identifies the source task until the receiving step
+     * consumes it. An explicit selection of a transferred skill takes priority during discovery.
+     * @param payload.scope - Live Agent that owns the skill lookup.
+     * @param payload.id - Session id of that same Agent.
+     * @returns The first event offset, whether any skills are active, and the pending source if present.
+     * Returns undefined without a matching live Agent and task-aware loader.
+     * @mode bail
+     */
+    'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }):
+      { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined
+    /**
+     * Resolve the current provider's permission check for a proposed continuation.
+     * @param payload.scope - Live Agent receiving the task.
+     * @returns A check for the source Session and task start, or undefined when no provider handles access.
+     * @mode bail
+     */
+    'skills/task-access'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey }):
+      ((from: { id: string; start: number; providers?: readonly string[] }, signal: AbortSignal) => Promise<boolean>) | undefined
+    /**
+     * Ask a provider for a safe explanation of a failed skill load.
+     * @param payload.scope - Live Agent that requested the skill.
+     * @param payload.name - Requested skill name.
+     * @returns A diagnostic safe to show the caller, or undefined for the loader's default message.
+     * @mode bail
+     */
+    'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined
+    /**
+     * Publish the visible loader's revalidated task skill history before admitting a step.
+     * @param payload.scope - Live Agent whose history is being prepared.
+     * @param payload.id - Session id of that Agent.
+     * @param payload.start - First event offset of the current task.
+     * @param payload.active - Complete, authorized skill activations to keep at their original sequences.
+     * @param payload.verified - Providers and metadata of all authorized skills, including those due for recovery.
+     * @param payload.recovery - Pending task skill instructions, empty if none are due.
+     * @param payload.messages - Messages proposed for the next step.
+     * @mode serial
+     */
+    'skills/task-history'(this: Scoped<ScopeKey>, payload: {
+      scope: ScopeKey
+      id: string
+      start: number
+      active: readonly { name: string; seq: number }[]
+      verified: readonly { provider: string; metadata?: SkillDefinition['metadata'] }[]
+      recovery: string
+      messages: readonly UserMessage[]
+    }): void
   }
 }
 
@@ -297,6 +360,8 @@ interface IndexedCandidate {
   provider: SkillProvider
   providerOrder: number
   localOrder: number
+  /** Only an explicitly opted-in runtime bundle yields to an ancestor with a better rank. */
+  bundledFallback?: boolean
   /** Owning layer, so a stale-definition invalidation can verify the exact registration is still live. */
   layer: SkillLayer
 }
@@ -314,6 +379,8 @@ interface LayerCollectResult {
 }
 
 interface CollectResult {
+  key: string
+  checks: ((options: SkillLookupOptions) => Promise<boolean>)[]
   entries: Map<string, IndexedCandidate>
   cacheable: boolean
 }
@@ -324,7 +391,7 @@ class SkillLayer implements ScopeLayer {
   /** Providers registered through contexts carrying this scope, insertion-ordered. */
   readonly providers: NamedEntries<RegisteredProvider>
   /** Runtime skills registered through contexts carrying this scope. */
-  readonly runtime = new Map<string, SkillDefinition>()
+  readonly runtime = new Map<string, { definition: SkillDefinition; bundledFallback: boolean }>()
 
   constructor(scope: ScopeKey | undefined) {
     this.providers = new NamedEntries(name => new Error(scope === undefined
@@ -344,8 +411,8 @@ class SkillLayer implements ScopeLayer {
  * context's scope ({@link scopeOf}): host rows and repository plugins land in
  * the global layer, while a plugin mounted by an agent preset's standing
  * composition lands in that preset's layer. A read merges the global layer
- * with the viewing scope's chain — the nearest layer's entry wins a duplicate
- * name outright, and the rank order decides duplicates only within one layer.
+ * with the viewing scope's chain. The nearest entry wins a duplicate name
+ * unless a bundled runtime fallback defers to a higher-priority ancestor.
  * It exposes sorted invocation-neutral summaries and loads full skill bodies
  * on demand.
  */
@@ -359,7 +426,7 @@ export class SkillRegistry extends Service {
     scope => new SkillLayer(scope),
     () => { this.notifyChange() },
   )
-  private readonly collectCache = new Map<string, Map<string, IndexedCandidate>>()
+  private readonly collectCache = new Map<string, CollectResult>()
   /** Shadowed skills already reported, keyed by name and source; each pair warns once per registry. */
   private readonly reportedShadows = new Set<string>()
   private revision = 0
@@ -428,7 +495,8 @@ export class SkillRegistry extends Service {
   /**
    * Register a borrowed readonly runtime skill into the calling context's
    * layer. Project entries outrank runtime entries, which outrank user
-   * entries, within one layer. Same-name runtime entries in one layer are
+   * entries, within one layer. A `bundledFallback` instead uses the bundled
+   * rank and yields to better-ranked ancestors. Same-name runtime entries in one layer are
    * first-wins; a duplicate logs a warning and receives a no-op disposer so
    * it cannot remove the winner.
    * @param skill - the skill definition input; omitted invocation and provider fields receive defaults.
@@ -442,14 +510,15 @@ export class SkillRegistry extends Service {
       this.ctx.logger.warn(`runtime skill "${skill.name}" ignored because it is already registered`)
       return () => {}
     }
+    const { bundledFallback = false, ...input } = skill
     const definition: SkillDefinition = {
-      ...skill,
+      ...input,
       invocation: skill.invocation ?? { modelInvocable: true, userInvocable: true },
       provider: skill.provider ?? RUNTIME_PROVIDER,
     }
     return this.registerInLayer(
       (layer) => {
-        layer.runtime.set(definition.name, definition)
+        layer.runtime.set(definition.name, { definition, bundledFallback })
         return () => { layer.runtime.delete(definition.name) }
       },
       'skills.register()',
@@ -505,8 +574,10 @@ export class SkillRegistry extends Service {
       options.signal,
     )
     if (definition === undefined) return undefined
+    if (match.provider.validateCache && collected.key !== this.collectCacheKey(options.cwd, scopeChainOf(options.scope))) return undefined
     validateDefinition(definition)
-    if (definition.name !== match.candidate.name) {
+    if (definition.name !== match.candidate.name || definition.provider !== match.candidate.provider
+      || definition.source !== match.candidate.source) {
       this.invalidateEntry(match)
       return undefined
     }
@@ -520,21 +591,28 @@ export class SkillRegistry extends Service {
       // The chain is part of the key rather than assumed stable: a blank-session
       // recompose re-parents an existing scope without touching this registry,
       // and only a chain-bearing key makes the next read see the new preset.
-      const key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope))
+      let key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope))
       const cached = this.collectCache.get(key)
-      if (cached !== undefined) return { entries: cached, cacheable: true }
-
-      const result = await this.collectFresh(options)
+      if (cached && !cached.checks.length) return cached
+      let result: CollectResult
+      if (cached !== undefined && await this.reusable(cached, options)) {
+        result = cached
+      } else {
+        if (cached !== undefined) key = this.collectCacheKey(options.cwd, scopeChainOf(options.scope))
+        result = await this.collectFresh(options, key)
+      }
       throwIfAborted(options.signal)
       if (key !== this.collectCacheKey(options.cwd, scopeChainOf(options.scope))) {
         if (attempt < MAX_COLLECT_ATTEMPTS) {
           attempt += 1
           continue
         }
-        return { entries: result.entries, cacheable: false }
+        // A provider requiring a live check cannot authorize an observation from a superseded login.
+        const entries = new Map([...result.entries].filter(([, entry]) => !entry.provider.validateCache))
+        return { ...result, entries, cacheable: false }
       }
-      if (result.cacheable) {
-        this.collectCache.set(key, result.entries)
+      if (result !== cached && result.cacheable) {
+        this.collectCache.set(key, result)
         if (this.collectCache.size > this.collectCacheMaxEntries) {
           const oldest = this.collectCache.keys().next() as IteratorYieldResult<string>
           this.collectCache.delete(oldest.value)
@@ -544,25 +622,44 @@ export class SkillRegistry extends Service {
     }
   }
 
-  private async collectFresh(options: SkillViewOptions): Promise<CollectResult> {
+  private async reusable(cached: CollectResult, options: SkillViewOptions): Promise<boolean> {
+    let valid = false
+    try {
+      for (const check of cached.checks) {
+        throwIfAborted(options.signal)
+        if (!await waitWithAbort(check(options), options.signal)) return false
+        if (this.collectCache.get(cached.key) !== cached) return false
+      }
+      valid = true
+      return true
+    } finally {
+      if (!valid && this.collectCache.get(cached.key) === cached) this.collectCache.delete(cached.key)
+    }
+  }
+
+  private async collectFresh(options: SkillViewOptions, key: string): Promise<CollectResult> {
     // Global first, then existing chain overlays farthest ancestor first and
     // the exact scope last, so the nearest layer's same-name entry replaces
-    // the farther ones — the tools registry's shadowing rule. Rank decides
-    // duplicates only within one layer.
+    // the farther ones. Only explicit bundled fallbacks compare ranks across layers.
     // Capture the visible layer identities before awaiting any provider.
     const layers = [this.layers.global, ...this.layers.chainLayers(options.scope)]
     const merged = new Map<string, IndexedCandidate>()
+    const checks: CollectResult['checks'] = []
     let cacheable = true
     for (const layer of layers) {
-      const collected = await this.collectLayer(layer, options)
+      const collected = await this.collectLayer(layer, options, checks)
       if (!collected.cacheable) cacheable = false
-      for (const entry of collected.entries) merged.set(entry.candidate.name, entry)
+      for (const entry of collected.entries) {
+        const { name, rank } = entry.candidate
+        if (entry.bundledFallback && (merged.get(name)?.candidate.rank ?? Infinity) < rank) continue
+        merged.set(name, entry)
+      }
     }
-    return { entries: merged, cacheable }
+    return { key, checks, entries: merged, cacheable }
   }
 
-  private async collectLayer(layer: SkillLayer, options: SkillLookupOptions): Promise<LayerCollectResult> {
-    const collected = await this.listLayerCandidates(layer, options)
+  private async collectLayer(layer: SkillLayer, options: SkillLookupOptions, checks: CollectResult['checks']): Promise<LayerCollectResult> {
+    const collected = await this.listLayerCandidates(layer, options, checks)
     collected.entries.sort(compareIndexedCandidates)
     const seen = new Set<string>()
     const result: IndexedCandidate[] = []
@@ -582,14 +679,16 @@ export class SkillRegistry extends Service {
     return { entries: result, cacheable: collected.cacheable }
   }
 
-  private async listLayerCandidates(layer: SkillLayer, options: SkillLookupOptions): Promise<LayerCollectResult> {
+  private async listLayerCandidates(layer: SkillLayer, options: SkillLookupOptions, checks: CollectResult['checks']): Promise<LayerCollectResult> {
     throwIfAborted(options.signal)
     const candidates: IndexedCandidate[] = []
     let cacheable = true
     let runtimeOrder = 0
-    for (const skill of [...layer.runtime.values()].sort((a, b) => compareCodePoints(a.name, b.name))) {
+    const runtime = [...layer.runtime.values()].sort((a, b) => compareCodePoints(a.definition.name, b.definition.name))
+    for (const { definition, bundledFallback } of runtime) {
       candidates.push({
-        candidate: runtimeCandidate(skill),
+        candidate: runtimeCandidate(definition, bundledFallback),
+        bundledFallback,
         provider: RUNTIME_SKILL_PROVIDER,
         providerOrder: -1,
         localOrder: runtimeOrder,
@@ -610,6 +709,8 @@ export class SkillRegistry extends Service {
       if (output === undefined) continue
       const observation = normalizeProviderObservation(output, provider.name)
       if (!observation.complete) cacheable = false
+      const check = provider.validateCache
+      if (check) checks.push(current => check.call(provider, current, observation.candidates))
       for (const candidate of observation.candidates) {
         validateCandidate(candidate, provider.name)
         candidates.push({ candidate, provider, providerOrder: order, localOrder, layer })
@@ -703,7 +804,7 @@ const RUNTIME_SKILL_PROVIDER: SkillProvider = {
   },
 }
 
-function runtimeCandidate(skill: SkillDefinition): SkillCandidate {
+function runtimeCandidate(skill: SkillDefinition, bundledFallback: boolean): SkillCandidate {
   return {
     name: skill.name,
     description: skill.description,
@@ -712,7 +813,7 @@ function runtimeCandidate(skill: SkillDefinition): SkillCandidate {
     source: skill.source,
     provider: skill.provider,
     ...skill.resourceBase !== undefined ? { resourceBase: skill.resourceBase } : {},
-    rank: RUNTIME_RANK,
+    rank: bundledFallback ? BUNDLED_SKILL_RANK : RUNTIME_RANK,
     locator: skill,
     ...skill.path !== undefined ? { path: skill.path } : {},
     ...skill.metadata !== undefined ? { metadata: skill.metadata } : {},
@@ -756,6 +857,12 @@ function validateCandidate(candidate: SkillCandidate, providerName: string): voi
 function validateRuntimeSkill(skill: SkillRegistration): void {
   if (!isSkillName(skill.name)) throw new Error(`invalid skill name "${skill.name}"`)
   if (skill.description.length === 0) throw new Error(`skill "${skill.name}" requires a description`)
+  if (skill.bundledFallback !== undefined && typeof skill.bundledFallback !== 'boolean') {
+    throw new TypeError(`runtime skill "${skill.name}" requires a boolean bundledFallback`)
+  }
+  if (skill.bundledFallback && skill.source !== 'bundled') {
+    throw new TypeError(`runtime skill "${skill.name}" requires source "bundled" for bundledFallback`)
+  }
   validateInvocation(skill.invocation, `runtime skill "${skill.name}"`)
 }
 

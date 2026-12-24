@@ -27,7 +27,7 @@ const FIXTURE: Record<string, string> = {
     },
     include: ['vendor/**/*.ts', 'packages/**/*.ts'],
   }),
-  'vendor/cordis/src/context.ts': 'export class Context { private brand!: void }\n',
+  'vendor/cordis/src/context.ts': 'export class Context { private brand!: void; bail(...args: unknown[]) { return args[0] } }\n',
   'vendor/cordis/src/events.ts': [
     'export class EventsService {',
     '  dispatch(type: string, args: unknown[]): unknown[] { return [type, args] }',
@@ -41,6 +41,11 @@ const FIXTURE: Record<string, string> = {
   // const is a value-position reference, so the proof fails and the global
   // fallback must find the cross-file call in pkgb.
   'packages/fix/pkga/src/index.ts': [
+    "import { Context } from '../../../../vendor/cordis/src/context.ts'",
+    'declare const ctx: Context',
+    "ctx.bail({}, 'pkga/scoped-query', {})",
+    'const other = { bail(name: string) { return name } }',
+    "other.bail('pkga/not-an-event')",
     "import { EventsService } from '../../../../vendor/cordis/src/events.ts'",
     'declare const events: EventsService',
     "function fireLocal(args: [string]): void { void events.dispatch('emit', args) }",
@@ -84,6 +89,11 @@ function dispatchersOf(pkgs: readonly string[], event: string): string[] {
 }
 
 describe('event relation call-site indexing', () => {
+  it('recognizes scoped Cordis bail calls without counting unrelated methods of that name', () => {
+    expect(dispatchersOf(['pkga'], 'pkga/scoped-query')).toEqual(['pkga'])
+    expect(dispatchersOf(['pkga'], 'pkga/not-an-event')).toEqual([])
+  })
+
   it('recovers a proven-local helper through the single-file fast path', () => {
     expect(dispatchersOf(['pkga', 'pkgb'], 'pkga/local-event')).toEqual(['pkga'])
   })

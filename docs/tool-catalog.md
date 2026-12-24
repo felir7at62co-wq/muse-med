@@ -714,7 +714,7 @@ Source: [`packages/host/muse-account/src/connector-token-tool.ts`](../packages/h
 
 ### `muse_console_change`
 
-根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置、意见或提交知识建议。遵守当前账号权限。本机敏感操作会显示一次确认，取消、过期或拒绝后不提交。只按实际回执汇报。结果不确定时先查询原记录，不得自动重复提交。
+根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置或处理意见。遵守当前账号权限。本机敏感操作会显示一次确认，取消、过期或拒绝后不提交。只按实际回执汇报。结果不确定时先查询原记录，不得自动重复提交。
 
 ```json
 {
@@ -858,7 +858,7 @@ Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/mu
 
 ### `muse_kb`
 
-查询公司知识库的规则、剧目、文档和关系。do 填 search 按字找（q；source 只看一个来源；翻页时把上次回包的 docsNext 填进 doc_from、剧的 next 填进 cursor）；read 读一页正文（page 填 search 返回的 id；长文按回包的 more 填 from 接着读）；links 看公司图里的一个点和它的邻居（node 填点的 id，或用 q、kind 找点）。本人可按管理台权限读取。子代理或来源不明的请求只查全员可见的页面，不可用 links。提交知识建议请用 muse_console_change。带 notice 的页照它说的做；body 为空、带 exam 的是在考的剧，不要想办法绕过去。
+查询公司知识库的规则、剧目、文档和关系。do 填 search 按字找（q；source 只看一个来源；翻页时把上次回包的 docsNext 填进 doc_from、剧的 next 填进 cursor）；read 读一页正文（page 填 search 返回的 id；长文按回包的 more 填 from 接着读）；links 看公司图里的一个点和它的邻居（node 填点的 id，或用 q、kind 找点）。技能附件用 read，page 填技能给出的文档 id。本人按管理台权限读取。子代理或来源不明的请求只查全员可见的页面，不可用 links。带 notice 的页照它说的做；body 为空、带 exam 的是在考的剧，不要想办法绕过去。
 
 ```json
 {

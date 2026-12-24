@@ -212,19 +212,12 @@
     - id: ui-muse-data
       name: '@deepseek-ai/dsh-client-ui-muse-data'
 
+    # Local packages and Session bindings remain usable without the market UI or cloud publisher.
     - id: muse-market
       name: '@deepseek-ai/dsh-muse-market'
 
     - id: muse-market-activation
       name: '@deepseek-ai/dsh-muse-market/activation'
-
-    - id: muse-market-cloud
-      name: '@deepseek-ai/dsh-muse-market/cloud'
-      config:
-        baseUrl: !!js "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1' ? process.env.MUSE_BASE_URL : process.env.MUSE_BASE_URL || 'https://muse.aigc-pipeline.cn'"
-
-    - id: ui-muse-market
-      name: '@deepseek-ai/dsh-client-ui-muse-market'
 
     - id: muse-lvpaopao-bridge
       name: muse-lvpaopao/bridge
@@ -271,7 +264,7 @@
         consoleTools: true
         # The knowledge tool stays discoverable even when the console lacks a versioned company directory.
         knowledgeTool: true
-        knowledgeSkills: !!js "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '1' ? {} : undefined"
+        knowledgeSkills: !!js "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '0' ? undefined : { desktopMcp: true }"
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true
@@ -340,7 +333,7 @@
     - id: tool-discovery
       name: '@deepseek-ai/dsh-tool-discovery'
       config:
-        alwaysLoad: [read, read_image, write, edit, glob, grep, bash, pwsh, skill, present, ask_user_question, muse_feedback_submit, muse_feedback_status, todo_write, todo_update, job_output, job_list, job_kill, schedule_create, schedule_list, schedule_edit, schedule_view, create_goal, get_goal, update_goal, subagent, subagent_fork, send_message, interrupt_agent, list_agents, list_subagent_models, workflow, exit_plan_mode, web_search, web_fetch, video_inspect, hongguo_download, muse_cut_export, muse_cut_version]
+        alwaysLoad: [read, read_image, write, edit, glob, grep, bash, pwsh, skill, select_skill_task, present, ask_user_question, muse_feedback_submit, muse_feedback_status, todo_write, todo_update, job_output, job_list, job_kill, schedule_create, schedule_list, schedule_edit, schedule_view, create_goal, get_goal, update_goal, subagent, subagent_fork, send_message, interrupt_agent, list_agents, list_subagent_models, workflow, exit_plan_mode, web_search, web_fetch, video_inspect, hongguo_download, muse_cut_export, muse_cut_version]
         excludeFromSearch: [ask_user_question]
         maxResults: 8
         maxDescriptionChars: 320
@@ -382,6 +375,8 @@
           manuscript_revision: [稿件版本, 原稿对照, 修改对比, 剧本差异, 精修核对, 重复剧情, 重复剧集, 剧情衔接, 跨集衔接, 前后矛盾, 连续性审校]
           source_recover: [恢复来源, 原始工具结果, 回读历史工具, 完整读取]
           skill_catalog: [技能目录, 技能清单, 查找技能, 搜索技能]
+          select_skill_task: [接着上个会话续写, 继续其他会话的任务, 继续上次的项目, 续写, 新开一本, 另开任务, 切换项目, 切回项目, 切回上一本, 恢复之前的任务]
+          end_task_skill: [结束任务技能, 停用当前技能, 结束改编]
           drama_render: [剪辑, 成片, 渲染, 合成视频, 交付检查, 台词覆盖, 字幕布局]
           drama_draft_dir: [剪映目录, 剪映草稿目录, 草稿位置, 草稿路径]
           jianying_draft: [剪映草稿, 可编辑草稿, 创建剪映草稿, 导出剪映, 剪映工程]
@@ -468,7 +463,7 @@
           - id: knowledge
             title: 技能、公司知识库与项目资料
             description: 用 muse_kb 按本人权限查阅公司知识与关联资料。用 skill_catalog 查技能，muse_skill_evolution 管理技能版本。可读取已连接的 MCP 资源与项目资料。
-            tools: [muse_kb, source_recover, skill_catalog, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates, muse_skill_evolution]
+            tools: [muse_kb, source_recover, skill_catalog, select_skill_task, end_task_skill, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates, muse_skill_evolution]
           - id: coordination
             title: 子任务与跟进
             description: 委派子任务、查看执行状态、管理后台工作并安排定时跟进。

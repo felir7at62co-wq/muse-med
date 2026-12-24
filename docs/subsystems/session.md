@@ -1743,4 +1743,46 @@ Awaited parallel durability checkpoint: every listener runs and the caller await
 Types: [Scoped](scope.md)
 
 Source: [`packages/core/session/src/index.ts`](../../packages/core/session/src/index.ts)
+
+<a id="sessionfork-created--emit"></a>
+
+#### `session/fork-created` — emit
+
+The Session controller created a fork. The child scope receives only the selected prefix and its synthetic tail.
+
+```ts cordis-catalog
+/**
+ * The Session controller created a fork. The child scope receives only the selected prefix and its synthetic tail.
+ * @param payload.from - Source Session identity, even for a cold source.
+ * @param payload.inherited - Count inherited by the source from its own predecessor.
+ * @param payload.agent - Published child. Its Session's inherited count marks the end of copied history.
+ * @param payload.seed - Borrowed fork seed including the child-owned marker and any closing events.
+ * @mode emit
+ */
+'session/fork-created'(this: Scoped<Agent>, payload: { readonly from: SessionId readonly inherited: SessionLogOffset readonly agent: Agent readonly seed: readonly SessionEvent[] }): void
+```
+
+Types: [Agent](core.md) · [Scoped](scope.md) · [SessionId](core.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
+
+<a id="sessionworkspace-sources--bail"></a>
+
+#### `session/workspace-sources` — bail
+
+Request optional Host access to other Sessions in the live Agent's Workspace.
+
+```ts cordis-catalog
+/**
+ * Request optional Host access to other Sessions in the live Agent's Workspace.
+ * @param payload.agent - Target Agent of the current operation.
+ * @returns A candidate reader or undefined outside an eligible Workspace.
+ * @mode bail
+ */
+'session/workspace-sources'(this: Scoped<Agent>, payload: { agent: Agent }): WorkspaceSessionSources | undefined
+```
+
+Types: [Agent](core.md) · [Scoped](scope.md) · [WorkspaceSessionSources](core.md)
+
+Source: [`packages/core/agent/src/runtime-types.ts`](../../packages/core/agent/src/runtime-types.ts)
 <!-- END GENERATED cordis-surface -->

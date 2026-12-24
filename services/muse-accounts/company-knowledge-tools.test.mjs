@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {chmod,mkdtemp,rm,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
@@ -59,6 +60,74 @@ const skillEntry={id:'doc-fixture',title:'离线规则',summary:'在需要本条
 const envelope=(entry,result)=>({version:1,account:entry.body.account,connection:entry.body.connection,audience:'company',result:{audience:'company',...result}});
 const catalog=(docs=[skillEntry],docsNext=null)=>({skillCatalog:true,docs,docsNext,docsSha256:SHA,sources:[]});
 const skillPage={...skillEntry,readOnly:true,body:'OFFLINE_SKILL_BODY',more:null};
+
+test('only a matching private console reply confirms membership and no credential enters the request',{skip},async t=>{
+ const principal={account:{id:'member',token:'LOCAL_ONLY'},grantId:'123456abcdef'};
+ const base={version:1,account:'member',connection:principal.grantId,member:true};
+ let answer={body:base};
+ const service=await standIn(t,()=>answer),contribution=createCompanyKnowledgeTools({socket:service.socket});
+ const check=()=>contribution.verifyMember(principal);
+ assert.equal(await check(),true);
+ assert.deepEqual(service.requests,[{path:'/v1/member',body:{version:1,account:'member',connection:principal.grantId,args:{}}}]);
+ answer={body:{...base,catalogEpoch:SHA}};
+ assert.deepEqual(await check(),{catalogEpoch:SHA});
+ answer={status:403,body:{code:'identity_unavailable'}};
+ assert.equal(await check(),false);
+ for(const invalid of [{version:2},{member:1},{member:false},{connection:'123456abcdef0'},{account:'owner'},{extra:'value'},
+   {catalogEpoch:SHA,extra:'value'},{catalogEpoch:SHA.toUpperCase()},{catalogEpoch:SHA.slice(1)},{catalogEpoch:null}]){
+  answer={body:{...base,...invalid}};
+  await assert.rejects(check(),{code:'knowledge_unavailable'});
+ }
+ for(const status of [403,404,503]){
+  answer={status,body:{code:'other'}};
+  await assert.rejects(check(),{code:'knowledge_unavailable'});
+ }
+ await chmod(service.socket,0o666);
+ await assert.rejects(check(),{code:'knowledge_unavailable'});
+});
+
+test('the desktop catalog accepts optional selection digests without adding them to public searches',{skip},async t=>{
+ let catalogEpoch;
+ const service=await standIn(t,entry=>({body:envelope(entry,{...catalog(),catalogEpoch})}));
+ const [search]=createCompanyKnowledgeTools({socket:service.socket}).tools;
+ const principal={account:{id:'member'},grantId:'123456abcdef'};
+ const lookup=desktopKnowledge=>search.run({skills:true},{...principal,desktopKnowledge});
+ assert.equal(Object.hasOwn(await lookup(true),'catalogEpoch'),false);
+ catalogEpoch=SHA;
+ assert.equal((await lookup(true)).catalogEpoch,SHA);
+ assert.equal(Object.hasOwn(await lookup(false),'catalogEpoch'),false);
+ for(catalogEpoch of ['bad',SHA.toUpperCase(),null,0])await assert.rejects(lookup(true),{code:'knowledge_unavailable'});
+});
+
+test('desktop knowledge rejects truncated segments, equal-length replacements, omitted references and old replies',{skip},async t=>{
+ const sha=value=>createHash('sha256').update(value).digest('hex');
+ const path='approved/reference.md',id='doc-'+Buffer.from('company:'+path).toString('base64url');
+ const link={target:'reference.md',id,source:'company',path,sha256:SHA};
+ const first='[ref](reference.md)🎬',last='资料结尾',body=first+last;
+ const part=(from,content,more,links)=>({...skillPage,body:content,more,linkedDocs:links,bodyChars:body.length,bodySha256:sha(body),
+  segmentSha256:sha(JSON.stringify([skillPage.id,SHA,null,from,more,content,links.map(x=>[x.target,x.id,x.source,x.path,x.sha256])]))});
+ const head=part(0,first,first.length,[link]),tail=part(first.length,last,null,[]);
+ let current=head;
+ const service=await standIn(t,entry=>({body:envelope(entry,current)}));
+ const tool=createCompanyKnowledgeTools({socket:service.socket}).tools.find(x=>x.name==='company_knowledge_read');
+ const read=from=>tool.run({page:skillPage.id,from,expected_sha256:SHA},{account:{id:'member'},grantId:'123456abcdef',desktopKnowledge:true});
+ assert.deepEqual((await read(0)).linkedDocs,[link]);
+ current=tail;
+ assert.deepEqual((await read(first.length)).linkedDocs,[]);
+ for(const changes of [{more:null},{body:first.replace('ref','xyz')},{bodyChars:1},{catalogEpoch:'invalid'},{linkedDocs:[]},{linkedDocs:undefined},
+   {linkedDocs:[{...link,sha256:'b'.repeat(64)}]},{bodySha256:undefined},{segmentSha256:undefined}]){
+  current={...head,...changes};
+  await assert.rejects(read(0),{code:'knowledge_unavailable'});
+ }
+ for(const changes of [{body:last.slice(0,-1)},{body:'资料开头'},{bodyChars:body.length+1},{more:body.length},{linkedDocs:undefined}]){
+  current={...tail,...changes};
+  await assert.rejects(read(first.length),{code:'knowledge_unavailable'});
+ }
+ current={...part(0,body,null,[link]),bodySha256:sha('other')};
+ await assert.rejects(read(0),{code:'knowledge_unavailable'});
+ current=skillPage;
+ await assert.rejects(read(0),{code:'knowledge_unavailable'});
+});
 
 test('callers cannot supply a different reader or continue a body without the original version',{skip},async t=>{
  const service=await standIn(t,entry=>({body:envelope(entry,skillPage)})),d=door(t,service.socket);
@@ -277,4 +346,63 @@ test('combined discovery preserves personal video queries, project revocation an
   const attempted=await f.request('tools/call',{name:'company_knowledge_search',arguments:{}});
   assert.equal(attempted.status,401);assert.deepEqual(f.effects,[]);
  },{scope,contributions});
+});
+
+test('reference metadata stays optional and never substitutes an unrelated page or extra body',{skip},async t=>{
+ const path='approved/reference.md',id='doc-'+Buffer.from('company:'+path).toString('base64url');
+ const target={id,path,source:'company',target:'reference.md#example',sha256:SHA};
+ let current=skillPage;
+ const service=await standIn(t,entry=>({body:envelope(entry,current)})),d=door(t,service.socket);
+ const read=()=>d.call('company_knowledge_read',{page:skillPage.id});
+ const legacy=await read();
+ assert.equal(legacy.structuredContent.body,skillPage.body);
+ assert.equal(Object.hasOwn(legacy.structuredContent,'linkedDocs'),false);
+ current={...skillPage,linkedDocs:[]};
+ assert.deepEqual(await read(),legacy,'empty references preserve both the text and structured MCP result');
+ current={...skillPage,linkedDocs:''};
+ assert.equal((await read()).structuredContent.code,'knowledge_unavailable');
+ current={...skillPage,linkedDocs:[{...target,internal:'UNREGISTERED_VALUE'}]};
+ assert.deepEqual((await read()).structuredContent.linkedDocs,[target]);
+ for(const bad of [{id:'doc-other'},{source:'hidden'},{target:'external.md'},{target:'https://example.invalid/approved/reference.md'},
+    {target:'%E0.md'},{path:'../reference.md'},{sha256:'bad'},{body:'RESTRICTED_BODY'},{exam:'blocked'},{notice:'private'}]){
+  current={...skillPage,linkedDocs:[{...target,...bad}]};
+  const failure=await read();
+  assert.equal(failure.isError,true);
+  assert.equal(failure.structuredContent.code,'knowledge_unavailable');
+  assert.doesNotMatch(JSON.stringify(failure),/OFFLINE_SKILL_BODY|RESTRICTED_BODY/);
+ }
+ current={...skillPage,linkedDocs:Array(51).fill(target)};
+ assert.equal((await read()).structuredContent.code,'knowledge_unavailable');
+ current={...skillPage,body:null,exam:'held',linkedDocs:[target]};
+ const held=await read();
+ assert.equal(held.structuredContent.body,null);assert.equal(held.structuredContent.linkedDocs,undefined);
+});
+
+test('task-scoped reads and searches reject missing, mismatched and unbound versions',{skip},async t=>{
+ const entry={...skillPage,source:'company-methods',path:'methods/example-method/SKILL.md'};
+ const release='b'.repeat(64),task={task_ref:'example_004',expected_release:release};
+ let revision={};
+ const service=await standIn(t,request=>({body:envelope(request,{
+  ...request.path==='/v1/search'?catalog():entry,...revision,
+ })})),d=door(t,service.socket);
+ const read=()=>d.call('company_knowledge_read',{...task,page:entry.id,expected_sha256:entry.sha256});
+ const search=()=>d.call('company_knowledge_search',{...task,skills:true});
+ for(const call of [search,read]){
+  for(const bad of [{},{skillRelease:release},{skillRelease:'broken',taskBound:true},{skillRelease:release,taskBound:'true'}]){
+   revision=bad;
+   const failure=await call();
+   assert.equal(failure.structuredContent.code,'skill_release_unavailable');
+   assert.doesNotMatch(JSON.stringify(failure),/OFFLINE_SKILL_BODY/);
+  }
+  revision={skillRelease:SHA,taskBound:true};
+  assert.equal((await call()).structuredContent.code,'skill_release_changed');
+ }
+ revision={skillRelease:release,taskBound:false};
+ assert.equal((await search()).structuredContent.taskBound,false);
+ assert.equal((await read()).structuredContent.code,'skill_release_unavailable');
+ revision={skillRelease:release,taskBound:true};
+ const restored=(await read()).structuredContent;
+ assert.equal(restored.skillRelease,release);
+ assert.equal(restored.taskBound,true);
+ assert.equal(restored.body,entry.body);
 });

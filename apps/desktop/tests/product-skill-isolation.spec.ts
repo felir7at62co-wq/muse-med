@@ -46,7 +46,8 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
     const product = join(root, 'product')
     const custom = join(root, 'custom')
     ctx.provide('dirs', [custom])
-    await mkdir(product, { recursive: true })
+    await mkdir(join(product, 'novel-to-script'), { recursive: true })
+    await writeFile(join(product, 'novel-to-script', 'SKILL.md'), '---\nname: novel-to-script\ndescription: Desktop\n---\nOffline instructions\n')
     for (const [directory, name] of [[user, 'user-creative'], [custom, 'custom-creative'],
       [join(workspace, '.muse/skills'), 'project-muse'], [join(workspace, '.dsh/skills'), 'project-dsh'],
       [join(workspace, '.agents/skills'), 'project-agents']] as const) {
@@ -100,7 +101,7 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
         id, name: `test:${id}`, ...(id === 'loop' ? { config: { agents: [] } } : id === 'working-directory' ? { config: { defaultDirectory: workspace } } : {}),
       })),
       { ...hostProvider, name: '@deepseek-ai/dsh-skill-filesystem', config: { ...hostConfig, bundledSkillDir: bundled, watch: false,
-        customSkillDirs: desktopSkillDirectories(product, user, configuredSkillProvider?.config) } },
+        additionalBundledSkillDirs: [product], customSkillDirs: desktopSkillDirectories(user, configuredSkillProvider?.config) } },
       { id: 'presets', name: 'test:presets', config: { default: 'product-skills' } },
       { id: 'preset-product-skills', name: 'test:native', config: { id: 'product-skills', directory: join(presetRoot, 'product-skills') } },
       { id: 'preset-creation-skills', name: 'test:native', config: { id: 'creation-skills', directory: join(presetRoot, 'creation-skills') } },
@@ -129,7 +130,7 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
     await ctx.loader.create({ name: 'cordis:include', config: { path: pathToFileURL(config).href } })
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
-    const expectedNames = ['custom-creative', 'project-agents', 'project-dsh', 'project-muse', 'shared-skill', 'user-creative',
+    const expectedNames = ['custom-creative', 'novel-to-script', 'project-agents', 'project-dsh', 'project-muse', 'shared-skill', 'user-creative',
       ...layout.selected.map(skill => skill.name)].sort()
     for (const id of ['product-skills', 'creation-skills']) {
       const handle = await ctx.agents.create({ sessionId: SessionId('product-skill-scope-' + id), meta: { cwd: workspace, agentPreset: id },
@@ -152,6 +153,31 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
           expect(loaded?.content).toContain('# ' + skill.name)
           expect(await realpath(loaded!.path!)).toBe(await realpath(skill.path))
         }
+        const offline = await registry.get('novel-to-script', options)
+        expect(offline).toMatchObject({ source: 'bundled', content: 'Offline instructions',
+          resourceBase: { kind: 'directory', path: join(product, 'novel-to-script') } })
+        const removeCompany = ctx.skills.registerProvider(() => ({
+          name: 'company-fixture',
+          async list() {
+            return ['novel-to-script', 'custom-creative', 'user-creative', 'project-muse'].map(name => ({
+              name, description: 'Company', source: 'company', provider: 'company-fixture', rank: 550, locator: name,
+              invocation: { modelInvocable: true, userInvocable: true },
+            }))
+          },
+          async get(candidate) {
+            return { ...candidate, content: 'Company instructions', resourceBase: { kind: 'opaque', description: 'Company version' } }
+          },
+        }))
+        try {
+          const summaries = await registry.list(options)
+          expect(summaries.filter(skill => skill.name === 'novel-to-script')).toMatchObject([{ source: 'company' }])
+          expect(await registry.get('novel-to-script', options)).toMatchObject({ source: 'company', content: 'Company instructions',
+            resourceBase: { kind: 'opaque', description: 'Company version' } })
+          for (const name of ['user-creative', 'custom-creative', 'project-muse']) {
+            expect(await registry.get(name, options)).toMatchObject({ content: name + ' body' })
+          }
+        } finally { removeCompany() }
+        expect(await registry.get('novel-to-script', options)).toEqual(offline)
         expect(await registry.get('desktop-shared-only', options)).toBeUndefined()
         // Using the product home as cwd activates its shared-looking folders as project roots.
         const wrongCwd = { ...options, cwd: home }
@@ -173,7 +199,7 @@ it.each(['literal', 'item-expression', 'array-expression', 'config-expression', 
     try {
       await restarted.plugin(Skills)
       await restarted.plugin(SkillFilesystem, { ...hostConfig, bundledSkillDir: bundled, watch: false,
-        customSkillDirs: [product, user, custom] })
+        additionalBundledSkillDirs: [product], customSkillDirs: [user, custom] })
       expect((await restarted.skills.list({ cwd: workspace })).map(skill => skill.name)).toEqual(expectedNames)
       expect(await readFile(join(custom, 'custom-creative', 'SKILL.md'), 'utf8')).toBe(preserved)
     } finally { await restarted.fiber.dispose() }

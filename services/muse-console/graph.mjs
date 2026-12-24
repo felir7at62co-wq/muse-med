@@ -1,7 +1,7 @@
 /**
  * 公司图 (owner 2026-12-02): one graph of the whole company from data the console already holds — company → department →
  * group → person, each person's Bots as the ledger names them, the dramas in the script library and on the task table with
- * their projects and characters, the board works our scripts come from, the skills in the catalog, and the knowledge pages
+ * their projects and characters, the board works our scripts come from, and the knowledge pages
  * the viewer may read. Edges are named (属于 / 有 / 在做 / 用到 / 出自 / 讲到 / 链到), and every node carries the facts its
  * details panel shows and the console page it opens.
  *
@@ -19,7 +19,7 @@
 import {roleKnowledgeId} from './knowledge.mjs';
 
 export const GRAPH_KINDS=Object.freeze([['company','公司'],['dept','部门'],['group','组'],['person','人'],['bot','Bot'],['drama','剧'],
- ['project','项目'],['role','角色'],['work','榜单作品'],['skill','技能'],['page','知识页']]);
+ ['project','项目'],['role','角色'],['work','榜单作品'],['page','知识页']]);
 /** Edge names. */
 export const GRAPH_EDGES=Object.freeze(['属于','有','在做','用到','照','出自','讲到','链到']);
 /**
@@ -56,7 +56,7 @@ const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?�
  *   `dramas` [{id,title,kind,status,episodes,hold:{account,group}|null,workId,platform}] (script library, one per drama),
  *   `tasks` [{id,title,script,editor,group,due,delivered}] (`group` is the lead's account), `today` (Beijing YYYY-MM-DD),
  *   `projects` [{name,members:string[],script:{id}|null}], `roles` [{project,name}], `works` [{platform,board,position,id,title,script:{id}|null}],
- *   `skills` [{id,name,category}], `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see,
+ *   `bots` [{account,name,projects:string[]}], `fen` Map(account → fen) of what the viewer may see,
  *   `pages` [{id,title,href,source,sourceTitle,updated,readers,index,dir,own,author,refs:{scripts,dramas,works,tasks,people,groups,bots},links:string[]}]
  *   (pages the viewer may read; `readers` names who may read a page narrower than everyone; `index` is true for a folder's
  *   README; `dir` is its folder, `own` whether its source is the owner's own, `author` who wrote it or null).
@@ -67,7 +67,7 @@ const keyOf=title=>String(title??'').replace(/[《》<>\s·・:：,，。!！?�
  *  a base by kind (a README page 5.5, any other page 3) plus 1.25 × √(its edges), at most 8 more; assets/graph.js writes
  *  a node's name beside it from a radius of 5.5.
  */
-export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=[],roles=[],works=[],skills=[],bots=[],fen=new Map(),pages=[]}){
+export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=[],roles=[],works=[],bots=[],fen=new Map(),pages=[]}){
  const nodes=new Map(),edges=new Map();
  const node=(id,kind,label,extra={})=>{if(!nodes.has(id))nodes.set(id,{id,kind,label:cut(label)||'—',facts:[],href:null,...extra});return nodes.get(id);};
  const edge=(source,target,label)=>{if(source===target||!nodes.has(source)||!nodes.has(target))return;const key=source+'\n'+target+'\n'+label;if(!edges.has(key))edges.set(key,{source,target,label});};
@@ -159,13 +159,6 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
   for(const project of bot.projects??[]){const target=projectNode.get(keyOf(project))??dramaByKey.get(keyOf(project));if(target)edge(item.id,target,'在做');}
  }
 
- // Skills: the catalog the company has.
- for(const skill of skills){
-  const item=node('skill:'+skill.id,'skill',skill.name,{href:base+'/skills'});
-  if(skill.category)item.facts.push(['类别',cut(skill.category,20)]);
-  edge('company',item.id,'有');
- }
-
  // Knowledge pages: what each names in its frontmatter, and the readable pages it links to.
  const unmatched=[];
  const byLabel=kind=>{const map=new Map();for(const item of nodes.values())if(item.kind===kind){const key=keyOf(item.label);map.set(key,map.has(key)?null:item.id);}return map;};
@@ -195,7 +188,7 @@ export function buildGraph({base,people=[],dramas=[],tasks=[],today='',projects=
  const list=[...nodes.values()],links=[...edges.values()];
  layout(list,links);
  const degree=new Map();for(const link of links){degree.set(link.source,(degree.get(link.source)??0)+1);degree.set(link.target,(degree.get(link.target)??0)+1);}
- const base_={company:9,dept:6,group:5.5,drama:4.5,project:4,person:3.5,bot:3,role:3,work:3,skill:3,page:3};
+ const base_={company:9,dept:6,group:5.5,drama:4.5,project:4,person:3.5,bot:3,role:3,work:3,page:3};
  const index=new Set(pages.filter(page=>page.index).map(page=>page.id));
  for(const item of list)item.size=Math.round(((index.has(item.id)?5.5:base_[item.kind])+Math.min(8,1.25*Math.sqrt(degree.get(item.id)??0)))*10)/10;
  const counts=Object.fromEntries(GRAPH_KINDS.map(([kind])=>[kind,list.filter(item=>item.kind===kind).length]));
@@ -235,8 +228,6 @@ function layout(nodes,edges){
  const placed=item=>item.angle!==undefined;
  const near=item=>{const angles=[...(out.get(item.id)??[]).map(link=>byId.get(link.target)),...(into.get(item.id)??[]).map(link=>byId.get(link.source))].filter(placed).map(other=>other.angle);
   if(!angles.length)return null;const x=angles.reduce((sum,a)=>sum+Math.cos(a),0),y=angles.reduce((sum,a)=>sum+Math.sin(a),0);return Math.atan2(y,x);};
- // Skills ring the company; the rest go by their neighbours, nudged apart when several share an angle.
- spread(nodes.filter(item=>item.kind==='skill'),-Math.PI/2,2*Math.PI,150);
  const taken=new Map();
  let jitter=0;
  for(const kind of ['drama','project','bot','role','work','page'])for(const item of nodes.filter(other=>other.kind===kind&&!placed(other))){

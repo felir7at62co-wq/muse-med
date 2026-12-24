@@ -9,7 +9,6 @@ import {loadProductionFees} from './production-fees.mjs';
 import {productionFeeRoute} from './production-fee-http.mjs';
 import {createNativeJubianHttp} from './native-jubian-http.mjs';
 import {loadNativeJubianAdmission} from './native-jubian-config.mjs';
-import {loadMarket,marketRoute} from './market.mjs';
 import {renderSitePage} from './site-shell.mjs';
 import http from 'node:http';
 import {createDesktopLogin} from './desktop-login.mjs';
@@ -43,6 +42,7 @@ import {createKbMcp} from './kb-mcp.mjs';
 import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
 import {DEFAULT_SCOPE,openAgentAccessStore} from './agent-access.mjs';
 import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
+import {createDesktopKnowledgeMcp,DESKTOP_KNOWLEDGE_PATH} from './desktop-knowledge-mcp.mjs';
 import {openLibraryTools} from './library-tools.mjs';
 import {openStationSearch} from './station-mcp-client.mjs';
 import {resolveNovelMcpOptions} from './novel-download-tools.mjs';
@@ -79,7 +79,7 @@ import {renderModelUsage} from './model-usage-pages.mjs';
 import {resolveModelKeyPoolPolicy,createModelKeyPool} from './model-key-pool.mjs';
 import {createDesktopRelay} from './desktop-relay.mjs';
 import {createWorkbench} from './workbench.mjs';
-import {desktopRoute,desktopPrefix} from './desktop-route.mjs';
+import {desktopRoute,desktopPrefix,validDeviceId} from './desktop-route.mjs';
 import {openUsageLedger} from './usage-ledger.mjs';
 import {openSessionArchives} from './session-archives.mjs';
 import {accountDataRoute,createAccountDataAdmission} from './account-data-http.mjs';
@@ -89,6 +89,14 @@ import {desktopPicker} from './desktop-picker.mjs';
 import {createVoiceSlots,createJubianVoiceVerifier,resolveVoiceSlotOptions} from './voice-slots.mjs';
 import {SystemdListenerError,listenNamed,takeSystemdListeners} from './systemd-listeners.mjs';
 import {drainServers,resolveShutdownTimes,runWithDeadline,trackServer} from './shutdown-drain.mjs';
+
+// The former market used the same paths at the gateway root and under a selected desktop.
+// Recognize only a valid installation prefix. Other workspace paths must retain their original routes.
+function retiredMarketPath(path){
+ const mounted=/^\/desktop\/([^/]+)(\/.*)$/.exec(path);
+ if(mounted&&validDeviceId(mounted[1]))path=mounted[2];
+ return /^\/(?:api\/)?market(?:\/|$)/.test(path);
+}
 
 /** Load account Wiki storage and administrator grants without opening legacy vector files.
  * @param {object} environment Gateway environment containing the KB directory and credential-file paths.
@@ -193,7 +201,7 @@ export function resolveConsolePages(value){
  * @param {import('node:http').Server} [options.httpServer] Unhandled carrier, optionally already listening; the factory installs gateway handlers and owns their close cleanup.
  * @returns {import('node:http').Server} The supplied carrier or a new HTTP server.
  */
-export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,keepPasswordLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,embedHttp,kbAssetsHttp,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,market,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
+export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,keepPasswordLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,embedHttp,kbAssetsHttp,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
  if(httpServer&&(httpServer.listenerCount('request')!==0||httpServer.listenerCount('upgrade')!==0))throw Error('Account HTTP carrier must have no request or upgrade handlers');
  if(!Number.isSafeInteger(nativeJubianRequestRatePerMinute)||nativeJubianRequestRatePerMinute<1||nativeJubianRequestRatePerMinute>10000)throw Error('Invalid native Jubian metadata rate');
  if(!Number.isSafeInteger(productionFeeReadRatePerMinute)||productionFeeReadRatePerMinute<1||productionFeeReadRatePerMinute>10000)throw Error('Invalid production fee metadata rate');
@@ -361,9 +369,18 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  const feishuLogin=createFeishuLogin({...feishuLoginOptions,publicOrigin,environment,store,session:authorizingSession,sessionStore:consentSessions,sessionTtlMs,cookieName,originOK,rate,form,reply,page,returnPath:id=>agentOAuth?.returnPath(id)??desktopLogin.returnPath(id),desktopConsent:desktopLogin,now,allowAccount:account=>!devOnlyAdmin||account.admin});
  const workbenchLogin=createWorkbenchLogin({clients:workbenchClients,publicOrigin,session:authorizingSession,sessionStore:consentSessions,store,now,rate,form,reply,page,escape,cookieName});
  const server=httpServer??http.createServer();
+ const desktopKnowledge=createDesktopKnowledgeMcp({
+  accounts:store,sessionStore,trialLogin,devOnlyAdmin,publicOrigin,now,rate,reply,
+  enabled:()=>!!genMcp&&!admissionStopped&&server.listening,
+ });
  server.on('request',async(req,res)=>{try{
   if(!req.url.startsWith('/')||req.url.startsWith('//')){reply(res,400);return;}
   const mount=workspaceMode==='desktop'?desktopRoute(req.url):null,path=new URL(mount?.path??req.url,'http://localhost').pathname;
+  // Retired market paths must stop here, including on hosts with historical proxy settings.
+  if(retiredMarketPath(path)){
+   req.resume();reply(res,404,JSON.stringify({error:'market-disabled'}),{'content-type':'application/json'});return;
+  }
+  if(!mount&&path===DESKTOP_KNOWLEDGE_PATH){await desktopKnowledge.handle(req,res);return;}
   if(restricted(req)&&!trialPath(req,mount,path)){rejectTrial(res);return;}
   if(!mount&&await workbenchLogin(req,res,path))return;
   // Bot task proposals and the production board were retired (owner 12-07). An old client still calling them gets an answer that says so.
@@ -373,7 +390,6 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   // An agent's sign-in to the MCP door: its discovery documents, registration, the allow page and the credential exchange.
   if(!mount&&agentOAuth&&await agentOAuth.handle(req,res,path))return;
   if(asrStorage&&await asrStorage.handle(req,res))return;
-  if(!mount&&await marketRoute(req,res,{market,path,currentSession:()=>session(req),originOK:required=>originOK(req,required),rate:limit=>rate(req,'market',limit),store,reply,admissionStopped}))return;
   // The formal Muse spider for the site header, a byte copy of apps/web/public/muse-med-logo.png.
   if(path==='/assets/muse-logo.png'&&['GET','HEAD'].includes(req.method)){const content=await readFile(new URL('./assets/muse-logo.png',import.meta.url));reply(res,200,req.method==='HEAD'?'':content,{'content-type':'image/png','content-length':String(content.byteLength),'cache-control':'public, max-age=86400'});return;}
   if(['/assets/admin-accounts.css','/assets/site-shell.css'].includes(path)){
@@ -736,6 +752,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(!s)logRefused(req,upgradePath());
   // Without a login: at most desktopRefusedRatePerMinute refusals per source address, then 429. A desktop's connection is told `rejected`, which pauses its reconnecting.
   if(!s){if(!rate(req,'refused-upgrade',desktopRefusedRatePerMinute)){socket.end('HTTP/1.1 429 Too Many Requests\r\nRetry-After: 60\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');return;}if(workspaceMode==='desktop'&&originOK(req,true)&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.refuse(req,socket,head,'login-invalid');return;}reject(401);return;}if(!originOK(req,true)){logRefused(req,upgradePath(),'origin not allowed');reject(403);return;}if(!req.url.startsWith('/')||req.url.startsWith('//')){reject(400);return;}
+  if(retiredMarketPath(upgradePath())){reject(404);return;}
   if(workspaceMode==='desktop'&&new URL(req.url,publicOrigin).pathname==='/api/desktop/connect'){desktopRelay.control(req,socket,head,s);return;}
   if(workspaceMode==='desktop'&&!new URL(req.url,publicOrigin).searchParams.has('muse_admin')){
    let mount;try{mount=desktopRoute(req.url);}catch(error){reject(400);return;}
@@ -766,6 +783,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   };
   agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   novelControls=library?.novelControls??null;
+  if(knowledge)desktopKnowledge.open(knowledge);
   genMcp=mcp;
   agentConnections=createAgentConnections({access,publicOrigin,originOK,rate,reply});
   return {door:true};
@@ -1015,7 +1033,6 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
   link:ref=>ref.startsWith('kb:')?kbAssetsHttp?.link(ref.slice(3)):genRelay.presignImage(ref),
   async keep(bytes,account){if(!kbAssetsHttp)throw Object.assign(Error('the asset routes are off'),{status:503,code:'storage_unavailable'});return 'kb:'+(await kbAssetsHttp.keepUpload(bytes,account)).key;},
  }});
- const market=await loadMarket();
  // Shared voice registration needs only a private directory; an empty MUSE_VOICE_SLOTS_DIR disables it.
  const voiceSlotOptions=resolveVoiceSlotOptions({MUSE_VOICE_SLOTS_DIR:join(dirname(accountFile),'voice-slots'),...process.env});
  const voiceSlots=voiceSlotOptions?createVoiceSlots({...voiceSlotOptions,...createJubianVoiceVerifier({timeoutMs:voiceSlotOptions.timeoutMs})}):undefined;
@@ -1048,7 +1065,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
- const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,keepPasswordLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,market,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
+ const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,keepPasswordLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
  // The MCP door and the sign-in agents reach it by open only with MUSE_MCP_DOOR=on. A connection store
  // that does not open leaves the gateway running with `/api/muse/mcp` answering 503.
  if(!['on','off',undefined].includes(process.env.MUSE_MCP_DOOR))throw Error('Invalid MUSE_MCP_DOOR; use on or off');
@@ -1062,7 +1079,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
  if(modelConfig)modelRelay=createModelRelay({config:modelConfig,credit,fallback:modelFallback,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,secret:modelSecret,accounts:store,keyPool:modelKeyPool,keyPoolPolicy:modelKeyPoolPolicy,modelUsage,usageLedger});
  let sweepInterval,orgTimer;
- installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times:shutdownTimes,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);jubianClips?.stop();}});
+ installGatewayShutdown({creditStore,accountServer,asr,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times:shutdownTimes,stopSweep:()=>{clearInterval(sweepInterval);clearInterval(orgTimer);jubianClips?.stop();}});
  // Each listener uses its systemd socket (web, model) when one was passed, otherwise its own port. A listen failure exits
  // explicitly: Node 24.23 drops an exception thrown from a tick queued after `await fs.promises.realpath()`, as startup does here.
  const listenFailed=listener=>error=>{console.error('MUSE accounts gateway cannot listen ('+listener+'): '+error.message);process.exit(1);};

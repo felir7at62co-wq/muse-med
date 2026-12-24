@@ -1,5 +1,5 @@
 /**
- * Read adapters for the feedback box, the data station, the skills market and the computers of an account.
+ * Read adapters for the feedback box, the data station and the computers of an account.
  *
  * Every call goes to an origin the configuration allows (loopback, or the site itself for the data station) and carries the viewer's OWN session cookie, so each
  * service decides what this viewer may see; the console holds no credential. The one exception is the data station on its
@@ -892,51 +892,6 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    const body=await read(viewer,'/api/hits/board?'+query);
    if(!record(body)||!record(body.summary)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
    return body;
-  },
- };
-}
-
-/**
- * Skills market reader. The published catalog is the static `/market/catalog.json` (no cookie, `catalogOrigin` defaults to `origin`);
- * the review queue is the signed-in `/api/market/v1/me` and `/api/market/v1/catalog?mine=true` on the gateway.
- * @param {{origin:string,catalogOrigin?:string,cookieName:string,fetch?:typeof fetch,timeoutMs?:number,ttlMs?:number,now?:()=>number}} options Loopback gateway origin, origin serving the static catalog and test seams.
- * @returns {{catalog:()=>Promise<{id:string,name:string,category:string,version:string,description:string}[]>,pending:(cookie:string)=>Promise<{items:{id:string,name:string,publisher:string,version:string,category:string,createdAt:string}[],forbidden:boolean}>}} Market source.
- */
-export function createMarketSource({origin,catalogOrigin=origin,cookieName,fetch:request=globalThis.fetch,timeoutMs=10_000,ttlMs=600_000,now=Date.now}){
- const gateway=jsonCaller({origin,fetch:request,timeoutMs}),statics=jsonCaller({origin:catalogOrigin,fetch:request,timeoutMs});
- let published=null;
- const text=(value,max=200)=>typeof value==='string'?value.slice(0,max):'';
- return {
-  /**
-   * Published Skills from the public catalog, cached `ttlMs`; Bots are left out.
-   * @returns {Promise<{id:string,name:string,category:string,version:string,description:string}[]>} One entry per Skill (`name` is the display title).
-   */
-  async catalog(){
-   if(published&&published.expires>now())return published.value;
-   const body=await statics('GET','/market/catalog.json');
-   if(!record(body)||body.schemaVersion!==1||!Array.isArray(body.entries))throw new SourceError('bad_response',200);
-   const value=body.entries.filter(row=>record(row)&&row.kind==='skill'&&typeof row.id==='string').map(row=>({id:row.id,name:text(row.name)||text(row.slug),category:text(row.category),version:text(row.version,40),description:text(row.description,500)}));
-   published={expires:now()+ttlMs,value};
-   return value;
-  },
-  /**
-   * Releases waiting for review (status `pending`). Only administrators get them: the gateway's identity must say `admin`,
-   * otherwise `{items:[],forbidden:true}`. The service lists at most its newest 100 releases.
-   * @param {string} cookie Viewer's session cookie value.
-   * @returns {Promise<{items:object[],forbidden:boolean}>} Waiting releases, newest first.
-   */
-  async pending(cookie){
-   const header=cookieHeader(cookieName,cookie);
-   try{
-    const me=await gateway('GET','/api/market/v1/me',{cookie:header});
-    if(!record(me)||me.admin!==true)return {items:[],forbidden:true};
-    const body=await gateway('GET','/api/market/v1/catalog?q=&mine=true&kind=skill',{cookie:header});
-    if(!record(body)||!Array.isArray(body.items))throw new SourceError('bad_response',200);
-    return {forbidden:false,items:body.items.filter(row=>record(row)&&row.status==='pending'&&typeof row.id==='string').map(row=>({id:row.id,name:text(row.manifest?.title)||text(row.manifest?.name),publisher:text(row.publisher),version:text(row.manifest?.version,40),category:text(row.manifest?.category),createdAt:text(row.createdAt,40)}))};
-   }catch(error){
-    if(error instanceof SourceError&&(error.code==='forbidden'||error.code==='signin'))return {items:[],forbidden:true};
-    throw error;
-   }
   },
  };
 }

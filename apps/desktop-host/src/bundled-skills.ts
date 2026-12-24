@@ -43,14 +43,13 @@ function isDirectory(value: unknown): value is string | SkillDirectoryExpression
 }
 
 /**
- * Retain explicit skill roots after the product and Muse user directories.
- * @param productDirectory - Product-owned native resource directory.
+ * Retain explicit skill roots after the Muse user directory. Product resources mount separately as bundles.
  * @param userDirectory - Persistent Muse user skill directory.
  * @param profileConfig - Skill filesystem configuration before the product policy overlay.
  * @returns Normalized literal directories or expressions evaluated by the Loader at activation.
  * @throws When literal configured roots are not nonempty strings or Loader expressions.
  */
-export function desktopSkillDirectories(productDirectory: string, userDirectory: string, profileConfig: unknown): SkillDirectoryConfig {
+export function desktopSkillDirectories(userDirectory: string, profileConfig: unknown): SkillDirectoryConfig {
   const configured = profileConfig ?? {}
   if (typeof configured !== 'object' || Array.isArray(configured)) {
     throw new Error('muse-med: skill-filesystem requires an object config')
@@ -58,7 +57,7 @@ export function desktopSkillDirectories(productDirectory: string, userDirectory:
   const configuredDirectories = isExpression(configured)
     ? { __jsExpr: `(${configured.__jsExpr}).customSkillDirs` }
     : 'customSkillDirs' in configured ? configured.customSkillDirs : undefined
-  const required = [resolve(productDirectory), resolve(userDirectory)]
+  const required = [resolve(userDirectory)]
   if (isExpression(configuredDirectories)) {
     return { __jsExpr: `((dirs) => { if (dirs !== undefined && !Array.isArray(dirs)) throw new Error('muse-med: customSkillDirs must be an array'); return [...${JSON.stringify(required)}, ...(dirs ?? [])]; })((${configuredDirectories.__jsExpr}))` }
   }

@@ -10,11 +10,13 @@
 
 `ctx.skills` 组合本地、内嵌、远程或其他提供方。注册是同步的；远程初始化与发现属于 `list()` 的 await 阶段。提供方对象、选项与候选项以只读方式借用，语义字段会被校验。
 
-注册表采用宿主 + 按 scope 的分层结构，即[工具注册表](tools.zh.md)在 [dsh-scope](../../packages/core/scope) 之上确立的形态：注册会落入调用方上下文 scope 对应的层——宿主行与 repository 插件落入全局层，由 agent（智能体） preset 常驻组合挂载的插件落入该 preset 的层——提供方名称在每层内唯一，而非进程级唯一。读取时将全局层与观察 scope 的链合并：最近层的条目直接赢得重名 skill，下文的 rank 顺序只在单层内裁决重名。发现缓存以解析后的 scope 链为键，因此重设 scope 父级（空会话重组）无需注册表变更即可被下一次读取看到。
+注册表与[工具注册表](tools.zh.md)一样，通过 [dsh-scope](../../packages/core/scope) 按调用方的作用域分层。宿主配置和仓库插件注册在全局层，agent（智能体）预设通过常驻组合挂载的插件注册在该预设所在层。提供方名称在每层内唯一。读取时，注册表合并全局层与当前作用域链。默认优先选最近一层的同名技能，只有显式标记的内置后备技能会跨层比较 rank。发现缓存按解析后的作用域链索引，因此空会话重组改变作用域的父级后，无需更新注册表，下次读取即可生效。
 
-在单层内，重名项依次按 rank、提供方顺序和本地顺序确定优先级；摘要按名称排序。提供方的 `list()` 被拒绝时，系统会记录日志，并从不完整观测中省略该提供方的结果；显式的不完整观测会提供可用候选项，但不会使结果变得可缓存；格式错误的候选项快速失败。每个提供方工厂都会接收一项注册作用域内的控制能力；仅当该精确注册仍处于活动状态时，其 `invalidate()` 才会清除已完成目录；注册失败或 dispose（资源释放）时，其信号会中止。若提供方代次在发现进行期间发生变化，该发现会重试一次；若再次变化，则返回最新候选项，并将结果标为不完整且不予缓存。提供方和运行时变更会发出不带过滤条件的 `skills/change` 失效事件；该事件不携带 diff，因此消费方会使用自身的查找选项重新获取 `snapshot()`。
+在单层内，重名项依次按 rank、提供方顺序和本地顺序确定优先级；摘要按名称排序。提供方的 `list()` 被拒绝时，系统会记录日志，并从不完整观测中省略该提供方的结果；显式的不完整观测会提供可用候选项，但不会使结果变得可缓存；格式错误的候选项快速失败。每个提供方工厂都会接收一项注册作用域内的控制能力；仅当该精确注册仍处于活动状态时，其 `invalidate()` 才会清除已完成目录；注册失败或 dispose（资源释放）时，其信号会中止。若提供方代次在发现进行期间发生变化，该发现会重试一次；若再次变化，则省略需要实时复核的候选项，将结果标为不完整且不予缓存。提供方和运行时变更会发出不带过滤条件的 `skills/change` 失效事件；该事件不携带 diff，因此消费方会使用自身的查找选项重新获取 `snapshot()`。
 
 `SkillProvider.list()` 返回的数组是完整发现的简写形式。`SkillProviderObservation` 允许提供方公开仍可直接加载的候选项，同时报告该观测不具权威性。
+
+注册表在复用目录之前调用提供方可选的 `validateCache`。它收到原始候选项，包括被同名项遮挡的条目。返回 `false` 会重新发现目录，抛错则停止此次查找。没有该方法的提供方依靠主动失效。
 
 ```ts type-equiv
 /** Provider candidates plus whether the current discovery is authoritative. */
@@ -41,6 +43,15 @@ interface SkillProvider {
    *   observation when usable candidates came from incomplete discovery.
    */
   readonly list: (options: SkillLookupOptions) => Promise<readonly SkillCandidate[] | SkillProviderObservation>
+  /**
+   * Check a completed catalog before reusing it. Providers with changing access can verify the
+   * current caller without loading the catalog again. Omit this to trust registry invalidation.
+   * @param options - current lookup options, including the caller's cancellation signal.
+   * @param candidates - this provider's original observation, including any shadowed candidates.
+   * @returns True to reuse the observation. False discards it and repeats discovery. A rejection
+   *   stops the lookup without requesting the directory again.
+   */
+  readonly validateCache?: (options: SkillLookupOptions, candidates: readonly SkillCandidate[]) => Promise<boolean>
   /**
    * Load a complete skill body for a previously listed candidate.
    * @param candidate - the winning candidate originally returned by this provider.
@@ -74,7 +85,7 @@ interface SkillProviderControl {
 | 390 | `user-muse` | `<museHome>/skills` |
 | 400 | `user-dsh` | `<dshHome>/skills` |
 | 500 | `user-agents` | `<agentsHome>/skills` |
-| 600 | `bundled` | 配置了 `Config.bundledSkillDir` 时使用该目录 |
+| 600 | `bundled` | 按顺序扫描 `Config.additionalBundledSkillDirs`，再扫描 `Config.bundledSkillDir` 或其环境默认目录 |
 
 项目根目录为包含 `.git` 的最近祖先目录；找不到时使用当前 cwd。当 `ctx.fs` 可用时，git-root 向上查找通过文件系统服务探测 `.git`，使远程或沙箱工作区不会回退到宿主文件系统边界。用户 DSH 根目录会跳过其 `.system` 子目录。本地提供方不会合成内置系统 skill；部署方通过已配置的 bundled 根目录或专用提供方提供随包 skill。失败的根目录不提供候选项，因此在恢复之前，其他根中较低优先级的同名 skill 可能同时提供目录描述与加载的正文。
 
@@ -175,7 +186,9 @@ interface SkillDefinition extends SkillSummary {
 }
 ```
 
-运行时 skill 输入可以省略调用控制和提供方标签。注册表会一次性补全这两项默认值，随后使用与提供方相同的完整定义形状和先到先得收集顺序。返回的 disposer 移除该贡献并使发现缓存失效。
+运行时 skill 输入可以省略调用控制和提供方标签。注册表在注册时补全默认值，同层的运行时重名项保留首个注册。调用返回的 disposer 会移除该技能并使发现缓存失效。
+
+预设在 `ctx.skills.register()` 中同时指定 `source: 'bundled'` 和 `bundledFallback: true` 时，这份技能以 rank 600 参与同层选择。上层已有同名技能且 rank 数值小于 600 时，优先使用上层版本。rank 相同时优先使用较近的版本。后备技能仍受原作用域限制。
 
 ```ts type-equiv
 /** Runtime skill contribution accepted by `ctx.skills.register()`. */
@@ -184,6 +197,8 @@ type SkillRegistration = Omit<SkillDefinition, 'invocation' | 'provider'> & {
   readonly invocation?: SkillInvocationPolicy
   /** Provider label; omission uses the registry-owned runtime provider. */
   readonly provider?: string
+  /** Register bundled content at the bundled rank and defer to higher-priority entries in ancestor layers. */
+  readonly bundledFallback?: boolean
 }
 ```
 
@@ -216,7 +231,7 @@ interface SkillViewOptions extends SkillLookupOptions {
 }
 ```
 
-注册表只拥有其发现缓存上限。本地提供方拥有文件系统根目录（`dshHome`、`agentsHome`、`customSkillDirs`，以及可选的 `bundledSkillDir`/`DSH_BUNDLED_SKILL_DIR`），以及 watcher 启用、轮询、稳定性、符号链接和项目容量控制。消费方拥有其目录描述上限。确切的默认值和校验规则见自动生成的[插件配置目录](../config-catalog.zh.md)。
+注册表管理发现缓存上限。本地提供方管理项目、个人、自定义和随包目录，以及监视器的启用、轮询、稳定性、符号链接和项目容量。`customSkillDirs` 中与 `additionalBundledSkillDirs` 重复的路径只按随包目录读取。`excludedBundledSkills` 对所有随包目录生效。消费方管理目录描述上限。默认值与校验规则见自动生成的[插件配置目录](../config-catalog.zh.md)。
 
 ```ts type-equiv
 /** Skill registry configuration. */
@@ -233,6 +248,10 @@ interface Config {
 在后续每个模型步骤之前，消费方都会应用精确的工具可见性，并将条目与完整性同会话日志中最新一条可识别且仍可见的目录消息比较。观测变化时，会向 pre-step 决策提供一条持久的替换目录；删除所有 skill 时会追加显式的空替换。发现不完整时会发布可用子集，并附带警告和可选的 `incomplete: true` 来源元数据；缺少该标记表示完整。恢复后即使条目未变也会重新发布目录。如果压缩（compaction）隐藏了所有历史目录消息，下一次观测会重新建立当前目录；完整的空视图在从未发布目录时不发送任何内容。这些目录消息属于会话历史，而非 World State。
 
 面向模型的 `skill({ name })` 工具校验 kebab-case 名称，在与调用策略无关的目录中查找摘要，并在加载前通过 `isModelInvocable` 拒绝无权访问的 skill；随后它根据调用方 agent 的 cwd 重新读取完整定义，并在返回内容前再次检查策略。该工具将无法解析的 skill 报告为未知或已不可用，并返回包含 `<skill_content name="...">`、`<skill_resources>` 和 `<skill_instructions>` 的工具结果。`resourceBase` 仅按需解析显式引用的脚本、参考资料和资产；加载结果不枚举 skill 目录。因此，仅修改正文会改变后续工具调用，而不会生成目录消息或改写先前工具结果。
+
+启用任务技能后，`select_skill_task` 用 `list`、`new`、`resume` 管理本会话的独立任务及其版本。跨会话的 `sources` 只列出当前工作区中该账号仍有权接续的任务。`continue` 用返回的短标识重新核验来源，不能直接指定会话 ID。原生分叉从指定切点承接当时有效的技能，独立新任务从自己的版本开始。
+
+提供方通过 `skills/task-access` 给出按需授权检查，通过 `skills/load-problem` 给出可安全显示的加载失败说明。加载器在步骤获准前串行发送 `skills/task-history`，列出任务起点、可保留的原始消息序号、所有通过复核的技能提供方和元数据、要恢复的指引及本步待发消息。旧调用可缺少提供方标识，来源标识本身不能充当授权。
 
 ## 浏览器 Session 目录
 
@@ -296,7 +315,7 @@ Source: [`packages/api/session-controller/src/skill-catalog.ts`](../../packages/
 
 ### `ctx.skills` — `SkillRegistry`
 
-Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context's scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset's standing composition lands in that preset's layer. A read merges the global layer with the viewing scope's chain — the nearest layer's entry wins a duplicate name outright, and the rank order decides duplicates only within one layer. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.
+Layered registry of skill providers, the host+per-scope shape the tools registry established. A registration files into the layer of its calling context's scope (scopeOf): host rows and repository plugins land in the global layer, while a plugin mounted by an agent preset's standing composition lands in that preset's layer. A read merges the global layer with the viewing scope's chain. The nearest entry wins a duplicate name unless a bundled runtime fallback defers to a higher-priority ancestor. It exposes sorted invocation-neutral summaries and loads full skill bodies on demand.
 
 ```ts cordis-catalog
 /**
@@ -315,7 +334,8 @@ registerProvider(create: (control: SkillProviderControl) => SkillProvider): () =
 /**
  * Register a borrowed readonly runtime skill into the calling context's
  * layer. Project entries outrank runtime entries, which outrank user
- * entries, within one layer. Same-name runtime entries in one layer are
+ * entries, within one layer. A `bundledFallback` instead uses the bundled
+ * rank and yields to better-ranked ancestors. Same-name runtime entries in one layer are
  * first-wins; a duplicate logs a warning and receives a no-op disposer so
  * it cannot remove the winner.
  * @param skill - the skill definition input; omitted invocation and provider fields receive defaults.
@@ -451,6 +471,97 @@ A skill provider, runtime contribution, or provider-backed catalog may have chan
 
 Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
 
+<a id="skillsload-problem--bail"></a>
+
+#### `skills/load-problem` — bail
+
+Ask a provider for a safe explanation of a failed skill load.
+
+```ts cordis-catalog
+/**
+ * Ask a provider for a safe explanation of a failed skill load.
+ * @param payload.scope - Live Agent that requested the skill.
+ * @param payload.name - Requested skill name.
+ * @returns A diagnostic safe to show the caller, or undefined for the loader's default message.
+ * @mode bail
+ */
+'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined
+```
+
+Types: [ScopeKey](scope.zh.md) · [Scoped](scope.zh.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
+<a id="skillstask-access--bail"></a>
+
+#### `skills/task-access` — bail
+
+Resolve the current provider's permission check for a proposed continuation.
+
+```ts cordis-catalog
+/**
+ * Resolve the current provider's permission check for a proposed continuation.
+ * @param payload.scope - Live Agent receiving the task.
+ * @returns A check for the source Session and task start, or undefined when no provider handles access.
+ * @mode bail
+ */
+'skills/task-access'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey }): ((from: { id: string; start: number; providers?: readonly string[] }, signal: AbortSignal) => Promise<boolean>) | undefined
+```
+
+Types: [ScopeKey](scope.zh.md) · [Scoped](scope.zh.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
+<a id="skillstask-boundary--bail"></a>
+
+#### `skills/task-boundary` — bail
+
+Read the task tracked by the visible skill loader. Dispatch with the Agent's scope carrier. The first task starts after the fork-inherited events. Each later task starts after the last active skill ends. A pending handoff also identifies the source task until the receiving step consumes it. An explicit selection of a transferred skill takes priority during discovery.
+
+```ts cordis-catalog
+/**
+ * Read the task tracked by the visible skill loader. Dispatch with the Agent's scope carrier.
+ * The first task starts after the fork-inherited events. Each later task starts after the last
+ * active skill ends. A pending handoff also identifies the source task until the receiving step
+ * consumes it. An explicit selection of a transferred skill takes priority during discovery.
+ * @param payload.scope - Live Agent that owns the skill lookup.
+ * @param payload.id - Session id of that same Agent.
+ * @returns The first event offset, whether any skills are active, and the pending source if present.
+ * Returns undefined without a matching live Agent and task-aware loader.
+ * @mode bail
+ */
+'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }): { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined
+```
+
+Types: [ScopeKey](scope.zh.md) · [Scoped](scope.zh.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
+<a id="skillstask-history--serial"></a>
+
+#### `skills/task-history` — serial
+
+Publish the visible loader's revalidated task skill history before admitting a step.
+
+```ts cordis-catalog
+/**
+ * Publish the visible loader's revalidated task skill history before admitting a step.
+ * @param payload.scope - Live Agent whose history is being prepared.
+ * @param payload.id - Session id of that Agent.
+ * @param payload.start - First event offset of the current task.
+ * @param payload.active - Complete, authorized skill activations to keep at their original sequences.
+ * @param payload.verified - Providers and metadata of all authorized skills, including those due for recovery.
+ * @param payload.recovery - Pending task skill instructions, empty if none are due.
+ * @param payload.messages - Messages proposed for the next step.
+ * @mode serial
+ */
+'skills/task-history'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey id: string start: number active: readonly { name: string; seq: number }[] verified: readonly { provider: string; metadata?: SkillDefinition['metadata'] }[] recovery: string messages: readonly UserMessage[] }): void
+```
+
+Types: [ScopeKey](scope.zh.md) · [Scoped](scope.zh.md) · [UserMessage](session.zh.md)
+
+Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/index.ts)
+
 <a id="task-skill-events"></a>
 
 ### `task-skill/*` events
@@ -459,15 +570,15 @@ Source: [`packages/skill/skill/src/index.ts`](../../packages/skill/skill/src/ind
 
 #### `task-skill/carry` — emit
 
-A conversation continues in another Session, such as the next part of a long-lived conversation. The owner of the skill loader both agents use moves the task skills in effect to the continuation: on its next admitted step, each skill's current instructions arrive as a skill invocation and are in effect there. A skill that is gone, or that only the model may load, is left behind, because a skill invocation is recovered under the user-invocation rule. Other owners ignore the event.
+A conversation continues in another Session, such as the next part of a long-lived conversation. Only the loader shared by both agents handles the transfer. On the next admitted step it restores matching task skills as user-invocable instructions. The provider, body, opaque resource description and required permissions must still match. The model receives a notice for each unavailable version. An explicit selection of the same skill takes precedence.
 
 ```ts cordis-catalog
 /**
  * A conversation continues in another Session, such as the next part of a long-lived conversation.
- * The owner of the skill loader both agents use moves the task skills in effect to the continuation:
- * on its next admitted step, each skill's current instructions arrive as a skill invocation and are in
- * effect there. A skill that is gone, or that only the model may load, is left behind, because a skill
- * invocation is recovered under the user-invocation rule. Other owners ignore the event.
+ * Only the loader shared by both agents handles the transfer. On the next admitted step it restores
+ * matching task skills as user-invocable instructions. The provider, body, opaque resource description
+ * and required permissions must still match. The model receives a notice for each unavailable version.
+ * An explicit selection of the same skill takes precedence.
  * @param payload.from - Agent of the Session being left; its task skills are read when the event is emitted.
  * @param payload.to - Agent that continues the conversation.
  * @mode emit

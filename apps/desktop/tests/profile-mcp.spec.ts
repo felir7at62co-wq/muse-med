@@ -114,7 +114,7 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
         browserLoginViaWebsite: { __jsExpr: "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'" },
         webSearch: true, feedbackTools: true, consoleTools: true, mediaTools: true, douyinDownloadTool: true,
         dataStation: true, generationTools: true, videoGeneration: true, connectors: true, knowledgeTool: true,
-        knowledgeSkills: { __jsExpr: "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '1' ? {} : undefined" },
+        knowledgeSkills: { __jsExpr: "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '0' ? undefined : { desktopMcp: true }" },
         jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN',
         maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],
         textOnlyModels: [{ providerId: 'jubian', modelId: 'deepseek-v4.1-flash-abliterated' }],

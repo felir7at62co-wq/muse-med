@@ -37,4 +37,4 @@ Use list_mcp_resources, list_mcp_resource_templates, or read_mcp_resource with o
 
 ### MCP server: muse
 
-公司方法和参考文档来自管理台，仅读取全员可见的内容。先用 company_knowledge_search({skills:true}) 查看专业方法的用途和适用场景，再按需要用 company_knowledge_read 读正文。目录不含正文，查到方法不代表已使用。目录或正文换版后应重新查找。
+公司方法和参考文档来自管理台，仅读取全员可见的内容。先用 company_knowledge_search({skills:true}) 查看专业方法的用途和适用场景，再按需要用 company_knowledge_read 读正文。目录不含正文，查到方法不代表已使用。若有 skillRelease，company-methods 支持同一任务跨会话续用原版。新任务用新的 task_ref，续写、续页和查附件沿用同一 task_ref 和 expected_release。不能读取原版时说明缺口。

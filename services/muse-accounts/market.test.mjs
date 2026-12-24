@@ -1,4 +1,4 @@
-/** Matching-built cloud API and account gateway, including committed-response loss. */
+/** Archived market protocol against the matching cloud API, including committed-response loss. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
@@ -9,14 +9,14 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
 import {createMarketProxy} from './market-proxy.mjs';
-import {createAccountServer} from './gateway.mjs';
+import {archivedMarketServer} from './test-fixtures/archived-market.mjs';
 import {openStore} from './store.mjs';
 
 const root=fileURLToPath(new URL('../../',import.meta.url)),cloud=join(root,'packages/host/muse-market/lib/cloud-host.js');
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 async function close(server){server.closeAllConnections();if(server.listening)await new Promise(resolve=>server.close(resolve));}
 
-test('real gateway keeps original upload identity and review revision after committed replies are lost',{
+test('archived market transport keeps original upload identity and review revision after committed replies are lost',{
  skip:!existsSync(cloud)?'requires the normal matching DSH cloud-host build':false,
 },async t=>{
  const [{Context},{default:WebServer},CloudHost,{createMarketPackage}]=await Promise.all([
@@ -51,7 +51,7 @@ test('real gateway keeps original upload identity and review revision after comm
  const accounts=await openStore(join(directory,'accounts.json'));
  const admin=await accounts.create('admin','pw',{admin:true}),author=await accounts.create('author','pw'),reader=await accounts.create('reader','pw');
  let tenants=0;const server=http.createServer();servers.push(server);const origin=await listen(server);
- createAccountServer({httpServer:server,publicOrigin:origin,store:accounts,market:proxy,workspaceMode:'desktop',
+ archivedMarketServer({httpServer:server,publicOrigin:origin,store:accounts,market:proxy,workspaceMode:'desktop',
   runtime:{ensure:async()=>{tenants++;throw Error('Market must not start a tenant');}}});
  const request=(path,{cookie,headers={},...options}={})=>fetch(origin+path,{redirect:'manual',signal:AbortSignal.timeout(15000),
   ...options,headers:{origin,...cookie?{cookie}:{},...headers}});

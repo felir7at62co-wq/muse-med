@@ -9,9 +9,9 @@ import { createHash } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
-import type { Agent, PreStepDecision } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, type Agent, type PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { createUserMessage, HarnessError } from '@deepseek-ai/dsh-llm'
 import { SessionId, SessionSeq, type UserMessage } from '@deepseek-ai/dsh-session'
 import {
   escapeText,
@@ -58,10 +58,10 @@ declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
      * A conversation continues in another Session, such as the next part of a long-lived conversation.
-     * The owner of the skill loader both agents use moves the task skills in effect to the continuation:
-     * on its next admitted step, each skill's current instructions arrive as a skill invocation and are in
-     * effect there. A skill that is gone, or that only the model may load, is left behind, because a skill
-     * invocation is recovered under the user-invocation rule. Other owners ignore the event.
+     * Only the loader shared by both agents handles the transfer. On the next admitted step it restores
+     * matching task skills as user-invocable instructions. The provider, body, opaque resource description
+     * and required permissions must still match. The model receives a notice for each unavailable version.
+     * An explicit selection of the same skill takes precedence.
      * @param payload.from - Agent of the Session being left; its task skills are read when the event is emitted.
      * @param payload.to - Agent that continues the conversation.
      * @mode emit
@@ -254,7 +254,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
       ...(taskSkills.size > 0 ? { preserveBodyMeta: true as const } : {}),
       presentationMeta: (_args, value) => {
         if (!isTaskSkill(value.name)) return undefined
-        return { kind: 'task-skill-loaded', name: value.name, version: taskSkillVersion(value) }
+        return { kind: 'task-skill-loaded', name: value.name, provider: value.provider, version: taskSkillVersion(value) }
       },
     },
     async execute(args, exec) {
@@ -265,16 +265,21 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
       // registry exactly as this agent's composition sees it.
       const cwd = exec.agent === undefined ? undefined : await ctx.workingDirectory.ensure(exec.agent, exec.signal)
       const lookup = { cwd, signal: exec.signal, scope: exec.agent }
+      const unavailable = (): HarnessError => {
+        const agent = exec.agent
+        const problem = agent && ctx.bail(agentCarrier(agent), 'skills/load-problem', { scope: agent, name: args.name })
+        return new HarnessError(problem || `skill "${args.name}" is unknown or no longer available`, 'SKILL_UNAVAILABLE')
+      }
       const summary = (await ctx.skills.list(lookup)).find(skill => skill.name === args.name)
       if (!summary) {
-        throw new Error(`skill "${args.name}" is unknown or no longer available`)
+        throw unavailable()
       }
       if (!isModelInvocable(summary)) {
         throw new Error(`skill "${args.name}" is not available for model invocation`)
       }
       const skill = await ctx.skills.get(args.name, lookup)
       if (!skill) {
-        throw new Error(`skill "${args.name}" is unknown or no longer available`)
+        throw unavailable()
       }
       if (!isModelInvocable(skill)) {
         throw new Error(`skill "${args.name}" is not available for model invocation`)
@@ -405,7 +410,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
       if (skill === undefined || !isUserInvocable(skill)) continue
       const text = renderSkillContent(skill)
       const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions',
-        ...(isTaskSkill(name) ? { taskVersion: taskSkillVersion(skill) } : {}) }
+        ...(isTaskSkill(name) ? { taskVersion: taskSkillVersion(skill), taskProvider: skill.provider } : {}) }
       injections.push(createUserMessage({
         content: [{ type: 'text', text }],
         source,
@@ -489,7 +494,9 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
         : decision.messages.map(message => message.id === existing.message.id ? catalog : message),
     }
   })
-  if (taskSkills.size > 0) return installTaskSkillRecovery(ctx, taskSkills, taskSkillMaxChars, skillTool, taskSkillLimit, toolSkills)
+  if (taskSkills.size > 0) {
+    return installTaskSkillRecovery(ctx, taskSkills, taskSkillMaxChars, skillTool, invokedSkillNames, taskSkillLimit, toolSkills)
+  }
 }
 
 function renderCatalogMessage(entries: SkillCatalogSource['entries'], bounded = false): UserMessage {

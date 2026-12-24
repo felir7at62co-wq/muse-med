@@ -5,6 +5,7 @@
  * pages; nothing here judges who may do what. Responses are validated and the token is refused in a body, so it cannot
  * reach a tool result or a model.
  */
+import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
@@ -51,6 +52,15 @@ export interface MuseConsoleOptions {
 }
 
 const text = z.string().max(4000)
+const desktopKnowledge = '/api/muse/desktop/knowledge/mcp'
+const knowledgeProtocol = '2026-07-28'
+const knowledgeAnswer = z.object({
+  jsonrpc: z.literal('2.0'), id: z.string(), error: z.never().optional(),
+  result: z.object({
+    resultType: z.literal('complete'), isError: z.boolean().optional(), structuredContent: z.record(z.string(), z.unknown()),
+  }),
+})
+type KnowledgeMethod = 'company_knowledge_search' | 'company_knowledge_read'
 const argument = z.record(z.string(), z.string().max(1000))
 const ability = z.object({
   name: z.string().max(80), kind: z.enum(['read', 'change']), title: text, summary: text,
@@ -166,10 +176,20 @@ export class MuseConsoleClient {
   private readonly stop = new AbortController()
   private login = new AbortController()
   private binding?: { identity: string; signal: AbortSignal }
+  private taskPage?: (page: string) => boolean
 
   /** @param options - Product origin, private account file, route prefix and request deadline. */
   constructor(private readonly options: MuseConsoleOptions) {
     this.origin = museGatewayOrigin(options.baseUrl)
+  }
+
+  /**
+   * Reserve versioned method bodies for the task-aware desktop provider. The general console
+   * reader and CLI have no task reference with which to authorize one of these reads.
+   * @param matches - The enabled provider's canonical page identifier check.
+   */
+  protectDesktopMethods(matches: (page: string) => boolean): void {
+    this.taskPage = matches
   }
 
   /** Revoke outstanding desktop operations, including approvals, when the saved account changes. */
@@ -190,6 +210,7 @@ export class MuseConsoleClient {
     signal.throwIfAborted()
     const client = new MuseConsoleClient(this.options)
     client.binding = { identity: museSessionIdentity(session), signal }
+    if (this.taskPage) client.taskPage = this.taskPage
     return client
   }
 
@@ -203,6 +224,97 @@ export class MuseConsoleClient {
     if (!this.binding) return
     await this.readLogin()
     this.signal.throwIfAborted()
+  }
+
+  /**
+   * Match two bound operations without making a login identifier available to the caller.
+   * @param other - Earlier operation associated with an in-memory knowledge catalog.
+   * @returns Whether both operations were bound to the same saved sign-in.
+   */
+  sameLogin(other: MuseConsoleClient): boolean {
+    return this.binding !== undefined && this.binding.identity === other.binding?.identity
+  }
+
+  /**
+   * Probe the desktop-only route without sending credentials. A missing protocol marker cannot
+   * establish that the gateway will honor the task's saved edition.
+   * @returns True for a recognized desktop endpoint. Unsupported endpoints reject the probe.
+   */
+  async hasDesktopKnowledge(): Promise<boolean> {
+    return this.knowledgeHead(false)
+  }
+
+  /**
+   * Check the current member before reusing a directory from this login.
+   * @param catalogEpoch - Visibility stamp supplied by the directory, when supported by the console.
+   * @returns True for an authenticated membership check, or false when the recognized gateway
+   * requires a fresh directory read. A refusal or missing marker rejects the check.
+   */
+  async revalidateKnowledgeMember(catalogEpoch?: string): Promise<boolean> {
+    return this.knowledgeHead(true, catalogEpoch)
+  }
+
+  private async knowledgeHead(revalidate: boolean, catalogEpoch?: string): Promise<boolean> {
+    if (!this.binding) throw new MuseConsoleError('sign-in-required')
+    const token = revalidate ? museSessionToken((await this.readLogin()).cookie) : undefined
+    const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
+    try {
+      const response = await (this.options.fetcher ?? fetch)(new URL(desktopKnowledge, this.origin), {
+        method: 'HEAD', credentials: 'omit', redirect: 'error', signal: AbortSignal.any([this.signal, timeout]),
+        ...token !== undefined ? { headers: { 'x-muse-account-token': token, 'x-muse-knowledge-revalidate': '1' } } : {},
+      })
+      await response.body?.cancel()
+      await this.checkLogin()
+      const marker = response.headers.get('x-muse-desktop-knowledge')
+      if (marker === '1') {
+        if (response.status === 405) return !revalidate
+        if (!revalidate && response.ok) return true
+        if (revalidate && response.status === 204) {
+          const stamp = response.headers.get('x-muse-knowledge-epoch')
+          return stamp === (catalogEpoch ?? null)
+        }
+      }
+      if (response.status === 404) throw new MuseConsoleError('not-found', 'knowledge_protocol')
+      if (response.ok || response.status === 405) throw new MuseConsoleError('unavailable', 'knowledge_protocol')
+      throw new MuseConsoleError(failure(response.status))
+    } catch (error) {
+      if (this.signal.aborted) throw this.signal.reason
+      if (error instanceof MuseConsoleError) throw error
+      throw new MuseConsoleError(timeout.aborted ? 'timeout' : 'unavailable')
+    }
+  }
+
+  /**
+   * Invoke one stateless read with the gateway's desktop login. The tool name, origin and transport are fixed by the Host.
+   * @param name - One of the two company knowledge tools.
+   * @param args - Validated company query or page locator.
+   * @returns The tool's structured result, after checking the login and matching the response to this call.
+   */
+  async knowledgeMcp(name: KnowledgeMethod, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+    if (!this.binding) throw new MuseConsoleError('sign-in-required')
+    const id = randomUUID()
+    const envelope = knowledgeAnswer.safeParse(await this.call(desktopKnowledge, {
+      jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args, _meta: {
+        'io.modelcontextprotocol/protocolVersion': knowledgeProtocol, 'io.modelcontextprotocol/clientCapabilities': {},
+      } },
+    }, '', {}, this.signal, name))
+    if (!envelope.success || envelope.data.id !== id) throw new MuseConsoleError('invalid-response')
+    const { isError, structuredContent: result } = envelope.data.result
+    if (isError) {
+      switch (result.code) {
+        case 'rate_limited': throw new MuseConsoleError('rate-limited')
+        case 'not_found': throw new MuseConsoleError('not-found', args.expected_release ? 'knowledge_task_document' : undefined)
+        case 'knowledge_changed':
+        case 'skill_release_changed':
+        case 'skill_release_unavailable': throw new MuseConsoleError('conflict')
+        case 'forbidden':
+        case 'identity_unavailable':
+        case 'skill_unavailable': throw new MuseConsoleError('forbidden')
+        default: throw new MuseConsoleError('unavailable')
+      }
+    }
+    if (result.audience !== 'company') throw new MuseConsoleError('invalid-response')
+    return result
   }
 
   /**
@@ -222,6 +334,9 @@ export class MuseConsoleClient {
    * @returns The console's own answer.
    */
   async ability(name: string, args: Record<string, unknown>, labels: MuseCallLabels = {}, signal?: AbortSignal): Promise<unknown> {
+    if (this.binding && !labels.bot && name === 'knowledge.read' && typeof args.page === 'string' && this.taskPage?.(args.page.trim())) {
+      throw new MuseConsoleError('conflict', 'knowledge_task_required')
+    }
     const found = queryOf(args)
     return this.call(`abilities/${encodeURIComponent(name)}${found}`, undefined, 'muse/', labels, signal)
   }
@@ -331,18 +446,26 @@ export class MuseConsoleClient {
     return { token, timeout, signal: AbortSignal.any([this.signal, timeout]) }
   }
 
-  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/', labels: MuseCallLabels = {}, callerSignal?: AbortSignal): Promise<unknown> {
+  private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/', labels: MuseCallLabels = {},
+    callerSignal?: AbortSignal, method?: KnowledgeMethod): Promise<unknown> {
     callerSignal?.throwIfAborted()
     const { token, timeout, signal: accountSignal } = await this.signedIn()
     callerSignal?.throwIfAborted()
     const signal = callerSignal === undefined ? accountSignal : AbortSignal.any([accountSignal, callerSignal])
     try {
       // Node fetch adds no Origin header, which the console refuses on account-token requests.
-      const response = await (this.options.fetcher ?? fetch)(new URL(`${this.options.consolePath}/${prefix}${path}`, this.origin), {
-        method: body === undefined ? 'GET' : 'POST', redirect: 'manual', signal,
-        headers: { 'x-muse-account-token': token, accept: 'application/json', ...museCallLabelHeaders(labels), ...body === undefined ? {} : { 'content-type': 'application/json' } },
+      const target = method === undefined ? `${this.options.consolePath}/${prefix}${path}` : desktopKnowledge
+      const response = await (this.options.fetcher ?? fetch)(new URL(target, this.origin), {
+        method: body === undefined ? 'GET' : 'POST', redirect: 'manual', credentials: 'omit', signal,
+        headers: { 'x-muse-account-token': token, accept: 'application/json', ...museCallLabelHeaders(labels),
+          ...body === undefined ? {} : { 'content-type': 'application/json' },
+          ...method === undefined ? {} : { 'mcp-protocol-version': knowledgeProtocol, 'mcp-method': 'tools/call', 'mcp-name': method } },
         ...body === undefined ? {} : { body: JSON.stringify(body) },
       })
+      if (method !== undefined && (response.headers.get('x-muse-desktop-knowledge') !== '1' || !response.ok)) {
+        await response.body?.cancel().catch(() => {})
+        throw new MuseConsoleError(response.ok ? 'invalid-response' : failure(response.status))
+      }
       if (!response.ok) {
         const reason = await reasonOf(response, token)
         await response.body?.cancel().catch(() => {})
@@ -363,8 +486,9 @@ export class MuseConsoleClient {
       return value
     } catch (error) {
       if (callerSignal?.aborted) throw callerSignal.reason
+      if (timeout.aborted) throw new MuseConsoleError('timeout')
       if (error instanceof MuseConsoleError) throw error
-      throw new MuseConsoleError(timeout.aborted ? 'timeout' : 'unavailable')
+      throw new MuseConsoleError('unavailable')
     }
   }
 }

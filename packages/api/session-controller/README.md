@@ -76,6 +76,10 @@ The user-invocable `skills/list` metadata includes the winning provider’s opti
 
 Fork copies the exact inclusive event prefix selected by `atSeq`, including a cut inside an open turn, into an independent Session without `parentSession`. Client placeholders likewise omit `parentSessionId`; list indentation applies only to subagent-origin rows, including when historical ordinary forks retain a parent id. Workspace attachment and optional title increments use the source selected for the operation; an increment skips numbers that other Host-listed titles already use. The child records its inherited marker before synthetic fork results and closing events. Omitting `atSeq` selects the latest completed turn and its standalone tail, stopping before the next turn or queued input; a nonexistent event is rejected. The chat action selects a completed turn.
 
+After publishing the child Agent, the Host emits `session/fork-created` in its scope. Listeners can restore state from the selected prefix even when the source is closed. The source's inherited count and the child's cut can differ. Only events before the child's cut came from the source.
+
+An ordinary new Session starts independently. Host plugins can request `session/workspace-sources` to inspect a chosen projection without resuming the other Agent or copying its conversation. Both Sessions must remain unarchived members of the same Workspace, use the same preset and belong to ordinary Agents. Plugins must check account permissions before revealing or using any candidate.
+
 A resume blocked by an existing write handle returns `session/writer-held` with the Session id; other resume failures retain `gateway/internal`.
 
 An Agent failure reaches clients as `api-session/error` with a text that the synchronous `api-session/error-message` waterfall composes: its innermost step returns the failure chain, and a Host plugin may append diagnostic lines, as [Muse failure traces](../../host/muse-account/README.md#failure-traces) do. The composed text is not logged and never enters a model request.

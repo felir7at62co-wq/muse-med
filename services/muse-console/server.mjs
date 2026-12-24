@@ -3,7 +3,7 @@
  *
  * Everyone signed in to Muse may open it; what they see follows their role (see access.mjs): the owner and the full
  * administrators named in the roles file see everything and manage quotas, leads and feedback; a lead sees their
- * members; everyone else sees their own usage plus the shared pages (scripts, data, skills, feedback).
+ * members; everyone else sees their own usage plus the shared pages (scripts, data, feedback).
  * Pages run only this site's own scripts: live updates (live.mjs, `assets/live.js`) and the script page's reader. Forms post back with a session-bound token from the site's own origin (forms.mjs).
  * The same data answers JSON under `/console/api/` for a person's Muse or other agents (api.mjs).
  */
@@ -47,8 +47,8 @@ import {createAuditLog,answerResult,errorResult} from './audit-log.mjs';
 import {serverBody,SERVER_CSS} from './pages/server.mjs';
 import {createMediaStatusSource,serviceStatusData,serviceResultUrl} from './service-status.mjs';
 import {serviceStatusBody} from './pages/service-status.mjs';
-import {createFeedbackSource,createDataSource,createMarketSource,createComputersSource,createAgentConnectionsSource,createMediaSource,dataViewer} from './sources.mjs';
-import {feedbackBody,skillsBody,SOURCES_CSS} from './pages/sources.mjs';
+import {createFeedbackSource,createDataSource,createComputersSource,createAgentConnectionsSource,createMediaSource,dataViewer} from './sources.mjs';
+import {feedbackBody,SOURCES_CSS} from './pages/sources.mjs';
 import {composeFeedback,fromMuse,museSelfCheck,teamReflection,maskedNote,FEEDBACK_REFUSALS} from './feedback-intake.mjs';
 import {dataBoardBody,adxBoardBody,shortdramasBoardBody,dataSettingsBody,settingsNotice,topicsBody,catalogTopicsBody,stationDownBody} from './pages/data.mjs';
 import {readAdxTopics,optionalTopicRead} from './adx-topic-data.mjs';
@@ -70,6 +70,7 @@ import {writeExamGuardFile} from './exam-guard.mjs';
 import {examsBody} from './pages/exams.mjs';
 import {createKnowledgeRoutes} from './knowledge-routes.mjs';
 import {createKnowledgePages} from './knowledge-pages.mjs';
+import {visibleSkillPages,METHOD_SOURCE} from './skill-releases.mjs';
 import {createCompanyKnowledgeHandler,listenCompanyKnowledge} from './company-knowledge.mjs';
 import {createStationMcpHandler} from './station-mcp-handler.mjs';
 import {graphInput,viewScope,withinGraph,VIEW_ROLES} from './graph-data.mjs';
@@ -134,7 +135,7 @@ const LOGO=readFileSync(new URL('./assets/muse-logo.png',import.meta.url));
 // The script page's reader: the episode list follows the text (no other page needs a script).
 const READER_EPISODES=400,READER_CHARS=3_000_000;
 // What 公司图 says it could not read this time.
-const GRAPH_SOURCES={projects:'项目',board:'榜单',skills:'技能目录',ledger:'账本'};
+const GRAPH_SOURCES={projects:'项目',board:'榜单',ledger:'账本'};
 const LIBRARY=readFileSync(new URL('./assets/library.js',import.meta.url)),LIBRARY_VERSION=createHash('sha256').update(LIBRARY).digest('hex').slice(0,10),READER=readFileSync(new URL('./assets/reader.js',import.meta.url)),COMPOSER=readFileSync(new URL('./assets/feedback.js',import.meta.url)),LVPAOPAO=readFileSync(new URL('./assets/lvpaopao.js',import.meta.url)),GRAPH_JS=readFileSync(new URL('./assets/graph.js',import.meta.url)),FOLDS=readFileSync(new URL('./assets/accounts.js',import.meta.url));
 // 公司图's script, addressed by its content hash like the live script below, so a release never pairs new markup with an old copy.
 const GRAPH_VERSION=createHash('sha256').update(GRAPH_JS).digest('hex').slice(0,10);
@@ -308,7 +309,7 @@ function navOf(ctx){
  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
  // page is a page of its own, full screen in a new tab, for everyone (owner 11-29). 对照考试 (`/exams`, `admin` only)
  // would go last here if the owner wants it in the sidebar, which needs the row height in html.mjs counted for one more.
- const manage=[item('knowledge','/knowledge','知识库'),...ctx.sources.market?[item('skills','/skills','技能市场')]:[],
+ const manage=[item('knowledge','/knowledge','知识库'),
   ...ctx.sources.connectors?[item('connectors','/connectors','连接器')]:[],
   ...admin?[item('server','/server','服务器状态')]:[],ctx.sources.computers?item('computers','/computers','我的电脑'):{id:'computers',href:'/computers',label:'我的电脑'},
   {...item('download','/download','下载 Muse'),newTab:true}];
@@ -361,7 +362,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  };
  const page=(res,ctx,{active,title,body,code=200,headers})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body:liveBody(body,ctx),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),undefined,headers);
 
- const knowledge=createKnowledgeRoutes({base,secret,page,redirect});
+ const knowledge=createKnowledgeRoutes({base,page});
 
  async function freshFeishuManager(req,ctx){
   const viewer=await gateway.viewer(req.headers.cookie,{fresh:true});
@@ -578,9 +579,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function graphFor(ctx){
   const key=ctx.me.id+'\n'+ctx.scope.role,hit=graphs.get(key);
   const audience=ctx.scope.all?null:[...ctx.scope.sees].sort().join('\n'),pages=knowledgePages.version();
-  if(hit&&hit.audience===audience&&hit.pages===pages&&ctx.now-hit.at<300_000)return hit;
+  // A new exam hold or a different reader can hide a method without changing any file.
+  const methodIds=config.skillReleases?visibleSkillPages(ctx).pages({scope:ctx.scope,org:org.current(),source:METHOD_SOURCE}).map(p=>p.id).join('\n'):null;
+  if(hit&&hit.audience===audience&&hit.pages===pages&&hit.methodIds===methodIds&&ctx.now-hit.at<300_000)return hit;
   const input=await graphInput(ctx,{state,records,sources,gateway,scriptOf:scriptsForData()});
-  const built={at:ctx.now,audience,pages,graph:buildGraph(input),missing:[...new Set(input.missing)]};
+  const built={at:ctx.now,audience,pages,methodIds,graph:buildGraph(input),missing:[...new Set(input.missing)]};
   graphs.set(key,built);if(graphs.size>300)for(const [entry,item] of graphs)if(ctx.now-item.at>=300_000)graphs.delete(entry);
   return built;
  }
@@ -2133,6 +2136,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    if(url.pathname!==base&&!url.pathname.startsWith(base+'/')){send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));return;}
    if(url.pathname.startsWith(base+'/api/')){await answerApi(req,res,{path:url.pathname.slice(base.length+4),params:url.searchParams,deps,headers:HEADERS});return;}
    const path=url.pathname.slice(base.length)||'/';
+   // A retired market URL must never enter sign-in or the administrator form handler.
+   if(['/skills','/market'].some(prefix=>path===prefix||path.startsWith(prefix+'/')))throw status('not_found',404);
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
    if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path,url.searchParams);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
@@ -2440,11 +2445,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...board,reserve:await reserveMarks(ctx,params)})});return;
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
    if(path==='/reserve'&&sources.data){await reservePage(res,ctx,params);return;}
-   if(path==='/skills'&&sources.market){
-    const admin=manages(ctx.scope),category=params.get('category')??'';
-    const pending=admin?await sources.market.pending(ctx.viewer.session).catch(()=>({items:[]})):{items:[]};
-    page(res,ctx,{active:'skills',title:'技能市场',body:skillsBody({base,catalog:await sources.market.catalog(),pending:pending.items??[],category,canReview:admin&&!pending.forbidden})});return;
-   }
    if(path==='/exams'){
     const id=Number(params.get('id'));
     const held=/^\d{1,6}$/.test(params.get('held')??'')?Number(params.get('held')):null;
@@ -2481,6 +2481,9 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    send(res,404,messagePage({title:'找不到页面',text:'',back:backOf(req)}));
   }catch(error){
+   if(error?.code==='knowledge_read_only'){
+    send(res,403,messagePage({title:'公司知识库只读',text:'',href:base+'/knowledge',label:'返回知识库'}));return;
+   }
    const code=error?.name==='SourceError'&&(error.code==='forbidden'||error.code==='signin')?403:error?.status??500;
    const text=code===403?'这一页只对管理员或相关的人开放。':code===410?'按月的额度已经停用，加额度和收回请到额度页走账本。':code===502?'后面的服务暂时没有响应，请稍后刷新。':code===400||code===413||code===415?'提交的内容不对，请返回重试。':code===409?'页面上的内容已经变了，请返回刷新再试。':code===404?'':'请稍后刷新；问题持续请联系管理员。';
    send(res,[400,403,404,409,410,413,415,502].includes(code)?code:500,messagePage({title:code===403?'没有权限':code===404?'找不到页面':code===410?'入口已关闭':code===502?'暂时读不到':code===409?'没有改成':'出错了',text,back:backOf(req)}));
@@ -2546,7 +2549,6 @@ async function main(){
   // The station's socket when configured; the site's /data with the viewer's cookie otherwise (rollback).
   ...config.dataSocket?{data:createDataSource({socketPath:config.dataSocket,cookieName:config.cookieName})}
    :config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
-  market:createMarketSource({origin:config.gatewayOrigin,catalogOrigin:config.marketOrigin??config.publicOrigin,cookieName:config.cookieName}),
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   agentConnections:createAgentConnectionsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   media:createMediaSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),

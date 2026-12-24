@@ -3,6 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { installShortDramaDelivery } from './short-drama-delivery.ts'
+import { installTaskSkillHistory } from './task-skill-history.ts'
 
 /** Cordis plugin identity. */
 export const name = 'muse-editing-policy'
@@ -35,6 +36,7 @@ export const EDITING_DELIVERY = '在对话里精修单集（用户贴来一集�
  * @param ctx - Preset scope whose system prompt receives the notes.
  */
 export function registerEditingRuntimeSections(ctx: Context): void {
+  ctx.inject(['agents', 'sessionProjections', 'tokenMeter'], installTaskSkillHistory)
   ctx.systemPrompt.section({
     name: 'editing:professional-methods',
     order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),

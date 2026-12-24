@@ -7,8 +7,8 @@
  * readers on the page itself.
  */
 import {createHash} from 'node:crypto';
-import {transaction} from './state.mjs';
 import {docTarget,linkedPath,readersOf,DOCS_PAGE,REF_FIELDS} from './knowledge-pages.mjs';
+import {visibleSkillPages} from './skill-releases.mjs';
 import {heldFor,pageHeldFor} from './exams.mjs';
 import {getScript,listScripts} from './scripts.mjs';
 import {allTasks} from './tasks.mjs';
@@ -17,7 +17,6 @@ import {groupsOf,rightsOf,projectOpener} from './taskdata.mjs';
 import {assetCardsOf} from './asset-cards.mjs';
 
 const COMPANY={all:true};
-const CONTENT_MAX=4000;
 /** Most characters of a markdown page one Muse read returns; `from` reads the rest. */
 export const DOC_READ_MAX=12_000;
 /** Days a page read stays in `knowledge_reads` when the configuration names none. */
@@ -31,7 +30,6 @@ const RULES=new Map([
  ['rule-quality',{title:'剧本写作质量',body:'分集跟随剧情和人物选择。集尾属于本集已经发生的正文，下集承接后果、反应和新行动。改变集界或伏笔后，核对受影响的前后集。',source:WRITING,section:'分集与篇幅',quote:'集尾属于本集已经发生的正文；下集接后果、反应和新行动，不重置人物、道具或换词重演上集后半段。'}],
  ['rule-fanqie',{title:'番茄小说 IP 流程',body:'取原文，再做受众卡和分集表。分集表按集记录对应章节、事件与集尾钩子。交付记录书名、作者、番茄书号和实读章节。没有授权记录时标「授权：待办」。',source:NOVEL,section:'番茄小说 IP 剧',quote:'`qa/来源.md` 记书名、作者、番茄书号和实际读过的章节；版权授权由用户方落实，没有授权记录时在交付说明里写「授权：待办」。'}],
 ]);
-const fail=(message,status)=>Object.assign(Error(message),{code:{400:'invalid',404:'not_found',409:'conflict',429:'rate_limited'}[status],status});
 const baseRevision={revision:1,actor:null,at:null,from_revision:null};
 const byKey=(base,id)=>base+'/knowledge/'+encodeURIComponent(id);
 const ruleLink=(base,id)=>({title:RULES.get(id).title,href:byKey(base,id)});
@@ -47,6 +45,8 @@ export function knowledgeSchema(db){
    id INTEGER PRIMARY KEY, page TEXT NOT NULL, expected INTEGER NOT NULL, body TEXT NOT NULL, "references" TEXT NOT NULL,
    author TEXT NOT NULL, at INTEGER NOT NULL, adopted INTEGER, UNIQUE(page,expected,body,"references",author));
   CREATE INDEX IF NOT EXISTS knowledge_suggestions_page ON knowledge_suggestions(page,adopted,id);
+  CREATE TABLE IF NOT EXISTS knowledge_task_releases(
+   binding TEXT PRIMARY KEY CHECK(length(binding)=64),release TEXT NOT NULL CHECK(length(release)=64));
   CREATE TABLE IF NOT EXISTS knowledge_reads(
    id INTEGER PRIMARY KEY, at INTEGER NOT NULL, account TEXT NOT NULL, via TEXT NOT NULL, bot TEXT, page TEXT NOT NULL, version TEXT, outcome TEXT NOT NULL);
   CREATE INDEX IF NOT EXISTS knowledge_reads_page ON knowledge_reads(page,at);
@@ -79,7 +79,7 @@ export function knowledgeReads(db,page,limit=30){
 }
 
 const viewerOf=ctx=>({scope:ctx.scope,org:ctx.org?.current?.()??null});
-const docsOf=ctx=>ctx.knowledgePages??null;
+const docsOf=visibleSkillPages;
 
 // Narrow the existing reader before it hashes or pages through matches. The underlying collection still enforces
 // visibility and guards against copies of private pages across all sources. A text query must not match held text.
@@ -88,7 +88,7 @@ const docsOf=ctx=>ctx.knowledgePages??null;
  * @returns {object|null} Company Markdown view, or null without configured pages.
  */
 export function companyPages(ctx){
- const pages=ctx.knowledgePages;
+ const pages=docsOf(ctx);
  if(!pages)return null;
  const sources=pages.sources().filter(source=>source.default==='company');
  const ids=new Set(sources.map(source=>source.id));
@@ -105,14 +105,37 @@ export function companyPages(ctx){
  * The pages a markdown page links to that this viewer may read, by the target as written.
  * @param {object} ctx Console context.
  * @param {{source:string,path:string,body:string}} page Page.
- * @returns {Map<string,{title:string,id:string,href:string}>} Readable targets.
+ * @param {{from:number,until:number,requireAll?:boolean}} [range] Return links starting in this segment with versions and without exam holds. For a release, require every relative Markdown link in the entire page to resolve before serving any part.
+ * @returns {Map<string,{title:string,id:string,href:string,at?:number,path?:string,sha256?:string}>|null} Readable targets, or null if a required reference is unavailable.
  */
-export function docLinks(ctx,page){
+export function docLinks(ctx,page,range){
  const docs=docsOf(ctx),out=new Map();
- if(!docs)return out;
- for(const [,text,target] of page.body.matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,500})\)/g)){
-  const path=linkedPath(page.path,target),found=path&&docs.page(viewerOf(ctx),page.source,path);
-  if(found&&!out.has(target))out.set(target,{title:found.title||text,id:found.id,href:byKey(ctx.config.basePath,found.id)});
+ if(!docs)return range?.requireAll?null:out;
+ const held=range?pageHeldFor(ctx):null;
+ let visible;
+ for(const match of page.body.matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,500})\)/g)){
+  if(range&&!range.requireAll&&match.index<range.from)continue;
+  if(range&&!range.requireAll&&match.index>=range.until)break;
+  const [,text,target]=match;
+  if(out.has(target))continue;
+  const path=linkedPath(page.path,target);
+  let found;
+  if(range?.requireAll){
+   const bare=target.split('#')[0];
+   if(!bare.endsWith('.md')||/^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(bare))continue;
+   // Check the caller's filtered edition once, including links beyond the segment or reference limit.
+   visible??=new Map(docs.pages({...viewerOf(ctx),source:page.source}).filter(p=>p.source===page.source).map(p=>[p.path,p]));
+   found=path&&visible.get(path);
+  }else found=path&&docs.page(viewerOf(ctx),page.source,path);
+  if(!found||range&&(held(found)!==null||!docTarget(found.id))){
+   if(range?.requireAll)return null;
+   continue;
+  }
+  if(range&&(match.index<range.from||match.index>=range.until||out.size>DOCS_PAGE))continue;
+  out.set(target,{title:found.title||text,id:found.id,href:byKey(ctx.config.basePath,found.id),
+   ...range?{at:match.index,path,sha256:found.sha256}:{}});
+  // The next link marks the first character of the following segment.
+  if(range&&!range.requireAll&&out.size>DOCS_PAGE)break;
  }
  return out;
 }
@@ -123,7 +146,7 @@ function docSource(ctx,key){
  const page=docs.page(viewerOf(ctx),target.source,target.path);
  if(!page)return null;
  const source=docs.sources().find(item=>item.id===page.source);
- return {kind:'doc',title:page.title,body:page.body,links:[...docLinks(ctx,page).values()].map(({title,href})=>({title,href})),related:[],rules:[],
+ return {kind:'doc',title:page.title,body:page.body,links:ctx.prepareKnowledgeDocument?[]:[...docLinks(ctx,page).values()].map(({title,href})=>({title,href})),related:[],rules:[],
   doc:{source:page.source,sourceTitle:source.title,path:page.path,summary:page.summary,updated:page.updated,privacy:page.privacy,departments:page.departments,
    ...page.skill?{skill:page.skill}:{},
    readers:readersOf(page),narrow:page.privacy!=='company'||page.departments.length>0||page.peopleDefault,copies:page.copies.map(id=>docTarget(id)).map(at=>at&&docs.page(viewerOf(ctx),at.source,at.path)).filter(Boolean)
@@ -267,7 +290,7 @@ export function listDocs(ctx,{q='',source,from=0,skillsOnly=false}={}){
  }
  const matched=[...head,...rest],start=Number.isSafeInteger(from)&&from>0?from:0;
  return {docs:matched.slice(start,start+DOCS_PAGE).map(page=>({id:page.id,title:page.title,href:byKey(base,page.id),source:page.source,path:page.path,summary:page.summary,updated:page.updated,
-   readers:readersOf(page),...skillsOnly?{skill:page.skill,sha256:page.sha256}:{}})),
+   readers:readersOf(page),...skillsOnly?{skill:page.skill}:{},...skillsOnly||ctx.includeDocsVersion?{sha256:page.sha256}:{}})),
   ...ctx.includeDocsVersion&&(skillsOnly||start>0||matched.length>DOCS_PAGE)?{docsSha256:docsDigest(matched,held,want,source,skillsOnly)}:{},
   next:start+DOCS_PAGE<matched.length?start+DOCS_PAGE:null,sources:docs.status()
    .filter(entry=>!skillsOnly||docs.sources().some(source=>source.id===entry.id&&source.skillDirectories?.length))
@@ -316,89 +339,23 @@ export function graphNodeHeldFor(ctx){
  };
 }
 
-/** Read the recent revision and review history used by the page. @param {object} ctx Console context. @param {object} page Current page. @param {boolean} mayReview Administrator status. @returns {object} Revision, rule selection and pending suggestions. */
-export function knowledgeHistory(ctx,page,mayReview){
- const state=ctx.state;
- const versions=state.prepare('SELECT revision,actor,at FROM knowledge_revisions WHERE page=? ORDER BY revision DESC LIMIT 30').all(page.id);
- return {versions:versions.length?versions:[baseRevision],rules:[...RULES].filter(([id])=>id!==page.id).map(([id,rule])=>({id,title:rule.title})),
-  suggestions:mayReview?state.prepare('SELECT * FROM knowledge_suggestions WHERE page=? AND adopted IS NULL ORDER BY id DESC LIMIT 30').all(page.id).map(revisionRow):[]};
+/**
+ * Load up to 30 saved versions without exposing pending suggestions.
+ * @param {object} ctx Console context.
+ * @param {object} page Current knowledge page.
+ * @returns {object[]} Revision numbers, authors and dates, newest first.
+ */
+export function knowledgeHistory(ctx,page){
+ const versions=ctx.state.prepare('SELECT revision,actor,at FROM knowledge_revisions WHERE page=? ORDER BY revision DESC LIMIT 30').all(page.id);
+ return versions.length?versions:[baseRevision];
 }
 
-function revisionValue(body,references,key){
- if(typeof body!=='string'||!body.trim()||body.length>CONTENT_MAX||!Array.isArray(references)||references.length>RULES.size||
-    references.some(ref=>typeof ref!=='string'||ref===key||!RULES.has(ref)))throw fail('知识正文或规矩引用无效。',400);
- return {body:body.trim(),references:[...new Set(references)]};
+/**
+ * Refuse old form submissions and saved plans even when no methods release is selected.
+ * @returns {never} Always throws a 403 without reading or changing the submitted data.
+ */
+export function refuseKnowledgeChange(){
+ throw Object.assign(Error('公司知识库只读'),{code:'knowledge_read_only',status:403});
 }
 
-// A markdown page changes in its git repository, by its own source's process, never through these tables.
-function refuseDoc(page){
- if(page?.kind==='doc')throw fail('这一页存在 git 里，只读；要改请在它的知识库里提交。',409);
-}
-
-function checkRevision(page,expected){
- if(!page)throw fail('找不到知识页。',404);
- if(!Number.isSafeInteger(expected)||expected<1)throw fail('需要当前版本号。',400);
- if(page.current!==expected)throw fail('知识页已有新版本。请核对当前正文后再保存。',409);
-}
-
-function append(ctx,page,value,from){
- const insert=ctx.state.prepare('INSERT INTO knowledge_revisions(page,revision,title,kind,body,"references",actor,at,from_revision) VALUES(?,?,?,?,?,?,?,?,?)');
- if(page.current===1&&!result(ctx.state,'SELECT 1 FROM knowledge_revisions WHERE page=?',page.id))
-  insert.run(page.id,1,page.title,page.kind,page.body,JSON.stringify(page.references),null,null,null);
- insert.run(page.id,page.current+1,page.title,page.kind,value.body,JSON.stringify(value.references),ctx.me.id,ctx.now,from);
- return page.current+1;
-}
-
-/** Save, restore, or adopt into a new revision. The browser route authorizes the editor. @param {object} ctx Console context. @param {string} key Page id. @param {object} input Operation and expected revision. @returns {number} New revision. */
-export function editKnowledge(ctx,key,{expected,action,body,references,revision,suggestion}){
- return transaction(ctx.state,()=>{
-  const page=readKnowledge(ctx,key);
-  refuseDoc(page);
-  checkRevision(page,expected);
-  if(action==='save')return append(ctx,page,revisionValue(body,references,key),null);
-  if(action==='restore'){
-   if(!Number.isSafeInteger(revision)||revision<1||revision>=expected)throw fail('需要一个较早的版本号。',400);
-   const previous=readKnowledge(ctx,key,revision);
-   if(!previous)throw fail('找不到要恢复的历史版本。',404);
-   return append(ctx,page,previous,revision);
-  }
-  if(action==='adopt'){
-   if(!Number.isSafeInteger(suggestion)||suggestion<1)throw fail('需要待采用建议的编号。',400);
-   const proposed=result(ctx.state,'SELECT * FROM knowledge_suggestions WHERE page=? AND id=? AND adopted IS NULL',key,suggestion);
-   if(!proposed)throw fail('建议正被处理或已采用。',409);
-   checkRevision(page,proposed.expected);
-   const adopted=append(ctx,page,revisionRow(proposed),proposed.expected);
-   ctx.state.prepare('UPDATE knowledge_suggestions SET adopted=? WHERE id=?').run(adopted,suggestion);
-   return adopted;
-  }
-  throw fail('未知的知识页操作。',400);
- });
-}
-
-/** Validate and prepare one Muse suggestion without changing the page. @param {object} ctx Console context. @param {object} input Page id, version and proposed content. @returns {object} Pending suggestion input and card. */
-export function planKnowledgeSuggestion(ctx,{page:id,revision,body,references}){
- if(typeof id!=='string')throw fail('需要知识页 ID。',400);
- const page=readKnowledge(ctx,id);
- refuseDoc(page);
- checkRevision(page,revision);
- const value=revisionValue(body,references??page.references,id);
- return {do:'knowledge.suggest',page:id,expected:revision,...value,
-  card:['提交知识页建议',page.title+' · 第 '+revision+' 版','建议交给管理员采用。',value.body.slice(0,130)].join('\n')};
-}
-
-/** Save one suggestion for review. Formal revisions are written only by browser editors. @param {object} ctx Console context. @param {object} plan Prepared suggestion. @returns {object} Receipt. */
-export function submitKnowledgeSuggestion(ctx,plan){
- return transaction(ctx.state,()=>{
-  const page=readKnowledge(ctx,plan.page);
-  const refs=JSON.stringify(plan.references);
-  const existing=result(ctx.state,'SELECT id,adopted FROM knowledge_suggestions WHERE page=? AND expected=? AND body=? AND "references"=? AND author=?',
-   plan.page,plan.expected,plan.body,refs,ctx.me.id);
-  if(!page||!existing?.adopted)checkRevision(page,plan.expected);
-  if(existing)return {id:existing.id,state:existing.adopted?'adopted':'pending',adopted:existing.adopted,href:page.href};
-  if(result(ctx.state,'SELECT count(*) AS total FROM knowledge_suggestions WHERE page=? AND author=? AND expected=? AND adopted IS NULL',plan.page,ctx.me.id,plan.expected).total>=10)
-   throw fail('本页当前版本已有 10 条待采用建议。',429);
-  const row=ctx.state.prepare('INSERT INTO knowledge_suggestions(page,expected,body,"references",author,at) VALUES(?,?,?,?,?,?) RETURNING id')
-   .get(plan.page,plan.expected,plan.body,refs,ctx.me.id,ctx.now);
-  return {id:row.id,state:'pending',adopted:null,href:page.href};
- });
-}
+export {refuseKnowledgeChange as editKnowledge,refuseKnowledgeChange as planKnowledgeSuggestion,refuseKnowledgeChange as submitKnowledgeSuggestion};

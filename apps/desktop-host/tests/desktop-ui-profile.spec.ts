@@ -48,6 +48,26 @@ it('keeps the native shell, conversation, video data and account while retiring 
   expect(rows.find(row => row.id === 'muse-account')?.config).toMatchObject({ videoGeneration: true, generationTools: true })
 })
 
+it('blocks old Skill market aliases without disabling local Skill releases or unrelated plugins', () => {
+  const ui = '@deepseek-ai/dsh-client-ui-muse-market'
+  const cloud = '@deepseek-ai/dsh-muse-market/cloud'
+  const source = fixture([{ insert: [
+    { id: 'old-market', name: ui },
+    { id: 'other', name: ui + '-extra' },
+  ] }])
+  const { rows, moduleOverrides } = check(source, [
+    { id: 'old-market', disabled: false },
+    { insert: [{ id: 'old-publisher', name: cloud, config: { baseUrl: 'https://example.invalid' } }] },
+  ])
+  expect(rows.find(row => row.id === 'old-market')).toMatchObject({ disabled: true })
+  expect(rows.find(row => row.id === 'old-publisher')).toMatchObject({ disabled: true, config: { baseUrl: 'https://example.invalid' } })
+  expect(rows.find(row => row.id === 'other')).not.toHaveProperty('disabled')
+  for (const name of [ui, cloud]) expect(moduleOverrides[name]).toMatch(/\/retired-bot\.js$/u)
+  for (const name of ['@deepseek-ai/dsh-muse-market', '@deepseek-ai/dsh-muse-market/activation', ui + '-extra']) {
+    expect(moduleOverrides).not.toHaveProperty(name)
+  }
+})
+
 it('disables anonymous plugins and exact module names under aliased and nested rows without changing stored data', () => {
   const source = fixture(load(`
 - insert:
@@ -124,14 +144,14 @@ it('covers home aliases and redirects only archived imports when home rows have 
   expect(moduleOverrides).not.toHaveProperty('@deepseek-ai/dsh-muse-account')
 })
 
-it('removes an anonymous home Client from the live registry without rewriting its source or the native Client', async () => {
+it.each(['ds-bot', '@deepseek-ai/dsh-client-ui-muse-market'])('unmounts anonymous %s without editing home or peers', async (retired) => {
   const dir = mkdtempSync(join(tmpdir(), 'desktop-ui-profile-'))
   const ctx = new Context()
   onTestFinished(async () => {
     try { await ctx.fiber.dispose() } finally { rmSync(dir, { recursive: true, force: true }) }
   })
   ctx.baseUrl = pathToFileURL(dir).href + '/'
-  for (const name of ['ds-bot', 'native-plugin']) {
+  for (const name of [retired, 'native-plugin']) {
     const folder = join(dir, 'node_modules', name)
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'package.json'), JSON.stringify({
@@ -141,20 +161,23 @@ it('removes an anonymous home Client from the live registry without rewriting it
     writeFileSync(join(folder, 'index.js'), 'export function apply() {}')
     writeFileSync(join(folder, 'client.js'), 'export function apply() {}')
   }
-  const home = load('- insert: [{ name: ds-bot }, { name: native-plugin }]') as PatchOptions[]
+  const file = join(dir, 'home-patches.yml')
+  writeFileSync(file, JSON.stringify([{ insert: [{ name: retired }, { name: 'native-plugin' }] }]))
+  const home = loadOverlayPatches('desktop-archive', file)
+  expect(home[0]?.insert?.[0]).not.toHaveProperty('id')
   const { disableArchivedClients } = archiveDesktopUi(fixture([]), home, {})
   await ctx.plugin(Loader).await()
   // The Host guard refuses the old module. The Client discovers packages separately by entry name.
-  vi.spyOn(ctx.loader, 'import').mockImplementation(async (name: string) => name === 'ds-bot' ? RetiredBot : { apply() {} })
+  vi.spyOn(ctx.loader, 'import').mockImplementation(async (name: string) => name === retired ? RetiredBot : { apply() {} })
   const committed = vi.spyOn(ctx.loader, 'commit')
   const options = composeEntries([home])
   await ctx.loader.root.update(options)
   await ctx.loader.await()
-  const archived = [...ctx.loader.entries()].find(entry => entry.options.name === 'ds-bot')!
+  const archived = [...ctx.loader.entries()].find(entry => entry.options.name === retired)!
   await expect(archived.fiber?.await()).rejects.toThrow('archived Bot packages')
   await ctx.plugin(ClientModuleRegistry).await()
   const visible = () => ctx.clientModules.graph().entries.map(entry => entry.id).sort()
-  expect(visible()).toEqual(['ds-bot', 'native-plugin'])
+  expect(visible()).toEqual([retired, 'native-plugin'].sort())
   await disableArchivedClients(ctx.loader)
   expect(visible()).toEqual(['native-plugin'])
   expect(archived.disabled).toBe(true)

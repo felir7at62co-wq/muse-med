@@ -31,7 +31,7 @@ import {getScript,getEpisodes,scriptStats,finalLocks,claimKeyOf} from './scripts
 import {FIELDS,TAG_SETS,TAG_COLORS,todayOf} from './tasks.mjs';
 import {transaction,recordChange} from './state.mjs';
 import {candidateForStart,takeCandidate,examSkip} from './candidates.mjs';
-import {companyPages,listKnowledge,readKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
+import {companyPages,listKnowledge,readKnowledge,knowledgeHeldFor,graphNodeHeldFor,recordKnowledgeRead,DOC_READ_MAX} from './knowledge.mjs';
 import {GRAPH_KINDS} from './graph.mjs';
 import {tagLog,checkTags,valueLabel,TAG_KIND_LABELS,LINEAGE_LABELS,CHOICE_LABELS,CHOICES} from './script-origins.mjs';
 import {planCategories,applyCategoryPlan,PLAN_VALUE,PLAN_BASIS} from './category-plan.mjs';
@@ -134,7 +134,6 @@ export const ROUTES={
  '/admin':{ability:'people.list'},
  '/admin/people':{ability:'people.regroup'},
  '/admin/people/undo':{ability:'people.undo'},
- '/skills':{never:'技能市场主人说先不做。'},
  '/scripts':{ability:'scripts.list'},
  '/exams':{never:'对照考试名单只有主人和管理员在网页上加，Muse 不能改：考试的 Bot 不能自己把考题拿掉。'},
  '/exams/open':{never:'学习题交卷由主人和管理员在网页上标，或者定稿入库时自动开放；Muse 不能自己开：考试的 Bot 不能给自己交卷开卷。'},
@@ -290,11 +289,13 @@ export function abilitiesFor(reach){
    // A page the exam list holds stays listed with `exam`, as scripts.list lists a held script, so Muse knows why it cannot read it.
    const held=knowledgeHeldFor(ctx);
    return {...found,dramas:found.dramas.map(row=>{const exam=held({id:row.id,title:row.title,body:''});return exam===null?row:{...row,exam};}),
-    docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};}),
+    // listDocs already excludes held methods before slicing and hashing the catalog.
+    // Reopening each body here would recheck the whole release tree for every row.
+    docs:skillsOnly?found.docs:found.docs.map(row=>{const page=readKnowledge(ctx,row.id),exam=page?held(page):null;return exam===null?row:{...row,exam};}),
     ...skillsOnly?{skillCatalog:true}:{},...echoOf(args)};
   }});
  add({name:'knowledge.read',kind:'read',title:'知识库：阅读',
-  summary:'读正式正文、当前版本和可见原资料。发建议用返回的当前版本号。文档（`doc-` 开头的 ID）存在 git 里，只读、不收建议：'
+  summary:'只读正式正文、当前版本和可见原资料。文档 ID 以 `doc-` 开头。'
    +'带 `source`、`path`、`updated`、`sha256`、`readers`（谁能看），正文一次最多 12000 字，`more` 是下一段的 `from`。'
    +'不是全员能看的页带 `notice`：照它说的做，内容只留给能看这一页的人。'
    +'这一页碰到对照考试的剧时 `body` 是 null，`exam` 说明原因，不要想办法绕过去。',
@@ -303,18 +304,21 @@ export function abilitiesFor(reach){
    if(!page)throw fail('not_found');
    const {id,title,body,revision,href,links,related,ruleLinks,references,sourceHref,doc}=page;
    const exam=knowledgeHeldFor(ctx)(page);
+   // A private reader verifies the selected revision before an accepted document is recorded.
+   const prepared=doc&&exam===null?ctx.prepareKnowledgeDocument?.(ctx,page):undefined;
    recordKnowledgeRead(ctx,{page:id,via:'muse',version:doc?doc.sha256:String(revision),outcome:exam===null?'ok':'held'});
    if(doc&&exam!==null&&args.audience==='company')return {id,body:null,readOnly:true,exam,...echoOf(args)};
    const shown={id,title,revision,href,references,related,links:[...links,...sourceHref?[{title:'原资料摘录',href:sourceHref}]:[]],rules:ruleLinks,...echoOf(args)};
-   if(!doc)return exam===null?{...shown,body}:{...shown,body:null,exam};
-   const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0,part=exam===null?body.slice(from,from+DOC_READ_MAX):null;
-   return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readers:doc.readers,readOnly:true,body:part,
+   if(!doc)return {...shown,readOnly:true,...exam===null?{body}:{body:null,exam}};
+   const from=Number.isSafeInteger(args.from)&&args.from>0?args.from:0;
+   const segment=prepared??{body:exam===null?body.slice(from,from+DOC_READ_MAX):null,more:exam===null&&from+DOC_READ_MAX<body.length?from+DOC_READ_MAX:null};
+   return {...shown,source:doc.source,path:doc.path,updated:doc.updated,summary:doc.summary,sha256:doc.sha256,readers:doc.readers,readOnly:true,...segment,
     ...doc.skill?{skill:doc.skill}:{},
     ...doc.narrow?{notice:narrowNotice(doc.readers)}:{},...doc.copies.length?{copiedFrom:doc.copies.map(item=>item.title)}:{},
-    more:part!==null&&from+DOC_READ_MAX<body.length?from+DOC_READ_MAX:null,...exam===null?{}:{exam}};
+    ...exam===null?{}:{exam}};
   }});
  add({name:'knowledge.links',kind:'read',title:'知识库：关系',
-  summary:'公司图里的点和连线：公司、部门、小组、人、Bot、剧、项目、角色、榜单作品、技能、知识页；连线有 属于、有、在做、用到、照、出自、'
+  summary:'公司图里的点和连线：公司、部门、小组、人、Bot、剧、项目、角色、榜单作品、知识页；连线有 属于、有、在做、用到、照、出自、'
    +'讲到（知识页写到的记录）、链到（知识页链到的另一页）。不填 node 时按 q 和 kind 找点；填 node（找到的 `id`）时返回这个点和它的邻居，'
    +'`direction` 是 out（这个点连向邻居）或 in；`page` 是这个点自己的知识页 ID，交给 knowledge.read 读。只给这个账号在公司图上能看到的，和网页上一样五分钟更新一次。'
    +'剧或知识页碰到对照考试的剧时带 `exam`，读正文会被拦下，不要想办法绕过去。知识页里写了却对不上任何记录的名字在 `unmatched`，'
@@ -348,10 +352,6 @@ export function abilitiesFor(reach){
    return {node:nodeOf(item),neighbours:near.slice(0,limit).map(({edge,direction,node})=>({edge,direction,...nodeOf(node)})),more:near.length>limit,
     ...item.kind==='page'?{unmatched:graph.unmatched.filter(entry=>entry.page===item.id).map(({field,value})=>({field,value}))}:{},missing};
   }});
- add({name:'knowledge.suggest',kind:'change',title:'知识库：提建议',asker:'account',summary:'把建议正文交给管理员核对采用。采用后才生成正式版本。',
-  args:{page:'知识页 ID',revision:'knowledge.read 返回的当前版本号',body:'建议的完整正文，最多 4000 字',references:'规矩页 ID 列表；省略则保留当前引用'},
-  plan:planKnowledgeSuggestion,commit:submitKnowledgeSuggestion});
-
  if(!member)add(twinRead('usage',{name:'usage.overview',title:'用量：总览',
   summary:'今天、7 天、本月或上月的用量。聊天按 Token 计费，也花钱。钱以 `ledger` 为准（单位分，已花含聊天；`ledger.services` 里的语言模型一项是聊天的钱）；'
    +'外层的请求记录里，聊天只有 Token 数，`totalFen` 只算出图和出片。分部门、分人、分模型排行，不按项目分：一个项目花了多少，看 generations.list 带 `project`（逐条，一条一个 `fen`），或 usage.person 的分项目（一个人的）。'

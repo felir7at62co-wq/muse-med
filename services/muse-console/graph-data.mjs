@@ -1,9 +1,9 @@
 /**
  * What 公司图 is drawn from, read for one viewer (graph.mjs builds the graph). Everything comes from data the console
  * already holds or reads: the organization copy and its places, the script library, the task table, the projects and
- * asset cards, the latest list of each platform's default board on the data station, the skill catalog, and the gateway
- * ledger for money, and the knowledge pages the viewer may read that name a record or link another page. Bots (from the ledger's recent charges) and the skill catalog are drawn only when
- * MUSE_CONSOLE_GRAPH_EXTRA names them (`config.graphExtras`); by default they are not read at all (owner 12-02).
+ * asset cards, the latest list of each platform's default board on the data station, the gateway ledger and the
+ * knowledge pages the viewer may read that name a record or link another page. Only MUSE_CONSOLE_GRAPH_EXTRA=bots
+ * includes Bots from recent ledger charges.
  *
  * Money follows the viewer (owner 2026-12-02): administrators read this month's spend for everyone, a lead for their own
  * group only, and a member none at all — for a member the ledger is not asked about money. Bots are read with the
@@ -101,9 +101,8 @@ export async function graphInput(ctx,{state,records,sources,gateway,scriptOf}){
    works.push({platform,board:answer.board,position:item.position,id:item.work.id,title:item.work.title,script:scriptOf({id:item.work.id,title:item.work.title})});
  }
  const extras=new Set(ctx.config.graphExtras??[]);
- const skills=extras.has('skills')&&sources.market?(await quiet('skills',()=>sources.market.catalog()))??[]:[];
  const {fen,bots}=await ledger(ctx,gateway,quiet,{bots:extras.has('bots')});
- return {base,people,dramas,tasks,today:todayOf(ctx.now),projects,roles,works,skills,bots,fen,pages:graphPages(ctx),missing};
+ return {base,people,dramas,tasks,today:todayOf(ctx.now),projects,roles,works,bots,fen,pages:graphPages(ctx),missing};
 }
 
 // This month's spend the viewer may see, and the Bots in the recent charges of the accounts whose charges they may read.

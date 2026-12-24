@@ -19,7 +19,7 @@ Host 为内置插件覆盖项提供文件 URL，使 Loader 可以从 Windows 和
 
 搬迁含有已迁移工作区存储及旧版 `workspace.json` 的 Harness home 时，退出所有 Desktop Host，搬迁整个 home，包括 `storages` 和 Session 日志。迁移回执记录的上一个存储目录必须已经移走。Desktop 确认其他 Desktop Host 已退出后，检查后继目录旁的 `workspace.json` 是否为普通文件且校验值与回执一致。校验通过后，回执记录新的规范路径，保留校验值和所有权标识。工作区记录、成员身份和项目路径继续由后继存储提供。每份存储只使用一个活动 home，较早的副本留作备份。
 
-Desktop Host 在 `tool_search` 的 `knowledge` 分类提供[公司知识只读工具](../../packages/host/muse-account/README.zh.md)。要在会话中提供共享方法摘要，先在[管理台](../../services/muse-console/README.zh.md)配置获准的 `skillDirectories`，确认公司技能目录带有 `docsSha256`，再以 `MUSE_COMPANY_KNOWLEDGE_SKILLS=1` 启动 Desktop。其他值保持目录关闭。Agent 按需用 `skill` 读正文，用 `muse_kb` 核对依据。下一次启动时移除该设置即可停止新目录读取，已送入会话的内容仍留在历史中。
+登录 Muse 后，桌面端默认在原生技能目录显示公司批准的方法。Agent 可用 `skill` 加载正文，通过 `tool_search` 的 `knowledge` 分类找到 [`muse_kb`](../../packages/host/muse-account/README.zh.md#company-markdown-skills) 阅读附件。成员无需另配 MCP。维护人员须为[管理台](../../services/muse-console/README.zh.md)和网关配置共用的知识套接字，并在管理台指定方法版本和留存版本。启动前设置 `MUSE_COMPANY_KNOWLEDGE_SKILLS=0` 可关闭自动目录。退出账号后停止新的公司读取，下次准备请求时撤下公司条目。已有会话消息保留在历史里。
 
 账号插件不再启动 Muse 知识库 MCP 子进程。用户配置的 MCP 连接、飞书和项目文件保持独立；账号与云端数据的保留方式见[知识库移除指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.zh.md)。
 
@@ -67,7 +67,11 @@ Desktop 默认组合包在用户配置补丁之前注册[短剧设置](../../pac
 
 Muse 内置 Codex 订阅插件，并在设置中提供 ChatGPT 登录入口。独立订阅登录使用官方 Codex OAuth 提供方；Muse 账号登录不授予此权限。凭据保留在本地 Host 凭据服务中，浏览器账号响应不包含令牌。仅在连接账号时列出订阅模型。升级会恢复内置组合包，不替换已保存的订阅设置或凭据。此订阅接入不包含或启用可选 Codex CLI 子代理提供方。产品覆盖继续停用 Agent 笔记设置页及其 Host API；工程笔记文件与用户配置的 MCP 连接仍可使用。
 
-短剧预设会在上下文压缩后恢复当前的素材绑定、对白精修或 Word 导出技能。加载下一个任务技能会切换本会话的阶段。[任务技能](../../packages/skill/tool-skill/README.zh.md#recover-a-task-skill)
+两套短剧预设从首次请求起就提供 `select_skill_task` 和 `skill`。分叉继承分叉时的任务。普通新会话需要接续时，`sources` 列出工作区内有权读取的任务，`continue` 再次核对选定的来源。用 `new` 和 `resume` 在同一会话内切换项目，各项目保留自己的版本。
+
+两套短剧预设都会在上下文压缩或会话重开后恢复当前生效的[任务技能](../../packages/skill/tool-skill/README.zh.md#recover-a-task-skill)。每份恢复内容上限为 24,576 个 UTF-16 代码单元。除了最多 20,000 个代码单元的公司技能正文，还可容纳资源提示和格式标记。整份内容超过上限时，模型会收到重新加载提示。
+
+启用桌面预设的令牌计量服务后，下一次模型请求会移除已失效的技能正文和提示。带有已核实任务和版本标记的公司技能附件，只有在当前任务仍有权使用该版本时才会继续发给模型。普通知识查询、其他运行时信息和工具调用编号均保留。会话记录保留原始事件和替换事件，聊天历史仍展示原来的操作。
 
 ## 稿件记号
 
@@ -126,6 +130,8 @@ Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/o
 ## 用户 Skill 目录
 
 Desktop 扫描内置资源、`<Muse home>/skills`、显式配置的 `customSkillDirs`，以及当前项目的 `.muse/skills`、`.dsh/skills`、`.agents/skills`。启动时在既有产品／用户根后保留额外目录，不复制、删除或替换用户文件。字面路径会规范化并去重，`!!js` 目录表达式仍由 Loader 在激活时求值。共享用户 `.agents/skills` 与旧环境目录仍保持隔离，除非用户显式配置。通过 `includeProjectRoots: true` 单独启用项目发现，不需要将 `includeDefaultRoots: false` 改为开启。`cloud-skills/` 存放只有云端部署通过 `customSkillDirs` 加入的技能；目前为空，桌面端从不扫描它。
+
+Desktop 保留已安装的 Skill 包和启用记录。即使旧配置使用其他 ID 注册[技能市场界面和云端发布服务](../../docs/upgrade-guide/v0.2.2-rc.2/muse-skill-market-archive/guide.zh.md)，桌面端也会停用它们。公司方法仍通过原生 Skill 目录提供。
 
 Creation 保留原有经允许的全局内置 Skill 与用户目录来源，同时按请求 Agent 日志中的发布集合加载显式启用的市场 Skill。选定的市场版本仅在该 Session 中覆盖同名可变原文件；归档资源缺失时会拒绝加载，不会改用原文件。卸载激活插件会移除这些限定作用域的版本并恢复原目录视图。
 

@@ -81,7 +81,8 @@ skill 可以是被扫描根目录顶层的目录 bundle `<name>/SKILL.md`，也�
 | `watchReadyTimeoutMs` | `10000` | 每个现有根目录监视器的就绪期限 |
 | `discoveryTimeoutMs` | `30000` | 一次完整发现的期限，包含根目录查找、监视与读取 |
 | `bundledSkillDir` | — | 配置后按 rank 600 扫描的随包提供的 skill 根目录 |
-| `excludedBundledSkills` | `[]` | 从随包根目录中排除的技能名。工作区、自定义目录和用户目录仍可提供同名技能。 |
+| `additionalBundledSkillDirs` | `[]` | 宿主随包提供的其他根目录，rank 为 600，按配置顺序在 `bundledSkillDir` 之前扫描。`customSkillDirs` 中与这些目录重复的路径会被忽略。 |
+| `excludedBundledSkills` | `[]` | 从所有随包根目录中排除的技能名。工作区、自定义目录和用户目录仍可提供同名技能。 |
 
 `watchStrategy` 决定现有根目录的监视方式：`auto`（默认）在 macOS 上每个根只开一个原生递归句柄，其他平台使用 Chokidar；`chokidar` 与 `recursive` 强制其中一种。其余 `watch*` 字段用于调节监视行为——轮询、稳定窗口、间隔、项目上限与符号链接跟随。生成的[配置目录](../../../docs/config-catalog.zh.md#deepseek-aidsh-skill-filesystem)完整列出了所有字段，是这些字段的真源。
 

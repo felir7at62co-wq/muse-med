@@ -45,5 +45,5 @@ export function readCraftSkills(root: string = fileURLToPath(new URL('../craft-s
 export function apply(ctx: Context): void {
   installShortDramaDelivery(ctx)
   registerEditingRuntimeSections(ctx)
-  for (const skill of readCraftSkills()) ctx.skills.register({ ...skill, source: 'bundled' })
+  for (const skill of readCraftSkills()) ctx.skills.register({ ...skill, source: 'bundled', bundledFallback: true })
 }

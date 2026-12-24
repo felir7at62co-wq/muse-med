@@ -244,7 +244,7 @@
     },
     {
       "name": "mcp__muse__company_knowledge_read",
-      "description": "按页 ID 读取管理台当前正文、来源和版本。more 不为空时可以续读。受限或版本不符时不能使用该页。",
+      "description": "按页 ID 读正文。用 more 续读至 null。linkedDocs 如有，列出本段可读的同源 Markdown 引用，用其 id 和 sha256 分别传 page 和 expected_sha256 另读。受限或版本不符时弃用该页。",
       "parameters": {
         "type": "object",
         "properties": {
@@ -271,6 +271,18 @@
             "maxLength": 200,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
             "description": "读专业方法时填目录的 skill，续读时保持不变"
+          },
+          "task_ref": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{7,95}$",
+            "description": "独立任务的稳定标识。读 company-methods 须带 expected_release 和 expected_sha256，首次成功时绑定，换会话沿用。不要填写姓名、书名或正文"
+          },
+          "expected_release": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "company-methods 的 skillRelease。读取同一任务的正文、引用与续页时沿用，其他来源各自按页核对"
           }
         },
         "required": [
@@ -311,6 +323,18 @@
           "skills": {
             "type": "boolean",
             "description": "true 只列专业方法，根据 summary 选择要读的正文。默认查全部公司文档"
+          },
+          "task_ref": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 96,
+            "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{7,95}$",
+            "description": "独立任务的稳定标识。读 company-methods 须带 expected_release 和 expected_sha256，首次成功时绑定，换会话沿用。不要填写姓名、书名或正文"
+          },
+          "expected_release": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "company-methods 的 skillRelease。读取同一任务的正文、引用与续页时沿用，其他来源各自按页核对"
           }
         },
         "required": [],

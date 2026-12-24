@@ -81,6 +81,7 @@
     "src/console.ts",
     "src/console-tools.ts",
     "src/knowledge-tool.ts",
+    "src/knowledge-desktop.ts",
     "src/knowledge-skills.ts",
     "src/knowledge-guard.ts",
     "src/script-fetch.ts",

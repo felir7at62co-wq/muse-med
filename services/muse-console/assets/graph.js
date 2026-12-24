@@ -27,7 +27,7 @@
  // ---- Colours ----
  // A record is drawn as a ring in its kind's token (pages/graph.mjs KIND_COLORS), overdue work in --danger; a knowledge
  // page as a dot in its folder's token (graph.mjs PAGE_FOLDERS, sent as `folders`).
- const VAR={company:'--ink',dept:'--ink',group:'--ink2',person:'--ink2',bot:'--k-image',drama:'--accent',project:'--link',role:'--k-language',work:'--amber',skill:'--green',page:'--green',late:'--danger'};
+ const VAR={company:'--ink',dept:'--ink',group:'--ink2',person:'--ink2',bot:'--k-image',drama:'--accent',project:'--link',role:'--k-language',work:'--amber',page:'--green',late:'--danger'};
  const folderOf=key=>data.folders?.find(f=>f.key===key);
  const varOf=n=>n.late?VAR.late:n.kind==='page'?folderOf(n.folder)?.color??VAR.page:VAR[n.kind]??'--ink';
  const isRing=n=>n.kind!=='page';

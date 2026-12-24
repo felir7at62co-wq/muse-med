@@ -10,7 +10,9 @@ import type { Scoped } from '@deepseek-ai/dsh-scope'
 import type {
   LlmAttemptId, LlmCallConfig, LlmFailure, MessageId, ReasoningEffortId, ResolvedRetryPolicy, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import type { AgentCancelCause, Session, SessionSeq, UserMessage } from '@deepseek-ai/dsh-session'
+import type {
+  AgentCancelCause, Session, SessionEvent, SessionId, SessionLogOffset, SessionSeq, UserMessage,
+} from '@deepseek-ai/dsh-session'
 export type { AgentCancelCause } from '@deepseek-ai/dsh-session'
 import type { Agent, InboxTarget, ModelSelection } from './types.ts'
 export type { Agent } from './types.ts'
@@ -282,9 +284,45 @@ declare module './types.ts' {
   }
 }
 
+/** Host-only access to other Sessions in one Agent's Workspace. Consumers authorize each result before disclosure. */
+export interface WorkspaceSessionSources {
+  /** Candidate identifiers in Workspace order. Membership alone grants no account permissions. */
+  readonly ids: readonly SessionId[]
+  /**
+   * Read one domain projection without activating the source Agent. Membership is rechecked at read time.
+   * @param id - A candidate from this lookup.
+   * @param read - Synchronous getter that must neither mutate nor retain the Session.
+   * @param signal - Lifetime of the requesting operation.
+   * @returns Detached data or undefined for an absent or ineligible source.
+   * @throws On cancellation, corrupt storage or other read failures.
+   */
+  inspect<T>(id: SessionId, read: (session: Session) => T, signal: AbortSignal): Promise<T | undefined>
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Events {
     // ---- lifecycle ----
+    /**
+     * The Session controller created a fork. The child scope receives only the selected prefix and its synthetic tail.
+     * @param payload.from - Source Session identity, even for a cold source.
+     * @param payload.inherited - Count inherited by the source from its own predecessor.
+     * @param payload.agent - Published child. Its Session's inherited count marks the end of copied history.
+     * @param payload.seed - Borrowed fork seed including the child-owned marker and any closing events.
+     * @mode emit
+     */
+    'session/fork-created'(this: Scoped<Agent>, payload: {
+      readonly from: SessionId
+      readonly inherited: SessionLogOffset
+      readonly agent: Agent
+      readonly seed: readonly SessionEvent[]
+    }): void
+    /**
+     * Request optional Host access to other Sessions in the live Agent's Workspace.
+     * @param payload.agent - Target Agent of the current operation.
+     * @returns A candidate reader or undefined outside an eligible Workspace.
+     * @mode bail
+     */
+    'session/workspace-sources'(this: Scoped<Agent>, payload: { agent: Agent }): WorkspaceSessionSources | undefined
     /**
      * An entered agent is ready for per-agent initialization after factory setup.
      * Listeners run in order and are awaited before creation resolves. AgentLoop

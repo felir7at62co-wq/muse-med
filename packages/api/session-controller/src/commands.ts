@@ -8,7 +8,9 @@ import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PromptAdmission } from './desktop-prompts.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type { Agent, ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
+import {
+  emitAgentEvent, type Agent, type ModelSelection as AgentModelSelection, type WorkspaceSessionSources,
+} from '@deepseek-ai/dsh-agent'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
 import type {
   AttachmentAdmissionPart,
@@ -97,9 +99,10 @@ export class SessionCommandController {
 
   private continuation!: ProjectionHandle<ContinuationState>
 
-  /** Register complete-history empty-prompt eligibility. @returns when command admission is ready. */
+  /** Register continuation eligibility and Workspace source reads. @returns when command admission is ready. */
   async initialize(): Promise<void> {
     this.continuation = await this.ctx.sessionProjections.register(continuationProjectionDefinition)
+    this.ctx.on('session/workspace-sources', ({ agent }) => this.workspaceSources(agent), { global: true })
   }
 
   /**
@@ -305,7 +308,7 @@ export class SessionCommandController {
     const composition = await this.agents.composeAgent(this.agents.presetForObservation(source))
     try {
       const { provider, model } = this.ctx.agentDefaultModel.currentSelection()
-      await this.agents.createOwned({
+      const child = await this.agents.createOwned({
         sessionId: childId,
         seed,
         inheritedEventCount: SessionLogOffset(boundary + 1),
@@ -318,6 +321,9 @@ export class SessionCommandController {
         },
         agentOptions: { provider, model },
         setup: composition.setup,
+      })
+      emitAgentEvent(this.ctx, child, 'session/fork-created', {
+        from: source.header.id, inherited: source.inheritedEventCount, seed,
       })
     } catch (error) {
       throw new RemoteError(
@@ -616,6 +622,41 @@ export class SessionCommandController {
       if (workspace !== undefined) return workspace
     }
     return undefined
+  }
+
+  /** Resolve the caller's own Workspace only. A candidate may be detached or archived while a cold read waits. */
+  private workspaceSources(agent: Agent): WorkspaceSessionSources | undefined {
+    const registry = this.ctx.workspaceRegistry
+    if (this.ctx.agents.get(agent.id) !== agent || hasApiSessionSubagentOwner(agent.session)
+      || registry.archivedSessionIds.includes(agent.id)) return undefined
+    const workspace = registry.list().find(candidate => candidate.sessionIds.includes(agent.id))
+    if (!workspace) return undefined
+    const archived = new Set(registry.archivedSessionIds)
+    const ids = Object.freeze(workspace.sessionIds.filter(id => id !== agent.id && !archived.has(id)))
+    const eligible = (id: SessionId): boolean => {
+      const members = registry.get(workspace.id)?.sessionIds
+      return this.ctx.agents.get(agent.id) === agent && members !== undefined
+        && members.includes(agent.id) && members.includes(id)
+        && !registry.archivedSessionIds.includes(agent.id) && !registry.archivedSessionIds.includes(id)
+    }
+    return {
+      ids,
+      inspect: async (id, read, signal) => {
+        signal.throwIfAborted()
+        if (!ids.includes(id) || !eligible(id)) return undefined
+        try {
+          return await this.ctx.sessionQuery.inspectSession(id, (session) => {
+            if (!eligible(id) || hasApiSessionSubagentOwner(session)
+              || this.agents.presetForSession(session) !== this.agents.presetForSession(agent.session)) return undefined
+            return read(session)
+          }, signal)
+        } catch (error) {
+          signal.throwIfAborted()
+          if (error instanceof SessionQueryError && error.code === 'SESSION_QUERY_SESSION_NOT_FOUND') return undefined
+          throw error
+        }
+      },
+    }
   }
 }
 

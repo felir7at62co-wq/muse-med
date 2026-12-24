@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,mkdir,writeFile,readFile,rm,stat} from 'node:fs/promises';
+import {createHash} from 'node:crypto';
+import {mkdtemp,mkdir,writeFile,readFile,rm,stat,realpath,symlink} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer,request} from 'node:http';
@@ -11,7 +12,9 @@ import {contextOf,createConsole,STATE_SCHEMAS} from './server.mjs';
 import {createPrices} from './prices.mjs';
 import {allowKnowledgeRead,KNOWLEDGE_PER_MINUTE,KNOWLEDGE_PER_BOT_PER_MINUTE} from './api.mjs';
 import {createKnowledgePages,parseKnowledgeSources,docId} from './knowledge-pages.mjs';
-import {readKnowledge} from './knowledge.mjs';
+import {loadSkillReleases} from './skill-releases.mjs';
+import {answerMuse} from './muse-api.mjs';
+import {readKnowledge,editKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion} from './knowledge.mjs';
 import {addExam,addGrader} from './exams.mjs';
 import {listenCompanyKnowledge} from './company-knowledge.mjs';
 import {createCompanyKnowledgeTools} from '../muse-accounts/company-knowledge-tools.mjs';
@@ -23,10 +26,20 @@ import {socketFetch} from './sources.mjs';
 const skip=process.platform==='win32'?'the private server uses a POSIX Unix socket':false;
 const RULE='这里是合成的公司方法示例。';
 const LONG=RULE+'\n'+'离线分页占位内容。'.repeat(1600);
+const sha=value=>createHash('sha256').update(value).digest('hex');
+function verifyPart(page,from,body){
+ const {id,sha256,skillRelease,more,linkedDocs}=page;
+ assert.equal(page.bodyChars,body.length);
+ assert.equal(page.bodySha256,sha(body));
+ assert.equal(page.body,body.slice(from,more??body.length));
+ assert.ok(Array.isArray(linkedDocs));
+ const references=linkedDocs.map(entry=>[entry.target,entry.id,entry.source,entry.path,entry.sha256]);
+ assert.equal(page.segmentSha256,sha(JSON.stringify([id,sha256,skillRelease??null,from,more,page.body,references])));
+}
 const person=id=>({id,revision:1,disabled:false,feishuIdentities:[{appId:'fixture',openId:'fixture-'+id}]});
 let fixtureClock=1_800_000_000_000;
 
-async function fixture(t,skillDirectories=[]){
+async function fixture(t,skillDirectories=[],options={}){
  const at=fixtureClock+=60_000;
  const root=await mkdtemp(join(tmpdir(),'ck-'));
  let state,records,listener,access,server;
@@ -38,22 +51,23 @@ async function fixture(t,skillDirectories=[]){
  await write('department.md','DEPARTMENT_ONLY_FIXTURE','privacy: company\ndepartments: [d1]');
  await write('held.md','EXAM_BODY_FIXTURE','privacy: company\nsummary: EXAM_SUMMARY_FIXTURE\ndramas: [隔离题甲]');
  await writeFile(join(root,'unrelated.txt'),'UNRELATED_FIXTURE');
- state=openState(join(root,'state.sqlite'),{schemas:STATE_SCHEMAS});records=openExport(join(root,'export.sqlite'));
+ state=openState(options.state??join(root,'state.sqlite'),{schemas:STATE_SCHEMAS});records=openExport(join(root,'export.sqlite'));
  const org={current:()=>({members:[{id:'owner',name:'离线管理员',departmentPaths:[]},{id:'member',name:'离线成员',departmentPaths:[[{id:'d1',name:'第一组'}]]}],organization:{departments:[]}})};
  const other=join(root,'other');await mkdir(other);
  await writeFile(join(other,'other.md'),'---\nprivacy: company\n---\nNOT_A_COMPANY_SOURCE');
- const knowledgePages=createKnowledgePages({sources:parseKnowledgeSources({version:1,sources:[
+ const configSources=loadSkillReleases(options.file,parseKnowledgeSources({version:1,sources:[
   {id:'company',title:'离线公司库',path:company,default:'company',skillDirectories},
-  {id:'other',title:'HIDDEN_SOURCE',path:other,default:'owner'}]}),now:()=>at});
+  {id:'other',title:'HIDDEN_SOURCE',path:other,default:'owner'}]}));
+ const knowledgePages=createKnowledgePages({sources:configSources.knowledgeSources,now:()=>at});
  const socket=join(root,'s');
- const config={basePath:'/console',companyKnowledgeSocket:socket,cookieName:'fixture',publicOrigin:'https://fixture.invalid',services:[],candidates:false,roles:{owner:'owner',admins:[]},knowledgeReadsDays:180};
+ const config={...configSources,basePath:'/console',companyKnowledgeSocket:socket,cookieName:'fixture',publicOrigin:'https://fixture.invalid',services:[],candidates:false,roles:{owner:'owner',admins:[]},knowledgeReadsDays:180};
  const deps={config,state,records:()=>records,org,knowledgePages,sources:{},now:()=>at};
  const ctx=id=>contextOf({state:'signed-in',account:{id,name:id},session:null},deps);
  const admin=ctx('owner');
  addExam(admin,{category:'exam',hide:'script',names:'隔离题甲'});
  addGrader(admin,{bot:'grader-fixture'});
  const gateway={viewer:async (cookie,options)=>cookie==='fixture=offline'&&options?.fresh?
-  {state:'signed-in',account:{id:'member',name:'离线成员'},session:'offline'}:{state:'anonymous',reason:'no_cookie'}};
+  {state:'signed-in',account:{id:options.viewer??'member',name:'离线成员'},session:'offline'}:{state:'anonymous',reason:'no_cookie'}};
  const app=createConsole({...deps,gateway,prices:createPrices({version:'offline',currency:'CNY',rows:[]}),secret:Buffer.alloc(32,9),segments:[],audit:{unauthorized(){}}});
  listener=await app.openCompanyKnowledge();
  const http=async(path,init)=>{
@@ -99,6 +113,9 @@ test('authorized MCP agents discover, search and read the same company page, wit
  assert.equal(first.more,12000);assert.equal(first.source,'company');assert.equal(first.path,'示例方法.md');
  const next=(await f.call(member,'company_knowledge_read',{page:id,from:first.more,expected_sha256:first.sha256})).value.result.structuredContent;
  assert.equal(first.body+next.body,LONG);assert.equal(next.sha256,first.sha256);
+ verifyPart(first,0,LONG);verifyPart(next,first.more,LONG);
+ assert.notEqual(first.bodySha256,first.sha256);
+ assert.deepEqual(first.linkedDocs,[]);assert.deepEqual(next.linkedDocs,[]);
  const native=readKnowledge(f.ctx('member'),id);
  assert.equal(first.body+next.body,native.body);assert.equal(first.sha256,native.doc.sha256);
  const other=(await f.call(owner,'company_knowledge_read',{page:id})).value.result.structuredContent;
@@ -235,6 +252,26 @@ test('overlapping versions require an explicit digest, and a new numeric walk ad
  assert.equal(new Set([...first.docs,...middle.docs,...tail.docs].map(row=>row.id)).size,102);
 });
 
+test('the skill catalog filters metadata in one listing without reopening each method body',{skip},async t=>{
+ const f=await fixture(t,['methods']),token=f.connect('member');
+ await mkdir(join(f.company,'methods'));
+ for(const name of ['alpha','beta','gamma']){
+  await f.write('methods/'+name+'.md','Private to each body.','privacy: company\nsummary: Catalog example\nskill: '+name);
+ }
+ const original=f.knowledgePages.page;
+ let calls=0;
+ f.knowledgePages.page=(...args)=>{calls++;return original(...args);};
+ const listed=(await f.call(token,'company_knowledge_search',{skills:true})).value.result.structuredContent;
+ assert.equal(listed.skillCatalog,true);
+ assert.deepEqual(listed.docs.map(doc=>doc.skill),['alpha','beta','gamma']);
+ assert.ok(listed.docs.every(doc=>!Object.hasOwn(doc,'body')));
+ assert.equal(calls,0);
+ const [doc]=listed.docs;
+ const reply=await f.call(token,'company_knowledge_read',{page:doc.id,expected_skill:doc.skill,expected_sha256:doc.sha256});
+ assert.match(reply.value.result.structuredContent.body,/Private to each body/);
+ assert.ok(calls>0);
+});
+
 test('a member follows an approved skill across pages through the private bridge and rejects a stale version',{skip},async t=>{
  const f=await fixture(t,['methods']),token=f.connect('member');
  await mkdir(join(f.company,'methods'));
@@ -321,6 +358,8 @@ test('a configured source that disappeared is unavailable rather than a cached o
 test('MCP reads share the native per-Bot knowledge allowance',{skip},async t=>{
  const f=await fixture(t),token=f.connect('member');
  const bot='mcp-'+f.access.verify(token,f.accounts).grantId;
+ const check=()=>f.contribution.verifyMember(f.access.verify(token,f.accounts));
+ assert.equal(await check(),true);
  const read=async label=>{
   const reply=await f.http('api/muse/abilities/knowledge%2Elist?skills=true&audience=company',{headers:{'x-muse-account-token':'offline','x-muse-bot-id':label}});
   await reply.arrayBuffer();return reply.status;
@@ -329,6 +368,7 @@ test('MCP reads share the native per-Bot knowledge allowance',{skip},async t=>{
  for(let n=1;n<KNOWLEDGE_PER_BOT_PER_MINUTE;n++)assert.equal((await f.call(token,'company_knowledge_search',{})).value.result.isError,undefined);
  const last=(await f.call(token,'company_knowledge_search',{})).value.result;
  assert.equal(last.isError,true);assert.equal(last.structuredContent.code,'rate_limited');
+ assert.equal(await check(),true);
  assert.equal(await read(bot),429);
  assert.equal(await read('separate-native'),200);
  const count=KNOWLEDGE_PER_MINUTE-KNOWLEDGE_PER_BOT_PER_MINUTE-4;
@@ -372,6 +412,13 @@ test('the optional socket configuration rejects relative paths and paths the Uni
  assert.equal(loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:join(root,'s')}).companyKnowledgeSocket,join(root,'s'));
  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:'relative/s'}),/absolute/);
  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:join(root,'s'.repeat(101))}),/100 bytes/);
+ assert.equal(loadConfig(env).skillReleases,undefined);
+ assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_SKILL_RELEASES:'relative/releases'}),/absolute/);
+ const {store,first,second}=await releaseFixture(t),file=join(await realpath(root),'release.json');
+ await writeFile(file,JSON.stringify({version:1,root:store,current:second,retained:[first]}));
+ const config=loadConfig({...env,MUSE_CONSOLE_SKILL_RELEASES:file});
+ assert.deepEqual(config.skillReleases,{root:store,current:second,retained:[first]});
+ assert.equal(config.knowledgeSources.at(-1).id,'company-methods');
 });
 
 test('an entered handler failure closes that request while the private listener remains usable',{skip},async t=>{
@@ -417,11 +464,41 @@ test('a directory, a page and the console socket cannot be used as public cross-
  for(const fields of [{account:'../x'},{connection:'invalid'},{args:{account:'owner'}},{args:{audience:'owner'}},{args:{skills:1}},{extra:true}]){
   assert.equal(await wire({...packet,...fields}),400);
  }
- for(const path of ['v1/search','v1/read']){
+ for(const path of ['v1/search','v1/read','v1/member']){
   const response=await f.http(path,{method:'POST',body:JSON.stringify(packet)});
   assert.notEqual(response.status,200);
   assert.doesNotMatch(await response.text(),/分页占位|示例方法|docsNext/);
  }
+});
+
+test('a private membership check rejects reader overrides and returns no knowledge or task metadata',{skip},async t=>{
+ const f=await fixture(t),token=f.connect('member');
+ const {account,grantId}=f.access.verify(token,f.accounts);
+ const packet={version:1,account:account.id,connection:grantId,args:{}};
+ const wire=(data,headers={})=>socketFetch(f.socket)('http://fixture.invalid/v1/member',{
+  method:'POST',headers:{'content-type':'application/json',...headers},body:JSON.stringify(data),
+ });
+ const result=await wire(packet);
+ assert.equal(result.status,200);
+ assert.deepEqual(await result.json(),{version:1,account:'member',connection:grantId,member:true});
+ const [search]=f.contribution.tools;
+ const unversioned=await search.run({skills:true},{account,grantId,desktopKnowledge:true});
+ assert.equal(Object.hasOwn(unversioned,'catalogEpoch'),false);
+ for(const args of [{account:'owner'},{page:f.id('示例方法.md')},{task_ref:'other_task'},{skills:true}]){
+  assert.equal((await wire({...packet,args})).status,400);
+ }
+ for(const name of ['origin','authorization','cookie'])assert.equal((await wire(packet,{[name]:'offline'})).status,403);
+ const current=f.org.current,member=current().members[1];
+ for(const members of [[],[member,member],[{...member,disabled:true}]]){
+  f.org.current=()=>({members});
+  assert.equal(await f.contribution.verifyMember({account,grantId}),false);
+ }
+ f.org.current=current;
+ addGrader(f.ctx('owner'),{bot:'mcp-'+grantId});
+ assert.equal(await f.contribution.verifyMember({account,grantId}),false);
+ assert.equal(f.state.prepare('SELECT count(*) n FROM knowledge_reads').get().n,0);
+ assert.equal(f.state.prepare('SELECT count(*) n FROM knowledge_task_releases').get().n,0);
+ assert.equal(f.relayCalls(),0);
 });
 
 test('the MCP call window is shared by knowledge and generation reads of one connection',{skip},async t=>{
@@ -455,4 +532,575 @@ test('company audience and MCP hide held matches and exclude non-company sources
  const held=(await (await native('read',{page:f.id('held.md')})).json()).result;
  assert.equal(held.body,null);assert.ok(held.exam);
  assert.deepEqual(Object.keys(held).sort(),['audience','body','exam','id','readOnly']);
+});
+
+test('company reads resolve only accessible Markdown references at their own source versions',{skip},async t=>{
+ const f=await fixture(t,['methods']),token=f.connect('member','knowledge.read');
+ await mkdir(join(f.company,'methods'));
+ const search=async args=>(await f.call(token,'company_knowledge_search',args)).value.result.structuredContent;
+ const read=async args=>(await f.call(token,'company_knowledge_read',args)).value.result.structuredContent;
+ await f.write('范例.md','REFERENCED_BODY');
+ const link='../%E8%8C%83%E4%BE%8B.md#shot';
+ const body='[示例]('+link+')\n[重复]('+link+')\n[所有者](../owner.md)\n[部门](../department.md)\n[限制](../held.md)\n[外部](https://example.invalid/t.md)\n[图片](../image.png)\n[上级](../../outside.md)';
+ await f.write('methods/ref.md',body,'privacy: company\nsummary: synthetic\nskill: fixture-markdown');
+ const doc=(await search({q:'REFERENCED_BODY'})).docs[0];
+ assert.match(doc.sha256,/^[a-f0-9]{64}$/);
+ const method=(await search({skills:true})).docs[0];
+ const page=await read({page:method.id,expected_sha256:method.sha256,expected_skill:method.skill});
+ assert.equal(page.body,body);
+ assert.deepEqual(page.linkedDocs,[{target:link,id:doc.id,path:doc.path,source:doc.source,sha256:doc.sha256}]);
+ assert.doesNotMatch(JSON.stringify(page),/REFERENCED_BODY|OWNER_ONLY_FIXTURE|EXAM_SUMMARY|EXAM_BODY|DEPARTMENT_ONLY/);
+ const args={page:doc.id,expected_sha256:doc.sha256};
+ assert.equal((await read(args)).body,'REFERENCED_BODY');
+ await f.write('范例.md','NEW_REFERENCE_BODY');
+ assert.equal((await read(args)).code,'knowledge_changed');
+ await f.write('范例.md','WITHDRAWN_REFERENCE_BODY','privacy: owner');
+ const withdrawn=await read({page:method.id});
+ assert.equal(withdrawn.body,body);
+ assert.deepEqual(withdrawn.linkedDocs,[]);
+ verifyPart(withdrawn,0,body);
+ const connection=f.access.verify(token,f.accounts).grantId;
+ const internal=await socketFetch(f.socket)('http://fixture.invalid/v1/read',{
+  method:'POST',headers:{'content-type':'application/json'},
+  body:JSON.stringify({version:1,account:'member',connection,args:{page:method.id}}),
+ });
+ assert.equal(internal.status,200);
+ assert.deepEqual((await internal.json()).result.linkedDocs,[]);
+ assert.equal((await read(args)).code,'not_found');
+});
+
+test('stale versions and mismatched skills do not count as successful company reads',{skip},async t=>{
+ const f=await fixture(t),token=f.connect('member','knowledge.read'),page=f.id('示例方法.md');
+ const read=async args=>(await f.call(token,'company_knowledge_read',{page,...args})).value.result.structuredContent;
+ const rows=()=>f.state.prepare('SELECT outcome FROM knowledge_reads WHERE page=?').all(page).map(r=>r.outcome);
+ const first=await read({});
+ assert.deepEqual(rows(),['ok']);
+ assert.equal((await read({expected_sha256:first.sha256,expected_skill:'other'})).code,'skill_unavailable');
+ await f.write('示例方法.md','REVISION_TWO');
+ assert.equal((await read({from:first.more,expected_sha256:first.sha256})).code,'knowledge_changed');
+ assert.deepEqual(rows(),['ok']);
+});
+
+test('reference pagination preserves every target, body character and link across segment boundaries',{skip},async t=>{
+ const f=await fixture(t),token=f.connect('member','knowledge.read'),page=f.id('range.md');
+ let body='字'.repeat(11999)+'🎬';
+ for(let i=0;i<53;i++){
+  await f.write('ref'+i+'.md','body'+i);
+  body+='[ref'+i+'](ref'+i+'.md)\n';
+ }
+ body+='字'.repeat(11999-(body.length-11999))+'[late](ref52.md#detail)';
+ await f.write('range.md',body);
+ const parts=[],links=[];
+ let next={page};
+ do{
+  const part=(await f.call(token,'company_knowledge_read',next)).value.result.structuredContent;
+  assert.ok(part.body?.isWellFormed());
+  verifyPart(part,next.from??0,body);
+  const references=part.linkedDocs;
+  assert.ok(references.length<=50);
+  parts.push(part.body);links.push(...references);
+  next=part.more===null?null:{page,from:part.more,expected_sha256:part.sha256};
+  assert.ok(parts.length<=6);
+ }while(next);
+ assert.equal(parts.join(''),body);
+ const sha256=(await f.call(token,'company_knowledge_read',{page})).value.result.structuredContent.sha256;
+ for(const from of [12000,body.length,body.length+1]){
+  const invalid=(await f.call(token,'company_knowledge_read',{page,from,expected_sha256:sha256})).value.result;
+  assert.equal(invalid.isError,true);assert.equal(invalid.structuredContent.code,'invalid');
+ }
+ assert.deepEqual(links.map(item=>item.target),[...Array.from({length:53},(_,i)=>'ref'+i+'.md'),'ref52.md#detail']);
+});
+
+test('removing a member during a private lookup withholds both search metadata and body',{skip},async t=>{
+ const f=await fixture(t),token=f.connect('member','knowledge.read'),snapshot=f.org.current;
+ for(const [lookup,operation,args] of [['pages','search',{q:'示例方法'}],['page','read',{page:f.id('示例方法.md')}]]){
+  const original=f.knowledgePages[lookup];
+  let removed=false;
+  f.knowledgePages[lookup]=(...args)=>{
+   const resolved=original(...args);
+   f.org.current=()=>({members:[],organization:{departments:[]}});
+   removed=true;
+   return resolved;
+  };
+  const answer=(await f.call(token,'company_knowledge_'+operation,args)).value.result;
+  f.knowledgePages[lookup]=original;f.org.current=snapshot;
+  assert.ok(removed);
+  assert.equal(answer.structuredContent.code,'identity_unavailable');
+  assert.doesNotMatch(JSON.stringify(answer),/示例方法|分页占位|docsSha256/);
+  assert.equal(f.state.prepare("SELECT COUNT(*) n FROM knowledge_reads WHERE outcome='ok'").get().n,0);
+ }
+});
+
+// Recreate the console, account grant and index, keeping only the same local database and
+// immutable fixtures. No characters from a production manuscript or approved Skill are used.
+async function releaseFixture(t){
+ const root=await realpath(await mkdtemp(join(tmpdir(),'kr-')));
+ t.after(()=>rm(root,{force:true,recursive:true}));
+ const store=join(root,'store'),state=join(root,'test.sqlite'),name='example-method';
+ async function build(label,noMethod=false,example=label,methodOverrides={}){
+  const method=noMethod?'replacement-method':name;
+  const source='---\nprivacy: company\ntitle: Test\nskill: '+method+'\nsummary: Read this method for the example\n---\n';
+  const pages=[
+   ['SKILL.md',source,'Example '+example+'\n[Guidance](references/rule.md)\n'],
+   ['references/rule.md','---\nprivacy: company\ntitle: Guidance\n---\n','Reference '+label],
+  ];
+  const entries=pages.map(([file,header,body])=>({name:method,file,originalSha256:sha(header+body),bodySha256:sha(body),pageSha256:sha(header+body)}));
+  Object.assign(entries[0],methodOverrides);
+  const release=sha(JSON.stringify(entries)),dir=join(store,release,'pages','methods',method);
+  await mkdir(join(dir,'references'),{recursive:true});
+  for(const [path,header,body] of pages)await writeFile(join(dir,path),header+body);
+  await writeFile(join(store,release,'manifest.json'),JSON.stringify({version:1,release,entries}));
+  return release;
+ }
+ const first=await build('one'),second=await build('two'),third=await build('three',true);
+ const start=async(current,retained=[],viewer='member')=>{
+  const file=join(root,'release.json');
+  await writeFile(file,JSON.stringify({version:1,current,retained,root:store}));
+  const app=await fixture(t,[],{file,state,viewer});
+  const connect=id=>{
+   const auth=app.connect(id,'knowledge.read');
+   const invoke=async (name,args)=>(await app.call(auth,'company_knowledge_'+name,args)).value.result.structuredContent;
+   const search=args=>invoke('search',{skills:true,source:'company-methods',...args});
+   const read=(item,args)=>invoke('read',{page:item.id,expected_sha256:item.sha256,...item.skill?{expected_skill:item.skill}:{},...args});
+   return {search,read,auth};
+  };
+  return {app,connect};
+ };
+ return {first,second,third,start,store,build};
+}
+
+test('membership sees the same active and retained selection as a pinned search without opening the library',{skip},async t=>{
+ const {first,second,third,start}=await releaseFixture(t);
+ const task={task_ref:'selected_method',expected_release:first};
+ const snapshot=async(current,retained,bind=false)=>{
+  const {app,connect}=await start(current,retained),member=connect('member');
+  const principal={...app.access.verify(member.auth,app.accounts),desktopKnowledge:true};
+  const [search,read]=app.contribution.tools;
+  const index={...app.knowledgePages};
+  let stamp;
+  try{
+   for(const key of Object.keys(index))app.knowledgePages[key]=()=>assert.fail('membership must not read the page index');
+   stamp=await app.contribution.verifyMember(principal);
+  }finally{Object.assign(app.knowledgePages,index);}
+  assert.match(stamp.catalogEpoch,/^[0-9a-f]{64}$/);
+  assert.deepEqual(Object.keys(stamp),['catalogEpoch']);
+  assert.ok(![first,second,third].includes(stamp.catalogEpoch));
+  const catalog=await search.run({...task,skills:true,source:'company-methods'},principal);
+  assert.equal(catalog.catalogEpoch,stamp.catalogEpoch);
+  assert.equal(catalog.skillRelease,first);
+  assert.equal(catalog.taskBound,!bind);
+  assert.equal(Object.hasOwn(await member.search(task),'catalogEpoch'),false);
+  if(bind){
+   const [method]=catalog.docs;
+   const page=await read.run({...task,page:method.id,expected_sha256:method.sha256},principal);
+   assert.equal(page.catalogEpoch,stamp.catalogEpoch);
+   assert.equal(Object.hasOwn(await member.read(method,task),'catalogEpoch'),false);
+   const [ref]=page.linkedDocs;
+   const attachment=await read.run({...task,page:ref.id,expected_sha256:ref.sha256},principal);
+   assert.equal(attachment.catalogEpoch,stamp.catalogEpoch);
+  }
+  await app.close();
+  return {epoch:catalog.catalogEpoch,methods:catalog.docs.length};
+ };
+ const original=await snapshot(first,[],true);
+ const retained=await snapshot(second,[first,third]);
+ assert.notEqual(retained.epoch,original.epoch);
+ assert.deepEqual(await snapshot(second,[third,first]),retained);
+ const narrowed=await snapshot(second,[first]);
+ assert.notEqual(narrowed.epoch,retained.epoch);
+ assert.equal(narrowed.methods,1);
+ const withdrawn=await snapshot(third,[first]);
+ assert.notEqual(withdrawn.epoch,narrowed.epoch);
+ assert.equal(withdrawn.methods,0);
+});
+
+test('a released method and its long attachment agree on all segments across emoji and reference limits',{skip},async t=>{
+ const {build,start}=await releaseFixture(t);
+ const targets=Array.from({length:52},(_,i)=>'references/rule.md#section'+i);
+ const example='字'.repeat(11999-'Example '.length)+'🎬\n'+targets.map(target=>'[rule]('+target+')').join('\n');
+ const attachment='字'.repeat(11999-'Reference '.length)+'🎬'+'余'.repeat(13000);
+ const release=await build(attachment,false,example);
+ const member=(await start(release)).connect('member'),task={task_ref:'long_method',expected_release:release};
+ const [doc]=(await member.search(task)).docs;
+ const read=async(item,body)=>{
+  const links=[];
+  let from=0;
+  do{
+   const page=await member.read(item,{...task,from});
+   assert.equal(page.skillRelease,release);
+   assert.equal(page.taskBound,true);
+   verifyPart(page,from,body);
+   if(from===0)assert.equal(page.more,11999);
+   assert.ok(page.body.isWellFormed()&&page.linkedDocs.length<=50);
+   links.push(...page.linkedDocs);
+   assert.ok(page.more===null||page.more>from);
+   from=page.more;
+  }while(from!==null);
+  return links;
+ };
+ const links=await read(doc,'Example '+example+'\n[Guidance](references/rule.md)\n');
+ assert.deepEqual(links.map(link=>link.target),[...targets,'references/rule.md']);
+ assert.deepEqual(await read(links[0],'Reference '+attachment),[]);
+});
+
+test('incomplete method references and inconsistent body digests fail before audit and binding',{skip},async t=>{
+ const {build,start}=await releaseFixture(t);
+ const late='[First](references/rule.md)\n'+'字'.repeat(12000)+'[More](references/missing.md#example)';
+ const crowded=Array.from({length:51},(_,i)=>'[rule](references/rule.md#'+i+')').join('\n');
+ for(const release of [await build('one-link',false,'[Missing](references/missing.md)'),
+   await build('too-late',false,crowded+'\n[More](references/missing.md)'),
+   await build('late-link',false,late),await build('mismatch',false,'plain',{bodySha256:sha('other text')})]){
+  const {app,connect}=await start(release),member=connect('member');
+  const task={task_ref:'incomplete_method',expected_release:release};
+  const [doc]=(await member.search(task)).docs;
+  const rejected=await member.read(doc,task);
+  assert.equal(rejected.code,'skill_release_unavailable');
+  assert.doesNotMatch(JSON.stringify(rejected),/Example|missing\.md|linkedDocs|bodySha256/);
+  assert.equal((await member.search(task)).taskBound,false);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM knowledge_reads').get().n,0);
+  assert.equal(app.state.prepare('SELECT count(*) n FROM knowledge_task_releases').get().n,0);
+  await app.close();
+ }
+});
+
+test('a held replacement attachment blocks the retained method without revealing either attachment',{skip},async t=>{
+ const {first,second,start}=await releaseFixture(t);
+ const task={task_ref:'method_with_held_link',expected_release:first};
+ const a=await start(first),member=a.connect('member');
+ const [doc]=(await member.search(task)).docs;
+ const original=await member.read(doc,task);
+ await a.app.close();
+ const b=await start(second,[first]),reader=b.connect('member');
+ addExam(b.app.ctx('owner'),{category:'exam',hide:'script',names:'Reference two'});
+ const reply=await reader.read(doc,task);
+ assert.equal(reply.code,'skill_release_unavailable');
+ assert.doesNotMatch(JSON.stringify(reply),/Reference|Guidance|rule\.md|linkedDocs|bodySha256/);
+ assert.equal((await reader.read(original.linkedDocs[0],task)).code,'not_found');
+ assert.equal(b.app.state.prepare('SELECT count(*) n FROM knowledge_reads').get().n,1);
+});
+
+test('task binding survives restart and a fresh grant; retained pages and references follow the same work item',{skip},async t=>{
+ const {first,second,start}=await releaseFixture(t);
+ const a=await start(first),writer=a.connect('member');
+ const task={task_ref:'novel_001',expected_release:first};
+ const catalog=await writer.search(task);
+ assert.equal(catalog.skillRelease,first);
+ assert.equal(catalog.taskBound,false);
+ assert.equal(catalog.docs.length,1);
+ assert.ok(!Object.hasOwn(catalog.docs[0],'body'));
+ const id=catalog.docs[0].id;
+ const incomplete=await a.app.call(writer.auth,'company_knowledge_read',{...task,page:id});
+ assert.equal(incomplete.value.result.structuredContent.code,'invalid_request');
+ assert.equal(a.app.state.prepare('SELECT count(*) n FROM knowledge_reads WHERE page=?').get(id).n,0);
+ assert.equal((await writer.read(catalog.docs[0],{...task,expected_sha256:'b'.repeat(64)})).code,'knowledge_changed');
+ assert.equal((await writer.search(task)).taskBound,false,'no failed read creates a binding');
+ const original=await writer.read(catalog.docs[0],{...task,expected_release:first});
+ assert.equal(original.taskBound,true);
+ verifyPart(original,0,'Example one\n[Guidance](references/rule.md)\n');
+ assert.match(original.body,/Example one/);
+ assert.equal(original.linkedDocs.length,1);
+ await a.app.close();
+ const b=await start(second,[first]),continued=b.connect('member');
+ const previous=await continued.search(task);
+ assert.equal(previous.skillRelease,first);
+ assert.equal(previous.taskBound,true);
+ assert.equal((await continued.read(previous.docs[0],task)).body,original.body);
+ const reference=await continued.read(original.linkedDocs[0],{...task,expected_release:first});
+ assert.equal(reference.body,'Reference one');
+ verifyPart(reference,0,'Reference one');
+ assert.deepEqual(reference.linkedDocs,[]);
+ assert.equal(reference.skillRelease,first);
+ const other={task_ref:'novel_002',expected_release:second};
+ const current=await continued.search(other);
+ assert.equal(current.skillRelease,second);
+ assert.equal(current.taskBound,false);
+ const fresh=await continued.read(current.docs[0],other);
+ assert.match(fresh.body,/Example two/);
+ assert.equal((await continued.read(fresh.linkedDocs[0],other)).body,'Reference two');
+ assert.equal((await continued.read(current.docs[0],{...task,expected_release:second})).code,'skill_release_changed');
+ assert.equal((await continued.search()).skillRelease,second,'an ordinary caller still sees current');
+ const different=b.connect('owner');
+ assert.equal((await different.search({task_ref:task.task_ref})).skillRelease,second,'a second account cannot select a first account pin');
+ assert.equal((await different.read(original,{...task,expected_release:first})).code,'skill_release_changed');
+ assert.equal((await different.search({task_ref:task.task_ref})).taskBound,false);
+ const rows=b.app.state.prepare('SELECT * FROM knowledge_task_releases').all();
+ assert.equal(rows.length,2);
+ assert.doesNotMatch(JSON.stringify(rows),/novel_|member|Reference/);
+ b.app.accounts.get('member').disabled=true;
+ assert.equal((await b.app.call(continued.auth,'company_knowledge_read',{page:original.id,...task,expected_sha256:original.sha256})).status,401);
+ assert.equal(a.app.relayCalls()+b.app.relayCalls(),0);
+});
+
+test('removed methods, withdrawn versions and lost attachments never fall back to current or cached text',{skip},async t=>{
+ const {first,second,third,start,store}=await releaseFixture(t);
+ const a=await start(first),writer=a.connect('member'),task={task_ref:'version_001'};
+ task.expected_release=first;
+ const item=(await writer.search(task)).docs[0];
+ const body=await writer.read(item,task);
+ assert.equal(body.taskBound,true);
+ const b=(await start(second)).connect('member');
+ assert.equal((await b.search(task)).code,'skill_release_unavailable');
+ const c=(await start(third,[first])).connect('member');
+ assert.equal((await c.search(task)).docs.length,0);
+ assert.equal((await c.read(item,task)).code,'not_found');
+ const d=(await start(second,[first])).connect('member');
+ const good=await d.read(item,task);
+ assert.equal(good.body,body.body);
+ await rm(join(store,first,'pages/methods/example-method/references/rule.md'));
+ assert.equal((await d.read(body.linkedDocs[0],task)).code,'skill_release_unavailable');
+ assert.equal((await d.search(task)).code,'skill_release_unavailable');
+ assert.equal((await d.search({task_ref:'another_01'})).skillRelease,second);
+ await writeFile(join(store,second,'pages/methods/example-method/SKILL.md'),'changed outside release');
+ assert.equal((await d.search({task_ref:'another_01'})).code,'skill_release_unavailable');
+});
+
+test('every role reads the configured library without change actions; the old pending queue is retained',{skip},async t=>{
+ const {first,start}=await releaseFixture(t);
+ const {app,connect}=await start(first,[],'owner');
+ const prior=app.state.prepare('SELECT count(*) AS n FROM knowledge_suggestions').get().n;
+ for(const role of ['member','lead','admin','owner']){
+  const ctx=app.ctx(role==='owner'?'owner':'member');
+  ctx.scope={...ctx.scope,role};
+  const result=await answerMuse(ctx,'muse/abilities',{});
+  assert.equal(result.status,200);
+  assert.doesNotMatch(JSON.stringify(result.value.abilities),/knowledge\.suggest|发建议|提建议/);
+  for(const run of [()=>editKnowledge(ctx,'rule-platform',{}),()=>planKnowledgeSuggestion(ctx,{}),()=>submitKnowledgeSuggestion(ctx,{})])
+   assert.throws(run,{status:403});
+ }
+ const viewer=connect('owner');
+ assert.equal((await viewer.search({task_ref:'example_work'})).docs.length,1);
+ const catalog=(await app.rpc(viewer.auth,'tools/list')).value.result.tools;
+ assert.deepEqual(catalog.map(x=>x.name),['company_knowledge_search','company_knowledge_read']);
+ const headers={cookie:'fixture=offline'};
+ const page=await app.http('knowledge/rule-platform',{headers});
+ assert.equal(page.status,200);
+ assert.doesNotMatch(await page.text(),/编辑正文|恢复为新版本|采用建议|edit=1/);
+ assert.equal((await app.http('knowledge/rule-platform?edit=1',{headers})).status,403);
+ assert.equal((await app.http('knowledge/rule-platform',{headers,method:'POST',body:'action=save'})).status,403);
+ assert.equal(app.state.prepare('SELECT count(*) AS n FROM knowledge_suggestions').get().n,prior);
+});
+
+test('unconfigured service still reads ordinary pages; requested versions cannot be silently discarded',{skip},async t=>{
+ const f=await fixture(t),auth=f.connect('member','knowledge.read');
+ const request=async args=>(await f.call(auth,'company_knowledge_search',args)).value.result.structuredContent;
+ assert.ok((await request({})).docs.length);
+ assert.equal((await request({task_ref:'closed_01'})).code,'skill_release_unavailable');
+ assert.equal((await request({expected_release:'a'.repeat(64)})).code,'skill_release_unavailable');
+ for(const task_ref of ['a','bad/value',' aaaaaa ','x'.repeat(97)]){
+  assert.equal((await request({task_ref})).code,'invalid_request');
+ }
+});
+
+test('a hold on the active method also hides a linked reference from an earlier task',{skip},async t=>{
+ const {first,second,start}=await releaseFixture(t);
+ const task={task_ref:'story_003',expected_release:first};
+ const a=await start(first),one=a.connect('member');
+ const doc=(await one.search(task)).docs[0];
+ const ref=(await one.read(doc,task)).linkedDocs[0];
+ const b=await start(second,[first]),two=b.connect('member');
+ assert.equal((await two.read(ref,task)).body,'Reference one');
+ addExam(b.app.ctx('owner'),{category:'exam',hide:'script',names:'Example two'});
+ assert.deepEqual((await two.search(task)).docs,[]);
+ assert.equal((await two.read(doc,task)).code,'not_found');
+ assert.equal((await two.read(ref,task)).code,'not_found');
+ assert.equal((await b.connect('owner').search({task_ref:'private_003'})).docs.length,0);
+ for(const user of ['member','owner']){
+  const ctx=b.app.ctx(user);
+  assert.equal(readKnowledge(ctx,ref.id),null,'direct attachment is hidden by the parent hold');
+  for(const audience of [{},{audience:'company'}]){
+   const reply=await answerMuse(ctx,'muse/abilities/knowledge.read',{},new URLSearchParams({...audience,page:ref.id}));
+   assert.equal(reply.status,404);
+   const list=await answerMuse(ctx,'muse/abilities/knowledge.list',{},new URLSearchParams({...audience,source:'company-methods'}));
+   assert.deepEqual(list.value.result.docs,[]);
+  }
+ }
+});
+
+test('an attachment-only update cannot unexpectedly bind work that chose the earlier directory',{skip},async t=>{
+ const {first,start,build}=await releaseFixture(t);
+ const a=await start(first);
+ const earlier=await a.connect('member').search({});
+ const onlyAttachment=await build('different',false,'one');
+ const b=await start(onlyAttachment,[first]),writer=b.connect('member');
+ const task_ref='example_shift',page=earlier.docs[0];
+ const now=await writer.search({task_ref});
+ assert.equal(now.docs[0].sha256,page.sha256);
+ assert.notEqual(now.skillRelease,earlier.skillRelease);
+ assert.equal((await writer.read(page,{task_ref})).code,'invalid_request');
+ assert.equal((await writer.read(page,{task_ref,expected_release:first})).code,'skill_release_changed');
+ assert.equal((await writer.search({task_ref})).taskBound,false);
+ assert.equal((await writer.read(page,{task_ref,expected_release:onlyAttachment})).taskBound,true);
+});
+
+test('a member keeps the original attachment through a restart while new tasks see its replacement',{skip},async t=>{
+ const {first,start,build}=await releaseFixture(t);
+ const a=await start(first),member=a.connect('member');
+ const task={task_ref:'story_004',expected_release:first};
+ const directory=await member.search({source:undefined,task_ref:task.task_ref});
+ assert.equal(directory.skillRelease,first);
+ assert.equal(directory.taskBound,false);
+ const initial=await member.read(directory.docs[0],task);
+ assert.equal(initial.taskBound,true);
+ const oldRef=initial.linkedDocs[0];
+ assert.equal((await member.read(oldRef,task)).body,'Reference one');
+ await a.app.close();
+
+ const release=await build('different',false,'one');
+ const b=await start(release,[first]),continued=b.connect('member');
+ const old=await continued.search({source:undefined,task_ref:task.task_ref});
+ assert.equal(old.taskBound,true);
+ assert.equal(old.skillRelease,first);
+ const original=await continued.read(old.docs[0],task);
+ assert.deepEqual(original.linkedDocs,[oldRef]);
+ assert.equal((await continued.read(oldRef,task)).body,'Reference one');
+ const fresh={task_ref:'story_005',expected_release:release};
+ const current=await continued.search({source:undefined,task_ref:fresh.task_ref});
+ assert.equal(current.skillRelease,release);
+ assert.equal(current.taskBound,false);
+ const latest=await continued.read(current.docs[0],fresh);
+ assert.equal(latest.taskBound,true);
+ assert.equal(latest.sha256,original.sha256);
+ assert.equal(latest.body,original.body);
+ assert.equal(latest.bodySha256,original.bodySha256);
+ assert.notEqual(latest.segmentSha256,original.segmentSha256);
+ assert.equal(latest.linkedDocs[0].id,oldRef.id);
+ assert.notEqual(latest.linkedDocs[0].sha256,oldRef.sha256);
+ assert.equal((await continued.read(latest.linkedDocs[0],fresh)).body,'Reference different');
+ assert.equal((await continued.read(oldRef,fresh)).code,'knowledge_changed');
+ assert.equal((await continued.read(latest.linkedDocs[0],task)).code,'knowledge_changed');
+ b.app.access.revokeCredential(continued.auth);
+ for(const item of [original,oldRef]){
+  const denied=await b.app.call(continued.auth,'company_knowledge_read',{...task,page:item.id,expected_sha256:item.sha256});
+  assert.equal(denied.status,401);
+  assert.doesNotMatch(JSON.stringify(denied.value),/Reference one|Example one/);
+ }
+ assert.equal(a.app.relayCalls()+b.app.relayCalls(),0);
+});
+
+test('the private reader validates continuation ids, live access and retention before binding or auditing success',{skip},async t=>{
+ const {first,second,start}=await releaseFixture(t);
+ const from='a'.repeat(64),to='b'.repeat(64),other='c'.repeat(64);
+ const a=await start(first),writer=a.connect('member');
+ const source={task_ref:from,expected_release:first};
+ const item=(await writer.search(source)).docs[0];
+ const initial=await writer.read(item,source);
+ assert.equal(initial.taskBound,true);
+ await a.app.close();
+ const b=await start(second,[first]);
+ const wire=async(app,operation,args,account='member')=>{
+  const answer=await socketFetch(app.socket)('http://fixture.invalid/v1/'+operation,{
+   method:'POST',headers:{'content-type':'application/json'},
+   body:JSON.stringify({version:1,account,connection:'0123456789ab',args}),
+  });
+  return answer.json();
+ };
+ const resume={task_ref:to,resume_from_task:from};
+ const search={...resume,skills:true},read={...resume,expected_release:first,page:item.id,expected_sha256:item.sha256,expected_skill:item.skill};
+ const snapshot=app=>({
+  pins:app.state.prepare('SELECT * FROM knowledge_task_releases ORDER BY binding').all(),
+  ok:app.state.prepare("SELECT count(*) n FROM knowledge_reads WHERE outcome='ok'").get().n,
+ });
+ const before=snapshot(b.app);
+ assert.equal(before.pins.length,1);
+ for(const [operation,args] of [['search',search],['read',read]]){
+  for(const bad of [{task_ref:undefined},{task_ref:'short_ref'},{task_ref:from},{task_ref:to.toUpperCase()},
+    {resume_from_task:from.toUpperCase()},{resume_from_task:'12345678'},{resume_from_task:null}]){
+   assert.equal((await wire(b.app,operation,{...args,...bad})).code,'invalid_request');
+  }
+  const missing=await wire(b.app,operation,{...args,resume_from_task:other});
+  assert.deepEqual(missing,{code:'skill_release_unavailable'});
+  assert.deepEqual(await wire(b.app,operation,args,'owner'),missing);
+ }
+ const preview=await wire(b.app,'search',search);
+ assert.equal(preview.result.skillRelease,first);
+ assert.equal(preview.result.taskBound,false);
+ assert.equal((await wire(b.app,'read',{...read,expected_sha256:'0'.repeat(64)})).code,'knowledge_changed');
+ assert.equal((await wire(b.app,'read',{...read,expected_skill:'not-this-method'})).code,'skill_unavailable');
+ assert.equal((await wire(b.app,'read',{...read,expected_release:second})).code,'skill_release_changed');
+ assert.equal((await wire(b.app,'read',{...read,resume_from_task:undefined})).code,'skill_release_changed');
+ const [ref]=initial.linkedDocs;
+ assert.equal((await wire(b.app,'read',{...resume,page:ref.id,expected_sha256:ref.sha256,expected_release:first})).code,'skill_release_unavailable');
+ const current=b.app.org.current;
+ b.app.org.current=()=>({members:[],organization:{departments:[]}});
+ assert.equal((await wire(b.app,'read',read)).code,'identity_unavailable');
+ b.app.org.current=current;
+ addExam(b.app.ctx('owner'),{category:'exam',hide:'script',names:'Example two'});
+ assert.deepEqual((await wire(b.app,'search',search)).result.docs,[]);
+ assert.equal((await wire(b.app,'read',read)).code,'not_found');
+ assert.deepEqual(snapshot(b.app),before);
+ await b.app.close();
+ const c=await start(second);
+ assert.deepEqual(await wire(c.app,'search',search),{code:'skill_release_unavailable'});
+ assert.deepEqual(await wire(c.app,'read',read),{code:'skill_release_unavailable'});
+ assert.deepEqual(snapshot(c.app),before);
+});
+
+test('release configuration rejects overlapping sources, changed manifests and undeclared pages',{skip},async t=>{
+ const {store,first}=await releaseFixture(t),dir=join(store,first);
+ const file=join(store,'..','selection.json');
+ const write=overrides=>writeFile(file,JSON.stringify({version:1,current:first,root:store,...overrides}));
+ const open=()=>loadSkillReleases(file,[]);
+ await write({retained:[first]});assert.throws(open,/Invalid MUSE/);
+ await write({current:'../outside'});assert.throws(open,/Invalid MUSE/);
+ await write({});
+ const other=(id,path)=>parseKnowledgeSources({version:1,sources:[{path,id,title:'test',default:'company'}]});
+ assert.throws(()=>loadSkillReleases(file,other('company-methods',join(store,'..','ordinary'))),/Invalid MUSE/);
+ assert.throws(()=>loadSkillReleases(file,other('books',join(store,'..'))),/Invalid MUSE/);
+ const alias=join(store,'..','alias'),ordinary=join(store,'..','ordinary');
+ const path=join(alias,first,'pages');
+ await mkdir(join(ordinary,first,'pages'),{recursive:true});
+ await symlink(ordinary,alias,'dir');
+ await writeFile(join(path,'example.md'),'Ordinary.');
+ const sources=other('books',path);
+ const pages=createKnowledgePages({sources:loadSkillReleases(file,sources).knowledgeSources});
+ assert.equal(pages.status()[0].pages,1);
+ await rm(alias);await symlink(store,alias,'dir');
+ assert.equal(pages.status()[0].error,'RESERVED');
+ assert.equal(pages.status()[0].pages,0);
+ assert.throws(()=>loadSkillReleases(file,sources),/Invalid MUSE/);
+ const active=createKnowledgePages({sources:open().knowledgeSources});
+ assert.equal(active.status()[0].pages,2);
+ const extra=join(dir,'pages/methods/example-method/additional.md');
+ await writeFile(extra,'unexpected');
+ assert.equal(active.status()[0].error,'RELEASE_MISMATCH');
+ await rm(extra);
+ const restored=createKnowledgePages({sources:open().knowledgeSources});
+ assert.equal(restored.status()[0].pages,2);
+ await writeFile(join(dir,'manifest.json'),'{}');
+ assert.equal(restored.status()[0].error,'RELEASE_MISMATCH');
+ assert.throws(open,/Invalid MUSE/);
+});
+
+test('a newly private text stays hidden in a pinned release even after the private original disappears',{skip},async t=>{
+ const {second,start,build}=await releaseFixture(t);
+ const shared='一段不应由旧版重新公开的离线示例内容'.repeat(8);
+ const older=await build('prior',false,shared);
+ const task={task_ref:'existing_work',expected_release:older};
+ const a=(await start(older)).connect('member');
+ const doc=(await a.search(task)).docs[0],ref=(await a.read(doc,task)).linkedDocs[0];
+ const b=await start(second,[older]),writer=b.connect('member');
+ assert.ok((await writer.read(doc,task)).body.includes(shared));
+ await b.app.write('private-copy.md',shared,'privacy: owner');
+ assert.deepEqual((await writer.search(task)).docs,[]);
+ assert.equal((await writer.read(doc,task)).code,'not_found');
+ await rm(join(b.app.company,'private-copy.md'));
+ assert.equal((await writer.read(doc,task)).code,'not_found');
+ assert.equal((await writer.read(ref,task)).code,'not_found');
+ assert.equal((await writer.search()).docs.length,1,'the unrelated replacement remains readable');
+});
+
+test('a cached graph forgets method and child titles when a hold changes without a file edit',{skip},async t=>{
+ const {first,start}=await releaseFixture(t);
+ const {app}=await start(first);
+ const graph=async()=>{
+  const reply=await app.http('graph/data',{headers:{cookie:'fixture=offline'}});
+  assert.equal(reply.status,200);
+  return reply.text();
+ };
+ const firstId=docId('company-methods','methods/example-method/SKILL.md'),referenceId=docId('company-methods','methods/example-method/references/rule.md');
+ const before=await graph();
+ assert.ok(before.includes(firstId)&&before.includes(referenceId));
+ addExam(app.ctx('owner'),{category:'exam',hide:'script',names:'Example one'});
+ const after=await graph();
+ assert.ok(!after.includes(firstId)&&!after.includes(referenceId));
 });
