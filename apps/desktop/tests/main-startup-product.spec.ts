@@ -3,7 +3,7 @@
 // kept from upstream lives in `main-startup.spec.ts`.
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DesktopHostProcess } from '../src/host-process.ts'
-import { rmSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { delimiter, join, resolve } from 'node:path'
 import { homedir } from 'node:os'
 import type { MessageBoxOptions, NotificationConstructorOptions } from 'electron'
@@ -977,6 +977,41 @@ describe('desktop main startup', () => {
     expect(harness.handlers.has(DESKTOP_IPC.configurationReset)).toBe(false)
     await harness.dialogShown.promise
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('runtime resources missing')
+  })
+
+  it('offers credentials recovery for the failing product home and relaunches after backing up', async () => {
+    const home = join(harness.appRoot, 'invalid-credentials-home')
+    const path = join(home, '.credentials.yaml')
+    const broken = 'version: 1\nrefs:\n  TEST: "fictitious" dangling\n'
+    mkdirSync(home)
+    writeFileSync(path, broken, { mode: 0o600 })
+    vi.stubEnv('MUSE_MED_HOME', home)
+    answerRecovery(2)
+    const { DesktopHostFatalError } = await import('../src/host-process.ts')
+    await import('../src/main.ts')
+    await harness.preparing.promise
+    harness.prepared.resolve()
+    await harness.hostStarted.promise
+    const host = harness.hosts[0]!
+    const failure = new DesktopHostFatalError('dsh: startup failed: 1 required plugin did not activate\n'
+      + `    Error: credentials-local: invalid document at ${path}: UNEXPECTED_TOKEN at line 3, column 22`, undefined)
+    host.ready.reject(failure)
+    host.onFailure!(failure)
+    await host.stopping.promise
+    expect(readFileSync(path, 'utf8')).toBe(broken)
+    expect(harness.app.relaunch).not.toHaveBeenCalled()
+    host.exited.resolve()
+    await harness.dialogShown.promise
+    await harness.quitCompleted.promise
+    const options = harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions
+    expect(options.buttons).toContain(en.credentialsRecoveryAction)
+    expect(options.detail).not.toContain('fictitious')
+    const backup = readdirSync(home).find(name => name.startsWith('.credentials-backup-'))
+    expect(backup).toBeDefined()
+    expect(readFileSync(join(home, backup!, '.credentials.yaml'), 'utf8')).toBe(broken)
+    expect(readdirSync(home)).not.toContain('.credentials.yaml')
+    expect(harness.disableAllPlugins).not.toHaveBeenCalled()
+    expect(harness.app.relaunch).toHaveBeenCalledOnce()
   })
 
   it('reports a crashed startup renderer once and relaunches only through the recovery choice', async () => {

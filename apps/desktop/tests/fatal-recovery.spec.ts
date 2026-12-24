@@ -2,11 +2,13 @@ import { afterEach, expect, it, vi } from 'vitest'
 import type { MessageBoxOptions } from 'electron'
 import { CRASH_REPORT_WAIT_MS, DesktopFatalRecovery } from '../src/fatal-recovery.ts'
 import type { CrashReportSource } from '../src/crash-report.ts'
+import type { DesktopCredentialsRecovery } from '../src/credentials-recovery.ts'
 import { resolveDesktopLocale } from '../src/locale.ts'
 
 function fixture(
   locale = 'en',
   writeReport: (error: unknown, source: CrashReportSource) => Promise<string | undefined> = async () => undefined,
+  credentials?: DesktopCredentialsRecovery,
 ) {
   const choice = Promise.withResolvers<{ response: number; checkboxChecked: boolean }>()
   const stopped = Promise.withResolvers<undefined>()
@@ -15,6 +17,7 @@ function fixture(
     show: vi.fn((_options: MessageBoxOptions) => choice.promise),
     stop: vi.fn(() => stopped.promise),
     disablePlugins: vi.fn(async () => {}),
+    inspectCredentials: vi.fn(() => credentials === undefined ? undefined : Promise.resolve(credentials)),
     exit: vi.fn(),
     restart: vi.fn(),
     revealReport: vi.fn(async (_path: string) => {}),
@@ -31,6 +34,28 @@ async function shown(operations: { show: ReturnType<typeof vi.fn> }): Promise<vo
 const REPORT_PATH = 'C:\\Users\\someone\\AppData\\Roaming\\muse-med\\logs\\crash-2026-09-22T10-30-00-000Z-host.log'
 
 afterEach(() => { vi.restoreAllMocks() })
+
+it.each([0, 1, 2])('changes the damaged credentials file only for the explicit backup action (%s)', async (response) => {
+  const credentials = { path: 'C:\\test\\.credentials.yaml', position: { line: 10, column: 32 },
+    backUp: vi.fn(async () => 'C:\\test\\.credentials-backup-test\\.credentials.yaml') }
+  const { operations, choice, stopped, recovery } = fixture('zh-CN', async () => REPORT_PATH, credentials)
+  const pending = recovery.report(new Error('runtime diagnostic with credential sample'), 'host')
+  await shown(operations)
+  const options = operations.show.mock.calls[0]![0]
+  expect(options.buttons).toContain('备份登录凭据并重启')
+  expect(options.detail).toContain('第 10 行第 32 列')
+  expect(options.detail).not.toContain('credential sample')
+  expect(options.defaultId).toBe(0)
+  expect(credentials.backUp).not.toHaveBeenCalled()
+  choice.resolve({ response, checkboxChecked: false })
+  await vi.waitFor(() => { expect(operations.stop).toHaveBeenCalledOnce() })
+  expect(credentials.backUp).not.toHaveBeenCalled()
+  stopped.resolve(undefined)
+  await pending
+  expect(credentials.backUp).toHaveBeenCalledTimes(response === 2 ? 1 : 0)
+  expect(operations.disablePlugins).not.toHaveBeenCalled()
+  expect(operations.restart).toHaveBeenCalledTimes(response === 0 ? 0 : 1)
+})
 
 it.each(['en', 'zh-CN'])('offers exit and restart for a listener conflict without a saved report in %s', async (locale) => {
   const { operations, choice, stopped, recovery } = fixture(locale)
