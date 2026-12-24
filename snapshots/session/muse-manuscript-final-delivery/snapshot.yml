@@ -3,6 +3,7 @@ scenario: muse-manuscript-final-delivery
 profile: headless
 composition: muse-manuscript-final-delivery
 recording: authored
+writerOutput: true
 header:
   class: muse-manuscript-final-delivery
   pin: true

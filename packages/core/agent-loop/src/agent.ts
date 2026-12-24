@@ -193,7 +193,7 @@ export class ReactLoopAgent implements Agent {
   }
 
   inject(input: UserMessage): void {
-    this.send(input, 'next-step', false)
+    this.inbox.appendContext(input, 'inject')
   }
 
   cancel(cause: AgentCancelCause, options: CancelOptions = {}): void {
@@ -636,13 +636,13 @@ export class ReactLoopAgent implements Agent {
             maxParallelToolCalls, toolSet: decision.toolSet,
           })
           for (const context of result.additionalContexts) {
-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
+            this.inbox.appendContext(context, 'tool')
           }
           return result.concluded ? { kind: 'completed' } : null
         } catch (error: unknown) {
           if (!(error instanceof ToolBatchExecutionError)) throw error
           for (const context of error.partial.additionalContexts) {
-            this.inbox.splice('next-step', this.inbox.nextStep.length, 0, [context])
+            this.inbox.appendContext(context, 'tool')
           }
           throw error.cause
         }

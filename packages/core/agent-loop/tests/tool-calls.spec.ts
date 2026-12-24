@@ -435,6 +435,8 @@ describe('tool-call scheduler: ordered middleware and additional contexts', () =
       textResponse('done'),
     ])
     const ctx = await harness(adapter, 2)
+    const origins: (string | undefined)[] = []
+    ctx.on('agent/inbox/inserted', (event) => { origins.push(event.contextOrigin) })
     const gated = gatedParallelTool('p')
     ctx.tools.register(gated.tool)
     ctx.on('tools/post-execute', async (exec, _result): Promise<PostToolDecision> =>
@@ -452,6 +454,9 @@ describe('tool-call scheduler: ordered middleware and additional contexts', () =
     const contextTexts = log.filter(e => e.type === 'user/message' && e.data.source.kind !== 'user')
       .map(e => ((e.data as { content: { text: string }[] }).content[0]!).text)
     expect(contextTexts).toEqual(['ctx-c1', 'ctx-c2'])
+    expect(origins).toEqual([undefined, 'tool', 'tool'])
+    expect(JSON.stringify(log)).not.toContain('contextOrigin')
+    expect(JSON.stringify(adapter.requests)).not.toContain('contextOrigin')
     const lastResult = log.findLastIndex(e => e.type === 'tool/result')
     const firstContext = log.findIndex(e => e.type === 'user/message' && e.data.source.kind !== 'user')
     expect(lastResult).toBeLessThan(firstContext)
@@ -724,6 +729,8 @@ describe('tool-call scheduler: failure quiescence', () => {
       }
     }
     const agent = await ctx.agentLoop.create(SessionId(`failure-${phase}`), { provider: 'mock', model: 'mock' })
+    const origins: (string | undefined)[] = []
+    ctx.on('agent/inbox/inserted', (event) => { origins.push(event.contextOrigin) })
     const listenerCount = () => ctx.events.dispatch('emit', ['session/event', agent.session, events(agent).at(-1)]).length
     const idleListenerCount = listenerCount()
     const failedTurn = waitForIdle(ctx, agent)
@@ -731,6 +738,8 @@ describe('tool-call scheduler: failure quiescence', () => {
     await failedTurn
 
     const failedEvents = events(agent)
+    expect(origins).toEqual([undefined, 'tool'])
+    expect(JSON.stringify(failedEvents)).not.toContain('contextOrigin')
     const calls = failedEvents.filter(event => event.type === 'tool/call')
     const results = failedEvents.filter(event => event.type === 'tool/result')
     expect(executed).toEqual(phase === 'complete' ? ['1', '2'] : ['1'])

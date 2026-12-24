@@ -25,7 +25,7 @@ import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
-import { gatewayPortraits, mountMuseAssetCard } from './asset-card.ts'
+import { gatewayPortraits, mountMuseAssetManifest } from './asset-card.ts'
 import { assetBatchNotifier } from './asset-batch.ts'
 import { MuseVideoBatches } from './video-batch.ts'
 import { mountMuseVideoProjectTools, videoProjectReader } from './video-project-tools.ts'
@@ -41,7 +41,7 @@ import { createExamTextCheck, mountKnowledgeGuard } from './knowledge-guard.ts'
 import type { KnowledgeGuardConfig } from './knowledge-guard.ts'
 import { mountMuseCliTurns } from './cli-turns.ts'
 import { mountMuseReleaseStore } from './release-store.ts'
-import { mountMuseConsoleCard } from './console-card.ts'
+import { provideMuseConsoleSession } from './console-session.ts'
 import { mountMuseScriptFetch } from './script-fetch.ts'
 import { mountMuseScriptHandIn } from './script-hand-in.ts'
 export type { ScriptFileReview, ScriptReviewEvidence, ScriptReviewGap } from './script-hand-in.ts'
@@ -55,12 +55,11 @@ import { mountMuseDataTools } from './data-tools.ts'
 import { provideMuseHongguoTitles } from './hongguo-titles.ts'
 import { mountMuseNovelTool, NOVEL_WAIT } from './novel-tools.ts'
 import { MuseNexusSpend } from './nexus.ts'
-import { readMuseSession } from './session.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
 import { MuseConnectorClient } from './connectors.ts'
 import { MuseJubianConsoleSync } from './jubian-console-sync.ts'
 import { mountMuseConnectorTools } from './connector-tools.ts'
 import { mountMuseShellUploadTool } from './shell-upload.ts'
-import type { MuseConnectorCards } from './connector-card.ts'
 import { mountMuseConnectorTokenTool } from './connector-token-tool.ts'
 import type {} from '@deepseek-ai/dsh-tools'
 import type {} from '@deepseek-ai/dsh-client-connection'
@@ -199,21 +198,18 @@ export interface Config {
    * `<job_id>/<n>.<ext>` when the call names no `dir`.
    */
   readonly generationDirectory: string
-  /**
-   * With `generationTools`, also register the asset card (`muse_asset_card`, `muse_asset_generate`) and its routes when the Host
-   * has a connection and stored Sessions.
-   */
+  /** With `generationTools`, enable local `muse_asset_manifest` version selection and `muse_asset_generate`. */
   readonly assetCard: boolean
-  /** How long the asset card follows a submitted image before it shows the image as not made. */
+  /** How long the manifest tracks a pending image before marking it incomplete. */
   readonly assetCardFollowMs: number
-  /** With `videoGeneration`, register each character image of the asset card as a 剧变 portrait through the gateway (free). */
+  /** With `videoGeneration`, register each character image in the manifest as a 剧变 portrait through the gateway (free). */
   readonly assetCardPortraits: boolean
   /** Character images registered as portraits, or read again, at once. */
   readonly assetCardPortraitConcurrency: number
-  /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
+  /** How old a pending portrait's saved state may be before reading the manifest asks the gateway again, in milliseconds. */
   readonly assetCardPortraitCheckMs: number
   /**
-   * Times the agent may make an asset of an asset-card batch again without another spending question; the question that
+   * Times the agent may make an asset in a batch again without another spending question; the question that
    * starts the batch names the most it can cost with these.
    */
   readonly assetRedoLimit: number
@@ -229,7 +225,7 @@ export interface Config {
   readonly videoBatchConcurrency: number
   /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
   readonly videoBatchPollMs: number
-  /** Whole percent added to a video estimate for the money card's spending cap, where the batch stops, when the gateway gives no cap. */
+  /** Whole percent added to a video estimate for the approved spending cap, where the batch stops, when the gateway gives no cap. */
   readonly videoCapFallbackPercent: number
   /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
   readonly videoBatchStoppedShownMs: number
@@ -279,7 +275,7 @@ export interface Config {
   /** Records requested by one query; the station serves at most 500 and queues at most its own series limit. */
   readonly douyinListLimit: number
   /**
-   * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
+   * Register `data_station_search` over the station's whole
    * collection, `data_station_requeue` for 立即转写 and `data_station_novel` for a fanqie or qimao book's original text, through
    * the current private Muse login.
    */
@@ -296,18 +292,11 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
-  /**
-   * Path of the web console's pages on the gateway origin, which `muse_console_card` shows with `consoleTools`; the rank card opens
-   * its `/data` page.
-   */
-  readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
   /**
-   * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
-   * person on a card; `muse_script_hand_in`, which hands a script in to the script library (a final script or a new
-   * version after the person confirms it on a card, a new script's draft without one); and `muse_script_fetch`, which
-   * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
+   * Register console reads and two-step changes under the signed-in account's permissions. Desktop requires a local
+   * user turn for privileged calls and confirms sensitive changes once. Script delivery and retrieval use separate tools.
    */
   readonly consoleTools: boolean
   /**
@@ -331,7 +320,7 @@ export interface Config {
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
-   * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
+   * Offer the gateway's connectors (消耗, 剧壳): their connection states for account settings and the deferred
    * `drama_spend_query`, `drama_script_search`, `drama_script_download` and `drama_shell_upload` tools. Tokens stay on the gateway.
    */
   readonly connectors: boolean
@@ -346,9 +335,8 @@ export interface Config {
   /** Shortest time between two requests that the gateway read the same 剧变 project again. */
   readonly jubianConsoleRefreshMs: number
   /**
-   * Register `muse_connector_token`, which stores a connector token the person sent in a conversation. `own-session`
-   * stores only the signed-in person's own typing in this Muse, with this computer's Muse login, and the 剧变 account
-   * token in `jubianConsoleTokenRef` when that is set. Unset registers no tool. Requires `connectors`.
+   * Enable the legacy `own-session` credential workflow only in a profile with a Bot owner check and `connectors`.
+   * Desktop leaves this unset and uses settings or the web console for authorization.
    */
   readonly connectorTokenSave?: 'own-session'
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
@@ -497,7 +485,6 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   dataSearchPageSize: Schema.number().step(1).min(1).max(50).default(10),
   adminConsole: Schema.boolean().default(true),
   adminConsolePath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console/api'),
-  consolePagesPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/console'),
   adminRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(30_000),
   consoleTools: Schema.boolean().default(false),
   scriptHandInRoots: Schema.array(Schema.string()).default([]),
@@ -550,6 +537,14 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
   if (config.scriptHandInRoots.some(root => !isAbsolute(root))) throw new Error('muse-account: scriptHandInRoots must be absolute paths')
   if (config.connectorTokenSave !== undefined && !config.connectors) throw new Error('muse-account: connectorTokenSave requires connectors')
+  const needsConsole = config.consoleTools || config.knowledgeTool || config.knowledgeSkills !== undefined
+  // Capture the startup identity before mounting consumers. Never put a cookie or its fingerprint
+  // in a Cordis notification. A missing or unreadable file cannot prove continuity.
+  const observe = async () => {
+    const session = await readMuseSession(join(accountHome, 'session.json'), baseUrl).catch(() => null)
+    return session === null ? undefined : { username: session.username, fingerprint: museSessionIdentity(session) }
+  }
+  const initial = needsConsole ? await observe() : undefined
   // Registered whatever the configuration, so a Session that hid a token replays wherever this plugin loads.
   ctx.sessions.registerMessageProjection(connectorTokenMaskProjection)
   let secrets: (() => Promise<readonly string[]>) | undefined
@@ -650,23 +645,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
           mountMuseVideoTools(scope, batches, { maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots },
             generated.save)
         }
-        // Video projects shared with the console workbench and the cut card; reading and recording 剧变 clips cost nothing.
+        // Reading video projects and recording 剧变 clips cost nothing.
         mountMuseVideoProjectTools(scope, client)
-        scope.effect(() => scope.provide('museVideoProjects', videoProjectReader(client)), 'muse-account: video projects for the cut card')
-        // The asset card serves its pictures and the person's choice of version through routes of the connection.
+        scope.effect(() => scope.provide('museVideoProjects', videoProjectReader(client)), 'muse-account: video project reader')
         if (config.assetCard) {
-          scope.inject(['connection', 'sessionPersistence'], (cards) => {
-            // With the console tools, each card change is shown on the web console's asset card page too.
-            const web = config.consoleTools ? new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
-              consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs }) : undefined
-            if (web !== undefined) cards.effect(() => () => { web.dispose() }, 'muse-account: stop asset card posts')
-            // The conversation hears when a batch of asset images has ended, so the agent looks at them itself.
-            const review = { redos: config.assetRedoLimit, notify: assetBatchNotifier(ctx) }
-            mountMuseAssetCard(cards, generated.images, { batches: review,
-              pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
-              ...(config.assetCardPortraits && batches !== undefined ? { portraits: { service: gatewayPortraits(client, uploads),
-                concurrency: config.assetCardPortraitConcurrency, checkMs: config.assetCardPortraitCheckMs } } : {}),
-              ...(web === undefined ? {} : { publish: async (card) => { await web.putAssetCard(card) } }) })
+          mountMuseAssetManifest(scope, generated.images, {
+            batches: { redos: config.assetRedoLimit, notify: assetBatchNotifier(ctx) },
+            pollMs: config.generationPollMs, followMs: config.assetCardFollowMs,
+            ...(config.assetCardPortraits && batches !== undefined ? { portraits: { service: gatewayPortraits(client, uploads),
+              concurrency: config.assetCardPortraitConcurrency, checkMs: config.assetCardPortraitCheckMs } } : {}),
           })
         }
       }).await()
@@ -759,7 +746,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
-    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date(), consoleDataPage: `${baseUrl}${config.consolePagesPath}/data` })
+    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date() })
     mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     provideMuseHongguoTitles(ctx, station, config.dataSearchPageSize)
     data = station
@@ -773,9 +760,15 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   // One read of the 考题 fingerprint file for every path that checks what a Bot writes or sends.
   const examCheck = config.knowledgeGuard === undefined ? undefined : createExamTextCheck(ctx, config.knowledgeGuard.fingerprints)
-  if (config.consoleTools || config.knowledgeTool || config.knowledgeSkills !== undefined) {
+  let revokeDesktop: (() => void) | undefined
+  if (needsConsole) {
     const console_ = new MuseConsoleClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), consolePath: config.adminConsolePath,
       requestTimeoutMs: config.adminRequestTimeoutMs })
+    revokeDesktop = () => {
+      console_.loginChanged()
+      const sessions = ctx.get('sessionController')
+      if (typeof sessions?.revokeDesktopTurns === 'function') sessions.revokeDesktopTurns()
+    }
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
     if (config.consoleTools) {
       mountMuseConsoleTools(ctx, console_)
@@ -783,8 +776,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots, examCheck })
       mountMuseScriptFetch(ctx, console_)
       mountMuseReleaseStore(ctx, console_)
-      mountMuseConsoleCard(ctx, { origin: baseUrl, pagesPath: config.consolePagesPath, sessionFile: join(accountHome, 'session.json'),
-        read: async (ability, args) => await console_.ability(ability, args) })
+      provideMuseConsoleSession(ctx, baseUrl, join(accountHome, 'session.json'))
     }
     if (config.knowledgeTool) mountMuseKnowledgeTool(ctx, console_)
     if (config.knowledgeSkills !== undefined) {
@@ -802,7 +794,6 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   }
   let connectors: MuseConnectorClient | undefined
   let jubianConsole: MuseJubianConsoleSync | undefined
-  let connectorCards: MuseConnectorCards | undefined
   if (config.connectors) {
     const client = new MuseConnectorClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
@@ -827,7 +818,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     if (config.connectorTokenSave === 'own-session') {
       const tokenRef = config.jubianConsoleTokenRef
-      connectorCards = await mountMuseConnectorTokenTool(ctx, { client,
+      await mountMuseConnectorTokenTool(ctx, { client,
         ...jubianConsole === undefined || tokenRef === undefined ? {} : { jubian: { tokenRef, copy: jubianConsole } } })
     }
   }
@@ -840,11 +831,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const credit = new MuseCreditClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs })
   ctx.effect(() => () => { credit.dispose() }, 'muse-account: stop money ledger calls')
   const service = ctx.plugin(MuseAccountService, { controller, loginIdentity: () => controller.loginIdentity(),
+    ...(revokeDesktop === undefined ? {} : { desktopLogin: { initial, observe, revoke: revokeDesktop } }),
     browserLogin, asr, models, feedback, voiceSlots, credit,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
     ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
-    ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }),
-    ...(connectorCards === undefined ? {} : { connectorCards }) })
+    ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }) })
   await service.await()
 }

@@ -15,8 +15,8 @@
   en: d152484eb41ac6b4
   zh: ffab54373e9e61f0
 /deepseek-ai-dsh-muse-account/use-this-package:
-  en: 1aaeb61646cd9e20
-  zh: 5bf33e06c8c10e2c
+  en: 8ff089b64e20a4e4
+  zh: dd5ab5f9a59b2830
 /deepseek-ai-dsh-muse-account/use-this-package/company-markdown-skills:
   en: 82783256e0ffc29d
   zh: 497a5f66fd4703e0
@@ -29,15 +29,15 @@
 /deepseek-ai-dsh-muse-account/use-this-package/paid-generation:
   en: 224b5b1bd964f8cd
   zh: edf27594ef169232
-/deepseek-ai-dsh-muse-account/use-this-package/asset-card:
-  en: c1328db2460d79cb
-  zh: 103838152127708f
+/deepseek-ai-dsh-muse-account/use-this-package/asset-manifest:
+  en: 25995b30e40b932f
+  zh: 6337399916177c4d
 /deepseek-ai-dsh-muse-account/use-this-package/video-batches:
-  en: d178ed0b8ffd882a
-  zh: 58f225cfd54b79c0
+  en: 1391146c943fb23a
+  zh: 72b3d1a7df033bd2
 /deepseek-ai-dsh-muse-account/use-this-package/data-station-douyin-downloads:
-  en: d363259052dea7a3
-  zh: 4c0be413ec1374e2
+  en: 41ed6c25cd0219fd
+  zh: 6db63bc6c4b59c7e
 /deepseek-ai-dsh-muse-account/use-this-package/shared-voice-registration:
   en: 89d768ad5d812024
   zh: 84f6e12f149a4c00
@@ -54,11 +54,11 @@
   en: b151ba57d46881be
   zh: 44aa60a6beb42673
 /deepseek-ai-dsh-muse-account/use-this-package/the-muse-command:
-  en: 8fa9ba99797a306c
-  zh: 82c77efc6909752e
+  en: 10d038db94348c83
+  zh: 515fb3172c6fbd6e
 /deepseek-ai-dsh-muse-account/use-this-package/minimal-configuration:
-  en: 263c6fc55e2dbbc6
-  zh: 904b3ef4b1286545
+  en: 8f9aa0ee2c2adf29
+  zh: f2662b6639936e89
 /deepseek-ai-dsh-muse-account/use-this-package/desktop-access-from-the-website:
   en: 5d17ab74dc9ccd86
   zh: 2bca01a0555bd3e4
@@ -78,14 +78,14 @@
   en: eb330e2c0e053069
   zh: c60e37a30c2aa184
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/token-effect:
-  en: af6c008a762af344
-  zh: 255f26edd982d032
+  en: 37141bbdb5c57510
+  zh: b8960ba31971c921
 /deepseek-ai-dsh-muse-account/model-experience/request-context-and-condition/kv-cache-effect:
-  en: ec5af3829823e8c8
-  zh: d970227039f2c8e2
+  en: b0444cb0a0e40fa2
+  zh: bdbc62e464788ff1
 /deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work:
-  en: ecfdb7ecdb48aa9e
-  zh: 7406832106c2b3ae
+  en: d1ff4e927a7cb697
+  zh: 3fb44422a702f51b
 /deepseek-ai-dsh-muse-account/known-limitations-and-deferred-work/dev-note:
   en: e67f633dc6fe7773
   zh: 8ec3e73528ddb1a6

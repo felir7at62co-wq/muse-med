@@ -173,7 +173,7 @@ function segmentOf(value: unknown, where: string): CutSegment {
   }
   const { effects, rate } = value
   if (effects !== undefined && (!Array.isArray(effects) || effects.length > EFFECT_KINDS.size || !effects.every(effect => typeof effect === 'string' && EFFECT_KINDS.has(effect)))) {
-    throw new Error(`${where} has an effect that is not one of the card's`)
+    throw new Error(`${where} has unsupported effects. Choose up to ${String(EFFECT_KINDS.size)} entries from ${[...EFFECT_KINDS].join(', ')}.`)
   }
   if (rate !== undefined && !inRange(rate, MIN_RATE, MAX_RATE)) throw new Error(`${where} has a speed outside ${String(MIN_RATE)} to ${String(MAX_RATE)}`)
   const kinds = effects === undefined ? [] : [...new Set(effects as EffectKind[])]
@@ -208,7 +208,7 @@ function transitionOf(value: unknown, where: string, ids: ReadonlySet<string>): 
   if (!isRecord(value)) throw new Error(`${where} is not an object`)
   const { type, ms, direction, from, to, xfade, fit } = value
   if (!text(type) || !text(xfade) || !text(from) || !text(to) || !finite(ms) || ms <= 0) throw new Error(`${where} needs type, xfade, from, to and a positive ms`)
-  if (!XFADE_NAMES.has(xfade)) throw new Error(`${where} has an xfade name that is not one of the transitions of the card`)
+  if (!XFADE_NAMES.has(xfade)) throw new Error(`${where} has an unsupported xfade name. Choose a supported transition such as fade.`)
   if (ms > MAX_TRANSITION_MS) throw new Error(`${where} is longer than ${String(MAX_TRANSITION_MS)} ms`)
   if (direction !== 'left' && direction !== 'right' && direction !== 'up' && direction !== 'down') throw new Error(`${where} has a direction that is not left, right, up or down`)
   if (fit !== 'exact' && fit !== 'approximate' && fit !== 'fallback') throw new Error(`${where} has a fit that is not exact, approximate or fallback`)

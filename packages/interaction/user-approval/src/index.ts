@@ -25,6 +25,8 @@ import type {} from '@deepseek-ai/dsh-system-prompt'
 declare module '@deepseek-ai/cordis' {
   interface Context {
     approval: ApprovalService
+    /** Exclusive transport to the local Desktop. Its wire answer is validated by ApprovalService. */
+    desktopApproval: (request: ApprovalRequest) => Promise<unknown>
   }
 }
 
@@ -390,15 +392,20 @@ export class ApprovalService extends Service {
     // SYNCHRONOUSLY (before its first await) must land in the same rejection
     // path as an async one — `Promise.resolve(call())` would let it escape
     // the containment into the caller.
-    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(
-      () => this.ctx.waterfall(
+    // The ordinary waterfall may have a local answerer ahead of the Gateway. A Desktop-only
+    // request must reach the exclusive transport directly and must never delegate on failure.
+    const answer: Promise<ApprovalOutcome> = Promise.resolve().then(() => {
+      if (req.desktopOnly === true) {
+        return this.ctx.get('desktopApproval')?.(req) ?? 'unavailable'
+      }
+      return this.ctx.waterfall(
         scopeTarget(req.agent, req.agent), 'approval/request', req,
         () => Promise.resolve<ApprovalOutcome>('unavailable'),
-      ),
-    ).then(
+      )
+    }).then(
       // Normalize a rogue (non-vocabulary) answerer return to the fail-closed
       // outcome instead of leaking it into callers' closed-union switches.
-      outcome => OUTCOMES.includes(outcome) ? outcome : 'unavailable',
+      outcome => OUTCOMES.find(allowed => allowed === outcome) ?? 'unavailable',
       // A throwing answerer must fail the QUESTION closed, not the caller's
       // tool call open — the seam contains its callbacks.
       () => 'unavailable',

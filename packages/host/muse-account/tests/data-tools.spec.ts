@@ -32,7 +32,7 @@ async function fixture(pageSize = 10) {
     catalog: vi.fn<MuseDataStationClient['catalog']>(), douyinGain: vi.fn<MuseDataStationClient['douyinGain']>(),
     douyinCollection: vi.fn<MuseDataStationClient['douyinCollection']>() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience, adxBoard, ...rank }, { pageSize, now: () => new Date('2026-12-04T04:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
+    mountMuseDataTools(scope, { works, rush, douyinCurve, douyinClips, saveAudience, adxBoard, ...rank }, { pageSize, now: () => new Date('2026-12-04T04:00:00Z') })
   } })
   await fiber.await()
   let next = 0

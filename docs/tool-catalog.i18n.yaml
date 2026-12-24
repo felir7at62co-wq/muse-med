@@ -9,8 +9,8 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 93c1437341daed0f
-  zh: b3afeb5aa7819486
+  en: 333110a897649b64
+  zh: b0943ef7aa1d805d
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
@@ -27,8 +27,8 @@
   en: d66c66b87e53bdea
   zh: cff724249d999642
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-rank:
-  en: 7c2d65c02bbda915
-  zh: 4b05af23b7116f37
+  en: c15798b87d774e44
+  zh: d061a37f677c9424
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/data-station-requeue:
   en: b69b0c9ced05bcf7
   zh: fceeb6bb9ac70b9a
@@ -45,14 +45,26 @@
   en: 25609e3d06090d67
   zh: 54af167cbd611a58
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/drama-shell-upload:
-  en: d8bb1b1f6a068d5a
-  zh: d8bb1b1f6a068d5a
+  en: 1ead76d2be011702
+  zh: 1c5412b14b80a043
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/drama-spend-query:
   en: 908f2b64c63011cc
   zh: 55150ff6c6f5fca5
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-asset-generate:
+  en: ad60e394e1881029
+  zh: f65b1e6899c43dc9
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-asset-manifest:
+  en: 5cc1acc5729d4d84
+  zh: 0fc0ad7bd3a606c7
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-connector-token:
-  en: e0bc713bcfabfc22
-  zh: f90bf0f7305fca24
+  en: 9d9ef62d096a1623
+  zh: cd17fa9155ca1e0c
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-console-change:
+  en: 894f401061ea58c9
+  zh: 1f010177919e5a13
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-console-read:
+  en: fa008f4d6e8f5bd3
+  zh: f6b673dc202038ab
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-download:
   en: ba4e3ab3f12a1838
   zh: fd3820c0545f194d
@@ -60,8 +72,17 @@
   en: 65cb53ead3d79365
   zh: 6364366516248ae2
 /tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-feedback-submit:
-  en: 8407a11a9c1ac8bf
-  zh: 0e2824558b152d99
+  en: c10e73f15d75800a
+  zh: d2290dfd246321cb
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-kb:
+  en: 6a6e76ab4d00b467
+  zh: ad8f7f114f559802
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-script-fetch:
+  en: 412da2dc46c80eb1
+  zh: 75c259209ddcb9b4
+/tool-schema-catalog/deepseek-ai-dsh-muse-account/muse-script-hand-in:
+  en: 988b9d9d5a538f2b
+  zh: 17cffa4faa6e6551
 /tool-schema-catalog/deepseek-ai-dsh-plugin-manager:
   en: e0143916bb634762
   zh: e0143916bb634762

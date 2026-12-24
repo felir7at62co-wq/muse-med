@@ -23,7 +23,9 @@ import {answers} from './answers.mjs';
 import {candidatesOf,saveCandidates} from './candidates.mjs';
 import {addExam,addGrader} from './exams.mjs';
 import {createConsole,STATE_SCHEMAS,contextOf} from './server.mjs';
-import {openState,formSecret} from './state.mjs';
+import {openState,formSecret,changes} from './state.mjs';
+import {claimDrama} from './actions.mjs';
+import {createTask} from './tasks.mjs';
 import {createOrganizationStore} from './org.mjs';
 import {setLeadDepartment} from './access.mjs';
 import {abilitiesFor,shown,failureOf,STATUS,ROUTES,ROUTE_PATTERNS,PLANNED_ABILITIES} from './muse-abilities.mjs';
@@ -162,6 +164,74 @@ test('a change is prepared against the version read, confirmed once, and marked 
   // A token works once.
   assert.equal((await app.call('tok-own','muse/commit',{method:'POST',body:{token:prepared.value.token}})).status,400);
  } finally{await app.close();stub.server.close();}
+});
+
+test('a feedback approval shows the entire multiline reply unchanged at the 2,000 character limit',async()=>{
+ const fixture=await readFixture();
+ try{
+  const item=entry({title:'题'.repeat(120)}),writes=[];
+  const feedback={
+   get:async()=>item,
+   update:async(session,id,change)=>{
+    writes.push(change);
+    return {...item,...change,revision:item.revision+1};
+   },
+  };
+  const owner={...fixture.contextOfViewer('u0'),plans:createPlans(),feedback};
+  const reply='第一行\r\n第二行 <b>“原文”</b> & "引号"\n'.padEnd(1996,'字')+'\n末行 ';
+  const prepare=reply=>answerMuse(owner,'muse/prepare',{ability:'feedback.handle',id:item.id,reply});
+  assert.equal(reply.length,2000);
+  assert.equal((await prepare(reply+'字')).status,400);
+  const made=await prepare(reply);
+  assert.equal(made.status,200);
+  const {card,token}=JSON.parse(JSON.stringify(made.value));
+  assert.ok(card.length<=4000);
+  assert.ok(card.endsWith('回复：'+reply));
+  assert.equal(writes.length,0);
+  const done=await answerMuse(owner,'muse/commit',{token});
+  assert.equal(done.status,200);
+  assert.deepEqual(writes,[{status:item.status,reply,revision:item.revision}]);
+ }finally{fixture.close();}
+});
+
+test('a feedback status change never clears or resends an existing reply and archive alone remains available',async()=>{
+ const fixture=await readFixture();
+ try{
+  let item=entry({status:'resolved',reply:'已回复的原文'});
+  const writes=[];
+  const feedback={
+   get:async()=>item,
+   update:async(session,id,change)=>{
+    writes.push({action:'update',...change});
+    return {...item,...change,revision:item.revision+1};
+   },
+   archive:async(session,id,change)=>{
+    writes.push({action:'archive',...change});
+    return {...item,archivedAt:'2026-12-01T00:00:00.000Z',revision:item.revision+1};
+   },
+  };
+  const owner={...fixture.contextOfViewer('u0'),plans:createPlans(),feedback};
+  const prepare=args=>answerMuse(owner,'muse/prepare',{ability:'feedback.handle',id:item.id,...args});
+  const change=async args=>{
+   const plan=await prepare(args);
+   assert.equal(plan.status,200);
+   const done=await answerMuse(owner,'muse/commit',{token:plan.value.token});
+   assert.equal(done.status,200);
+   return done.value.result.item;
+  };
+  for(const args of [{status:'closed'},{status:'planned',reply:''},{status:'closed',archive:true},{reply:' \n\t'}]){
+   assert.deepEqual(await prepare(args),{status:409,value:{error:'feedback_reply_required'}});
+  }
+  assert.equal(owner.plans.held(owner.me.id),0);
+  assert.deepEqual(writes,[]);
+  assert.equal((await change({archive:true})).reply,item.reply);
+  assert.deepEqual(writes.pop(),{action:'archive',archived:true,revision:item.revision});
+  await change({status:'closed',reply:'明确的新答复'});
+  assert.deepEqual(writes.pop(),{action:'update',status:'closed',reply:'明确的新答复',revision:item.revision});
+  item=entry({reply:''});
+  await change({status:'planned'});
+  assert.deepEqual(writes,[{action:'update',status:'planned',reply:'',revision:item.revision}]);
+ }finally{fixture.close();}
 });
 
 test('a change made by someone else in between is refused, not overwritten',async()=>{
@@ -429,23 +499,22 @@ test('a script change is planned from the drama and performed through the action
   const script=abilitiesFor({manage:false,readsScripts:true,role:'member',sources:{}});
   const plan=await script.get('scripts.claim').plan(claimer,{id});
   assert.match(plan.card,/我来做：导出太慢/);
-  assert.match(plan.card,/现在没人做。选中以后归.+组，任务表多一行，记作「.+ · Muse」/);
+  assert.match(plan.card,/现在没人做。选中以后归.+组，记作「.+ · Muse」/);
   const claimed=await script.get('scripts.claim').commit(claimer,plan);
   assert.equal(claimed.claim.account,'u3');
   assert.equal(claimed.claim.bot,'Muse','a claim Muse makes reads 「人名 · Muse」');
-  // Muse reads what the library row shows: who holds it, the next step with its task row, and no progress before a video.
+  // The native answer retains the library identity without linking to the archived production workflow.
   const listed=(await script.get('scripts.list').run(claimer,{})).rows.find(row=>row.id===id);
   assert.match(listed.hold.who,/ · Muse$/);
-  assert.deepEqual(listed.hold.nextStep,{key:'check',label:'查稿定稿',task:claimed.task});
-  assert.equal(listed.hold.progress,null);
-  assert.deepEqual((await script.get('scripts.read').run(claimer,{id})).script.hold.nextStep,listed.hold.nextStep,'scripts.read says the same');
+  assert.deepEqual(Object.keys(listed.hold).sort(),['account','at','bot','group','groupName','name','who']);
+  assert.deepEqual((await script.get('scripts.read').run(claimer,{id})).script.hold,listed.hold,'scripts.read says the same');
   assert.equal((await script.get('scripts.list').run(claimer,{who:'free'})).rows.some(row=>row.id===id),false,'who=free leaves a held drama out');
   // The same group choosing again (a retry, a repeat) gets the first answer back and nothing is written twice.
   const again=await script.get('scripts.claim').plan(claimer,{id});
-  assert.match(again.card,/已经是.+选的（.+），没有再做一遍/);
+  assert.match(again.card,/已经是.+选的（.+），没有重复认领/);
   const repeated=await script.get('scripts.claim').commit(claimer,again);
   assert.equal(repeated.changed,false);
-  assert.equal(repeated.task,null,'no second task row');
+  assert.equal(Object.hasOwn(repeated,'task'),false);
   assert.equal(repeated.claim.account,'u3');
   // Another group's person is refused as a plan, before anything is written, and the answer says who holds it.
   await assert.rejects(()=>script.get('scripts.claim').plan(fixture.contextOfViewer('u4'),{id}),error=>error.code==='conflict'&&/已经被.+选了/.test(error.reason));
@@ -467,6 +536,175 @@ test('a script change is planned from the drama and performed through the action
   await assert.rejects(()=>script.get('scripts.save').plan(claimer,{id,order:1,content:'定稿后再改',version:saved.version}),error=>error.code==='conflict');
   await assert.rejects(()=>script.get('scripts.unfinal').plan(claimer,{id}),error=>error.code==='forbidden');
  } finally{fixture.close();}
+});
+
+test('Muse changes and reads only the library even when an old task is running, scheduled or delivered',async()=>{
+ const fixture=await readFixture();
+ try{
+  const db=fixture.state(),plans=createPlans(),{id,version}=seedScript(db),free=seedScript(db,{title:'另一部'}).id;
+  const viewer=id=>({...fixture.contextOfViewer(id),plans});
+  const member=viewer('u3'),lead=viewer('u2'),owner=viewer('u0'),outside=viewer('u4');
+  const offered=(await answerMuse(member,'muse/abilities',{})).value.abilities;
+  assert.deepEqual(offered.filter(row=>row.detachedClaim===true).map(row=>row.name).sort(),['scripts.assign','scripts.claim','scripts.release']);
+  assert.ok(offered.some(row=>row.name==='scripts.task'&&!row.detachedClaim),'legacy tools keep their separate contract');
+  const details=ctx=>answerMuse(ctx,'muse/abilities/scripts.read',{},new URLSearchParams({id:String(id)}));
+  const prepare=async(ctx,ability,args={})=>{
+   const response=await answerMuse(ctx,'muse/prepare',{ability,id,...args});
+   if(response.status===200&&['scripts.claim','scripts.release','scripts.assign'].includes(ability)){
+    assert.equal(response.value.detachedClaim,true,ability);
+    assert.equal(Object.hasOwn(response.value,'basis'),false);
+   }else assert.equal(Object.hasOwn(response.value,'detachedClaim'),false,ability);
+   return response;
+  };
+  const commit=(ctx,token)=>answerMuse(ctx,'muse/commit',{token});
+  const change=async(ctx,name,args={})=>{
+   const made=await prepare(ctx,name,args);
+   assert.equal(made.status,200,JSON.stringify(made.value));
+   assert.doesNotMatch(made.value.card,/任务表|任务行|进任务|撤掉|建任务/);
+   const done=await commit(ctx,made.value.token);
+   assert.equal(done.status,200,JSON.stringify(done.value));
+   return done.value.result;
+  };
+  const tables=['tasks','task_log','task_groups','task_tags','projects','project_log','project_tags'];
+  const snapshot=()=>tables.map(table=>db.prepare('SELECT * FROM '+table+' ORDER BY rowid').all());
+  const empty=snapshot();
+  const old=plans.put(member.me.id,{do:'scripts.claim',id:free});
+  assert.equal((await commit(member,old)).status,409,'a stale plan cannot use this node to commit');
+  assert.equal((await change(member,'scripts.claim',{id:free})).changed,true);
+  const legacy=await prepare(member,'scripts.task',{id:free,detachedClaim:true,basis:{detachedClaim:true},do:'scripts.claim'});
+  assert.equal(legacy.status,200,'a legacy preparation cannot accept a caller-supplied attestation');
+  assert.equal(legacy.value.ability,'scripts.task');
+  await change(member,'scripts.release',{id:free});
+  assert.deepEqual(snapshot(),empty,'a new claim creates no task or task log');
+  const row={title:'旧剧',group:'u2',script:id,editor:'u3',gens:['u2'],week:'2024-02-05',start:'2024-02-06',due:'2024-02-10',project:'旧剧',delivered:true};
+  createTask(db,{actor:'u2',fields:row,now:lead.now});
+  createTask(db,{actor:'u2',fields:{title:'尚未开工',group:'u2',script:id,editor:'u3',start:'2099-02-02',due:'2099-02-03'},now:lead.now});
+  db.prepare("INSERT INTO projects(name,owner,start,due,created_at,created_by,via) VALUES('旧剧','u3',?,?,?,'u2','web')").run(row.start,row.due,lead.now);
+  const history=snapshot();
+  // Catch even a write subsequently rolled back, or a write that restores the same values.
+  for(const table of tables)for(const op of ['INSERT','UPDATE','DELETE']){
+   db.exec("CREATE TEMP TRIGGER stop_"+table+"_"+op+" BEFORE "+op+" ON "+table+" BEGIN SELECT RAISE(ABORT,'history write'); END");
+  }
+  const selected=await change(member,'scripts.claim');
+  assert.equal(selected.claim.bot,'Muse');
+  assert.equal((await change(lead,'scripts.claim')).changed,false);
+  const read=(await details(member)).value.result.script.hold;
+  assert.deepEqual(Object.keys(read).sort(),['account','at','bot','group','groupName','name','who']);
+  assert.equal(read.account,'u3');
+  assert.equal(read.group,'u2');
+  assert.equal((await prepare(outside,'scripts.release')).status,403);
+  assert.equal((await prepare(member,'scripts.assign',{to:'u2'})).status,403);
+  assert.equal((await prepare(lead,'scripts.assign',{to:'u4'})).status,403);
+  assert.equal((await prepare(lead,'scripts.assign',{to:false})).status,400);
+  assert.equal((await prepare(lead,'scripts.assign',{person:'丙',to:'u3'})).status,400);
+  const release=await prepare(lead,'scripts.release');
+  assert.equal((await commit(outside,release.value.token)).status,403);
+  assert.equal((await commit(lead,release.value.token)).status,200);
+  assert.equal((await commit(lead,release.value.token)).status,400);
+  assert.equal((await details(lead)).value.result.script.hold,null);
+  await change(lead,'scripts.shelve',{archive:true});
+  await change(lead,'scripts.shelve',{archive:false});
+  await change(lead,'scripts.assign',{person:'丙'});
+  assert.equal((await details(member)).value.result.script.hold.account,'u3');
+  await change(member,'scripts.finalize',{version});
+  await change(lead,'scripts.unfinal');
+  const stale=await prepare(lead,'scripts.release');
+  await change(owner,'scripts.assign',{to:'u2'});
+  assert.equal((await commit(lead,stale.value.token)).status,409);
+  assert.equal((await details(member)).value.result.script.hold.account,'u2');
+  await change(owner,'scripts.assign',{to:null});
+  assert.equal((await details(lead)).value.result.script.hold,null);
+  const before=await prepare(member,'scripts.claim');
+  await change(owner,'scripts.save',{version,order:1,content:'保存到新版'});
+  assert.equal((await commit(member,before.value.token)).status,409);
+  assert.equal((await details(lead)).value.result.script.hold,null);
+  const log=changes(db,{kinds:['script']}).filter(item=>item.subject===String(id)&&item.after?.via==='muse');
+  assert.deepEqual(log.map(item=>[item.actor,item.after.claim]),[['u0',null],['u0','u2'],['u2','u3'],['u2',null],['u3','u3']]);
+  assert.deepEqual(snapshot(),history);
+ }finally{fixture.close();}
+});
+
+test('a pending Muse confirmation cannot withdraw a later final or change another version or drama',async()=>{
+ const fixture=await readFixture();
+ try{
+  const db=fixture.state(),plans=createPlans(),{id,version}=seedScript(db);
+  const owner={...fixture.contextOfViewer('u0'),plans},lead={...fixture.contextOfViewer('u2'),plans};
+  const prepare=async(ctx,ability,args={})=>{
+   const made=await answerMuse(ctx,'muse/prepare',{id,ability,...args});
+   assert.equal(made.status,200,JSON.stringify(made.value));
+   return made.value.token;
+  };
+  const commit=(ctx,token)=>answerMuse(ctx,'muse/commit',{token});
+  const change=async(ability,args={})=>{
+   const done=await commit(owner,await prepare(owner,ability,args));
+   assert.equal(done.status,200,JSON.stringify(done.value));
+   return done.value.result;
+  };
+  const read=()=>db.prepare('SELECT current_version,status,final_version,final_at,final_by FROM scripts WHERE id=?').get(id);
+  const stale=async(ctx,token)=>{
+   const previous=read(),log=changes(db,{kinds:['script']});
+   const reply=await commit(ctx,token);
+   assert.equal(reply.status,409,JSON.stringify(reply.value));
+   assert.equal(reply.value.error,'conflict');
+   assert.deepEqual(read(),previous);
+   assert.deepEqual(changes(db,{kinds:['script']}),log);
+   assert.equal((await commit(ctx,token)).status,400);
+  };
+  for(const invalid of ['unknown',true,null]){
+   assert.equal((await answerMuse(owner,'muse/prepare',{ability:'scripts.finalize',id,version:invalid})).status,400);
+  }
+  await change('scripts.finalize',{version});
+  const old=await prepare(lead,'scripts.unfinal');
+  await change('scripts.unfinal');
+  const saved=await change('scripts.save',{order:1,version,content:'另一版正文'});
+  assert.equal(saved.version,version+1);
+  await change('scripts.finalize',{version:saved.version});
+  await stale(lead,old);
+  assert.equal(read().final_version,saved.version);
+  const same=await prepare(lead,'scripts.unfinal');
+  await change('scripts.unfinal');
+  const pending=await prepare(owner,'scripts.finalize');
+  owner.now+=1;
+  await change('scripts.finalize');
+  await stale(lead,same);
+  await change('scripts.unfinal');
+  await stale(owner,pending);
+  const archive=await prepare(lead,'scripts.shelve',{archive:true});
+  await change('scripts.save',{order:1,version:saved.version,content:'第三版正文'});
+  await stale(lead,archive);
+  const different=await prepare(lead,'scripts.shelve',{archive:true});
+  db.prepare('UPDATE scripts SET drama_key=? WHERE id=?').run('归属已变',id);
+  await stale(lead,different);
+  assert.equal(db.prepare('SELECT count(*) n FROM script_dramas WHERE archived_at IS NOT NULL').get().n,0);
+  await change('scripts.shelve',{archive:true});
+  const restore=await prepare(lead,'scripts.shelve',{archive:false});
+  await change('scripts.shelve',{archive:false});
+  owner.now+=1;
+  await change('scripts.shelve',{archive:true});
+  await stale(lead,restore);
+  assert.equal(db.prepare('SELECT count(*) n FROM script_dramas WHERE archived_at IS NOT NULL').get().n,1);
+ }finally{fixture.close();}
+});
+
+test('Muse can read and release a web hold without inheriting the web task lifecycle',async()=>{
+ const fixture=await readFixture();
+ try{
+  const db=fixture.state(),{id}=seedScript(db),viewer=fixture.contextOfViewer('u3');
+  const web=claimDrama(viewer,{id});
+  assert.ok(web.task>0);
+  const before=db.prepare('SELECT * FROM tasks').all();
+  const abilities=abilitiesFor({manage:false,readsScripts:true,role:'member'});
+  const release=abilities.get('scripts.release');
+  const ctx={...viewer,records:()=>{throw Error('legacy project reader requested');}};
+  const read=await abilities.get('scripts.read').run(ctx,{id});
+  assert.equal(read.script.hold.bot,null);
+  assert.equal(read.script.hold.account,'u3');
+  const plan=await release.plan(ctx,{id});
+  await release.commit(ctx,plan);
+  assert.deepEqual(db.prepare('SELECT * FROM tasks').all(),before);
+  assert.equal((await abilities.get('scripts.read').run(ctx,{id})).script.hold,null);
+  assert.equal(abilitiesFor({manage:false,readsScripts:false}).has('scripts.claim'),false);
+ }finally{fixture.close();}
 });
 
 test('scripts.lineage fills and corrects 来源, 做法, 上一版, 受众 and 标签 without a card, logged and undoable; an inference never overrides a person',async()=>{
@@ -909,9 +1147,10 @@ test('scripts.list takes a page size and a brief form that keeps what picks a sc
   const mine=(await abilities.get('scripts.list').run(claimer,{brief:true,q:'有人做'})).rows;
   assert.equal(mine.length,1);
   assert.match(mine[0].hold.who,/ · Muse$/);
-  assert.equal(Object.hasOwn(mine[0].hold,'nextStep'),false,'brief leaves the next step to scripts.read');
+  assert.deepEqual(Object.keys(mine[0].hold).sort(),['groupName','who']);
   const full=(await abilities.get('scripts.list').run(claimer,{q:'有人做'})).rows[0];
-  assert.ok(full.hold.nextStep,'the default list stays whole');
+  assert.equal(full.hold.account,'u3');
+  assert.equal(Object.hasOwn(full.hold,'nextStep'),false);
  } finally{fixture.close();}
 });
 

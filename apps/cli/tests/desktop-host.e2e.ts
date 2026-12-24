@@ -13,28 +13,23 @@ it.each([false, true])('settles startup after parent IPC disconnect (boot failur
   const modules = join(root, 'node_modules', '@deepseek-ai')
   const hostDirectory = fileURLToPath(new URL('../../desktop-host/', import.meta.url))
   const manifest = JSON.parse(readFileSync(join(hostDirectory, 'package.json'), 'utf8')) as { dependencies: Record<string, string> }
-  const stubbed = new Set(['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh'])
+  // No stub may write through a dependency link into the developer's workspace.
+  // Reserve its directory first, even when that package becomes a direct dependency.
+  const bridges = ['@xmanrui/dsh-im', '@wenbin_wb/dsh-bridge']
+  const stubbed = new Set(['@deepseek-ai/dsh-app-boot', '@deepseek-ai/dsh', ...bridges])
+  for (const name of stubbed) mkdirSync(join(root, 'node_modules', name), { recursive: true })
   for (const name of Object.keys(manifest.dependencies)) {
+    if (stubbed.has(name)) continue
     const destination = join(root, 'node_modules', name)
     mkdirSync(dirname(destination), { recursive: true })
-    if (stubbed.has(name)) mkdirSync(destination)
-    else symlinkSync(realpathSync(join(hostDirectory, 'node_modules', name)), destination, 'junction')
+    symlinkSync(realpathSync(join(hostDirectory, 'node_modules', name)), destination, 'junction')
   }
-  for (const name of ['@xmanrui/dsh-im', '@wenbin_wb/dsh-bridge']) {
+  for (const name of bridges) {
     const directory = join(root, 'node_modules', name)
-    mkdirSync(directory, { recursive: true })
     writeFileSync(join(directory, 'package.json'), JSON.stringify({ name, type: 'module',
       exports: { '.': './index.js', './remote': './remote.js' } }))
     writeFileSync(join(directory, 'index.js'), 'export default {}\n')
     writeFileSync(join(directory, 'remote.js'), 'export default {}\n')
-  }
-  for (const [name, source] of [
-    ['dsh-home-paths', `import { join } from 'node:path';
-      export const resolveDshHome = () => ${JSON.stringify(root)};
-      export const dshHomePath = (...parts) => join(resolveDshHome(), ...parts);`],
-  ] as const) {
-    writeFileSync(join(modules, name, 'package.json'), '{"type":"module","exports":"./index.js"}')
-    writeFileSync(join(modules, name, 'index.js'), source)
   }
   writeFileSync(join(root, 'package.json'), '{"type":"module"}')
   writeFileSync(join(modules, 'dsh-app-boot', 'package.json'), '{"type":"module","exports":"./index.js"}')
@@ -44,7 +39,10 @@ it.each([false, true])('settles startup after parent IPC disconnect (boot failur
     export const reportSkippedBundles = () => {};
     export const loadLayeredEnv = () => ({});
     export const loadOverlayPatches = () => [];
-    export const composeEntries = () => [{ id: 'agent-preset-registry' }, { id: 'skill-filesystem' }];
+    export const composeEntries = () => [
+      { id: 'agent-preset-registry' }, { id: 'skill-filesystem' },
+      { id: 'storage-domain', config: { backend: 'sqlite' } }, { id: 'agent-loop' },
+    ];
   `)
   writeFileSync(join(modules, 'dsh', 'package.json'), '{"type":"module","exports":{"./profile-boot":"./profile-boot.js"}}')
   writeFileSync(join(modules, 'dsh', 'profile-boot.js'), `
@@ -55,7 +53,7 @@ it.each([false, true])('settles startup after parent IPC disconnect (boot failur
       return new Promise((resolve, reject) => process.once('disconnect', () => {
         if (${String(fail)}) { reject(new Error('fixture boot failure')); return; }
         resolve({ ctx: { plugin: async () => {}, effect: () => {}, on: () => {}, inject: () => {},
-          connection: { authenticatedUrl: value => value }, webServer: { port: 19387, collectIndexInjections: () => [] } },
+          connection: { authenticatedDesktopUrl: value => value }, webServer: { protocol: 'http:', port: 19387, collectIndexInjections: () => [] } },
           shutdown: { shutdown: async () => writeFileSync(${JSON.stringify(join(root, 'stopped'))}, 'stopped') } });
       }));
     }
@@ -76,7 +74,9 @@ it.each([false, true])('settles startup after parent IPC disconnect (boot failur
   }))
   const pnpm = join(root, 'bundled-pnpm.mjs')
   const nodeBin = join(root, 'bin')
-  const child = fork(entry, [root, root, root, pnpm, nodeBin], { execArgv: [], stdio: ['ignore', 'ignore', 'pipe', 'ipc'] })
+  const child = fork(entry, [root, root, root, pnpm, nodeBin], {
+    env: { ...process.env, MUSE_HOME: root, DSH_HOME: root }, execArgv: [], stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+  })
   let stderr = ''
   child.stderr!.setEncoding('utf8').on('data', (chunk: string) => { stderr += chunk })
   const exited = new Promise<number | null>(resolve => child.once('exit', resolve))

@@ -176,6 +176,13 @@ authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexRespons
  * @returns tokenized URL for initial login; a mount proxy strips its prefix before {@link authorizeIndex}.
  */
 authenticatedUrl(baseUrl: string): string
+
+/**
+ * Bind a private native shell to its own Peer through the single-use index exchange.
+ * @param baseUrl - loopback application URL.
+ * @returns the launch URL to deliver exclusively through the shell's private IPC channel.
+ */
+authenticatedDesktopUrl(baseUrl: string): string
 ```
 
 Types: [Principal](typert.md)
@@ -268,7 +275,7 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
 /**
  * Whether this person's gateway connectors hold a working token, for Settings → Connections → Connectors: 消耗, 剧壳 and the 剧变
  * account token, and the 剧变 billing token where the gateway lists it. The tokens themselves stay on the gateway.
- * @returns One state per connector, each with the web page where its token is saved.
+ * @returns The owner's connector states and settings links, discarded when the saved login changes.
  */
 @Remote('connectorStates') async connectorStates(): Promise<MuseConnectorStates>
 
@@ -278,18 +285,6 @@ async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Prom
  * @returns `idle`, `signed-out`, `saved` with what the gateway's test found, or `failed` with the reason.
  */
 @Remote('jubianConsoleSave') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>
-
-/**
- * Save the token the person typed into a connector fill-in card, the way a token sent in the conversation is saved, and
- * record what the gateway's test found in the card's Session. The token is neither returned nor recorded. A save from
- * another person's Peer answers `not-owner`, because it would use the signed-in person's login.
- * @param agent - The Session that shows the card.
- * @param callId - The `muse_connector_token` call that showed the card.
- * @param token - What the person typed.
- * @param user - The 剧变 user id; read only for a `jubian-billing` card.
- * @returns The card as it now reads, or why nothing was saved.
- */
-@Remote('connectorCardSave') async connectorCardSave(agent: Agent, callId: string, token: string, user?: number): Promise<MuseConnectorCardResult>
 
 /**
  * Company services and model routes, as the signed-in administrator.
@@ -529,6 +524,12 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
 @Remote('usage') async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>
 
 /**
+ * Read the owner's linked computers without connecting or registering this Host.
+ * @returns Current-account display metadata, or a bounded error if access or the read failed.
+ */
+@Remote('computers') async computers(): Promise<MuseAccountComputers>
+
+/**
  * Sign in using UI-submitted credentials; registration requires an explicit choice.
  * @param request - Username, password and registration choice.
  * @returns The confirmed account identity and actual outcome, without credentials; post-login refresh failures do not replace it.
@@ -562,7 +563,7 @@ async creditTransfer(request: MuseCreditTransferRequest, signal?: AbortSignal): 
 @Remote('cancelBrowserLogin') async cancelBrowserLogin(id: MuseBrowserLoginId): Promise<MuseAccountStatus>
 ```
 
-Types: [Agent](core.md) · [SessionId](core.md)
+Types: [SessionId](core.md)
 
 Source: [`packages/host/muse-account/src/service.ts`](../../packages/host/muse-account/src/service.ts)
 

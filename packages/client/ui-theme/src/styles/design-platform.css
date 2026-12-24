@@ -580,14 +580,19 @@ html[data-muse] body {
   --dsw-static-neutral-bluish-900: #1f1f1f;
   --dsw-static-neutral-bluish-90: #f2f2f2;
   --dsw-static-neutral-bluish-950: #151515;
-  --dsw-alias-muse-glass: linear-gradient(155deg,#ffffffae 4%,#e3e3e385 40%,#f6f6f6a1 62%,#d4d4d456 91%,#ffffffd6),linear-gradient(173deg,#f6f6f6a8,#fff9 45%,#eaeaeac9);
-  --dsw-alias-muse-rail: linear-gradient(148deg,#ffffffde 0%,#fafafab8 11%,#e1e1e18c 27%,#ffffffad 46%,#eeeeee99 58%,#dcdcdc82 81%,#ffffffe6 99%),linear-gradient(72deg,#edededc7,#fafafae0 37%,#e9e9e9cf 75%,#fff9);
-  --dsw-alias-muse-edge: #d4d4d4;
+  /* Two translucent washes leave a white highlight between the angled reflections. */
+  --dsw-alias-muse-glass:
+    linear-gradient(155deg, #ffffffa6 4%, #e5e5e534 38%, #ffffff96 60%, #d9d9d93d 91%, #ffffffb3),
+    linear-gradient(173deg, #f7f7f73d, #ffffff33 45%, #efefef42);
+  --dsw-alias-muse-rail:
+    linear-gradient(148deg, #ffffffbc, #ffffff44 11%, #dfdfdf43 27%, #ffffffb3 46%, #f8f8f833 58%, #dedede3d 79%, #ffffffbf 99%),
+    linear-gradient(72deg, #ececec2e, #ffffff33 37%, #e8e8e839 75%, #ffffff30);
+  --dsw-alias-muse-edge: #dcdcdc;
   --dsw-alias-muse-paper: #eee;
   --dsw-alias-muse-ink: #222;
   --dsw-alias-muse-seam: #e6e6e6;
   --dsw-alias-muse-inset: inset 0 2px 1px #fff, inset 0 -2px 1px #ffffffed,
-    inset 0 0 0 1px #ffffffcf, inset 0 0 6px 3px #0000000b;
+    inset 0 0 0 1px #ffffffcf, inset 0 0 5px 2px #00000006;
   --dsw-alias-muse-frost: blur(22px) brightness(1.04);
   --dsw-alias-muse-selected: rgb(0 0 0 / 6%);
   --dsw-alias-muse-emphasis: #181818;

@@ -52,6 +52,8 @@ Host 组合可通过 `registerRemoteEvents()` 注册唯一的应用事件 source
 
 已释放的 Peer 在事件流参与检查之前被拒绝。无论 principal 是否为 owner，`$events` 与 `$events/result` 都要求 `peer.interactions === 'answer'`；否则返回 `gateway/interactions-forbidden`。只有 owner Peer 接收并回答转发的 waterfall，回复必须来自持有该事件流的同一 Peer。`hasLiveClient()` 只计算未取消的 owner 回答流；非 owner 广播流、单独的 WebSocket 与已取消但尚未完成 iterator 清理的流均不计入。这一同步观察不保证后续投递成功或 Client Provider 已就绪。
 
+带有 `desktopOnly: true` 的请求仅转发给当前原生桌面可答复的事件流。没有可用事件流或答复前全部断开时，Gateway 将请求交回 Host。后续新连接无法答复旧请求。
+
 <a id="client-service-clientremote-ctx-key-remote"></a>
 ## Client 服务：`ClientRemote`（ctx key：`remote`）
 

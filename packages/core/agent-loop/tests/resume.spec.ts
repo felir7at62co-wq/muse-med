@@ -1035,12 +1035,18 @@ describe('the session-persistence Agent Note: AgentLoop factory create/resume', 
     const stored = await readStoredEvents(ctx2, SessionId('inject-sess'))
     expect(stored.some(event => event.type === 'agent/inbox/spliced')).toBe(true)
     expect(JSON.stringify(stored)).toContain('background job 42 finished')
+    expect(JSON.stringify(stored)).not.toContain('contextOrigin')
+    const insertions: boolean[] = []
+    ctx2.on('agent/inbox/inserted', (event) => { insertions.push(Object.hasOwn(event, 'contextOrigin')) })
     const a2 = (await ctx2.agents.resume({ resumeSessionId: SessionId('inject-sess'), agentOptions: { provider: 'mock', model: 'mock' } })).agent
     expect(JSON.stringify(a2.inbox.nextStep)).toContain('background job 42 finished')
+    expect(insertions).toEqual([])
     a2.followup(createUserMessage({ content: [{ type: 'text', text: 'continue' }], source: { kind: 'user' } }))
     await waitForIdle(ctx2, a2)
     const flat = JSON.stringify(a2.session.deriveMessages())
     expect(flat).toContain('background job 42 finished')
+    expect(flat).not.toContain('contextOrigin')
+    expect(insertions).toEqual([false])
     await ctx2.fiber.dispose()
     await ctx1.fiber.dispose()
   })

@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MuseGatewayError } from '../src/gateway.ts'
 import { MuseAccountController, MuseAccountInputError } from '../src/account.ts'
@@ -120,6 +119,95 @@ it('reports local identity read failures without refreshing Desktop consumers or
   expect(status).toHaveBeenCalledExactlyOnceWith()
   expect(refresh).not.toHaveBeenCalled()
 })
+
+it('retains Desktop authority only for a continuous login and still announces the first status without credentials', async () => {
+  const context = new Context()
+  contexts.push(context)
+  const signedIn = { state: 'signed-in', username: 'writer', verified: true } as const
+  const initial = { username: signedIn.username, fingerprint: 'original' }
+  const observe = vi.fn(async () => initial)
+  const revoke = vi.fn(), changed = vi.fn()
+  const status = vi.fn(async (): Promise<MuseAccountStatus> => signedIn)
+  const unused = async (): Promise<never> => { throw new Error('unused') }
+  context.on('muse-account/session-changed', changed)
+  await context.plugin(MuseAccountService, {
+    controller: { status, details: unused, usage: unused, login: async () => ({ status: signedIn, outcome: 'signed-in' as const }),
+      logout: async () => ({ state: 'signed-out' }) },
+    desktopLogin: { initial, observe, revoke },
+  })
+  const service = context.museAccount
+  await service.status({ verify: true })
+  await service.status({ verify: true })
+  expect(changed.mock.calls).toEqual([[]])
+  expect(revoke).not.toHaveBeenCalled()
+  // A credential can change while the gateway checks the previous one, even for the same username.
+  observe.mockResolvedValueOnce(initial).mockResolvedValue({ username: 'writer', fingerprint: 'replacement' })
+  await service.status({ verify: true })
+  expect(revoke).toHaveBeenCalledTimes(1)
+  await service.status({ verify: true })
+  expect(revoke).toHaveBeenCalledTimes(1)
+  await service.login({ username: 'writer', password: 'unused', registerIfMissing: false })
+  expect(revoke).toHaveBeenCalledTimes(2)
+  await service.logout()
+  expect(revoke).toHaveBeenCalledTimes(3)
+  expect(changed.mock.calls).toEqual([[], [], []])
+})
+
+it('does not let a delayed status of the previous login revoke the replacement account', async () => {
+  const context = new Context()
+  contexts.push(context)
+  const waiting = Promise.withResolvers<MuseAccountStatus>()
+  const started = Promise.withResolvers<undefined>()
+  const revoke = vi.fn(), changed = vi.fn()
+  const initial = { username: 'first', fingerprint: 'first' }
+  let saved = initial
+  const replacement = { state: 'signed-in', username: 'next', verified: true } as const
+  const unused = async (): Promise<never> => { throw new Error('unused') }
+  context.on('muse-account/session-changed', changed)
+  await context.plugin(MuseAccountService, {
+    controller: {
+      status: async () => { started.resolve(undefined); return await waiting.promise },
+      login: async () => {
+        saved = { username: replacement.username, fingerprint: 'new' }
+        return { outcome: 'signed-in' as const, status: replacement }
+      },
+      details: unused, usage: unused, logout: unused,
+    },
+    desktopLogin: { initial, observe: async () => saved, revoke },
+  })
+  const old = context.museAccount.status({ verify: true })
+  await started.promise
+  await context.museAccount.login({ username: replacement.username, password: 'unused', registerIfMissing: false })
+  waiting.resolve({ state: 'signed-in', username: initial.username, verified: true })
+  await old
+  expect(revoke).toHaveBeenCalledOnce()
+  expect(changed.mock.calls).toEqual([[]])
+})
+
+it.each(['missing baseline', 'missing credential', 'different account', 'expired', 'not verified', 'verify failed'] as const)(
+  'revokes the first Desktop observation for %s', async (condition) => {
+    const context = new Context()
+    contexts.push(context)
+    const initial = { username: 'writer', fingerprint: 'original' }
+    const revoke = vi.fn()
+    const unused = async (): Promise<never> => { throw new Error('unused') }
+    const status = async (): Promise<MuseAccountStatus> => {
+      if (condition === 'verify failed') throw new MuseGatewayError('gateway-unavailable')
+      if (condition === 'expired') return { state: 'signed-out', expired: true }
+      return { state: 'signed-in', username: condition === 'different account' ? 'other' : 'writer',
+        verified: condition !== 'not verified' }
+    }
+    await context.plugin(MuseAccountService, {
+      controller: { status, details: unused, usage: unused, login: unused, logout: unused },
+      desktopLogin: { initial: condition === 'missing baseline' ? undefined : initial,
+        observe: async () => condition === 'missing credential' ? undefined : initial, revoke },
+    })
+    const observation = context.museAccount.status({ verify: true })
+    if (condition === 'verify failed') await expect(observation).rejects.toMatchObject({ code: 'muse-account/gateway-unavailable' })
+    else await observation
+    expect(revoke).toHaveBeenCalledOnce()
+  },
+)
 
 it('keeps account status authoritative when a notification observer throws', async () => {
   const context = new Context(); contexts.push(context)
@@ -316,7 +404,7 @@ it('publishes account setup and explicit inbox submission over the authenticated
   await context.plugin(MuseAccountService, { controller })
   const service = context.get('museAccount') as MuseAccountService
 
-  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'connectorCardSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+  expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'computers', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
   await expect(service.feedback({ sessionId: 'session' as never, target: { kind: 'session' }, includeDiagnostics: false }))
     .rejects.toMatchObject({ code: 'muse-feedback/unavailable', details: {} })
   await expect(service.login({ username: 'writer', password: 'secret-value', registerIfMissing: false }))
@@ -384,7 +472,7 @@ it('forwards the receipt purpose through the Host service without adding transcr
     expect(await service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay')).toEqual({ id, status: 'processing', purpose: 'screenplay', service_version: 'standard-v2' })
     await service.audioStatus(id)
     expect(headers.map(row => row.get('x-muse-asr-purpose'))).toEqual(['screenplay', null])
-    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'connectorCardSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
+    expect(remoteMethods(service).map(entry => entry.method)).toEqual(['dataBoards', 'dataPeriod', 'dataStock', 'dataRush', 'dataWork', 'dataWorks', 'dataRankOptions', 'dataRank', 'dataCollector', 'connectorStates', 'jubianConsoleSave', 'adminSystems', 'adminPeople', 'adminUsage', 'adminRecords', 'adminAdministrators', 'adminPrepareRole', 'adminConfirmRole', 'generationJobs', 'generationJob', 'generationMedia', 'videoModels', 'videoEstimate', 'videoBatch', 'videoBatchActivity', 'videoBatchStop', 'feedback', 'credit', 'creditSpent', 'status', 'details', 'usage', 'computers', 'login', 'logout', 'startBrowserLogin', 'checkBrowserLogin', 'cancelBrowserLogin'])
     const controller = new AbortController(), reason = new Error('cancelled service call')
     controller.abort(reason)
     await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'screenplay', controller.signal)).rejects.toBe(reason)
@@ -774,7 +862,10 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   const context = new Context(); contexts.push(context)
   await context.plugin(MuseAccountService, { controller, connectors })
   const service = context.get('museAccount') as MuseAccountService
-  expect(await service.connectorStates()).toEqual({ connectors: [
+  const caller = (kind: string) => context.extend({ invocation: { peer: { principal: { kind } } } }).museAccount
+  await expect(caller('guest').connectorStates()).rejects.toMatchObject({ code: 'muse-connector/forbidden', details: {} })
+  expect(states).not.toHaveBeenCalled()
+  expect(await caller('owner').connectorStates()).toEqual({ connectors: [
     { id: 'nexus', state: 'none', page: 'https://muse.test/console/connectors?c=nexus' },
     { id: 'drama-shell', state: 'expired', page: 'https://muse.test/console/connectors?c=drama-shell' },
     { id: 'jubian', state: 'ready', page: 'https://muse.test/console/connectors?c=jubian' },
@@ -791,6 +882,23 @@ it('reports the gateway connectors with their web pages, and maps refusals to fi
   const without = new Context(); contexts.push(without)
   await without.plugin(MuseAccountService, { controller })
   await expect((without.get('museAccount') as MuseAccountService).connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
+  await expect((without.get('museAccount') as MuseAccountService).computers()).rejects.toMatchObject({ code: 'muse-account/gateway-unavailable' })
+})
+
+it('discards connector metadata from a replaced login and stops before any request after sign-out', async () => {
+  const unused = async (): Promise<never> => { throw new Error('unexpected account operation') }
+  const controller = { status: unused, logout: unused, login: unused, details: unused, usage: unused }
+  const loginIdentity = vi.fn<() => Promise<string>>().mockResolvedValueOnce('before').mockResolvedValueOnce('after')
+    .mockRejectedValueOnce(new MuseGatewayError('invalid-credentials'))
+  const states = vi.fn<() => Promise<MuseConnectorState[]>>(async () => [{ id: 'jubian', state: 'ready' }])
+  const pageUrl = vi.fn(() => 'https://muse.example/connectors')
+  const context = new Context(); contexts.push(context)
+  await context.plugin(MuseAccountService, { controller, loginIdentity, connectors: { states, pageUrl } })
+  const owner = context.extend({ invocation: { peer: { principal: { kind: 'owner' } } } }).museAccount
+  await expect(owner.connectorStates()).rejects.toMatchObject({ code: 'muse-connector/unavailable', details: {} })
+  await expect(owner.connectorStates()).rejects.toMatchObject({ code: 'muse-connector/sign-in-required', details: {} })
+  expect(states).toHaveBeenCalledOnce()
+  expect(pageUrl).not.toHaveBeenCalled()
 })
 
 it('reports the latest copy of the desktop 剧变 token to the console, and is unavailable where no copy is made', async () => {
@@ -806,23 +914,15 @@ it('reports the latest copy of the desktop 剧变 token to the console, and is u
   await expect((without.get('museAccount') as MuseAccountService).jubianConsoleSave()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
 })
 
-it('saves a token from a connector fill-in card through the cards, refuses a Peer of another person, and is unavailable where no cards are mounted', async () => {
+it('exposes no fill-in card save method to an owner or a guest', async () => {
   const signedOut = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status: signedOut, logout: signedOut, login: async () => { throw new Error('Unused fixture login') },
     details: async () => { throw new Error('Unused fixture details') }, usage: async () => { throw new Error('Unused fixture usage') } }
-  const save = vi.fn(async () => ({ status: 'saved' as const, card: { connector: 'nexus' as const, status: 'ready' as const, tail: '1234' } }))
-  // The cards read only the Session of the Agent, which this delegation test never reaches.
-  const agent = { id: 'card-chat' } as never
   const context = new Context(); contexts.push(context)
-  await context.plugin(MuseAccountService, { controller, connectorCards: { save } })
-  expect(await (context.get('museAccount') as MuseAccountService).connectorCardSave(agent, ToolCallId('card-1'), 'test-token-0000-1234', 7))
-    .toEqual({ status: 'saved', card: { connector: 'nexus', status: 'ready', tail: '1234' } })
-  expect(save).toHaveBeenCalledExactlyOnceWith(agent, 'card-1', 'test-token-0000-1234', 7)
-  const guest = context.extend({ invocation: { peer: { principal: { kind: 'guest' } } } }).museAccount
-  expect(await guest.connectorCardSave(agent, 'card-1', 'test-token-0000-1234')).toEqual({ status: 'not-saved', code: 'not-owner' })
-  expect(save).toHaveBeenCalledOnce()
-  const without = new Context(); contexts.push(without)
-  await without.plugin(MuseAccountService, { controller })
-  await expect((without.get('museAccount') as MuseAccountService).connectorCardSave(agent, ToolCallId('card-1'), 'test-token-0000-1234'))
-    .rejects.toMatchObject({ code: 'muse-connector/unavailable' })
+  await context.plugin(MuseAccountService, { controller })
+  for (const kind of ['owner', 'guest'] as const) {
+    const service = context.extend({ invocation: { peer: { principal: { kind } } } }).museAccount
+    expect(remoteMethods(service).map(entry => entry.method)).not.toContain('connectorCardSave')
+    expect('connectorCardSave' in service).toBe(false)
+  }
 })

@@ -28,7 +28,7 @@ export const inject = ['llm', 'tools', 'sessions', 'sessionProjections', 'agentD
 
 /**
  * Keep account, tools and Session intake real; replace only the Muse gateway (connector control calls), 剧壳's storage and the
- * owner's answer on the confirmation card.
+ * owner's one-time approval.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Isolated Headless Loader context.
  * @returns {Promise<void>} Completion after the account plugin and loopback gateway are ready.
  */
@@ -97,7 +97,7 @@ export async function apply(ctx) {
   })
   await writeMuseSession(join(home, 'session.json'), { baseUrl, username, cookie })
   await ctx.plugin(account, account.Config({ baseUrl, accountHome: home, connectors: true })).await()
-  // The owner's own yes on the money card, which the upload asks for under every permission mode.
+  // One native approval is required for this upload under every permission mode.
   ctx.on('approval/request', async (request, next) => request.money === true && request.toolName === 'drama_shell_upload'
     ? 'allowed-once' : next())
   ctx.on('agent/turn-stopping', async ({ agent }) => {
@@ -106,7 +106,7 @@ export async function apply(ctx) {
     const events = agent.session.snapshotEvents()
     const asked = events.filter(event => event.type === 'approval/asked')
     assert.equal(asked.length, 1)
-    // The card names the drama as 剧壳 will hold it, and every file with its episode, before anything is created.
+    // The approval names the drama and every file with its episode before anything is created.
     const said = asked[0]?.data.reason ?? ''
     assert.match(said, /^上传到剧壳：新建《雨夜》，传 4 个文件，共 \d/u)
     assert.match(said, /《雨夜》，2 集，真人漫剧；用剧壳账号「王龙」建/u)

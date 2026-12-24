@@ -342,8 +342,8 @@ export function projectOfCutFile(file: string): { project: string; episode: numb
 /** A value that came out of parsed JSON. */
 type JsonValue = string | number | boolean | null | JsonValue[] | { [key: string]: JsonValue }
 
-/** Added to the description: drafts from the edit card's cut. */
-const CUT_DESCRIPTION = '从剪辑卡片出草稿：传 cut_file（项目里 exports/cut/epNN/cut.json，用户在卡片里剪过的那一集），与 request_file、episodes 三选一。'
+/** Added to the description: drafts from a saved cut. */
+const CUT_DESCRIPTION = '从已保存的剪辑出草稿：传 cut_file（项目里对应集的 exports/cut/epNN/cut.json），与 request_file、episodes 三选一。'
   + '每一段按剪辑的入点出点放进视频轨并保留视频自带声音，字幕用剪辑后的字幕，转场换成剪映自带的；剪映里没有对应的转场不会悄悄丢，列在返回的 dropped_transitions 里（含原因），'
   + '近似的转场写在 mapped_transitions 的 approximate 里，请把这两项告诉用户。这份草稿没有成片回执，质量固定为 needs_review，让用户在剪映里核对。'
 
@@ -436,8 +436,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 当前实例提供 jianying_draft。历史会话续做、升级后恢复或首次生成草稿时，以当前工具和技能为准，不以历史成功记录代替；不要沿用历史记录中的绝对开发路径、.desktop-build、sys.path 或 DraftGenerator 脚本来生成草稿。
 
 两种调用各管一条路：
-- **用户在剪辑卡片里剪过**（项目里有 exports/cut/epNN/cut.json，通常来自剪辑卡片的「导出剪映草稿」或一句「导出剪映草稿」）：传 cut_file，草稿按卡片里的剪辑出——片段的顺序、裁剪、音量、转场和字幕都以卡片的剪辑为准。这条路不读 editing/NN-timeline.json 的整集画面，也不收配乐：卡片没有配乐入口，草稿里就不会有 BGM。做完告诉用户草稿里没有配乐、要配乐得在剪映里自己加，不要假装配过。
-- **没有剪辑卡片**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
+- **按已有剪辑导出**：传 cut_file，指向项目里的 exports/cut/epNN/cut.json。以这份剪辑的片段顺序、裁剪、音量、转场和字幕为准。这条路径不读 editing/NN-timeline.json 的整集画面，也不含配乐。告诉用户可在剪映里另加配乐。
+- **按项目源文件导出**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
 
 单集请求要让草稿默认播放与成片完全相同的混音时，先用 resume=true 正式渲染，再在请求中将 rendered_output 填为本次实际返回的 MP4 绝对路径。这时请求写 audio_mode="independent"，audio 用本次 drama_render prepare 返回的 render_preview.audio.master_path，videos、timeline、配乐和片尾复用实际成片的输入，subtitle_srt 取 render_preview.subtitle.path；drafts_dir 传项目内本集 02_剪映草稿 目录的绝对路径。原声、BGM 和片尾音仍分别保留供编辑。工具会核对同版成片与输入并回读保留的播放混音；仍须实机打开、播放和重开验收。
 
@@ -477,7 +477,7 @@ Windows 旧草稿原样保留，补做时另存唯一名称的新候选。用户
       } },
       name_prefix: { type: 'string', description: '批量模式草稿名前缀，默认项目目录名加 -。' },
       request_file: { type: 'string', description: '单集模式：已写好的单集 JSON 请求文件；相对路径以工作区为基准。' },
-      cut_file: { type: 'string', description: '剪辑卡片保存的剪辑（exports/cut/epNN/cut.json）；与 request_file、episodes 三选一。' },
+      cut_file: { type: 'string', description: '已保存的剪辑（exports/cut/epNN/cut.json）；与 request_file、episodes 三选一。' },
       drafts_dir: { type: 'string', description: '剪映草稿根目录；默认取 drama_draft_dir 保存的目录。单集请求带 rendered_output 时传项目内本集 02_剪映草稿 目录。' },
     },
     output: { schema: { type: 'object', additionalProperties: true },
@@ -491,7 +491,7 @@ Windows 旧草稿原样保留，补做时另存唯一名称的新候选。用户
           throw new ToolArgsError([error instanceof Error ? error.message : String(error)])
         })
         const cut = await loadCut(cutFilePath(real, episode))
-        if (cut === undefined) throw new ToolArgsError([`第 ${String(episode)} 集还没有在剪辑卡片里保存过剪辑。`])
+        if (cut === undefined) throw new ToolArgsError([`第 ${String(episode)} 集还没有保存过剪辑。`])
         return await generateCutDraft(ctx.subprocess, { project: real, cut, draftsDir: await draftsRoot(args.drafts_dir, cwd),
           ...args.name_prefix === undefined ? {} : { namePrefix: args.name_prefix } }, config, exec.signal)
       }

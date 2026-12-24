@@ -1,11 +1,11 @@
 /**
  * The deferred `drama_shell_upload` tool: create a drama in 剧壳 (the Jubian drama-shell library) and upload a finished
- * drama's files from a folder in the working directory, after the owner confirms once on a card.
+ * drama's files from a folder in the working directory, after the owner confirms the plan once.
  *
- * The card names the drama as 剧壳 knows it (an existing drama's number, title and 所属组; for a new one the title, the
- * episode count and the 剧壳 account it is created under, whose group 剧壳 assigns) and every file to send with its kind
- * and episode. Only control calls go through the company gateway with the person's saved 剧壳 token; file bytes go from
- * this computer straight to the signed storage addresses 剧壳 returns. Files of at most 5 MiB are PUT once; larger ones
+ * The confirmation names the drama as 剧壳 knows it (an existing drama's number, title and 所属组; for a new one the title, the
+ * episode count and the 剧壳 account it is created under, whose group 剧壳 assigns) and the files to send by kind and episode,
+ * with counts for any beyond the display limit. Only control calls go through the company gateway with the person's saved 剧壳 token.
+ * File bytes go from this computer straight to the signed storage addresses 剧壳 returns. Files of at most 5 MiB are PUT once; larger ones
  * in 5 MiB parts, three at a time.
  *
  * The folder keeps a record (`.剧壳上传.json`) of its drama, of a create request 剧壳 has not answered, and of each file
@@ -38,7 +38,7 @@ const RECORD = '.剧壳上传.json'
 const MAX_FILES = 2000
 const RATE_WAIT_MS = 60_000
 const RATE_TRIES = 5
-// Files and skipped names listed one per line on the card and in the plan; the rest are counted.
+// Files listed individually in the confirmation and plan. Additional files are counted.
 const LISTED = 200
 const SEARCH_PAGES = 3
 const DRAMA_ID = /^[A-Za-z0-9_-]{1,64}$/u
@@ -62,7 +62,7 @@ export interface MuseShellUploadOptions {
 export type MuseShellUploadClient = Pick<MuseConnectorClient, 'shellMe' | 'shellCreate' | 'shellCreateStatus' | 'shellSearch' | 'shellDrama'
   | 'shellFiles' | 'shellPresign' | 'shellRegister' | 'shellInstant' | 'shellMultipartInit' | 'shellMultipartComplete' | 'shellMultipartAbort'>
 
-/** DS Bot's `museSpend` service: `ask` always puts the question on the owner's card and refuses where nobody can answer. */
+/** The optional `museSpend` service asks the owner and refuses where nobody can answer. */
 type Answer = { go: true } | { go: false; reason: string }
 interface OwnerAsk {
   ask(request: { exec: ToolRunContext; tool: string; reason: string; nothing: string }): Promise<Answer>
@@ -236,7 +236,7 @@ const writable = (drama: MuseShellDramaInfo): boolean => drama.writable ?? drama
 const group = (drama: MuseShellDramaInfo): string => drama.group ?? '剧壳没写'
 
 /**
- * A file name as the card and the notes spell it. The list bullet, the reason's parentheses and the separator between
+ * A file name as the confirmation and the notes spell it. The list bullet, the reason's parentheses and the separator between
  * names are backslashed where the name itself holds one, and a control character (a line feed would start a line of its
  * own, an escape sequence could rewrite the terminal) becomes `\xNN`. The name stays recognisable; the structured
  * `notUploaded` entries carry it unchanged.
@@ -437,7 +437,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     const gate = ctx.get('museSpend') as OwnerAsk | undefined
     if (gate !== undefined) return await gate.ask({ exec, tool: SHELL_UPLOAD_TOOL, reason, nothing: '没有上传' })
     const approval = ctx.get('approval')
-    // The tool is named to allowMoneyAsks, so the question is asked through requestMoney and the card shows everything above.
+    // The native approval applies to this upload only, under every permission mode.
     const allowed = approval !== undefined && exec.agent !== undefined && await approval.requestMoney({
       agent: exec.agent, callId: exec.callId, toolName: SHELL_UPLOAD_TOOL, reason, signal: exec.signal }) === 'allowed-once'
     return allowed ? { go: true } : { go: false, reason: '没有得到确认，没有上传。' }
@@ -510,8 +510,8 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
   // Which drama this call fills: the one named, a new one, the record's, or one its unanswered create request made.
   async function targetOf(args: Args, record: UploadRecord, folder: string, items: Item[], signal: AbortSignal): Promise<Target | Refusal> {
     const wanted = args.drama_id?.trim() || undefined
-    const recordGone = (id: string) => refusal('record-drama-gone', `上传记录（${RECORD}）里的第 ${id} 号剧在剧壳里找不到了。要传到本组别的剧，填 drama_id；要新建一部，加 new_drama: true（会弹卡片确认）。`)
-    const recordClosed = (drama: MuseShellDramaInfo) => refusal('record-drama-forbidden', `上传记录（${RECORD}）里的第 ${String(drama.id)} 号剧《${drama.title}》（所属组：${group(drama)}），你现在不能往里传了。要传到本组别的剧，填 drama_id；要新建一部，加 new_drama: true（会弹卡片确认）。`)
+    const recordGone = (id: string) => refusal('record-drama-gone', `上传记录（${RECORD}）里的第 ${id} 号剧在剧壳里找不到了。要传到本组别的剧，填 drama_id；要新建一部，加 new_drama: true，建剧前会请用户确认。`)
+    const recordClosed = (drama: MuseShellDramaInfo) => refusal('record-drama-forbidden', `上传记录（${RECORD}）里的第 ${String(drama.id)} 号剧《${drama.title}》（所属组：${group(drama)}），你现在不能往里传了。要传到本组别的剧，填 drama_id；要新建一部，加 new_drama: true，建剧前会请用户确认。`)
     if (wanted !== undefined) {
       const notes = record.dramaId !== null && record.dramaId !== wanted ? [`这个文件夹之前传到第 ${record.dramaId} 号剧，这次改传到第 ${wanted} 号。`] : []
       return await existingTarget(wanted, record, notes, record.dramaId !== wanted, signal,
@@ -532,7 +532,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     if (pending?.state === 'uncertain') {
       const found = await namesakes(pending.request.title, signal)
       return refusal('create-uncertain', `上次建剧《${pending.request.title}》没有收到剧壳的结果，剧壳里可能已经有这部剧了，所以没有再建。${listed(found)}。`
-        + '请用户到剧壳里看一下：是上次建的，就用 drama_id 填它的编号再调（会接着往里传）；确实没有建成，再调时加 new_drama: true（会弹卡片确认新建）。',
+        + '请用户到剧壳里看一下：是上次建的，就用 drama_id 填它的编号再调（会接着往里传）；确实没有建成，再调时加 new_drama: true，建剧前会请用户确认。',
       { candidates: found.map(drama => ({ id: drama.id, title: drama.title, group: drama.group, episodes: drama.episodes })) })
     }
     if (record.dramaId !== null)
@@ -592,7 +592,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
   // Skipped files travel to the tool result structure as they are and reach prose only through this: a name cannot end the
   // （） early, pose as a reason, or add a line. A reason is this tool's own wording, so it stays as written.
   const skippedLine = (file: Skipped): string => `· ${shownName(file.name)}（${file.reason}）`
-  function card(target: Target, plan: Plan, skipped: Skipped[], account: string | null): string {
+  function confirmationText(target: Target, plan: Plan, skipped: Skipped[], account: string | null): string {
     const total = plan.send.reduce((sum, { item }) => sum + item.size, 0)
     const lines = [`上传到剧壳：${target.kind === 'new' ? `新建《${target.title}》` : `第 ${target.id} 号剧《${target.drama.title}》`}，传 ${plan.send.length} 个文件，共 ${size(total)}`]
     lines.push(target.kind === 'new'
@@ -661,7 +661,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
     description: '把工作区里一个文件夹里做好的剧上传到剧壳（剧变的剧壳资源管理系统，连接器「剧壳」）：新建一部剧，或往本组已有的一部里加文件，再按类型传文件。'
       + '成片 mp4/mov/m4v 按文件名里的集数传（如「第3集.mp4」「03.mp4」「EP03_1080P.mp4」；认不出集数的成片不传）；剧本 docx/doc，或名字带「剧本」的 txt；字幕 srt，或名字带「字幕」的 txt；'
       + '海报和主角图 jpg/png/webp 的文件名或所在文件夹要带「海报/封面」或「主角/人物」；名字带「高光」的视频算高光。别的文件不传，结果里会列出原因。'
-      + '上传前在卡片上请用户确认一次：剧壳里的剧（编号、剧名、所属组；新建时是剧名、集数和用哪个剧壳账号建），以及要传的每个文件和集号。'
+      + `建剧或上传前，工具会在会话中请求一次确认，内容包括目标剧和待传文件。已有剧列出编号、剧名和所属组，新建剧列出剧名、集数和剧壳账号。文件按类型列出名称和对应集号，超过 ${LISTED} 个的部分只显示数量。`
       + '文件直接从这台电脑传到剧壳的存储；剧壳里同名同内容的文件不重传；中断后再调一次会接着传到同一部剧，不会重复建剧。建剧没收到结果时会停下，请用户确认剧壳里有没有这部剧。不能删除或改剧壳里的任何东西。',
     parameters: {
       folder: { type: 'string', required: true, description: '工作区里的文件夹路径，里面放这部剧要传的文件（可以有一两层子文件夹）。' },
@@ -670,7 +670,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
       drama_type: { type: 'string', enum: ['live_comic', 'anime', 'digital_human'], description: '新建时的类型：live_comic 真人漫剧（默认），anime 动漫剧目，digital_human 数字真人。' },
       drama_id: { type: 'string', description: '传到剧壳里本组已有的一部剧：填它的编号。不填时，这个文件夹传过就接着传到上次那部，没传过就新建。' },
       new_drama: { type: 'boolean', description: 'true 新建一部剧，即使这个文件夹已经传到过一部（上次那部不能用了，或上次建剧没收到结果、用户确认剧壳里没有时用）。' },
-      dry_run: { type: 'boolean', description: 'true 只列出会传什么，不问也不传；卡片上的提醒也会先列出来。' },
+      dry_run: { type: 'boolean', description: 'true 只预览目标剧、待传文件和提醒，不请求确认，不建剧、不上传，也不改上传记录。' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: args.title ?? args.folder, kind: args.dry_run === true ? 'read' : 'execute' }),
@@ -706,7 +706,7 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
         // A dry run writes nothing, the folder's record included: it only says where the record would move.
         if (args.dry_run === true && target.kind === 'existing' && plan.send.length === 0) {
           return { state: 'plan', ...view, notes: ['这个文件夹的文件剧壳里都有了，没有要传的。',
-            ...target.rebind ? [`去掉 dry_run 再调一次，上传记录会改指第 ${target.id} 号剧，不弹卡片，也不传文件。`] : []] }
+            ...target.rebind ? [`去掉 dry_run 再调一次，只会把本地上传记录改指第 ${target.id} 号剧，无需确认，也不传文件。`] : []] }
         }
         // Nothing to send: the folder's record still moves to this drama, so the next call does not fall back to an older one.
         if (target.kind === 'existing' && plan.send.length === 0) {
@@ -723,10 +723,10 @@ export function mountMuseShellUploadTool(ctx: Context, client: MuseShellUploadCl
         const recordable = await canWrite(folder)
         if (args.dry_run === true) {
           const warnings = [...plan.warnings, ...recordable ? [] : ['文件夹不能写，记不下上传进度：要先换到能写的文件夹才能传。']]
-          return { state: 'plan', ...view, ...warnings.length > 0 ? { warnings } : {}, notes: ['去掉 dry_run 再调一次，会弹卡片请用户确认后上传。'] }
+          return { state: 'plan', ...view, ...warnings.length > 0 ? { warnings } : {}, notes: ['去掉 dry_run 再调一次。检查通过后，工具会在会话中请用户确认本次计划，确认后才会建剧或上传。'] }
         }
         if (!recordable) return refusal('folder-read-only', READ_ONLY)
-        const answer = await ask(exec, card(target, plan, skipped, me.name))
+        const answer = await ask(exec, confirmationText(target, plan, skipped, me.name))
         if (!answer.go) return { state: 'not-confirmed', reason: answer.reason }
         let id: string, drama: MuseShellDramaInfo
         if (target.kind === 'new') {

@@ -971,6 +971,11 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         parameters: [],
       },
       {
+        signature: 'readonly desktopPeer?: PeerScope | undefined',
+        description: 'Independent owner of the native shell\'s private transport, absent in Web and API deployments.',
+        parameters: [],
+      },
+      {
         signature: 'readonly allowsRemoteAuthorities: boolean',
         description: 'Whether this deployment accepts authorities beyond loopback: true only when a validated `trustedHosts` entry names a non-loopback hostname.',
         parameters: [],
@@ -1016,6 +1021,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Add the fresh process token to an ordinary Web application URL.',
         parameters: [{ name: 'baseUrl', description: 'clean application URL whose authority and mount are preserved.' }],
         returns: 'tokenized URL for initial login; a mount proxy strips its prefix before {@link authorizeIndex}.',
+      },
+      {
+        signature: 'authenticatedDesktopUrl(baseUrl: string): string',
+        description: 'Bind a private native shell to its own Peer through the single-use index exchange.',
+        parameters: [{ name: 'baseUrl', description: 'loopback application URL.' }],
+        returns: 'the launch URL to deliver exclusively through the shell\'s private IPC channel.',
       },
     ],
   },
@@ -2849,19 +2860,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         signature: '@Remote(\'connectorStates\') async connectorStates(): Promise<MuseConnectorStates>',
         description: 'Whether this person\'s gateway connectors hold a working token, for Settings → Connections → Connectors: 消耗, 剧壳 and the 剧变 account token, and the 剧变 billing token where the gateway lists it. The tokens themselves stay on the gateway.',
         parameters: [],
-        returns: 'One state per connector, each with the web page where its token is saved.',
+        returns: 'The owner\'s connector states and settings links, discarded when the saved login changes.',
       },
       {
         signature: '@Remote(\'jubianConsoleSave\') async jubianConsoleSave(): Promise<MuseJubianConsoleSave>',
         description: 'The latest copy of the desktop 剧变 token to this person\'s 剧变 connector on the gateway, after every copy already started has finished. The token itself is never returned.',
         parameters: [],
         returns: '`idle`, `signed-out`, `saved` with what the gateway\'s test found, or `failed` with the reason.',
-      },
-      {
-        signature: '@Remote(\'connectorCardSave\') async connectorCardSave(agent: Agent, callId: string, token: string, user?: number): Promise<MuseConnectorCardResult>',
-        description: 'Save the token the person typed into a connector fill-in card, the way a token sent in the conversation is saved, and record what the gateway\'s test found in the card\'s Session. The token is neither returned nor recorded. A save from another person\'s Peer answers `not-owner`, because it would use the signed-in person\'s login.',
-        parameters: [{ name: 'agent', description: 'The Session that shows the card.' }, { name: 'callId', description: 'The `muse_connector_token` call that showed the card.' }, { name: 'token', description: 'What the person typed.' }, { name: 'user', description: 'The 剧变 user id; read only for a `jubian-billing` card.' }],
-        returns: 'The card as it now reads, or why nothing was saved.',
       },
       {
         signature: '@Remote(\'adminSystems\') async adminSystems(): Promise<MuseAdminSystems>',
@@ -3049,6 +3054,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Read one account-data-v1 usage page for the saved Muse login, apart from details.',
         parameters: [{ name: 'request', description: 'Usage period, range and cursor; omission of fields selects gateway defaults.' }],
         returns: 'Validated relay usage without credentials or model content.',
+      },
+      {
+        signature: '@Remote(\'computers\') async computers(): Promise<MuseAccountComputers>',
+        description: 'Read the owner\'s linked computers without connecting or registering this Host.',
+        parameters: [],
+        returns: 'Current-account display metadata, or a bounded error if access or the read failed.',
       },
       {
         signature: '@Remote(\'login\') async login(request: MuseAccountLoginRequest): Promise<MuseAccountLoginResult>',
@@ -3974,6 +3985,17 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Fork one cold-readable exact event prefix into a new Session. An omitted boundary selects the latest completed-turn prefix; an open cut receives synthetic fork closers.',
         parameters: [{ name: 'request', description: 'source Session, optional exact inclusive event boundary, and migration preflight choice.' }],
         returns: 'the new Session identity.',
+      },
+      {
+        signature: 'revokeDesktopTurns(): void',
+        description: 'A Host identity change invalidates previous and in-flight desktop input for every Agent.',
+        parameters: [],
+      },
+      {
+        signature: 'isDesktopOwnerTurn(agent: Agent): boolean',
+        description: 'Test live native input authority. No replayed message or Peer identity in user content grants it.',
+        parameters: [{ name: 'agent', description: 'current executor in this Host.' }],
+        returns: 'whether the active root turn has only native desktop user input.',
       },
       {
         signature: '@Remote(\'prompt\') async prompt(request: SessionPromptRequest, signal: AbortSignal): Promise<SessionPromptValue>',
@@ -6268,10 +6290,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'agent/inbox/inserted',
     mode: 'emit',
-    signature: '\'agent/inbox/inserted\'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage }): void',
+    signature: '\'agent/inbox/inserted\'(this: Scoped<Agent>, payload: { agent: Agent; message: UserMessage; contextOrigin?: \'inject\' | \'tool\' }): void',
     summary: 'One message entered the live inbox.',
     description: 'One message entered the live inbox.',
-    parameters: [{ name: 'payload', description: '.message - the inserted message. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
+    parameters: [{ name: 'payload', description: '.contextOrigin - live insertion through `inject()` or tool additional context. Absent for ordinary input and inbox edits. This hint grants no authority and is never persisted. Scope-filtered dispatch (`@deepseek-ai/dsh-scope`): agent-scoped listeners receive only that agent.' }],
   },
   {
     name: 'agent/output-limit-recovered',
@@ -7303,7 +7325,7 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   },
   {
     name: 'ApprovalRequestEvent',
-    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly money?: true;\n    readonly signal?: AbortSignal;\n}',
+    declaration: 'export interface ApprovalRequestEvent {\n    readonly agent: Agent;\n    readonly toolName: string;\n    readonly callId?: ToolCallId;\n    readonly reason?: string;\n    readonly displayReason?: {\n        readonly en: string;\n        readonly [locale: string]: string;\n    };\n    readonly money?: true;\n    readonly desktopOnly?: true;\n    readonly signal?: AbortSignal;\n}',
   },
   {
     name: 'ApprovedClipDeliveryInput',
@@ -9578,6 +9600,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type ModTier = \'prepend\' | \'user\' | \'append\' | \'builtin\' | \'core\';',
   },
   {
+    name: 'MuseAccountComputers',
+    declaration: 'export type MuseAccountComputers = {\n    readonly devices: ReadonlyArray<{\n        readonly id: string;\n        readonly name: string;\n        readonly platform: string;\n        readonly lastSeenAt: number | null;\n        readonly state: \'online\' | \'offline\';\n    }>;\n};',
+  },
+  {
     name: 'MuseAccountDetails',
     declaration: 'export type MuseAccountDetails = MuseAccountFullDetails | MuseAccountRelayDetails;',
   },
@@ -9752,18 +9778,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseBrowserLoginResult',
     declaration: 'export type MuseBrowserLoginResult = {\n    readonly state: \'pending\' | \'expired\' | \'cancelled\';\n} | {\n    readonly state: \'signed-in\';\n    readonly status: Extract<MuseAccountStatus, {\n        readonly state: \'signed-in\';\n    }>;\n};',
-  },
-  {
-    name: 'MuseConnectorCard',
-    declaration: 'export interface MuseConnectorCard {\n    readonly connector: \'nexus\' | \'drama-shell\' | \'jubian\' | \'jubian-billing\';\n    readonly status: \'open\' | \'ready\' | \'expired\' | \'failed\' | \'saved-here\';\n    readonly reason?: string | undefined;\n    readonly tail?: string | undefined;\n}',
-  },
-  {
-    name: 'MuseConnectorCardFailure',
-    declaration: 'export type MuseConnectorCardFailure = \'unknown-card\' | \'not-owner\' | \'invalid-token\' | \'invalid-user\' | \'owner-only\' | \'local-store-failed\' | \'sign-in-required\' | \'rate-limited\' | \'not-configured\' | \'uncertain\' | \'unavailable\';',
-  },
-  {
-    name: 'MuseConnectorCardResult',
-    declaration: 'export type MuseConnectorCardResult = {\n    readonly status: \'saved\';\n    readonly card: MuseConnectorCard;\n} | {\n    readonly status: \'not-saved\';\n    readonly code: MuseConnectorCardFailure;\n    readonly reason?: string | undefined;\n};',
   },
   {
     name: 'MuseConnectorStates',
@@ -12376,10 +12390,6 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'TestPublishRequest',
     declaration: 'export interface TestPublishRequest {\n    readonly sessionId: string;\n}',
-  },
-  {
-    name: 'Text',
-    declaration: 'export type Text = Props[\'t\'];',
   },
   {
     name: 'TextProps',

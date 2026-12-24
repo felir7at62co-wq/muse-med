@@ -94,6 +94,9 @@ export function apply(ctx) {
       assert.match(JSON.stringify(limited), /rate_limited/)
       assert.match(JSON.stringify(limited), /retryAfter.{0,4}17\b/)
       assert.ok(list !== undefined && read !== undefined)
+      // This retained Bot owner still has the task table, even though Desktop omits it.
+      assert.match(JSON.stringify(list), /tasks\.list/)
+      assert.match(JSON.stringify(read), /出走的夏天/)
       assert.match(JSON.stringify(knowledge), /番茄小说 IP 剧只上红果/)
       return { abilities: 'listed', tasks: 'read', knowledge: 'rule-platform@2' }
     },

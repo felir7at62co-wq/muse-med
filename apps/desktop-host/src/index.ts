@@ -4,6 +4,7 @@ import { delimiter, join, sep } from 'node:path'
 import { existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { PatchOptions } from '@deepseek-ai/cordis-plugin-include'
+import type { Loader } from '@deepseek-ai/cordis-plugin-loader'
 import { composeEntries, loadLayeredEnv, loadOverlayPatches, loadProfileDirectory, reportSkippedBundles, type Profile } from '@deepseek-ai/dsh-app-boot'
 import { defaultPresetLayer } from './default-preset.ts'
 import { bundledSkillDirectory, productSkillDirectory, desktopSkillDirectories } from './bundled-skills.ts'
@@ -62,6 +63,73 @@ interface DesktopComposition {
   readonly patches: PatchOptions[]
   /** Exact plugin specifiers mapped to the file: URLs of their packaged modules. */
   readonly moduleOverrides: Readonly<Record<string, string>>
+  /** The Client module registry also checks the entry's enabled state after Host startup. */
+  readonly disableArchivedClients: (loader: Loader | undefined) => Promise<void>
+}
+
+const ARCHIVED_DESKTOP_UI = [
+  'ds-bot', 'deep-view', '@deepseek-ai/dsh-client-ui-session-video',
+  '@nagi-ovo/dsh-visualize', '@nagi-ovo/dsh-visualize/bridge',
+] as const
+
+/**
+ * Retire the separate Bot, card and review interfaces for the native Desktop session shell.
+ * @param source - Loaded bundle and profile layers, retained unchanged for other hosts.
+ * @param home - Shared home patches which the launcher reads after the profile.
+ * @param modules - Existing application module redirects.
+ * @returns A private profile copy, final disable patches and exact module redirects for later imports.
+ */
+export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules: Readonly<Record<string, string>>): DesktopComposition {
+  const profile = structuredClone(source)
+  const layers = [...profile.layers.map(layer => layer.patches), profile.patches]
+  const retired = new Set<string>(ARCHIVED_DESKTOP_UI)
+  const groups = new Set<string>()
+  const patches: PatchOptions[] = []
+  type UiRow = { name: string; id?: string; group?: boolean | null; config?: unknown; disabled?: boolean | null }
+  const visit = (rows: readonly unknown[], effective: boolean): void => {
+    for (const value of rows) {
+      if (!value || typeof value !== 'object' || !('name' in value) || typeof value.name !== 'string') continue
+      const row = value as UiRow
+      if (retired.has(row.name)) {
+        // The Loader always starts a row marked as a group, even when disabled.
+        if (effective && row.id) patches.push({ id: row.id, name: row.name, disabled: true, group: false })
+        if (!effective) {
+          row.disabled = true
+          if (row.group) row.group = false
+        }
+        continue
+      }
+      if (row.group === true || row.name === 'cordis:group' || row.name === '@deepseek-ai/cordis-plugin-group') {
+        if (row.id) groups.add(row.id)
+        if (Array.isArray(row.config)) visit(row.config, effective)
+      }
+    }
+  }
+  // A patch can replace an entire group or turn a named child back on. Only
+  // the composed group membership identifies which config arrays hold plugins.
+  visit(composeEntries([...layers, home]), true)
+  for (const layer of layers) {
+    for (const patch of layer) {
+      // Anonymous entries have no address until the Loader assigns their IDs.
+      if (patch.insert) visit(patch.insert, false)
+      else if (patch.id && groups.has(patch.id) && Array.isArray(patch.config)) visit(patch.config, false)
+    }
+  }
+  // The root Include also resolves late and anonymous home entries through
+  // this map. They must never import an archived module during recomposition.
+  const moduleOverrides = { ...modules }
+  for (const name of retired) moduleOverrides[name] = new URL('./retired-bot.js', import.meta.url).href
+  const disableArchivedClients = async (loader: Loader | undefined): Promise<void> => {
+    // The Host may already have stopped while startup was settling.
+    if (loader === undefined) return
+    for (const entry of loader.entries()) {
+      if (!retired.has(entry.options.name) || entry.disabled) continue
+      // A redirected import can still advertise the original package's Client.
+      // Detach the live options from their source before disabling that entry.
+      await entry.update({ ...entry.options, group: false, disabled: true }, true)
+    }
+  }
+  return { profile, patches, moduleOverrides, disableArchivedClients }
 }
 
 async function desktopComposition(
@@ -72,25 +140,22 @@ async function desktopComposition(
   const installAnchor = packageManifestPath(runtimeDir, '@deepseek-ai/dsh')
   verifyBundledImClient(runtimeDir, projectDir)
   await migrateFeishuProfileName(projectDir, resolveDshHome())
-  const profile = loadProfileDirectory('muse-med', projectDir, installAnchor)
-  for (const layer of profile.layers) {
+  const source = loadProfileDirectory('muse-med', projectDir, installAnchor)
+  for (const layer of source.layers) {
     if (!allowLinkedPackages && !isProjectPath(projectDir, layer.packageDir) && !isProjectPath(runtimeDir, layer.packageDir)) {
       throw new Error(`muse-med: profile bundle ${JSON.stringify(layer.packageName)} resolved outside the Desktop runtime and profile`)
     }
   }
+  const home = dshHomePath('cordis.patch.yml')
+  const { profile, patches: archived, moduleOverrides, disableArchivedClients } = archiveDesktopUi(source,
+    existsSync(home) ? loadOverlayPatches('muse-med', home) : [], productModuleOverrides(runtimeDir))
   const layers = [
     ...profile.layers.map(layer => layer.patches),
     profile.patches,
     loadOverlayPatches('muse-med', DESKTOP_PATCH),
   ]
   const inheritedEntries = composeEntries(layers.slice(0, -1))
-  // Older profiles can explicitly enable the separate Bot, view or video
-  // bundles. Retain their data while keeping the Desktop session UI native.
-  for (const row of inheritedEntries) {
-    if (row.id && (row.name === 'ds-bot' || row.name === 'deep-view' || row.name === '@deepseek-ai/dsh-client-ui-session-video')) {
-      layers.push([{ id: row.id, disabled: true }])
-    }
-  }
+  layers.push(archived)
   const configuredSkillFilesystem = inheritedEntries.find(row => row.id === 'skill-filesystem')
   layers.push(workspaceStorageLayer(inheritedEntries, dshHomePath('storages')))
   layers.push(generationLoopLayer(composeEntries(layers)))
@@ -150,7 +215,7 @@ async function desktopComposition(
   }])
   // Resolve bridge Config only after the setup service installs its startup hook.
   layers.push(feishuGateLayer([...rows.values()]))
-  return { profile, patches: layers.slice(profile.layers.length + 1).flat(), moduleOverrides: productModuleOverrides(runtimeDir) }
+  return { profile, patches: layers.slice(profile.layers.length + 1).flat(), moduleOverrides, disableArchivedClients }
 }
 
 async function main(): Promise<void> {
@@ -179,7 +244,8 @@ async function main(): Promise<void> {
   // The shipped driver runs in its own process; no PATH lookup or user installation is needed.
   process.env.MUSE_COMPUTER_USE_EXECUTABLE = join(primarySource, '..', 'cua', process.platform === 'win32' ? 'cua-driver.exe' : 'cua-driver')
   const installAnchor = join(runtimeDir, 'package.json')
-  const { profile, patches, moduleOverrides } = await desktopComposition(runtimeDir, projectDir, allowLinkedPackages)
+  const composition = await desktopComposition(runtimeDir, projectDir, allowLinkedPackages)
+  const { profile, patches, moduleOverrides, disableArchivedClients } = composition
   reportSkippedBundles('muse-med', profile)
   // JSON is YAML-compatible; inherited bundle rows remain owned by runProfile.
   const overlayPath = join(projectDir, 'desktop.product.patch.yml')
@@ -279,6 +345,7 @@ async function main(): Promise<void> {
   })
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
+  await disableArchivedClients(ctx.loader)
   installDesktopDouyinBrowser(ctx)
   ctx.on('session/event', (session, event) => {
     const kind = attentionSoundForEvent(session.header, event)
@@ -315,7 +382,7 @@ async function main(): Promise<void> {
   installMuseConsoleSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'muse-console-session', session })
   })
-  const url = ctx.connection.authenticatedUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
+  const url = ctx.connection.authenticatedDesktopUrl(`${ctx.webServer.protocol}//127.0.0.1:${String(ctx.webServer.port)}`)
   if (process.connected) process.send({ type: 'ready', hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, url, injections: ctx.webServer.collectIndexInjections(ctx.connection.browserPeer) }, (error) => { if (error !== null) console.error(error) })
 }
 

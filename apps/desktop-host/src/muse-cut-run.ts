@@ -57,7 +57,7 @@ const minutes = (ms: number): string => (ms >= 60_000 ? `${String(Math.round(ms 
  */
 export async function runMedia(program: string, args: readonly string[], limits: RunLimits): Promise<Buffer<ArrayBuffer>> {
   const name = basename(program)
-  if (limits.signal?.aborted === true) throw new MediaRunError(`${name} 没有开始：剪辑卡片已经停下`, 'MUSE_CUT_MEDIA_STOPPED', { cause: limits.signal.reason })
+  if (limits.signal?.aborted === true) throw new MediaRunError(`${name} 没有开始：剪辑操作已停止`, 'MUSE_CUT_MEDIA_STOPPED', { cause: limits.signal.reason })
   const keep = limits.stdoutBytes ?? 0
   return await new Promise<Buffer<ArrayBuffer>>((resolve, reject) => {
     let child: ReturnType<typeof spawn>

@@ -78,7 +78,7 @@ export const OTHER_IMAGE_MODEL = '换不换别的模型由你判断：比原来�
  */
 function unavailableNote(error: NonNullable<MuseGenerationJob['error']>, family: string): string {
   return `这个模型的渠道暂时不可用，没有自动换模型。对方点名要这个模型的话，换之前先问。不点名模型再出会用第一个能用的 ${family} 模型，`
-    + `卡片上写明模型和价钱；也可以在 model 里点名 generation_job models 列出的别的模型。${OTHER_IMAGE_MODEL}`
+    + `报价会列出模型和价钱。也可以在 model 里点名 generation_job models 列出的别的模型。${OTHER_IMAGE_MODEL}`
     + (error.hint === undefined ? '' : `；不要改用 ${error.hint}，它会不问就换渠道`)
 }
 

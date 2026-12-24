@@ -52,6 +52,8 @@ Host composition can register one application event source through `registerRemo
 
 A disposed Peer is refused before event-stream participation checks. `$events` and `$events/result` require `peer.interactions === 'answer'` for owner and non-owner alike; refusal returns `gateway/interactions-forbidden`. Only owner Peers receive forwarded waterfalls and may answer; a reply must belong to an event stream owned by the same Peer. `hasLiveClient()` checks uncancelled owner answering streams; non-owner broadcast streams and bare WebSockets do not count. Cancellation excludes a stream even while its iterator awaits cleanup. This synchronous observation does not guarantee delivery or Client provider readiness.
 
+A forwarded request carrying `desktopOnly: true` reaches only the current native shell's answering streams. If none are available or all disconnect before answering, the Gateway delegates the request back to the Host. A later connection cannot answer it.
+
 <a id="client-service-clientremote-ctx-key-remote"></a>
 ## Client service: `ClientRemote` (ctx key: `remote`)
 

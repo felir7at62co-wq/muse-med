@@ -537,9 +537,9 @@ pin the gpt-image-2 row (short-drama settings page, else imagePlatformId / image
 
 配置这份授权数据库后，工具行会拒绝其他所有写操作。目录与项目查询、明确列出的资产及任务读取和预算读取仍可使用；只有精确的托管上传及其一次托管 `image_generate` 可以写入。确认出演、普通登记或上传、资产整理、分镜／模型／认领写入、批量生图、高清转换、重试和模型发起的媒体下载都会在访问提供方或写本地文件前被拒绝。
 
-### 资产卡的素材同步服务
+### 资产清单的素材同步服务
 
-插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产卡用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。`publish` 对一张上传的图片执行 `jubian_asset` 的 `publish`，可选 `parentAssetId`。`selectVersion` 会核对既有版本的项目、类别、资产、素材和图片地址。需要时以本次选版的 key 确认该素材出演，回读确认它正在使用后才报告可用。各步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
+插件加载后，Host 服务 `jubianAssetSync`（`src/asset-sync.ts`）让别的 Host 插件把本地短剧项目里的一张图片放进这部剧的剧变素材库；`@deepseek-ai/dsh-muse-account` 里 Muse 的资产清单用它存用户选定的版本。`upload` 从项目的 `project_config.json` 读 `jubian_script_id`，没有时回答 `no-project`，拒绝项目外的文件，并按 `jubian_asset` `upload_reference` 完全相同的方式把图片作为参考图上传（免费；尺寸对齐被拒时以 `refused` 带回提示）。`register` 把上传地址按资产类型 1（角色）、2（场景）或 3（道具）登记，走与 `jubian_asset` `register` 相同的账本、幂等 key、回执和回读，并执行 `assetNameMaxChars`。`publish` 对一张上传的图片执行 `jubian_asset` 的 `publish`，可选 `parentAssetId`。`selectVersion` 会核对既有版本的项目、类别、资产、素材和图片地址。需要时以本次选版的 key 确认该素材出演，回读确认它正在使用后才报告可用。各步都不生成内容、不花钱，所以都不询问；剧变没有海报类型，海报不提供。
 
 ### 剪辑卡的生成状态服务
 

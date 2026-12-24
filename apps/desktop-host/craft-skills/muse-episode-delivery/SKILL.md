@@ -14,7 +14,7 @@ Seedance 2.5 直出的片子自带声音，直接用，不再另外配音；只�
 按集出字幕和剪映草稿只用三步：
 
 1. `episode_subtitles {method:"build", source, project, episodes}`；`status` 为 `waiting` 时用相同参数再调，直到不再等待。
-2. 有 `needs_review` 时调 `episode_subtitles {method:"review"}` 分页取待核处，用 `show_view` 把听到的与剧本的文字给用户看，把用户的选择作为 `decisions` 传回。不要自己写台词、时间或对齐。
+2. 有 `needs_review` 时调 `episode_subtitles {method:"review"}` 分页取待核处，在会话里按条列出听到的与剧本的文字，用 `ask_user_question` 请用户选择，只把已确认的选择作为 `decisions` 传回。不要自己写台词、时间或对齐。
 3. `jianying_draft {source, project, episodes, switches}`。`refused` 为 `subtitles_stale`、`subtitles_missing` 或 `subtitles_unverified` 时回到第 1 步；`music_missing` 按 BGM 步骤补配乐后再导出。
 
 后期回读字幕文字、人物名和时间。导出剪映后把实际本机草稿路径和交付集数发回聊天。

@@ -1,12 +1,12 @@
 /**
- * The edit card of the chat: the tools Muse calls and the routes the card calls.
+ * Native tools for saved cuts and the optional chat editor.
  *
  * `muse_cut_card` shows the card for a project; the card lists the finished episodes, lets the person trim, reorder and delete
  * segments, change subtitle lines and transitions, and asks for a segment to be made again. `muse_cut_export` writes the video of an
  * edited episode, `muse_cut_version` registers a video that replaces a segment. The card reads and saves through
  * `/api/muse-cut/*`; its picture comes from `/api/video`.
  *
- * ffmpeg runs in the host, outside the sandbox of the Bot, on files the Bot can change. It reads only mp4 and mov files from the
+ * ffmpeg runs in the host on files the Agent can change. It reads only mp4 and mov files from the
  * disk, writes only in a folder of the host's own (`stagingDirectory`), and every run stops when the plugin goes away; the
  * plugin's disposer returns once every process it started has exited.
  *
@@ -61,7 +61,7 @@ export interface Config {
    * `muse-cut-card` in the Desktop Host package.
    */
   readonly cardDirectory?: string
-  /** A false value omits the editor UI and its tool while retaining saved cuts, exports and versions. */
+  /** Set to false to omit the editor tool and all its HTTP routes. Native export and version tools remain registered. */
   readonly cardEnabled?: boolean
   /**
    * Folder of the host where ffmpeg writes before a file is moved into the project; `muse-cut` in the harness cache folder when not
@@ -337,7 +337,7 @@ export function extraWritableRootsReader(
 }
 
 /**
- * Register the tools and routes of the edit card.
+ * Register native cut tools and, when enabled, the editor and its routes.
  * @param ctx - Profile scope with the tool registry, the connection and the sessions.
  * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
  */
@@ -405,12 +405,13 @@ export function draftResultOf(result: Awaited<ReturnType<typeof jianyingDraft.ge
 }
 
 /**
- * Register the tools and routes of the edit card in a scope.
+ * Register the native cut tools and optional editor in a scope.
  * @param scope - Where the contributions go, and how the workspace of a session is found.
  * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
  */
 export function registerCard(scope: CardScope, config: Config): void {
   const settings = resolveSettings(config)
+  const cardEnabled = config.cardEnabled !== false
   const library = new SoundLibrary(settings.catalogs)
   // Everything that runs ffmpeg stops when the plugin goes away, and the disposer waits until every process has exited.
   const stopped = new AbortController()
@@ -454,7 +455,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     ]
     const holder = reachable.find(([, folder]) => folder !== undefined && isInside(folder, staging))
     if (holder !== undefined) {
-      throw new Error(`剪辑卡片的暂存文件夹在${holder[0]}里，Bot 能改它；请把 muse-cut 的 stagingDirectory 设到工作区和临时目录以外`)
+      throw new Error(`剪辑的暂存文件夹在${holder[0]}里，Agent 能改它；请把 muse-cut 的 stagingDirectory 设到工作区和临时目录以外`)
     }
     return target
   }
@@ -566,6 +567,7 @@ export function registerCard(scope: CardScope, config: Config): void {
   }
   /** A route of the card, whose work the disposer waits for. */
   const route = (path: string, methods: readonly ('GET' | 'POST')[], handle: (request: Request) => Promise<Response>): void => {
+    if (!cardEnabled) return
     scope.effect(() => scope.serve({ path, methods: [...methods], requestBody: 'buffered', fetch: request => owned(handle(request)) }), `muse-cut: ${path}`)
   }
 
@@ -620,7 +622,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     } catch (error) { return refuse(409, messageOf(error)) }
   })
 
-  if (config.cardEnabled !== false) route('/api/muse-cut/asset', ['GET'], async (request) => {
+  route('/api/muse-cut/asset', ['GET'], async (request) => {
     const file = new URL(request.url).searchParams.get('name') ?? ''
     const type = ASSETS[file]
     if (type === undefined) return refuse(404, 'unknown file')
@@ -811,7 +813,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     return await checkedProject(cwd, project).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
   }
 
-  if (config.cardEnabled !== false) scope.effect(() => scope.addTool(defineTool({
+  if (cardEnabled) scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_card',
     description: '在聊天里显示剪辑卡片：左边是已做好的集数（新做好的集会自动加进来），右边是选中那一集的剪辑：裁剪、调序、删除片段，改字幕文字和时间，加转场，选一段重新生成，导出成片。'
       + '短剧项目里第一集做好后调用一次即可，后面的集会自己出现在列表里；已经显示过的卡片不必重复调用。project 默认是当前工作区；episode 指定先显示哪一集。'
@@ -878,7 +880,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     output: { schema: { type: 'object', additionalProperties: true }, render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
     execute: (args, exec) => owned((async () => {
       const project = await resolveProject(scope.toolWorkspace(exec), args.project)
-      if (!SEGMENT_ID.test(args.segment)) throw new ToolArgsError(['segment 应是卡片给出的片段编号，如 seg:s3。'])
+      if (!SEGMENT_ID.test(args.segment)) throw new ToolArgsError(['segment 应是已保存剪辑中的片段编号，如 seg:s3。'])
       const file = await realpath(resolve(project, args.file)).catch(() => { throw new ToolArgsError([`找不到文件 ${args.file}。`]) })
       if (!isInside(project, file)) throw new ToolArgsError(['新视频必须在项目文件夹里。'])
       if (!VIDEO_EXTENSIONS.has(extname(file).toLowerCase())) throw new ToolArgsError(['新视频必须是 mp4（或 mov）文件。'])

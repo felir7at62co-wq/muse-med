@@ -186,8 +186,12 @@ export async function apply(ctx) {
   // case, which still covers the archived plugin, keeps it resident the way the product did.
   assert.ok(!row.config.alwaysLoad.includes('visualize'))
   assert.ok(!row.config.excludeFromSearch.includes('visualize'))
-  const afterView = list => list.flatMap(name => name === 'show_view' ? [name, 'visualize'] : [name])
-  const resident = { ...row.config, alwaysLoad: afterView(row.config.alwaysLoad), excludeFromSearch: afterView(row.config.excludeFromSearch) }
+  // Keep this historical owner independent of other retired presentation tools.
+  const resident = {
+    ...row.config,
+    alwaysLoad: [...row.config.alwaysLoad, 'visualize'],
+    excludeFromSearch: [...row.config.excludeFromSearch, 'visualize'],
+  }
   await ctx.plugin(Discovery, Discovery.Config(resident)).await()
   let requests = 0, skillRead = false, createRead = false, updateRead = false
   ctx.on('llm/stream', async function* (options, next) {

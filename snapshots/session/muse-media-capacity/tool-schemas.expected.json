@@ -241,7 +241,7 @@
     },
     {
       "name": "image_generate",
-      "description": "Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use gpt-image normally: without model, each item uses the first available gpt-image model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists in generation_job models the ratios it makes and, in specs, every ratio at each resolution (1K, 2K, 4K) with whether it can be made now and why not: make the ratio and resolution you need directly with a model whose spec is available, rather than making another ratio and cropping. When no gpt-image model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.",
+      "description": "Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use gpt-image normally: without model, each item uses the first available gpt-image model in the gateway's channel order, and the quote names it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists in generation_job models the ratios it makes and, in specs, every ratio at each resolution (1K, 2K, 4K) with whether it can be made now and why not: make the ratio and resolution you need directly with a model whose spec is available, rather than making another ratio and cropping. When no gpt-image model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.",
       "parameters": {
         "type": "object",
         "properties": {
@@ -251,7 +251,7 @@
           },
           "quote": {
             "type": "boolean",
-            "description": "Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would ask the owner on the money card, and what this month's quota would have left."
+            "description": "Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would require confirmation, and what this month's quota would have left."
           },
           "model": {
             "type": "string",
@@ -561,7 +561,7 @@
           },
           "quote": {
             "type": "boolean",
-            "description": "Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would ask the owner on the money card, and what this month's quota would have left."
+            "description": "Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would require confirmation, and what this month's quota would have left."
           },
           "project": {
             "type": "string",
@@ -760,7 +760,7 @@
           },
           "quote": {
             "type": "boolean",
-            "description": "Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would ask the owner on the money card, and what this month's quota would have left."
+            "description": "Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would require confirmation, and what this month's quota would have left."
           },
           "project": {
             "type": "string",

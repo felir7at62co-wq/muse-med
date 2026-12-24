@@ -250,3 +250,43 @@ it('helps in Chinese and names the flags that wait for the console', async () =>
   expect((await muse(['rank', '--help'])).out).toBe(rank.out)
   expect((await muse(['--version'], { env: { MUSE_VERSION: '0.31.0' } })).out).toBe('muse 0.31.0\n')
 })
+
+it.each([
+  { DSH_MUSE_TURN: 'test-turn' },
+  { DSH_SESSION_ID: 's-1' },
+  { DSH_SESSION_ID: 's-1', DSH_MUSE_TURN: 'test-turn', DSH_MUSE_SOCKET: 'unused' },
+])('shows only native reads and candidate examples in desktop help without connecting (%o)', async (env) => {
+  const { fetcher, seen } = consoleOf()
+  const help = async (argv: string[]) => {
+    const { code, out } = await muse(argv, { env, fetcher })
+    expect(code).toBe(0)
+    expect(out).not.toMatch(/任务表|改动记录|tasks history|tasks --mine|--task\b|--session|MUSE_SESSION_FILE|能看的和网页上一样|管理台新加的当天就能用/u)
+    return out
+  }
+  const all = await help(['--help'])
+  expect(all).toContain('选题候选')
+  expect(all).toContain('muse tasks candidates')
+  expect(all).toContain('本轮可用的查询')
+  expect(all).toContain('muse rank options')
+  expect(await help([])).toBe(all)
+  const candidates = await help(['tasks', 'candidates', '--help'])
+  expect(candidates).toContain('muse tasks candidates --line A')
+  expect(candidates).toContain('muse tasks candidates --q 重生')
+  for (const argv of [['tasks', '--help'], ['help', 'tasks'], ['任务表', '-h'], ['帮助', '任务表', '候选'],
+    ['tasks', 'history', '--help'], ['帮助', '任务表', '改动记录']]) expect(await help(argv)).toBe(candidates)
+  expect(await help(['rank', '--help'])).toContain('--category <值>')
+  expect(seen).toEqual([])
+})
+
+it('keeps task table and history help for standalone and cloud commands', async () => {
+  const { fetcher, seen } = consoleOf()
+  const all = await muse(['--help'], { fetcher })
+  expect(all.out).toContain('任务表的每一行')
+  expect(all.out).toContain('muse tasks history')
+  expect(all.out).toContain('MUSE_SESSION_FILE')
+  expect((await muse(['help', 'tasks'], { fetcher })).out).toContain('muse tasks --mine')
+  expect((await muse(['任务表', '改动记录', '--help'], { fetcher })).out).toContain('muse tasks history --task 42')
+  const cloud = { MUSE_CLI_TURN_ONLY: '1', DSH_SESSION_ID: 's-1', DSH_MUSE_TURN: 'test-turn' }
+  expect((await muse(['--help'], { env: cloud, fetcher })).out).toBe(all.out)
+  expect(seen).toEqual([])
+})

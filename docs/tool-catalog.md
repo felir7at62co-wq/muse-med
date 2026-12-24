@@ -15,7 +15,7 @@ This table connects model-visible tool names to the plugin package and service s
 
 | Tool package | Model-visible names | Requires | Writes / affects | Shipped aliases | Deployment note |
 | --- | --- | --- | --- | --- | --- |
-| `@deepseek-ai/dsh-muse-account` | `data_station_adx_board`, `data_station_douyin_clips`, `data_station_douyin_curve`, `data_station_novel`, `data_station_rank`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_connector_token`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit` | `ctx.tools`, `signed-in Muse account for execution`, `data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board and data_station_novel`, `connector tokens saved on the web console or with muse_connector_token for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload`, `owner confirmation card for drama_shell_upload`, `DS Bot record that the signed-in person typed the message for muse_connector_token`, `ctx.sessionProjections for the muse_connector_token fill-in card` | `tool/call`, `tool/result`, `explicit feedback submission to the central inbox`, `feedback attachments saved in the working directory`, `Douyin download queue entries on the data station`, `data-station transcription queue (立即转写) as the signed-in member`, `original-novel TXT saved under 原著/ in the working directory, station download jobs and 原小说书架 rows`, `剧壳 dramas and files created by drama_shell_upload`, `.剧壳上传.json upload record in the uploaded folder`, `connector tokens saved in the person's Muse account by muse_connector_token`, `剧变 account token in this computer's credential store`, `muse-account/connector-token-masked`, `muse-account/connector-card`, `user/message notice after a fill-in card save` | - | Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform's whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station's whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama's daily Douyin topic play counts, the fifth reads one drama's Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; these tools never receive a token, and no result contains one. drama_shell_upload, deferred under the same setting, creates a drama under the person's 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes. With connectorTokenSave, muse_connector_token is deferred too: it stores a token that the signed-in person typed in their own Muse conversation in the named connector (the 剧变 account token goes to this computer's credential store, which copies it to the gateway), answers the gateway's test result with the token's last four characters, records muse-account/connector-token-masked so that later requests carry a placeholder instead of the token, and refuses another tool call whose arguments carry it. Its card action shows the person a fill-in card in the conversation instead: the token typed there reaches the account Host without passing through the model, the save records muse-account/connector-card, and the next model step starts with a notice naming the saved connectors. |
+| `@deepseek-ai/dsh-muse-account` | `data_station_adx_board`, `data_station_douyin_clips`, `data_station_douyin_curve`, `data_station_novel`, `data_station_rank`, `data_station_requeue`, `data_station_search`, `douyin_download`, `drama_script_download`, `drama_script_search`, `drama_shell_upload`, `drama_spend_query`, `muse_asset_generate`, `muse_asset_manifest`, `muse_connector_token`, `muse_console_change`, `muse_console_read`, `muse_feedback_download`, `muse_feedback_status`, `muse_feedback_submit`, `muse_kb`, `muse_script_fetch`, `muse_script_hand_in` | `ctx.tools`, `signed-in Muse account for remote calls`, `ctx.sessionController for the current desktop turn`, `account permissions for console and knowledge tools`, `writable workspace for downloads, exports and image files`, `account data station for Douyin and data_station tools`, `gateway credentials for the drama connectors`, `ctx.approval for drama_shell_upload, final script submissions and sensitive console changes`, `owner verification for the optional muse_connector_token workflow` | `tool/call`, `tool/result`, `submitted feedback and downloaded attachments`, `approved console changes and records exports`, `script downloads and submitted versions`, `assets/asset-card.json and generated images`, `paid image jobs and linked project selections`, `Douyin downloads and data-station transcription queue entries`, `original-novel downloads, 原小说书架 rows and local 原著/ files`, `剧壳 dramas, files and .剧壳上传.json upload record`, `optional connector saves only — saved credentials and muse-account/connector-token-masked` | - | Muse Desktop keeps feedback submission and personal receipt queries resident. Other tools load on demand. Attachment downloads use existing inbox permissions. With consoleTools, ask muse_console_read for abilities in the current turn. Use muse_console_change for permitted changes and muse_script_fetch or muse_script_hand_in for script files. On Desktop, muse_console_change and muse_script_hand_in register with allowAsks for one-time confirmation of sensitive changes and final scripts. With knowledgeTool, muse_kb searches and reads company knowledge under the same account. With generationTools and assetCard, muse_asset_manifest reads or edits local assets and selects versions. muse_asset_generate submits paid image jobs under the spending policy. douyin_download queues videos on the data station and returns public storage addresses. With dataStation, data_station_rank returns a summary and ranked works for a platform and date range. Saved rankings can still display as text. The other station tools search the full collection, requeue Hongguo transcription, read Douyin trends and clips, save audience summaries and read the ADX board. Clip comments omit author names. data_station_novel saves verified Fanqie or Qimao text locally, starting a station download if needed. Its result omits the text. With connectors, the gateway attaches saved tokens to ad spend and 剧壳 script requests and records calls. drama_shell_upload shows the drama, episodes and files for approval and uploads directly to 剧壳 storage. The folder record lets uploads resume without creating a duplicate drama. The tool never deletes files. Desktop uses Personal space or the web console for credentials. Keep tokens out of messages. Only separate profiles with connectorTokenSave set to own-session expose muse_connector_token. Its only action, save, masks the token in later requests and rejects reuse in other tool arguments. With jubianConsoleTokenRef configured, the 剧变 account token also enters the local credential store. |
 | `@deepseek-ai/dsh-plugin-manager` | `plugin_manager` | `ctx.tools`, `ctx.pluginManager`, `ctx.sandboxPolicy` | `tool/call`, `tool/result`, `user/message` | - | - |
 | `@deepseek-ai/dsh-plugin-market` | `plugin_market` | `ctx.tools`, `ctx.pluginMarket` | `tool/call`, `tool/result` | - | - |
 | `@deepseek-ai/dsh-mcp-resources` | `list_mcp_resource_templates`, `list_mcp_resources`, `read_mcp_resource` | `ctx.tools`, `ctx.mcpResources` | `tool/call`, `tool/result` | - | - |
@@ -184,7 +184,7 @@ Source: [`packages/host/muse-account/src/novel-tools.ts`](../packages/host/muse-
 
 ### `data_station_rank`
 
-读数据站的数据榜，使用当前登录的 Muse 账号：一个平台的一个榜单，可以按大类筛，看一天或一段日期。看榜、比较热度、找最近火的剧时默认用它；hongguo_rankings 是实时抓红果官方榜，只在数据站读不到时备用。平台：红果、抖音、绿泡泡、番茄、七猫（也认 hongguo 这类 id），默认红果。榜单默认「全部收录」（这个平台收进来的全部作品，按热度排）；红果还有漫剧热播、AI 热播、真人热播、综合新剧、综合收藏，抖音有抖音日增榜（候选和储备里的红果剧，按抖音同名话题每天涨了多少播放量排），其他平台用它自己的榜。大类：漫剧、AI剧、真人剧，只有红果和抖音有。日期：date 看一天；from、to 看一段，含两头；都不填时榜单看最新一天，全部收录不限日期。一天是那天的官方名次和涨跌（change，正数是上升）；一段是数据站按每天的榜合算，上榜天数多的在前（daysOnBoard，写成上了几天/一共几天），再看平均名次（averageRank）；没采到的日子不补。全部收录选了日期时，是这段时间新收进来的作品（firstCollectedAt）。结果同时作为数据榜卡片显示给用户，用户能在卡片上自己改筛选；回答时说要点，不必把整张表重抄。聊天应用里看不到卡片：消息开头是 [Chat app group …] 时，回答里用 Markdown 表格列出前 10 部（名次、剧名和主要指标）。用户发来的「muse rank --platform … --list …」就是这个工具的参数，照着填。
+读数据站的数据榜，使用当前登录的 Muse 账号：一个平台的一个榜单，可以按大类筛，看一天或一段日期。看榜、比较热度、找最近火的剧时默认用它；hongguo_rankings 是实时抓红果官方榜，只在数据站读不到时备用。平台：红果、抖音、绿泡泡、番茄、七猫（也认 hongguo 这类 id），默认红果。榜单默认「全部收录」（这个平台收进来的全部作品，按热度排）；红果还有漫剧热播、AI 热播、真人热播、综合新剧、综合收藏，抖音有抖音日增榜（候选和储备里的红果剧，按抖音同名话题每天涨了多少播放量排），其他平台用它自己的榜。大类：漫剧、AI剧、真人剧，只有红果和抖音有。日期：date 看一天；from、to 看一段，含两头；都不填时榜单看最新一天，全部收录不限日期。一天是那天的官方名次和涨跌（change，正数是上升）；一段是数据站按每天的榜合算，上榜天数多的在前（daysOnBoard，写成上了几天/一共几天），再看平均名次（averageRank）；没采到的日子不补。全部收录选了日期时，是这段时间新收进来的作品（firstCollectedAt）。回答时写明平台、榜单和日期，直接列出用户要看的作品、名次和主要指标，保留单位。用户发来的「muse rank --platform … --list …」就是这个工具的参数，照着填。
 
 ```json
 {
@@ -377,7 +377,7 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
 
 ### `drama_shell_upload`
 
-把工作区里一个文件夹里做好的剧上传到剧壳（剧变的剧壳资源管理系统，连接器「剧壳」）：新建一部剧，或往本组已有的一部里加文件，再按类型传文件。成片 mp4/mov/m4v 按文件名里的集数传（如「第3集.mp4」「03.mp4」「EP03_1080P.mp4」；认不出集数的成片不传）；剧本 docx/doc，或名字带「剧本」的 txt；字幕 srt，或名字带「字幕」的 txt；海报和主角图 jpg/png/webp 的文件名或所在文件夹要带「海报/封面」或「主角/人物」；名字带「高光」的视频算高光。别的文件不传，结果里会列出原因。上传前在卡片上请用户确认一次：剧壳里的剧（编号、剧名、所属组；新建时是剧名、集数和用哪个剧壳账号建），以及要传的每个文件和集号。文件直接从这台电脑传到剧壳的存储；剧壳里同名同内容的文件不重传；中断后再调一次会接着传到同一部剧，不会重复建剧。建剧没收到结果时会停下，请用户确认剧壳里有没有这部剧。不能删除或改剧壳里的任何东西。
+把工作区里一个文件夹里做好的剧上传到剧壳（剧变的剧壳资源管理系统，连接器「剧壳」）：新建一部剧，或往本组已有的一部里加文件，再按类型传文件。成片 mp4/mov/m4v 按文件名里的集数传（如「第3集.mp4」「03.mp4」「EP03_1080P.mp4」；认不出集数的成片不传）；剧本 docx/doc，或名字带「剧本」的 txt；字幕 srt，或名字带「字幕」的 txt；海报和主角图 jpg/png/webp 的文件名或所在文件夹要带「海报/封面」或「主角/人物」；名字带「高光」的视频算高光。别的文件不传，结果里会列出原因。建剧或上传前，工具会在会话中请求一次确认，内容包括目标剧和待传文件。已有剧列出编号、剧名和所属组，新建剧列出剧名、集数和剧壳账号。文件按类型列出名称和对应集号，超过 200 个的部分只显示数量。文件直接从这台电脑传到剧壳的存储；剧壳里同名同内容的文件不重传；中断后再调一次会接着传到同一部剧，不会重复建剧。建剧没收到结果时会停下，请用户确认剧壳里有没有这部剧。不能删除或改剧壳里的任何东西。
 
 ```json
 {
@@ -414,7 +414,7 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
     },
     "dry_run": {
       "type": "boolean",
-      "description": "true 只列出会传什么，不问也不传；卡片上的提醒也会先列出来。"
+      "description": "true 只预览目标剧、待传文件和提醒，不请求确认，不建剧、不上传，也不改上传记录。"
     }
   },
   "required": [
@@ -498,9 +498,180 @@ Source: [`packages/host/muse-account/src/shell-upload.ts`](../packages/host/muse
 
 Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/muse-account/src/connector-tools.ts)
 
+### `muse_asset_generate`
+
+Make images for the assets in the project manifest through the company gateway, charged to the signed-in person: one new version of each asset named, or of every asset not made yet (and every one whose last try failed) when ids is omitted. Name every asset that needs making in one call: they are made at the same time. A look with a base is submitted once its base has an image, and a base with no image yet is made with it. The call quotes the selected models and ratios, checks the spending policy for the full amount and returns after submission. Images are saved in the project. Use muse_asset_manifest for status and file paths. The spending question names the first price and the most the call can cost if each image is made again 2 times. When the whole batch has ended, a notice comes to this conversation listing each image and the batch number: look at them, change the prompt of any you find wanting with muse_asset_manifest, and call this again with its id, a new request_id and redo_of_batch; within the agreed amount nobody is asked again. An asset already being made is skipped. After an uncertain result, call again with the same request_id and ids to read the original receipts; never use a new request_id for the same images.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "Drama project folder in the workspace; the workspace when omitted."
+    },
+    "ids": {
+      "type": "array",
+      "description": "Asset ids to make one more version of.",
+      "items": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string",
+      "description": "Stable submission key of 1–50 letters, digits, - or _."
+    },
+    "redo_of_batch": {
+      "type": "string",
+      "description": "The batch number from a batch's notice, when making again images of it you found wanting; ids names them."
+    }
+  },
+  "required": [
+    "request_id"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/asset-card.ts`](../packages/host/muse-account/src/asset-card.ts)
+
+### `muse_asset_manifest`
+
+Read the local drama asset manifest with project alone. Each item has a version_list with numbered images, status and cost. picked names the version in use. File paths are relative to project. To change the selected image at the user’s request, pass only project and pick with the asset id and a finished version number. Use the returned image file as a reference or present it to the user. Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. Write each prompt in the layout the muse-asset-design skill gives for its kind. A scene is one asset with one image; add another asset for another angle only when a shot needs it. A character with several looks gets one asset per look, with base on each other look naming the main one, so they keep the same face. Each asset's quote is for its model and ratio, the ones muse_asset_generate makes it with; a price or an image from image_generate is for that call alone, and its image never becomes a version in the manifest. Assets this call could not quote are in cannot_quote with the gateway's code and reason; when the model or ratio is the cause, alternatives or channels list the models with the ratios and counts each makes, and naming one of them in model, or changing ratio, allows a new quote. image_model and image_retries describe the selected image. image_possible_double_charge warns when an earlier attempt may have charged without a result. In linked 剧变 projects selected characters, scenes and props sync to that project. jubian_asset_id is available after review. When portrait registration is enabled, portrait (portrait:c_…) can be used in video_generate refs. Check portrait_status and portrait_fail_reason before use. Use muse_asset_generate for new images.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "project": {
+      "type": "string",
+      "description": "Drama project folder in the workspace; the workspace when omitted."
+    },
+    "title": {
+      "type": "string",
+      "description": "Drama title stored in the local manifest."
+    },
+    "pick": {
+      "type": "object",
+      "description": "Select a finished version on explicit request. Use separately from edits. Linked projects may sync the selected image.",
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Asset id from the manifest."
+        },
+        "n": {
+          "type": "integer",
+          "description": "Version number from version_list."
+        }
+      },
+      "required": [
+        "id",
+        "n"
+      ]
+    },
+    "read": {
+      "type": "object",
+      "description": "How far the script has been read for these assets: done episodes of of in all, whole numbers with 1 ≤ of ≤ 10000 and 0 ≤ done ≤ of. Omitted keeps the saved value.",
+      "additionalProperties": false,
+      "properties": {
+        "done": {
+          "type": "integer",
+          "description": "Episodes read."
+        },
+        "of": {
+          "type": "integer",
+          "description": "Episodes in the script."
+        }
+      },
+      "required": [
+        "done",
+        "of"
+      ]
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "An id from an earlier result, to change that asset."
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "character",
+              "scene",
+              "prop",
+              "poster"
+            ]
+          },
+          "name": {
+            "type": "string",
+            "description": "Short name, as the script names it."
+          },
+          "prompt": {
+            "type": "string",
+            "description": "Full image prompt, at most 8000 characters."
+          },
+          "ratio": {
+            "type": "string",
+            "description": "Aspect ratio; the model default when omitted.",
+            "enum": [
+              "1:1",
+              "2:3",
+              "3:2",
+              "3:4",
+              "4:3",
+              "9:16",
+              "16:9",
+              "21:9"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "description": "Image model ID from generation_job models, which lists the ratios and counts each model makes; this asset's quote and later versions use it. Omitted keeps the asset's model; an empty string goes back to the default: the first available model of the default image family that makes the ratio."
+          },
+          "files": {
+            "type": "array",
+            "description": "Reference images in the project, such as a character's image for a poster.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "base": {
+            "type": "string",
+            "description": "For another look of a character: the id or name of the asset holding its main look, which is made first and becomes this one's reference. Omitted keeps the setting; an empty string removes it."
+          },
+          "allow_text": {
+            "type": "boolean",
+            "description": "true when the story needs readable words in the image, such as a prop's title, written out in the prompt; otherwise the prompt asks for no readable text. Omitted keeps the asset's setting."
+          }
+        },
+        "required": [
+          "category",
+          "name",
+          "prompt"
+        ]
+      }
+    },
+    "remove": {
+      "type": "array",
+      "description": "Ids of assets to remove from the manifest; their saved images stay.",
+      "items": {
+        "type": "string"
+      }
+    }
+  }
+}
+```
+
+Source: [`packages/host/muse-account/src/asset-card.ts`](../packages/host/muse-account/src/asset-card.ts)
+
 ### `muse_connector_token`
 
-存连接器 token，或者给用户出一张填写卡。connector：nexus 是「消耗」，drama-shell 是「剧壳」，jubian 是「剧变账号令牌」，jubian-billing 是「剧变对账令牌」（只有主人能存，要同时有剧变用户 ID）。action=save：只在用户已经把 token 贴在对话里时用，把它存进这个人自己的 Muse 账号，token 照抄用户发来的值，jubian-billing 同时填 user；贴出来的原文已经发给了模型提供方，日志里也留着，存完提醒一句：这个 token 在对话里出现过，必要时去换一个；只提醒这一次，不用以后再提。网关先拿它测一次，测出什么结果都存下；返回连接器名、测试结果和尾号。存完以后对话里的这个值会被隐去，别的工具参数里出现它会被拒绝。action=card：不填 token，在对话里给用户出一张填写卡，用户填的 token 不经过你，直接存进网关，存好后会告诉你结果。要用户给 token 时优先出卡，并告诉用户别把 token 贴在对话里。用户要填、要换 token，或者别的工具说连接器没填、已过期时出卡；快到期了不出卡。只为这台电脑登录的人自己在 Muse 里的对话存 token 或出卡。不要在回复里复述 token。
+只为当前登录的本人保存已主动提供的连接器 token。nexus 指消耗，drama-shell 指剧壳，jubian 指剧变账号，jubian-billing 指剧变对账，后者限主人并须填剧变用户 ID。网关会测试并保存令牌，返回状态和尾号。不要在回复里复述 token。请用户到个人空间打开连接器网页更新令牌，不要让用户在对话里粘贴 token。只有本人已经主动提供并明确要求保存时，才能用 muse_connector_token 的 save。提醒一次原文已发给模型提供方并留在日志中，必要时更换令牌。
 
 ```json
 {
@@ -508,10 +679,9 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
   "properties": {
     "action": {
       "type": "string",
-      "description": "save 存用户发来的 token；card 给用户出填写卡。",
+      "description": "save 保存本人已主动提供的 token。",
       "enum": [
-        "save",
-        "card"
+        "save"
       ]
     },
     "connector": {
@@ -526,11 +696,11 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
     },
     "token": {
       "type": "string",
-      "description": "save 时必填：用户发来的 token，原样照抄。card 不填。"
+      "description": "保存所需的原始 token。不要在对话里索要。"
     },
     "user": {
       "type": "integer",
-      "description": "剧变用户 ID，1 到 2147483647；只有 jubian-billing 的 save 要填。"
+      "description": "剧变用户 ID，1 到 2147483647，仅 jubian-billing 需要。"
     }
   },
   "required": [
@@ -541,6 +711,58 @@ Source: [`packages/host/muse-account/src/connector-tools.ts`](../packages/host/m
 ```
 
 Source: [`packages/host/muse-account/src/connector-token-tool.ts`](../packages/host/muse-account/src/connector-token-tool.ts)
+
+### `muse_console_change`
+
+根据 muse_console_read 返回的 abilities 修改剧本、选题储备、采集设置、意见或提交知识建议。遵守当前账号权限。本机敏感操作会显示一次确认，取消、过期或拒绝后不提交。只按实际回执汇报。结果不确定时先查询原记录，不得自动重复提交。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "do": {
+      "type": "string",
+      "description": "能力清单里 kind 是 change 的名字，如 feedback.handle、scripts.finalize。"
+    },
+    "args": {
+      "type": "object",
+      "description": "这一项要的参数，比如 {id, status, reply}。",
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "do"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/console-tools.ts`](../packages/host/muse-account/src/console-tools.ts)
+
+### `muse_console_read`
+
+查询当前账号可见的剧本、数据榜、公司知识、用量、生成记录、反馈、人员、连接器、设备和服务状态。do 填 abilities 查看本轮可用操作和参数。用普通会话正文、表格或工作区文件呈现结果。金额单位为分。非本人或来源不明的会话只可查选题与剧本的限定内容。写入使用 muse_console_change。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "do": {
+      "type": "string",
+      "description": "abilities 或清单中的查询名，如 usage.person、scripts.read、data.boards。"
+    },
+    "args": {
+      "type": "object",
+      "description": "所选查询的参数。",
+      "additionalProperties": true
+    }
+  },
+  "required": [
+    "do"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/console-tools.ts`](../packages/host/muse-account/src/console-tools.ts)
 
 ### `muse_feedback_download`
 
@@ -634,7 +856,265 @@ Submit a product problem or suggestion to the Muse feedback inbox when the user 
 
 Source: [`packages/host/muse-account/src/feedback-tools.ts`](../packages/host/muse-account/src/feedback-tools.ts)
 
-Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform's whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station's whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama's daily Douyin topic play counts, the fifth reads one drama's Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; these tools never receive a token, and no result contains one. drama_shell_upload, deferred under the same setting, creates a drama under the person's 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes. With connectorTokenSave, muse_connector_token is deferred too: it stores a token that the signed-in person typed in their own Muse conversation in the named connector (the 剧变 account token goes to this computer's credential store, which copies it to the gateway), answers the gateway's test result with the token's last four characters, records muse-account/connector-token-masked so that later requests carry a placeholder instead of the token, and refuses another tool call whose arguments carry it. Its card action shows the person a fill-in card in the conversation instead: the token typed there reaches the account Host without passing through the model, the save records muse-account/connector-card, and the next model step starts with a notice naming the saved connectors.
+### `muse_kb`
+
+查询公司知识库的规则、剧目、文档和关系。do 填 search 按字找（q；source 只看一个来源；翻页时把上次回包的 docsNext 填进 doc_from、剧的 next 填进 cursor）；read 读一页正文（page 填 search 返回的 id；长文按回包的 more 填 from 接着读）；links 看公司图里的一个点和它的邻居（node 填点的 id，或用 q、kind 找点）。本人可按管理台权限读取。子代理或来源不明的请求只查全员可见的页面，不可用 links。提交知识建议请用 muse_console_change。带 notice 的页照它说的做；body 为空、带 exam 的是在考的剧，不要想办法绕过去。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "do": {
+      "type": "string",
+      "description": "search、read 或 links。",
+      "enum": [
+        "search",
+        "read",
+        "links"
+      ]
+    },
+    "q": {
+      "type": "string",
+      "description": "search、links：要找的字。"
+    },
+    "source": {
+      "type": "string",
+      "description": "search：只看一个来源，填回包 sources 里的 id。"
+    },
+    "cursor": {
+      "type": "string",
+      "description": "search：剧的下一页，填上次回包的 next。"
+    },
+    "doc_from": {
+      "type": "integer",
+      "description": "search：文档的下一页，填上次回包的 docsNext。"
+    },
+    "page": {
+      "type": "string",
+      "description": "read：页的 id，如 rule-platform、drama-12、doc-…。"
+    },
+    "from": {
+      "type": "integer",
+      "description": "read：长文从第几个字接着读，填上次回包的 more。"
+    },
+    "node": {
+      "type": "string",
+      "description": "links：点的 id，如 drama:12、doc-…。"
+    },
+    "kind": {
+      "type": "string",
+      "description": "links：只找一种点，如 page、drama、person。"
+    },
+    "limit": {
+      "type": "integer",
+      "description": "links：最多返回几个，默认 50，最多 200。"
+    }
+  },
+  "required": [
+    "do"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/knowledge-tool.ts`](../packages/host/muse-account/src/knowledge-tool.ts)
+
+### `muse_script_fetch`
+
+把剧本库里一本剧本的某一版整本取下来，存进当前工作区的 底子/<剧名>（剧本<编号>·第<版>版）/第N集.md，每集一个文件，正文原样。换梗、改编、精修拿底子用：先用 muse_console_read 的 scripts.list 找到剧本编号（可以按出处、平台、标签、上线平台、授权筛），再调这个工具。正文不进上下文，要读用读文件的工具。返回文件夹路径、集数、每集汉字数（最少、平均、最多）和总汉字数，以及交稿时 parent 该写的 {scriptId, version}。权限和网页一样：看不了的剧本取不了。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer",
+      "description": "剧本库里的剧本编号。"
+    },
+    "version": {
+      "type": "integer",
+      "description": "第几版；不填是当前版本。"
+    }
+  },
+  "required": [
+    "id"
+  ]
+}
+```
+
+Source: [`packages/host/muse-account/src/script-fetch.ts`](../packages/host/muse-account/src/script-fetch.ts)
+
+### `muse_script_hand_in`
+
+把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版，或定稿），用这台电脑上登录的 Muse 账号。正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；给已有剧本加一版（scriptId）来源、做法和上一版都沿用那本的，这时写了 parent 也不记。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？已核实的来源直接填。受众直接写受众（常用：熟龄女性·家庭婚姻、熟龄女性·长辈归来、熟龄男性·年代致富、全年龄·甜宠豪门、女频·古装宅斗，别的照实写），题材标签可以新建。规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。桌面端只允许本人在本机对话中交稿。普通交稿直接提交，定稿须本人在本机单次确认。取消、换号或结果不明时不要自动重交。结果会列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），先补核再交。有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 或 episode_files 会连文件的复核一起查）。几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "check": {
+      "type": "boolean",
+      "description": "true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。"
+    },
+    "title": {
+      "type": "string",
+      "description": "剧名，1–200 字，和交付的文件一致；交稿时必写，check 时不用。"
+    },
+    "source": {
+      "type": "string",
+      "description": "新剧本第一版、没有做法时写：douyin_video、hongguo_video、lvpaopao_video 视频转剧本，qimao_novel、fanqie_novel 小说转剧本，original 原创。",
+      "enum": [
+        "douyin_video",
+        "hongguo_video",
+        "lvpaopao_video",
+        "qimao_novel",
+        "fanqie_novel",
+        "original"
+      ]
+    },
+    "work": {
+      "type": "object",
+      "description": "转写和小说转剧本的原剧或原著：{workId, title?}，workId 是数据站编号，如 hongguo:123、fanqie:7276384138653862966。",
+      "additionalProperties": false,
+      "properties": {
+        "workId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "workId"
+      ]
+    },
+    "method": {
+      "type": "string",
+      "description": "在剧本库某份剧本上做的：swap 换梗、adapt 改编、refine 精修，别的做法直接写做法名（最多 20 字）。"
+    },
+    "parent": {
+      "type": "object",
+      "description": "写了 method 时必写：在剧本库哪份的哪一版上做的，{scriptId, version}。",
+      "additionalProperties": false,
+      "properties": {
+        "scriptId": {
+          "type": "integer"
+        },
+        "version": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scriptId",
+        "version"
+      ]
+    },
+    "episodes": {
+      "type": "array",
+      "description": "按集的 Markdown 源稿，路径相对当前工作目录；交稿时必写（整部按集号命名的，可以用 episode_files 代替），check 时不用。",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "order": {
+            "type": "integer",
+            "description": "第几集，从 1 起。"
+          },
+          "file": {
+            "type": "string",
+            "description": "这一集的 Markdown 文件。"
+          },
+          "title": {
+            "type": "string",
+            "description": "这一集的集名；不写就是「第 N 集」。"
+          }
+        },
+        "required": [
+          "order",
+          "file"
+        ]
+      }
+    },
+    "episode_files": {
+      "type": "object",
+      "description": "整部是按集号命名的文件时，不用逐集写 episodes（二选一）：{dir, pattern, from, to}。dir 是目录（相对当前工作目录），pattern 是文件名，{n} 换成集号（{nn}、{nnn} 补零成两位、三位），from 到 to 是集号范围，如 {dir:\"稿\", pattern:\"第{n}集.md\", from:1, to:50}。集名都是「第 N 集」；要写集名就用 episodes。目录只写这一次，写对。",
+      "additionalProperties": false,
+      "properties": {
+        "dir": {
+          "type": "string"
+        },
+        "pattern": {
+          "type": "string"
+        },
+        "from": {
+          "type": "integer"
+        },
+        "to": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "dir",
+        "pattern",
+        "from",
+        "to"
+      ]
+    },
+    "bot": {
+      "type": "string",
+      "description": "制作这份稿件的助手名称，沿用已有署名。"
+    },
+    "allowedBy": {
+      "type": "string",
+      "description": "带着提醒交时写：在对话里明说可以交的人（主编、派活的人或用户的名字）；没有提醒不用写。写稿的自己不能替主编点头。"
+    },
+    "scriptId": {
+      "type": "integer",
+      "description": "给剧本库里已有的这本加一版时写它的编号；新剧本不写。"
+    },
+    "final": {
+      "type": "boolean",
+      "description": "定稿：整部写完、每一集都整文件复核过，或用户说了定稿才写 true；定稿以后剧本被锁住，不能再加版本；默认待查。"
+    },
+    "scope": {
+      "type": "string",
+      "description": "whole 整部（默认）；episodes 只交了一部分集。",
+      "enum": [
+        "whole",
+        "episodes"
+      ]
+    },
+    "tags": {
+      "type": "object",
+      "description": "{audience?, genre?, custom?}：受众、题材、自定义标签，每类最多 12 个，每个最多 20 字、不带逗号，可以新建。受众直接写，常用的有熟龄女性·家庭婚姻、熟龄女性·长辈归来、熟龄男性·年代致富、全年龄·甜宠豪门、女频·古装宅斗。人在网页上改过的那一类交稿不会动它。",
+      "additionalProperties": false,
+      "properties": {
+        "audience": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "genre": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "custom": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
+```
+
+Source: [`packages/host/muse-account/src/script-hand-in.ts`](../packages/host/muse-account/src/script-hand-in.ts)
+
+Muse Desktop keeps feedback submission and personal receipt queries resident. Other tools load on demand. Attachment downloads use existing inbox permissions. With consoleTools, ask muse_console_read for abilities in the current turn. Use muse_console_change for permitted changes and muse_script_fetch or muse_script_hand_in for script files. On Desktop, muse_console_change and muse_script_hand_in register with allowAsks for one-time confirmation of sensitive changes and final scripts. With knowledgeTool, muse_kb searches and reads company knowledge under the same account. With generationTools and assetCard, muse_asset_manifest reads or edits local assets and selects versions. muse_asset_generate submits paid image jobs under the spending policy. douyin_download queues videos on the data station and returns public storage addresses. With dataStation, data_station_rank returns a summary and ranked works for a platform and date range. Saved rankings can still display as text. The other station tools search the full collection, requeue Hongguo transcription, read Douyin trends and clips, save audience summaries and read the ADX board. Clip comments omit author names. data_station_novel saves verified Fanqie or Qimao text locally, starting a station download if needed. Its result omits the text. With connectors, the gateway attaches saved tokens to ad spend and 剧壳 script requests and records calls. drama_shell_upload shows the drama, episodes and files for approval and uploads directly to 剧壳 storage. The folder record lets uploads resume without creating a duplicate drama. The tool never deletes files. Desktop uses Personal space or the web console for credentials. Keep tokens out of messages. Only separate profiles with connectorTokenSave set to own-session expose muse_connector_token. Its only action, save, masks the token in later requests and rejects reuse in other tool arguments. With jubianConsoleTokenRef configured, the 剧变 account token also enters the local credential store.
 
 <a id="deepseek-aidsh-plugin-manager"></a>
 

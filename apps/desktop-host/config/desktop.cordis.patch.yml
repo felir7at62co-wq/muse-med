@@ -267,7 +267,7 @@
         browserLoginViaWebsite: !!js process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'
         webSearch: true
         feedbackTools: true
-        # The console's own ability list, and two-step changes the person confirms on a card.
+        # The current account determines available reads and changes. The tool handles confirmation.
         consoleTools: true
         # The knowledge tool stays discoverable even when the console lacks a versioned company directory.
         knowledgeTool: true
@@ -349,10 +349,13 @@
         b: 0.75
         keywords:
           muse_feedback_download: [意见箱日志, 意见附件, 下载日志, 下载意见附件]
-          muse_console_read: [管理台, 网页管理台, 剧本库, 任务表, 我的任务, 项目和资产, 资产库, 我的用量, 用量管理, 额度, 生成记录, 意见箱, 处理意见, 连接器记录, 我的电脑, 服务器状态, 数据榜, 人员, 我在管理台能做什么]
+          muse_console_read: [管理台, 权限清单, 剧本库, 剧本对账, 候选剧目, 我的用量, 用量管理, 额度, 生成记录, 导出记录, 意见箱, 连接器状态, 连接器记录, 我的电脑, 服务器状态, 服务状态, 数据榜, 储备栏, ADX题材, 短剧创作者中心, 人员名单, 我在管理台能做什么]
+          muse_kb: [公司知识库, 查找知识, 阅读知识, 知识关联, 专业方法]
+          muse_asset_manifest: [本地资产清单, 剧本读到哪一集, 角色图版本, 选用参考图, 修改资产提示词, 人像编号]
+          muse_asset_generate: [生成资产图, 重做角色图, 批量生图, 生成场景图, 生成道具图]
           muse_script_hand_in: [交剧本, 交稿, 交到剧本库, 存进剧本库, 剧本入库, 交精修稿, 交换梗稿, 交改编稿]
           muse_script_fetch: [取剧本, 拿底子, 找底子, 剧本正文, 整本剧本, 下载剧本, 剧本库取稿, 换梗底子, 改编底子]
-          muse_console_change: [改管理台, 改剧本标签, 定稿, 认领剧本, 分派任务, 改任务, 撤回, 处理意见, 回复意见, 归档意见, 改额度, 删连接器]
+          muse_console_change: [改管理台, 改剧本标签, 保存剧本, 定稿, 撤回定稿, 认领剧本, 改派剧本, 放回剧本, 归档剧本, 处理意见, 回复意见, 归档意见, 知识库建议, 数据采集, 采集间隔, 指定抖音话题, 加入储备栏, 移出储备栏]
           jubian_find: [剧变剧本, 剧变项目, 剧变可认领剧本]
           jubian_project: [剧变建项目, 剧变项目回执, 剧变分享项目]
           jubian_manuscript: [剧变稿件, 剧变上传剧本]
@@ -416,7 +419,7 @@
           muse_skill_evolution: [技能进化, 技能学习, 经验复盘, 技能提案, 技能版本, 撤回技能]
           image_generate: [生图, 出图, 批量生图, 资产图, 海报, 角色图, 场景图, 道具图, 参考图]
           video_generate: [Muse 出视频, Muse 出片, 镜头重做, 视频项目出片]
-          video_project: [视频项目, 视频工作台, 镜头记录]
+          video_project: [视频项目, 镜头版本, 选用镜头, 镜头记录]
           video_upscale: [画质提升, 超分, 高清, 转高清, 放大视频]
           subtitle_erase: [字幕擦除, 去字幕, 擦字幕]
           generation_job: [生成进度, 生成记录, 任务状态, 我生成的, 出图结果]
@@ -436,7 +439,7 @@
             tools: [ask_user_question, muse_feedback_submit, muse_feedback_status, muse_feedback_download]
           - id: console
             title: 网页管理台
-            description: 用这个人自己的 Muse 登录读写网页管理台，权限跟他在网页上一样：剧本库、任务表和认领、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态。先问「我能做什么」；改东西会在卡片上问本人。
+            description: 用 muse_console_read 的 abilities 查本人可用操作。按权限查剧本库、候选剧目、用量、额度、生成记录、意见箱、连接器、数据榜、人员、电脑和服务状态，在会话里说明结果。管理台变更用 muse_console_change，按工具要求由本人确认，以回执为准。交稿、取稿用对应的剧本工具。
             tools: [muse_console_read, muse_console_change, muse_script_hand_in, muse_script_fetch]
           - id: workspace
             title: 文件与工作间
@@ -451,9 +454,9 @@
             description: 整理剧本、编写镜头脚本并对照来源证据。
             tools: [drama_project, drama_shot, 'manuscript_*', video_inspect]
           - id: assets
-            title: 本地项目角色参考
-            description: 按既有项目读取角色目录、检索候选并查看参考图。
-            tools: ['drama_character_*']
+            title: 本地项目资产与角色参考
+            description: 用 muse_asset_manifest 读写本地清单、查看和选用版本，用 muse_asset_generate 生成清单中的图片。人物参考库仅供检索和看图，候选图不自动成为生成素材。
+            tools: ['drama_character_*', muse_asset_manifest, muse_asset_generate]
           - id: editing-delivery
             title: 剪辑配乐与交付
             description: 导出 Word 剧本、处理 Office 文档、创建剪映草稿、查找草稿目录、匹配配乐与整理成片。
@@ -464,7 +467,7 @@
             tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
             title: 技能、公司知识库与项目资料
-            description: 按当前权限查公司知识库和方法依据，管理技能与版本，读取已连接的 MCP 资源与项目资料。
+            description: 用 muse_kb 按本人权限查阅公司知识与关联资料。用 skill_catalog 查技能，muse_skill_evolution 管理技能版本。可读取已连接的 MCP 资源与项目资料。
             tools: [muse_kb, source_recover, skill_catalog, read_mcp_resource, list_mcp_resources, list_mcp_resource_templates, muse_skill_evolution]
           - id: coordination
             title: 子任务与跟进

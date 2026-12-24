@@ -20,8 +20,8 @@ declare module '@deepseek-ai/dsh-llm' {
 }
 
 /** The line a batch's first notice ends with when it made a character; taking it up is the agent's and the person's choice. */
-export const FUSION_HINT = '主角想更出彩，可以从资产库挑一张公司项目里做出来的好图当参考，融图改一版（做法见 protagonist-asset-sheet）；不需要就跳过。'
-/** Characters of an asset's prompt a notice quotes; the card file holds the whole prompt. */
+export const FUSION_HINT = '如需调整主角造型，可在 muse_asset_manifest 的 files 中指定项目内的定妆图和造型参考图，保留现有版本。'
+/** Characters of an asset's prompt a notice quotes; the manifest file holds the whole prompt. */
 const PROMPT_SHOWN = 60
 const WORDS: Readonly<Record<AssetCategory, string>> = { character: '角色', scene: '场景', prop: '道具', poster: '海报' }
 
@@ -29,14 +29,14 @@ const yuan = (fen: number): string => `¥${(fen / 100).toFixed(2)}`
 
 /**
  * The money question's text for a batch.
- * @param title - The drama's title, when the card has one.
+ * @param title - The drama's title, when the manifest has one.
  * @param count - Images asked for.
  * @param fen - What the first round costs; null when the gateway gave no price.
  * @param redos - Times each image may be made again without another question.
  * @returns The sentence, with the most the batch can cost when images may be made again.
  */
-export function batchCardText(title: string | undefined, count: number, fen: number | null, redos: number): string {
-  const head = `资产卡生图${title === undefined ? '' : `「${title}」`}，共 ${count} 张`
+export function batchApprovalText(title: string | undefined, count: number, fen: number | null, redos: number): string {
+  const head = `资产清单生图${title === undefined ? '' : `「${title}」`}，共 ${count} 张`
   if (redos === 0) return `${head}，报价 ${fen === null ? '未定价' : yuan(fen)}。`
   return `${head}，首轮 ${fen === null ? '未定价' : yuan(fen)}。出完 Muse 自己看，不行的会重出（每张最多 ${redos} 次），`
     + `算上重出最多 ${fen === null ? '未定价' : yuan(fen * (1 + redos))}。`
@@ -81,7 +81,7 @@ function redoneIn(batch: AssetBatch, item: AssetItem, except?: string): number {
 
 /**
  * Why making these assets again is not covered by what the person agreed to for a batch.
- * @param card - The saved card.
+ * @param card - The saved manifest.
  * @param batch - The batch they were made in.
  * @param again - Each asset to make again with its price now, in fen.
  * @param redos - Times each asset may be made again.
@@ -110,7 +110,7 @@ export interface AssetBatchNotice {
 /**
  * The notice of a batch whose images have all ended: each new image with where it is and what it was to show, for the agent to
  * look at, how to make one again, and what was not made.
- * @param card - The saved card.
+ * @param card - The saved manifest.
  * @param batch - The batch.
  * @param redos - Times each asset may be made again without another question.
  * @returns The notice, or nothing while an image of the batch is being made or when there is nothing new to tell.
@@ -135,7 +135,7 @@ export function batchNotice(card: AssetCard, batch: AssetBatch, redos: number): 
     return times === redos ? '' : times === 0 ? '（重出次数用完了）' : `（还能重出 ${times} 次）`
   }
   const text = [
-    `资产卡${card.title === undefined ? '' : `「${card.title}」`}这批图出完了（批次号 ${batch.request_id}）：`
+    `资产清单${card.title === undefined ? '' : `「${card.title}」`}这批图出完了（批次号 ${batch.request_id}）：`
       + `${made.length} 张出好${missing.length === 0 ? '' : `，${missing.length} 张没出成`}，这批到现在花了 ${yuan(batchFen(card, batch))}。`,
     ...(made.length === 0 ? [] : [
       '出好的图要你自己看过再给用户：用 read_image 看保存的文件，图多时一次看十来张、记下结论再看下一组，也可以分给子代理看。看什么见 muse-asset-design；完整提示词在 assets/asset-card.json。',
@@ -144,7 +144,7 @@ export function batchNotice(card: AssetCard, batch: AssetBatch, redos: number): 
     ...(missing.length === 0 ? [] : ['没出成的（没扣钱）：',
       ...missing.map(row => `- ${row.item.name}（${row.item.id}）：${row.last.reason ?? '没出成'}`)]),
     ...(redos === 0 || batch.limit_fen === null ? [] : [
-      `哪张不行，先用 muse_asset_card 改它的提示词，再调 muse_asset_generate：ids 写要重出的、redo_of_batch 写 ${batch.request_id}、request_id 换个新的。`
+      `哪张不行，先用 muse_asset_manifest 改它的提示词，再调 muse_asset_generate：ids 写要重出的、redo_of_batch 写 ${batch.request_id}、request_id 换个新的。`
         + `每张最多重出 ${redos} 次，在用户同意过的 ${yuan(batch.limit_fen)} 内不用再问。`,
     ]),
     '看完、该重出的重出完，再把结果告诉用户，只说需要用户拿主意的。',

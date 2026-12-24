@@ -78,7 +78,6 @@ export const CREATION_TOOL_NAMES: readonly string[] = [
   'qimao_search',
   'read',
   'send_file',
-  'show_view',
   'source_report',
   'source_snapshot',
   'read_image',

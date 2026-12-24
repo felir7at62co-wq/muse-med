@@ -9,6 +9,8 @@ English | [中文](guide.zh.md)
 
 ## Change
 
+This applies only to separate profiles that still run DS Bot. Muse Desktop now uses workspace conversations. See the [desktop console migration guide](../muse-native-console/guide.md).
+
 Desktop used to let one Bot hold several open conversations at once. The Bot's details page listed them, **新建会话** opened another, and a Bot could work in one while you read another. The same Bot therefore split its memory of the work across parallel parts.
 
 Now each Bot has one continuous conversation. The details page lists no parallel sessions and offers no **新建会话** button. When a chat grows past its context line, the Bot rolls over to a fresh part on its own and keeps the earlier parts as history in the same conversation. Work that used to go to a second open conversation belongs to a background task: sending a message to a busy Bot moves the running work to a background task, and the Bot starts the new message in the foreground.

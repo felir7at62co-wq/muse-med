@@ -186,11 +186,13 @@ export async function answerMuse(ctx,name,body,params=new URLSearchParams()){
    const ability=find(body?.ability);
    if(ability.kind!=='change')throw fail('invalid');
    const plan=await ability.plan(ctx,body);
+   // A different node may have served discovery. Attest only a library-only plan created here.
+   const detachedClaim=ability.detachedClaim===true&&plan.do===ability.name&&plan.basis?.detachedClaim===true;
    const token=ctx.plans.put(ctx.me.id,plan);
    // `ownerOnly` marks a change only the person may make: a schedule may not do it, because the approval card cannot
    // be shown where nobody is watching.
    return {status:200,value:{state:'prepared',token,ability:ability.name,card:plan.card,expiresInMs:TTL_MS,
-    ...plan.ownerOnly===true?{ownerOnly:true}:{}}};
+    ...detachedClaim?{detachedClaim:true}:{},...plan.ownerOnly===true?{ownerOnly:true}:{}}};
   }
   if(name==='muse/commit'){
    if(typeof body?.token!=='string'||!body.token)throw fail('invalid');

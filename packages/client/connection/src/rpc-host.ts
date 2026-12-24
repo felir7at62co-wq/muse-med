@@ -70,6 +70,13 @@ declare module '@deepseek-ai/cordis' {
 export class HostConnectionService extends Service implements HostConnectionHandle {
   /** The Peer every authenticated browser connection shares. */
   readonly browserPeer: PeerScope
+  private nativePeer: Peer | undefined
+
+  /** The shell's process-local Peer, distinct from every browser and API operator. */
+  get desktopPeer(): PeerScope | undefined {
+    return this.nativePeer
+  }
+
   private readonly peers = new Map<PeerId, PeerRecord>()
   private readonly owner: Context
   private disposed = false
@@ -95,6 +102,7 @@ export class HostConnectionService extends Service implements HostConnectionHand
     ctx.effect(() => async () => {
       this.disposed = true
       const peers = [this.browserPeer, ...Array.from(this.peers.values(), record => record.peer)]
+      if (this.nativePeer !== undefined) peers.push(this.nativePeer)
       this.peers.clear()
       await Promise.all(peers.map(peer => peer.dispose()))
     }, 'client-connection: Peer scopes')
@@ -130,6 +138,10 @@ export class HostConnectionService extends Service implements HostConnectionHand
     if (!this.isTrusted(request)) return { rejection: 403 }
     if (this.disposed) return { rejection: 401 }
     const secure = this.owner.get('webServer')?.protocol === 'https:'
+    if (this.nativePeer !== undefined && !this.nativePeer.signal.aborted
+      && this.browserAuth.authenticateDesktop(request, secure) === this.nativePeer.id) {
+      return { peer: this.nativePeer }
+    }
     if (this.browserAuth.isAuthenticated(request, secure)) return { peer: this.browserPeer }
     const id = this.browserAuth.authenticateApi(request, secure)
     const record = id === undefined ? undefined : this.peers.get(id)
@@ -191,7 +203,20 @@ export class HostConnectionService extends Service implements HostConnectionHand
    * Authenticate an index request; native TLS listeners mint Secure cookies.
    */
   authorizeIndex(request: ConnectionIndexRequest, response: ConnectionIndexResponse): boolean {
-    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:')
+    const desktop = this.nativePeer
+    return this.browserAuth.authorizeIndex(request, response, this.ctx.get('webServer')?.protocol === 'https:',
+      desktop !== undefined && !desktop.signal.aborted ? desktop.id : undefined)
+  }
+
+  /**
+   * Reserve a single private Peer for this Host's native shell.
+   * @param baseUrl - clean loopback application URL.
+   * @returns single-use URL for the Desktop IPC handshake.
+   */
+  authenticatedDesktopUrl(baseUrl: string): string {
+    if (this.nativePeer !== undefined || this.disposed) throw new Error('connection: native shell launch unavailable')
+    this.nativePeer = new Peer(this.owner, { principal: { kind: 'owner' } })
+    return this.browserAuth.desktopUrl(baseUrl, this.nativePeer.id)
   }
 
   /** Add this process's launch token to the clean application URL. */

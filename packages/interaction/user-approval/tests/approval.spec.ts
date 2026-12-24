@@ -47,6 +47,67 @@ function requestOf(agent: Agent, overrides: Partial<ApprovalRequest> = {}): Appr
   return { agent, toolName: 'echo', ...overrides }
 }
 
+describe('local Desktop decisions', () => {
+  it('never asks a Host listener to substitute for absent or disconnected Desktop approvals', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent(ctx)
+    const listener = vi.fn(async (): Promise<ApprovalOutcome> => 'allowed-once')
+    ctx.on('approval/request', listener, { prepend: true })
+    const request = requestOf(agent, { desktopOnly: true })
+    await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
+    const forward = vi.fn<Context['desktopApproval']>()
+      .mockRejectedValueOnce(new Error('Desktop disconnected'))
+      .mockResolvedValueOnce('unrecognized')
+      .mockResolvedValueOnce('rejected')
+    const remove = ctx.provide('desktopApproval', forward)
+    await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
+    await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
+    await expect(ctx.approval.request(request)).resolves.toBe('rejected')
+    await remove()
+    await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
+    expect(listener).not.toHaveBeenCalled()
+    expect(appended.filter(event => event.type === 'approval/decided').map(event => event.data.outcome))
+      .toEqual(['unavailable', 'unavailable', 'unavailable', 'rejected', 'unavailable'])
+    await expect(ctx.approval.request(requestOf(agent))).resolves.toBe('allowed-once')
+    expect(listener).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps policy and registration checks and forwards only a named payment or plain ask under never', async () => {
+    const ctx = await context()
+    await ctx.plugin(ApprovalService, { policy: 'never' })
+    const { agent } = fakeAgent(ctx)
+    const forward = vi.fn<Context['desktopApproval']>().mockResolvedValue('allowed-once')
+    ctx.provide('desktopApproval', forward)
+    const request = requestOf(agent, { desktopOnly: true, callId: ToolCallId('only-here') })
+    await expect(ctx.approval.request(request)).resolves.toBe('rejected')
+    await expect(ctx.approval.requestMoney(request)).rejects.toThrow(/allowMoneyAsks/)
+    await expect(ctx.approval.requestAsk(request)).rejects.toThrow(/allowAsks/)
+    expect(forward).not.toHaveBeenCalled()
+    ctx.approval.allowMoneyAsks(request.toolName)
+    ctx.approval.allowAsks(request.toolName)
+    await expect(ctx.approval.requestMoney(request)).resolves.toBe('allowed-once')
+    await expect(ctx.approval.requestAsk(request)).resolves.toBe('allowed-once')
+    expect(forward.mock.calls[0]![0]).toMatchObject({ desktopOnly: true, money: true, callId: 'only-here' })
+    expect(forward.mock.calls[1]![0]).toMatchObject({ desktopOnly: true, callId: 'only-here' })
+    expect(forward.mock.calls[1]![0]).not.toHaveProperty('money')
+  })
+
+  it('discards a Desktop answer that arrives after cancellation', async () => {
+    const ctx = await mounted()
+    const { agent, appended } = fakeAgent(ctx)
+    const stop = new AbortController()
+    const reply = Promise.withResolvers<ApprovalOutcome>()
+    const sent = Promise.withResolvers<undefined>()
+    ctx.provide('desktopApproval', () => { sent.resolve(undefined); return reply.promise })
+    const pending = ctx.approval.request(requestOf(agent, { desktopOnly: true, signal: stop.signal }))
+    await sent.promise
+    stop.abort()
+    await expect(pending).resolves.toBe('cancelled')
+    reply.resolve('allowed-once')
+    expect(appended.filter(event => event.type === 'approval/decided').map(event => event.data.outcome)).toEqual(['cancelled'])
+  })
+})
+
 describe('ApprovalService.request', () => {
   it('throws before appending anything when no turn has ever opened (idle ask)', async () => {
     const ctx = await mounted()

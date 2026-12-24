@@ -78,7 +78,7 @@ it('tells the agent after a shot changes that the shot script in the working fol
   expect(await f.call({ action: 'update', kind: 'episode', id: E, rev: 1, fields: { title: '雨夜' } })).toEqual({ state: 'ok', value: { id: S, rev: 4 } })
 })
 
-it('reads projects, episodes and clip links for the cut card, and turns a refusal into a coded error with the gateway reason', async () => {
+it('reads projects, episodes and clip links, and turns a refusal into a coded error with the gateway reason', async () => {
   const videoProject = vi.fn(async (_method: string, path: string) => path.startsWith('episodes/')
     ? { status: 200, body: { episode_id: E, number: 3, shots: [], next_cursor: null } }
     : { status: 403, body: { code: 'forbidden', reason: '你不能改这个项目' } })
@@ -119,7 +119,7 @@ it('guides oversized episode reads to shot pages and passes the continuation cur
   expect(f.videoProject.mock.calls.at(-1)?.slice(0, 3)).toEqual(['GET', `episodes/${E}/shots?cursor=${cursor}&limit=3`, undefined])
 })
 
-it('reads every page for the cut card and falls back on a gateway without the shot route', async () => {
+it('reads every page and falls back on a gateway without the shot route', async () => {
   const cursor = `${E}.9.1`
   const second = { id: 'sh_1111111111111111' }
   const videoProject = vi.fn(async (_method: string, path: string) => ({

@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { Context } from '@deepseek-ai/cordis'
+import TypertGatewayService from '@deepseek-ai/dsh-api-gateway'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { createInboxStub, mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { agentPresetProjectionDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
@@ -16,6 +18,7 @@ import type {} from '@deepseek-ai/dsh-subagent'
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
+import { provideBrowserCredentials } from '../../gateway/tests/browser-credentials.ts'
 import { ApiSessionAgentController } from '../src/agent.ts'
 import { AgentResidency, type AgentResidencyPolicy } from '../src/agent-residency.ts'
 import SessionController from '../src/index.ts'
@@ -423,6 +426,65 @@ describe('Session Controller idle eviction configuration', () => {
     for (const maxIdleEvictionsPerSweep of [0, -1, 0.5]) {
       expect(() => SessionController.Config({ maxIdleEvictionsPerSweep })).toThrow()
     }
+  })
+
+  it('requires a fresh desktop admission after a genuine loop eviction and JSONL resume', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    const { ctx, root } = await host()
+    await ctx.plugin(TypertRegistry)
+    const adapter = new MockAdapter([textResponse('one'), textResponse('two'), textResponse('three')])
+    ctx.effect(() => ctx.llm.registerAdapter(['mock'], adapter))
+    const controller = await createSessionTestController(ctx, {
+      defaultModelSelection: () => ({ provider: 'mock', model: 'mock' }),
+      cwd: root,
+    })
+    provideBrowserCredentials(ctx)
+    await ctx.plugin(Connection)
+    const origin = 'http://127.0.0.1:4321'
+    const exchange = (url: string): string => {
+      const target = new URL(url)
+      let cookie: string | undefined
+      ctx.connection.authorizeIndex({
+        method: 'GET', url: target.pathname + target.search, headers: { host: target.host },
+      }, {
+        writeHead(_status, headers) { cookie = headers?.['set-cookie']?.split(';', 1)[0] },
+        end() {},
+      })
+      if (cookie === undefined) throw new Error('missing authentication')
+      return cookie
+    }
+    const native = exchange(ctx.connection.authenticatedDesktopUrl(origin))
+    const browser = exchange(ctx.connection.authenticatedUrl(origin))
+    await ctx.plugin(TypertGatewayService)
+    await mountAgentLoopTestHarness(ctx)
+    const { sessionId } = await controller.create({ cwd: root })
+    const seen: boolean[] = []
+    ctx.on('session/event', (session, event) => {
+      if (session.id === sessionId && event.type === 'assistant/message') {
+        seen.push(controller.isDesktopOwnerTurn(ctx.agents.get(sessionId)!))
+      }
+    })
+    const send = async (cookie: string, requestId: string) => {
+      const admission = ctx.connection.admit({ headers: { host: new URL(origin).host, cookie } })
+      if ('rejection' in admission) throw new Error('peer not admitted')
+      await ctx.typertGateway.invoke({ peer: admission.peer, namespace: 'session', method: 'prompt', args: { request: {
+        sessionId, requestId, mode: 'queue', content: [{ type: 'text', text: requestId }],
+      } } })
+      await ctx.agents.get(sessionId)!.whenIdle()
+    }
+    await send(native, 'first')
+    const gone = disposalOf(ctx, sessionId)
+    await vi.advanceTimersByTimeAsync(30 * 60_000)
+    await gone
+    expect(ctx.agents.get(sessionId)).toBeUndefined()
+    await send(native, 'first')
+    expect(adapter.requests).toHaveLength(1)
+    expect(controller.isDesktopOwnerTurn(ctx.agents.get(sessionId)!)).toBe(false)
+    await send(browser, 'browser')
+    await send(native, 'fresh')
+    expect(seen).toEqual([true, false, true])
+    expect(JSON.stringify(adapter.requests)).not.toContain(ctx.connection.desktopPeer!.id)
+    expect(JSON.stringify(adapter.requests)).not.toContain(native)
   })
 
   it('keeps the Session listed through the default idle sweep and resumes it once on the next prompt', async () => {

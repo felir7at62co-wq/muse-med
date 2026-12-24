@@ -4,7 +4,7 @@ import { queryObjects } from 'node:v8'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import WebSocket, { type RawData } from 'ws'
 import { Context, symbols } from '@deepseek-ai/cordis'
-import { apply as applyConnection, inject as connectionInject } from '@deepseek-ai/dsh-client-connection'
+import { apply as applyConnection, inject as connectionInject, type ConnectionRpcHandler, type HostConnectionHandle } from '@deepseek-ai/dsh-client-connection'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import type { AppReady } from '@deepseek-ai/dsh-cmdline'
@@ -344,6 +344,101 @@ afterEach(async () => {
 })
 
 describe('Typert Remote streams', () => {
+  it('confines desktop-only interactions to the current shell stream and leaves ordinary owner requests available', async () => {
+    const { ctx } = await setup(false)
+    const desktopPeer = peerFor(ctx, { kind: 'owner' })
+    const browserPeer = ownerPeer(ctx)
+    const source = new RemoteEventSourceProbe()
+    let result: ConnectionRpcHandler | undefined
+    ctx.provide('connection', {
+      desktopPeer, browserPeer,
+      rpc: { intercept(_channel, _matches, handler) { result = handler; return () => {} } },
+    } as HostConnectionHandle)
+    const unregister = ctx.effect(() => ctx.typertGateway.registerRemoteEvents(source.source, REMOTE_HOST))
+    const open = async (peer: PeerScope, signal = peer.signal) => {
+      const stream = (await ctx.typertGateway.wireStream.open(
+        '$events', { args: {} }, (async function* () {})(), peer, signal,
+      ))[Symbol.asyncIterator]()
+      const opening = await stream.next()
+      if (opening.done) throw new Error('missing stream')
+      const id: unknown = Reflect.get(opening.value as object, 'clientId')
+      if (typeof id !== 'string') throw new Error('missing client ID')
+      return { stream, id, peer }
+    }
+    const answer = async (client: Awaited<ReturnType<typeof open>>, eventId: string, caller = client.peer) => {
+      if (result === undefined) throw new Error('missing event result handler')
+      const payload = { args: { clientId: client.id, eventId, outcome: { kind: 'result', value: 'allowed-once' } } }
+      await expect(result('$events/result', payload, caller.signal, caller)).resolves.toMatchObject({ ok: caller === client.peer })
+    }
+    const read = async (client: Awaited<ReturnType<typeof open>>) => {
+      const received = await client.stream.next()
+      expect(received.value).toMatchObject({ type: 'waterfall', request: { desktopOnly: true } })
+      const eventId: unknown = Reflect.get(received.value as object, 'eventId')
+      if (typeof eventId !== 'string') throw new Error('missing event ID')
+      return eventId
+    }
+    const issue = (desktopOnly: boolean, signal?: AbortSignal, agent = 'agent-1') => {
+      const pending = pendingInvocation(ctx, signal, 'ship', agentId(agent))
+      if (desktopOnly) Object.assign(pending.dispatch.request, { desktopOnly: true })
+      source.push(pending.dispatch)
+      return pending
+    }
+    const web = await open(browserPeer)
+    await expect(issue(true).outcome).resolves.toEqual({ kind: 'next' })
+    const shell = await open(desktopPeer)
+    const restricted = issue(true)
+    const eventId = await read(shell)
+    await answer(web, eventId)
+    await answer(shell, eventId, browserPeer)
+    expect(restricted.resolve).not.toHaveBeenCalled()
+    await answer(shell, eventId)
+    await expect(restricted.outcome).resolves.toEqual({ kind: 'result', value: 'allowed-once' })
+
+    const disconnected = issue(true)
+    expect((await shell.stream.next()).value).toMatchObject({ type: 'waterfall', request: { desktopOnly: true } })
+    await shell.stream.return?.(undefined)
+    await expect(disconnected.outcome).resolves.toEqual({ kind: 'next' })
+    const carrier = new AbortController()
+    const old = await open(desktopPeer, carrier.signal)
+    const interrupted = issue(true)
+    const oldId = await read(old)
+    carrier.abort()
+    await expect(interrupted.outcome).resolves.toEqual({ kind: 'next' })
+    const next = await open(desktopPeer)
+    await old.stream.return?.(undefined)
+    const login = new AbortController()
+    const cancelled = issue(true, login.signal)
+    const previous = await read(next)
+    const failure = expect(cancelled.outcome).rejects.toThrow('login changed')
+    login.abort(new Error('login changed'))
+    await failure
+    expect((await next.stream.next()).value).toEqual({ type: 'cancel', eventId: previous })
+    const another = issue(true, undefined, 'agent-2')
+    const current = await read(next)
+    await answer(next, previous)
+    await answer(next, oldId)
+    await answer(next, eventId)
+    expect(another.resolve).not.toHaveBeenCalled()
+    await answer(next, current)
+    await expect(another.outcome).resolves.toEqual({ kind: 'result', value: 'allowed-once' })
+    const closed = issue(true)
+    await read(next)
+    await desktopPeer.dispose()
+    await expect(closed.outcome).resolves.toEqual({ kind: 'next' })
+    await next.stream.return?.(undefined)
+
+    const ordinary = issue(false)
+    const firstWebFrame: unknown = (await web.stream.next()).value
+    expect(firstWebFrame).toMatchObject({ type: 'waterfall', request: { prompt: 'ship' } })
+    expect(firstWebFrame).not.toHaveProperty('request.desktopOnly')
+    const ordinaryId: unknown = Reflect.get(firstWebFrame as object, 'eventId')
+    if (typeof ordinaryId !== 'string') throw new Error('missing ordinary request ID')
+    await answer(web, ordinaryId)
+    await expect(ordinary.outcome).resolves.toEqual({ kind: 'result', value: 'allowed-once' })
+    await web.stream.return?.(undefined)
+    await unregister()
+  })
+
   it.each(['in-process', 'websocket'] as const)('waits for a cancelled %s source read before allowing an update', async (carrier) => {
     const { ctx, service } = await setup(carrier === 'websocket')
     const started = Promise.withResolvers<undefined>()

@@ -54,7 +54,7 @@ description: Use when 读取制作剧本、分析受众定位与题材影视风�
 
 project_bible 的 style、visual_medium、aspect_ratio、video（model_id/platform_id/resolution）、delivery 与 episode_plan 分别保存。旧项目里的 initial_budget_cents 只是初建时的历史记录，不是收费上限。实际项目额度和已花/预留从 drama_project 结果的 budget 或 jubian_budget action=read 读取：source=project 时用户为该项目保存的额度就是上限；source=uncapped 表示没有保存项目预算，不设上限，由你按估算和实际费用判断并向用户说明。剧变视频提交前没有报价，estimated_cost_cny 是你按目录费率自算的估算，可能明显低于实际扣费；实际费用在任务生成后见 jubian_video 任务行的 real_cost。不要改 cordis.patch.yml 或 project_config.json 来设置额度。video 只记录当前目录验证的精确选择；工具不代替供应商能力检查，也不自动收费生成。不同生成分辨率和导出尺寸可以并存，不因导出较大就强制购买转高清；普通缩放须如实区分源分辨率与输出尺寸。
 
-额度不够时先核对已花、在途预留及所需总额度，再用 jubian_budget update 提出新总额度并真实回读。用户已明确该项目与新总金额就直接保存，不重复询问；没有明确额度授权时，工具会自己向用户发一张固定确认卡，用户点「同意」才保存。不要自己用 ask_user_question 起草预算卡，那不算授权。普通聊天金额应明确项目ID，或使用当前真实项目根目录的会话；较宽工作区内未指明项目的“预算5000”不能套给任意项目。update 的 project_dir 必须绑定同一 script_id，limit_cny 是新总额度而非追加金额，expected_revision 原样取 read 结果。版本冲突先重读，再用同一仍有效授权金额提交；用户在卡上不同意就不改，不换个说法再问。设置页的“项目实际预算”与工具读写同一 authorization.json，保存后下一次计费立即生效，无需重启。保留已有花费、在途预留及历史估算；不能通过清账或新建项目规避额度。
+额度不够时先核对已花、在途预留及所需总额度，再用 jubian_budget update 提出新总额度并真实回读。用户已明确该项目与新总金额就直接保存，不重复询问；没有明确额度授权时，由 jubian_budget 发起原生确认，展示项目、拟议总额度、已结算和在途金额，本人选择「同意」才保存。自行使用 ask_user_question 询问不能代替工具的预算授权。普通聊天金额应明确项目ID，或使用当前真实项目根目录的会话；较宽工作区内未指明项目的“预算5000”不能套给任意项目。update 的 project_dir 必须绑定同一 script_id，limit_cny 是新总额度而非追加金额，expected_revision 原样取 read 结果。版本冲突先重读，再用同一仍有效授权金额提交；拒绝或未确认就不改，不换个说法再问。设置页「短剧 → 项目实际预算」与工具读写同一 authorization.json，保存后下一次计费立即生效，无需重启。用 jubian_budget read 核对保存后的总额度。保留已有花费、在途预留及历史估算；不能通过清账或新建项目规避额度。
 
 需要看账户还有多少钱时用 `jubian_budget action=funds`：剧变余额和 Muse 额度只供你和用户参考，不是关卡；剧变视频提交前没有报价，估算可能远低于实际扣费，任务生成后以任务行 `real_cost` 为准。
 

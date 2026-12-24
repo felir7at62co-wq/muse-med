@@ -309,6 +309,18 @@ export type MuseAccountStatus =
     readonly computersUrl?: string
   }
 
+/** Computers bound to the signed-in account, including offline installations. */
+export type MuseAccountComputers = {
+  readonly devices: ReadonlyArray<{
+    readonly id: string
+    readonly name: string
+    readonly platform: string
+    /** Gateway connection time in Unix milliseconds, or null for a legacy binding. */
+    readonly lastSeenAt: number | null
+    readonly state: 'online' | 'offline'
+  }>
+}
+
 /** User-entered credentials delivered only through the authenticated Remote call. */
 export interface MuseAccountLoginRequest {
   readonly username: string
@@ -698,6 +710,7 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-feedback/request-conflict': {}
     'muse-feedback/not-found': {}
     'muse-account/invalid-input': {}
+    'muse-account/not-owner': {}
     'muse-account/invalid-credentials': {}
     'muse-account/rate-limited': {}
     'muse-account/registration-disabled': {}
@@ -1258,23 +1271,6 @@ export interface MuseConnectorCard {
 export interface MuseConnectorCardView {
   readonly cards: Readonly<Record<string, MuseConnectorCard>>
 }
-
-/**
- * Why a token from a fill-in card was not saved. `unknown-card`: the Session shows no such card; `not-owner`: another
- * person using this Muse through desktop access sent the save, which would use the signed-in person's login; `invalid-token` and
- * `invalid-user`: the input was refused before any request; `owner-only`: only the owner may save a 剧变对账令牌;
- * `local-store-failed`: this computer's credential store failed; `sign-in-required`: this computer is not signed in to
- * Muse; `rate-limited`: too many saves in a minute; `not-configured`: the gateway does not offer this connector;
- * `uncertain`: the gateway's answer was lost or unreadable, so the token may be saved; `unavailable`: any other failure.
- */
-export type MuseConnectorCardFailure =
-  | 'unknown-card' | 'not-owner' | 'invalid-token' | 'invalid-user' | 'owner-only' | 'local-store-failed' | 'sign-in-required'
-  | 'rate-limited' | 'not-configured' | 'uncertain' | 'unavailable'
-
-/** What saving a token from a fill-in card did: the card as it now reads, or why nothing was saved. */
-export type MuseConnectorCardResult =
-  | { readonly status: 'saved'; readonly card: MuseConnectorCard }
-  | { readonly status: 'not-saved'; readonly code: MuseConnectorCardFailure; readonly reason?: string | undefined }
 
 /** The signed-in person's money in fen, from the account gateway's money ledger (`GET /api/muse/credit/me`). */
 export interface MuseCreditMe {

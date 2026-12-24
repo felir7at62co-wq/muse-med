@@ -27,15 +27,6 @@
       "path": "../ui-slots"
     },
     {
-      "path": "../../host/muse-account/tsconfig.host.json"
-    },
-    {
-      "path": "../../api/remotes/tsconfig.client.json"
-    },
-    {
-      "path": "../store"
-    },
-    {
       "path": "../ui-layout"
     },
     {
@@ -45,19 +36,10 @@
       "path": "../ui-workspace"
     },
     {
-      "path": "../resources"
-    },
-    {
-      "path": "../../core/session"
-    },
-    {
       "path": "../../api/workspace-controller/tsconfig.client.json"
     },
     {
       "path": "../ui-tool"
-    },
-    {
-      "path": "../ui-conversation/tsconfig.client.json"
     }
   ]
 }

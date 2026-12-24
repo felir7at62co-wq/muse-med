@@ -29,7 +29,7 @@ Compose this service when sensitive tool actions should pause for a human or mac
 
 ### Composing answerers
 
-Answerers are `approval/request` waterfall listeners: return an outcome to answer for an owned agent, or call `next()` to delegate. Agent-scoped listeners receive only that agent's requests, and a deployment composes one terminal answerer — sibling listener order is not a policy-priority mechanism. Without a terminal answerer, requests resolve `unavailable` and fail closed; the service itself never prompts a human.
+Ordinary approval answerers are `approval/request` waterfall listeners: return an outcome to answer for an owned agent, or call `next()` to delegate. Agent-scoped listeners receive only that agent's requests, and a deployment composes one terminal answerer — sibling listener order is not a policy-priority mechanism. Without a terminal answerer, requests resolve `unavailable` and fail closed; the service itself never prompts a human.
 
 ### Setting the policy
 
@@ -52,13 +52,15 @@ The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-a
 
 `request(req)` names the agent, tool, optional call id and reason, and an abort signal. Optional `displayReason` supplies localized presentation text without changing the logged reason. It requires an open turn: an idle or between-turn caller throws before auditing anything. Aborting withdraws the question — the request settles `cancelled` and a late answer is discarded. A failure that prevents either audit append from committing rejects instead of returning an unlogged decision.
 
+Set `desktopOnly: true` on `request`, `requestAsk` or `requestMoney` to require a response from the local Desktop connection. User Approval defines the internal `ctx.desktopApproval` callback contract and validates its answer. [API Remotes](../../api/remotes/README.md) provides the callback and forwards the request directly to the Gateway, bypassing ordinary Host listeners. A missing transport or Desktop connection yields `unavailable`. Session policy and tool registration checks still apply. Omit the flag for ordinary dispatch.
+
 ### Spending money
 
 `allowMoneyAsks(toolName)` names a tool whose requests may spend money and returns the disposer for that registration. `requestMoney(req)` then asks for such a tool under every policy: `never` does not reject it, and the request reaches the answerers with `money: true` so an answerer that serves anyone but the account owner can decline it. A tool that was not named throws, `request()` throws on a request that already carries `money`, and a model argument, Bot setting or policy switch cannot add a name, so the one exception to `never` is declared by the code that owns the tool. Everything else about the ask is as for `request`.
 
 ### Asking under `never`
 
-`allowAsks(toolName)` names a tool whose plain requests are asked under every policy and returns the disposer for that registration. `requestAsk(req)` then asks for such a tool even under `never`, which would reject `request()`. The request is not marked: any answerer may settle it, and it is audited as an ordinary ask. A tool that was not named throws, and so does a request that carries `money`. A name held by `allowMoneyAsks` does not open `requestAsk`, nor the other way round. A host names only a tool whose requests a person must confirm even when approval prompts are otherwise off, such as a deletion on the web.
+`allowAsks(toolName)` registers a tool and returns its disposer. `requestAsk(req)` lets a registered tool ask under `never`, for example to confirm deletion on the web. The request uses ordinary auditing and carries no `money` flag. The call throws if the tool is unregistered or the request already carries `money`. Registrations for `allowAsks` and `allowMoneyAsks` are independent.
 
 ### What the model and user see
 
@@ -83,7 +85,7 @@ The observable behavior is covered in [Use this package](#use-this-package); thi
 
 ### Dispatch
 
-`decide()` races the answerer waterfall against the request signal and contains every answerer failure: a throwing listener fails the question closed to `unavailable`, and a rogue non-vocabulary return is normalized to `unavailable`. The `never` policy is enforced inside the service before waterfall dispatch, so a listener registered later with `prepend` cannot bypass the deterministic rejection. The request must be turn-enclosed because the turn is the durable log's commit/replay boundary — a bare event between turns is indistinguishable from a crash tail.
+`decide()` applies session policy before dispatch, then waits for an answer or cancellation. An exception or unrecognized outcome yields `unavailable`. A prepended listener cannot override `never`. Requests require an open turn so the audit pair survives Session recovery.
 
 ### Policy and the runtime-context snapshot
 

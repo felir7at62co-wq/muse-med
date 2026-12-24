@@ -39,14 +39,26 @@ export const inject = ['typertGateway']
 
 /** Host plugin body registering this application's selected Cordis event source. */
 export function apply(ctx: Context): void {
+  const source = remoteEventSource(ctx)
   ctx.effect(
-    () => ctx.typertGateway.registerRemoteEvents(remoteEventSource(ctx), { home: homedir() }),
+    () => ctx.typertGateway.registerRemoteEvents(source, { home: homedir() }),
     'api-remotes: forwarded Cordis event source',
   )
 }
 
 /** Create the sole queue and listener set consumed by the registered Gateway. */
 function remoteEventSource(ctx: Context): TypertRemoteEventSource {
+  // The Gateway multiplexes all clients over one Host source. During teardown or a
+  // source overlap there is no unambiguous route for a privileged approval.
+  const sources = new Set<RemoteEventQueue>()
+  const forward: Context['desktopApproval'] = async (request) => {
+    const queue = sources.values().next().value
+    if (queue === undefined || sources.size !== 1) return 'unavailable'
+    const { agent } = request
+    return await forwardWaterfall(queue, 'approval/request', { ...request, desktopOnly: true },
+      { value: agent.ctx, subject: agent, agentId: agent.id }, () => 'unavailable')
+  }
+  ctx.effect(() => ctx.provide('desktopApproval', forward), 'api-remotes: local Desktop approval transport')
   return (signal) => {
     const queue = new RemoteEventQueue()
     const disposers = API_REMOTE_FORWARDED_EVENTS.map((entry) => {
@@ -77,7 +89,9 @@ function remoteEventSource(ctx: Context): TypertRemoteEventSource {
         )
       }) as never)
     })
+    sources.add(queue)
     return queue.iterate(signal, () => {
+      sources.delete(queue)
       for (const dispose of disposers) dispose()
     })
   }

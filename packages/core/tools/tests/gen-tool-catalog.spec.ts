@@ -2,6 +2,9 @@
  * Guarantee tests for the tool-schema catalog generator (`scripts/gen-tool-catalog.ts`).
  */
 
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import ScheduleService from '@deepseek-ai/dsh-schedule'
 import {
@@ -39,7 +42,9 @@ describe('gen-tool-catalog collectToolCatalog', () => {
       'jubian_manuscript', 'jubian_media', 'jubian_model', 'jubian_organize', 'jubian_project', 'jubian_snatch', 'jubian_storyboard',
       'jubian_video', 'jubian_video_model', 'jubian_video_review', 'jubian_watch', 'list_agents',
       'list_mcp_resource_templates', 'list_mcp_resources', 'list_subagent_models', 'load_workspace_dependencies', 'lsp',
-      'muse_connector_token', 'muse_feedback_download', 'muse_feedback_status', 'muse_feedback_submit', 'muse_production', 'office_convert',
+      'muse_asset_generate', 'muse_asset_manifest', 'muse_connector_token', 'muse_console_change', 'muse_console_read',
+      'muse_feedback_download', 'muse_feedback_status', 'muse_feedback_submit', 'muse_kb', 'muse_production',
+      'muse_script_fetch', 'muse_script_hand_in', 'office_convert',
       'office_recalculate',
       'office_render', 'plugin_manager', 'plugin_market', 'present', 'propose_action',
       'pwsh', 'pwsh', 'ralph', 'read', 'read_image',
@@ -98,6 +103,17 @@ describe('gen-tool-catalog collectToolCatalog', () => {
     })
     const compiler = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-tool-shot-script')
     expect(compiler?.sources.muse_production).toBe('packages/drama/tool-shot-script/src/production.ts')
+    const account = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-muse-account')
+    expect(account?.sources.muse_asset_manifest).toBe('packages/host/muse-account/src/asset-card.ts')
+    expect(account?.sources.muse_console_change).toBe('packages/host/muse-account/src/console-tools.ts')
+    expect(account?.sources).not.toHaveProperty('muse_asset_card')
+    expect(account?.sources).not.toHaveProperty('muse_console_card')
+    expect(account?.schemas.find(schema => schema.name === 'muse_asset_manifest')?.parameters).toMatchObject({
+      properties: { pick: { required: ['id', 'n'] } },
+    })
+    expect(account?.schemas.find(schema => schema.name === 'muse_connector_token')?.parameters).toMatchObject({
+      properties: { action: { enum: ['save'] } },
+    })
   })
 
   it('lists Schedule prompt dependencies and reads delivery limits from Schedule Config', async () => {
@@ -139,6 +155,28 @@ describe('gen-tool-catalog collectToolCatalog', () => {
 })
 
 describe('gen-tool-catalog assertManifestComplete', () => {
+  it('skips only leftover build and dependency directories and refuses an empty scan', () => {
+    const root = mkdtempSync(join(tmpdir(), 'dsh-tool-catalog-'))
+    const group = join(root, 'packages', 'fixture')
+    try {
+      for (const path of ['tool-built/lib', 'tool-deps/node_modules', 'tool-both/lib', 'tool-both/node_modules']) {
+        mkdirSync(join(group, path), { recursive: true })
+      }
+      expect(() => { assertManifestComplete([], root) }).toThrow(/no tool packages found/)
+      mkdirSync(join(group, 'tool-empty'))
+      mkdirSync(join(group, 'tool-built', 'src'))
+      writeFileSync(join(group, 'tool-deps', 'package.json'), '{')
+      writeFileSync(join(group, 'tool-both', 'tsconfig.json'), '{}')
+      writeFileSync(join(group, 'tool-empty', 'lib'), 'file')
+      mkdirSync(join(group, 'tool-new'))
+      expect(() => { assertManifestComplete([], root) }).toThrow(
+        /not in the boot manifest: tool-both, tool-built, tool-deps, tool-empty, tool-new\./,
+      )
+    } finally {
+      rmSync(root, { recursive: true, force: true })
+    }
+  })
+
   it('passes when the manifest lists every on-disk tool package (the default)', () => {
     expect(() => { assertManifestComplete() }).not.toThrow()
   })

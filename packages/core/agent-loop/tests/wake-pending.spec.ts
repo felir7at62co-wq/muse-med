@@ -4,6 +4,7 @@ import { createUserMessage, MessageId, type UserMessage } from '@deepseek-ai/dsh
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
+import { inboxProjectionDefinition } from '../src/inbox.ts'
 import { MockAdapter, maxTokensResponse, textResponse } from './mock-adapter.ts'
 
 const contexts: Context[] = []
@@ -39,6 +40,40 @@ it('does not start a turn for an absent message and wakes the exact parked next-
   expect(f.committed()).toEqual([parked.id])
   expect(f.wakePending(parked.id)).toBe(false)
   expect(adapter.requests).toHaveLength(1)
+})
+
+it('marks only explicit injection, even when identical source kinds enter through reentrant edits or silent send', async () => {
+  const adapter = new MockAdapter([textResponse('Queued'), textResponse('Steered')])
+  const { agent, ctx, message } = await fixture(adapter)
+  const injected = message('injected')
+  const appended = message('appended')
+  const seen: [string, boolean, string | undefined][] = []
+  ctx.on('agent/inbox/inserted', (event) => {
+    const block = event.message.content[0]
+    seen.push([block?.type === 'text' ? block.text : '', Object.hasOwn(event, 'contextOrigin'), event.contextOrigin])
+    if (event.message.id === injected.id) agent.inbox.append('next-step', appended)
+  })
+  agent.inject(injected)
+  agent.send(message('silent'), 'next-step', false)
+  agent.inbox.prepend('next-turn', message('prepended'))
+  agent.inbox.replace(appended.id, message('replaced'))
+  agent.inbox.splice('next-step', 0, 0, [message('spliced')])
+  expect(agent.status).toBe('idle')
+  expect(adapter.requests).toHaveLength(0)
+  const wire = inboxProjectionDefinition.wire.view({ 'next-turn': agent.inbox.nextTurn, 'next-step': agent.inbox.nextStep })
+  expect(wire['next-step']).toContainEqual(injected)
+  expect(JSON.stringify(wire)).not.toContain('contextOrigin')
+  agent.inbox.clear()
+  agent.followup(message('queued'))
+  await agent.whenIdle()
+  agent.steer(message('steered'))
+  await agent.whenIdle()
+  expect(seen).toEqual([
+    ['injected', true, 'inject'], ['appended', false, undefined], ['silent', false, undefined],
+    ['prepended', false, undefined], ['replaced', false, undefined], ['spliced', false, undefined],
+    ['queued', false, undefined], ['steered', false, undefined],
+  ])
+  expect(JSON.stringify(agent.session.snapshotEvents())).not.toContain('contextOrigin')
 })
 
 it('wakes an existing next-step entry without appending a replacement input', async () => {

@@ -10,7 +10,6 @@ import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-ty
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountOutcome } from './MuseAccountSection.tsx'
 import { MuseAccountLauncher } from './MuseAccountLauncher.tsx'
 import { MuseAccountOnboarding } from './MuseAccountOnboarding.tsx'
-import { VideoBatchSource, type VideoBatchSourceInjected } from './VideoBatchSource.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type MuseAccountLocaleKey } from './locales.ts'
 import { MuseAccountPageConfig, PAGE_CONFIG_GLOBAL } from '../page-config.ts'
 
@@ -55,6 +54,11 @@ function registerSection(ctx: ClientContext): void {
     status: async request => outcomeOf(await ctx.remote.museAccount.status(request)),
     details: async request => outcomeOf(await ctx.remote.museAccount.details(request)),
     usage: async request => outcomeOf(await ctx.remote.museAccount.usage(request)),
+    // Older Hosts can supply only the existing website entry.
+    ...(typeof ctx.remote.museAccount.connectorStates === 'function'
+      ? { connectorStates: async () => outcomeOf(await ctx.remote.museAccount.connectorStates()) } : {}),
+    ...(typeof ctx.remote.museAccount.computers === 'function'
+      ? { computers: async () => outcomeOf(await ctx.remote.museAccount.computers()) } : {}),
     login: async request => outcomeOf(await ctx.remote.museAccount.login(request)),
     logout: async () => outcomeOf(await ctx.remote.museAccount.logout()),
     startBrowserLogin: async () => outcomeOf(await ctx.remote.museAccount.startBrowserLogin()),
@@ -70,19 +74,6 @@ function registerSection(ctx: ClientContext): void {
     locale: NS,
     inject: injected,
   }, MuseAccountSection))
-  const videoBatches: VideoBatchSourceInjected = {
-    pollMs: config.videoBatchPollMs,
-    read: async sessionIds => outcomeOf(await ctx.remote.museAccount.videoBatchActivity(sessionIds)),
-    stop: async batchId => outcomeOf(await ctx.remote.museAccount.videoBatchStop(batchId)),
-  }
-  // DS Bot declares the slot on its Bot and group pages; until it does, this entry waits without showing anything.
-  ctx.slots.inject('bot.background.source', () => ctx.slots.register({
-    name: 'bot.background.source',
-    id: 'muse-video-batches',
-    order: 100,
-    locale: NS,
-    inject: () => videoBatches,
-  }, VideoBatchSource))
   if ((globalThis as typeof globalThis & { dshDesktop?: { productName?: string } }).dshDesktop?.productName === 'muse-med') {
     const feedbackDelivery: FeedbackDelivery = {
       submit: async (sessionId, target, entry, includeDiagnostics) => {

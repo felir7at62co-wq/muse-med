@@ -1,7 +1,7 @@
 /**
- * Writing the files of the edit card without following links.
+ * Read and write project files for saved cuts without following links.
  *
- * The files the card keeps for an episode lie in the project folder, where the Bot's own tools can also write. A link put in
+ * The files for each episode lie in the project folder, where the Agent can also write. A link put in
  * place of one of them (or of a folder above it) would send what the host writes to another place, so every write checks that
  * no part of the path below the project is a link, writes to a new file with a name nobody can guess, and puts it in place with
  * a rename, which replaces a link itself and never writes through it. A link made between the check and the write is not
@@ -36,14 +36,14 @@ export async function refuseLinks(root: string, path: string): Promise<void> {
   const inside = relative(root, path)
   if (inside.startsWith('..') || isAbsolute(inside)) throw new Error(`${path} is outside the project`)
   // The project was resolved to its real path when the request came in; a link there now means it was replaced since.
-  if ((await lstat(root)).isSymbolicLink()) throw new Error(`${root} is a link; the edit card does not write through links`)
+  if ((await lstat(root)).isSymbolicLink()) throw new Error(`${root} is a link. Use a project path without symbolic links.`)
   let at = root
   const parts = inside.split(sep).filter(part => part !== '')
   for (const [index, part] of parts.entries()) {
     at = join(at, part)
     const info = await lstat(at).catch((error: unknown) => { if (isMissing(error)) return undefined; throw error })
     if (info === undefined) return
-    if (info.isSymbolicLink()) throw new Error(`${at} is a link; the edit card does not write through links`)
+    if (info.isSymbolicLink()) throw new Error(`${at} is a link. Use a project path without symbolic links.`)
     if (index < parts.length - 1 && !info.isDirectory()) throw new Error(`${at} is not a folder`)
   }
 }

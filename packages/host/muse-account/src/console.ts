@@ -10,7 +10,7 @@ import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
 import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
-import { readMuseSession } from './session.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
 
 /** Fixed failures; response bodies and the account token are never retained. */
 export type MuseConsoleFailure =
@@ -54,7 +54,7 @@ const text = z.string().max(4000)
 const argument = z.record(z.string(), z.string().max(1000))
 const ability = z.object({
   name: z.string().max(80), kind: z.enum(['read', 'change']), title: text, summary: text,
-  available: z.boolean(), reason: text.optional(),
+  available: z.boolean(), reason: text.optional(), detachedClaim: z.boolean().optional(),
   asker: z.enum(['owner', 'account']).optional(), args: argument.optional(), confirm: z.enum(['card', 'none']).optional(),
 })
 const abilitiesAnswer = z.object({
@@ -66,7 +66,7 @@ const abilitiesAnswer = z.object({
 })
 const prepared = z.object({
   state: z.literal('prepared'), token: z.string().min(1).max(200), ability: z.string().max(80),
-  card: text, expiresInMs: z.number().int().positive(), ownerOnly: z.boolean().optional(),
+  card: text, expiresInMs: z.number().int().positive(), ownerOnly: z.boolean().optional(), detachedClaim: z.boolean().optional(),
 })
 const committed = z.object({
   state: z.literal('done'), at: z.number(), ability: z.string().max(80), result: z.unknown(),
@@ -164,10 +164,45 @@ const queryOf = (args: Record<string, unknown>): string => {
 export class MuseConsoleClient {
   private readonly origin: string
   private readonly stop = new AbortController()
+  private login = new AbortController()
+  private binding?: { identity: string; signal: AbortSignal }
 
   /** @param options - Product origin, private account file, route prefix and request deadline. */
   constructor(private readonly options: MuseConsoleOptions) {
     this.origin = museGatewayOrigin(options.baseUrl)
+  }
+
+  /** Revoke outstanding desktop operations, including approvals, when the saved account changes. */
+  loginChanged(): void {
+    this.login.abort()
+    this.login = new AbortController()
+  }
+
+  /**
+   * Bind one desktop tool invocation to a login revision, its parent lifetime and the calling turn.
+   * @param caller - Cancellation of the current execution.
+   * @returns A private client that cannot follow a login replacement, even for the same username.
+   */
+  async forDesktop(caller: AbortSignal): Promise<MuseConsoleClient> {
+    const signal = AbortSignal.any([this.stop.signal, this.login.signal, caller])
+    signal.throwIfAborted()
+    const session = await this.readLogin()
+    signal.throwIfAborted()
+    const client = new MuseConsoleClient(this.options)
+    client.binding = { identity: museSessionIdentity(session), signal }
+    return client
+  }
+
+  /** Cancellation for an approval waiting between prepare and commit. */
+  get signal(): AbortSignal {
+    return this.binding?.signal ?? this.stop.signal
+  }
+
+  /** Check the login again before publishing a result or retaining a completed file. */
+  async checkLogin(): Promise<void> {
+    if (!this.binding) return
+    await this.readLogin()
+    this.signal.throwIfAborted()
   }
 
   /**
@@ -195,10 +230,13 @@ export class MuseConsoleClient {
    * Ask the console what a change would do, without changing anything.
    * @param name - Change ability name.
    * @param args - Its arguments.
-   * @returns The card text and the one-time token that performs exactly this plan.
+   * @returns The approval text and the one-time token for this plan.
    */
   async prepare(name: string, args: Record<string, unknown>): Promise<MuseConsolePrepared> {
-    return prepared.parse(await this.call('prepare', { ability: name, ...args }))
+    if (Object.hasOwn(args, 'ability')) throw new MuseConsoleError('invalid')
+    const plan = prepared.parse(await this.call('prepare', { ...args, ability: name }))
+    if (plan.ability !== name) throw new MuseConsoleError('invalid-response')
+    return plan
   }
 
   /**
@@ -233,7 +271,7 @@ export class MuseConsoleClient {
   }
 
   /**
-   * Perform the plan a preparation returned, after the owner confirmed it on the card.
+   * Perform the plan a preparation returned, after all required approvals.
    * @param token - Token from the preparation.
    * @returns What the console did.
    */
@@ -248,15 +286,6 @@ export class MuseConsoleClient {
    */
   async handIn(body: MuseScriptHandIn): Promise<MuseScriptHandedIn> {
     return handedIn.parse(await this.call('scripts', { ...body }, '')).script
-  }
-
-  /**
-   * Keep this account's newest asset card of one drama on the console, replacing the one before.
-   * @param body - The drama title and its assets with their versions, as the console's asset card page shows them.
-   * @returns Nothing; a refusal throws.
-   */
-  async putAssetCard(body: Record<string, unknown>): Promise<void> {
-    await this.call('asset-cards', body, '')
   }
 
   /**
@@ -283,15 +312,23 @@ export class MuseConsoleClient {
     this.stop.abort()
   }
 
-  /** The saved login's token, the request deadline, and a signal that ends at that deadline or on dispose. */
-  private async signedIn(): Promise<{ token: string; timeout: AbortSignal; signal: AbortSignal }> {
+  private async readLogin() {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseConsoleError('unavailable') }
+    if (this.binding && (session === null || this.binding.identity !== museSessionIdentity(session) || this.signal.aborted)) {
+      throw new MuseConsoleError('sign-in-required', 'login_changed')
+    }
     if (session === null) throw new MuseConsoleError('sign-in-required')
+    return session
+  }
+
+  /** Read and validate the same login revision that supplies this request's credentials. */
+  private async signedIn(): Promise<{ token: string; timeout: AbortSignal; signal: AbortSignal }> {
+    const session = await this.readLogin()
     const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
-    return { token, timeout, signal: AbortSignal.any([this.stop.signal, timeout]) }
+    return { token, timeout, signal: AbortSignal.any([this.signal, timeout]) }
   }
 
   private async call(path: string, body: Record<string, unknown> | undefined, prefix = 'muse/', labels: MuseCallLabels = {}, callerSignal?: AbortSignal): Promise<unknown> {
@@ -321,6 +358,7 @@ export class MuseConsoleClient {
       }
       // A body that is not JSON is a bad answer, not a failure to reach the console.
       const value = await readMuseAccountJson(response).catch(() => { throw new MuseConsoleError('invalid-response') })
+      await this.checkLogin()
       if (JSON.stringify(value).includes(token)) throw new MuseConsoleError('invalid-response')
       return value
     } catch (error) {

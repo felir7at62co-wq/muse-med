@@ -18,7 +18,22 @@
 
 .row canvas, .row img, .row svg { width: 46px; height: 46px; }
 .line { display: block; min-height: 1.55em; max-width: 100%; text-align: center; text-wrap: balance; }
-.caret { display: none; }
+/* The verse alone moves. Leave the mark and the live input mounted and stationary. */
+@media (prefers-reduced-motion: no-preference) {
+  .line[data-verse-phase='out'] { animation: verse-out 240ms linear forwards; }
+  .line[data-verse-phase='in'] { animation: verse-in 460ms linear; }
+}
+
+@keyframes verse-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
+@keyframes verse-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: none; }
+}
+
 .accessible {
   position: absolute;
   width: 1px;

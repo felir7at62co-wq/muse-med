@@ -1,4 +1,4 @@
-/** `muse_script_hand_in`: the episodes come from workspace files; every turn hands in, and the reviews are told as reminders. */
+/** `muse_script_hand_in`: workspace files, review reminders, Desktop authorization and cloud compatibility. */
 import { readFileSync } from 'node:fs'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -9,8 +9,9 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MuseConsoleError } from '../src/console.ts'
+import { MuseConsoleClient, MuseConsoleError } from '../src/console.ts'
 import type { MuseScriptHandIn } from '../src/console.ts'
+import { writeMuseSession } from '../src/session.ts'
 import { createExamTextCheck, type ExamTextCheck } from '../src/knowledge-guard.ts'
 import { EXAM_REFUSAL, mountMuseScriptHandIn, type ScriptHandInOptions } from '../src/script-hand-in.ts'
 import type { ScriptFileReview, ScriptReviewEvidence } from '../src/script-hand-in.ts'
@@ -77,10 +78,155 @@ it('registers the tool and removes it on unload', async () => {
   expect(ctx.tools.schemas()).toEqual([])
 })
 
-/** A final script: the case that always asks the person on a card first. */
+/** A final script requires one local approval on Desktop. */
 const carded = { ...refine, final: true }
 
-it('sends exactly the files\' text, with no card, and says a final script is locked', async () => {
+/** Exercise the real login binding and response parser with an in-memory transport. */
+async function desktop(options: { noController?: boolean; noApproval?: boolean } = {}) {
+  const cwd = await workspace()
+  const ctx = new Context()
+  contexts.push(ctx)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  const sessionFile = join(cwd, 'session.json')
+  const baseUrl = 'https://console.test'
+  const login = () => writeMuseSession(sessionFile, { baseUrl, username: 'editor', cookie: '__Host-muse=' + 'A'.repeat(43) })
+  await login()
+  const receipt = { version: 2, at: 1, script: { id: 41, version: 2, created: true, parent: null } }
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(receipt))
+  const client = new MuseConsoleClient({ sessionFile, baseUrl, consolePath: '/console/api', requestTimeoutMs: 1000, fetcher })
+  const owner = vi.fn(() => true)
+  if (options.noController) ctx.provide('connection', {})
+  else ctx.provide('sessionController', { isDesktopOwnerTurn: owner })
+  const dispose = vi.fn()
+  const allowAsks = vi.fn(() => dispose)
+  const requestAsk = vi.fn<Context['approval']['requestAsk']>().mockResolvedValue('allowed-once')
+  if (!options.noApproval) ctx.provide('approval', { allowAsks, requestAsk })
+  const reviews = reviewedAll()
+  const fiber = ctx.plugin({ inject: ['tools'], apply(scope: Context) {
+    scope.effect(() => () => client.dispose(), 'test: release mock account')
+    scope.provide('museScriptReview', { reviewedFiles: reviews })
+    mountMuseScriptHandIn(scope, client, { roots: [] })
+  } })
+  await fiber.await()
+  nextTurn(ctx, 1)
+  return { ctx, cwd, client, fiber, fetcher, receipt, sessionFile, login, owner, allowAsks, requestAsk, dispose, reviews }
+}
+
+it('keeps checks local without signing in and denies other Desktop turns before reading files', async () => {
+  const d = await desktop()
+  d.owner.mockReturnValue(false)
+  await rm(d.sessionFile)
+  expect((await run(d.ctx, { ...carded, check: true }, d.cwd)).value).toMatchObject({ state: 'checked', reminders: [] })
+  for (const args of [refine, carded, { ...refine, scriptId: 41 }]) {
+    expect((await run(d.ctx, args, d.cwd)).value).toMatchObject({ state: 'not-confirmed' })
+  }
+  expect(d.reviews).toHaveBeenCalledTimes(1)
+  d.owner.mockReturnValue(true)
+  expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'failed', code: 'sign-in-required' })
+  expect(d.requestAsk).not.toHaveBeenCalled()
+  expect(d.fetcher).not.toHaveBeenCalled()
+})
+
+it('never treats a disconnected Desktop as a cloud Host', async () => {
+  const d = await desktop({ noController: true })
+  expect((await run(d.ctx, refine, d.cwd)).value).toMatchObject({ state: 'not-confirmed' })
+  expect(d.fetcher).not.toHaveBeenCalled()
+})
+
+it('submits a draft directly, asks locally once for a final, and reuses only an existing receipt', async () => {
+  const d = await desktop()
+  expect(d.allowAsks).toHaveBeenCalledWith('muse_script_hand_in')
+  expect((await run(d.ctx, refine, d.cwd)).value).toMatchObject({ state: 'done', status: 'checking' })
+  expect(d.requestAsk).not.toHaveBeenCalled()
+  const submitted = (await run(d.ctx, carded, d.cwd)).value
+  expect(submitted).toMatchObject({ state: 'done', status: 'final', scriptId: 41, version: 2, review: { isolated: [1, 2] } })
+  expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'done', deduplicated: true })
+  expect(d.requestAsk).toHaveBeenCalledTimes(1)
+  const request = d.requestAsk.mock.calls[0]![0]
+  expect(request).toMatchObject({ toolName: 'muse_script_hand_in', callId: 'hand-in', desktopOnly: true })
+  expect(request.reason).toContain('《回来》')
+  expect(request.reason).toContain('不能再加版本')
+  expect(request.reason).not.toContain('林一')
+  expect(d.fetcher).toHaveBeenCalledTimes(2)
+  await d.fiber.dispose()
+  expect(d.dispose).toHaveBeenCalledTimes(1)
+})
+
+it('requires approval only for finalization even if approval is missing', async () => {
+  const d = await desktop({ noApproval: true })
+  expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'not-confirmed' })
+  expect(d.fetcher).not.toHaveBeenCalled()
+  expect((await run(d.ctx, refine, d.cwd)).value).toMatchObject({ state: 'done' })
+  expect(d.fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('prevents overlapping final submissions even when one review finishes after the first receipt', async () => {
+  const d = await desktop()
+  const reading = Promise.withResolvers<undefined>()
+  const finish = Promise.withResolvers<undefined>()
+  d.reviews.mockImplementationOnce(async (_exec, paths) => {
+    reading.resolve(undefined)
+    await finish.promise
+    return paths.map(path => ({ path, reviewed: true, whole: true }))
+  })
+  const reviewing = run(d.ctx, carded, d.cwd)
+  await reading.promise
+  const completed = await run(d.ctx, carded, d.cwd)
+  finish.resolve(undefined)
+  expect(completed.value).toMatchObject({ state: 'done' })
+  expect((await reviewing).value).toMatchObject({ state: 'done', deduplicated: true })
+  expect(d.requestAsk).toHaveBeenCalledTimes(1)
+  expect(d.fetcher).toHaveBeenCalledTimes(1)
+})
+
+it.each(['rejected', 'cancelled', 'unavailable'] as const)('does not submit after a %s Desktop answer', async (answer) => {
+  const d = await desktop()
+  d.requestAsk.mockResolvedValue(answer)
+  expect((await run(d.ctx, { ...carded, scriptId: 41 }, d.cwd)).value).toMatchObject({ state: 'not-confirmed' })
+  expect(d.requestAsk).toHaveBeenCalledTimes(1)
+  expect(d.fetcher).not.toHaveBeenCalled()
+})
+
+it.each(['revoked', 'replaced', 'new-turn', 'disconnected', 'throw'])('discards a stale Desktop confirmation after %s', async (change) => {
+  const d = await desktop()
+  d.requestAsk.mockImplementation(async () => {
+    if (change === 'revoked') d.client.loginChanged()
+    if (change === 'replaced') await d.login() // Even the same name and cookie have a new revision.
+    if (change === 'new-turn') nextTurn(d.ctx, 2)
+    if (change === 'disconnected') d.owner.mockReturnValue(false)
+    if (change === 'throw') throw new Error('answer unavailable')
+    return 'allowed-once'
+  })
+  expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'not-confirmed' })
+  expect(d.requestAsk).toHaveBeenCalledTimes(1)
+  expect(d.requestAsk.mock.calls[0]?.[0].signal?.aborted).toBe(change === 'revoked')
+  expect(d.fetcher).not.toHaveBeenCalled()
+})
+
+it('binds drafts before review and refuses a replacement login without asking', async () => {
+  const d = await desktop()
+  d.reviews.mockImplementationOnce(async () => { await d.login(); return [] })
+  expect((await run(d.ctx, refine, d.cwd)).value).toMatchObject({ state: 'not-confirmed' })
+  expect(d.requestAsk).not.toHaveBeenCalled()
+  expect(d.fetcher).not.toHaveBeenCalled()
+})
+
+it.each(['transport', 'invalid-response', 'replaced'])('does not resubmit an unknown result after %s', async (failure) => {
+  const d = await desktop()
+  d.fetcher.mockImplementationOnce(async () => {
+    if (failure === 'transport') throw new Error('connection lost after submit')
+    if (failure === 'replaced') await d.login()
+    return Response.json(failure === 'invalid-response' ? {} : d.receipt)
+  })
+  for (let i = 0; i < 2; i++) {
+    expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'unknown', guidance: expect.stringContaining('不要自动重交') })
+  }
+  expect(d.requestAsk).toHaveBeenCalledTimes(1)
+  expect(d.fetcher).toHaveBeenCalledTimes(1)
+})
+
+it('sends the exact files on a cloud Host and says a final script is locked', async () => {
   const cwd = await workspace()
   const { ctx, client } = await setup()
   const outcome = text(await run(ctx, carded, cwd))
@@ -263,7 +409,7 @@ it('takes audience and genre as written, and offers the usual audiences as examp
   expect(client.handIn).toHaveBeenCalledTimes(1)
 })
 
-it('hands in on every turn: the tool does not look at who asked, and shows no card', async () => {
+it('retains existing cloud hand-ins without a desktop controller or connection', async () => {
   const cwd = await workspace()
   const { ctx, client } = await setup()
   // Nothing about the turn is provided to it at all; a schedule, a subagent, a chat app and the person look the same.
@@ -344,12 +490,11 @@ it('still refuses a hand-in that names no title, and writes the rules hard in th
   const tool = ctx.tools.get('muse_script_hand_in')
   const description = tool?.description ?? ''
   for (const words of ['交稿前每一集都要先用 continuity 复核过', '定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过', '定稿以后这本剧本被锁住',
-    '组长、管理员或主人撤回', '这个工具不拦你，什么轮次都能交', 'reminders', '哪几集是隔离评审（continuity）核过的、哪几集没有',
+    '组长、管理员或主人撤回', '只允许本人在本机对话中交稿', '定稿须本人在本机单次确认', 'reminders', '哪几集是隔离评审（continuity）核过的、哪几集没有',
     '写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核', 'allowedBy', '同一轮里同样的新剧本', 'check:true']) {
     expect(description, words).toContain(words)
   }
-  // The turns it used to name are gone from it.
-  for (const gone of ['哪些轮次能交', '弹一张卡', '子代理开的会话']) expect(description, gone).not.toContain(gone)
+  for (const gone of ['什么轮次都能交', '我们自己的 Bot', '弹一张卡']) expect(description, gone).not.toContain(gone)
   expect(text(tool?.parameters)).toContain('"check"')
 })
 

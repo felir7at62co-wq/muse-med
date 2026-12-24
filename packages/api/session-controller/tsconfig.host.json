@@ -15,6 +15,7 @@
     "src/assistant-stream.ts",
     "src/catalog.ts",
     "src/commands.ts",
+    "src/desktop-prompts.ts",
     "src/control.ts",
     "src/file-references.ts",
     "src/history.ts",

@@ -331,7 +331,7 @@ export async function ensureSource(project: string, episode: number, videos: rea
       joined = join(folder, 'coded.mp4')
       await maker.run([...head, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '192k', '-movflags', '+faststart', joined])
     }
-    if (await inputIdentity() !== inputs) throw new Error('拼接期间选中的镜头文件已变更，请重新打开剪辑卡。')
+    if (await inputIdentity() !== inputs) throw new Error('拼接期间选中的镜头文件已变更，请重新读取当前镜头文件并核对版本。')
     await moveIntoProject(project, joined, target)
     await writeFileSafely(project, receipt, joinIdentity(await lstat(target, { bigint: true })))
     return target

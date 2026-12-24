@@ -29,7 +29,7 @@ kind: "package-reference"
 
 ### 组合应答者
 
-应答者是 `approval/request` waterfall（瀑布式事件）监听器：返回一个结果即为所负责的 agent（智能体）作答，否则调用 `next()` 委托。限定到 agent 的监听器只接收该 agent 的请求，且每项部署应组合一个最终应答者——同级监听器的顺序不是策略优先级机制。没有最终应答者时，请求解析为 `unavailable` 并以拒绝方式关闭；服务自身绝不会提示人类。
+普通审批的应答者是 `approval/request` waterfall（瀑布式事件）监听器：返回一个结果即为所负责的 agent（智能体）作答，否则调用 `next()` 委托。限定到 agent 的监听器只接收该 agent 的请求，且每项部署应组合一个最终应答者——同级监听器的顺序不是策略优先级机制。没有最终应答者时，请求解析为 `unavailable` 并以拒绝方式关闭；服务自身绝不会提示人类。
 
 ### 设置策略
 
@@ -52,13 +52,15 @@ kind: "package-reference"
 
 `request(req)` 指名 agent、工具、原因、可选的调用 id，以及一个中止信号。可选的 `displayReason` 提供本地化展示文案，不改写日志中的原因。它要求当前处于尚未结束的轮次中：空闲或在轮次之间调用会在审计前抛出异常。中止会撤回问题——请求以 `cancelled` 结算，迟到的回答被丢弃。若任一审计事件在提交前失败，请求会被拒绝，而不会返回一项未记录的决定。
 
+在 `request`、`requestAsk` 或 `requestMoney` 中传入 `desktopOnly: true`，只有本机桌面连接能作答。审批服务定义内部回调 `ctx.desktopApproval` 的接口并校验答复。[API Remotes](../../api/remotes/README.zh.md) 提供该回调，将请求直接转发给 Gateway，跳过普通 Host 监听器。转发服务或桌面连接不可用时返回 `unavailable`。该标记保留会话策略和工具登记要求，省略时沿用普通应答流程。
+
 ### 花钱的请求
 
 `allowMoneyAsks(toolName)` 登记一个可能花钱的工具，并返回这次登记的释放函数。`requestMoney(req)` 随后对该工具在任何策略下都发出询问：`never` 不会拒绝它，请求带着 `money: true` 到达应答者，服务账号主人以外其他人的应答者可以据此拒答。没有登记的工具会抛错，已带 `money` 的 `request()` 也会抛错；模型参数、Bot 设置或策略切换都不能增加登记，所以 `never` 的这一个例外只能由拥有该工具的代码声明。询问的其余行为与 `request` 相同。
 
 ### 在 `never` 下也询问
 
-`allowAsks(toolName)` 登记一个工具，其普通请求在任何策略下都会被询问，并返回这次登记的释放函数。`requestAsk(req)` 随后对该工具发出询问，即使 `never` 会拒绝 `request()` 也照问。请求不带标记：任何应答者都可以回答，也按普通询问写审计。没有登记的工具会抛错，已带 `money` 的请求也会抛错。`allowMoneyAsks` 登记的名字不会打开 `requestAsk`，反过来也一样。宿主只应登记那些即使审批提示被关闭、也必须由人确认的请求所属的工具，例如网页上的删除。
+`allowAsks(toolName)` 登记一个工具并返回释放函数。`requestAsk(req)` 允许已登记的工具在 `never` 策略下向用户提问，例如确认网页上的删除操作。请求按普通审批写审计，不带 `money` 标记。工具未登记或请求已带 `money` 时，调用会抛错。`allowAsks` 与 `allowMoneyAsks` 的登记彼此独立。
 
 ### 模型与用户看到什么
 
@@ -83,7 +85,7 @@ kind: "package-reference"
 
 ### 分发
 
-`decide()` 让应答者 waterfall 与请求信号赛跑，并隔离所有应答者故障：抛出异常的监听器会使问题以 `unavailable` 关闭，不属于结果词汇的异常返回值也会规范化为 `unavailable`。`never` 策略在服务内部、waterfall 分发之前执行，因此之后以 `prepend` 注册的监听器也无法绕过确定性的拒绝。请求必须处于未结束的轮次内，因为轮次是持久日志的提交／回放边界——轮次之间的裸事件与崩溃尾部无法区分。
+`decide()` 在分发前执行会话策略，随后等待答复或取消。监听器抛错或返回未定义的结果时，审批以 `unavailable` 结束。前置监听器无法绕过 `never`。只有在轮次中才能发起请求，以便会话恢复时保留配对的审计记录。
 
 ### 策略与运行时上下文快照
 

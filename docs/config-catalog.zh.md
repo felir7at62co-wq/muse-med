@@ -333,7 +333,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-api-session-controller`
 
 - `inject`: `agentDefaultModel` · `agents` · `attachments` · `fileUploads` · `fs` · `llm` · `remoteAccess` · `sessions` · `sessionProjections` · `sessionQuery` · `typert` · `typertGateway` · `workspaceRegistry`
-- `source`: [`packages/api/session-controller/src/index.ts:114`](../packages/api/session-controller/src/index.ts)
+- `source`: [`packages/api/session-controller/src/index.ts:115`](../packages/api/session-controller/src/index.ts)
 
 ```ts config-catalog
 /** Session Controller deployment policy. */
@@ -828,7 +828,7 @@ export interface MuseAccountPageConfig {
   developmentLogin: boolean
   /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
   gatewayRetryMs: number
-  /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
+  /** Legacy interval accepted for profile compatibility. Account settings do not poll video batches. */
   videoBatchPollMs: number
   /** Milliseconds the account page waits for an account-details read before it offers a retry and drops the late answer. */
   detailsTimeoutMs: number
@@ -3066,7 +3066,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:95`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:94`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3177,21 +3177,18 @@ export interface Config {
    * `<job_id>/<n>.<ext>` when the call names no `dir`.
    */
   readonly generationDirectory: string
-  /**
-   * With `generationTools`, also register the asset card (`muse_asset_card`, `muse_asset_generate`) and its routes when the Host
-   * has a connection and stored Sessions.
-   */
+  /** With `generationTools`, enable local `muse_asset_manifest` version selection and `muse_asset_generate`. */
   readonly assetCard: boolean
-  /** How long the asset card follows a submitted image before it shows the image as not made. */
+  /** How long the manifest tracks a pending image before marking it incomplete. */
   readonly assetCardFollowMs: number
-  /** With `videoGeneration`, register each character image of the asset card as a 剧变 portrait through the gateway (free). */
+  /** With `videoGeneration`, register each character image in the manifest as a 剧变 portrait through the gateway (free). */
   readonly assetCardPortraits: boolean
   /** Character images registered as portraits, or read again, at once. */
   readonly assetCardPortraitConcurrency: number
-  /** How old a pending portrait's saved state may be before reading the asset card asks the gateway again, in milliseconds. */
+  /** How old a pending portrait's saved state may be before reading the manifest asks the gateway again, in milliseconds. */
   readonly assetCardPortraitCheckMs: number
   /**
-   * Times the agent may make an asset of an asset-card batch again without another spending question; the question that
+   * Times the agent may make an asset in a batch again without another spending question; the question that
    * starts the batch names the most it can cost with these.
    */
   readonly assetRedoLimit: number
@@ -3207,7 +3204,7 @@ export interface Config {
   readonly videoBatchConcurrency: number
   /** Pause between two reads of a video batch's in-flight jobs, in milliseconds. */
   readonly videoBatchPollMs: number
-  /** Whole percent added to a video estimate for the money card's spending cap, where the batch stops, when the gateway gives no cap. */
+  /** Whole percent added to a video estimate for the approved spending cap, where the batch stops, when the gateway gives no cap. */
   readonly videoCapFallbackPercent: number
   /** How long a page's background bubble still shows a video batch that stopped early, other than by the person, in milliseconds. */
   readonly videoBatchStoppedShownMs: number
@@ -3274,18 +3271,11 @@ export interface Config {
   readonly adminConsole: boolean
   /** Company-console JSON route prefix joined to the `baseUrl` origin. */
   readonly adminConsolePath: string
-  /**
-   * Path of the web console's pages on the gateway origin, which `muse_console_card` shows with `consoleTools`; the rank card opens
-   * its `/data` page.
-   */
-  readonly consolePagesPath: string
   /** Deadline for one company-console read and its complete reply. */
   readonly adminRequestTimeoutMs: number
   /**
-   * Offer `muse_console_read` and `muse_console_change`: the console's own ability list, and two-step changes that ask the
-   * person on a card; `muse_script_hand_in`, which hands a script in to the script library (a final script or a new
-   * version after the person confirms it on a card, a new script's draft without one); and `muse_script_fetch`, which
-   * saves one version of a library script into the workspace. They carry the console's role rule, not a wider one.
+   * Register console reads and two-step changes under the signed-in account's permissions. Desktop requires a local
+   * user turn for privileged calls and confirms sensitive changes once. Script delivery and retrieval use separate tools.
    */
   readonly consoleTools: boolean
   /**
@@ -3309,7 +3299,7 @@ export interface Config {
   /** Offer the list of the signed-in account's generation records from the company console's copy. */
   readonly generationRecords: boolean
   /**
-   * Offer the gateway's connectors (消耗, 剧壳): their states for Settings → Connectors and the deferred
+   * Offer the gateway's connectors (消耗, 剧壳): their connection states for account settings and the deferred
    * `drama_spend_query`, `drama_script_search`, `drama_script_download` and `drama_shell_upload` tools. Tokens stay on the gateway.
    */
   readonly connectors: boolean
@@ -3324,9 +3314,8 @@ export interface Config {
   /** Shortest time between two requests that the gateway read the same 剧变 project again. */
   readonly jubianConsoleRefreshMs: number
   /**
-   * Register `muse_connector_token`, which stores a connector token the person sent in a conversation. `own-session`
-   * stores only the signed-in person's own typing in this Muse, with this computer's Muse login, and the 剧变 account
-   * token in `jubianConsoleTokenRef` when that is set. Unset registers no tool. Requires `connectors`.
+   * Enable the legacy `own-session` credential workflow only in a profile with a Bot owner check and `connectors`.
+   * Desktop leaves this unset and uses settings or the web console for authorization.
    */
   readonly connectorTokenSave?: 'own-session'
   /** Largest complete JSON reply accepted for one connector read, such as one day of drama spend. */
@@ -6921,7 +6910,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-user-approval`
 
 - `inject`: `sessionProjections`
-- `source`: [`packages/interaction/user-approval/src/index.ts:152`](../packages/interaction/user-approval/src/index.ts)
+- `source`: [`packages/interaction/user-approval/src/index.ts:154`](../packages/interaction/user-approval/src/index.ts)
 
 ```ts config-catalog
 /** Plugin config. All optional — `static Config` supplies the defaults. */

@@ -5,8 +5,9 @@ import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { MuseAccountDetails as AccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountLocaleKey } from './locales.ts'
-import type { MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountComputers, MuseConnectorStates, MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from '@deepseek-ai/dsh-muse-account/types'
 import css from './MuseAccountSection.module.css'
+import { MuseAccountConnections } from './MuseAccountConnections.tsx'
 import { MuseAccountDetails } from './MuseAccountDetails.tsx'
 
 /** Successful Host value or a bounded Remote failure code. */
@@ -28,6 +29,10 @@ export interface MuseAccountInjected {
   details: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<AccountDetails>>
   /** Read one account-data-v1 usage page of the current account. */
   usage: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<MuseAccountRelayUsage>>
+  /** Read the verified account's visible connector states on request, where supported. */
+  connectorStates?: () => Promise<MuseAccountOutcome<MuseConnectorStates>>
+  /** Read the verified account's connected computers on request, where supported. */
+  computers?: () => Promise<MuseAccountOutcome<MuseAccountComputers>>
   /** Submit user-entered credentials directly to the Host. */
   login: (request: MuseAccountLoginRequest) => Promise<MuseAccountOutcome<MuseAccountLoginResult>>
   /** Remove the saved session cookie. */
@@ -280,7 +285,8 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
   return (
     <div className={css.section}>
       <h3 className={css.title}>{t('title')}</h3>
-      <p className={css.description}>{t(developmentLogin ? 'developmentDescription' : 'description')}</p>
+      {account?.state === 'signed-out' &&
+        <p className={css.description}>{t(developmentLogin ? 'developmentDescription' : 'description')}</p>}
       {account === undefined
         ? <div className={css.actions}>
           {notice === undefined ? <p className={css.status} aria-busy="true">{t('loading')}</p> : null}
@@ -288,12 +294,14 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
         </div>
         : account.state === 'signed-in'
           ? <div className={css.group}>
-            <p className={css.status}>{t('accountNamed', { username: account.username })}</p>
-            <p className={css.status}>{t(account.verified ? 'verified' : 'verificationPending')}</p>
+            <div className={css.identity}>
+              <p className={css.status}>{t('accountNamed', { username: account.username })}</p>
+              <p className={css.description}>{t(account.verified ? 'verified' : 'verificationPending')}</p>
+            </div>
             {account.workspaceLabel === undefined ? null : <p className={css.status}>{t('workspaceNamed', { workspace: account.workspaceLabel })}</p>}
             <div className={css.actions}>
               <Button variant="outline" disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
-              {account.computersUrl === undefined
+              {account.computersUrl === undefined || (account.verified && props.computers !== undefined && onSignedIn === undefined)
                 ? null
                 : <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
               {account.verified && account.admin === true && account.adminUrl
@@ -322,8 +330,13 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
           </div>}
       {notice === undefined ? null : <p className={css.notice} role="status">{t(developmentLogin && notice === 'error.invalidCredentials' ? 'developmentExpired' : notice)}</p>}
       {account?.state === 'signed-in' && account.verified && onSignedIn === undefined
-        ? <MuseAccountDetails key={account.username} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
-          usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />
+        ? <>
+          <MuseAccountConnections key={JSON.stringify([account.environment, account.username])} t={t}
+            computers={props.computers} computersUrl={account.computersUrl} connectorStates={props.connectorStates}
+            timeoutMs={props.detailsTimeoutMs} onInvalidSession={invalidateSession} openInBrowser={openInBrowser} />
+          <MuseAccountDetails key={account.username} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
+            usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />
+        </>
         : null}
     </div>
   )

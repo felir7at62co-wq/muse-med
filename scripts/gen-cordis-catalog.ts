@@ -195,8 +195,8 @@ export const SERVICE_PAGE: Record<string, string> = {
  * or names itself here. Client-face keys (the projection analyzes the host
  * face only) name the package README that owns their surface.
  *
- * Two categories remain, and neither is a projection gap a scanning rule could
- * close. An OPTIONAL key (`key?: X`) is a value the launcher or boot code
+ * Some keys name a callback or a value instead of a service class or interface.
+ * An OPTIONAL key (`key?: X`) is a value the launcher or boot code
  * installs before the tree mounts, which the analyzer skips by rule because no
  * plugin provides it and `inject` cannot reach it. A client-face key belongs to
  * the browser Context, which this host-face program never sees; the browser
@@ -204,6 +204,7 @@ export const SERVICE_PAGE: Record<string, string> = {
  * to a model as `cordis_runtime_inspect what:"client"`).
  */
 export const SERVICE_WALK_EXEMPTIONS: Record<string, string> = {
+  desktopApproval: 'internal Host callback for local Desktop approvals — packages/interaction/user-approval/README.md owns the transport contract',
   contextMenus: 'client-side interface-typed menu registry — packages/client/ui-context-menu/README.md owns the API',
   fileActions: 'client-side interface-typed file actions — packages/client/ui-file-actions/README.md owns the API',
   invocation: 'not a service: per-call accessor (RemoteInvocation | undefined) the Gateway derives for each Remote call — packages/api/gateway/README.md owns the contract',
@@ -1095,23 +1096,22 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MarketPublisherId: 'Cloud publisher ids are owned by packages/host/muse-market/README.md and src/cloud-protocol.ts',
   MarketUploadRequestId: 'Retained cloud upload keys are owned by packages/host/muse-market/README.md and src/cloud-protocol.ts',
   MarketReviewAction: 'Cloud review actions are owned by packages/host/muse-market/README.md and src/cloud-protocol.ts',
-  MuseDataBoards: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataPlatform: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataPeriod: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataPeriodRequest: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataStock: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataStockRequest: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataRush: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataWorkDetail: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataWorks: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataWorksRequest: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseDataCollector: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseRankOptions: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseRankFilter: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseRankView: 'data-station reads for the 数据 and 剧本 drawer tabs are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseConnectorStates: 'gateway connector states for Settings → Connectors are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataBoards: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataPlatform: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataPeriod: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataPeriodRequest: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataStock: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataStockRequest: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataRush: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataWorkDetail: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataWorks: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataWorksRequest: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseDataCollector: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseRankOptions: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseRankFilter: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseRankView: 'data-station reads are owned by packages/host/muse-account/README.md and src/types.ts',
+  MuseConnectorStates: 'gateway connector states for Personal space are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseJubianConsoleSave: 'the 剧变 token copy on the gateway and its project rereads are owned by packages/host/muse-account/README.md and src/types.ts',
-  MuseConnectorCardResult: 'connector token fill-in card saves are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAdminSystems: 'administrator company reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAdminPeople: 'administrator company reads are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAdminUsage: 'administrator company reads are owned by packages/host/muse-account/README.md and src/types.ts',
@@ -1205,6 +1205,7 @@ export const TYPE_LINK_EXEMPTIONS: Readonly<Record<string, string>> = {
   MuseDesktopTunnelOptions: 'desktop provider configuration is owned by packages/host/muse-account/README.md',
   MuseVoiceSlotRequest: 'Muse account operations are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountDetails: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',
+  MuseAccountComputers: 'Computers linked to a Muse account are owned by packages/host/muse-account/README.md and src/types.ts',
   MuseAccountFullDetails: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountRelayDetails: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',
   MuseAccountRelayUsage: 'Muse account details are owned by packages/host/muse-account/README.md and its source types',

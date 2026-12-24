@@ -1,4 +1,5 @@
-/** Record `data_station_rank` against one deterministic station: the model's result without the card, and the card in the result metadata. */
+/** Replay a historical ranking request as ordinary tool output with no embedded business card. */
+import assert from 'node:assert/strict'
 import { importSnapshotModule } from '../muse-fixture-import.mjs'
 
 const { mountMuseDataTools } = await importSnapshotModule(
@@ -6,7 +7,7 @@ const { mountMuseDataTools } = await importSnapshotModule(
   new URL('../../../packages/host/muse-account/lib/types/data-tools.js', import.meta.url),
 )
 
-/** Loader name for the rank card recording fixture. */
+/** Loader name retained by the historical ranking recording. */
 export const name = 'snapshot-data-rank-card'
 /** The tool registry the shipped data tools register into. */
 export const inject = ['tools']
@@ -57,5 +58,16 @@ export function apply(ctx) {
     rankBoard: async () => board,
     catalog: unread, douyinGain: unread, douyinCollection: unread, works: unread, rush: unread, douyinCurve: unread, douyinClips: unread,
     saveAudience: unread,
-  }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
+  }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z') })
+  ctx.on('agent/turn-stopping', ({ agent }) => {
+    const results = agent.session.snapshotEvents().filter(event => event.type === 'tool/result')
+    assert.equal(results.length, 1)
+    const { message, meta } = results[0].data
+    assert.equal(message.isError, false)
+    const answer = JSON.parse(message.content[0].text)
+    assert.equal(answer.state, 'ok')
+    assert.deepEqual(answer.works.map(work => work.id), board.items.map(row => row.work.id))
+    assert.ok(!Object.hasOwn(answer, 'card'))
+    assert.notEqual(meta?.kind, 'muse_rank_card')
+  })
 }

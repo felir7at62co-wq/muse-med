@@ -77,6 +77,8 @@ export interface ApprovalRequestEvent {
    * `request` cannot set it.
    */
   readonly money?: true
+  /** When set, only the local Desktop connection may answer. Omission leaves the ordinary answerer chain in control. */
+  readonly desktopOnly?: true
   /** Cancellation lifetime of the pending request. */
   readonly signal?: AbortSignal
 }

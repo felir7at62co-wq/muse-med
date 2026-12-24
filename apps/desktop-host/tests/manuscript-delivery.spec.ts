@@ -702,7 +702,7 @@ it('recovers reviewed PTC facts from canonical metadata while preview-only text 
   expect((await recovered.present(declaration.files[0]!.label)).isError).toBe(false)
 })
 
-const REMINDER_TAIL = '请核对最终文件后用 present 交付：未声明的文字稿会在 present 时按实际核对结果自动登记（当前版本有一致审校的登记为已复核，否则为草稿），卡片说明由程序按标签填写；视频转写先用 manuscript_revision delivery（source_mode: video，给出 video_dir）登记再 present。局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。'
+const REMINDER_TAIL = '请核对最终文件后用 present 交付：未声明的文字稿会在 present 时按实际核对结果自动登记（当前版本有一致审校的登记为已复核，否则为草稿），文件交付说明由程序按标签填写；视频转写先用 manuscript_revision delivery（source_mode: video，给出 video_dir）登记再 present。局部审校只能注明实际范围，不需逐项请用户批准。不要凭回复文字声称文件已完成交付。'
 const MISSING_RECEIPT = '本轮用户要求实际剧本文件，但当前没有已核实的本机文件交付回执。请先确认已有执行或任务的结果，再实际生成、回读并交付文件；不要重复启动已有任务。代码块、外部执行标签和文本链接不代表 Muse 已在本机执行或生成文件。文件不存在时如实说明，不猜测路径或声称文件已完成；能够继续时完成真实工具调用，核对最终版本后 present，未登记的文件会按核对结果自动登记。'
 
 function noticeText(message: UserMessage | undefined): string | undefined {

@@ -6,6 +6,7 @@ import { continuationProjectionDefinition, type ContinuationState } from './cont
 import { modelAvailable } from './catalog.ts'
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
+import type { PromptAdmission } from './desktop-prompts.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { Agent, ModelSelection as AgentModelSelection } from '@deepseek-ai/dsh-agent'
 import { AttachmentError } from '@deepseek-ai/dsh-attachment'
@@ -344,9 +345,10 @@ export class SessionCommandController {
    * has already validated the content and built the durable message source.
    * @param request - Session identity, prompt content, and delivery mode.
    * @param source - caller metadata recorded on the accepted ordinary or retry user message.
+   * @param origin - optional live transport receipt for the newly enqueued prompt.
    * @returns acknowledgement that the Agent accepted the prompt.
    */
-  async prompt(request: SessionPromptRequest, source: MessageSource): Promise<SessionPromptValue> {
+  async prompt(request: SessionPromptRequest, source: MessageSource, origin?: PromptAdmission): Promise<SessionPromptValue> {
     const agent = await this.resolveAgent(request.sessionId)
     if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
     if (request.content.length === 0) {
@@ -398,8 +400,12 @@ export class SessionCommandController {
           )
         }
         using binding = this.ctx.fileUploads.bindPrompt(agent, admission.receiptIds, request.requestId)
-        if (request.mode === 'steer') agent.steer(message)
-        else agent.followup(message)
+        const enqueue = () => {
+          if (request.mode === 'steer') agent.steer(message)
+          else agent.followup(message)
+        }
+        if (origin === undefined) enqueue()
+        else origin(agent, message.id, enqueue)
         binding.commit()
       } catch (error) {
         if (this.hasPromptRequest(agent.session, request.requestId)) return { accepted: true }
@@ -470,9 +476,10 @@ export class SessionCommandController {
   /**
    * Mutate one pending Inbox occurrence, restoring an ordinary cold Agent when needed.
    * @param request - Session, queue item, and requested mutation.
+   * @param origin - optional live transport receipt for the same pending message.
    * @returns acknowledgement that the queue mutation was applied.
    */
-  async updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
+  async updateQueue(request: SessionUpdateQueueRequest, origin?: PromptAdmission): Promise<SessionUpdateQueueValue> {
     if (request.action.kind === 'edit') {
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- Remote callers can submit untyped JSON.
       if (request.action.content.some(block => block.type !== 'text')) {
@@ -520,13 +527,16 @@ export class SessionCommandController {
     if (request.action.kind === 'steer' && (target !== 'next-turn' || agent.status !== 'running')) {
       throw new RemoteError('session/steer-unavailable', 'current turn no longer accepts steering', { itemId: request.itemId })
     }
+    const mutate = (enqueue: () => void): void => {
+      if (origin === undefined) enqueue()
+      else origin(agent, message.id, enqueue)
+    }
     switch (request.action.kind) {
-      case 'edit':
-        agent.inbox.replace(request.itemId, freezeMessage<UserMessage>({
-          ...message,
-          content: [...request.action.content],
-        }))
+      case 'edit': {
+        const edited = freezeMessage<UserMessage>({ ...message, content: [...request.action.content] })
+        mutate(() => { agent.inbox.replace(request.itemId, edited) })
         break
+      }
       case 'remove': {
         agent.inbox.remove(request.itemId)
         const source = message.source
@@ -536,8 +546,10 @@ export class SessionCommandController {
         break
       }
       case 'steer':
-        agent.inbox.remove(request.itemId)
-        agent.steer(message)
+        mutate(() => {
+          agent.inbox.remove(request.itemId)
+          agent.steer(message)
+        })
         break
       /* v8 ignore next 2 -- closed-union exhaustiveness guard */
       default:

@@ -1,33 +1,21 @@
 /**
- * The asset card of the chat: every image a drama needs (characters, scenes, props and posters) on one card, with each image's
- * versions, the version in use and what each version cost.
- *
- * `muse_asset_card` writes the list of assets into `<project>/assets/asset-card.json` and shows the card; `muse_asset_generate`
- * quotes, asks the owner's spending rule once and submits the images through the same gateway path as `image_generate`, then
- * returns. The Host follows each submitted image in the background and saves it as `<project>/assets/<category>/<name>-v<n>.<ext>`
- * when it is done, so the card fills in while the Bot does other work. With batches on, the spending question names the most
- * the call can cost with redos, and the conversation is told once the whole batch has ended: the Bot then looks at the images
- * and makes again the ones it finds wanting, without another question within that amount. An asset with a `base` (another
- * look of a character) is submitted only when its base has an image, which becomes its reference.
- * The card reads the file through `/api/muse-asset/card`, shows the pictures through `/api/muse-asset/image` and records the
- * version the person chose through `/api/muse-asset/pick`;
- * generating sends the Bot a message, so every spend goes through a tool call of the conversation.
+ * Local asset manifests, image generation and version selection. Existing projects keep their
+ * version 1 file at `assets/asset-card.json`. Results contain ordinary project-relative paths.
+ * The host follows submitted jobs, preserves spending receipts and uses the selected versions
+ * as references for later shots. Linked 剧变 projects and portraits keep their production sync.
  *
  * @module
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
-import type {} from '@deepseek-ai/dsh-client-connection'
-import { SessionId } from '@deepseek-ai/dsh-session'
-import type {} from '@deepseek-ai/dsh-session-persistence'
 import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import { batchCardText, batchNotice, madeUnder, newestImage, redoRefusal } from './asset-batch.ts'
+import { batchApprovalText, batchNotice, madeUnder, newestImage, redoRefusal } from './asset-batch.ts'
 import { PORTRAIT_ID, type MuseGenerationClient } from './generation.ts'
 import {
   GENERATION_RATIOS, IMAGE_CHECK, generationFailure, generationResult, type MuseGenerationUploads, type MuseImageGeneration,
@@ -37,12 +25,12 @@ import type {
   MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MusePortrait, MusePortraitId, MusePortraitStatus,
 } from './generation-types.ts'
 
-/** The tool that shows the card; its calls carry `{ kind, project }` for the chat to draw the card from. */
-export const ASSET_CARD_TOOL = 'muse_asset_card'
-/** The tool that makes the card's images. */
+/** Read or edit a project's local manifest, including the selected version of an asset. */
+export const ASSET_MANIFEST_TOOL = 'muse_asset_manifest'
+/** Submit new image versions through the existing spending policy. */
 export const ASSET_GENERATE_TOOL = 'muse_asset_generate'
 
-/** The kinds of asset the card groups, in the order it shows them. */
+/** Supported asset categories in display order. */
 export const ASSET_CATEGORIES = ['character', 'scene', 'prop', 'poster'] as const
 /** One kind of asset. */
 export type AssetCategory = typeof ASSET_CATEGORIES[number]
@@ -53,18 +41,15 @@ const IMAGE_TYPES: Readonly<Record<string, string>> = { '.png': 'image/png', '.j
 const CARD_FILE = 'asset-card.json'
 const ASSET_DIR = 'assets'
 const MAX_ITEMS = 200
-/** Most episodes the read progress of a card may count: the web console's limit. */
+/** Largest supported episode count in stored read progress. */
 const MAX_EPISODES = 10_000
-/**
- * Longest prompt, in UTF-16 units once line endings are unified and the ends trimmed: the gateway's limit for an image prompt,
- * which the web console also applies to the prompts of a card.
- */
+/** Maximum image prompt length after normalizing line endings and trimming. */
 const MAX_PROMPT = 8000
 /** Job reads per poll interval across all followed images, so a large batch does not run into the gateway's read limit. */
 const READS_PER_INTERVAL = 20
 /** What the agent does after submitting a batch it will be told about. */
-const BATCH_GUIDANCE = 'The images are made in the background. A notice comes to this conversation when the whole batch has ended, listing each image for you to look at, and it starts a turn here if none is running. Tell the person it has started; do not poll the card before then.'
-/** Batches kept on a card; an older one can no longer cover a redo. */
+const BATCH_GUIDANCE = 'The images are made in the background. A notice comes to this conversation when the whole batch has ended, listing each image for you to look at, and it starts a turn here if none is running. Tell the person it has started; do not poll the manifest before then.'
+/** Batches kept in a manifest; an older one can no longer cover a redo. */
 const BATCHES_KEPT = 20
 /** Added to the prompt of an image made from a base, whose picture is the last reference. */
 const BASE_LINE = '\n\n最后一张参考图是这个角色的定妆图：脸、发型和体型要和它一致。'
@@ -95,7 +80,7 @@ export interface AssetVersion {
   readonly file?: string | undefined
   /** Why it was not made. */
   readonly reason?: string | undefined
-  /** The gateway's result reference of the saved image, which the web console can show. */
+  /** The gateway's result reference of the saved image, retained for portrait registration. */
   readonly ref?: string | undefined
   /** The model the gateway reports made this version, once its job ended. */
   readonly model?: string | undefined
@@ -129,7 +114,7 @@ export interface AssetPortrait {
   readonly checked_at: string
 }
 
-/** The gateway's portrait registration, as the asset card calls it. */
+/** The gateway's portrait registration, as the manifest uses it. */
 export interface AssetPortraitService {
   /** Register a stored image as a portrait; free, and the same image returns the same portrait. */
   enrol(image: MuseGenerationRef, signal: AbortSignal): Promise<MusePortrait>
@@ -157,7 +142,7 @@ export interface AssetPortraitOptions {
   readonly service: AssetPortraitService
   /** Character images registered or read at once. */
   readonly concurrency: number
-  /** How old a pending portrait's saved state may be before reading the card asks the gateway again. */
+  /** How old a pending portrait's saved state may be before reading the manifest asks the gateway again. */
   readonly checkMs: number
 }
 
@@ -185,13 +170,13 @@ export interface AssetJubian {
   readonly publish_key?: string | undefined
   /** The 剧变 asset that first publication joined as a version, or null when it made a new asset; every retry keeps it. */
   readonly parent_asset_id?: number | null | undefined
-  /** The first publication's name and category. A retry uses these even when the card has been edited. */
+  /** The first publication's name and category. A retry uses these even when the manifest has been edited. */
   readonly publish_name?: string | undefined
   readonly publish_category?: Exclude<AssetCategory, 'poster'> | undefined
   readonly reason?: string | undefined
 }
 
-/** The 剧变 service of `tool-jubian` (`jubianAssetSync`), as the asset card calls it. */
+/** The 剧变 service of `tool-jubian` (`jubianAssetSync`), as the manifest uses it. */
 export interface AssetSyncService {
   upload(request: AssetSyncUploadRequest): Promise<AssetSyncUploaded>
   register(request: AssetSyncRegisterRequest): Promise<AssetSyncRegistered>
@@ -287,7 +272,7 @@ export interface AssetBatch {
   readonly request_id: string
   /** The conversation that asked for it, which is told how it ended. */
   readonly session_id: string
-  /** Whether the owner answered a money card for it. */
+  /** Whether the owner approved spending for it. */
   readonly carded: boolean
   /** The assets it makes. */
   readonly ids: readonly string[]
@@ -297,23 +282,23 @@ export interface AssetBatch {
   readonly told?: Readonly<Record<string, number>> | undefined
 }
 
-/** How far the script has been read for the assets of a card: `done` episodes of `of`. */
+/** How far the script has been read for the assets of a manifest: `done` episodes of `of`. */
 export interface AssetCardRead {
   readonly done: number
   readonly of: number
 }
 
-/** The saved card of one project. */
+/** The saved manifest of one project. */
 export interface AssetCard {
   readonly version: 1
   readonly title?: string | undefined
-  /** How far the script has been read for these assets; absent until a call of the card tool gives it. */
+  /** How far the script has been read for these assets; absent until a call of the manifest tool gives it. */
   readonly read?: AssetCardRead | undefined
   readonly items: readonly AssetItem[]
   readonly batches?: readonly AssetBatch[] | undefined
 }
 
-/** Where the card is in its life: what the card and the Bot see for each asset. */
+/** Generation state of one asset, independent of any presentation. */
 export type AssetState = 'not-made' | 'making' | 'done' | 'failed'
 
 /**
@@ -328,12 +313,10 @@ export function assetState(item: AssetItem): AssetState {
   return item.versions.length === 0 ? 'not-made' : 'failed'
 }
 
-/** Timing of the background follow of submitted images, and where the card is shown on the web. */
-export interface AssetCardOptions {
-  /** Interval between job reads; card changes within one interval reach the web console as one post. */
+/** Background generation, review and portrait settings for project assets. */
+export interface AssetManifestOptions {
+  /** Interval between job reads. */
   readonly pollMs: number
-  /** Send the card's newest state to the web console; absent, the card stays on this computer. */
-  readonly publish?: ((card: Record<string, unknown>) => Promise<void>) | undefined
   /** How long an image is followed after it was submitted before it is shown as not made. */
   readonly followMs: number
   /** Register character images as 剧变 portraits; absent, none is registered. */
@@ -351,9 +334,6 @@ export interface AssetCardOptions {
 
 const fail = (message: string): never => { throw new ToolArgsError([message]) }
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
-const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
-const json = (value: unknown, status = 200): Response => Response.json(value, { status, headers: NO_STORE })
-const refuse = (status: number, message: string): Response => json({ error: message }, status)
 
 /** Whether `path` is `folder` or below it. */
 function isInside(folder: string, path: string): boolean {
@@ -390,14 +370,14 @@ const optionalString = (value: unknown): string | undefined => (typeof value ===
 const fen = (value: unknown): number | null | undefined => (value === null ? null : typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined)
 
 /**
- * Read a saved card. The file lies in the workspace, where the Bot can change it, so each field is checked; a version or asset
+ * Read a saved manifest. The file lies in the workspace, where the agent can change it, so each field is checked; a version or asset
  * that cannot be read is an error naming it, never silently dropped.
  * @param value - The parsed file.
- * @returns The card.
+ * @returns The manifest.
  * @throws {ToolArgsError} Naming the first field that cannot be read.
  */
 export function assetCardFrom(value: unknown): AssetCard {
-  if (!isObject(value) || value['version'] !== 1 || !Array.isArray(value['items'])) fail(`${CARD_FILE} 不是资产卡文件（要有 version: 1 和 items）。`)
+  if (!isObject(value) || value['version'] !== 1 || !Array.isArray(value['items'])) fail(`${CARD_FILE} 不是资产清单文件（要有 version: 1 和 items）。`)
   const card = value as Record<string, unknown>
   const items = (card['items'] as unknown[]).map((raw, index): AssetItem => {
     const at = `${CARD_FILE} 的第 ${index + 1} 个资产`
@@ -443,31 +423,17 @@ export function assetCardFrom(value: unknown): AssetCard {
     ...optional('batches', batchesFrom(card['batches'])) }
 }
 
-/** Whether `done` of `of` episodes is a read progress the web console takes: integers, 1 ≤ of ≤ 10000 and 0 ≤ done ≤ of. */
+/** Validate script progress before updating or reading a stored manifest. */
 const isRead = (done: unknown, of: unknown): boolean => typeof of === 'number' && Number.isSafeInteger(of) && of >= 1 && of <= MAX_EPISODES
   && typeof done === 'number' && Number.isSafeInteger(done) && done >= 0 && done <= of
 
-/** The read progress as the file holds it; one that cannot be read is left out, so the card shows none. */
+/** The read progress as the file holds it; one that cannot be read is left out, so it is absent from the result. */
 function readFrom(value: unknown): AssetCardRead | undefined {
   return isObject(value) && isRead(value['done'], value['of']) ? { done: value['done'] as number, of: value['of'] as number } : undefined
 }
 
-/** A prompt with its line endings unified and its ends trimmed, as the gateway and the web console measure it. */
+/** A prompt with its line endings unified and its ends trimmed, as the gateway and the manifest measure it. */
 const promptText = (prompt: string): string => prompt.replace(/\r\n?/gu, '\n').trim()
-
-/**
- * The prompt as the web console takes it: line endings unified, control characters other than tab and line break removed and the
- * ends trimmed.
- * @param prompt - The asset's prompt.
- * @returns The text, absent when nothing is left or it is longer than the console takes.
- */
-function webPrompt(prompt: string): string | undefined {
-  const text = Array.from(promptText(prompt)).filter((char) => {
-    const code = char.codePointAt(0) as number
-    return code === 9 || code === 10 || (code >= 32 && code !== 127)
-  }).join('').trim()
-  return text === '' || text.length > MAX_PROMPT ? undefined : text
-}
 
 const wholeNumber = (value: unknown): number | undefined => (typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined)
 
@@ -616,32 +582,17 @@ export function assetStem(name: string): string {
   return stem === '' ? 'asset' : stem
 }
 
-/**
- * The card as the web console keeps it: the drama title (the folder's name when the card has none), how far the script has been read,
- * and for each asset its kind, name, prompt, aspect ratio, version in use and quote, and each version's state, cost, result reference,
- * reason and 剧变 state. A prompt the console would refuse (empty, or longer than 8000 characters) is left out. File paths and job IDs
- * stay on this computer.
- * @param project - The project folder.
- * @param card - The card.
- * @returns The body of `POST /console/api/asset-cards`.
- */
-export function webCardOf(project: string, card: AssetCard): Record<string, unknown> {
-  return { project: Array.from(card.title ?? basename(project)).slice(0, 100).join(''), ...optional('read', card.read),
-    items: card.items.map(item => ({ id: item.id, category: item.category, name: Array.from(item.name).slice(0, 100).join(''),
-      ...optional('prompt', webPrompt(item.prompt)), ...(item.picked === undefined ? {} : { picked: item.picked }), ...optional('ratio', item.ratio),
-      ...(item.quote_fen === undefined ? {} : { quote_fen: item.quote_fen }),
-      versions: item.versions.slice(-50).map(version => ({ n: version.n, state: version.state, at: version.at, quote_fen: version.quote_fen,
-        ...(version.cost_fen === undefined ? {} : { cost_fen: version.cost_fen }), ...optional('ref', version.ref),
-        ...(version.reason === undefined ? {} : { reason: Array.from(version.reason).slice(0, 300).join('') }),
-        ...(version.jubian === undefined ? {} : { jubian: { state: version.jubian.state,
-          ...(typeof version.jubian.asset_id === 'string' ? { asset_id: version.jubian.asset_id } : {}) } }) })) })) }
-}
-
-/** What the Bot reads back about the card: each asset's state, the image in use and what is left to make. */
-function summaryOf(project: string, card: AssetCard): object {
+/** Project files and per-version status for native tools, without gateway URLs or internal receipt keys. */
+function summaryOf(project: string, card: AssetCard): Record<string, JsonValue> {
   const items = card.items.map((item) => {
     const picked = item.versions.find(version => version.n === item.picked && version.state === 'done')
     return { id: item.id, category: item.category, name: item.name, state: assetState(item), versions: item.versions.filter(version => version.state === 'done').length,
+      ...optional('picked', picked?.n), ...optional('files', item.files?.slice()),
+      version_list: item.versions.map(version => ({
+        n: version.n, state: version.state, at: version.at, quote_fen: version.quote_fen,
+        ...optional('file', version.file), ...optional('model', version.model), ...optional('cost_fen', version.cost_fen),
+        ...optional('reason', version.reason), ...optional('jubian_state', version.jubian?.state),
+      })),
       ...optional('model', item.model), ...optional('base', item.base), ...(picked?.file === undefined ? {} : { image: picked.file }),
       ...optional('image_model', picked?.model), ...(picked?.attempts === undefined ? {} : { image_retries: picked.attempts.length }),
       ...(picked?.attempts?.some(attempt => attempt.possible_double_charge === true) === true
@@ -654,18 +605,18 @@ function summaryOf(project: string, card: AssetCard): object {
   const open = card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
   const left = open.some(item => item.quote_fen == null) ? null : open.reduce((sum, item) => sum + (item.quote_fen ?? 0), 0)
   const spent = card.items.flatMap(item => item.versions).reduce((sum, version) => sum + (version.state === 'done' ? version.cost_fen ?? version.quote_fen ?? 0 : 0), 0)
-  return { project, card_file: join(ASSET_DIR, CARD_FILE), ...optional('title', card.title), ...optional('read', card.read), items,
+  return { project, manifest_file: join(ASSET_DIR, CARD_FILE), ...optional('title', card.title), ...(card.read === undefined ? {} : { read: { ...card.read } }), items,
     left_to_make: open.length,
     left_quote_fen: left, spent_fen: spent }
 }
 
 /**
- * Register the asset card's tools, routes and background follow.
- * @param ctx - Scope with the tool registry, the connection and the stored Sessions.
+ * Register the manifest and image generation tools, including background job tracking.
+ * @param ctx - Scope with the tool registry.
  * @param images - Image quoting, submission, job reads and saving, as `image_generate` does them.
  * @param options - Timing of the background follow.
  */
-export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, options: AssetCardOptions): void {
+export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration, options: AssetManifestOptions): void {
   const stop = new AbortController()
   const following = new Map<string, Promise<void>>()
   ctx.effect(() => async () => { stop.abort(); await Promise.allSettled([...following.values()]) }, 'muse-account: stop following asset images')
@@ -679,63 +630,50 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       await known
       return
     }
-    const running = work().catch((error: unknown) => { ctx.logger.warn('muse-account: asset card background work failed', error) })
+    const running = work().catch((error: unknown) => { ctx.logger.warn('muse-account: asset manifest background work failed', error) })
       .finally(() => { following.delete(key) })
     following.set(key, running)
     await running
   }
 
   const turns = new Map<string, Promise<unknown>>()
-  /** Work on one card file runs one piece after another: each reads the file, changes it and writes it. */
+  /** Work on one manifest file runs one piece after another: each reads the file, changes it and writes it. */
   const inTurn = async <T>(project: string, work: () => Promise<T>): Promise<T> => {
     const run = (turns.get(project) ?? Promise.resolve()).catch(() => undefined).then(work)
     turns.set(project, run)
     try { return await run } finally { if (turns.get(project) === run) turns.delete(project) }
   }
   const load = async (project: string): Promise<AssetCard | undefined> => {
-    const path = join(project, ASSET_DIR, CARD_FILE)
-    const text = await readFile(path, 'utf8').catch((error: unknown) => {
+    const folder = await realpath(join(project, ASSET_DIR)).catch((error: unknown) => {
       if ((error as { code?: unknown }).code === 'ENOENT') return undefined
       throw error
     })
-    if (text === undefined) return undefined
+    if (folder === undefined) return undefined
+    if (!isInside(project, folder)) fail('项目里的 assets 不是项目里的文件夹。')
+    const path = join(folder, CARD_FILE)
+    const info = await lstat(path).catch((error: unknown) => {
+      if ((error as { code?: unknown }).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (info === undefined) return undefined
+    if (!info.isFile()) fail('资产清单必须是项目 assets 里的普通文件。')
+    const text = await readFile(path, 'utf8')
     let parsed: unknown
     try { parsed = JSON.parse(text) } catch (error) { return fail(`${CARD_FILE} 不是 JSON：${messageOf(error)}`) }
     return assetCardFrom(parsed)
   }
-  /** The saved card of a project, an empty one when there is none. */
+  /** The saved manifest of a project, an empty one when there is none. */
   const loadOrEmpty = async (project: string): Promise<AssetCard> => await load(project) ?? { version: 1, items: [] }
-  /** Change the card of a project in its turn; `change` gets the saved card (an empty one when there is none). */
+  /** Change the manifest of a project in its turn; `change` gets the saved manifest (an empty one when there is none). */
   type Changed<T> = { card: AssetCard; value: T }
   const update = async <T>(project: string, change: (card: AssetCard) => Changed<T> | Promise<Changed<T>>): Promise<Changed<T>> => {
-    const changed = await inTurn(project, async () => {
-      const done = await change(await loadOrEmpty(project))
+    return await inTurn(project, async () => {
+      const saved = await loadOrEmpty(project)
+      const done = await change(saved)
+      if (done.card === saved) return done
       await writeFileAtomic(join(await assetFolder(project), CARD_FILE), `${JSON.stringify(done.card, null, 2)}\n`, { mode: 0o644 })
       return done
     })
-    publishLater(project)
-    return changed
-  }
-  // Card changes reach the web console once per poll interval, the newest state each time; one post at a time per project.
-  const waiting = new Map<string, ReturnType<typeof setTimeout>>()
-  const dirty = new Set<string>()
-  ctx.effect(() => () => { for (const timer of waiting.values()) clearTimeout(timer) }, 'muse-account: stop posting asset cards')
-  const publishLater = (project: string): void => {
-    const publish = options.publish
-    if (publish === undefined || stopped() || waiting.has(project)) return
-    waiting.set(project, setTimeout(() => {
-      waiting.delete(project)
-      dirty.add(project)
-      void own(`publish\0${project}`, async () => {
-        while (dirty.delete(project) && !stopped()) {
-          const card = await inTurn(project, async () => await load(project))
-          if (card === undefined) return
-          try { await publish(webCardOf(project, card)) } catch (error) {
-            ctx.logger.warn('muse-account: the asset card could not reach the web console', error)
-          }
-        }
-      })
-    }, options.pollMs))
   }
   type VersionPatch = (version: AssetVersion, item: AssetItem) => Partial<AssetVersion> & { picked?: number; casting_key?: string }
   const changeVersion = async (project: string, id: string, n: number, patch: VersionPatch) => {
@@ -844,7 +782,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         if (published.state === 'refused') { await set({ state: 'failed', status: undefined, reason: published.reason, ...ids }); return }
         if (Date.now() >= deadline) {
           const reason = published.reason
-            ?? `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没确认这张图；在资产卡上再选一次即可接着查`
+            ?? `剧变过了 ${Math.round(options.followMs / 60_000)} 分钟还没确认这张图；重新选择该版本即可接着查`
           await set({ state: 'failed', status: 'hosting', reason, ...ids })
           return
         }
@@ -874,7 +812,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   type MadeVersion = Pick<AssetVersion, 'n' | 'ref'> & { readonly file: string }
   /**
    * Register a made character version as a 剧变 portrait; free. A version the gateway holds no reference of is uploaded first.
-   * A failure leaves the version without a portrait until its next registration: a card read or a pick.
+   * A failure leaves the version without a portrait until its next registration: a manifest read or a pick.
    */
   const enrol = (portraits: AssetPortraitOptions, project: string, id: string, version: MadeVersion): Promise<void> =>
     own(`portrait\0${project}\0${id}\0${String(version.n)}`, async () => { await inSlot(async () => {
@@ -1021,7 +959,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   /** Request keys and batches a call is still submitting: their waiting images and notices stay until it has recorded the answer. */
   const submitting = new Set<string>()
-  // What the person agreed to is held here too: the card file is the agent's to write, so it alone cannot allow spending.
+  // What the person agreed to is held here too: the manifest file is the agent's to write, so it alone cannot allow spending.
   // A Host that restarted holds nothing, so a redo is asked about again and an image still waiting is not submitted.
   /** Images that wait for a base and are to be submitted once it is there, by project and request key. */
   const promised = new Set<string>()
@@ -1053,7 +991,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     for (const batch of card.batches ?? []) {
       if (submitting.has(batch.request_id)) continue
       const notice = batchNotice(card, batch, batches.redos)
-      // A conversation that cannot be reached now is told at a later read of the card.
+      // A conversation that cannot be reached now is told at a later read of the manifest.
       if (notice === undefined || !await batches.notify(batch.session_id, notice.text, notice.summary)) continue
       await update(project, now => ({ value: undefined, card: { ...now,
         ...optional('batches', now.batches?.map(each => (each.request_id === batch.request_id ? { ...each, told: notice.told } : each))) } }))
@@ -1092,10 +1030,10 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
 
   const toolProject = async (exec: ToolRunContext, project: string | undefined): Promise<string> => {
     const cwd = exec.agent?.session.header.cwd
-    if (cwd === undefined || cwd === '') fail('需要在一个有工作目录的对话里用资产卡。')
+    if (cwd === undefined || cwd === '') fail('需要在一个有工作目录的对话里用资产清单。')
     return await assetProject(cwd as string, project)
   }
-  /** A reference image named by the Bot, as the card keeps it: relative to the project, inside it, an image file. */
+  /** A reference image named by the agent, as the manifest keeps it: relative to the project, inside it, an image file. */
   const referenceOf = async (project: string, file: string): Promise<string> => {
     const full = await realpath(resolve(project, file)).catch(() => fail(`找不到参考图 ${file}。`))
     if (!isInside(project, full) || IMAGE_TYPES[extname(full).toLowerCase()] === undefined) fail(`参考图 ${file} 要是项目里的 png、jpg 或 webp。`)
@@ -1116,19 +1054,24 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   } as const
 
   ctx.effect(() => ctx.tools.register(defineTool({
-    name: ASSET_CARD_TOOL, deferLoading: true,
-    description: 'Show the asset card in the chat: every image asset of a drama (characters, scenes, props, posters) grouped by kind, with each asset\'s versions, the version in use, what each cost and a quote for the ones not made. The person can generate all, make another version of one, choose the version in use and quote an asset into the chat from the card. '
+    name: ASSET_MANIFEST_TOOL, deferLoading: true,
+    description: 'Read the local drama asset manifest with project alone. Each item has a version_list with numbered images, status and cost. picked names the version in use. File paths are relative to project. '
+      + 'To change the selected image at the user’s request, pass only project and pick with the asset id and a finished version number. Use the returned image file as a reference or present it to the user. '
       + 'Call it with the assets taken from the script; each item needs a category, a name and the prompt the image is made from. Calling again with the same name and category (or id) changes that asset and keeps its versions; new names are added; remove takes ids away. '
       + 'Write each prompt in the layout the muse-asset-design skill gives for its kind. A scene is one asset with one image; add another asset for another angle only when a shot needs it. A character with several looks gets one asset per look, with base on each other look naming the main one, so they keep the same face. '
-      + 'Each asset\'s quote is for its model and ratio, the ones muse_asset_generate makes it with; a price or an image from image_generate is for that call alone, and its image never becomes a version on the card. '
-      + 'Assets this call could not quote are in cannot_quote with the gateway\'s code and reason; when the model or ratio is the cause, alternatives or channels list the models with the ratios and counts each makes, and naming one of them in model, or changing ratio, lets the card quote and make that asset. '
-      + 'The card is kept in assets/asset-card.json of the project; images are saved as assets/<kind>/<name>-v<n>.<ext>, and image in the result is the file of the version in use, to use as the reference for later shots; image_model is the model that made it and image_retries how many channels the gateway tried and left before that model (image_possible_double_charge when one of them may have charged without a result), and every version\'s model and tries are kept in the card file. '
-      + 'When the project\'s project_config.json names a 剧变 project, the version in use of each character, scene and prop is also published into that project\'s 剧变 asset library (free), ready for storyboard cards and videos once 剧变 has reviewed it; later versions of the same asset become versions of the same 剧变 asset, and jubian_asset_id in the result is its asset ID there. '
-      + 'With Muse video on, each character\'s images are also registered with 剧变 as portraits (free) and this call waits for the version in use: portrait in the result (portrait:c_…) goes into video_generate refs for that character, and portrait_status is pending until the first video that uses it, then active, or failed with portrait_fail_reason (a video then uses the original image after the money card says so). '
-      + 'The title also names the card in the web console, where the team sees it with each asset\'s prompt and with read, how many episodes of the script have been read for these assets. Calling it changes nothing that costs money; muse_asset_generate makes the images.',
+      + 'Each asset\'s quote is for its model and ratio, the ones muse_asset_generate makes it with; a price or an image from image_generate is for that call alone, and its image never becomes a version in the manifest. '
+      + 'Assets this call could not quote are in cannot_quote with the gateway\'s code and reason; when the model or ratio is the cause, alternatives or channels list the models with the ratios and counts each makes, and naming one of them in model, or changing ratio, allows a new quote. '
+      + 'image_model and image_retries describe the selected image. image_possible_double_charge warns when an earlier attempt may have charged without a result. '
+      + 'In linked 剧变 projects selected characters, scenes and props sync to that project. jubian_asset_id is available after review. '
+      + 'When portrait registration is enabled, portrait (portrait:c_…) can be used in video_generate refs. Check portrait_status and portrait_fail_reason before use. '
+      + 'Use muse_asset_generate for new images.',
     parameters: {
       project: { type: 'string', description: 'Drama project folder in the workspace; the workspace when omitted.' },
-      title: { type: 'string', description: 'Drama title, written the same way every time; recorded with the images and naming the card in the web console.' },
+      title: { type: 'string', description: 'Drama title stored in the local manifest.' },
+      pick: { type: 'object', additionalProperties: false, description: 'Select a finished version on explicit request. Use separately from edits. Linked projects may sync the selected image.', properties: {
+        id: { type: 'string', required: true, description: 'Asset id from the manifest.' },
+        n: { type: 'integer', required: true, description: 'Version number from version_list.' },
+      } },
       read: { type: 'object', additionalProperties: false, description: `How far the script has been read for these assets: done episodes of of in all, whole numbers with 1 ≤ of ≤ ${MAX_EPISODES} and 0 ≤ done ≤ of. Omitted keeps the saved value.`, properties: {
         done: { type: 'integer', required: true, description: 'Episodes read.' },
         of: { type: 'integer', required: true, description: 'Episodes in the script.' },
@@ -1144,15 +1087,31 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         base: { type: 'string', description: 'For another look of a character: the id or name of the asset holding its main look, which is made first and becomes this one\'s reference. Omitted keeps the setting; an empty string removes it.' },
         allow_text: { type: 'boolean', description: 'true when the story needs readable words in the image, such as a prop\'s title, written out in the prompt; otherwise the prompt asks for no readable text. Omitted keeps the asset\'s setting.' },
       } } },
-      remove: { type: 'array', items: { type: 'string' }, description: 'Ids of assets to take off the card; their saved images stay.' },
+      remove: { type: 'array', items: { type: 'string' }, description: 'Ids of assets to remove from the manifest; their saved images stay.' },
     },
-    output: { ...output, presentationMeta: (_args, result) => ({ kind: ASSET_CARD_TOOL, project: result['project'] ?? null }) },
+    output,
     async execute(args, exec) {
       const project = await toolProject(exec, args.project)
+      const editing = args.items !== undefined || args.remove !== undefined || args.title !== undefined || args.read !== undefined
+      if (args.pick !== undefined) {
+        if (editing) fail('选取版本时只传 project 和 pick。')
+        const { id, n } = args.pick
+        if (!Number.isSafeInteger(n) || n < 1) fail('版本号必须是正整数。')
+        const { card } = await update(project, (saved) => {
+          const item = saved.items.find(each => each.id === id) ?? fail(`资产清单里没有 ${id}。`)
+          if (!item.versions.some(version => version.n === n && version.state === 'done')) fail(`${CATEGORY_WORDS[item.category]}「${item.name}」没有做好的第 ${n} 版。`)
+          const items = saved.items.map(each => (each.id === id ? chooseAssetVersion(each, n) : each))
+          return { value: undefined, card: { ...saved, items } }
+        })
+        syncPicked(project, id, true)
+        void portraitWork(project, card)
+        return summaryOf(project, card)
+      }
       if (args.read !== undefined && !isRead(args.read.done, args.read.of)) fail(`read 要是整数：1 ≤ of ≤ ${MAX_EPISODES}，0 ≤ done ≤ of。`)
       const notes: string[] = []
       const cannotQuote: JsonValue[] = []
       const { card } = await update(project, async (saved) => {
+        if (!editing) return { value: undefined, card: saved }
         const removed = new Set(args.remove ?? [])
         let items = saved.items.filter(item => !removed.has(item.id))
         let next = items.reduce((most, item) => Math.max(most, Number(/^a(\d+)$/u.exec(item.id)?.[1] ?? 0)), 0)
@@ -1164,7 +1123,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             : await Promise.all(given.files.map(async file => await referenceOf(project, file)))
           const known = given.id === undefined
             ? items.find(item => item.category === given.category && item.name === given.name.trim())
-            : items.find(item => item.id === given.id) ?? fail(`资产卡里没有 ${given.id}。`)
+            : items.find(item => item.id === given.id) ?? fail(`资产清单里没有 ${given.id}。`)
           const model = given.model === undefined ? known?.model : given.model.trim() === '' ? undefined : given.model.trim()
           const fields = { category: given.category, name: given.name.trim(), prompt: given.prompt,
             ...(given.ratio === undefined ? {} : { ratio: given.ratio }), ...optional('model', model), ...(files === undefined ? {} : { files }),
@@ -1187,15 +1146,15 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
             if (changed || known.quote_fen === undefined) toQuote.add(known.id)
           }
         }
-        if (items.length > MAX_ITEMS) fail(`一张资产卡最多 ${MAX_ITEMS} 个资产。`)
-        // Bases are resolved after every asset of the call is on the card, so a look may name one listed after it.
+        if (items.length > MAX_ITEMS) fail(`一份资产清单最多 ${MAX_ITEMS} 个资产。`)
+        // Bases are resolved after every asset of the call is in the manifest, so a look may name one listed after it.
         for (const given of args.items ?? []) {
           if (given.base === undefined) continue
           const look = items.find(item => (given.id === undefined
             ? item.category === given.category && item.name === given.name.trim() : item.id === given.id)) as AssetItem
           const named = given.base.trim()
           const base = named === '' ? undefined : items.find(item => item.id === named)
-            ?? items.find(item => item.category === 'character' && item.name === named) ?? fail(`资产卡里没有 base ${named}。`)
+            ?? items.find(item => item.category === 'character' && item.name === named) ?? fail(`资产清单里没有 base ${named}。`)
           if (base !== undefined && (base.id === look.id || base.base !== undefined || items.some(item => item.base === look.id))) {
             fail(`${look.name} 的 base 要是另一个自己没有 base 的资产（主造型）。`)
           }
@@ -1239,27 +1198,27 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         return { value: undefined, card: { version: 1, ...optional('title', args.title ?? saved.title), ...optional('read', args.read ?? saved.read),
           items, ...optional('batches', saved.batches) } }
       })
-      if (cannotQuote.length > 0) notes.push(`有 ${cannotQuote.length} 个资产按现在的提示词、模型和比例报不出价，卡上不显示它们的价钱，muse_asset_generate 也可能出不了；原因和能用的模型在 cannot_quote 里`)
+      if (cannotQuote.length > 0) notes.push(`有 ${cannotQuote.length} 个资产按现在的提示词、模型和比例报不出价，清单里没有它们的报价，muse_asset_generate 也可能出不了；原因和能用的模型在 cannot_quote 里`)
       followAll(project, card)
       // The summary names each character's portrait for video references, so this call waits for their registration.
       await Promise.all(portraitWork(project, card))
       const latest = await inTurn(project, async () => await loadOrEmpty(project))
       const unregistered = options.portraits === undefined ? 0 : latest.items.filter(item => item.category === 'character'
         && item.versions.some(version => version.n === item.picked && version.state === 'done' && version.portrait === undefined)).length
-      if (unregistered > 0) notes.push(`有 ${unregistered} 个角色的人像这次没登记上，视频先用它们的图片文件；下次读资产卡会再试`)
+      if (unregistered > 0) notes.push(`有 ${unregistered} 个角色的人像这次没登记上，视频先用它们的图片文件；下次读资产清单会再试`)
       return { ...summaryOf(project, latest), ...(cannotQuote.length === 0 ? {} : { cannot_quote: cannotQuote }),
         ...(notes.length === 0 ? {} : { notes }) }
     },
-  })), `muse-account: ${ASSET_CARD_TOOL}`)
+  })), `muse-account: ${ASSET_MANIFEST_TOOL}`)
 
   const redos = options.batches?.redos ?? 0
   const batchNote = options.batches === undefined ? ''
-    : `The spending question names the first price and the most the call can cost if each image is made again ${redos} times. When the whole batch has ended, a notice comes to this conversation listing each image and the batch number: look at them, change the prompt of any you find wanting with muse_asset_card, and call this again with its id, a new request_id and redo_of_batch; within the agreed amount nobody is asked again. `
+    : `The spending question names the first price and the most the call can cost if each image is made again ${redos} times. When the whole batch has ended, a notice comes to this conversation listing each image and the batch number: look at them, change the prompt of any you find wanting with muse_asset_manifest, and call this again with its id, a new request_id and redo_of_batch; within the agreed amount nobody is asked again. `
   ctx.effect(() => ctx.tools.register(defineTool({
     name: ASSET_GENERATE_TOOL, deferLoading: true,
-    description: 'Make images for the asset card through the company gateway, charged to the signed-in person: one new version of each asset named, or of every asset not made yet (and every one whose last try failed) when ids is omitted. '
+    description: 'Make images for the assets in the project manifest through the company gateway, charged to the signed-in person: one new version of each asset named, or of every asset not made yet (and every one whose last try failed) when ids is omitted. '
       + 'Name every asset that needs making in one call: they are made at the same time. A look with a base is submitted once its base has an image, and a base with no image yet is made with it. '
-      + 'Each asset is made with the model and ratio the card quotes it at. It quotes, asks the owner\'s spending rule once for the whole call (the money card appears only from the owner\'s limit up) and returns once the images are submitted; the card shows each image as it is done and saves it into the project, so nothing more needs calling. '
+      + 'The call quotes the selected models and ratios, checks the spending policy for the full amount and returns after submission. Images are saved in the project. Use muse_asset_manifest for status and file paths. '
       + batchNote
       + 'An asset already being made is skipped. After an uncertain result, call again with the same request_id and ids to read the original receipts; never use a new request_id for the same images.',
     parameters: {
@@ -1272,14 +1231,14 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
     async execute(args, exec) {
       const project = await toolProject(exec, args.project)
       if (!/^[A-Za-z0-9_-]{1,50}$/u.test(args.request_id)) fail('request_id 必须是 1–50 个字母、数字、- 或 _。')
-      const card = await load(project) ?? fail('这个项目还没有资产卡；先用 muse_asset_card 列出资产。')
+      const card = await load(project) ?? fail('这个项目还没有资产清单；先用 muse_asset_manifest 列出资产。')
       const earlier = args.redo_of_batch === undefined ? undefined
-        : card.batches?.find(batch => batch.request_id === args.redo_of_batch) ?? fail(`资产卡里没有批次 ${args.redo_of_batch}。`)
+        : card.batches?.find(batch => batch.request_id === args.redo_of_batch) ?? fail(`资产清单里没有批次 ${args.redo_of_batch}。`)
       if (earlier !== undefined && args.ids === undefined) fail('重出要在 ids 里写明是哪几个资产。')
       if (args.redo_of_batch === args.request_id) fail('重出要换一个新的 request_id。')
       const wanted = args.ids === undefined
         ? card.items.filter(item => ['not-made', 'failed'].includes(assetState(item)))
-        : args.ids.map(id => card.items.find(item => item.id === id) ?? fail(`资产卡里没有 ${id}。`))
+        : args.ids.map(id => card.items.find(item => item.id === id) ?? fail(`资产清单里没有 ${id}。`))
       const making = wanted.filter(item => assetState(item) === 'making' && !item.versions.some(version => madeUnder(args.request_id, version)))
       const asked = wanted.filter(item => !making.includes(item))
       const baseOf = (item: AssetItem): AssetItem | undefined => card.items.find(each => each.id === item.base)
@@ -1323,7 +1282,8 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
       // Making images again within what the person agreed to for their batch is not asked about; anything else is asked
       // once for the whole call, for the most it can cost.
       const approved = covered === undefined
-        ? await images.approve(exec, batchCardText(card.title, chosen.length, total, redos), total === null ? null : total * (1 + redos))
+        ? await images.approve(exec, batchApprovalText(card.title, chosen.length, total, redos),
+          total === null ? null : total * (1 + redos))
         : { carded: covered.carded }
       if ('refused' in approved) {
         return { state: 'not-confirmed', submitted: 0, of: chosen.length, reason: approved.refused, results: [],
@@ -1368,7 +1328,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         for (let start = 0, part = 1; start < ready.length; start += images.maxItems, part += 1) {
           const chunk = ready.slice(start, start + images.maxItems)
           const key = ready.length <= images.maxItems ? args.request_id : `${args.request_id}-p${part}`
-          const answer = await images.submit(exec, { label: `资产卡生图${card.title === undefined ? '' : `「${card.title}」`}`, request_id: key,
+          const answer = await images.submit(exec, { label: `资产清单生图${card.title === undefined ? '' : `「${card.title}」`}`, request_id: key,
             ...optional('project', card.title), items: chunk.map(item => imageItem(project, item, baseFile(item))), approved })
           if (answer.state === 'not-confirmed') break
           results.push(answer.result)
@@ -1407,7 +1367,7 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
         ...(making.length === 0 ? {} : { skipped_making: making.map(item => item.id) }),
         results,
         guidance: options.batches === undefined
-          ? `The card shows each image when it is done and saves it into the project; muse_asset_card reads the files back. ${IMAGE_CHECK}`
+          ? `Completed images are saved in the project. Use muse_asset_manifest for file paths and version numbers. ${IMAGE_CHECK}`
           : BATCH_GUIDANCE }
     },
   })), `muse-account: ${ASSET_GENERATE_TOOL}`)
@@ -1416,57 +1376,5 @@ export function mountMuseAssetCard(ctx: Context, images: MuseImageGeneration, op
   ctx.inject(['approval'], (scope) => {
     const approval = scope.get('approval')
     if (approval !== undefined) scope.effect(() => approval.allowMoneyAsks(ASSET_GENERATE_TOOL), `muse-account: ${ASSET_GENERATE_TOOL} asks spending under every policy`)
-  })
-
-  const requestProject = async (sessionId: unknown, project: unknown, signal: AbortSignal): Promise<string | Response> => {
-    if (typeof sessionId !== 'string' || sessionId === '' || sessionId.length > 256) return refuse(400, 'sessionId required')
-    const workspace = (await ctx.sessionPersistence.stat(SessionId(sessionId), { signal }))?.header.cwd
-    if (workspace === undefined || workspace === '') return refuse(404, 'session not found')
-    try { return await assetProject(workspace, typeof project === 'string' && project !== '' ? project : undefined) } catch (error) { return refuse(403, messageOf(error)) }
-  }
-  const route = (path: string, methods: Array<'GET' | 'POST'>, handle: (request: Request) => Promise<Response>): void => {
-    ctx.effect(() => ctx.connection.fetch.register({ path, methods, requestBody: 'buffered', fetch: async (request) => {
-      try { return await handle(request) } catch (error) { return refuse(error instanceof ToolArgsError ? 400 : 500, messageOf(error)) }
-    } }), `muse-account: ${path}`)
-  }
-
-  route('/api/muse-asset/card', ['GET'], async (request) => {
-    const url = new URL(request.url)
-    const project = await requestProject(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
-    if (project instanceof Response) return project
-    const card = await inTurn(project, async () => await load(project))
-    if (card !== undefined) followAll(project, card)
-    return json({ project, card: card ?? { version: 1, items: [] } })
-  })
-
-  route('/api/muse-asset/image', ['GET'], async (request) => {
-    const url = new URL(request.url)
-    const project = await requestProject(url.searchParams.get('sessionId'), url.searchParams.get('project'), request.signal)
-    if (project instanceof Response) return project
-    const path = url.searchParams.get('path') ?? ''
-    if (path === '' || path.includes('\0')) return refuse(400, 'path required')
-    const file = await realpath(resolve(project, path)).catch(() => undefined)
-    const type = file === undefined ? undefined : IMAGE_TYPES[extname(file).toLowerCase()]
-    if (file === undefined || type === undefined) return refuse(404, 'not found')
-    const assets = await realpath(join(project, ASSET_DIR)).catch(() => undefined)
-    if (assets === undefined || !isInside(project, assets) || !isInside(assets, file)) return refuse(403, 'the image is outside the assets folder')
-    if (!(await lstat(file)).isFile()) return refuse(404, 'not found')
-    return new Response(await readFile(file), { headers: { 'content-type': type, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' } })
-  })
-
-  route('/api/muse-asset/pick', ['POST'], async (request) => {
-    const body: unknown = await request.json().catch(() => undefined)
-    if (!isObject(body) || typeof body['id'] !== 'string' || typeof body['n'] !== 'number') return refuse(400, 'id and n required')
-    const project = await requestProject(body['sessionId'], body['project'], request.signal)
-    if (project instanceof Response) return project
-    const id = body['id'], n = body['n']
-    const { card } = await update(project, (saved) => {
-      const item = saved.items.find(each => each.id === id) ?? fail(`资产卡里没有 ${id}。`)
-      if (!item.versions.some(version => version.n === n && version.state === 'done')) fail(`${CATEGORY_WORDS[item.category]}「${item.name}」没有做好的第 ${n} 版。`)
-      return { value: undefined, card: { ...saved, items: saved.items.map(each => (each.id === id ? chooseAssetVersion(each, n) : each)) } }
-    })
-    syncPicked(project, id, true)
-    void portraitWork(project, card)
-    return json({ project, card })
   })
 }

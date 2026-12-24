@@ -470,7 +470,7 @@
     },
     {
       "name": "video_project",
-      "description": "Read and write the video projects shared with the web console's workbench and the cut card: projects, episodes, shots in episode order, and clips (one generated video covering adjacent shots, with its trace: entrance, prompt, model, assets, cost and task ids). get project lists its episodes. list shot pages through an episode with the chosen and newest clip for each shot. get episode reads the whole episode. update and delete take the rev you read; a stale rev returns the current object. Clips from video_generate are recorded automatically; create kind clip records one made on 剧变 (task ids in fields.jubian). choose makes a finished clip the one a shot uses; media returns a link to a clip.",
+      "description": "Read and write video projects, episodes, shots in episode order, and clips (one generated video covering adjacent shots, with its trace: entrance, prompt, model, assets, cost and task ids). get project lists its episodes. list shot pages through an episode with the chosen and newest clip for each shot. get episode reads the whole episode. update and delete take the rev you read; a stale rev returns the current object. Clips from video_generate are recorded automatically; create kind clip records one made on 剧变 (task ids in fields.jubian). choose makes a finished clip the one a shot uses; media returns a link to a clip.",
       "parameters": {
         "type": "object",
         "properties": {

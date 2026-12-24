@@ -8,9 +8,11 @@
  * (`message` is the store's code, for example `claimed_by_other` with the `claim`, `final_locked`, `version_changed`).
  * Callers turn those into pages or answers; nothing here renders or reads a request.
  */
+import {isDeepStrictEqual} from 'node:util';
+import {MUSE} from './who.mjs';
 import {manages} from './access.mjs';
 import {recordChange,transaction} from './state.mjs';
-import {getScript,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript,lineageReader} from './scripts.mjs';
+import {getScript,claimKeyOf,claimScript,releaseClaim,assignClaim,archiveDrama,restoreDrama,finalizeScript,unfinalizeScript,editEpisode,uploadScript,lineageReader} from './scripts.mjs';
 import {groupsOf,groupOfReader,rightsOf,rowGroupOf,taskForClaim,dramaTasksReader,startedReader} from './taskdata.mjs';
 import {setTags,undoTagEntry,restoreTagEntry,fillCategory,SYSTEM} from './script-origins.mjs';
 import {writePeople,undoPeople,overridesOf,withManagers,noteQuota,quotaNotes,peopleLog,LEADLESS} from './people.mjs';
@@ -95,6 +97,57 @@ function ownGroup(ctx){
  const {place,groupOf}=placeOf(ctx),group=groupOf(ctx.me.id);
  if(!group||!place.groups.has(group))throw refuse('no_group',409);
  return group;
+}
+
+/**
+ * Capture the exact script, originating drama, holder and receiving group for a Muse change.
+ * The web actions below retain their own task-row workflow.
+ * @param {object} ctx Request context.
+ * @param {object} found The current script and its drama-wide claim.
+ * @param {string|null} target Account receiving the claim, or null to put it back.
+ * @returns {object} Values rechecked inside the write transaction.
+ */
+export function libraryClaimBasis(ctx,found,target){
+ const {id,claim,current_version,archived}=found.script;
+ const group=target===null?null:placeOf(ctx).groupOf(target);
+ if(target!==null&&!group)throw refuse('no_group',409);
+ return {detachedClaim:true,key:claimKeyOf(ctx.state,id),version:current_version,archived:!!archived,claim,group};
+}
+
+/**
+ * Commit a prepared Muse library change and its audit entry together. Only the library owns
+ * this change. Historical task rows, dates, projects and task undo logs are independent.
+ * @param {object} ctx Request context at commit time.
+ * @param {object} plan The server-held plan, including its libraryClaimBasis.
+ * @returns {{changed:boolean,claim:object|null}} The resulting claim, or the previous one on release.
+ */
+export function commitLibraryClaim(ctx,plan){
+ return transaction(ctx.state,()=>{
+  const {id,basis}=plan,found=scriptOf(ctx,id),before=found.script.claim;
+  const select=plan.do==='scripts.claim',release=plan.do==='scripts.release';
+  const target=select?ctx.me.id:release?null:plan.to;
+  if(!ctx.readsScripts)throw refuse('forbidden',403);
+  if(select){
+   if(stoppedNow(ctx,ctx.me.id))throw refuse('assignee_disabled',409);
+  }else if(release){
+   if(before&&!mayReleaseHold(ctx,before))throw refuse('forbidden',403);
+  }else if(plan.do==='scripts.assign'){
+   checkClaimTarget(ctx,target);
+   if(before&&!mayReleaseHold(ctx,before))throw refuse('forbidden',403);
+  }else throw refuse('invalid',400);
+  const current=libraryClaimBasis(ctx,found,target);
+  if(basis?.detachedClaim!==true||basis.key!==current.key||basis.version!==current.version||basis.archived!==current.archived||basis.group!==current.group
+    ||(!isDeepStrictEqual(basis.claim,before)&&!(select&&!basis.claim&&before?.group===current.group)))throw refuse('conflict',409);
+  const input={id,now:ctx.now};
+  const result=select?claimScript(ctx.state,{...input,account:ctx.me.id,group:current.group,bot:MUSE})
+   :release?releaseClaim(ctx.state,{...input,account:ctx.me.id,force:before.account!==ctx.me.id})
+   :assignClaim(ctx.state,{...input,to:target,group:current.group});
+  if(result.changed)recordScript(ctx,id,{
+   before:{claim:before?.account??null,group:before?.group??null},
+   after:{claim:target,group:current.group,via:'muse'},
+  });
+  return result;
+ });
 }
 
 // Hold a drama for a group and give the group its task row, as one change.

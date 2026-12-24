@@ -1,15 +1,13 @@
 /** Data-station model tools as the signed-in Muse account: rank lists (数据榜), the ADX heat board, 全收录 search, 立即转写, Douyin curves. */
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
-import { CARD_RESULT_OUTPUT } from './card-output.ts'
 import { MuseDataError, museDataFailure, type MuseDataAudienceNote, type MuseDataFailure, type MuseDataStationClient } from './data-station.ts'
 import {
   beijingToday, RANK_PAGE_MAX, RANK_QUERY_MAX, rankDayNumber, rankFilterProblem, rankHeading, rankSpanDays, rankTable,
   readRank,
   type MuseRankStation,
 } from './data-rank.ts'
-import type { MuseDataWorks, MuseRankCard, MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
+import type { MuseDataWorks, MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
 
 /** Validated result size of one search. */
 export interface MuseDataToolOptions {
@@ -17,8 +15,6 @@ export interface MuseDataToolOptions {
   readonly pageSize: number
   /** The current time, which dates without a year and `from` without `to` are read against. */
   readonly now: () => Date
-  /** The web console's 数据榜 page, which the rank card opens with its filter. */
-  readonly consoleDataPage: string
 }
 
 const PLATFORMS = ['hongguo', 'douyin', 'lvpaopao', 'fanqie', 'qimao'] as const
@@ -71,7 +67,7 @@ function listed(work: MuseDataWorks['items'][number]) {
 }
 
 /**
- * Register `data_station_rank`, which reads one rank list (数据榜) and shows it as a rank card, `data_station_search`, which finds
+ * Register `data_station_rank`, which reads one rank list (数据榜), `data_station_search`, which finds
  * dramas and source novels in the data station's whole collection,
  * `data_station_requeue`, which puts a Hongguo drama back at the front of the transcription queue as the signed-in member,
  * `data_station_douyin_curve`, which reads one drama's daily Douyin topic play counts, and `data_station_douyin_clips`,
@@ -79,7 +75,7 @@ function listed(work: MuseDataWorks['items'][number]) {
  * `data_station_adx_board` reads the ADX heat board the station collects each day.
  * @param ctx - Context with the owning tool registry.
  * @param client - Account-token station transport owned by the plugin.
- * @param options - Validated result size, the clock and the console's 数据榜 page.
+ * @param options - Validated result size and the clock.
  */
 export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve' | 'douyinClips' | 'saveAudience' | 'adxBoard'> & MuseRankStation,
   options: MuseDataToolOptions): void {
@@ -294,7 +290,7 @@ function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adx
   }))
 }
 
-/** The `kind` of a `data_station_rank` result's presentation metadata. */
+/** The presentation metadata kind stored by older `data_station_rank` calls. */
 export const RANK_CARD_KIND = 'muse_rank_card'
 const RANK_TOOL = 'data_station_rank'
 /** Rows the completed call's text presentation shows. */
@@ -412,19 +408,18 @@ function rankResult(view: MuseRankView, categories: ReadonlyMap<string, string>)
 }
 
 /**
- * The rank read a completed call's card carries, read back from its presentation metadata.
+ * Read old rank metadata for text-only display when replaying a saved Session.
  * @param meta - The call's presentation metadata.
- * @returns The read, or undefined when the call carries no card.
+ * @returns The saved view when present.
  */
 function rankViewOf(meta: unknown): MuseRankView | undefined {
   if (typeof meta !== 'object' || meta === null || !('kind' in meta) || meta.kind !== RANK_CARD_KIND || !('view' in meta)) return undefined
   const { view } = meta
   if (typeof view !== 'object' || view === null || !('items' in view) || !Array.isArray(view.items)) return undefined
-  // `view` is the MuseRankView this tool wrote into its own metadata a moment earlier.
   return view as MuseRankView
 }
 
-function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, consoleDataPage }: MuseDataToolOptions): void {
+function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now }: MuseDataToolOptions): void {
   ctx.tools.register(defineTool({
     name: RANK_TOOL, deferLoading: true,
     description: '读数据站的数据榜，使用当前登录的 Muse 账号：一个平台的一个榜单，可以按大类筛，看一天或一段日期。看榜、比较热度、找最近火的剧时默认用它；'
@@ -436,7 +431,6 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, console
       + '一段是数据站按每天的榜合算，上榜天数多的在前（daysOnBoard，写成上了几天/一共几天），再看平均名次（averageRank）；没采到的日子不补。'
       + '全部收录选了日期时，是这段时间新收进来的作品（firstCollectedAt）。'
       + '回答时写明平台、榜单和日期，直接列出用户要看的作品、名次和主要指标，保留单位。'
-      + '消息开头是 [Chat app group …] 时，回答里用 Markdown 表格列出前 10 部（名次、剧名和主要指标）。'
       + '用户发来的「muse rank --platform … --list …」就是这个工具的参数，照着填。',
     parameters: {
       platform: { type: 'string', description: '红果 / 抖音 / 绿泡泡 / 番茄 / 七猫，或 hongguo、douyin、lvpaopao、fanqie、qimao；默认红果。' },
@@ -449,7 +443,7 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, console
       limit: { type: 'integer', description: `每页几部，1 到 ${RANK_PAGE_MAX}，默认 ${RANK_PAGE_DEFAULT}。` },
       page: { type: 'integer', description: '页码，从 1 开始，默认 1。' },
     },
-    output: CARD_RESULT_OUTPUT,
+    output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     presentCall: args => ({ card: 'generic', title: [args.platform ?? '红果', args.list ?? '全部收录', args.category].filter(Boolean).join(' · '), kind: 'read' }),
     presentResult: (_args, result) => {
       const view = rankViewOf(result.meta)
@@ -461,11 +455,7 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, console
         const chosen = rankFilterOf(options, args, beijingToday(now()))
         if ('guidance' in chosen) return { state: 'error' as const, code: 'invalid-input' as const, guidance: chosen.guidance }
         const view = await readRank(client, options, chosen.filter)
-        const card: MuseRankCard = { kind: RANK_CARD_KIND, view, consolePage: consoleDataPage }
-        // A lossless JSON copy of the card, which the presentation metadata carries.
-        const snapshot = snapshotJsonValue<object>(card)
-        if (snapshot === undefined) throw new MuseDataError('invalid-response')
-        return { ...rankResult(view, new Map(options.categories.map(entry => [entry.id, entry.label]))), card: snapshot as JsonValue }
+        return rankResult(view, new Map(options.categories.map(entry => [entry.id, entry.label])))
       } catch (error) {
         const result = failed(error)
         if (result.code === 'novel-not-offered') return { ...result, guidance: '数据站还没有开放数据榜，要等数据站下一次发版。现在可以用 hongguo_rankings 看红果官方榜。' }

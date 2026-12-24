@@ -279,7 +279,7 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   // The failure is told while shot 2 is still being made; the end notice follows once it has ended.
   expect(notify.mock.calls[0]![1].split('\n')).toEqual([
     `视频批次 ${start.batch_id}（雨夜）停止提交新镜头：出完 0/4 镜，还有 1 镜已提交、在出，出完会再发一条通知。原因：有镜头失败，第 1 集「1」：seedance-2.0 的供应商额度不足 …。这一镜扣没扣费还不知道。`,
-    '下一步：现在就把原因和可换的模型告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。'
+    '下一步：现在就把原因和可换的模型告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会再次请求确认；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。'
       + '换不换由你按效果说明、实测数、价钱和状态判断，不会自动换：换就把选中的 model 给 video_batch resume，并在回复里一句话说清用了哪个、为什么；不出了就停在这里。'])
   expect(notify.mock.calls[0]![2]).toBe(`视频批次 ${start.batch_id}（雨夜）停止提交`)
   const told = notify.mock.calls[1]![1]
@@ -288,7 +288,7 @@ it('stops the whole batch at a failed shot, follows the shots already submitted,
   expect(told).toContain('供应商实扣尚未核实。')
   expect(view.stop?.cost_fen).toBeNull()
   expect(told).toContain('已花 ¥')
-  expect(told).toContain('接着出用 video_batch resume，会在卡片上再问一次；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。换不换由你按效果说明、实测数、价钱和状态判断')
+  expect(told).toContain('接着出用 video_batch resume，会再次请求确认；网关提到的其他模型有 seedance-2.5（¥1.2/秒）。换不换由你按效果说明、实测数、价钱和状态判断')
 })
 
 it('reports a moderation refusal without suggesting an audit bypass', async () => {
@@ -367,7 +367,7 @@ it('stops when spending passes the spending cap on the money card', async () => 
   await vi.waitFor(() => { expect(batches.view(start.batch_id).stop?.reason).toBe('over-estimate') })
   // The stop is told while shot 2 is still in flight; no other model is offered, so only the reason is to be passed on.
   await vi.waitFor(() => { expect(notify).toHaveBeenCalledTimes(1) })
-  expect(notify.mock.calls[0]![1]).toMatch(/^视频批次 \S+（雨夜）停止提交新镜头：出完 1\/3 镜，还有 1 镜已提交、在出.*原因：花费超过了卡上的花费上限：这次确认后已花 ¥14\.00/u)
+  expect(notify.mock.calls[0]![1]).toMatch(/^视频批次 \S+（雨夜）停止提交新镜头：出完 1\/3 镜，还有 1 镜已提交、在出.*原因：花费超过了已确认的上限：这次确认后已花 ¥14\.00/u)
   expect(notify.mock.calls[0]![1]).toContain('下一步：现在就把原因告诉对方，不用等在出的镜头。')
   expect(batches.view(start.batch_id).estimate).toMatchObject({ fen: 1500, cap_fen: 1590, stop_at_fen: 1590, guard: 'on' })
   // The done shot cost 1,400 against its 500 estimate, so the whole batch would come to about 1,500 × 1,400 / 500.
@@ -937,7 +937,7 @@ it('names each shot\'s portraits in the estimate, shows a failed one on the card
     .rejects.toMatchObject({ code: 'invalid-input' })
   await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
     episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', first_frame: 'portrait:x_1', duration_sec: 5 }] }] }))
-    .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的人像要写成 portrait:c_…，编号来自 muse_asset_card。' })
+    .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的人像要写成 portrait:c_…，编号来自 muse_asset_manifest。' })
   await expect(batches.plan({ batchId: videoBatchId(undefined), project: null, params: PARAMS, seconds: 'script',
     episodes: [{ episode: '1', shots: [{ shot: '1', prompt: 'p', refs: ['portrait:c_1', 'portrait:c_1'], duration_sec: 5 }] }] }))
     .rejects.toMatchObject({ code: 'invalid-input', reason: '「1」的「1」的参考图不能重复。' })
@@ -954,7 +954,7 @@ it('stops on a shot refused for a failed portrait nobody confirmed, then names i
   expect(draft.pending.portrait_fallback).toEqual([])
   const view = await batches.start(draft, { sessionId: 'session-1', cwd: undefined })
   expect(await settled(batches, view.batch_id)).toMatchObject({ state: 'stopped', totals: { failed: 1, queued: 1 }, stop: { reason: 'failed', episode: '1', shot: '1',
-    text: '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；接着出时付款卡会写明这个人像改用原图生成，请对方确认。' } })
+    text: '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；继续生成前会请对方确认这个人像改用原图。' } })
   const fallback = { char_id: brandString<MusePortraitId>('c_1'), text: '这个人像入库没通过，会改用原图生成，可能被审核拦下；被拦下不扣钱' }
   client.videoEstimate.mockResolvedValueOnce({ fen: 1000, basis: '按秒', items: [{ fen: 1000, basis: '按秒' }], portrait_fallback: [fallback] })
   const again = await batches.replan(view.batch_id, {})

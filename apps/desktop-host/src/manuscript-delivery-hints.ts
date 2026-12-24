@@ -15,7 +15,7 @@ export type SourceGap =
 
 const TASK = '<本轮用户要求与审校目标，写明保留项>'
 const DRAFT_NOTE = '<尚未核实的范围或待解决问题>'
-const FINISH = '审校一致后重新调用 present；卡片说明由程序按交付标签填写。'
+const FINISH = '审校一致后重新调用 present；文件交付说明由程序按交付标签填写。'
 
 function call(args: Record<string, unknown>): string {
   return `manuscript_revision ${JSON.stringify(args)}`
@@ -69,7 +69,7 @@ export function reviewNext(path: string, gap: ReviewGap): string {
 export function declareNext(path: string, reviewed: boolean, videoSource: boolean): string {
   const video = videoSource ? { source_mode: 'video', video_dir: '<本剧原片目录>' } : {}
   const declare = call({ action: 'delivery', delivery_mode: 'reviewed', candidate_paths: [path], ...video })
-  const label = '然后重新调用 present，卡片说明由程序按返回的标签填写。'
+  const label = '然后重新调用 present，文件交付说明由程序按返回的标签填写。'
   if (reviewed) return `下一步：「${path}」当前版本已有一致的审校，调用 ${declare}，${label}`
   return `下一步：「${path}」当前版本还没有 continuity 审校结果。要声明已复核：先调用 ${continuityCall(path)}，一致后调用 ${declare}；`
     + `要如实交付草稿：直接调用 ${draftCall(path, videoSource)}。${label}`
@@ -83,7 +83,7 @@ export function declareNext(path: string, reviewed: boolean, videoSource: boolea
  */
 export function redeclareNext(path: string, videoSource: boolean): string {
   return `下一步：对「${path}」的最终文件重新调用 ${continuityCall(path)}，一致后重新调用 manuscript_revision delivery（reviewed）；`
-    + `或直接调用 ${draftCall(path, videoSource)} 声明草稿。然后重新调用 present，卡片说明由程序按新标签填写。`
+    + `或直接调用 ${draftCall(path, videoSource)} 声明草稿。然后重新调用 present，文件交付说明由程序按新标签填写。`
 }
 
 /**

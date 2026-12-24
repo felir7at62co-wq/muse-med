@@ -6,7 +6,7 @@
  * `.agents/notes/archived/process/2026-07-02-tool-schema-catalog.md`.
  */
 
-import { globSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { globSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Context, type Fiber } from '@deepseek-ai/cordis'
@@ -94,6 +94,12 @@ import * as ToolHitQueue from '@deepseek-ai/dsh-tool-hit-queue'
 import * as ScreenplayProject from '@deepseek-ai/dsh-screenplay-project'
 import * as ToolVideoInspect from '@deepseek-ai/dsh-tool-video-inspect'
 import { Config as MuseAccountConfig, mountMuseFeedbackTools, type MuseAccountService } from '@deepseek-ai/dsh-muse-account'
+import { mountMuseAssetManifest } from '../packages/host/muse-account/src/asset-card.ts'
+import { MuseConsoleClient } from '../packages/host/muse-account/src/console.ts'
+import { mountMuseConsoleTools } from '../packages/host/muse-account/src/console-tools.ts'
+import { mountMuseKnowledgeTool } from '../packages/host/muse-account/src/knowledge-tool.ts'
+import { mountMuseScriptFetch } from '../packages/host/muse-account/src/script-fetch.ts'
+import { mountMuseScriptHandIn } from '../packages/host/muse-account/src/script-hand-in.ts'
 import { mountMuseDouyinTools } from '../packages/host/muse-account/src/douyin-tools.ts'
 import { mountMuseDataTools } from '../packages/host/muse-account/src/data-tools.ts'
 import { mountMuseNovelTool, NOVEL_WAIT } from '../packages/host/muse-account/src/novel-tools.ts'
@@ -261,6 +267,13 @@ const TOOL_PACKAGES: ToolPackage[] = [
     pkg: '@deepseek-ai/dsh-muse-account',
     dir: 'muse-account',
     source: {
+      muse_asset_manifest: 'packages/host/muse-account/src/asset-card.ts',
+      muse_asset_generate: 'packages/host/muse-account/src/asset-card.ts',
+      muse_console_read: 'packages/host/muse-account/src/console-tools.ts',
+      muse_console_change: 'packages/host/muse-account/src/console-tools.ts',
+      muse_kb: 'packages/host/muse-account/src/knowledge-tool.ts',
+      muse_script_fetch: 'packages/host/muse-account/src/script-fetch.ts',
+      muse_script_hand_in: 'packages/host/muse-account/src/script-hand-in.ts',
       muse_feedback_download: 'packages/host/muse-account/src/feedback-tools.ts',
       muse_feedback_submit: 'packages/host/muse-account/src/feedback-tools.ts',
       muse_feedback_status: 'packages/host/muse-account/src/feedback-tools.ts',
@@ -278,8 +291,20 @@ const TOOL_PACKAGES: ToolPackage[] = [
       drama_shell_upload: 'packages/host/muse-account/src/shell-upload.ts',
       muse_connector_token: 'packages/host/muse-account/src/connector-token-tool.ts',
     },
-    requires: ['ctx.tools', 'signed-in Muse account for execution', 'data station on the account origin for douyin_download, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board and data_station_novel', 'connector tokens saved on the web console or with muse_connector_token for drama_spend_query, drama_script_search, drama_script_download and drama_shell_upload', 'owner confirmation card for drama_shell_upload', 'DS Bot record that the signed-in person typed the message for muse_connector_token', 'ctx.sessionProjections for the muse_connector_token fill-in card'],
-    writes: ['tool/call', 'tool/result', 'explicit feedback submission to the central inbox', 'feedback attachments saved in the working directory', 'Douyin download queue entries on the data station', 'data-station transcription queue (立即转写) as the signed-in member', 'original-novel TXT saved under 原著/ in the working directory, station download jobs and 原小说书架 rows', '剧壳 dramas and files created by drama_shell_upload', '.剧壳上传.json upload record in the uploaded folder', 'connector tokens saved in the person\'s Muse account by muse_connector_token', '剧变 account token in this computer\'s credential store', 'muse-account/connector-token-masked', 'muse-account/connector-card', 'user/message notice after a fill-in card save'],
+    requires: [
+      'ctx.tools', 'signed-in Muse account for remote calls', 'ctx.sessionController for the current desktop turn',
+      'account permissions for console and knowledge tools',
+      'writable workspace for downloads, exports and image files', 'account data station for Douyin and data_station tools',
+      'gateway credentials for the drama connectors', 'ctx.approval for drama_shell_upload, final script submissions and sensitive console changes',
+      'owner verification for the optional muse_connector_token workflow',
+    ],
+    writes: [
+      'tool/call', 'tool/result', 'submitted feedback and downloaded attachments', 'approved console changes and records exports',
+      'script downloads and submitted versions', 'assets/asset-card.json and generated images', 'paid image jobs and linked project selections',
+      'Douyin downloads and data-station transcription queue entries', 'original-novel downloads, 原小说书架 rows and local 原著/ files',
+      '剧壳 dramas, files and .剧壳上传.json upload record',
+      'optional connector saves only — saved credentials and muse-account/connector-token-masked',
+    ],
     async mount(ctx) {
       // Schema harvest renders the plugin's default waiting bounds and never contacts the station.
       const defaults = MuseAccountConfig({ baseUrl: 'https://muse.invalid' })
@@ -294,11 +319,25 @@ const TOOL_PACKAGES: ToolPackage[] = [
       mountMuseDataTools(ctx, {
         works: offline, rush: offline, douyinCurve: offline, douyinClips: offline, saveAudience: offline, rankOptions: offline,
         rankBoard: offline, catalog: offline, douyinGain: offline, douyinCollection: offline, adxBoard: offline,
-      }, { pageSize: defaults.dataSearchPageSize, now: () => new Date(0), consoleDataPage: 'https://catalog.invalid/console/data' })
+      }, { pageSize: defaults.dataSearchPageSize, now: () => new Date(0) })
       mountMuseNovelTool(ctx,
         { novel: offline, fetchNovel: offline, novelJob: offline, novelText: offline, novelChapters: offline, shelveNovel: offline,
           work: offline }, NOVEL_WAIT)
-      const gateway = () => Promise.reject(new Error('Catalog collection cannot reach the gateway connectors'))
+      const gateway = () => Promise.reject(new Error('Catalog collection cannot reach the Muse gateway'))
+      const account = new MuseConsoleClient({ baseUrl: defaults.baseUrl, sessionFile: '/unused',
+        consolePath: defaults.adminConsolePath, requestTimeoutMs: defaults.adminRequestTimeoutMs, fetcher: gateway })
+      ctx.effect(() => () => { account.dispose() }, 'muse-account: release catalog console client')
+      mountMuseConsoleTools(ctx, account)
+      mountMuseKnowledgeTool(ctx, account)
+      mountMuseScriptFetch(ctx, account)
+      mountMuseScriptHandIn(ctx, account, { roots: defaults.scriptHandInRoots })
+      mountMuseAssetManifest(ctx, {
+        quote: gateway, submit: gateway, approve: gateway, send: gateway, job: gateway, saveInto: gateway,
+        maxItems: defaults.generationMaxItems,
+      }, {
+        pollMs: defaults.generationPollMs, followMs: defaults.assetCardFollowMs,
+        batches: { redos: defaults.assetRedoLimit, notify: gateway },
+      })
       mountMuseConnectorTools(ctx, { query: gateway }, { shellSearch: gateway, shellScripts: gateway, shellFileUrl: gateway },
         { scriptDirectory: defaults.connectorScriptDirectory, maxScriptBytes: defaults.connectorMaxScriptBytes,
           maxScriptFiles: defaults.connectorMaxScriptFiles, downloadTimeoutMs: defaults.connectorDownloadTimeoutMs })
@@ -308,7 +347,26 @@ const TOOL_PACKAGES: ToolPackage[] = [
       { partConcurrency: defaults.connectorUploadPartConcurrency, putTimeoutMs: defaults.connectorUploadPutTimeoutMs })
       await mountMuseConnectorTokenTool(ctx, { client: { saveToken: gateway } })
     },
-    note: 'Muse Desktop keeps submission and receipt status resident. Receipts remain owner-scoped. Discover the attachment downloader when requested. Downloads use the signed-in account’s existing inbox permissions and require a writable local workspace. Desktop enables douyin_download as a deferred tool; it is the only Douyin video downloader and queues works on the data station, which returns public storage addresses rather than local files. With dataStation, data_station_rank, data_station_search, data_station_requeue, data_station_douyin_curve and data_station_douyin_clips are deferred too: the first reads one data-station rank list (数据榜: a platform\'s whole collection by heat, a collected ranking, or the Douyin daily-gain list) for a day or a range of dates and shows it as a rank card, the second searches the station\'s whole collection (全收录), the third puts a Hongguo drama back at the front of the transcription queue (立即转写), the fourth reads one drama\'s daily Douyin topic play counts, the fifth reads one drama\'s Douyin clips and hot comments without commenter names and keeps an audience summary, all as the signed-in member. data_station_novel, deferred under the same setting, saves a fanqie or qimao book’s verified original text from the station into the working directory and starts a station download when none exists; the text never enters its result. With connectors, drama_spend_query, drama_script_search and drama_script_download are deferred: they read drama ad spend (消耗, nexus) and the 剧壳 script library through the gateway, which attaches the token each person saved on the web console and records every call; these tools never receive a token, and no result contains one. drama_shell_upload, deferred under the same setting, creates a drama under the person\'s 剧壳 account (or adds files to a drama of their group) after one owner confirmation card that names the drama and every file with its episode, sends file bytes straight to 剧壳 storage, resumes from its folder record without creating a second drama, and never deletes. With connectorTokenSave, muse_connector_token is deferred too: it stores a token that the signed-in person typed in their own Muse conversation in the named connector (the 剧变 account token goes to this computer\'s credential store, which copies it to the gateway), answers the gateway\'s test result with the token\'s last four characters, records muse-account/connector-token-masked so that later requests carry a placeholder instead of the token, and refuses another tool call whose arguments carry it. Its card action shows the person a fill-in card in the conversation instead: the token typed there reaches the account Host without passing through the model, the save records muse-account/connector-card, and the next model step starts with a notice naming the saved connectors.',
+    note:
+      'Muse Desktop keeps feedback submission and personal receipt queries resident. Other tools load on demand. '
+      + 'Attachment downloads use existing inbox permissions. With consoleTools, ask muse_console_read for abilities in the current turn. '
+      + 'Use muse_console_change for permitted changes and muse_script_fetch or muse_script_hand_in for script files. '
+      + 'On Desktop, muse_console_change and muse_script_hand_in register with allowAsks for one-time confirmation of sensitive changes and final scripts. '
+      + 'With knowledgeTool, muse_kb searches and reads company knowledge under the same account. '
+      + 'With generationTools and assetCard, muse_asset_manifest reads or edits local assets and selects versions. '
+      + 'muse_asset_generate submits paid image jobs under the spending policy. '
+      + 'douyin_download queues videos on the data station and returns public storage addresses. '
+      + 'With dataStation, data_station_rank returns a summary and ranked works for a platform and date range. Saved rankings can still display as text. '
+      + 'The other station tools search the full collection, requeue Hongguo transcription, read Douyin trends and clips, '
+      + 'save audience summaries and read the ADX board. Clip comments omit author names. '
+      + 'data_station_novel saves verified Fanqie or Qimao text locally, starting a station download if needed. Its result omits the text. '
+      + 'With connectors, the gateway attaches saved tokens to ad spend and 剧壳 script requests and records calls. '
+      + 'drama_shell_upload shows the drama, episodes and files for approval and uploads directly to 剧壳 storage. '
+      + 'The folder record lets uploads resume without creating a duplicate drama. The tool never deletes files. '
+      + 'Desktop uses Personal space or the web console for credentials. Keep tokens out of messages. '
+      + 'Only separate profiles with connectorTokenSave set to own-session expose muse_connector_token. '
+      + 'Its only action, save, masks the token in later requests and rejects reuse in other tool arguments. '
+      + 'With jubianConsoleTokenRef configured, the 剧变 account token also enters the local credential store.',
   },
   {
     pkg: '@deepseek-ai/dsh-plugin-manager',
@@ -1197,14 +1255,23 @@ export type ToolCatalog = CatalogPackage[]
  * fails the generator (and the freshness gate) until it is added to
  * {@link TOOL_PACKAGES}. Exported for a direct negative test.
  *
- * `scanRoot` defaults to the repo root; a test may point it at a fixture tree.
+ * @param packages - The registered tool packages.
+ * @param scanRoot - Repository root or a test fixture tree.
+ * @returns Nothing when the scan finds a nonempty set of covered packages.
  */
 export function assertManifestComplete(packages: ToolPackage[] = TOOL_PACKAGES, scanRoot: string = root): void {
   // Native execution owns no tool definitions; PTC contributes run_code.
   const onDisk = globSync('packages/*/tool-*', { cwd: scanRoot })
     .filter(path => basename(dirname(path)) !== 'test-support')
+    .filter((path) => {
+      // Removing a package can leave only ignored build output and dependencies.
+      // Keep incomplete packages, including empty folders and malformed manifests.
+      const entries = readdirSync(resolve(scanRoot, path), { withFileTypes: true })
+      return entries.length === 0 || entries.some(entry => !entry.isDirectory() || (entry.name !== 'lib' && entry.name !== 'node_modules'))
+    })
     .map(p => basename(p))
     .filter(dir => dir !== 'tool-executor-native').sort()
+  if (onDisk.length === 0) throw new Error('gen-tool-catalog: no tool packages found under packages/*/tool-*')
   const listed = new Set(packages.map(p => p.dir))
   const missing = onDisk.filter(dir => !listed.has(dir))
   if (missing.length > 0) {

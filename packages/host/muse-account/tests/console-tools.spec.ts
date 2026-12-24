@@ -87,10 +87,11 @@ it('registers both tools and removes them on unload', async () => {
   expect(ctx.tools.schemas()).toEqual([])
 })
 
-it('sends a page the person wants to see to the console card instead of a table drawn from the read', async () => {
+it('offers native conversation results without directing the user to a retired card', async () => {
   const { ctx } = await setup()
   const read = ctx.tools.schemas().find(tool => tool.name === 'muse_console_read')
-  expect(read?.description).toContain('用 muse_console_card 把那一页作为卡片打开，不要读出来再画成表格')
+  expect(read?.description).toContain('普通会话正文、表格或工作区文件')
+  expect(read?.description).not.toContain('muse_console_card')
 })
 
 it('lists what the account may do and says what to do next', async () => {
@@ -485,11 +486,11 @@ it('words a refused read or change as a turn the person did not start, so a Bot 
     expect(outcome, kind).toContain('"state":"refused"')
     expect(outcome).toContain('"reason":"user_initiated_required"')
     expect(outcome).toContain('"retry":"after_user_message"')
-    expect(outcome).toContain('账号和权限没有问题')
+    expect(outcome).toContain('不要自动重试')
     expect(outcome).not.toContain('不是这个账号本人')
     // Feedback 80c5b1ce: the same call is refused in one turn and goes through in another, so the refusal says the turn decides.
     expect(outcome).toContain('看的是这一轮由谁发起')
-    expect(outcome).toContain('在 Bot 自己的私聊里点卡答复的那一轮可以')
+    expect(outcome).toContain('请本人在 Muse 桌面会话中直接提出请求')
   }
   expect(read).toContain('管理台的数据没有给出')
   expect(read).toContain('scripts.list、scripts.read')

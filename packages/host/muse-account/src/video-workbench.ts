@@ -1,7 +1,7 @@
 /**
  * The workbench place of a video batch's shots. A batch named for a drama lands each shot it submits without a `clip` on the
- * signed-in person's own video project of that name, so the clip our gateway makes shows on the web console's workbench and in
- * the cut card. The project, and the episode whose number the episode label names, are made on first use. A shot that an
+ * signed-in person's own video project of that name. The project and the episode whose number the episode label names
+ * are made on first use. A shot that an
  * earlier batch shot of the same drama, episode label and shot label was placed on gets its newer clip on that same workbench
  * shot while the shot is still there; any other shot becomes a new workbench shot at the end of its episode. Placing never
  * stops a batch: a shot without a place is submitted without a `clip`, and the batch keeps the reason.

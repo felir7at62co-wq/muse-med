@@ -75,9 +75,14 @@ it('a transition must join segments that are in the cut, with a known direction 
   expect(() => cutFrom({ ...cut(), transitions: [3] })).toThrow(/not an object/)
 })
 
-it('the xfade name of a transition must be one the card renders, since it goes into a filter', () => {
+it('identifies the segment with an unsupported effect', () => {
+  const invalid = broken((state) => { state.segments[0]!.effects = ['unlisted'] })
+  expect(() => cutFrom(invalid)).toThrow(/segments\[0\] has unsupported effects/u)
+})
+
+it('only accepts supported xfade names in a transition filter', () => {
   const injected = broken((state) => { state.transitions[0]!.xfade = 'fade:x=1,split=3[a][b][c];[a]metadata=mode=print:file=/tmp/x,nullsink;[b]' })
-  expect(() => cutFrom(injected)).toThrow(/xfade name/)
+  expect(() => cutFrom(injected)).toThrow(/unsupported xfade name/u)
   expect(() => cutFrom(broken((state) => { state.transitions[0]!.xfade = 'slideleft ' }))).toThrow(/xfade name/)
   for (const name of ['fade', 'fadeblack', 'fadewhite', 'smoothup', 'wipedown', 'slideright', 'circleopen', 'zoomin', 'dissolve', 'pixelize']) {
     expect(cutFrom(broken((state) => { state.transitions[0]!.xfade = name })).transitions[0]?.xfade).toBe(name)

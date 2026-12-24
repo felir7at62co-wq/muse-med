@@ -1,7 +1,7 @@
-/** One batch of asset images: the money card's text, what a redo may spend, and the notice the conversation gets. */
+/** One batch of asset images: the spending request, what a redo may spend, and the notice the conversation gets. */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
-import { assetBatchNotifier, batchCardText, batchNotice, FUSION_HINT, newestImage, redoRefusal } from '../src/asset-batch.ts'
+import { assetBatchNotifier, batchApprovalText, batchNotice, FUSION_HINT, newestImage, redoRefusal } from '../src/asset-batch.ts'
 import type { AssetBatch, AssetCard, AssetItem, AssetVersion } from '../src/asset-card.ts'
 
 const contexts: Context[] = []
@@ -16,12 +16,12 @@ const batch = (ids: string[], extra: Partial<AssetBatch> = {}): AssetBatch =>
 const card = (items: AssetItem[]): AssetCard => ({ version: 1, title: '春山', items })
 
 it('names the most a batch can cost when images may be made again', () => {
-  expect(batchCardText('春山', 3, 60, 2))
-    .toBe('资产卡生图「春山」，共 3 张，首轮 ¥0.60。出完 Muse 自己看，不行的会重出（每张最多 2 次），算上重出最多 ¥1.80。')
-  expect(batchCardText(undefined, 1, null, 2)).toContain('首轮 未定价')
-  expect(batchCardText(undefined, 1, null, 2)).toContain('算上重出最多 未定价')
-  expect(batchCardText(undefined, 1, 20, 0)).toBe('资产卡生图，共 1 张，报价 ¥0.20。')
-  expect(batchCardText(undefined, 1, null, 0)).toBe('资产卡生图，共 1 张，报价 未定价。')
+  expect(batchApprovalText('春山', 3, 60, 2))
+    .toBe('资产清单生图「春山」，共 3 张，首轮 ¥0.60。出完 Muse 自己看，不行的会重出（每张最多 2 次），算上重出最多 ¥1.80。')
+  expect(batchApprovalText(undefined, 1, null, 2)).toContain('首轮 未定价')
+  expect(batchApprovalText(undefined, 1, null, 2)).toContain('算上重出最多 未定价')
+  expect(batchApprovalText(undefined, 1, 20, 0)).toBe('资产清单生图，共 1 张，报价 ¥0.20。')
+  expect(batchApprovalText(undefined, 1, null, 0)).toBe('资产清单生图，共 1 张，报价 未定价。')
 })
 
 it('says nothing while an image of the batch is being made, or when it has nothing new', () => {
@@ -41,13 +41,13 @@ it('hands over each image with what it was to show, names what was not made, and
   expect(notice?.summary).toBe('资产图出完：2 张，1 张没出成')
   expect(notice?.told).toEqual({ a1: 1, a2: 1, a3: 1 })
   expect(notice?.text.split('\n')).toEqual([
-    '资产卡「春山」这批图出完了（批次号 k）：2 张出好，1 张没出成，这批到现在花了 ¥0.38。',
+    '资产清单「春山」这批图出完了（批次号 k）：2 张出好，1 张没出成，这批到现在花了 ¥0.38。',
     '出好的图要你自己看过再给用户：用 read_image 看保存的文件，图多时一次看十来张、记下结论再看下一组，也可以分给子代理看。看什么见 muse-asset-design；完整提示词在 assets/asset-card.json。',
     `- 陈山（a1，角色）assets/v1.png｜要的是：${long.slice(0, 60)}…`,
     '- 山神庙（a2，场景）assets/v1.png｜要的是：破旧山神庙， 夜',
     '没出成的（没扣钱）：',
     '- 玉佩（a3）：内容被拒',
-    '哪张不行，先用 muse_asset_card 改它的提示词，再调 muse_asset_generate：ids 写要重出的、redo_of_batch 写 k、request_id 换个新的。每张最多重出 2 次，在用户同意过的 ¥1.80 内不用再问。',
+    '哪张不行，先用 muse_asset_manifest 改它的提示词，再调 muse_asset_generate：ids 写要重出的、redo_of_batch 写 k、request_id 换个新的。每张最多重出 2 次，在用户同意过的 ¥1.80 内不用再问。',
     '看完、该重出的重出完，再把结果告诉用户，只说需要用户拿主意的。',
     FUSION_HINT,
   ])

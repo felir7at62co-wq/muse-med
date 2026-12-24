@@ -3,9 +3,9 @@
  *
  * The episodes are read from Markdown files in the calling Session's working folder or in a folder `scriptHandInRoots`
  * names, so the script's text never passes through a tool argument the model writes; a symbolic link counts where it
- * leads. Every turn hands in a new script, a new version of a library script and a
- * final script, with no card and no refusal by who asked (owner decision 2026-12-07: the tools are open to the Agent and
- * the rules are written hard, so it judges the way a person would). The rules are in the tool's description and the
+ * leads. On Desktop only a verified local owner turn can submit a script. Finalizing also requires one explicit
+ * Desktop confirmation. Local review checks and cloud hand-ins keep their existing behavior.
+ * The rules are in the tool's description and the
  * manuscript delivery skill: review every episode before handing in, a final script wants the whole script reviewed in
  * whole files with episodes numbered from 1, a final script is locked, and with a reminder left the editor (or whoever gave
  * the work) says in the conversation that it may go in, which the writer cannot say for them. The tool checks the review of each file (the
@@ -17,8 +17,7 @@
  * a long script is not written first and found wanting after. Where the Host has the 考题 fingerprint check
  * (`knowledgeGuard`, knowledge-guard.ts), every episode file's whole text and then the fields sent beside them are checked
  * before anything is sent; a hit sends nothing, the model is told only {@link EXAM_REFUSAL}, and the check logs where.
- * The console decides who may add to which script, records who handed it in, and never deletes; this tool adds no
- * permission of its own.
+ * The console decides who may add to which script, records who handed it in, and never deletes.
  *
  * Every script says where it came from (design `.artifacts/web-console/剧本来源溯源-设计-1130.md` §6): a new script's first
  * version names its `source` (and, for a transcription or a novel conversion, the data-station `work`), one made from a
@@ -33,12 +32,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type {} from '@deepseek-ai/dsh-working-directory'
-import { MuseConsoleError } from './console.ts'
+import { MuseConsoleError, museConsoleFailure } from './console.ts'
 import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScriptHandInSource } from './console.ts'
+import { isDesktopOwnerTurn } from './desktop-turn.ts'
 import type { ExamTextCheck } from './knowledge-guard.ts'
 import { describeScriptContamination, scanScriptContamination } from './script-contamination.ts'
 
-/** Tool name, also named to the approval service as a tool whose question is asked under every permission mode. */
+/** Tool name registered for one-time Desktop confirmation when finalizing. */
 export const SCRIPT_HAND_IN_TOOL = 'muse_script_hand_in'
 
 /** Why a file's review does not back a hand-in: none was recorded, it names problems, it did not finish, or the file changed since. */
@@ -58,8 +58,7 @@ export interface ScriptFileReview {
 
 /**
  * Whether files carry a review in the calling Session; the desktop manuscript tools provide it as `museScriptReview`.
- * A hand-in a person does not answer a card for needs every file's review, and a Session without this service hands in
- * nothing on such a turn.
+ * Missing evidence is reported in the same reminders as incomplete reviews.
  */
 export interface ScriptReviewEvidence {
   /**
@@ -93,6 +92,8 @@ const METHOD_CHARS = 20
 const ASK_PERSON = '看不出来就先问用户，不要猜：'
 
 const NOTHING_SENT = '什么都没交。'
+const CANCELLED = { state: 'not-confirmed', reason: '本机交稿已取消或当前会话已失效。' + NOTHING_SENT }
+const UNCERTAIN = { state: 'unknown', guidance: '无法确认这次交稿的结果。先在剧本库核对版本，不要自动重交。' }
 /** What the model is told when a hand-in reaches a held exam entry: no drama, entry or reason. */
 export const EXAM_REFUSAL = '这份稿子不能交进剧本库，请换个写法。'
 
@@ -404,9 +405,21 @@ async function reachesExam(check: ExamTextCheck, body: MuseScriptHandIn, read: r
 export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, options: ScriptHandInOptions): void {
   // The latest turn's new scripts, by Session; a later turn of the Session replaces them, and the mount owns the maps.
   const sent = new Map<string, { readonly turn: string; readonly scripts: SentScript[] }>()
+  const pending = new Map<string, Set<string>>()
   const turns = new Map<string, string>()
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/start') turns.set(session.id, String(event.data.turn))
+    if (event.type !== 'turn/start') return
+    turns.set(session.id, String(event.data.turn))
+    pending.delete(session.id)
+  })
+  ctx.on('muse-account/session-changed', () => {
+    sent.clear()
+    pending.clear()
+  })
+  ctx.inject(['approval'], (scope) => {
+    const approval = scope.get('approval')
+    if (approval === undefined) return
+    scope.effect(() => approval.allowAsks(SCRIPT_HAND_IN_TOOL), 'muse-account: confirm Desktop script finalization')
   })
   ctx.tools.register(defineTool({
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
@@ -417,10 +430,11 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       + '转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；'
       + '在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；'
       + '给已有剧本加一版（scriptId）来源、做法和上一版都沿用那本的，这时写了 parent 也不记。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？'
-      + '我们自己的 Bot 知道就直接填。受众直接写受众（常用：' + AUDIENCES.join('、') + '，别的照实写），题材标签可以新建。'
+      + '已核实的来源直接填。受众直接写受众（常用：' + AUDIENCES.join('、') + '，别的照实写），题材标签可以新建。'
       + '规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。'
       + '定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。'
-      + '这个工具不拦你，什么轮次都能交；它会在结果里列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），你自己判断：先补核再交。'
+      + '桌面端只允许本人在本机对话中交稿。普通交稿直接提交，定稿须本人在本机单次确认。取消、换号或结果不明时不要自动重交。'
+      + '结果会列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），先补核再交。'
       + '有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。'
       + '带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。'
       + '同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。'
@@ -453,7 +467,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
           dir: { type: 'string', required: true }, pattern: { type: 'string', required: true },
           from: { type: 'integer', required: true }, to: { type: 'integer', required: true },
         } },
-      bot: { type: 'string', description: '做这份的 Bot 名字，如「换梗1」。' },
+      bot: { type: 'string', description: '制作这份稿件的助手名称，沿用已有署名。' },
       allowedBy: { type: 'string', description: '带着提醒交时写：在对话里明说可以交的人（主编、派活的人或用户的名字）；没有提醒不用写。写稿的自己不能替主编点头。' },
       scriptId: { type: 'integer', description: '给剧本库里已有的这本加一版时写它的编号；新剧本不写。' },
       final: { type: 'boolean', description: '定稿：整部写完、每一集都整文件复核过，或用户说了定稿才写 true；定稿以后剧本被锁住，不能再加版本；默认待查。' },
@@ -501,6 +515,20 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         }
       }
       if (cwd === undefined) return { state: 'failed', code: 'workspace-required', guidance: '需要在一个有工作目录的对话里交稿。' + NOTHING_SENT }
+      // A Desktop with a missing peer or a partially mounted controller cannot fall back to the cloud path.
+      const desktop = ctx.get('sessionController') !== undefined || ctx.get('connection') !== undefined
+      const sessionId = exec.agent?.session.id ?? ''
+      const turn = turns.get(sessionId) ?? ''
+      const current = () => !exec.signal.aborted && (turns.get(sessionId) ?? '') === turn && isDesktopOwnerTurn(ctx, exec)
+      let account = client
+      if (desktop) {
+        if (!current()) return { state: 'not-confirmed', reason: '请由本人在本机对话中交稿。' + NOTHING_SENT }
+        try { account = await client.forDesktop(exec.signal) } catch (error) {
+          const { code, reason } = museConsoleFailure(error)
+          if (reason === 'login_changed' || !current()) return CANCELLED
+          return { state: 'failed', code, guidance: FAILURES[code] + NOTHING_SENT }
+        }
+      }
       let files: { order: number; path: string }[] = []
       let body: MuseScriptHandIn
       let read: ReadEpisode[]
@@ -534,18 +562,23 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         return { state: 'refused', guidance: EXAM_REFUSAL + NOTHING_SENT }
       }
       // The same new script again in this turn answers the first receipt; another one is told it makes one more.
-      const sessionId = exec.agent?.session.id ?? ''
-      const turn = turns.get(sessionId) ?? ''
-      const memory = sent.get(sessionId)
-      const earlier = memory !== undefined && memory.turn === turn ? memory.scripts : []
+      if (desktop && (account.signal.aborted || !current())) return CANCELLED
+      // On Desktop finish asynchronous review before reading the receipts and reserving the submission together.
+      const reviewed = desktop ? await remind(files) : undefined
+      if (desktop && (account.signal.aborted || !current())) return CANCELLED
+      const receipts = () => {
+        const memory = sent.get(sessionId)
+        return memory?.turn === turn ? memory.scripts : []
+      }
+      const earlier = receipts()
       const newScript = args.scriptId === undefined
-      const key = createHash('sha256').update(JSON.stringify([body.title, body.status,
+      const key = createHash('sha256').update(JSON.stringify([body.scriptId, body.title, body.status,
         body.episodes.map(episode => [episode.order, createHash('sha256').update(episode.content).digest('hex')])])).digest('hex')
       const again = newScript ? earlier.find(item => item.key === key) : undefined
       if (again !== undefined) {
         return { ...again.receipt, deduplicated: true, guidance: `这一轮已经交过同样的稿：${again.label}，没有再交。` }
       }
-      const report = await remind(files)
+      const report = reviewed ?? await remind(files)
       const reminders = [...report.reminders]
       if (newScript && earlier.length > 0) reminders.push(`这一轮已经交过 ${earlier.map(item => item.label).join('、')}，再交会多一本`)
       if (exec.signal.aborted) return { state: 'not-confirmed', reason: '已停止，' + NOTHING_SENT }
@@ -554,8 +587,40 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         reminders: reminders.slice(0, REMINDERS_KEPT).map(reminder => reminder.slice(0, REMINDER_CHARS)),
         ...allowedBy === '' ? {} : { allowedBy },
       }
+      // Reserve this exact submission before asking. Keep an uncertain dispatch reserved until the next turn.
+      let reserved: Set<string> | undefined
+      let submitting = false
+      let uncertain = false
       try {
-        const stored = await client.handIn({ ...body, ...kept })
+        if (desktop) {
+          if (account.signal.aborted || !current()) return CANCELLED
+          const active = pending.get(sessionId) ?? new Set<string>()
+          if (active.has(key)) return UNCERTAIN
+          reserved = active
+          active.add(key)
+          pending.set(sessionId, active)
+          if (final) {
+            const approval = ctx.get('approval')
+            if (approval === undefined || exec.agent === undefined) return CANCELLED
+            const target = newScript ? '新剧本' : `剧本 #${body.scriptId}`
+            const reason = `确认提交并锁定${target}《${body.title}》的 ${body.episodes.length} 集？`
+              + '定稿后不能再加版本。' + reminderSentence(reminders)
+            const answer = await approval.requestAsk({
+              agent: exec.agent, callId: exec.callId, toolName: SCRIPT_HAND_IN_TOOL, desktopOnly: true,
+              reason, signal: account.signal,
+            })
+            if (answer !== 'allowed-once') return { state: 'not-confirmed',
+              reason: (answer === 'rejected' ? '已拒绝定稿。' : '未收到本机定稿确认。') + NOTHING_SENT }
+          }
+          await account.checkLogin()
+          if (account.signal.aborted || !current()) return CANCELLED
+        }
+        submitting = true
+        const stored = await account.handIn({ ...body, ...kept })
+        if (desktop && (account.signal.aborted || !current())) {
+          uncertain = true
+          return UNCERTAIN
+        }
         // `created` says a version was written, so only the call's `scriptId` tells a new script from a new version.
         const what = newScript ? '新剧本' : stored.created ? '已有剧本的新一版' : '内容和这一版一样，没有多出新版本'
         const parent = stored.parent !== null
@@ -577,14 +642,25 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         // Remember what this turn made, to answer the same hand-in again.
         if (newScript && stored.created) {
           const label = `#${stored.id}「${body.title}」第 ${stored.version} 版`
-          sent.set(sessionId, { turn, scripts: [...earlier, { key, label, receipt: result }] })
+          sent.set(sessionId, { turn, scripts: [...receipts(), { key, label, receipt: result }] })
         }
         return result
       } catch (error) {
+        if (desktop) {
+          const failure = museConsoleFailure(error)
+          if (!submitting) return CANCELLED
+          if (account.signal.aborted || !current() || failure.reason === 'login_changed'
+            || ['timeout', 'unavailable', 'invalid-response'].includes(failure.code)) {
+            uncertain = true
+            return UNCERTAIN
+          }
+        }
         const code = error instanceof MuseConsoleError ? error.code : 'unavailable'
         const reason = error instanceof MuseConsoleError ? error.reason : undefined
         const said = reason !== undefined && Object.hasOwn(REFUSALS, reason) ? REFUSALS[reason as keyof typeof REFUSALS] : FAILURES[code]
         return { state: 'failed', code, ...(reason === undefined ? {} : { reason }), guidance: code === 'timeout' ? said : said + NOTHING_SENT }
+      } finally {
+        if (!uncertain) reserved?.delete(key)
       }
     },
   }))

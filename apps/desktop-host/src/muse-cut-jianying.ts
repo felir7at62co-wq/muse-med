@@ -187,7 +187,7 @@ const STANDARD_MARK = { text: '内容由AI生成', x: 1025 / 1080, y: 1810 / 192
 export function draftTextNotes(cut: CutState): string[] {
   const changed = (cut.texts ?? []).some(text => text.text !== STANDARD_MARK.text || Math.abs(text.x - STANDARD_MARK.x) > 1e-3
     || Math.abs(text.y - STANDARD_MARK.y) > 1e-3 || text.size !== STANDARD_MARK.size || text.startMs !== 0 || text.endMs !== undefined)
-  return changed ? ['剪映草稿里的水印用标准文字和位置，卡片里改过的水印只在导出的视频里'] : []
+  return changed ? ['剪映草稿里的水印用标准文字和位置，已保存剪辑中改过的水印只在导出的视频里'] : []
 }
 
 /**

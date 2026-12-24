@@ -205,6 +205,10 @@ async function initializeSecret(credentials: CredentialProvider): Promise<Buffer
  */
 export class BrowserAuth {
   private readonly launchToken: string
+  // Ordinary API and browser credentials use a durable key. The private shell alone uses
+  // this activation's in-memory signing key, even if a durable credential is restored.
+  private readonly desktopSecret = randomBytes(SECRET_BYTES)
+  private desktopLaunch: { token: string; authority: string; id: PeerId } | undefined
   private readonly maxAgeMilliseconds: number
 
   private constructor(
@@ -248,6 +252,20 @@ export class BrowserAuth {
   }
 
   /**
+   * Create a single-use credential for the native shell's private launch channel.
+   * @param baseUrl - loopback origin of this Host.
+   * @param id - independent Peer whose authenticated requests belong to the shell.
+   * @returns the URL for the shell's existing index exchange.
+   */
+  desktopUrl(baseUrl: string, id: PeerId): string {
+    const url = new URL(baseUrl)
+    const token = encodeBase64Url(randomBytes(SECRET_BYTES))
+    this.desktopLaunch = { token, authority: url.protocol === 'https:' ? url.origin : url.host, id }
+    url.searchParams.set(TOKEN_QUERY, token)
+    return url.href
+  }
+
+  /**
    * Authenticate an index request. A valid root query token mints the cookie
    * and redirects to the directory-relative clean `./`; a valid cookie lets
    * the caller serve the index; every other request receives the same minimal
@@ -258,24 +276,25 @@ export class BrowserAuth {
    * minted cookie carries `Secure` when it does. Only that listener's own
    * protocol decides, never a `publicUrl` announcement or a forwarded header:
    * those describe a hop this process does not terminate.
+   * @param desktopId - Live native shell identity allowed to load the clean welcome URL after exchange.
    * @returns true only when the caller may serve index.html.
    */
-  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false): boolean {
+  authorizeIndex(req: ConnectionIndexRequest, res: ConnectionIndexResponse, secure = false, desktopId?: PeerId): boolean {
     /* v8 ignore next -- node:http always supplies url on server requests. */
     const url = new URL(req.url ?? '/', 'http://dsh.invalid')
     const tokens = url.searchParams.getAll(TOKEN_QUERY)
     if (tokens.length > 0) {
       const authority = requestAudience(req.headers, secure)
+      const desktop = this.desktopLaunch
+      const shell = desktop !== undefined && desktop.authority === authority && tokenMatches(tokens.join(''), desktop.token)
       if (req.method === 'GET' && url.pathname === '/' && tokens.length === 1
-        && authority !== undefined && tokenMatches(tokens.join(''), this.launchToken)) {
+        && authority !== undefined && (shell || tokenMatches(tokens.join(''), this.launchToken))) {
+        if (shell) this.desktopLaunch = undefined
         const issuedAt = Date.now()
         const expiresAt = issuedAt + this.maxAgeMilliseconds
-        const value = encodeCookie({
-          version: COOKIE_PAYLOAD_VERSION,
-          authority,
-          issuedAt,
-          expiresAt,
-        }, this.secret)
+        const value = encodeCookie(shell
+          ? { version: 2, id: desktop.id, authority, issuedAt, expiresAt }
+          : { version: COOKIE_PAYLOAD_VERSION, authority, issuedAt, expiresAt }, shell ? this.desktopSecret : this.secret)
         res.writeHead(303, {
           'cache-control': 'no-store',
           'location': './',
@@ -299,6 +318,8 @@ export class BrowserAuth {
       this.writeUnauthorized(req, res)
       return false
     }
+    // Only a cookie issued for this live shell can load its welcome page. An API peer is never a shell.
+    if (desktopId !== undefined && this.authenticateDesktop(req, secure) === desktopId) return true
     if (this.isAuthenticated(req, secure)) return true
     this.writeUnauthorized(req, res)
     return false
@@ -368,13 +389,23 @@ export class BrowserAuth {
     return payload?.version === 2 ? payload.id : undefined
   }
 
-  private authenticate(request: ConnectionTrustRequest, secure: boolean): CookiePayload | undefined {
+  /**
+   * @param request - headers of a request to the native shell's own Host.
+   * @param secure - whether the listener uses TLS.
+   * @returns the private shell identity, only for a credential issued in this activation.
+   */
+  authenticateDesktop(request: ConnectionTrustRequest, secure: boolean): PeerId | undefined {
+    const payload = this.authenticate(request, secure, this.desktopSecret)
+    return payload?.version === 2 ? payload.id : undefined
+  }
+
+  private authenticate(request: ConnectionTrustRequest, secure: boolean, secret = this.secret): CookiePayload | undefined {
     const authority = requestAudience(request.headers, secure)
     const rawCookie = header(request.headers, 'cookie')
     if (authority === undefined || rawCookie === undefined) return undefined
     const value = cookieValue(rawCookie, cookieName(authority))
     if (value === undefined) return undefined
-    const payload = decodeCookie(value, this.secret)
+    const payload = decodeCookie(value, secret)
     if (payload === undefined || payload.authority !== authority) return undefined
     const now = Date.now()
     if (payload.issuedAt > now || payload.expiresAt <= now || payload.expiresAt <= payload.issuedAt

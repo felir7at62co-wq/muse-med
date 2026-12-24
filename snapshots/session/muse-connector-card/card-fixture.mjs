@@ -1,9 +1,7 @@
 /**
- * A person without a 剧壳 token asks Muse to connect 剧壳; the production account plugin shows a fill-in card, the person's save
- * goes through the account service's `connectorCardSave` to a private loopback gateway, and the next model request carries
- * the notice of the saved card but never the token. The save is made just before the second model step, standing in for a
- * person who fills the card while the conversation waits. The token is a fake value; the turn belongs to the signed-in
- * person's own Muse, as DS Bot's record of who asked would say.
+ * Replay the retired connector-card action against an authenticated, save-enabled host.
+ * The historical model script still claims success. Verify the actual refusal, Session
+ * and empty gateway log independently of that recorded prose.
  */
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -19,26 +17,23 @@ const { writeMuseSession } = await importSnapshotModule(new URL('../../../packag
 const login = 'snapshot-only-card-save-login'.padEnd(43, 'x')
 const cookie = `__Host-muse=${login}`
 const username = 'card-save-fixture'
-// Fake: not a token of any service.
-const TOKEN = 'snapshot-fake-shell-0000-5678'
-const NOTICE = '用户在填写卡里存了连接器 token。token 没有经过你：不要向用户要，也不要复述。\n剧壳：已连接，尾号 5678。'
-const CHECKED = Date.parse('2026-09-22T02:00:00Z')
+const historicalToken = 'snapshot-fake-shell-0000-5678'
 
-/** Loader identity for the keyless fill-in card conversation. */
+/** Preserve the historical owner name so the same input exercises the refusal. */
 export const name = 'snapshot-muse-connector-card'
 /** Profile services used by the production account plugin, its tools and transcript assertions. */
 export const inject = ['llm', 'tools', 'sessions', 'sessionProjections', 'agentDefaultModel']
 
 /**
- * Keep account, tools, the card projection and Session intake real; replace only the Muse gateway, DS Bot's record of who
- * asked and the person's save from the card.
+ * Keep the account and tool services real. The isolated gateway rejects all connector
+ * requests, even when the requesting person is the authenticated owner.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Isolated Headless Loader context.
  * @returns {Promise<void>} Completion after the account plugin and loopback gateway are ready.
  */
 export async function apply(ctx) {
   const home = await mkdtemp(join(tmpdir(), 'muse-connector-card-snapshot-'))
   ctx.effect(() => () => rm(home, { recursive: true, force: true }))
-  let baseUrl, rejected, saved, savedAgain
+  let baseUrl, rejected
   const requests = []
   const notices = []
   let tokenInRequests = false
@@ -49,8 +44,7 @@ export async function apply(ctx) {
         response.writeHead(status, { 'content-type': 'application/json' })
         response.end(JSON.stringify(value))
       }
-      const chunks = []
-      request.on('data', chunk => { chunks.push(chunk) })
+      request.resume()
       request.on('end', () => {
         try {
           const url = new URL(request.url ?? '/', baseUrl)
@@ -63,12 +57,6 @@ export async function apply(ctx) {
           assert.equal(request.headers.authorization, undefined)
           const path = url.pathname.slice('/api/muse/connectors'.length)
           requests.push(`${request.method} ${path}`)
-          if (path === '/drama-shell/token') {
-            assert.equal(request.method, 'PUT')
-            assert.deepEqual(JSON.parse(Buffer.concat(chunks).toString('utf8')), { token: TOKEN })
-            send(200, { id: 'drama-shell', state: 'ready', checked_at: CHECKED, reason: null })
-            return
-          }
           throw Error(`Unexpected gateway request: ${request.method} ${request.url}`)
         } catch (error) {
           rejected = error
@@ -82,32 +70,43 @@ export async function apply(ctx) {
   // DS Bot's record of who asked: every turn here is the signed-in person's own typing in this Muse.
   ctx.provide('museSpend', { ask: async () => ({ go: true }), whoAsked: exec => exec.agent === undefined ? 'elsewhere' : 'owner' })
   await ctx.plugin(account, account.Config({ baseUrl, accountHome: home, connectors: true, connectorTokenSave: 'own-session' })).await()
-  // The person types the token into the card shown by the first step; the account plugin's notice listener, which runs
-  // around this one, then sees the saved card.
-  ctx.on('agent/pre-step', async (input, next) => {
-    if (input.step === 2 && saved === undefined) {
-      const service = ctx.get('museAccount')
-      saved = await service.connectorCardSave(input.agent, 'call_card', TOKEN)
-      savedAgain = await service.connectorCardSave(input.agent, 'call_card', TOKEN)
-    }
-    return await next()
-  })
+  const service = ctx.get('museAccount')
+  assert.ok(service)
+  assert.equal(service.connectorCardSave, undefined)
   ctx.on('llm/stream', async function* (options, next) {
-    assert.ok(options.tools.some(tool => tool.name === 'muse_connector_token'), 'muse_connector_token must reach the model')
+    const tool = options.tools.find(tool => tool.name === 'muse_connector_token')
+    assert.ok(tool, 'The save-enabled host must still offer its credential tool')
+    assert.deepEqual(tool.parameters.properties.action.enum, ['save'])
     const messages = JSON.stringify(options.messages)
     assert.ok(!messages.includes(login))
-    tokenInRequests ||= messages.includes(TOKEN)
+    tokenInRequests ||= messages.includes(historicalToken)
     notices.push(options.messages.filter(message => message.source?.kind === 'muse-connector-card').map(message => message.content.map(block => block.text).join('')))
     yield* next()
   })
   ctx.on('agent/turn-stopping', async ({ agent }) => {
     if (rejected) throw rejected
     const events = agent.session.snapshotEvents()
-    assert.ok(!JSON.stringify(events).includes(TOKEN), 'the Session log never holds the token')
-    assert.deepEqual(notices, [[], [NOTICE]])
+    const calls = events.filter(event => event.type === 'tool/call')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].data.name, 'muse_connector_token')
+    assert.deepEqual(JSON.parse(calls[0].data.arguments), { action: 'card', connector: 'drama-shell' })
+    const results = events.filter(event => event.type === 'tool/result')
+    assert.equal(results.length, 1)
+    const { message, meta, error } = results[0].data
+    assert.equal(message.toolCallId, 'call_card')
+    assert.equal(message.isError, true)
+    assert.equal(error?.code, 'INVALID_ARGS')
+    assert.match(message.content[0].text, /"action".*"save"/)
+    assert.equal(meta, undefined)
+    const cardEvents = events.filter(event => event.type === 'muse-account/connector-card').map(event => event.data)
+    assert.deepEqual(cardEvents, [])
+    assert.deepEqual(requests, [])
+    assert.deepEqual(notices, [[], []])
+    assert.equal(tokenInRequests, false)
+    const logged = JSON.stringify(events)
+    assert.ok(!logged.includes(historicalToken) && !logged.includes(login))
     await writeFile(join(process.cwd(), 'card-proof.json'), JSON.stringify({
-      gatewayRequests: requests, saved, savedAgain,
-      cardEvents: events.filter(event => event.type === 'muse-account/connector-card').map(event => event.data),
+      gatewayRequests: requests, rejected: message.isError, cardEvents,
       noticesPerRequest: notices.map(list => list.length), tokenInRequests,
     }, null, 2) + '\n', { flag: 'wx', mode: 0o600 })
   })

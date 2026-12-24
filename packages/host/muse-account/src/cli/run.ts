@@ -350,7 +350,10 @@ export async function runMuseCli(io: MuseCliIo): Promise<number> {
     const { globals, request } = parseMuseCli(io.argv, beijingDay(io.now()))
     json = asJson(globals.json)
     if (request.kind === 'help') {
-      io.stdout.write(helpText(request.topic))
+      // Help stays offline, including when a desktop shell's short-lived credential has expired.
+      // The cloud launcher's turn-only CLI retains its separate catalog.
+      const desktopSession = io.env[MUSE_TURN_ONLY_ENV] !== '1' && (present(io.env[MUSE_TURN_ENV]) || present(io.env.DSH_SESSION_ID))
+      io.stdout.write(helpText(request.topic, desktopSession))
       return MUSE_CLI_EXIT.ok
     }
     if (request.kind === 'version') {

@@ -113,15 +113,27 @@ export function mountMuseCliTurns(ctx: Context, client: MuseConsoleClient, optio
       const execution = turns.get(request.turn)
       if (execution === undefined) return TURN_ENDED
       const who = turnOf(scope, execution)
+      let account = client
+      if (who === 'desktop') {
+        try { account = await client.forDesktop(execution.signal) }
+        catch (error) {
+          const failure = museConsoleFailure(error)
+          return refusal(failure.code, CONSOLE_FAILURES[failure.code])
+        }
+      }
+      const stillActive = () => turns.get(request.turn) === execution
+        && (who !== 'desktop' || turnOf(scope, execution) === 'desktop')
       if (request.do === 'abilities') {
         try {
-          return { ok: true, abilities: await abilitiesInTurn(client, who) }
+          const abilities = await abilitiesInTurn(account, who)
+          return stillActive() ? { ok: true, abilities } : TURN_ENDED
         } catch (error) {
           const failure = museConsoleFailure(error)
           return refusal(failure.code, CONSOLE_FAILURES[failure.code], failure.reason)
         }
       }
-      const outcome = await readInTurn(client, who, request.do, request.args, { bot: callBotOf(scope, execution.agent?.id) })
+      const outcome = await readInTurn(account, who, request.do, request.args, { bot: callBotOf(scope, execution.agent?.id) })
+      if (!stillActive()) return TURN_ENDED
       switch (outcome.kind) {
         case 'not-your-turn':
           return { ok: false, code: 'not-your-turn', guidance: notThePersonsTurnText('读管理台的数据', '什么都没读。',

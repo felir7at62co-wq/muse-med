@@ -230,7 +230,10 @@ it('answers spend with the period, freshness and next steps, and turns an expire
   }
 })
 
-it('offers the conversation for a missing or expired token when muse_connector_token is registered', async () => {
+it('directs missing or expired token updates to the connector page even when saving is enabled', async () => {
+  expect(TOKEN_IN_CHAT).toContain('连接器网页')
+  expect(TOKEN_IN_CHAT).toContain('不要让用户在对话里粘贴 token')
+  expect(TOKEN_IN_CHAT).not.toMatch(/填写卡|action=card/u)
   const f = await tools({ tokenInChat: true })
   for (const code of ['not-connected', 'expired'] as const) {
     f.query.mockRejectedValueOnce(new MuseConnectorError(code))

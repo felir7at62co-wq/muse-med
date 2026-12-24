@@ -1,6 +1,7 @@
 /** HTTP adapter for the MUSE account gateway. Credentials stay in request bodies. */
 import { issuedMuseSessionCookie } from './session-cookie.ts'
-import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountRelayDetails, MuseAccountRelayUsage } from './types.ts'
+import type { MuseAccountComputers, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountRelayDetails, MuseAccountRelayUsage } from './types.ts'
+import { readMuseAccountComputers } from './account-computers.ts'
 import { readMuseAccountDetails, readMuseAccountProfile } from './account-details.ts'
 import { museAccountRelayQuery, probeMuseAccountRelayIdentity, readMuseAccountRelayIdentity, readMuseAccountRelayUsage } from './account-relay-details.ts'
 import { readMuseAccountRelayWorkbench } from './account-history.ts'
@@ -55,6 +56,8 @@ export interface MuseAccountGateway {
   details(cookie: string, request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>
   /** Read one account-data-v1 usage page; `request` selects its period, range and cursor. */
   usage(cookie: string, request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>
+  /** Read only the devices bound to the supplied session. Absent on adapters without desktop support. */
+  computers?(cookie: string): Promise<MuseAccountComputers>
   signOut(cookie: string): Promise<void>
 }
 
@@ -196,6 +199,9 @@ export function createMuseAccountGateway(baseUrl: string, requestTimeoutMs: numb
     },
     async usage(cookie, options) {
       return await readMuseAccountRelayUsage(await personalGet('/api/muse/usage?' + museAccountRelayQuery(options).toString(), cookie))
+    },
+    async computers(cookie) {
+      return await readMuseAccountComputers(await personalGet('/api/desktop/devices', cookie), cookie)
     },
     async signIn(username, password) {
       const response = await post('/login', new URLSearchParams({ username, password }))

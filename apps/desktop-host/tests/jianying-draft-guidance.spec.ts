@@ -58,13 +58,15 @@ it.each([false, true])('refreshes legacy draft guidance in the same Agent; in-hi
       .toContain('rendered_output 填本次 resume=true 渲染返回的实际 MP4')
     expect(JSON.stringify(current.messages)).toContain(JSON.stringify(legacy).slice(1, -1))
     expect(systemText(current)).toContain('## 剪映草稿：当前原生入口')
+    expect(systemText(current)).toContain('exports/cut/epNN/cut.json')
+    expect(systemText(current)).not.toContain('剪辑卡片')
     expect(systemText(current)).toContain('历史会话')
     expect(systemText(current)).toContain('不要沿用历史记录中的绝对开发路径')
     expect(systemText(current)).toContain('episode_subtitles 字幕就绪后调 jianying_draft')
     expect(systemText(current)).not.toContain('audio_mode="embedded"')
-    // The cut card's own path, and the BGM rule said of the by-episode path only: the card takes no music.
+    // A saved cut keeps the audio of its clips. BGM applies to the by-episode path only.
     expect(systemText(current)).toContain('传 cut_file')
-    expect(systemText(current)).toContain('草稿里就不会有 BGM')
+    expect(systemText(current)).toContain('这条路径不读 editing/NN-timeline.json 的整集画面，也不含配乐')
     expect(systemText(current)).toContain('配乐只管按集的这条路')
     expect(systemText(current)).toContain('按集导出而且用户要配乐时，先完成本集 BGM 再一起导入')
     expect(systemText(current)).toContain('rendered_output 填为本次实际返回的 MP4 绝对路径')

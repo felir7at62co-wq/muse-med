@@ -118,15 +118,14 @@ async function workspace() {
   return { root, project, card }
 }
 
-it('keeps cut production and existing cuts accessible without the Desktop editor', async () => {
+it('keeps native cut tools without registering any editor route when disabled', async () => {
   const { tools, routes } = await mounted({ cardEnabled: false }, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
-  expect(routes.has('/api/muse-cut/asset')).toBe(false)
-  expect([...routes.keys()]).toEqual(expect.arrayContaining(['/api/muse-cut/versions', '/api/muse-cut/export', '/api/muse-cut/draft']))
+  expect(routes.size).toBe(0)
 })
 
-it('registers the card, export and version tools and the card routes', async () => {
-  const { tools, routes } = await mounted({}, undefined)
+it.each([{}, { cardEnabled: true }])('registers the editor, native tools and routes with %j', async (config) => {
+  const { tools, routes } = await mounted(config, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
   expect([...routes.keys()]).toEqual([
     '/api/muse-cut/versions', '/api/muse-cut/version-preview', '/api/muse-cut/version-choose',
@@ -571,18 +570,24 @@ it('shows the card for the workspace project and tells which episodes are ready'
   await expect((await mounted({}, undefined)).run('muse_cut_card', {})).rejects.toThrow(/没有工作区/)
 })
 
-it('exports on request only an episode that was cut in the card, and registers a new segment video', async () => {
+it.each([{}, { cardEnabled: false }])('exports a saved cut and registers a replacement without rewriting the cut with %j', async (config) => {
   const { root, project } = await workspace()
   const real = await realpath(project)
-  const exporting = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: FIXTURE_PROBE }, root)
+  const exporting = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: FIXTURE_PROBE, ...config }, root)
   await expect(exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).rejects.toThrow(/还没有保存过剪辑/)
   await mkdir(cutDirectory(real, 1), { recursive: true })
   await writeFile(cutFilePath(real, 1), JSON.stringify(cutOf(1, join(real, 'e1.mp4'))))
   if (process.platform !== 'win32') expect(await exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).toMatchObject({ output: join(cutDirectory(real, 1), 'ep01-cut.mp4') })
-  const { run } = await mounted({ ffprobePath: FIXTURE_PROBE_WITHOUT_DURATION }, root)
+  const { run } = await mounted({ ffprobePath: FIXTURE_PROBE_WITHOUT_DURATION, ...config }, root)
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'bad id', file: 'x.mp4' })).rejects.toThrow(/片段编号/)
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'seg:s1', file: 'missing.mp4' })).rejects.toThrow(/找不到文件/)
+  const before = await readFile(cutFilePath(real, 1), 'utf8')
   await writeFile(join(project, 'new.mp4'), 'v')
+  const replacement = { project: 'drama', episode: 1, segment: 'seg:s1', file: 'new.mp4' }
+  const expected = { src: join(real, 'new.mp4'), ms: 10_000 }
+  expect(await exporting.run('muse_cut_version', replacement)).toMatchObject({ file: expected.src, ms: expected.ms })
+  expect(JSON.parse(await readFile(join(cutDirectory(real, 1), 'versions.json'), 'utf8'))).toEqual({ 'seg:s1': expected })
+  expect(await readFile(cutFilePath(real, 1), 'utf8')).toBe(before)
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'seg:s1', file: 'new.mp4' })).rejects.toThrow(/时长/)
   await expect(run('muse_cut_version', { project: 'drama', episode: 1, segment: 'seg:s1', file: join(root, 'card', 'edit-card.js') })).rejects.toThrow(/项目文件夹里/)
   await writeFile(join(project, 'notes.txt'), 'not a video')
@@ -707,7 +712,7 @@ it.skipIf(process.platform === 'win32')('unloading stops ffmpeg and returns once
   expect(plugin.tools.size).toBe(0)
 })
 
-it('refuses a cut whose xfade name is not one of the transitions of the card', async () => {
+it('refuses an unsupported xfade name when saving a cut', async () => {
   const { root } = await workspace()
   const { routes } = await mounted({}, root)
   const hostile = { ...cutOf(2), transitions: [{ type: 'cross-dissolve', ms: 500, direction: 'left', from: 'seg:s1', to: 'seg:s1', xfade: 'fade,split', fit: 'exact' }] }

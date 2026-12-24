@@ -162,10 +162,7 @@
 }
 
 :global([data-muse]) .card {
-  border: 1px solid var(--dsw-alias-muse-seam);
-  border-radius: 18px;
-  background: var(--dsw-alias-bg-base);
-  box-shadow: none;
+  border-top: 1px solid var(--dsw-alias-muse-seam);
 }
 
 :global([data-muse]) .heading {

@@ -9,7 +9,7 @@ export interface MuseAccountPageConfig {
   developmentLogin: boolean
   /** Milliseconds between automatic account checks while the gateway cannot be reached (HTTP 502, 503, 504 or no connection). */
   gatewayRetryMs: number
-  /** Milliseconds between reads of a Bot or group page's video batches while DS Bot shows the page's background bubble. */
+  /** Legacy interval accepted for profile compatibility. Account settings do not poll video batches. */
   videoBatchPollMs: number
   /** Milliseconds the account page waits for an account-details read before it offers a retry and drops the late answer. */
   detailsTimeoutMs: number

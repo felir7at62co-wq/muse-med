@@ -3,6 +3,7 @@ scenario: muse-connector-card
 profile: headless
 composition: muse-connector-card
 recording: authored
+writerOutput: true
 header:
   class: muse-connector-card
   pin: true

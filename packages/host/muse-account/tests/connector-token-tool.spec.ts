@@ -94,14 +94,14 @@ describe('muse_connector_token', () => {
     }
     f.client.saveToken.mockResolvedValueOnce({ id: 'drama-shell', state: 'expired', reason: '对方说 token 无效或已过期' })
     expect(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'drama-shell', token: TOKEN }))).toMatchObject({ status: 'expired',
-      reason: '对方说 token 无效或已过期', message: '剧壳：存上了，但对方说 token 无效或已过期，尾号 1234。请用户确认 token 对不对。不要在回复里复述 token。' })
+      reason: '对方说 token 无效或已过期', message: '剧壳：存上了，但对方说 token 无效或已过期，尾号 1234。请用户到个人空间的连接器网页更新令牌。不要在回复里复述 token。' })
     f.client.saveToken.mockResolvedValueOnce({ id: 'nexus', state: 'failed', reason: null })
     expect(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: TOKEN }))).toMatchObject({ status: 'failed',
       message: '消耗：存上了，但测试时连不上对方服务，稍后会再试，尾号 1234。不要在回复里复述 token。' })
     f.client.saveToken.mockResolvedValueOnce({ id: 'nexus', state: 'expired' })
     const short = valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: 'short-01' }))
     expect(short).toEqual({ state: 'saved', connector: 'nexus', status: 'expired',
-      message: '消耗：存上了，但对方说 token 无效或已过期。请用户确认 token 对不对。不要在回复里复述 token。' })
+      message: '消耗：存上了，但对方说 token 无效或已过期。请用户到个人空间的连接器网页更新令牌。不要在回复里复述 token。' })
     expect(JSON.stringify(results)).not.toContain('0000')
     expect(f.ctx.tools.get('muse_connector_token')?.presentCall?.({ action: 'save', connector: 'jubian-billing', token: TOKEN }))
       .toEqual({ card: 'generic', title: '剧变对账令牌', kind: 'execute' })
@@ -141,7 +141,7 @@ describe('muse_connector_token', () => {
     for (const who of ['chat', 'room', 'elsewhere', 'account', 'own-schedule', 'none']) {
       const f = await setup({ who })
       expect(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus', token: TOKEN })), who).toEqual({ state: 'not-saved', code: 'not-owner',
-        message: '没存：这里只能存这台电脑登录的人自己在 Muse 里发的 token。请发 token 的人在自己的 Muse 里填。不要在回复里复述 token。' })
+        message: '没存：这里只能存这台电脑登录的人自己在 Muse 里发的 token。请本人在个人空间的连接器网页更新令牌。不要在回复里复述 token。' })
       expect(f.client.saveToken).not.toHaveBeenCalled()
     }
   })
@@ -277,31 +277,32 @@ describe('muse_connector_token', () => {
     expect(await run(f.ctx, 'muse_connector_token', save, chat, 'run-1:ptc:2', true)).toMatchObject({ isError: true })
   })
 
-  it('tells the model how to get a 剧变 account token with its card, and says nothing of the kind for another connector', async () => {
-    const f = await setup()
-    const chat = session()
-    step(chat, '换一个剧变令牌', [{ id: 'card-1', name: 'muse_connector_token', args: { action: 'card', connector: 'jubian' } },
-      { id: 'card-2', name: 'muse_connector_token', args: { action: 'card', connector: 'nexus' } }])
-    const jubian = valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'jubian' }, chat, 'card-1'))
-    expect(jubian).toMatchObject({ state: 'card', connector: 'jubian' })
-    expect(String(jubian['message'])).toContain('Admin-Token')
-    const nexus = valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'nexus' }, chat, 'card-2'))
-    expect(nexus).toMatchObject({ state: 'card', connector: 'nexus' })
-    expect(String(nexus['message'])).not.toContain('Admin-Token')
+  it('rejects retired card calls even when they carry a token, and never falls through to a save', async () => {
+    const f = await setup({ jubian: true })
+    for (const args of [{ action: 'card', connector: 'jubian' }, { action: 'card', connector: 'jubian', token: TOKEN },
+      { connector: 'jubian', token: TOKEN }]) {
+      const chat = session()
+      step(chat, '更新连接器', [{ id: 'card-1', name: 'muse_connector_token', args }])
+      const before = chat.snapshotEvents().length
+      const result = await run(f.ctx, 'muse_connector_token', args, chat, 'card-1')
+      expect(result).toMatchObject({ isError: true })
+      expect(JSON.stringify(result)).not.toContain(TOKEN)
+      expect(chat.snapshotEvents().slice(before)).toEqual([])
+    }
+    expect(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'save', connector: 'nexus' })))
+      .toMatchObject({ state: 'not-saved', code: 'invalid-input' })
+    expect(f.client.saveToken).not.toHaveBeenCalled()
+    expect(f.credentials.set).not.toHaveBeenCalled()
+    expect(f.latest).not.toHaveBeenCalled()
   })
 
-  it('tells the model to offer the card and to tell the person not to paste a token into the conversation', async () => {
+  it('directs users to the connector page and never asks for a token in chat', async () => {
     const f = await setup()
-    const advice = '别把 token 贴在对话里'
     const description = f.ctx.tools.get('muse_connector_token')?.description ?? ''
-    expect(description).toContain(advice)
-    expect(description).toContain('只在用户已经把 token 贴在对话里时用')
-    expect(description).toContain('这个 token 在对话里出现过，必要时去换一个；只提醒这一次')
-    expect(TOKEN_IN_CHAT).toContain(advice)
-    expect(TOKEN_IN_CHAT).toContain('用户已经贴了，才用 save 存')
-    const chat = session()
-    step(chat, '换一个消耗令牌', [{ id: 'card-1', name: 'muse_connector_token', args: { action: 'card', connector: 'nexus' } }])
-    expect(String(valueOf(await run(f.ctx, 'muse_connector_token', { action: 'card', connector: 'nexus' }, chat, 'card-1'))['message'])).toContain(advice)
+    expect(description).toContain(TOKEN_IN_CHAT)
+    expect(description).toContain('不要让用户在对话里粘贴 token')
+    expect(description).toContain('本人已经主动提供并明确要求保存')
+    expect(description).not.toMatch(/填写卡|action=card|Admin-Token|开发者工具/u)
   })
 
   it('hides a token in the Session title, whether the title was accepted before the save or comes after it', async () => {

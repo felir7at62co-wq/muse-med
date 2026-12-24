@@ -179,7 +179,7 @@ const SUBMITTED: Readonly<Record<'submitted' | 'partial' | 'uncertain' | 'failed
   failed: 'No item was accepted in this call, and this call charged nothing.',
 }
 const REFUSED = 'Items in not_submitted were refused in this call and cost nothing in it; failures explains each code. A request_id submitted in an earlier call may still hold that earlier submission, which may have been charged: read it back with the same request_id and identical arguments, or find it with generation_job list, and never submit the same work under a new request_id. Calling again with the same request_id and identical arguments submits the refused items anew where nothing stands under their keys'
-const REFUSED_WITH_ACCEPTED = ' and returns the accepted items\' original receipts without charging them again; the money card then shows the whole call\'s quote.'
+const REFUSED_WITH_ACCEPTED = ' and returns the accepted items\' original receipts without charging them again; the confirmation still shows the whole call\'s quote.'
 const NOT_CONFIRMED = 'Nothing was submitted or charged. The same call can be sent again unchanged once the person agrees.'
 const UNCERTAIN_ITEMS = 'Items in uncertain may have been accepted and charged: call again with the same request_id and identical arguments to read their original receipts; never resend them under a new request_id. If the gateway answers the repeat the same way, find the job with generation_job list (newest first, filtered by kind and time) instead of submitting again.'
 /** Added to every image prompt: no real brands, trademarks or logos, and no readable text anywhere in the picture. */
@@ -197,7 +197,7 @@ function defaultModelRule(family: string): string {
 }
 
 /** How the agent checks a generated image for real brands and unasked text before it shows or uses the image. */
-export const IMAGE_CHECK = 'Before showing or using an image, look at the whole image at full size (read_image on the saved file), not only its subject: signs, badges, lanyards, clothes, packaging, screens and the background. If a real brand, trademark or logo appears, or readable text the person did not ask for, tell the person what and where, and offer to make it again on an ask_user_question card (image_generate with based_on, or a changed prompt) before using it.'
+export const IMAGE_CHECK = 'Before showing or using an image, look at the whole image at full size (read_image on the saved file), not only its subject: signs, badges, lanyards, clothes, packaging, screens and the background. If a real brand, trademark or logo appears, or readable text the person did not ask for, tell the person what and where, and use ask_user_question to offer to make it again (image_generate with based_on, or a changed prompt) before using it.'
 const FOLLOW = 'A finished item carries its result refs, the model that made it, any channel change and the cost; follow the others with generation_job get and wait_seconds, which keeps reading them until they end, instead of spacing the reads out yourself. Results are references, not files: a ref goes into refs or based_on of a later call, and generation_job save downloads it.'
 
 /** What the agent does with the other models a refusal lists: choosing one is its call, by price, and for video by quality note. */
@@ -585,9 +585,9 @@ function unpricedNote(priced: ReadonlyArray<{ fen: number | null; cap_fen?: numb
   const cap = sum(unpriced.map(item => item.cap_fen ?? null))
   if (cap !== null) {
     return { price_note: `${which}的价格要出完按实际用量算，不是免费；网关给了上限，最多 ${yuan(cap)}，`
-      + (stage === 'quote' ? '花钱卡和确认门槛都按这个上限算' : '提交前已按这个上限过了花钱规则') }
+      + (stage === 'quote' ? '确认金额和确认门槛都按这个上限算' : '提交前已按这个上限过了花钱规则') }
   }
-  const ask = stage === 'quote' ? '要主人在花钱卡上确认才会提交' : '提交前已经请主人确认'
+  const ask = stage === 'quote' ? '需要本人确认才会提交' : '提交前已经请主人确认'
   return { price_note: `${which}的价格还没定（网关没有给出报价），不是免费：按大额处理，${ask}；完成后任务里的花费也可能仍写未定价` }
 }
 
@@ -1256,7 +1256,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   const project = { type: 'string', description: 'Drama title recorded with the job, written the same way every time for one drama; people on the same project see each other\'s results by it. Omission records no project.' } as const
   const requestId = { type: 'string', description: 'Stable submission key of 1–60 letters, digits, - or _. Required unless quote is true. Reuse it with identical arguments after an uncertain result; batch items get -1, -2 … appended.' } as const
-  const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would ask the owner on the money card, and what this month\'s quota would have left.' } as const
+  const quote = { type: 'boolean', description: 'Return the price only; nothing is submitted or charged. Named files are still uploaded so the price can use them. The result also says whether submitting would require confirmation, and what this month\'s quota would have left.' } as const
   const model = { type: 'string', description: 'Exact model ID. generation_job models lists the models with prices and status. Omission uses the default for this operation.' } as const
   const ratio = { type: 'string', enum: [...GENERATION_RATIOS], description: 'Aspect ratio; a model may support only some ratios.' } as const
   const outputSpec = { schema: { type: 'json' }, render: (_args: unknown, value: JsonValue) => [{ type: 'text' as const, text: JSON.stringify(value) }] } as const
@@ -1378,7 +1378,7 @@ export function mountMuseGenerationTools(ctx: Context,
 
   ctx.tools.register(defineTool({
     name: 'image_generate', deferLoading: true,
-    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use ${options.imageFamily} normally: without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote and the money card name it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists in generation_job models the ratios it makes and, in specs, every ratio at each resolution (1K, 2K, 4K) with whether it can be made now and why not: make the ratio and resolution you need directly with a model whose spec is available, rather than making another ratio and cropping. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
+    description: `Generate images through the company gateway, charged to the signed-in person. Each item is one prompt with its own references and aspect ratio; count asks for several images from that prompt. Each prompt is sent with a line asking for no real brands, trademarks or logos and no readable text; allow_text keeps only the brand part. References are result refs from earlier jobs or image files in the working folder. Use ${options.imageFamily} normally: without model, each item uses the first available ${options.imageFamily} model in the gateway's channel order, and the quote names it with its price; a named model is used exactly, and a model that fails is never switched for another. Each model lists in generation_job models the ratios it makes and, in specs, every ratio at each resolution (1K, 2K, 4K) with whether it can be made now and why not: make the ratio and resolution you need directly with a model whose spec is available, rather than making another ratio and cropping. When no ${options.imageFamily} model can take an item, nothing is quoted or submitted. Using another model is your call: generation_job models lists every model with its price; before one that costs more, ask the person and switch only if they agree, and after using another model, tell the person in your reply which model you used and what it cost. Returns one job per item with the quoted model and price, after waiting a short while for the jobs: a finished item carries its result refs, the model that actually made it, any channel change and the cost; generation_job reads the rest. quote:true prices the call without spending.${options.videoGeneration ? '' : ' Video is not made here: the 剧变 connector\'s video tools (jubian_video and the rest, with the person\'s own 剧变 account) make video.'}`,
     parameters: {
       request_id: requestId, quote, model, project,
       items: { type: 'array', required: true, items: { type: 'object', additionalProperties: false, properties: {

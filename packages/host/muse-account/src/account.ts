@@ -3,7 +3,7 @@
 import { clearMuseSessionIfUnchanged, museSessionIdentity, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
 import { museAccountAllowed } from './account-pin.ts'
 import { MuseGatewayError, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
-import type { MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
+import type { MuseAccountComputers, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Invalid credential fields supplied over the authenticated Remote request. */
 export class MuseAccountInputError extends Error {
@@ -64,8 +64,25 @@ export class MuseAccountController {
     return await this.readSaved(cookie => this.options.gateway.usage(cookie, request))
   }
 
-  /** Run one authenticated read and keep its result only while the same login stays saved; a refused login is removed. */
-  private async readSaved<T>(read: (cookie: string) => Promise<T>): Promise<T> {
+  /**
+   * List this account's devices even when this Host does not offer a remote connection.
+   * @returns Display metadata only while the saved login and any configured account pin still match.
+   */
+  async computers(): Promise<MuseAccountComputers> {
+    const { gateway, accountPinFile } = this.options
+    return await this.readSaved(async (cookie) => {
+      if (!gateway.computers) throw new MuseGatewayError('gateway-unavailable')
+      if (accountPinFile === undefined) return await gateway.computers(cookie)
+      const identity = await gateway.identity(cookie)
+      if (!await museAccountAllowed(accountPinFile, identity)) throw new MuseGatewayError('account-not-allowed')
+      const result = await gateway.computers(cookie)
+      if (!await museAccountAllowed(accountPinFile, identity)) throw new MuseGatewayError('account-not-allowed')
+      return result
+    }, 'preserve')
+  }
+
+  /** A refused login expires by default. Optional device reads must never alter the saved session. */
+  private async readSaved<T>(read: (cookie: string) => Promise<T>, onRefusal: 'expire' | 'preserve' = 'expire'): Promise<T> {
     const stored = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (stored === null) throw new MuseGatewayError('invalid-credentials')
     try {
@@ -74,7 +91,7 @@ export class MuseAccountController {
       if (current?.revision !== stored.revision) throw new MuseGatewayError('invalid-credentials')
       return result
     } catch (error) {
-      if (error instanceof MuseGatewayError && error.code === 'invalid-credentials') await this.expire(stored)
+      if (onRefusal === 'expire' && error instanceof MuseGatewayError && error.code === 'invalid-credentials') await this.expire(stored)
       throw error
     }
   }

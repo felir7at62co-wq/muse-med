@@ -604,7 +604,7 @@ it('says which channels a job that made nothing tried, keeps network breaks apar
   expect((await f.call('generation_job', { action: 'get', job_id: 'job-8' })).notes).toEqual([
     '没有出图：试过 gpt-image-2.6-sunburst 余额不足、gpt-image-2.5-sunburst 网络中断，都没有出结果',
     '这个模型的渠道暂时不可用，没有自动换模型。对方点名要这个模型的话，换之前先问。不点名模型再出会用第一个能用的 gpt-image 模型，'
-      + '卡片上写明模型和价钱；也可以在 model 里点名 generation_job models 列出的别的模型。'
+      + '报价会列出模型和价钱。也可以在 model 里点名 generation_job models 列出的别的模型。'
       + '换不换别的模型由你判断：比原来的贵就先问对方，对方同意再换；换了就在回复里说清这次用的是哪个模型、多少钱',
     '同一个 request_id 原样再发只会读回这条记录，不会重出；要重出，换一个新的 request_id', '本次花费 ¥0.00（没有出结果，没有扣费）'])
   // An older gateway names its logical model in hint; that model changes channels without asking, so it is ruled out.
@@ -780,7 +780,7 @@ it('says plainly that a price is not known yet, asks as for a large amount, and 
   f.client.quote.mockResolvedValue({ fen: null, basis: 'MediaKit 字幕擦除，字幕擦除还没有定价（火山价格未核对）' })
   const quoted = await f.call('subtitle_erase', { quote: true, source: 'out-1' })
   expect(quoted).toMatchObject({ state: 'quote', fen: null,
-    price_note: '这一笔的价格还没定（网关没有给出报价），不是免费：按大额处理，要主人在花钱卡上确认才会提交；完成后任务里的花费也可能仍写未定价' })
+    price_note: '这一笔的价格还没定（网关没有给出报价），不是免费：按大额处理，需要本人确认才会提交；完成后任务里的花费也可能仍写未定价' })
   f.client.submit.mockResolvedValue(receipt('job-9', 'erase-1'))
   const submitted = await f.call('subtitle_erase', { request_id: 'erase-1', source: 'out-1' })
   expect(gate.confirm.mock.calls[0]![0]).toMatchObject({ fen: undefined })
@@ -813,7 +813,7 @@ it('puts the price and how it is worked out on the money card, or the most it ca
   f.client.quote.mockResolvedValue(unmeasured)
   const quoted = await f.call('video_upscale', { quote: true, source: 'out-1' })
   expect(quoted).toMatchObject({ state: 'quote', fen: null, cap_fen: 38, items: [{ fen: null, cap_fen: 38 }],
-    price_note: '这一笔的价格要出完按实际用量算，不是免费；网关给了上限，最多 ¥0.38，花钱卡和确认门槛都按这个上限算' })
+    price_note: '这一笔的价格要出完按实际用量算，不是免费；网关给了上限，最多 ¥0.38，确认金额和确认门槛都按这个上限算' })
   expect(JSON.stringify(quoted['items'])).not.toContain('source_seconds')
   gate.confirm.mockClear()
   expect(await f.call('video_upscale', { request_id: 'up-2', source: 'out-1' })).toMatchObject({ state: 'submitted', fen: null,

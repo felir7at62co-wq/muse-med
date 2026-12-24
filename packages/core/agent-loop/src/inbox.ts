@@ -4,6 +4,7 @@
  * @module @deepseek-ai/dsh-agent-loop/inbox
  */
 
+import type { Events } from '@deepseek-ai/cordis'
 import type { MessageId } from '@deepseek-ai/dsh-llm'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { Session, SessionEventMap, UserMessage } from '@deepseek-ai/dsh-session'
@@ -16,6 +17,8 @@ import type {
 } from '@deepseek-ai/dsh-agent'
 import { isJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
+
+type ContextOrigin = NonNullable<Parameters<Events['agent/inbox/inserted']>[0]['contextOrigin']>
 
 const wireMessageSchema = z.custom<JsonValue>(isJsonValue, { message: 'inbox message must be losslessly JSON-serializable' })
 
@@ -203,6 +206,16 @@ export class ReactLoopInbox implements InboxContract {
   }
 
   /**
+   * Stage loop context without waking the driver. Only the live notification carries the origin.
+   * @param message - next-step input.
+   * @param origin - loop operation that supplied the context.
+   * @internal
+   */
+  appendContext(message: UserMessage, origin: ContextOrigin): void {
+    this.mutate('next-step', Infinity, 0, [message], true, origin)
+  }
+
+  /**
    * Prepend one message to a pending list.
    * @param target - pending list to extend.
    * @param message - message to prepend.
@@ -270,6 +283,7 @@ export class ReactLoopInbox implements InboxContract {
     deleteCount: number,
     inserted: UserMessage[],
     discardRemoved: boolean,
+    contextOrigin?: ContextOrigin,
   ): UserMessage[] {
     const state = this.readState()
     const inbox = state[target]
@@ -306,7 +320,7 @@ export class ReactLoopInbox implements InboxContract {
       for (const message of removed) this.dispatch.emit('agent/inbox/discarded', { message })
     }
     for (const message of event.data.inserted) {
-      this.dispatch.emit('agent/inbox/inserted', { message })
+      this.dispatch.emit('agent/inbox/inserted', contextOrigin === undefined ? { message } : { message, contextOrigin })
     }
     return removed
   }

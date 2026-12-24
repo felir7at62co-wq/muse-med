@@ -33,6 +33,8 @@ function props(overrides: Partial<MuseAccountInjected> = {}, copy: typeof en = e
 it('shows own Feishu hierarchy and MUSE groups with reported token coverage and missing counts', async () => {
   render(<MuseAccountSection {...props({}, zh)} />)
   expect(await screen.findByText('编剧团队')).toBeDefined()
+  expect(screen.queryByText(zh.description)).toBeNull()
+  expect(screen.getByText(zh.verified)).toBeDefined()
   expect(screen.getByText('负责短剧剧本创作')).toBeDefined()
   expect(screen.getByText('星河工作室 / 内容部 / 编剧组')).toBeDefined()
   expect(screen.getByText('组织标识：tenant-studio')).toBeDefined()
@@ -236,4 +238,126 @@ it('hides private details if their authenticated read finds an invalid session',
   render(<MuseAccountSection {...props({ details: async () => ({ ok: false, code: 'muse-account/invalid-credentials' }) })} />)
   await screen.findByText(en.verificationPending)
   expect(document.querySelector('[data-muse-account-details]')).toBeNull()
+})
+
+type ReadComputers = NonNullable<MuseAccountInjected['computers']>
+type ReadConnectors = NonNullable<MuseAccountInjected['connectorStates']>
+const computerReply = { ok: true, value: { devices: [
+  { id: 'private-device', name: 'Editing Mac', state: 'online', platform: 'darwin', lastSeenAt: null },
+  { id: 'other-device', name: 'Office PC', state: 'offline', platform: 'win32', lastSeenAt: 1700000000000 },
+] } } as const
+
+it('reads only the chosen account list and keeps credentials and upstream text outside the page', async () => {
+  const page = 'https://muse.test/console/connectors?c=jubian'
+  const connectorStates = vi.fn<ReadConnectors>().mockResolvedValue({ ok: true, value: { connectors: [
+    { id: 'nexus', state: 'none', page: 'https://muse.test/console/connectors?c=nexus' },
+    { id: 'jubian', state: 'ready', page },
+    { id: 'drama-shell', state: 'failed', reason: 'private-token', page: 'https://muse.test/console/connectors?c=drama-shell&token=private' },
+    { id: 'jubian-billing', state: 'expired', page: 'invalid' },
+  ] } })
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const computers = vi.fn<ReadComputers>().mockResolvedValue(computerReply)
+  const computersUrl = 'https://muse.test/computers'
+  render(<MuseAccountSection {...props({ computers, connectorStates,
+    status: async () => ({ ok: true, value: { ...signedIn, computersUrl } }),
+  }, zh)} />)
+  const check = await screen.findByRole('button', { name: zh.connectorStates })
+  expect(connectorStates).not.toHaveBeenCalled()
+  expect(computers).not.toHaveBeenCalled()
+  fireEvent.click(check)
+  expect(await screen.findByText(zh.connectorReady)).toBeDefined()
+  expect(screen.getByText(zh.connectorFailed)).toBeDefined()
+  expect(screen.getByText(zh.connectorMissing)).toBeDefined()
+  expect(screen.getByText(zh.connectorExpired)).toBeDefined()
+  expect(document.body.textContent).not.toContain('private-token')
+  expect(screen.queryByRole('button', { name: '打开剧壳设置' })).toBeNull()
+  expect(open).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: '打开剧变账号设置' }))
+  expect(open).toHaveBeenCalledExactlyOnceWith(page, '_blank', 'noopener,noreferrer')
+  expect(computers).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: zh.computers }))
+  expect(await screen.findByText('Editing Mac')).toBeDefined()
+  expect(screen.getByText('Office PC')).toBeDefined()
+  expect(screen.getByText(zh.computerOnline)).toBeDefined()
+  expect(screen.getByText(zh.computerOffline)).toBeDefined()
+  expect(screen.getByText(/最近连接/)).toBeDefined()
+  expect(screen.queryByText(zh.connectorReady)).toBeNull()
+  expect(document.body.textContent).not.toContain('private-device')
+  expect(screen.getByText(zh.accountScope)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: zh.computersOpen }))
+  expect(open).toHaveBeenLastCalledWith(computersUrl, '_blank', 'noopener,noreferrer')
+  expect(connectorStates).toHaveBeenCalledTimes(1)
+  expect(computers).toHaveBeenCalledTimes(1)
+})
+
+it('lists computers without a website and retries failed and empty reads only on request', async () => {
+  const computers = vi.fn<ReadComputers>()
+    .mockRejectedValueOnce(new Error('private transport message'))
+    .mockResolvedValueOnce({ ok: true, value: { devices: [] } })
+    .mockResolvedValueOnce(computerReply)
+  const connectorStates = vi.fn<ReadConnectors>().mockResolvedValue({ ok: true, value: { connectors: [] } })
+  render(<MuseAccountSection {...props({ computers, connectorStates })} />)
+  const button = await screen.findByRole('button', { name: en.computers })
+  fireEvent.click(button)
+  expect(await screen.findByText(en.connectionsFailed)).toBeDefined()
+  expect(document.body.textContent).not.toContain('private transport message')
+  expect(screen.queryByRole('button', { name: en.computersOpen })).toBeNull()
+  expect(computers).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: en.retry }))
+  expect(await screen.findByText(en.computersEmpty)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: en.connectionsRefresh }))
+  expect(await screen.findByText('Editing Mac')).toBeDefined()
+  fireEvent.click(button)
+  expect(screen.queryByText('Editing Mac')).toBeNull()
+  expect(button.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(screen.getByRole('button', { name: en.connectorStates }))
+  expect(await screen.findByText(en.connectorsEmpty)).toBeDefined()
+})
+
+it('drops late computer replies when an account changes and clears connector states after sign-out', async () => {
+  const old = Promise.withResolvers<Awaited<ReturnType<ReadComputers>>>()
+  const computers = vi.fn<ReadComputers>(() => old.promise)
+  const connectorStates = vi.fn<ReadConnectors>().mockResolvedValue({ ok: true, value: { connectors: [
+    { id: 'nexus', state: 'ready', page: 'https://muse.test/console/connectors?c=nexus' },
+  ] } })
+  const status = vi.fn<MuseAccountInjected['status']>()
+    .mockResolvedValueOnce({ ok: true, value: signedIn })
+    .mockResolvedValueOnce({ ok: true, value: { ...signedIn, username: 'another-writer' } })
+  render(<MuseAccountSection {...props({ status, computers, connectorStates })} />)
+  fireEvent.click(await screen.findByRole('button', { name: en.computers }))
+  expect(screen.getByText(en.connectionsLoading)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: en.verify }))
+  await screen.findByText(/another-writer/)
+  await act(async () => { old.resolve(computerReply) })
+  expect(screen.queryByText('Editing Mac')).toBeNull()
+  expect(computers).toHaveBeenCalledTimes(1)
+  fireEvent.click(screen.getByRole('button', { name: en.connectorStates }))
+  await screen.findByText(en.connectorReady)
+  fireEvent.click(screen.getByRole('button', { name: en.signOut }))
+  expect(screen.queryByText(en.connectorReady)).toBeNull()
+  await screen.findByRole('button', { name: en.browserSignIn })
+  expect(screen.queryByRole('button', { name: en.computers })).toBeNull()
+})
+
+it('drops timed-out replies, refuses stale login data and never treats connector expiry as a successful read', async () => {
+  const old = Promise.withResolvers<Awaited<ReturnType<ReadComputers>>>()
+  const computers = vi.fn<ReadComputers>().mockImplementationOnce(() => old.promise)
+    .mockResolvedValueOnce({ ok: false, code: 'muse-account/not-owner' })
+  const connectorStates = vi.fn<ReadConnectors>().mockResolvedValue({ ok: false, code: 'muse-connector/sign-in-required' })
+  render(<MuseAccountSection {...props({ computers, connectorStates, detailsTimeoutMs: 5_000 })} />)
+  const button = await screen.findByRole('button', { name: en.computers })
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(button)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(screen.getByText(en.connectionsFailed)).toBeDefined()
+    await act(async () => { old.resolve(computerReply) })
+    expect(screen.queryByText('Editing Mac')).toBeNull()
+  } finally { vi.useRealTimers() }
+  fireEvent.click(screen.getByRole('button', { name: en.retry }))
+  expect(await screen.findByText(en.connectionsFailed)).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: en.connectorStates }))
+  expect(await screen.findByText(en['error.invalidCredentials'])).toBeDefined()
+  expect(screen.queryByRole('button', { name: en.connectorStates })).toBeNull()
+  expect(screen.queryByText(en.accountScope)).toBeNull()
 })

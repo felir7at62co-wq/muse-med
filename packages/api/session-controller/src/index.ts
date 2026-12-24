@@ -23,6 +23,7 @@ import {
 import type { AgentResidencyPolicy } from './agent-residency.ts'
 import { mountLoadReport } from './load-report.ts'
 import { SessionCommandController, hasPromptContent } from './commands.ts'
+import { DesktopPrompts } from './desktop-prompts.ts'
 import { SessionControlController } from './control.ts'
 import { HistoryController } from './history/controller.ts'
 import { StateController } from './state/controller.ts'
@@ -201,6 +202,7 @@ export class SessionController extends TypertRemoteService {
 
   private agents!: ApiSessionAgentController
   private commands!: SessionCommandController
+  private desktopPrompts!: DesktopPrompts
   private controlState!: SessionControlController
   private listState!: ApiSessionList
   private readonly openPath: (path: string, signal: AbortSignal) => Promise<void>
@@ -272,6 +274,7 @@ export class SessionController extends TypertRemoteService {
       this.listCalls = 0
       return { evictions: this.agents.takeEvictions(), listCalls }
     })
+    this.desktopPrompts = new DesktopPrompts(ctx)
     this.commands = new SessionCommandController(ctx, this.agents, process.cwd(),
       (id, preset) => this.canReuseBlank(id, preset))
     ctx.effect(() => ctx.fileUploads.registerAgentResolver(async (sessionId) => {
@@ -565,6 +568,20 @@ export class SessionController extends TypertRemoteService {
     return this.commands.fork(request)
   }
 
+  /** A Host identity change invalidates previous and in-flight desktop input for every Agent. */
+  revokeDesktopTurns(): void {
+    this.desktopPrompts.revoke()
+  }
+
+  /**
+   * Test live native input authority. No replayed message or Peer identity in user content grants it.
+   * @param agent - current executor in this Host.
+   * @returns whether the active root turn has only native desktop user input.
+   */
+  isDesktopOwnerTurn(agent: Agent): boolean {
+    return this.desktopPrompts.owns(agent)
+  }
+
   /**
    * Admit one prompt after explicitly resuming its Session.
    * @param request - Session identity, prompt content, source metadata, and delivery mode.
@@ -595,7 +612,7 @@ export class SessionController extends TypertRemoteService {
       ...(clientTimeZone === undefined ? {} : { clientTimeZone }),
       ...(principal === undefined ? {} : { principal }),
     }
-    return this.commands.prompt(request, source)
+    return this.commands.prompt(request, source, this.desktopPrompts.admission(this.ctx.invocation, 'prompt'))
   }
 
   /**
@@ -615,7 +632,7 @@ export class SessionController extends TypertRemoteService {
    */
   @Remote('updateQueue')
   updateQueue(request: SessionUpdateQueueRequest): Promise<SessionUpdateQueueValue> {
-    return this.commands.updateQueue(request)
+    return this.commands.updateQueue(request, this.desktopPrompts.admission(this.ctx.invocation, 'updateQueue'))
   }
 
   /**

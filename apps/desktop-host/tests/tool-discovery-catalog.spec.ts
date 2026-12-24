@@ -233,12 +233,35 @@ it('recalls the registered Lvpaopao background controls without contacting the n
   }
 })
 
+it('routes native account searches to available capabilities without advertising archived boards', () => {
+  const cases = [
+    ['muse_console_read', 'console', '候选剧目'],
+    ['muse_console_change', 'console', '改派剧本'],
+    ['muse_kb', 'knowledge', '公司知识库'],
+    ['muse_asset_manifest', 'assets', '本地资产清单'],
+    ['muse_asset_generate', 'assets', '生成场景图'],
+    ['muse_script_fetch', 'console', '剧本库取稿'],
+    ['muse_script_hand_in', 'console', '交到剧本库'],
+  ] as const
+  for (const [name, capability, query] of cases) {
+    expect(config.alwaysLoad).not.toContain(name)
+    expect(capabilityMemberships(name, config.capabilities ?? [])).toEqual([capability])
+    expect(catalogIndex.search(query, 1)[0]?.name, query).toBe(name)
+  }
+  const account = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-muse-account')
+  expect(account?.schemas.map(schema => schema.name)).toEqual(expect.arrayContaining(cases.map(([name]) => name)))
+  expect(account?.schemas.map(schema => schema.name).filter(name => name.endsWith('_card'))).toEqual([])
+  const advertised = JSON.stringify([config.keywords, config.capabilities])
+  expect(advertised).not.toMatch(/任务表|分派任务|改任务|改额度|删连接器|资产库|视频工作台|卡片/u)
+  for (const tool of ['muse_cut_export', 'muse_cut_version']) expect(config.alwaysLoad).toContain(tool)
+})
+
 it('removes Bot-only tools from product discovery while retaining native questions and task controls', () => {
   expect(config.excludeFromSearch).toEqual(['ask_user_question'])
   // The generative-card tool is archived: neither resident nor in a capability.
   expect(config.alwaysLoad).not.toContain('visualize')
   expect(capabilityMemberships('visualize', config.capabilities ?? [])).toEqual([])
-  for (const name of ['show_view', 'muse_cut_card', 'muse_connector_token', 'list_bots', 'message_bot', 'stop_bot', 'create_bot', 'update_bot', 'list_bot_models',
+  for (const name of ['show_view', 'muse_cut_card', 'muse_asset_card', 'muse_console_card', 'muse_connector_token', 'list_bots', 'message_bot', 'stop_bot', 'create_bot', 'update_bot', 'list_bot_models',
     'create_group', 'update_group', 'delete_group', 'post_to_group', 'ask_user', 'request_secret',
     'list_secrets', 'group_relay', 'read_own_chat', 'read_group_chat', 'remember', 'forget', 'recall', 'read_browser',
     'list_capabilities', 'save_capability', 'delete_capability', 'attach_capability', 'detach_capability']) {

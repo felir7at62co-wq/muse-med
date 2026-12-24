@@ -1,10 +1,9 @@
 // @vitest-environment jsdom
-/** The workspace, data sources and read-only connector summary mount and unmount with the plugin. */
+/** The workspace tab and read-only connector summary mount and unmount with the plugin. */
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import * as museData from '../src/client/index.ts'
 
@@ -21,7 +20,8 @@ it('opens and removes the workspace tab with the plugin', async () => {
   const active = ctx.plugin(museData)
   await active.await()
 
-  const list = createSnapshotStore({ items: [] })
+  const snapshot = { items: [] }
+  const list = { getSnapshot: () => snapshot, subscribe: () => () => {} }
   const create = vi.fn().mockResolvedValue({ workspaceId: 'new-workspace' })
   const openWorkspace = vi.fn().mockResolvedValue(undefined)
   ctx.provide('workspaces', { list, create })
@@ -31,7 +31,22 @@ it('opens and removes the workspace tab with the plugin', async () => {
   })
   const entry = slots.entries('sidebar.right.pane.tab')[0]
   expect(entry?.options).toMatchObject({ key: ctx.sidebarRightTabs.get('muse-workspace')?.id })
-  const injected = entry?.inject?.() as { addWorkspace(path: string): Promise<void> }
+  const injected = entry?.inject?.() as {
+    addWorkspace(path: string): Promise<void>
+    hooks: { directoryFlow: { getSnapshot(): boolean; subscribe(listener: () => void): () => void } }
+  }
+  const picker = injected.hooks.directoryFlow
+  expect(picker.getSnapshot()).toBe(false)
+  const changed = vi.fn()
+  const stop = picker.subscribe(changed)
+  const remove = slots.register({ name: 'workspace.environment.directoryFlow' }, () => null)
+  expect(picker.getSnapshot()).toBe(true)
+  // Registry subscribers receive changes together on the next microtask.
+  await vi.waitFor(() => { expect(changed).toHaveBeenCalledTimes(1) })
+  remove()
+  expect(picker.getSnapshot()).toBe(false)
+  await vi.waitFor(() => { expect(changed).toHaveBeenCalledTimes(2) })
+  stop()
   await injected.addWorkspace('/workspace/story')
   expect(create).toHaveBeenCalledExactlyOnceWith({ path: '/workspace/story' })
   expect(openWorkspace).toHaveBeenCalledExactlyOnceWith('new-workspace')
@@ -41,77 +56,36 @@ it('opens and removes the workspace tab with the plugin', async () => {
   expect(slots.entries('sidebar.right.pane.tab')).toHaveLength(0)
 })
 
-it('keeps the data sources accessible without installing any business card', async () => {
+it('keeps only the private history row when an older host declares the drawer and card slots', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SlotRegistry).await()
   ctx.provide('locale', new LocaleRuntime(ctx))
   ctx.provide('sidebarRightTabs', new SidebarRightTabRegistry(ctx))
   const slots = ctx.get('slots') as SlotRegistry
-  slots.register({ name: 'root', children: {
-    'bot.drawer.data': { kind: 'single', scope: 'root' }, 'bot.tool.card': { kind: 'keyed', scope: 'session' },
-    'tool.call.toolview': { kind: 'keyed', scope: 'session' },
-  } } as never, () => null)
-  const active = ctx.plugin(museData)
-  await active.await()
-  expect(slots.entries('bot.drawer.data')).toHaveLength(0)
-  expect(slots.entries('tool.call.toolview').map(entry => entry.options.key)).toEqual(['muse_connector_token'])
-  type Entry = { protocol: string; open: (address: string, options: { signal: AbortSignal }) => AsyncIterable<string> }
-  const register = vi.fn((_entry: Entry) => () => {})
-  const api = {
-    dataRankOptions: vi.fn(async () => 'options'), dataRank: vi.fn(async () => 'view'), dataBoards: vi.fn(async () => 'boards'),
-    dataPeriod: vi.fn(async () => 'period'), dataWorks: vi.fn(async () => 'works'), dataStock: vi.fn(async () => 'stock'),
-    dataCollector: vi.fn(async () => { throw new Error('collector offline') }),
-    dataRush: vi.fn(async (workId: string) => (workId === 'hongguo:1' ? { ok: true as const, value: {} } : { ok: false as const, error: new Error('refused') })),
-    connectorCardSave: vi.fn(async (_session: string, callId: string, _token: string, _user?: number) => (callId === 'call-1'
-      ? { ok: true as const, value: { status: 'saved' as const, card: { connector: 'nexus' as const, status: 'ready' as const } } }
-      : { ok: false as const, error: new Error('lost') })),
-  }
+  const register = vi.fn(() => () => {})
+  const api = { dataRank: vi.fn(), connectorCardSave: vi.fn() }
   ctx.provide('resources', { register })
   ctx.provide('remote', { $on: () => () => {}, museAccount: api })
   ctx.provide('remote.museAccount', api)
-  await vi.waitFor(() => { expect(slots.entries('bot.drawer.data')).toHaveLength(1) })
-  const entries = register.mock.calls.map(([entry]) => entry)
-  expect(entries.map(entry => entry.protocol)).toEqual(['muse-data-boards', 'muse-data-period', 'muse-data-stock', 'muse-data-collector', 'muse-data-works',
-    'muse-data-rank-options', 'muse-data-rank'])
-  const read = async (protocol: string, address: string, signal = new AbortController().signal) => {
-    const frames: string[] = []
-    const entry = entries.find(registered => registered.protocol === protocol)!
-    for await (const frame of entry.open(address, { signal })) frames.push(frame)
-    return frames
-  }
-  const at = (kind: string, query: string) => `dsh-resource://${kind}/current?epoch=0&revision=0&${query}`
-  expect(await read('muse-data-rank-options', at('muse-data-rank-options', ''))).toEqual(['options'])
-  expect(await read('muse-data-rank', at('muse-data-rank', 'platform=douyin&list=douyin-gain&category=ai&from=2026-12-01&to=2026-12-04&q=gain&page=0&limit=99'))).toEqual(['view'])
-  expect(api.dataRank).toHaveBeenLastCalledWith({ platform: 'douyin', list: 'douyin-gain', category: 'ai', from: '2026-12-01', to: '2026-12-04', q: 'gain', page: 1, limit: 50 })
-  await read('muse-data-rank', at('muse-data-rank', 'platform=fanqie&list=all&category=other&page=3'))
-  expect(api.dataRank).toHaveBeenLastCalledWith({ platform: 'fanqie', list: 'all', category: null, from: null, to: null, q: '', page: 3, limit: 20 })
-  await expect(read('muse-data-rank', at('muse-data-rank', 'platform=nowhere&list=all'))).rejects.toThrow('Unknown data platform')
-  expect(await read('muse-data-boards', at('muse-data-boards', 'platform=qimao'))).toEqual(['boards'])
-  expect(api.dataBoards).toHaveBeenLastCalledWith('qimao')
-  for (const [period, expected] of [['day', 'day'], ['month', 'month'], ['year', 'week']] as const) {
-    await read('muse-data-period', at('muse-data-period', `platform=lvpaopao&board=hot&period=${period}`))
-    expect(api.dataPeriod).toHaveBeenLastCalledWith({ platform: 'lvpaopao', board: 'hot', period: expected })
-  }
-  expect(await read('muse-data-stock', at('muse-data-stock', 'filter=script&q=Good&page=2&limit=500'))).toEqual(['stock'])
-  expect(api.dataStock).toHaveBeenLastCalledWith({ filter: 'script', q: 'Good', page: 2, limit: 100 })
-  await read('muse-data-stock', at('muse-data-stock', 'filter=other'))
-  expect(api.dataStock).toHaveBeenLastCalledWith({ filter: 'all', q: '', page: 1, limit: 50 })
-  expect(await read('muse-data-works', at('muse-data-works', 'platform=hongguo&q=Home&page=0&limit=500'))).toEqual(['works'])
-  expect(api.dataWorks).toHaveBeenLastCalledWith({ platform: 'hongguo', q: 'Home', page: 1, limit: 100 })
-  await read('muse-data-works', at('muse-data-works', 'platform=hongguo'))
-  expect(api.dataWorks).toHaveBeenLastCalledWith({ platform: 'hongguo', q: '', page: 1, limit: 20 })
-  await expect(read('muse-data-collector', at('muse-data-collector', ''))).rejects.toThrow('collector offline')
-  const stopped = new AbortController()
-  stopped.abort()
-  expect(await read('muse-data-collector', at('muse-data-collector', ''), stopped.signal)).toEqual([])
-  const rush = slots.entries('bot.drawer.data')[0]!.inject!().rush as (workId: string) => Promise<void>
-  await rush('hongguo:1')
-  expect(api.dataRush).toHaveBeenCalledWith('hongguo:1')
-  await expect(rush('hongguo:2')).rejects.toThrow('refused')
-  const slotKeys = (['bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name).map(entry => entry.options.key))
-  expect(slotKeys).toEqual([[], ['muse_connector_token']])
+  const active = ctx.plugin(museData)
+  await active.await()
+  const declare = () => slots.register({ name: 'root', children: {
+    'bot.drawer.data': { kind: 'single', scope: 'root' }, 'bot.tool.card': { kind: 'keyed', scope: 'session' },
+    'tool.call.toolview': { kind: 'keyed', scope: 'session' },
+  } } as never, () => null)
+  const keys = () => slots.entries('tool.call.toolview').map(entry => entry.options.key)
+  const remove = declare()
+  expect(keys()).toEqual(['muse_connector_token'])
+  expect(slots.entries('bot.drawer.data' as never)).toHaveLength(0)
+  expect(slots.entries('bot.tool.card' as never)).toHaveLength(0)
+  expect(register).not.toHaveBeenCalled()
+  expect(api.dataRank).not.toHaveBeenCalled()
   expect(api.connectorCardSave).not.toHaveBeenCalled()
+  remove()
+  expect(keys()).toEqual([])
+  declare()
+  expect(keys()).toEqual(['muse_connector_token'])
   await active.dispose()
-  expect((['bot.drawer.data', 'bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name).length)).toEqual([0, 0, 0])
+  expect(keys()).toEqual([])
 })

@@ -272,9 +272,11 @@ it('registers the video tools and runs video batches only when video generation 
   }
 })
 
-it('registers the asset card\'s character images as portraits only when video generation is turned on', async () => {
+it('registers portraits from the native asset manifest only with video generation and leaves old routes closed', async () => {
   for (const videoGeneration of [false, true]) {
-    const { ctx, home, sessionFile } = await fixture()
+    const home = await mkdtemp(join(tmpdir(), 'muse-manifest-')); homes.push(home)
+    const ctx = new Context(); contexts.push(ctx)
+    const sessionFile = join(home, 'session.json')
     await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=Tk9_Tk9_Tk9_Tk9_x' })
     const project = join(home, 'work', 'drama')
     await mkdir(join(project, 'assets'), { recursive: true })
@@ -290,14 +292,19 @@ it('registers the asset card\'s character images as portraits only when video ge
     }))
     const routes = new Map<string, ConnectionFetchRoute>()
     ctx.provide('connection', { fetch: { register: (route: ConnectionFetchRoute) => { routes.set(route.path, route); return async () => { routes.delete(route.path) } } } } as never)
-    ctx.provide('sessionPersistence', { stat: async () => ({ header: { cwd: join(home, 'work') } }) } as never)
-    await ctx.plugin(SystemPrompt); await ctx.plugin(ToolRuntime)
-    await ctx.plugin(SubprocessLocal); await ctx.plugin(SessionProjectionRegistry)
+    await mountAgentLoopTestDependencies(ctx)
+    await ctx.plugin(FsLocal, { cwd: join(home, 'work') })
+    await ctx.plugin(SubprocessLocal)
     await ctx.plugin(SandboxPolicy, { mode: 'danger-full-access' })
+    const driver = await mountAgentLoopTestHarness(ctx)
+    const agent = await driver.create(SessionId('manifest-reader'), {}, { cwd: join(home, 'work') })
     await apply(ctx, Config({ baseUrl, accountHome: home, generationTools: true, videoGeneration }))
-    await vi.waitFor(() => { expect(routes.has('/api/muse-asset/card')).toBe(true) })
-    const read = await routes.get('/api/muse-asset/card')!.fetch(new Request('http://host/api/muse-asset/card?sessionId=s1&project=drama'))
-    expect(read.status).toBe(200)
+    await vi.waitFor(() => { expect(ctx.tools.schemas().some(tool => tool.name === 'muse_asset_manifest')).toBe(true) })
+    const read = await executeToolFixture(ctx, { name: 'muse_asset_manifest', arguments: { project: 'drama' }, agent,
+      callId: ToolCallId('manifest-read'), signal: new AbortController().signal })
+    expect(read).toMatchObject({ value: { manifest_file: join('assets', 'asset-card.json'), items: [{ id: 'a1' }] } })
+    expect(ctx.tools.schemas().some(tool => tool.name === 'muse_asset_card')).toBe(false)
+    for (const suffix of ['card', 'image', 'pick']) expect(routes.has('/api/muse-asset/' + suffix)).toBe(false)
     if (videoGeneration) await vi.waitFor(() => { expect(portraits).toEqual([JSON.stringify({ ref: 'ref-1' })]) })
     else expect(portraits).toEqual([])
   }
@@ -968,6 +975,31 @@ it('authorizes and connects a Host listening on an address other than 127.0.0.1,
 it.each(['', ' ', 'name\nwith a line break', 'x'.repeat(81)])('rejects an unusable computer name %j at load', (remoteDeviceName) => {
   expect(() => Config({ baseUrl, remoteDeviceName })).toThrow()
 })
+
+it.each(['unchanged', 'rewritten', 'switched'] as const)(
+  'compares the original saved Desktop login before the first account page verification (%s)', async (condition) => {
+    const { ctx, home, sessionFile } = await fixture()
+    const revoke = vi.fn(), changed = vi.fn()
+    ctx.provide('sessionController', { revokeDesktopTurns: revoke } as never)
+    ctx.on('muse-account/session-changed', changed)
+    await ctx.plugin(SystemPrompt)
+    await ctx.plugin(ToolRuntime)
+    const saved = { baseUrl, username: 'writer', cookie: '__Host-muse=account-private' }
+    await writeMuseSession(sessionFile, saved)
+    const username = condition === 'switched' ? 'another' : saved.username
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      const url = new URL(input instanceof Request ? input.url : String(input))
+      return Response.json(url.pathname === '/api/muse.account' ? { username } : catalog)
+    }))
+    await apply(ctx, Config({ baseUrl, accountHome: home, knowledgeTool: true }))
+    if (condition !== 'unchanged') await writeMuseSession(sessionFile, { ...saved, username })
+    await expect(account(ctx).status({ verify: true })).resolves.toMatchObject({ state: 'signed-in', username, verified: true })
+    expect(changed.mock.calls).toEqual([[]])
+    expect(revoke).toHaveBeenCalledTimes(condition === 'unchanged' ? 0 : 1)
+    await account(ctx).status({ verify: false })
+    expect(revoke).toHaveBeenCalledTimes(condition === 'unchanged' ? 0 : 1)
+  },
+)
 
 it('refuses a relative account pin file at load', async () => {
   const { ctx, home } = await fixture()

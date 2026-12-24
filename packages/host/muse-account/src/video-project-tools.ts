@@ -1,5 +1,5 @@
 /**
- * `video_project`: read and write the video projects that the web console's workbench and the cut card share, through the
+ * `video_project`: read and write video projects and their episodes, shots and clips through the
  * Muse gateway with the current login. The gateway decides who may read and change what; this tool passes its answers on.
  */
 import type { Context } from '@deepseek-ai/cordis'
@@ -96,7 +96,7 @@ export function videoProjectRoute(args: VideoProjectArgs): Route {
   }
 }
 
-/** The desktop cut card’s video-project access through the current login; provided as `museVideoProjects`. */
+/** Desktop video-project access through the current login; provided as `museVideoProjects`. */
 export interface MuseVideoProjectReader {
   /** One project with its episodes summarised. */
   project(id: string, signal?: AbortSignal): Promise<unknown>
@@ -111,7 +111,7 @@ export interface MuseVideoProjectReader {
 }
 
 /**
- * The cut card's video-project access over the gateway client.
+ * Video-project access over the gateway client.
  * @param client - The gateway client of the current login.
  * @returns The reader; a refusal throws `MuseGenerationError` with the gateway's reason.
  */
@@ -175,7 +175,7 @@ export function mountMuseVideoProjectTools(ctx: Context, client: Pick<MuseGenera
   const id = { type: 'string', description: 'Id of the project, episode, shot or clip acted on (pj_…, ep_…, sh_…, cl_…).' } as const
   ctx.tools.register(defineTool({
     name: 'video_project', deferLoading: true,
-    description: 'Read and write the video projects shared with the web console\'s workbench and the cut card: projects, episodes, '
+    description: 'Read and write video projects, episodes, '
       + 'shots in episode order, and clips (one generated video covering adjacent shots, with its trace: entrance, prompt, model, '
       + 'assets, cost and task ids). get project lists its episodes. list shot pages through an episode with the chosen and newest '
       + 'clip for each shot. get episode reads the whole episode. update and delete take the rev you read; a stale rev returns the current object. Clips from video_generate are '

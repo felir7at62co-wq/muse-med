@@ -3,38 +3,38 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-muse-data/README.md
 /:
-  en: 45060d643359cb1d
-  zh: 7d900a4a1db33cd6
+  en: 4ea9248b8643a57f
+  zh: 2226b6e16ed07554
 /deepseek-ai-dsh-client-ui-muse-data:
   en: 9aa0ed4855cd4fa4
   zh: a620824ee442db79
 /deepseek-ai-dsh-client-ui-muse-data/summary:
-  en: b4b8bec86b4247d4
-  zh: 1f06d249d4687abc
+  en: 1058a35cd8c1ef98
+  zh: b56c2bc5f67fc7ff
 /deepseek-ai-dsh-client-ui-muse-data/table-of-contents:
-  en: d4e9596852e22009
+  en: 2e89ddb1e73218cb
   zh: b400ee6889b06318
 /deepseek-ai-dsh-client-ui-muse-data/use-this-package:
-  en: 9efbc7f4fe1e509c
-  zh: e9e53a330e5f0f50
+  en: 2ce4446ab58148c6
+  zh: fdcf74e2015e16da
 /deepseek-ai-dsh-client-ui-muse-data/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs:
-  en: 1574e8fee0b4e6dc
-  zh: d803700cf142ead0
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/what-the-model-sees:
-  en: 96eb11e4b2684cd5
-  zh: 8aeca8aefd5d6100
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/token-effect:
-  en: 0322725f3683b710
-  zh: 37454d8b1c59bc65
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/kv-cache-effect:
-  en: 475708423c9b0bf6
-  zh: 87df19bdff0976b3
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/viewing-the-workspace-and-history:
+  en: 0fcdfc2ebbaefa4c
+  zh: 0ed9f4720d1e3f61
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/viewing-the-workspace-and-history/what-the-model-sees:
+  en: 6cd88a1ad42a5b6d
+  zh: 2d4e6229570d44b6
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/viewing-the-workspace-and-history/token-effect:
+  en: c9e238494a805143
+  zh: e4eb5f8594147dd3
+/deepseek-ai-dsh-client-ui-muse-data/model-experience/viewing-the-workspace-and-history/kv-cache-effect:
+  en: 92a619117b012682
+  zh: e4be75fbddd24b28
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work:
-  en: 4332f52a7b81029f
-  zh: 7ce939384b4b8919
+  en: 175531c05a6b6865
+  zh: aba2f05a2f6a73e7
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work/dev-note:
-  en: 45ec51258109208a
-  zh: df6c6297ba72dc14
+  en: 63b8dcd48149dd6e
+  zh: ef0a1ba4be677d6f

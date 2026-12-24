@@ -1,4 +1,4 @@
-/** 数据榜 reads and `data_station_rank`: names to IDs, the endpoint each list kind reads, the view, the card and failures. */
+/** 数据榜 reads and `data_station_rank`: names to IDs, the endpoint each list kind reads, plain results, historical views and failures. */
 import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
@@ -58,7 +58,7 @@ async function fixture() {
   }
   const unused = { works: vi.fn(), rush: vi.fn(), douyinCurve: vi.fn(), douyinClips: vi.fn(), saveAudience: vi.fn(), adxBoard: vi.fn() }
   const fiber = ctx.plugin({ inject: ['tools'], apply: (scope: Context) => {
-    mountMuseDataTools(scope, { ...unused, ...station }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z'), consoleDataPage: 'https://muse.example/console/data' })
+    mountMuseDataTools(scope, { ...unused, ...station }, { pageSize: 10, now: () => new Date('2026-12-04T03:00:00Z') })
   } })
   await fiber.await()
   let next = 0
@@ -67,7 +67,7 @@ async function fixture() {
   return { ctx, fiber, station, rank }
 }
 
-it('reads a ranking by Chinese names over a range and gives the model the list without the card', async () => {
+it('reads a ranking by Chinese names over a range and returns only the list and its summary', async () => {
   const f = await fixture()
   f.station.rankBoard.mockResolvedValueOnce(board())
   const result = await f.rank({ platform: '红果短剧', list: '综合收藏榜', category: 'AI剧', from: '11-28', to: '12-04', limit: 2 })
@@ -81,11 +81,23 @@ it('reads a ranking by Chinese names over a range and gives the model the list w
       { rank: 2, id: 'hongguo:2', title: '镜中的她', category: 'AI 剧', tags: ['都市', '逆袭', '甜宠'], 热度: 2_680_000, 收藏: 268_000, daysOnBoard: '6/7', averageRank: 3.4 },
     ],
   })
-  expect(result.meta).toMatchObject({ kind: 'muse_rank_card', consolePage: 'https://muse.example/console/data', view: {
+  expect(result.meta).toBeUndefined()
+  expect(result.value).toEqual(JSON.parse(text))
+  expect(f.ctx.tools.get('data_station_rank')?.presentResult?.({}, { content: result.content, isError: false })).toBeUndefined()
+})
+
+it('still presents a saved rank card as a text table through the generic tool result', async () => {
+  const f = await fixture()
+  f.station.rankBoard.mockResolvedValueOnce(board())
+  const view = await readRank(f.station, options, {
+    platform: 'hongguo', list: '综合收藏榜', category: 'ai', from: '2026-11-28', to: '2026-12-04', q: '', page: 1, limit: 2,
+  })
+  expect(view).toMatchObject({
     command: 'muse rank --platform 红果 --list 综合收藏 --category AI剧 --from 2026-11-28 --to 2026-12-04', kind: 'board', period: 'range', from: '2026-11-28', to: '2026-12-04', days: 7, covered: 6, total: 3,
     filter: { platform: 'hongguo', list: '综合收藏榜', category: 'ai', from: '2026-11-28', to: '2026-12-04', q: '', page: 1, limit: 2 },
-    columns: [{ key: 'heat', label: '热度' }, { key: 'collection', label: '收藏' }] } })
-  const presented = f.ctx.tools.get('data_station_rank')?.presentResult?.({}, { content: result.content, isError: false, ...(result.meta === undefined ? {} : { meta: result.meta }) })
+    columns: [{ key: 'heat', label: '热度' }, { key: 'collection', label: '收藏' }] })
+  const meta = JSON.parse(JSON.stringify({ kind: 'muse_rank_card', consolePage: 'https://muse.example/console/data', view }))
+  const presented = f.ctx.tools.get('data_station_rank')?.presentResult?.({}, { content: [], isError: false, meta })
   expect(presented).toEqual({ card: 'generic', title: '红果 · 综合收藏 · AI 剧 · 2026-11-28 至 2026-12-04 · 覆盖 6/7 天 · 共 3 部', content: [{ type: 'text', text: [
     '红果 · 综合收藏 · AI 剧 · 2026-11-28 至 2026-12-04 · 覆盖 6/7 天 · 共 3 部', '',
     '| # | 剧名 | 热度 | 收藏 | 上榜 | 平均名次 |', '| --- | --- | --- | --- | --- | --- |',
@@ -101,7 +113,8 @@ it('defaults to the whole Hongguo collection by heat over every date, and pages 
   expect(f.station.catalog).toHaveBeenCalledWith({ platform: 'hongguo', q: '', page: 3, limit: 20 })
   expect(result.value).toMatchObject({ summary: '红果 · 全部收录 · 不限日期 · 共 41 部', command: 'muse rank --platform 红果 --list 全部收录', pages: 3,
     works: [{ rank: 41, id: 'hongguo:9', title: '新剧', 热度: 50, 收藏: 5, firstCollectedAt: '2026-12-01T02:00:00Z' }] })
-  expect(result.meta).toMatchObject({ view: { kind: 'collected', period: 'all', from: null, days: null, covered: null } })
+  expect(result.meta).toBeUndefined()
+  expect(result.value).not.toHaveProperty('card')
 })
 
 it('reads the Douyin daily-gain list for one day, finds by title or topic and pages it itself', async () => {
@@ -175,7 +188,7 @@ it('registers a deferred tool that presents its call by filter and goes away on 
   const tool = f.ctx.tools.get('data_station_rank')
   expect(f.ctx.tools.schemas().find(row => row.name === 'data_station_rank')?.deferLoading).toBe(true)
   expect(tool?.description).toContain('回答时写明平台、榜单和日期')
-  expect(tool?.description).not.toContain('卡片')
+  expect(tool?.description).not.toMatch(/卡片|Chat app group/u)
   expect(tool?.presentCall?.({ list: '综合收藏', category: 'AI剧' })).toEqual({ card: 'generic', title: '红果 · 综合收藏 · AI剧', kind: 'read' })
   expect(tool?.presentResult?.({}, { content: [], isError: true })).toBeUndefined()
   await f.fiber.dispose()

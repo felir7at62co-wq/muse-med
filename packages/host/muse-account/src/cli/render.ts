@@ -6,6 +6,7 @@
  * @module
  */
 import type { MuseConsoleAbilities } from '../console.ts'
+import { isNativeConsoleAbility } from '../native-console-policy.ts'
 import { MUSE_CLI_COMMANDS, type MuseCliArg, type MuseCliCommand, type MuseCliFields, type MuseCliLine } from './commands.ts'
 
 /** Exit codes scripts and agents read. */
@@ -218,14 +219,29 @@ export function commandLine(line: MuseCliLine, replaced: Readonly<Record<string,
   return parts.join(' ')
 }
 
-/** Lines of `muse help` for the commands every version has. */
-const COMMON: readonly (readonly [string, string])[] = [
+/** Account scope and available reads differ between a desktop turn and the standalone command. */
+const ACCOUNT_HELP: readonly (readonly [string, string])[] = [
   ['muse abilities', '这个账号现在能做什么，做不了的写原因'],
   ['muse do <能力名> 键=值 …', '直接调一项读的能力，管理台新加的当天就能用'],
   ['muse whoami', '这台电脑上登录的是谁'],
+]
+const DESKTOP_HELP: typeof ACCOUNT_HELP = [
+  ['muse abilities', '查看本轮允许的查询和参数'],
+  ['muse do <能力名> 键=值 …', '调用本轮清单中的一项查询'],
+  ['muse whoami', '本人发起的会话可查看登录账号'],
+]
+const COMMON: typeof ACCOUNT_HELP = [
   ['muse help [命令]', '看一条命令的写法'],
   ['muse --version', 'Muse 的版本'],
 ]
+
+/** Apply the desktop read policy without fetching the account's live permissions for help. */
+const DESKTOP_COMMANDS = MUSE_CLI_COMMANDS.flatMap((command) => {
+  const name = command.ability({ command, written: new Map<string, string | true>() })
+  if (name === 'records.save' || !isNativeConsoleAbility(name, 'read')) return []
+  if (name === 'tasks.candidates') return [{ ...command, sidebar: '选题候选', summary: '按选题线或剧名筛选候选，查看评分和认领情况。' }]
+  return [command]
+})
 
 const usageOf = (command: MuseCliCommand): string =>
   ['muse', ...command.words, ...command.positional === undefined ? [] : [command.positional.required ? `<${command.positional.name}>` : `[${command.positional.name}]`]].join(' ')
@@ -233,11 +249,15 @@ const usageOf = (command: MuseCliCommand): string =>
 /**
  * `muse help`, or the help of one command.
  * @param topic - Words naming a command, aliases already read.
+ * @param desktopSession - Show the native read-only subset for a desktop shell.
  * @returns The text, ending in a newline.
  */
-export function helpText(topic?: readonly string[]): string {
-  const command = topic === undefined ? undefined : [...MUSE_CLI_COMMANDS].sort((left, right) => right.words.length - left.words.length)
-    .find(item => item.words.every((word, index) => topic[index] === word))
+export function helpText(topic?: readonly string[], desktopSession = false): string {
+  const commands = desktopSession ? DESKTOP_COMMANDS : MUSE_CLI_COMMANDS
+  // The only remaining command in this group is the read-only candidate query.
+  const target = desktopSession && topic?.[0] === 'tasks' ? ['tasks', 'candidates'] : topic
+  const command = target === undefined ? undefined : [...commands].sort((left, right) => right.words.length - left.words.length)
+    .find(item => item.words.every((word, index) => target[index] === word))
   if (command !== undefined) {
     const pending = command.pending ?? {}
     const waits = (name: string, arg?: string): boolean => (arg !== undefined ? Object.hasOwn(pending, arg) : (name === 'last' || name === 'month') && Object.hasOwn(pending, 'from'))
@@ -253,18 +273,21 @@ export function helpText(topic?: readonly string[]): string {
     ].join('\n')}\n`
   }
   const sections = new Map<string, string[][]>()
-  for (const item of MUSE_CLI_COMMANDS) sections.set(item.sidebar, [...sections.get(item.sidebar) ?? [], [usageOf(item), item.summary]])
-  const rows = [...sections.values()].flat().concat(COMMON.map(row => [...row]))
+  for (const item of commands) sections.set(item.sidebar, [...sections.get(item.sidebar) ?? [], [usageOf(item), item.summary]])
+  const common = [...desktopSession ? DESKTOP_HELP : ACCOUNT_HELP, ...COMMON]
+  const rows = [...sections.values()].flat().concat(common.map(row => [...row]))
   const width = Math.max(...rows.map(([name = '']) => widthOf(name)))
   const row = ([name = '', summary = '']: readonly string[]): string => `  ${padTo(name, width, false)}  ${summary}`
   return `${[
-    'muse —— 管理台的命令行。用这台电脑上登录的 Muse 账号读管理台，能看的和网页上一样。第一版只读。',
+    desktopSession ? 'muse 在桌面会话中只读。输入 muse abilities 查看本轮可用的查询。'
+      : 'muse —— 管理台的命令行。用这台电脑上登录的 Muse 账号读管理台，能看的和网页上一样。第一版只读。',
     ...[...sections].flatMap(([sidebar, items]) => ['', sidebar, ...items.map(row)]),
-    '', '通用', ...COMMON.map(row),
+    '', '通用', ...common.map(row),
     '',
     '在终端里出表格；加 --json，或者输出不是终端（管道、脚本、agent）时，出一个 JSON 对象。',
     '命令名也可以写中文：muse 数据榜 等于 muse rank；参数值中英都认：红果 等于 hongguo。',
-    '登录文件：--session <文件>，或 $MUSE_SESSION_FILE；不写是 ~/.muse/muse-account/session.json。',
+    desktopSession ? '查询使用本轮的临时凭据。请在当前会话的前台命令中执行。'
+      : '登录文件：--session <文件>，或 $MUSE_SESSION_FILE；不写是 ~/.muse/muse-account/session.json。',
     '退出码：0 成功；1 管理台拒绝；2 命令写错了，没发出去；3 连不上、超时或一分钟里调太多；4 没登录或登录过期；5 改动没被确认，什么都没改。',
   ].join('\n')}\n`
 }

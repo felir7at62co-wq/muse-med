@@ -140,6 +140,58 @@ function browserCookie(connection: HostConnectionHandle, authority: string): str
 }
 
 describe('connection node half', () => {
+  it('distinguishes native shell requests from other owner peers and consumes the launch URL once', async () => {
+    const { ctx, connection, dispose } = await mounted()
+    try {
+      const authority = '127.0.0.1:4321'
+      const browser = browserCookie(connection, authority)
+      const url = new URL(connection.authenticatedDesktopUrl('http://' + authority))
+      const exchange = (host: string) => {
+        const response = fakeResponse()
+        connection.authorizeIndex(fakeRequest({ host }, url.pathname + url.search), response.response)
+        return response.state.headers?.['set-cookie']?.split(';', 1)[0]
+      }
+      expect(exchange('127.0.0.1:4322')).toBeUndefined()
+      const desktop = exchange(authority)
+      if (desktop === undefined) throw new Error('desktop launch failed')
+      expect(exchange(authority)).toBeUndefined()
+      expect(() => connection.authenticatedDesktopUrl(url.origin)).toThrow('native shell launch unavailable')
+      const admit = (cookie: string) => {
+        const result = connection.admit(fakeRequest({ host: authority, cookie }))
+        if ('rejection' in result) throw new Error('missing authenticated peer')
+        return result.peer
+      }
+      expect(admit(browser)).toBe(connection.browserPeer)
+      expect(admit(desktop)).toBe(connection.desktopPeer)
+      expect(admit(desktop)).not.toBe(connection.browserPeer)
+      // Welcome fetches the clean root with the exchanged cookie before opening its RPC stream.
+      const welcome = (cookie: string, host = authority) =>
+        connection.authorizeIndex(fakeRequest({ host, cookie }, '/'), fakeResponse().response)
+      expect(welcome(desktop)).toBe(true)
+      expect(welcome(browser)).toBe(true)
+      expect(welcome(desktop + 'X')).toBe(false)
+      expect(welcome(desktop, '127.0.0.1:4322')).toBe(false)
+      expect(connection.createPeer({ principal: { kind: 'owner' } })).not.toBe(connection.desktopPeer)
+      const socket = connection.admitConnection(fakeRequest({ host: authority, cookie: desktop }))
+      if ('rejection' in socket) throw new Error('missing desktop socket')
+      expect(socket.peer).toBe(connection.desktopPeer)
+      await socket.release()
+      expect(admit(desktop)).toBe(socket.peer)
+      expect(connection.admit(fakeRequest({ host: authority, cookie: desktop + 'X' }))).toEqual({ rejection: 401 })
+      expect(connection.admit(fakeRequest({ host: '127.0.0.1:4322', cookie: desktop }))).toEqual({ rejection: 401 })
+      const restarted = await mounted(undefined, 'http:', ctx.get('credentials'))
+      try {
+        restarted.connection.authenticatedDesktopUrl(url.origin)
+        expect(restarted.connection.authorizeIndex(fakeRequest({ host: authority, cookie: desktop }, '/'), fakeResponse().response)).toBe(false)
+        expect(restarted.connection.admit(fakeRequest({ host: authority, cookie: desktop }))).toEqual({ rejection: 401 })
+        expect(restarted.connection.admit(fakeRequest({ host: authority, cookie: browser }))).toMatchObject({
+          peer: restarted.connection.browserPeer,
+        })
+      } finally { await restarted.dispose() }
+    } finally { await dispose() }
+    expect(connection.desktopPeer?.signal.aborted).toBe(true)
+  })
+
   it('runs request admission after authentication and removes it with its owning fiber', async () => {
     const { ctx, routes, connection, dispose } = await mounted()
     let admitted = 0

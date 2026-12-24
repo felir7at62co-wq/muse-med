@@ -1,4 +1,4 @@
-"""Build an editable 剪映 draft from the saved edit state of the Muse edit card (cut.json).
+"""Build an editable 剪映 draft from a saved Muse cut (cut.json).
 
 The request is the one the host writes (apps/desktop-host/src/muse-cut-jianying.ts): the segments of the cut with the file and the
 stretch of it each one plays, the transitions already mapped to names of pyJianYingDraft's TransitionType, the subtitle lines on the edited
@@ -6,7 +6,7 @@ timeline and the canvas. Each segment becomes a video clip of the draft that kee
 clip before the seam; the lines become one text track; the AI notice is the same editable watermark the other draft builders add.
 
 Unlike generate_draft_request.py this does not read a drama_render timeline or its receipts: an edited cut has no such receipt. What was
-not exactly what the card showed is reported in `warnings` and `dropped_transitions`, and the draft is saved as `needs_review`.
+not exactly what the saved cut specified is reported in `warnings` and `dropped_transitions`, and the draft is saved as `needs_review`.
 
 剪映 takes no overlap on a track and no clip longer than what is left of its file, so a clip that runs into the next one ends where the
 next one starts, and a clip that runs past the end of its file is shortened to it, as jianying_draft does. When the draft cannot be made,
@@ -223,7 +223,7 @@ def fill(request, lib, script, draft_path, warnings):
         lib.append_draft_watermark(script, total, {'width': request['width'], 'height': request['height']})
     if dropped:
         warnings.append(f'{len(dropped)} 个转场没有放进草稿，见 dropped_transitions。')
-    warnings.append('这份草稿是按剪辑卡片的结果生成的，没有成片回执，打开剪映后请核对画面、字幕和转场。')
+    warnings.append('这份草稿按已保存的剪辑生成，没有成片回执。打开剪映后请核对画面、字幕和转场。')
     lib.save_verified_draft(script, draft_path)
     return {'id': str(script.content.get('id', '')), 'mapped': mapped, 'dropped': dropped, 'font': font_report}
 

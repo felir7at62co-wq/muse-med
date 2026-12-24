@@ -33,12 +33,18 @@ const drama = (extra: Partial<MuseShellDramaInfo> = {}): MuseShellDramaInfo =>
   ({ id: 88, title: '雨夜', episodes: 2, can_manage: true, group: '王龙组', status: null, ...extra })
 const REQUEST = /^[A-Za-z0-9_-]{16,64}$/u
 
-async function fixture(options: { noSpend?: boolean; partConcurrency?: number; tokenInChat?: boolean } = {}) {
+async function fixture(options: {
+  noSpend?: boolean
+  partConcurrency?: number
+  tokenInChat?: boolean
+  approval?: Pick<Context['approval'], 'requestMoney' | 'allowMoneyAsks'>
+} = {}) {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'muse-shell-upload-'))); dirs.push(cwd)
   const ctx = new Context(); contexts.push(ctx)
   await mountAgentLoopTestDependencies(ctx)
   const spend = { ask: vi.fn().mockResolvedValue({ go: true }) }
   if (options.noSpend !== true) ctx.provide('museSpend', spend)
+  if (options.approval !== undefined) ctx.provide('approval', options.approval)
   // What 剧壳 holds, as its own file list shows it: every registered file, the instant hit included.
   const shell: MuseShellFile[] = []
   interface Registered { file_name: string; resource_type: string; file_md5: string; episode_no?: number }
@@ -156,17 +162,20 @@ it('registers one deferred tool that asks under every policy, and removes both o
   const f = await fixture()
   expect(f.ctx.tools.schemas().map(schema => [schema.name, schema.deferLoading])).toEqual([['drama_shell_upload', true]])
   expect(f.ctx.tools.schemas()[0]?.description).toContain('不能删除')
+  expect(f.ctx.tools.schemas()[0]?.description).toContain('在会话中请求一次确认')
+  expect(JSON.stringify(f.ctx.tools.schemas())).not.toContain('卡片')
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
 })
 
-it('plans by default, then on one yes creates the drama once under a recorded request and sends each file the right way', async () => {
+it('previews a dry run, then on one yes creates the drama once under a recorded request and sends each file the right way', async () => {
   const f = await fixture()
   await dramaFolder(f.cwd)
   const plan = await f.call({ folder: '成片/雨夜', dry_run: true })
   expect(plan).toMatchObject({ state: 'plan', drama: { new: true, title: '雨夜', episodes: 2, type: '真人漫剧', account: 'alice' },
     notUploaded: [{ name: '笔记.psd', reason: '不是能传的类型' }] })
   expect(typeof plan.total).toBe('string')
+  expect(plan.notes).toEqual(['去掉 dry_run 再调一次。检查通过后，工具会在会话中请用户确认本次计划，确认后才会建剧或上传。'])
   expect(plan.drama).not.toHaveProperty('group')
   expect((plan.send as Array<{ name: string }>).map(item => item.name)).toEqual(['第1集.mp4', '02.mp4', '雨夜剧本.docx', join('海报', '主角-林夏.png')])
   expect(f.spend.ask).not.toHaveBeenCalled()
@@ -225,6 +234,36 @@ it('sends nothing without a yes, and falls back to ordinary approval without DS 
   await dramaFolder(bare.cwd)
   expect(await bare.call({ folder: '成片/雨夜' })).toMatchObject({ state: 'not-confirmed' })
   expect(bare.client.shellCreate).not.toHaveBeenCalled()
+})
+
+it('requires native one-time approval for each upload plan without the legacy spending service', async () => {
+  const dispose = vi.fn()
+  const allowMoneyAsks = vi.fn(() => dispose)
+  const requestMoney = vi.fn<Context['approval']['requestMoney']>()
+    .mockResolvedValueOnce('unavailable').mockResolvedValueOnce('rejected').mockResolvedValueOnce('cancelled')
+    .mockResolvedValueOnce('allowed-once').mockResolvedValueOnce('rejected')
+  const f = await fixture({ noSpend: true, approval: { requestMoney, allowMoneyAsks } })
+  expect(allowMoneyAsks).toHaveBeenCalledExactlyOnceWith('drama_shell_upload')
+  const folder = '雨夜'
+  await mkdir(join(f.cwd, folder))
+  await writeFile(join(f.cwd, folder, '第1集.mp4'), 'video-1')
+  expect(await f.call({ folder, dry_run: true })).toMatchObject({ state: 'plan' })
+  expect(requestMoney).not.toHaveBeenCalled()
+  for (let attempt = 0; attempt < 3; attempt++) {
+    expect(await f.call({ folder })).toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有上传。' })
+  }
+  expect(f.client.shellCreate).not.toHaveBeenCalled()
+  expect(f.fetcher).not.toHaveBeenCalled()
+  expect(await f.call({ folder })).toMatchObject({ state: 'ok', uploaded: [{ name: '第1集.mp4' }] })
+  expect(requestMoney).toHaveBeenCalledTimes(4)
+  expect(requestMoney.mock.calls[3]?.[0]).toMatchObject({ toolName: 'drama_shell_upload', reason: expect.stringContaining('第1集.mp4 → 第 1 集') })
+  await writeFile(join(f.cwd, folder, '第2集.mp4'), 'video-2')
+  expect(await f.call({ folder })).toMatchObject({ state: 'not-confirmed' })
+  expect(requestMoney).toHaveBeenCalledTimes(5)
+  expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
+  expect(f.fetcher).toHaveBeenCalledTimes(1)
+  await f.fiber.dispose()
+  expect(dispose).toHaveBeenCalledTimes(1)
 })
 
 it('names the real drama and its 所属组, and a write the gateway allows although can_manage is false for a new drama proceeds', async () => {
@@ -338,7 +377,7 @@ it('a dry run against a drama that already holds every file leaves the record wh
     file(3, '雨夜剧本.docx', { resource_type: 'script', md5: md5('script') }), file(4, '主角-林夏.png', { resource_type: 'lead', md5: md5('lead') })])
   const plan = await f.call({ folder: '成片/雨夜', drama_id: '99', dry_run: true })
   expect(plan).toMatchObject({ state: 'plan', drama: { id: '99' }, send: [], alreadyInShell: 4 })
-  expect(plan.notes).toEqual(['这个文件夹的文件剧壳里都有了，没有要传的。', '去掉 dry_run 再调一次，上传记录会改指第 99 号剧，不弹卡片，也不传文件。'])
+  expect(plan.notes).toEqual(['这个文件夹的文件剧壳里都有了，没有要传的。', '去掉 dry_run 再调一次，只会把本地上传记录改指第 99 号剧，无需确认，也不传文件。'])
   // Byte for byte: a dry run writes nothing, so the folder's next call still goes to 88.
   expect(await readFile(join(f.cwd, '成片', '雨夜', '.剧壳上传.json'), 'utf8')).toBe(before)
   // Against the drama the record already names there is nothing to move, and the plan says only that.
@@ -433,6 +472,7 @@ it('a create whose outcome is unknown stops without creating again until the per
   const stopped = await f.call({ folder: '成片/雨夜' })
   expect(stopped).toMatchObject({ state: 'error', code: 'create-uncertain', candidates: [{ id: '88', title: '雨夜', group: '王龙组' }] })
   expect(stopped.guidance).toContain('第 88 号（所属组：王龙组）')
+  expect(stopped.guidance).toContain('建剧前会请用户确认')
   expect(f.client.shellCreate).toHaveBeenCalledTimes(1)
   expect(f.spend.ask).toHaveBeenCalledTimes(1)
   // 剧壳 does hold the drama: the person names it and the run continues into it.

@@ -93,18 +93,24 @@ export const named=(ctx,claim)=>claim?{...claim,name:ctx.names.nameOf(claim.acco
  * Who holds each drama, as the JSON answers say it (owner 12-03): the group it is held for and its name, who selected it
  * and when, 「人名 · Bot名」 as the library shows it (`who`; the name alone when the person clicked 我来做 themselves),
  * the drama's live task rows (null for a row the viewer does not see), whether one has started, what it needs next
- * (`nextStep`) and how many episodes have a video (`progress`), as `guideReader` reads them for the library row. The
- * readers are made once per answer; rows are read only when a held drama asks.
+ * (`nextStep`) and how many episodes have a video (`progress`), as `guideReader` reads them for the library row.
+ * Muse requests only the library identity with detachedClaim and never consults the task table.
  * @param {object} ctx Request context.
- * @returns {(id:number,claim:{account:string,at:number,group:string|null,bot?:string|null}|null)=>{group:string|null,groupName:string|null,account:string,name:string,bot:string|null,who:string,at:number,tasks:Array<number|null>,started:boolean,nextStep:{key:string,label:string,task:number|null}|null,progress:{done:number,total:number|null}|null}|null} Hold by script.
+ * @returns {(id:number,claim:{account:string,at:number,group:string|null,bot?:string|null}|null)=>{group:string|null,groupName:string|null,account:string,name:string,bot:string|null,who:string,at:number,tasks?:Array<number|null>,started?:boolean,nextStep?:{key:string,label:string,task:number|null}|null,progress?:{done:number,total:number|null}|null}|null} Hold by script.
  */
 export function holdReader(ctx){
- const place=groupsOf(ctx),rights=rightsOf(ctx,place),tasksOf=dramaTasksReader(ctx),groupOf=groupOfReader(place),guideOf=guideReader(ctx),who=whoFor(ctx);
+ const place=groupsOf(ctx),groupOf=groupOfReader(place),who=whoFor(ctx);
+ const identity=claim=>{
+  const group=claim.group??groupOf(claim.account),bot=claim.bot??null;
+  return {group:claim.group,groupName:group?place.groups.get(group)??null:null,account:claim.account,name:ctx.names.nameOf(claim.account),bot,who:who.of({account:claim.account,bot}),at:claim.at};
+ };
+ if(ctx.detachedClaim===true)return (_id,claim)=>claim?identity(claim):null;
+ const rights=rightsOf(ctx,place),tasksOf=dramaTasksReader(ctx),guideOf=guideReader(ctx);
  let started=null;
  return (id,claim)=>{
   if(!claim)return null;
-  const live=tasksOf(id),group=claim.group??groupOf(claim.account),bot=claim.bot??null;
-  return {group:claim.group,groupName:group?place.groups.get(group)??null:null,account:claim.account,name:ctx.names.nameOf(claim.account),bot,who:who.of({account:claim.account,bot}),at:claim.at,
+  const live=tasksOf(id);
+  return {...identity(claim),
    tasks:live.map(task=>rights.sees(task)?task.id:null),started:live.some(task=>(started??=startedReader(ctx))(task)),...guideOf(live,rights.sees)};
  };
 }

@@ -588,7 +588,7 @@ function jobCost(job: MuseGenerationJob): NonNullable<ShotRecord['cost']> {
 function failureText(error: unknown): string {
   if (!(error instanceof MuseGenerationError)) return '出片后台出错。'
   if (error.code === 'portrait-fallback-unconfirmed') {
-    return '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；接着出时付款卡会写明这个人像改用原图生成，请对方确认。'
+    return '这个镜头用到的人像入库没通过，网关没有收下这个镜头，也没扣钱；继续生成前会请对方确认这个人像改用原图。'
   }
   if (error.reason !== undefined) return unlinked(error.reason)
   const texts: Partial<Record<MuseGenerationError['code'], string>> = {
@@ -619,7 +619,7 @@ function localFailure(error: unknown, stage: 'host_upload' | 'gateway_submit', u
 
 /** Why a batch stopped, in the words of the notice the confirming conversation receives. */
 const STOP_WORDS: Readonly<Record<NonNullable<MuseVideoBatchRecord['stop']>['reason'], string>> = {
-  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了卡上的花费上限', 'stopped-by-person': '被叫停',
+  failed: '有镜头失败', uncertain: '有镜头结果不确定', 'over-estimate': '花费超过了已确认的上限', 'stopped-by-person': '被叫停',
   interrupted: '本机 Muse 重启时这一批还在出',
 }
 
@@ -712,7 +712,7 @@ function stopNoticeOf(record: MuseVideoBatchRecord & { stop: NonNullable<MuseVid
   const head = `${name}停止提交新镜头：出完 ${totals.done}/${totals.shots} 镜，还有 ${totals.running} 镜已提交、在出，出完会再发一条通知。${stopReason(record.stop)}`
   const next = record.stop.kind === CONTENT_REJECTED
     ? `下一步：现在就把原因告诉对方，不用等在出的镜头，并${reviewChoices('下一条通知说这一批停了以后，')}`
-    : `下一步：现在就把原因${others === '' ? '' : '和可换的模型'}告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会在卡片上再问一次${others}；不出了就停在这里。`
+    : `下一步：现在就把原因${others === '' ? '' : '和可换的模型'}告诉对方，不用等在出的镜头。下一条通知说这一批停了以后，接着出用 video_batch resume，会再次请求确认${others}；不出了就停在这里。`
   return { text: `${head}\n${next}`, summary: `${name}停止提交` }
 }
 
@@ -742,7 +742,7 @@ function noticeOf(record: MuseVideoBatchRecord, fallbackPercent: number): { text
     ? '下一步：现在就把视频交给对方，不等对方来问：video_batch get 加 episode 拿每镜的 job_id，generation_job save 存到本机，回复里给出存好的视频；需要时用 video_upscale 提升画质、subtitle_erase 擦字幕。'
     : halted?.kind === CONTENT_REJECTED
       ? `下一步：先用 video_batch get 看清楚，再把原因告诉对方，并${reviewChoices('')}`
-      : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会在卡片上再问一次${otherModels(halted)}；不出了就停在这里。`
+      : `下一步：先用 video_batch get 看清楚再告诉对方。接着出用 video_batch resume，会再次请求确认${otherModels(halted)}；不出了就停在这里。`
   const state = record.state === 'done' ? '出完了' : record.state === 'interrupted' ? '中断了' : '停了'
   return { text: [head, money, flying, unsure, next].filter(line => line !== '').join('\n'), summary: `${name}${state}` }
 }
@@ -1116,7 +1116,7 @@ export class MuseVideoBatches {
     const reference = (value: string) => {
       if (!token.test(value)) throw new MuseGenerationError('invalid-input', `${where}的参考编号格式不对。`)
       if (value.startsWith(PORTRAIT_REF) && !PORTRAIT_ID.test(value.slice(PORTRAIT_REF.length))) {
-        throw new MuseGenerationError('invalid-input', `${where}的人像要写成 portrait:c_…，编号来自 muse_asset_card。`)
+        throw new MuseGenerationError('invalid-input', `${where}的人像要写成 portrait:c_…，编号来自 muse_asset_manifest。`)
       }
       return brandString<MuseGenerationRef>(value)
     }

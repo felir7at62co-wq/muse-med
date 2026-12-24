@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { Fiber } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {
   RemoteEventHostInfo,
   TypertRemoteEventInvocation,
@@ -79,6 +80,40 @@ function invocationOf(value: unknown): TypertRemoteEventInvocation {
 }
 
 describe('Remote event Host source', () => {
+  it('forwards privileged approvals only over a single Gateway source with no listener fallback', async () => {
+    const { ctx, gateway, fiber } = await setup()
+    const forward = ctx.get('desktopApproval')
+    if (forward === undefined) throw new Error('missing Desktop approval transport')
+    const agent = { id: 'local', ctx: ctx.extend() } as Agent
+    const request = { agent, toolName: 'confirm', desktopOnly: true, money: true } as const
+    await expect(forward(request)).resolves.toBe('unavailable')
+    const stop = new AbortController()
+    const stream = sourceOf(gateway)(stop.signal)[Symbol.asyncIterator]()
+    const delegated = forward(request)
+    const first = invocationOf((await stream.next()).value)
+    expect(first.event).toBe('approval/request')
+    expect(first.context.subject).toBe(agent)
+    expect(first.request).toMatchObject({ toolName: 'confirm', desktopOnly: true, money: true })
+    first.resolve({ kind: 'next' })
+    await expect(delegated).resolves.toBe('unavailable')
+    const granted = forward(request)
+    invocationOf((await stream.next()).value).resolve({ kind: 'result', value: 'allowed-once' })
+    await expect(granted).resolves.toBe('allowed-once')
+    const secondStop = new AbortController()
+    const second = sourceOf(gateway)(secondStop.signal)[Symbol.asyncIterator]()
+    const secondEnd = second.next()
+    await expect(forward(request)).resolves.toBe('unavailable')
+    secondStop.abort()
+    await secondEnd
+    const end = stream.next()
+    stop.abort()
+    await end
+    await expect(forward(request)).resolves.toBe('unavailable')
+    await fiber.dispose()
+    expect(ctx.get('desktopApproval')).toBeUndefined()
+    await ctx.fiber.dispose()
+  })
+
   it('registers the Host home used by Client connection generations', async () => {
     const { gateway, fiber } = await setup()
     expect(gateway.host?.home).toBeTypeOf('string')

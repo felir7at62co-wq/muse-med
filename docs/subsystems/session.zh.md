@@ -1045,6 +1045,16 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
  */
 @Remote('fork') async fork(request: SessionForkRequest): Promise<SessionForkValue>
 
+/** A Host identity change invalidates previous and in-flight desktop input for every Agent. */
+revokeDesktopTurns(): void
+
+/**
+ * Test live native input authority. No replayed message or Peer identity in user content grants it.
+ * @param agent - current executor in this Host.
+ * @returns whether the active root turn has only native desktop user input.
+ */
+isDesktopOwnerTurn(agent: Agent): boolean
+
 /**
  * Admit one prompt after explicitly resuming its Session.
  * @param request - Session identity, prompt content, source metadata, and delivery mode.
@@ -1147,7 +1157,7 @@ workspaceDesktop(): { name: string; available: boolean; fileManager: 'finder' | 
 @Remote({ mode: 'stream' }) async *control(signal: AbortSignal): AsyncIterable<SessionControlFrame>
 ```
 
-Types: [ModelSelection](core.zh.md) · [SessionId](core.zh.md) · [SessionSearchRequest](session-query.zh.md)
+Types: [Agent](core.zh.md) · [ModelSelection](core.zh.md) · [SessionId](core.zh.md) · [SessionSearchRequest](session-query.zh.md)
 
 Source: [`packages/api/session-controller/src/index.ts`](../../packages/api/session-controller/src/index.ts)
 

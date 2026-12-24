@@ -675,15 +675,24 @@ export class TypertGatewayService extends Service implements TypertGateway {
       // oxlint-disable-next-line typescript/no-unnecessary-condition -- other packages merge non-owner kinds into PrincipalMap.
       answers: peer.principal.kind === 'owner',
     }
+    if (lifetime.aborted) return
     this.remoteEventClients.set(clientId, client)
+    // A carrier can disconnect between reads, while the generator is suspended at yield.
+    // Revoke its deliveries immediately instead of waiting for another read or return().
+    const disconnect = (): void => { this.removeRemoteEventClient(client) }
+    lifetime.addEventListener('abort', disconnect, { once: true })
     if (client.answers) {
-      for (const pending of this.pendingRemoteEvents.values()) this.deliverRemoteEvent(pending, client)
+      for (const pending of this.pendingRemoteEvents.values()) {
+        // A desktop-only request belongs to the streams present at issue time.
+        if (pending.frame.request.desktopOnly !== true) this.deliverRemoteEvent(pending, client)
+      }
     }
     try {
       yield { ...REMOTE_EVENT_STREAM_READY, clientId, host: registration.host }
       yield* client.queue.iterate(lifetime)
     } finally {
-      this.removeRemoteEventClient(client)
+      lifetime.removeEventListener('abort', disconnect)
+      disconnect()
     }
   }
 
@@ -783,12 +792,21 @@ export class TypertGatewayService extends Service implements TypertGateway {
       if ([...signals].some(signal => signal.aborted)) abort()
       else {
         for (const client of this.remoteEventClients.values()) {
-          if (client.answers) this.deliverRemoteEvent(pending, client)
+          if (client.answers && (projected.request.desktopOnly !== true || this.currentDesktop(client))) {
+            this.deliverRemoteEvent(pending, client)
+          }
+        }
+        if (projected.request.desktopOnly === true && pending.deliveries.size === 0) {
+          this.settleRemoteEvent(pending, { kind: 'next' })
         }
       }
     } catch (error) {
       source.reject(error)
     }
+  }
+
+  private currentDesktop(client: RemoteEventClient): boolean {
+    return !client.signal.aborted && !client.peer.signal.aborted && client.peer === this.ctx.get('connection')?.desktopPeer
   }
 
   private deliverRemoteEvent(pending: PendingRemoteEvent, client: RemoteEventClient): void {
@@ -806,6 +824,10 @@ export class TypertGatewayService extends Service implements TypertGateway {
     // from a completed event or a superseded delivery are idempotent no-ops.
     if (pending === undefined || !pending.deliveries.has(client)) return
     this.removeRemoteEventDelivery(pending, client)
+    if (pending.frame.request.desktopOnly === true && !this.currentDesktop(client)) {
+      this.settleRemoteEvent(pending, { kind: 'next' })
+      return
+    }
     if (result.outcome.kind === 'result') {
       this.settleRemoteEvent(pending, {
         kind: 'result',
@@ -824,8 +846,14 @@ export class TypertGatewayService extends Service implements TypertGateway {
   }
 
   private removeRemoteEventClient(client: RemoteEventClient): void {
+    if (this.remoteEventClients.get(client.id) !== client) return
     this.remoteEventClients.delete(client.id)
-    for (const pending of [...client.deliveries.values()]) this.removeRemoteEventDelivery(pending, client)
+    for (const pending of [...client.deliveries.values()]) {
+      this.removeRemoteEventDelivery(pending, client)
+      if (pending.frame.request.desktopOnly === true && pending.deliveries.size === 0) {
+        this.settleRemoteEvent(pending, { kind: 'next' })
+      }
+    }
     client.queue.end()
   }
 

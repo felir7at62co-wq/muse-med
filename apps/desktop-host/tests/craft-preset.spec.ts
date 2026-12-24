@@ -217,7 +217,7 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(retrope?.content).toMatch(/用 tool_search 找能用的数据工具.*`hongguo_rankings`/su)
   expect(retrope?.content).toMatch(/用 `web_search` 搜「剧名 评论」.*每条带链接和发布日期/su)
   expect(retrope?.content).toMatch(/`drama_spend_query` 按剧名查原剧和同题材剧.*不当成没人看/su)
-  expect(retrope?.content).toMatch(/用 ask_user_question 弹一张卡问一次.*「按这个写」「我要改」/su)
+  expect(retrope?.content).toMatch(/用 ask_user_question 在会话里问一次.*「按这个写」「我要改」/su)
   expect(retrope?.content).toMatch(/台词全部按新人物重写.*不沿用原句换几个词/su)
   // 2026-11-30 owner decisions: a self-made drama runs 800–1000 characters an episode and may re-split the original's episodes;
   // long series are outlined first, signature props are replaced, and the finished draft is measured against its base.
@@ -247,8 +247,8 @@ it('gives the lean preset a data-first 换梗 skill and a refine skill that clea
   expect(refine?.content).toMatch(/无法判断时保留原标记/u)
 })
 
-// Owner decision 2026-11-30 20:04: a lead picks the next A-line drama whenever the group has a free Bot, reasons from the data
-// station's marks without hard-coded thresholds, checks the task table first and records a release.
+// Owner decision 2026-11-30 20:04: a lead picks the next A-line drama when the group has free capacity, reasoning from the data
+// station's marks without hard-coded thresholds. The candidate list is read-only.
 it('gives a lead a topic-picking skill driven by free capacity and the station marks', () => {
   const skill = Craft.readCraftSkills().find(entry => entry.name === 'muse-topic-picking')
   expect(skill?.description).toMatch(/主编给自己带的转写组挑下一部红果剧/u)
@@ -256,8 +256,17 @@ it('gives a lead a topic-picking skill driven by free capacity and the station m
   expect(skill?.content).toMatch(/`douyinOverLine`.*`douyinRising`.*线是多少由数据站定，不在这里写死/su)
   expect(skill?.content).toMatch(/每个剧种里按 `score` 从高到低看，不跨剧种比分/u)
   expect(skill?.content).toMatch(/转 B 线.*不转视频/su)
-  expect(skill?.content).toMatch(/先在任务表查这部剧有没有人开工.*理由写一句.*`transcribe_release`/su)
+  expect(skill?.content).toMatch(/按本人权限只读 A 线候选.*`tasks.candidates`.*在制清单查重.*推荐理由写一句.*不能据此认定已经开工/su)
   expect(skill?.content).not.toMatch(/100 万|3000 万|14 天/u)
+})
+
+it('uses the local manifest, native choices and files without offering retired boards or actions', () => {
+  const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill.content]))
+  expect(skills.get('muse-asset-design')).toMatch(/muse_asset_manifest.*muse_asset_generate.*version_list.*present.*pick/su)
+  expect(skills.get('muse-video-production')).toMatch(/muse_asset_manifest.*费用确认.*video_batch get.*present.*video_project/su)
+  expect(skills.get('muse-episode-delivery')).toMatch(/ask_user_question.*已确认的选择.*decisions/su)
+  expect(skills.get('muse-manuscript-delivery')).toMatch(/present.*muse_script_hand_in.*scripts.list/su)
+  expect([...skills.values()].join('\n')).not.toMatch(/muse_\w+_card|show_view|transcribe_release|assets\.library|tasks\.(?:list|create|candidates\.)|付款卡|审批卡|资产卡|剪辑卡片/u)
 })
 
 // 2026-12-02 experience test of stage 1: a user's free-form topic request came back with ad spend as heat and no
@@ -272,7 +281,7 @@ it('lets any user ask for a topic and get candidates they can check', () => {
   expect(skill?.content).toMatch(/每集至少 45 秒只给番茄小说的 IP 改编，它只上红果，每集 600–800 字；七猫、起点等其他小说的改编，以及所有不是番茄 IP 的剧，不管上哪个平台、包括红果，每集都是 1 分钟以上/u)
   expect(skill?.content).toMatch(/不在榜上的就直说，例如「无榜位，只有 11\/26 公开页读数」/u)
   expect(skill?.content).toMatch(/给链接就给到这部剧或这本书自己的页面.*不拿平台首页充数/u)
-  expect(skill?.content).toMatch(/百分比和比值自己算一遍再写.*总集数要等于各段集数之和.*推荐的那个就是后面让用户选的卡片里默认选中的那个/u)
+  expect(skill?.content).toMatch(/百分比和比值自己算一遍再写.*总集数要等于各段集数之和.*ask_user_question 的首选项与推荐一致/u)
   expect(skill?.content).toMatch(/一次搜索没搜到，写「没查到」，不写「没有」；点击、留存、分享这类没有数据的判断，写明是推测/u)
   expect(skill?.content).toMatch(/查不到就写「版权未知」/u)
 })
@@ -283,7 +292,7 @@ it('picks the topic itself and carries on when the user hands the choice over', 
   const skills = Craft.readCraftSkills()
   const topic = skills.find(entry => entry.name === 'muse-topic-picking')
   expect(topic?.content).toMatch(/「你来定」「完全交给你」「你决定就行」这类话，题材就由你定：自己挑最合适的一个/u)
-  expect(topic?.content).toMatch(/上线平台和这个平台每集最短时长，然后接着往下做，不弹卡问/u)
+  expect(topic?.content).toMatch(/上线平台和这个平台每集最短时长，然后接着往下做，不再追问/u)
   expect(topic?.content).toMatch(/只有用户没交给你、又确有几个都合适的候选时，才列出来让用户挑/u)
   const retrope = skills.find(entry => entry.name === 'muse-retrope')
   expect(retrope?.content).toMatch(/「直接写」「按现有数据换」「你来定」「完全交给你」这类话，就不问：把受众卡和方案摘要写进回复，接着写/u)

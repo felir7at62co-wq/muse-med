@@ -68,7 +68,9 @@ const handle = await ctx.agents.create({
 })
 ```
 
-每次 inbox 变更都会提交一条规范化的 `agent/inbox/spliced` 事件。投影注册表会同步折叠该事件，因此 `Session.append()` 返回时，实时投影已经反映该 splice。插入、编辑、移除、领取与取消都通过同一组标准 splice 坐标回放。普通删除携带 `outcome: 'canceled'` 并发出 `agent/inbox/discarded { message }`；领取使用不带 outcome 的纯删除，并发出 `agent/inbox/claimed`。每次插入都会发出 `agent/inbox/inserted { message }`。`MessageId` 在两个待处理列表之间保持唯一。需要被移除消息的消费方应使用 claimed 或 discarded 通知，而不依赖 splice 前的 `session/event` 投影视图。
+每次 inbox 变更都会提交一条规范化的 `agent/inbox/spliced` 事件。投影注册表会同步折叠该事件，因此 `Session.append()` 返回时，实时投影已经反映该 splice。插入、编辑、移除、领取与取消都通过同一组标准 splice 坐标回放。普通删除携带 `outcome: 'canceled'` 并发出 `agent/inbox/discarded { message }`；领取使用不带 outcome 的纯删除，并发出 `agent/inbox/claimed`。每次插入都会发出 `agent/inbox/inserted { message, contextOrigin? }`。`MessageId` 在两个待处理列表之间保持唯一。需要被移除消息的消费方应使用 claimed 或 discarded 通知，而不依赖 splice 前的 `session/event` 投影视图。
+
+循环在 `inject()` 和工具批次附加上下文时，为进程内通知加上 `contextOrigin`。工具批次部分失败时，已返回的附加上下文也带此字段。`send()` 无论是否唤醒驱动器，以及 `followup()`、`steer()` 和直接编辑收件箱，都省略该字段。标记与 `message.source.kind` 无关。消息、会话事件与传输视图保持原有格式。回放和冷恢复会还原待处理消息，期间不会重新发出插入通知。
 
 inbox 的 wire 视图将待处理消息校验为无损 JSON，并保留全部字段，包括 provider 回放数据和生产者扩展。活动领取仅公开消息身份与队列位置；已领取的内容仅保留在 Host 端。
 

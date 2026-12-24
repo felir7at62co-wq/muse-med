@@ -210,6 +210,8 @@ export interface HostConnectionHandle {
   readonly fetch: HostConnectionFetch
   /** The owner Peer every authenticated browser connection shares. */
   readonly browserPeer: PeerScope
+  /** Independent owner of the native shell's private transport, absent in Web and API deployments. */
+  readonly desktopPeer?: PeerScope | undefined
 
   /**
    * Whether this deployment accepts authorities beyond loopback: true only
@@ -271,6 +273,13 @@ export interface HostConnectionHandle {
    * @returns tokenized URL for initial login; a mount proxy strips its prefix before {@link authorizeIndex}.
    */
   authenticatedUrl(baseUrl: string): string
+
+  /**
+   * Bind a private native shell to its own Peer through the single-use index exchange.
+   * @param baseUrl - loopback application URL.
+   * @returns the launch URL to deliver exclusively through the shell's private IPC channel.
+   */
+  authenticatedDesktopUrl(baseUrl: string): string
 }
 
 /** Transport-independent Fetch handler used by HTTP and worker carriers. */
