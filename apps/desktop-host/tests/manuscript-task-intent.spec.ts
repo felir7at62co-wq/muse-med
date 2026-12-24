@@ -59,6 +59,14 @@ it('recognizes an explicit revision added while continuing a new screenplay task
     continuations: [{ text: '继续，修改第3集剧情' }] })
 })
 
+it.each(['继续第3集', '接着第三集。', '然后继续第 3 集！', '继续第3–60集', '接着第3集到第60集', '继续最后一集'])('keeps a short episode continuation on the current manuscript: %s', (text) => {
+  const request = human(originalRequirement)
+  expect(manuscriptDeliveryIntent(text).continuation).toBe(true)
+  expect(manuscriptTaskRequest([request, human(text)], 1000)).toMatchObject({
+    request: { message_id: request.id }, continuations: [{ text }], revision: true,
+  })
+})
+
 it.each(['我的文件呢', '你给我文件', '把文件给我啊，混蛋', '给我文件', '现在把修改好的本子给我', '精修完把本子给我', '文件在哪？', '本子呢',
   '把Word发给我', '稿子怎么还没给我'])('keeps a bare request for the deliverable on the current task and requires a file: %s', (text) => {
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ continuation: true, file: true })
@@ -171,6 +179,11 @@ it.each([
   ['别改剧本，只导出Word。', false, true],
   ['Write a new screenplay and give me a Word file.', true, true],
   ['Update the procurement report and give me a Word file.', false, true],
+  ['修改剧本。\n在完全修改上述问题之后，把新剧本整理成一份word文档放到路径里。', true, true],
+  ['修改剧本并整理成一份 DOCX。', true, true],
+  ['重写剧本，不要整理成一份 Word 文档，只给正文。', true, false],
+  ['重写剧本，不用把修改稿整理成Word文档。', true, false],
+  ['只讲解怎么把剧本整理成Word文档。', false, false],
 ])('retains explicit writing and file requirements: %s', (text, writing, file) => {
   expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing, file })
 })
