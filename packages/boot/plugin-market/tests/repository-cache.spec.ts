@@ -253,19 +253,34 @@ it('reports an SSH retry that cannot connect as a network failure, and does not 
   expect((offline as Error).message).not.toContain('ssh://')
 })
 
-it('stops a fetch once the repository grows past its limit, and deletes the repository', async () => {
-  const source = repository('e', { 'README.md': 'x' })
-  // The empty repository already exceeds one byte, so the first size check stops Git.
-  const repositories = cache({ maxRepositoryBytes: 1 })
-  await expect(repositories.read(source.url, source.commit, 'README.md', 100, signal)).rejects.toMatchObject({ reason: 'too-large' })
+it('stops a running fetch once the repository grows past its limit, and deletes the repository', async () => {
+  // The transport adds a tiny file to the bare cache and then waits to be killed. Git cannot finish
+  // successfully, so the completed-fetch size check cannot account for the too-large result.
+  const transport = join(root, 'growing-transport.cjs')
+  writeFileSync(transport, `
+    if (process.argv.includes('-G')) process.exit(0)
+    require('node:fs').writeFileSync('growth.bin', Buffer.alloc(256))
+    setInterval(() => {}, 1000)
+  `)
+  vi.stubEnv('PLUGIN_MARKET_TEST_NODE', process.execPath)
+  vi.stubEnv('PLUGIN_MARKET_TEST_TRANSPORT', transport)
+  vi.stubEnv('GIT_SSH_COMMAND', '"$PLUGIN_MARKET_TEST_NODE" "$PLUGIN_MARKET_TEST_TRANSPORT"')
+  const repositories = cache({ maxRepositoryBytes: 128 })
+  await expectRejection(
+    repositories.read('ssh://git@fixture.example/team/plugin.git', 'a'.repeat(40), 'README.md', 100, signal),
+    { reason: 'too-large' }, 'one fetch adds more than 128 bytes',
+  )
   expect(readdirSync(join(root, 'cache'))).toEqual([])
 })
 
 it('refuses a repository that a completed fetch left past its limit', async () => {
-  // Distinct files make distinct trees, so the fetch adds one tree object per directory.
-  const source = repository('e2', Object.fromEntries(Array.from({ length: 1000 }, (_value, index) => [`dir${String(index)}/f.txt`, String(index)])))
-  const repositories = cache({ maxRepositoryBytes: 4096, sizePollMs: 3_600_000 })
-  await expect(repositories.read(source.url, source.commit, 'dir0/f.txt', 100, signal)).rejects.toMatchObject({ reason: 'too-large' })
+  // Even a small fetch writes a Git pack index. Keep the watcher idle so only the after-fetch check can reject it.
+  const source = repository('e2', { 'README.md': 'x' })
+  const repositories = cache({ maxRepositoryBytes: 512, sizePollMs: 3_600_000 })
+  await expectRejection(
+    repositories.read(source.url, source.commit, 'README.md', 100, signal),
+    { reason: 'too-large' }, 'one fetch adds more than 512 bytes',
+  )
   expect(readdirSync(join(root, 'cache'))).toEqual([])
 })
 
