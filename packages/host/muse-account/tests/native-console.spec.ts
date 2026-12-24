@@ -60,7 +60,8 @@ async function fixture(approval = true) {
     paths.push(path)
     if (path === 'abilities') return Response.json(permissions)
     if (path === 'prepare') {
-      prepared = (JSON.parse(String(init?.body)) as { ability: string }).ability
+      if (typeof init?.body !== 'string') throw new Error('Expected a JSON request body')
+      prepared = (JSON.parse(init.body) as { ability: string }).ability
       return hook.prepare()
     }
     if (path === 'commit') {
@@ -170,9 +171,8 @@ it('preserves multiline reply text even on a server with a shortened preview', a
 it('explains a rejected status update without losing an existing reply or submitting again', async () => {
   const { hook, write, paths, ask } = await fixture()
   hook.prepare = async () => Response.json({ error: 'feedback_reply_required' }, { status: 409 })
-  expect(await write('feedback.handle', { status: 'resolved' })).toMatchObject({
-    state: 'failed', guidance: expect.stringContaining('原意见已有答复'),
-  })
+  const guidance: unknown = expect.stringContaining('原意见已有答复')
+  expect(await write('feedback.handle', { status: 'resolved' })).toMatchObject({ state: 'failed', guidance })
   expect(ask).not.toHaveBeenCalled()
   expect(paths).toEqual(['abilities', 'prepare'])
 })
@@ -181,12 +181,13 @@ it('measures the full JSON request in bytes and never truncates a large episode'
   const { entries, write, paths, ask, read } = await fixture()
   entries.push(entry('scripts.save', 'change', { args: { order: '集数', content: '最多 200 万字符' } }))
   const list = await read('abilities')
+  const sizeLimit: unknown = expect.stringContaining('64 KiB')
   expect(list.abilities).toContainEqual(expect.objectContaining({
-    name: 'scripts.save', args: { order: '集数', content: expect.stringContaining('64 KiB') },
+    name: 'scripts.save', args: { order: '集数', content: sizeLimit },
   }))
   paths.length = 0
   const args = { id: 1, order: 2, version: 3, content: '字'.repeat(22000) }
-  expect(await write('scripts.save', args)).toMatchObject({ state: 'failed', guidance: expect.stringContaining('64 KiB') })
+  expect(await write('scripts.save', args)).toMatchObject({ state: 'failed', guidance: sizeLimit })
   expect(paths).toEqual(['abilities'])
   expect(ask).not.toHaveBeenCalled()
   const overhead = Buffer.byteLength(JSON.stringify({ ...args, content: '', ability: 'scripts.save' }))
@@ -226,7 +227,7 @@ it('does not silently approve without the desktop approval service', async () =>
 it.each(['revision', 'event', 'turn', 'expiry'])('rechecks %s after the answer, before committing', async (caseName) => {
   const { login, source, client, paths, ask, write } = await fixture()
   const time = performance.now()
-  vi.spyOn(performance, 'now').mockReturnValue(time)
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(time)
   ask.mockImplementationOnce(async ({ signal }) => {
     if (caseName === 'revision') await login()
     if (caseName === 'turn') source.verified = false
@@ -234,7 +235,7 @@ it.each(['revision', 'event', 'turn', 'expiry'])('rechecks %s after the answer, 
       client.loginChanged()
       expect(signal.aborted).toBe(true)
     }
-    if (caseName === 'expiry') vi.mocked(performance.now).mockReturnValue(time + 61_000)
+    if (caseName === 'expiry') clock.mockReturnValue(time + 61_000)
     return 'allowed-once'
   })
   expect(await write('scripts.finalize')).toMatchObject({ state: 'not-confirmed' })

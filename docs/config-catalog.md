@@ -3252,7 +3252,7 @@ export interface Config {
   /** Records requested by one query; the station serves at most 500 and queues at most its own series limit. */
   readonly douyinListLimit: number
   /**
-   * Offer the 数据 drawer tab's data-station reads and 立即转写, and register `data_station_search` over the station's whole
+   * Register `data_station_search` over the station's whole
    * collection, `data_station_requeue` for 立即转写 and `data_station_novel` for a fanqie or qimao book's original text, through
    * the current private Muse login.
    */

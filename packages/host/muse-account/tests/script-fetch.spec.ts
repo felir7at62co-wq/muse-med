@@ -57,7 +57,7 @@ async function desktopFixture(ability: ReturnType<typeof library>) {
   directories.push(directory)
   const baseUrl = 'https://muse.test'
   const sessionFile = join(directory, 'session.json')
-  const signIn = async (key: string) => await writeMuseSession(sessionFile,
+  const signIn = (key: string) => writeMuseSession(sessionFile,
     { baseUrl, username: 'reader', cookie: `__Host-muse=${key.repeat(43)}` })
   await signIn('A')
   const client = new MuseConsoleClient({ baseUrl, sessionFile, consolePath: '/console/api', requestTimeoutMs: 60_000,

@@ -60,10 +60,12 @@ it('shows a complete static verse and responds to reduced-motion changes', async
   expect(vi.getTimerCount()).toBe(0)
   expect(view.container.querySelector('[data-muse-caret]')).toBeNull()
   expect(view.container.firstChild).toMatchSnapshot()
-  const reduce = (matches: boolean) => act(() => {
-    Object.assign(view.media, { matches })
-    view.media.dispatchEvent(new Event('change'))
-  })
+  const reduce = (matches: boolean) => {
+    act(() => {
+      Object.assign(view.media, { matches })
+      view.media.dispatchEvent(new Event('change'))
+    })
+  }
   reduce(false)
   await advance(cadence + 1)
   expect(view.phase()).toBe('out')

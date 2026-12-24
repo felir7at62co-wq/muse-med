@@ -96,7 +96,7 @@ it.each(['short-drama', 'short-drama-v2', 'standard', 'bot-coordinator'])('class
   // Classify them only if their matching Desktop configuration makes them available.
   const account = loadOverlayPatches('desktop-discovery-catalog', patchPath)
     .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
-  const settings = account?.config
+  const settings: unknown = account?.config
   const allowTokenInChat = typeof settings === 'object' && settings !== null && 'connectorTokenSave' in settings
     && settings.connectorTokenSave === 'own-session'
   const deferred = schemas.filter(schema => !resident.has(schema.name) && schema.name !== 'muse_production'

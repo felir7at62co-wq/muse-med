@@ -48,8 +48,8 @@
   en: 1e65aa4c24a595ee
   zh: fe7f527c5e45d6a6
 /session-persistence-event-catalog/events/approval/approval-policy-log-only:
-  en: 13ecb3c4d92a39e2
-  zh: 98ca36fea1b799ec
+  en: a72ba16150b54cdf
+  zh: af2135000bb22881
 /session-persistence-event-catalog/events/assistant:
   en: 44426b6cd0dc01cf
   zh: 44426b6cd0dc01cf
@@ -168,8 +168,8 @@
   en: 221c189bf20c9a38
   zh: 221c189bf20c9a38
 /session-persistence-event-catalog/events/muse-account/muse-account-connector-card-log-only:
-  en: e8a1b1505e0c9a64
-  zh: 6dc8d096c85d35c2
+  en: 1ecbaaa33413d6cf
+  zh: 0eb018496cfdba53
 /session-persistence-event-catalog/events/muse-account/muse-account-connector-token-masked-log-only:
   en: 26dc1c10048acbcb
   zh: ea11dcc803236ec0
@@ -1179,8 +1179,8 @@
   en: bb7b3652609ac651
   zh: bdde4e652413c5eb
 /session-persistence-event-catalog/resolved-persistence-types/approvalpolicy:
-  en: 23af94a5a8c46dcc
-  zh: 91adbbc720c5e7a3
+  en: 1e5292ca4648862b
+  zh: b0861a6ac2d829ef
 /session-persistence-event-catalog/resolved-persistence-types/assistantmessage:
   en: 9e08cc3981ed0e99
   zh: e223b239d9f56638
@@ -1707,8 +1707,8 @@
   en: 01dd167408f99b85
   zh: b8978a8de396898f
 /session-persistence-event-catalog/resolved-persistence-types/callid-connector-reason-status:
-  en: 1e062cb67ad611c3
-  zh: 282922d9f1403635
+  en: f2246e0c0e7ae3fd
+  zh: 76cecc9e12b52345
 /session-persistence-event-catalog/resolved-persistence-types/callid-files-turn:
   en: 5f4d3f66ed86a14d
   zh: 7c729360fa1279e6
@@ -2406,8 +2406,8 @@
   en: 5680867d49d7fc13
   zh: 5178cd41b9896dfc
 /session-persistence-event-catalog/resolved-persistence-types/policy-source:
-  en: 88fd92dff7aa505f
-  zh: b400712b3ef749aa
+  en: 17c870e66fa440df
+  zh: d2b1c1baab4de5e4
 /session-persistence-event-catalog/resolved-persistence-types/preset:
   en: 8ebd37343b638773
   zh: bf7ffa9a60ca42a8

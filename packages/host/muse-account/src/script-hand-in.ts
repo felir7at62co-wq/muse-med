@@ -557,15 +557,16 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         if (error instanceof HandInRefusal) return { state: 'refused', guidance: error.message + NOTHING_SENT }
         throw error
       }
+      const accountCurrent = () => !account.signal.aborted && current()
       // Which file or entry it reached is not said to the model; the check logs that for the Host.
       if (options.examCheck !== undefined && await reachesExam(options.examCheck, body, read)) {
         return { state: 'refused', guidance: EXAM_REFUSAL + NOTHING_SENT }
       }
       // The same new script again in this turn answers the first receipt; another one is told it makes one more.
-      if (desktop && (account.signal.aborted || !current())) return CANCELLED
+      if (desktop && !accountCurrent()) return CANCELLED
       // On Desktop finish asynchronous review before reading the receipts and reserving the submission together.
       const reviewed = desktop ? await remind(files) : undefined
-      if (desktop && (account.signal.aborted || !current())) return CANCELLED
+      if (desktop && !accountCurrent()) return CANCELLED
       const receipts = () => {
         const memory = sent.get(sessionId)
         return memory?.turn === turn ? memory.scripts : []
@@ -593,7 +594,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       let uncertain = false
       try {
         if (desktop) {
-          if (account.signal.aborted || !current()) return CANCELLED
+          if (!accountCurrent()) return CANCELLED
           const active = pending.get(sessionId) ?? new Set<string>()
           if (active.has(key)) return UNCERTAIN
           reserved = active
@@ -613,11 +614,11 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
               reason: (answer === 'rejected' ? '已拒绝定稿。' : '未收到本机定稿确认。') + NOTHING_SENT }
           }
           await account.checkLogin()
-          if (account.signal.aborted || !current()) return CANCELLED
+          if (!accountCurrent()) return CANCELLED
         }
         submitting = true
         const stored = await account.handIn({ ...body, ...kept })
-        if (desktop && (account.signal.aborted || !current())) {
+        if (desktop && !accountCurrent()) {
           uncertain = true
           return UNCERTAIN
         }
@@ -649,7 +650,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
         if (desktop) {
           const failure = museConsoleFailure(error)
           if (!submitting) return CANCELLED
-          if (account.signal.aborted || !current() || failure.reason === 'login_changed'
+          if (!accountCurrent() || failure.reason === 'login_changed'
             || ['timeout', 'unavailable', 'invalid-response'].includes(failure.code)) {
             uncertain = true
             return UNCERTAIN

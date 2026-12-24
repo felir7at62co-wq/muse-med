@@ -63,7 +63,7 @@ describe('local Desktop decisions', () => {
     await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
     await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
     await expect(ctx.approval.request(request)).resolves.toBe('rejected')
-    await remove()
+    remove()
     await expect(ctx.approval.request(request)).resolves.toBe('unavailable')
     expect(listener).not.toHaveBeenCalled()
     expect(appended.filter(event => event.type === 'approval/decided').map(event => event.data.outcome))

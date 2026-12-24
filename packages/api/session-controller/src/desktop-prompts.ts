@@ -144,6 +144,7 @@ export class DesktopPrompts {
   }
 
   /**
+   * Verify root turn ownership from live prompt receipts for the registered Agent.
    * @param agent - actual executor of the operation.
    * @returns whether every admitted request in this open root turn is from the same live native shell.
    */

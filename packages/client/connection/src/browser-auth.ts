@@ -390,6 +390,7 @@ export class BrowserAuth {
   }
 
   /**
+   * Verify the native shell cookie against the request authority and this activation's desktop secret.
    * @param request - headers of a request to the native shell's own Host.
    * @param secure - whether the listener uses TLS.
    * @returns the private shell identity, only for a credential issued in this activation.

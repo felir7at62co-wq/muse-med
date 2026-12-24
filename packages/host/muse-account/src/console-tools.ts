@@ -402,7 +402,7 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
       const who = whoAsked(exec)
       if (who === 'desktop') {
         const values = argsOf(args.args)
-        return changeOnDesktop(ctx, client, exec, doName, values, asked => logFeedbackChange(doName, values.id, who, asked, exec))
+        return changeOnDesktop(ctx, client, exec, doName, values, (asked) => { logFeedbackChange(doName, values.id, who, asked, exec) })
       }
       if (who === 'chat') return { state: 'refused', guidance: '聊天软件里发来的不能改管理台。要改请本人在 Muse 里直接说。' + NOTHING_CHANGED }
       if (who === 'elsewhere' || who === 'unknown') {

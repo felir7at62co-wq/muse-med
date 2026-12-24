@@ -104,7 +104,7 @@ async function desktop(options: { noController?: boolean; noApproval?: boolean }
   if (!options.noApproval) ctx.provide('approval', { allowAsks, requestAsk })
   const reviews = reviewedAll()
   const fiber = ctx.plugin({ inject: ['tools'], apply(scope: Context) {
-    scope.effect(() => () => client.dispose(), 'test: release mock account')
+    scope.effect(() => () => { client.dispose() }, 'test: release mock account')
     scope.provide('museScriptReview', { reviewedFiles: reviews })
     mountMuseScriptHandIn(scope, client, { roots: [] })
   } })
@@ -219,8 +219,9 @@ it.each(['transport', 'invalid-response', 'replaced'])('does not resubmit an unk
     if (failure === 'replaced') await d.login()
     return Response.json(failure === 'invalid-response' ? {} : d.receipt)
   })
+  const guidance: unknown = expect.stringContaining('不要自动重交')
   for (let i = 0; i < 2; i++) {
-    expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'unknown', guidance: expect.stringContaining('不要自动重交') })
+    expect((await run(d.ctx, carded, d.cwd)).value).toMatchObject({ state: 'unknown', guidance })
   }
   expect(d.requestAsk).toHaveBeenCalledTimes(1)
   expect(d.fetcher).toHaveBeenCalledTimes(1)

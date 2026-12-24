@@ -38,7 +38,7 @@ const changes: ReadonlyMap<string, 'direct' | 'confirm' | 'feedback'> = new Map(
  * @returns Whether Desktop supports this operation. The current turn and server account must also allow it.
  */
 export function isNativeConsoleAbility(name: string, kind: 'read' | 'change'): boolean {
-  return kind === 'read' ? reads.has(name) : kind === 'change' && changes.has(name)
+  return (kind === 'read' && reads.has(name)) || (kind === 'change' && changes.has(name))
 }
 
 /**

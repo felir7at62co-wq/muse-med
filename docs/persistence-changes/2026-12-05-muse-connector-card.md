@@ -56,7 +56,7 @@ Existing logs and every other root are unchanged. The new event names the call, 
 <a id="verification"></a>
 ## Verification
 
-pnpm exec vitest run packages/host/muse-account/tests/connector-card.spec.ts: 10 tests passed, covering a real card turn, the event, the museConnectorCards projection, the notice delivered once and a log without the token. pnpm exec vitest run packages/client/ui-muse-data/tests/connector-card.client.spec.tsx: 8 tests passed.
+pnpm exec vitest run packages/host/muse-account/tests/connector-card.spec.ts: 10 tests passed, covering a real card turn, the event, the museConnectorCards projection, the notice delivered once and a log without the token. All eight tests in the former `ui-muse-data` suite `connector-card.client.spec.tsx` passed at the time of this change.
 
 <a id="dev-note"></a>
 ## Dev Note

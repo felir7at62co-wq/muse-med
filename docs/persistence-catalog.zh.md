@@ -318,7 +318,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`packages/interaction/user-approval/src/index.ts:41`](../packages/interaction/user-approval/src/index.ts)
+来源：[`packages/interaction/user-approval/src/index.ts:43`](../packages/interaction/user-approval/src/index.ts)
 
 ### `assistant/*`
 
@@ -820,7 +820,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 
 类型：[ToolCallId](subsystems/core.zh.md)
 
-来源：[`packages/host/muse-account/src/types.ts:732`](../packages/host/muse-account/src/types.ts)
+来源：[`packages/host/muse-account/src/types.ts:745`](../packages/host/muse-account/src/types.ts)
 
 <a id="muse-accountconnector-token-masked--log-only"></a>
 
@@ -3796,7 +3796,7 @@ SHA-256: `930c1cd289def119d443e19dd90008916bf035f0a4d23e07241e7f050f2b89b7`
 
 SHA-256: `05d2ae1e0c7f8770f83f9a09047afb39a335d8ac986df3193659aa1e581472cf`
 
-来源：[`packages/interaction/user-approval/src/index.ts:68`](../packages/interaction/user-approval/src/index.ts)
+来源：[`packages/interaction/user-approval/src/index.ts:70`](../packages/interaction/user-approval/src/index.ts)
 
 以下类型之一：
 
@@ -6996,7 +6996,7 @@ SHA-256: `64ed5eddf8de105f6be51b856a2827c26b900ca3a19605c7331deb356ba72cf8`
 
 SHA-256: `74c6eceb2856990df79a86a0c9cc1c66afe08dbbe4587531df9351f96475050b`
 
-来源：[`packages/host/muse-account/src/types.ts:732`](../packages/host/muse-account/src/types.ts)
+来源：[`packages/host/muse-account/src/types.ts:745`](../packages/host/muse-account/src/types.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|
@@ -9911,7 +9911,7 @@ SHA-256: `0fd784b6519f636d65ab619b547d310aeb8cee61782c5f5a910b7c3a4a527fa4`
 
 SHA-256: `11f70b595aa76897fc4e25a352bfa718c659f44b799e5aa14e84e5a38fe72912`
 
-来源：[`packages/interaction/user-approval/src/index.ts:41`](../packages/interaction/user-approval/src/index.ts)
+来源：[`packages/interaction/user-approval/src/index.ts:43`](../packages/interaction/user-approval/src/index.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

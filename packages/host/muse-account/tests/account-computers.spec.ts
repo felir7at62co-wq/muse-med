@@ -101,7 +101,7 @@ it('checks a pinned account before fetching and before returning the list withou
   const id = '123456789abcdeff'
   const paths: string[] = []
   const f = await fixture(async (input) => {
-    const { pathname } = new URL(String(input))
+    const { pathname } = new URL(input instanceof Request ? input.url : input)
     paths.push(pathname)
     if (pathname === '/api/muse.account') return Response.json({ username, accountId: id })
     await writeFile(f.pin, '0000000000000000')
@@ -125,7 +125,8 @@ it.each([
   const f = await fixture(fetcher)
   await f.save()
   const saved = await f.stored()
-  await expect(f.call('owner')).rejects.toMatchObject({ code: 'muse-account/' + code, details: {}, message: expect.not.stringContaining(token) })
+  const message: unknown = expect.not.stringContaining(token)
+  await expect(f.call('owner')).rejects.toMatchObject({ code: 'muse-account/' + code, details: {}, message })
   expect(fetcher).toHaveBeenCalledOnce()
   expect(await f.stored()).toEqual(saved)
 })
@@ -156,7 +157,7 @@ it('loads the owner query from the product plugin with remote access disabled an
   const root = await mkdtemp(join(tmpdir(), 'muse-computers-loader-'))
   const { ctx } = await oldSessionFixture(false, root)
   const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
-    const url = new URL(String(input))
+    const url = new URL(input instanceof Request ? input.url : input)
     if (url.origin !== baseUrl || url.pathname !== '/api/desktop/devices') return new Response(null, { status: 404 })
     return Response.json({ devices: [legacy] })
   })

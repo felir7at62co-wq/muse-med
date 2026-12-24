@@ -38,7 +38,7 @@ export function ConversationContent(props: ConversationContentProps) {
     const from = origin.current
     origin.current = null
     const card = body?.querySelector<HTMLElement>('[data-composer-card]')
-    if (!muse || !body || !card || !sessionId || !card.animate
+    if (!muse || !body || !card || !sessionId || typeof card.animate !== 'function'
       || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
     if (phase === 'hero') {
       const measure = () => { origin.current = { id: sessionId, top: card.getBoundingClientRect().top } }
@@ -52,7 +52,7 @@ export function ConversationContent(props: ConversationContentProps) {
     const offset = from.top - card.getBoundingClientRect().top
     if (Math.abs(offset) < 4) return
     const travel = card.animate([
-      { transform: 'translateY(' + offset + 'px)' },
+      { transform: `translateY(${offset}px)` },
       { transform: 'translateY(0)' },
     ], { duration: 565, easing: 'cubic-bezier(.22,.72,.24,1)' })
     const reveal = Array.from(body.querySelectorAll<HTMLElement>('[data-conversation-scroll] > :not([data-composer-seat])'))

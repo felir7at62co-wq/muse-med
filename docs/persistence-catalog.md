@@ -316,7 +316,7 @@ Source: [`packages/interaction/user-approval/src/types.ts:55`](../packages/inter
 }
 ```
 
-Source: [`packages/interaction/user-approval/src/index.ts:41`](../packages/interaction/user-approval/src/index.ts)
+Source: [`packages/interaction/user-approval/src/index.ts:43`](../packages/interaction/user-approval/src/index.ts)
 
 ### `assistant/*`
 
@@ -818,7 +818,7 @@ Source: [`packages/core/agent/src/types.ts:141`](../packages/core/agent/src/type
 
 Types: [ToolCallId](subsystems/core.md)
 
-Source: [`packages/host/muse-account/src/types.ts:732`](../packages/host/muse-account/src/types.ts)
+Source: [`packages/host/muse-account/src/types.ts:745`](../packages/host/muse-account/src/types.ts)
 
 <a id="muse-accountconnector-token-masked--log-only"></a>
 
@@ -3794,7 +3794,7 @@ One of:
 
 SHA-256: `05d2ae1e0c7f8770f83f9a09047afb39a335d8ac986df3193659aa1e581472cf`
 
-Sources: [`packages/interaction/user-approval/src/index.ts:68`](../packages/interaction/user-approval/src/index.ts)
+Sources: [`packages/interaction/user-approval/src/index.ts:70`](../packages/interaction/user-approval/src/index.ts)
 
 One of:
 
@@ -6994,7 +6994,7 @@ Sources: [`packages/host/muse-connector-token-mask/src/index.ts:32`](../packages
 
 SHA-256: `74c6eceb2856990df79a86a0c9cc1c66afe08dbbe4587531df9351f96475050b`
 
-Sources: [`packages/host/muse-account/src/types.ts:732`](../packages/host/muse-account/src/types.ts)
+Sources: [`packages/host/muse-account/src/types.ts:745`](../packages/host/muse-account/src/types.ts)
 
 | Property | Presence | Type |
 |---|---|---|
@@ -9909,7 +9909,7 @@ Sources: [`packages/compaction/compaction-image-offload/src/projection.ts:25`](.
 
 SHA-256: `11f70b595aa76897fc4e25a352bfa718c659f44b799e5aa14e84e5a38fe72912`
 
-Sources: [`packages/interaction/user-approval/src/index.ts:41`](../packages/interaction/user-approval/src/index.ts)
+Sources: [`packages/interaction/user-approval/src/index.ts:43`](../packages/interaction/user-approval/src/index.ts)
 
 | Property | Presence | Type |
 |---|---|---|

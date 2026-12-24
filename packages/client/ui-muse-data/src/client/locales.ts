@@ -6,6 +6,7 @@ export const en = {
   workspaceUnavailable: 'Unable to open the workspace.',
   connectorRow: 'Connector token',
 }
+/** Simplified Chinese labels for the workspace tab and read-only connector history. */
 export const zh = {
   workspaceTab: '工作间',
   workspaceTabDescription: '查看当前工作间或添加文件夹。',
@@ -13,6 +14,7 @@ export const zh = {
   workspaceUnavailable: '暂时无法打开工作间。',
   connectorRow: '连接器令牌',
 }
+/** Japanese labels for the workspace tab and read-only connector history. */
 export const ja = {
   workspaceTab: 'ワークスペース',
   workspaceTabDescription: '現在のワークスペースを確認するか、フォルダを追加します。',
@@ -20,6 +22,7 @@ export const ja = {
   workspaceUnavailable: 'ワークスペースを開けません。',
   connectorRow: 'コネクタトークン',
 }
+/** Spanish labels for the workspace tab and read-only connector history. */
 export const es = {
   workspaceTab: 'Espacio de trabajo',
   workspaceTabDescription: 'Consulta el espacio actual o añade una carpeta.',
@@ -27,6 +30,7 @@ export const es = {
   workspaceUnavailable: 'No se pudo abrir el espacio de trabajo.',
   connectorRow: 'Token de conector',
 }
+/** French labels for the workspace tab and read-only connector history. */
 export const fr = {
   workspaceTab: 'Espace de travail',
   workspaceTabDescription: 'Consultez l’espace actuel ou ajoutez un dossier.',
@@ -34,6 +38,7 @@ export const fr = {
   workspaceUnavailable: 'Impossible d’ouvrir l’espace de travail.',
   connectorRow: 'Jeton de connecteur',
 }
+/** German labels for the workspace tab and read-only connector history. */
 export const de = {
   workspaceTab: 'Arbeitsbereich',
   workspaceTabDescription: 'Aktuellen Arbeitsbereich anzeigen oder einen Ordner hinzufügen.',
@@ -41,6 +46,7 @@ export const de = {
   workspaceUnavailable: 'Der Arbeitsbereich konnte nicht geöffnet werden.',
   connectorRow: 'Connector-Token',
 }
+/** Russian labels for the workspace tab and read-only connector history. */
 export const ru = {
   workspaceTab: 'Рабочая область',
   workspaceTabDescription: 'Просмотреть текущую рабочую область или добавить папку.',
@@ -48,6 +54,7 @@ export const ru = {
   workspaceUnavailable: 'Не удалось открыть рабочую область.',
   connectorRow: 'Токен коннектора',
 }
+/** Portuguese labels for the workspace tab and read-only connector history. */
 export const pt = {
   workspaceTab: 'Espaço de trabalho',
   workspaceTabDescription: 'Veja o espaço atual ou adicione uma pasta.',

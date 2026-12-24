@@ -84,7 +84,7 @@ export async function changeOnDesktop(ctx: Context, client: MuseConsoleClient, e
   args: Record<string, unknown>, committed: (asked: boolean) => void): Promise<JsonValue> {
   if (!isNativeConsoleAbility(name, 'change')) return unavailable
   if (Object.hasOwn(args, 'ability')) return { state: 'refused', guidance: '请只在 do 中指定操作，参数里不能另选操作。' }
-  if (!isDesktopOwnerTurn(ctx, exec) || exec.signal.aborted) return cancelled
+  if (!isDesktopOwnerTurn(ctx, exec)) return cancelled
   let submitting = false
   try {
     const account = await client.forDesktop(exec.signal)

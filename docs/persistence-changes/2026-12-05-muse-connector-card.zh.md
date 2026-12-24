@@ -56,7 +56,7 @@ changes:
 <a id="verification"></a>
 ## 验证
 
-pnpm exec vitest run packages/host/muse-account/tests/connector-card.spec.ts：10 个测试通过，覆盖真实的出卡轮次、事件、museConnectorCards 投影、只送一次的通知，以及不含 token 的日志。pnpm exec vitest run packages/client/ui-muse-data/tests/connector-card.client.spec.tsx：8 个测试通过。
+pnpm exec vitest run packages/host/muse-account/tests/connector-card.spec.ts：10 个测试通过，覆盖真实的出卡轮次、事件、museConnectorCards 投影、只送一次的通知，以及不含 token 的日志。当时 `ui-muse-data` 的 `connector-card.client.spec.tsx` 中 8 项测试全部通过。该测试文件现已移除。
 
 <a id="dev-note"></a>
 ## 开发备注

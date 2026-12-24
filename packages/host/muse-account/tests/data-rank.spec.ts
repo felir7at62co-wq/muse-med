@@ -3,6 +3,7 @@ import { Context } from '@deepseek-ai/cordis'
 import { mountAgentLoopTestDependencies } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
+import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { afterEach, expect, it, vi } from 'vitest'
 import { mountMuseDataTools } from '../src/data-tools.ts'
 import { MuseDataError, type MuseDataStationClient, type MuseRankBoard } from '../src/data-station.ts'
@@ -96,7 +97,7 @@ it('still presents a saved rank card as a text table through the generic tool re
     command: 'muse rank --platform 红果 --list 综合收藏 --category AI剧 --from 2026-11-28 --to 2026-12-04', kind: 'board', period: 'range', from: '2026-11-28', to: '2026-12-04', days: 7, covered: 6, total: 3,
     filter: { platform: 'hongguo', list: '综合收藏榜', category: 'ai', from: '2026-11-28', to: '2026-12-04', q: '', page: 1, limit: 2 },
     columns: [{ key: 'heat', label: '热度' }, { key: 'collection', label: '收藏' }] })
-  const meta = JSON.parse(JSON.stringify({ kind: 'muse_rank_card', consolePage: 'https://muse.example/console/data', view }))
+  const meta = JSON.parse(JSON.stringify({ kind: 'muse_rank_card', consolePage: 'https://muse.example/console/data', view })) as JsonValue
   const presented = f.ctx.tools.get('data_station_rank')?.presentResult?.({}, { content: [], isError: false, meta })
   expect(presented).toEqual({ card: 'generic', title: '红果 · 综合收藏 · AI 剧 · 2026-11-28 至 2026-12-04 · 覆盖 6/7 天 · 共 3 部', content: [{ type: 'text', text: [
     '红果 · 综合收藏 · AI 剧 · 2026-11-28 至 2026-12-04 · 覆盖 6/7 天 · 共 3 部', '',
