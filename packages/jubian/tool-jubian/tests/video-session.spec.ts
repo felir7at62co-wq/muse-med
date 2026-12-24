@@ -290,7 +290,7 @@ it('does not accept a catalogue delivered after its browser request is canceled 
   expect(await ledger.records()).toEqual([])
 })
 
-it('preserves the model but removes paid provenance when the durable log is shorter than its checkpoint', async () => {
+it('keeps the selected model but clears menuSession when the durable log ends before the checkpoint', async () => {
   const { ctx, service, agent, ledger, root } = await fixture(undefined, true, catalogue['1'], {
     credential: async () => 'fixture-owner',
     readOrderContext: async () => 'project:11;quote:120',
@@ -340,7 +340,7 @@ it('does not turn an assignment relay into an independent order when its coordin
   expect(await ledger.records()).toEqual([])
 })
 
-it('records same-revision menu provenance without republishing the selected model', async () => {
+it('records menuSession at the same revision without republishing the selected model', async () => {
   const { ctx, agent, service } = await fixture()
   const choice = (await service.catalogue())[0]!
   const changed = vi.fn()

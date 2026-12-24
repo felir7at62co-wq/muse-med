@@ -575,7 +575,7 @@ export type SessionEvent<T extends SessionEventType = SessionEventType> = {
 }
 ```
 
-来源：[`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
+来源：[`packages/drama/tool-episode-render/src/index.ts:86`](../packages/drama/tool-episode-render/src/index.ts)
 
 ### `feedback/*`
 
@@ -6861,7 +6861,7 @@ SHA-256: `b14ed9d0940f30765ddd59b7fd792c0c60ac0297d7c67318ad7bead8013e047c`
 
 SHA-256: `1e3d141746339153114cfc167c4150e6e53fba6247636164943874cce571005e`
 
-来源：[`packages/drama/tool-episode-render/src/index.ts:85`](../packages/drama/tool-episode-render/src/index.ts)
+来源：[`packages/drama/tool-episode-render/src/index.ts:86`](../packages/drama/tool-episode-render/src/index.ts)
 
 | 属性 | 存在性 | 类型 |
 |---|---|---|

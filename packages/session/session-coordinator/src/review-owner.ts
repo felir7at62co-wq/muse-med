@@ -26,7 +26,7 @@ type NativeDispatchOrigin = {
 }
 
 /**
- * Convey tool provenance across the independently bundled Main and service entries.
+ * Attach the Main tool execution to the dispatch request passed to the separately bundled coordinator service.
  * @param request - Host's new dispatch object after validating JSON arguments.
  * @param execution - Existing native tool execution.
  * @returns The same request with process-local, non-JSON metadata.
@@ -36,7 +36,7 @@ export function attachReviewDispatch(request: DispatchRequest, execution: ToolEx
 }
 
 /**
- * Read the native provenance from this Main tool call before verifying its live owner event.
+ * Read the call ID and signal from Main's native `coordinator_dispatch` before checking its live owner event.
  * @param request - Dispatch object produced by Main's tool entry.
  * @param main - Current routing Agent.
  * @returns Cancellation and call identity only for matching native dispatch metadata.
