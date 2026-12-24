@@ -95,7 +95,7 @@ import { NO_ALTERNATE_VIDEO_SUBMISSION, videoScopeRecovery } from './video-scope
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
-export { productionRows, readProductionLibrary, productionCard, publishProductionCard, reviewProductionVoicePeriod } from './production.ts'
+export { productionRows, readProductionLibrary, productionCard, publishProductionCard } from './production.ts'
 export type { ProductionLibraryEntry, ProductionCardInput } from './production.ts'
 export type { VideoModelOption, SessionVideoSelection } from './video-session-types.ts'
 import { estimatedCostReservation, need, requireArguments, requireKey } from './write.ts'

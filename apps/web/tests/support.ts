@@ -4,6 +4,7 @@ import { createServer } from 'node:net'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { strFromU8 } from 'fflate'
 import type { Browser, Locator, Page } from 'playwright'
 import { expect, vi, type MockInstance } from 'vitest'
 import type { RegionRect } from '@deepseek-ai/dsh-client-web/src/window-drag/regions.ts'
@@ -510,4 +511,82 @@ export async function openSettings(page: Page, locale: 'en' | 'zh' | 'ja'): Prom
   if (await account.count() > 0) {
     await page.getByRole('menuitem', { name: labels[locale][1], exact: true }).click()
   }
+}
+
+const TIMING_REPORT_FILE = 'turn-phases.json'
+const counters = [
+  'completedMessages', 'interruptedOrFailedAttempts', 'timeoutAttempts', 'timeoutBeforeContent', 'timeoutAfterContent',
+  'timeoutContentUnknown', 'attemptsMissingStream', 'failedCompactions',
+] as const
+const durations = [
+  'contextToFirstStreamMs', 'remainingStreamMs', 'attemptMs', 'timeoutMs', 'toolUnionMs',
+  'askUserQuestionUnionMs', 'compactionUnionMs',
+] as const
+const turnFields = [...counters, ...durations, 'aborted'].sort()
+
+interface TurnCounts {
+  completedMessages: number
+  interruptedOrFailedAttempts: number
+  aborted: boolean | null
+}
+
+type TurnTiming = TurnCounts & Record<typeof counters[number], number> & Record<typeof durations[number], number | null>
+
+function turnCounts(content: string): TurnCounts[] {
+  const turns: TurnCounts[] = []
+  let current: TurnCounts | undefined
+  for (const line of content.split('\n')) {
+    if (line.trim() === '') continue
+    const event = JSON.parse(line) as { type: string; data?: { reason?: { kind?: string }; interrupted?: boolean } }
+    if (event.type === 'turn/start') {
+      current = { completedMessages: 0, interruptedOrFailedAttempts: 0, aborted: null }
+      turns.push(current)
+    } else if (current !== undefined) {
+      if (event.type === 'turn/end') {
+        const kind = event.data?.reason?.kind
+        current.aborted = kind === undefined ? null : kind === 'aborted'
+        current = undefined
+      } else if (event.type === 'assistant/attempt' || (event.type === 'assistant/message' && event.data?.interrupted === true)) {
+        current.interruptedOrFailedAttempts++
+      } else if (event.type === 'assistant/message') {
+        current.completedMessages++
+      }
+    }
+  }
+  return turns
+}
+
+/** Validate a timed export of a single Session without attachments and return its root log.
+ * @param files - Every unpacked ZIP entry from the download.
+ * @param version - The current Session log format version.
+ * @returns Verbatim root log content.
+ */
+export function readTimedSessionExport(files: Record<string, Uint8Array>, version: number): string {
+  const logFile = `session.v${version}.jsonl`
+  expect(Object.keys(files).sort()).toEqual([logFile, TIMING_REPORT_FILE])
+  const log = files[logFile]
+  const timings = files[TIMING_REPORT_FILE]
+  if (log === undefined || timings === undefined) throw new Error('Session ZIP is missing its log or timing report')
+  const content = strFromU8(log)
+  const { turns, ...metadata } = JSON.parse(strFromU8(timings)) as { turns: TurnTiming[] }
+  expect(metadata).toEqual({
+    independentOverlappingMetrics: true,
+    firstStreamIsNotVisibleTextOrServerLatency: true,
+    askUserQuestionIncludesToolOverhead: true,
+  })
+  expect(Array.isArray(turns)).toBe(true)
+  expect(turns.some(turn => turn.completedMessages > 0)).toBe(true)
+  for (const turn of turns) {
+    expect(Object.keys(turn).sort()).toEqual(turnFields)
+    for (const field of counters) expect(Number.isSafeInteger(turn[field]) && turn[field] >= 0, field).toBe(true)
+    for (const field of durations) {
+      const duration = turn[field]
+      expect(duration === null || (Number.isSafeInteger(duration) && duration >= 0), field).toBe(true)
+    }
+    expect(turn.timeoutAttempts).toBe(turn.timeoutBeforeContent + turn.timeoutAfterContent + turn.timeoutContentUnknown)
+  }
+  expect(turns.map(({ completedMessages, interruptedOrFailedAttempts, aborted }) => ({
+    completedMessages, interruptedOrFailedAttempts, aborted,
+  }))).toEqual(turnCounts(content))
+  return content
 }

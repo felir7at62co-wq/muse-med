@@ -85,8 +85,15 @@ export async function readVoiceCharacters(root: string): Promise<Row[]> {
   return rows(config.project_bible?.characters)
 }
 
+/** Identify a saved voice from a different period when the shot has one verified speaking role.
+ * @param preview - Saved storyboard payload with its model configuration and bound materials.
+ * @param characters - Currently registered project character profiles.
+ * @param characterId - Character required by the authored shot.
+ * @param expectedPeriod - Period required by the authored shot.
+ * @returns The bound voice identity when its period is verified and differs from the requirement.
+ */
 export function mismatchedProductionVoice(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[],
-  characterId: string, expectedPeriod: string) {
+  characterId: string, expectedPeriod: string): { name: string; period_id: string; asset_id: number; material_key: string } | undefined {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Row
   const prompt = withoutWardrobeDescriptions(text(config.prompt))
   if ([...prompt.matchAll(nativeDialogue)].length !== 1 || anonymousVoice.test(prompt)

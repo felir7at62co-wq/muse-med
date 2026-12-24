@@ -12,6 +12,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type {} from './index.ts'
 import { routingTask } from './ledger.ts'
 import { stepSchema } from './production-step.ts'
+import { attachReviewDispatch } from './review-owner.ts'
 import type { CoordinationTaskId } from './types.ts'
 
 /** Preset contribution identity. */
@@ -116,7 +117,7 @@ export async function apply(ctx: Context): Promise<void> {
             + 'unit 稳定分包名、after 前置任务 [{id,revision}]，无前置填 []。同一项目共用目录。只排受影响的工序，未变的任务复用原回执。' } } : {},
       }, output,
       async execute(args, exec) {
-        return JSON.stringify(routingTask(await service.dispatch(caller(exec.agent), {
+        const request = attachReviewDispatch({
           key: args.request_key, title: args.title, instructions: args.instructions, reason: args.reason,
           ...args.human_review_episode === undefined ? {} : { humanReviewEpisode: args.human_review_episode },
           ...args.production === undefined ? {} : { production: stepSchema.parse(args.production) },
@@ -124,7 +125,8 @@ export async function apply(ctx: Context): Promise<void> {
           ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
           ...(args.task_id === undefined ? {} : { taskId: brandString<CoordinationTaskId>(args.task_id) }),
           ...(args.expected_revision === undefined ? {} : { expectedRevision: args.expected_revision }),
-        })))
+        }, exec)
+        return JSON.stringify(routingTask(await service.dispatch(caller(exec.agent), request)))
       },
     }))
     scope.tools.register(defineTool({

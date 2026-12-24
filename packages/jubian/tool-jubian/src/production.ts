@@ -113,15 +113,27 @@ export interface ProductionCardInput {
   page_limit: number
 }
 
-/** Read a full current card and an exact snapshot digest.
- * @param client - Authenticated transport.
- * @param storyboardId - Actual remote card ID.
- * @returns Parsed card and digest of editable content, selectors and bindings; audit and task fields do not change it.
- */
-export async function productionCard(client: JubianClient, storyboardId: number): Promise<{
+interface ProductionCardReadback {
   card: ReturnType<typeof readStoryboard>
   sha256: string
-}> {
+}
+
+/** Read the current card and its exact snapshot digest.
+ * @param client - Authenticated transport.
+ * @param storyboardId - Actual remote card ID.
+ * @param voiceReview - Optional saved version, original order ledger and authored single-shot voice period to verify.
+ * @returns Parsed card and digest of editable content, selectors and bindings, with an optional free recovery plan.
+ */
+export async function productionCard(client: JubianClient, storyboardId: number,
+  voiceReview?: ProductionVoicePeriodOptions): Promise<ProductionCardReadback & { voicePeriodReview?: ProductionVoicePeriodReview }> {
+  voiceReview?.signal.throwIfAborted()
+  const current = await readProductionCard(client, storyboardId)
+  if (!voiceReview) return current
+  const review = await reviewProductionVoicePeriod(client, storyboardId, current, voiceReview)
+  return review === undefined ? current : { ...current, voicePeriodReview: review }
+}
+
+async function readProductionCard(client: JubianClient, storyboardId: number): Promise<ProductionCardReadback> {
   const { data } = await client.request({ method: 'GET', path: `/aigc/storyboard/${storyboardId}` })
   const card = readStoryboard(data, storyboardId)
   const materialFields = ['materialAssetId', 'assetId', 'materialKey', 'materialType', 'materialUrl', 'fileName', 'sortOrder', 'audioDuration']
@@ -152,11 +164,12 @@ async function noOriginalVideoOrder(client: JubianClient, ledger: JubianLedger,
   return history.complete && history.status === 'none_found' && history.coverage.tasks_found === 0
 }
 
-interface ProductionVoicePeriodTarget {
+interface ProductionVoicePeriodOptions {
+  ledger: JubianLedger
+  signal: AbortSignal
   project_dir: string
   script_id: number
   episode_id: number
-  storyboard_id: number
   snapshot_sha256: string
   source_sha256: string
   shot: number
@@ -165,19 +178,26 @@ interface ProductionVoicePeriodTarget {
   replacement: { asset_id: number; url: string; duration_seconds: number } | undefined
 }
 
-/** Locate a confirmed period mismatch on one saved production card and prepare the existing free repair.
- * @param client - Native project transport.
- * @param ledger - Original storyboard order records and free edit ledger.
- * @param target - Current plan's explicit single-shot requirement and verified save receipt.
- * @param signal - Foreground cancellation.
- * @returns A card-local mismatch, an exact free apply action when verified, or no mismatch.
- */
-export async function reviewProductionVoicePeriod(client: JubianClient, ledger: JubianLedger,
-  target: ProductionVoicePeriodTarget, signal: AbortSignal) {
-  const { project_dir, script_id, storyboard_id } = target
-  const changed = { status: 'current_card_changed', next: '原卡回读后已变化，保留当前版本；免费刷新本镜制作方案。' }
-  signal.throwIfAborted()
-  const current = await productionCard(client, storyboard_id)
+type ProductionVoicePeriodReview = { status: 'current_card_changed'; next: string } | {
+  status: 'voice_period_rebind_required'
+  voice_period_review: {
+    shot: number
+    character_id: string
+    expected_period_id: string
+    bound_period_id: string
+    bound_asset_id: number
+    bound_material_key: string
+    source_sha256: string
+    snapshot_sha256: string
+    recovery: Row
+  }
+  next: string
+}
+
+async function reviewProductionVoicePeriod(client: JubianClient, storyboardId: number,
+  current: ProductionCardReadback, target: ProductionVoicePeriodOptions): Promise<ProductionVoicePeriodReview | undefined> {
+  const { project_dir, script_id, ledger, signal } = target
+  const changed: ProductionVoicePeriodReview = { status: 'current_card_changed', next: '原卡回读后已变化，保留当前版本；免费刷新本镜制作方案。' }
   if (current.sha256 !== target.snapshot_sha256 || current.card.script_id !== script_id
     || current.card.snapshot.episodeId !== target.episode_id) return changed
   const { project_root } = await validateProjectBinding(project_dir, script_id)
@@ -188,14 +208,14 @@ export async function reviewProductionVoicePeriod(client: JubianClient, ledger: 
   const evidence = { shot: target.shot, character_id: target.character_id, expected_period_id: target.voice_period_id,
     bound_period_id: mismatch.period_id, bound_asset_id: mismatch.asset_id, bound_material_key: mismatch.material_key,
     source_sha256: target.source_sha256, snapshot_sha256: current.sha256 }
-  const resolution = (recovery: Row, next: string) => ({
+  const resolution = (recovery: Row, next: string): ProductionVoicePeriodReview => ({
     status: 'voice_period_rebind_required', voice_period_review: { ...evidence, recovery }, next,
   })
   const refresh = () => resolution({ status: 'refresh_required' },
     '本镜发声者已绑定另一时期；免费刷新本镜现有声线与原卡回读，只采用同一角色、所需时期的已登记样本。其他镜头继续。')
   const replacement = target.replacement
   if (!replacement || typeof config.prompt !== 'string') return refresh()
-  const original = { project_dir, script_id, storyboard_id }
+  const original = { project_dir, script_id, storyboard_id: storyboardId }
   if (!await noOriginalVideoOrder(client, ledger, original, current.card.snapshot, signal)) {
     return resolution({ status: 'reconcile_original', tool: 'jubian_storyboard', arguments: { ...original, method: 'sources' } },
       '本镜发声者已绑定另一时期；先按本卡原单、原键只读核对历史，不改绑或另发生成。其他镜头继续。')
@@ -212,7 +232,7 @@ export async function reviewProductionVoicePeriod(client: JubianClient, ledger: 
       character_id: target.character_id, voice_period_id: target.voice_period_id,
     }] })
     signal.throwIfAborted()
-    const afterPreview = await productionCard(client, storyboard_id)
+    const afterPreview = await readProductionCard(client, storyboardId)
     if (afterPreview.sha256 !== current.sha256 || stableSha256(afterPreview.card.model_config) !== stableSha256(config)) return changed
     if (preview.status !== 'ready' || typeof preview.preview_path !== 'string' || typeof preview.fingerprint !== 'string') return refresh()
     return resolution({ status: 'ready', tool: 'jubian_storyboard', arguments: { ...original, method: 'audio_apply',

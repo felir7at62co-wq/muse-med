@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
-import { productionCard, publishProductionCard, reviewProductionVoicePeriod, type ProductionCardInput } from '../src/production.ts'
+import { productionCard, publishProductionCard, type ProductionCardInput } from '../src/production.ts'
 import type { storyboardMethod } from '../src/methods.ts'
 
 const commands = vi.hoisted(() => ({ run: vi.fn<typeof storyboardMethod>() }))
@@ -191,6 +191,25 @@ it('hashes a readable legacy card with an absent episode field without inventing
   read.mockRestore()
 })
 
+it('MED-578 keeps ordinary card readback compatible and cancels an opted-in review before transport', async () => {
+  const { client, ledger, input, state } = await fixture()
+  const requests = vi.spyOn(client, 'request')
+  const ordinary = await productionCard(client, state.card.id)
+  expect(Object.keys(ordinary).sort()).toEqual(['card', 'sha256'])
+  expect(requests.mock.calls.map(([request]) => [request.method, request.path])).toEqual([['GET', '/aigc/storyboard/11']])
+
+  const controller = new AbortController()
+  controller.abort(new Error('cancelled before review'))
+  await expect(productionCard(client, state.card.id, {
+    ledger, signal: controller.signal, project_dir: input.project_dir, script_id: input.script_id, episode_id: input.episode_id,
+    snapshot_sha256: ordinary.sha256, source_sha256: 'a'.repeat(64), shot: 1, character_id: 'su-wan',
+    voice_period_id: 'adult', replacement: undefined,
+  })).rejects.toBe(controller.signal.reason)
+  expect(requests).toHaveBeenCalledTimes(1)
+  expect(commands.run).not.toHaveBeenCalled()
+  expect(await ledger.records()).toEqual([])
+})
+
 it.each([
   { fault: 'non-ready status', reply: { status: 'needs_review', preview_path: 'preview.json', fingerprint: 'frozen-key' } },
   { fault: 'missing preview path', reply: { status: 'ready', fingerprint: 'frozen-key' } },
@@ -215,11 +234,11 @@ it.each([
   const requests = vi.spyOn(client, 'request')
   commands.run.mockResolvedValueOnce(reply)
 
-  const result = await reviewProductionVoicePeriod(client, ledger, {
-    project_dir: input.project_dir, script_id: input.script_id, episode_id: input.episode_id,
-    storyboard_id: original.card.storyboard_id, snapshot_sha256: original.sha256, source_sha256: 'a'.repeat(64),
+  const { voicePeriodReview: result } = await productionCard(client, original.card.storyboard_id, {
+    ledger, signal: new AbortController().signal, project_dir: input.project_dir, script_id: input.script_id, episode_id: input.episode_id,
+    snapshot_sha256: original.sha256, source_sha256: 'a'.repeat(64),
     shot: 1, character_id: 'su-wan', voice_period_id: 'adult', replacement: wanted,
-  }, new AbortController().signal)
+  })
 
   expect(result).toMatchObject({ status: 'voice_period_rebind_required', voice_period_review: {
     bound_period_id: 'child', expected_period_id: 'adult', recovery: { status: 'refresh_required' },

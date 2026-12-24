@@ -32,7 +32,8 @@ import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-aut
 import { continuesUnattendedProduction, requestsUnattendedProduction } from './unattended-production.ts'
 import { equivalentStep, fileVersion, invalidInput, productionOrder, stageProgress, waitingFor, workClock } from './production-queue.ts'
 import { stepSchema } from './production-step.ts'
-import { establishReviewBatch, personalReviewProject, reviewBatchProject, shortDramaProjectDirectory } from './project-directory.ts'
+import { establishReviewBatch, personalReviewProject, reviewBatchCandidate, reviewBatchProject, shortDramaProjectDirectory } from './project-directory.ts'
+import { checkWorkArrangement, readReviewDispatch, type ReviewOwnerVerdict } from './review-owner.ts'
 import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
@@ -232,6 +233,16 @@ export interface Config {
 
 /** Validated configuration; only `taskRoot` has no default. */
 type ResolvedConfig = Required<Omit<Config, 'taskRoot'>> & Pick<Config, 'taskRoot'>
+type BatchBasis = NonNullable<Awaited<ReturnType<typeof establishReviewBatch>>>
+type ReviewAdmission = { basis: BatchBasis; sourceSeq: number; selectionSeq: number | undefined }
+type ReviewCheck = {
+  basis: BatchBasis
+  routeKey: string
+  turnSeq: number
+  attempts: number
+  state: { verdict?: ReviewOwnerVerdict }
+  result: Promise<ReviewOwnerVerdict>
+}
 
 /** Task router whose durable writes precede Session creation and message delivery. */
 export class SessionCoordinator extends TypertRemoteService {
@@ -257,6 +268,7 @@ export class SessionCoordinator extends TypertRemoteService {
   private readonly observers = new Set<() => void>()
   private generation = 0
   private readonly treeWaits = new Map<Agent, Promise<void>>()
+  private readonly reviewChecks = new WeakMap<Session, ReviewCheck>()
   private reconciliationInput!: ProjectionHandle<ReconciliationInput>
   private unattendedWatch!: ProjectionHandle<ReturnType<typeof unattendedWatchProjection.init>>
   /** Activity digests of executing workers, keyed by task; present only while `sessionActivity` is mounted. */
@@ -708,6 +720,8 @@ export class SessionCoordinator extends TypertRemoteService {
    */
   async dispatch(main: Agent, request: DispatchRequest): Promise<CoordinationTask> {
     await this.requireMain(main)
+    const exec = readReviewDispatch(request, main)
+    const admission = exec && await this.reviewAdmission(main, request, exec)
     return this.serial(async () => {
       if ([request.key, request.title, request.instructions, request.reason].some(value => value.trim() === '')) throw new Error('Dispatch key, title, instructions and reason must be nonempty')
       if ((request.taskId === undefined) !== (request.expectedRevision === undefined)) throw new Error('Continuations require both task id and expected revision')
@@ -791,8 +805,10 @@ export class SessionCoordinator extends TypertRemoteService {
         if (admitted && (admitted.videoKey !== videoKey || !await sameDirectory(admitted.cwd, cwd))) {
           throw new ToolArgsError(['不能改变已启动批次的项目或终审方式。'])
         }
+        const currentAdmission = admission?.sourceSeq === source.seq && admission.selectionSeq === this.reviewSelectionSeq(mainLog.events)
+          && !exec?.signal.aborted && !this.lifetime.signal.aborted ? admission.basis : undefined
         const batch = sourceCwd && (discovered !== undefined || await sameDirectory(sourceCwd, cwd))
-          ? await this.reviewBatch(cwd, source.data, admitted) : undefined
+          ? await this.reviewBatch(cwd, source.data, admitted, currentAdmission) : undefined
         if (!batch || !Number.isSafeInteger(episode) || episode < batch.firstEpisode || episode > batch.lastEpisode
           || request.production || this.config.taskRoot || request.sessionId || this.config.workerPreset !== 'short-drama'
           || this.pendingReviewChange(main)
@@ -1239,8 +1255,64 @@ export class SessionCoordinator extends TypertRemoteService {
       || message.source.kind === 'user' && ('principal' in message.source || !progressInquiry(message)))
   }
 
-  private async reviewBatch(cwd: string, source: UserMessage, admitted: Assignment | undefined) {
-    if (!admitted) return establishReviewBatch(cwd, source)
+  private reviewSelectionSeq(events: readonly SessionEvent[]): number | undefined {
+    return events.findLast(event => event.type === 'jubian/video-selection' || event.type === 'model/selection')?.seq
+  }
+
+  private async reviewAdmission(
+    main: Agent, request: DispatchRequest, exec: NonNullable<ReturnType<typeof readReviewDispatch>>,
+  ): Promise<ReviewAdmission | undefined> {
+    const episode = request.humanReviewEpisode
+    if (main.status !== 'running' || episode === undefined
+      || !Number.isSafeInteger(episode) || request.taskId || request.sessionId || request.production || this.config.unattended
+      || this.config.taskRoot || this.config.workerPreset !== 'short-drama' || exec.signal.aborted || this.pendingReviewChange(main)) return
+    const { events, session } = await this.ctx.sessionQuery.readSession(main.id)
+    const source = this.reviewSource(events)
+    const turn = events.findLast(event => event.type === 'assistant/message' || event.type === 'turn/start' || event.type === 'turn/end')
+    if (source?.type !== 'user/message' || turn?.type !== 'assistant/message' || turn.seq <= source.seq
+      || !turn.data.message.content.some(block => block.type === 'tool-call' && block.id === exec.rootCallId
+        && block.name === 'coordinator_dispatch')) return
+    if (this.list(main.id).some(task => task.attempts.some(item => item.key === request.key)
+      || latest(task).sourceSeq === source.seq && latest(task).reviewBasis)) return
+    const directory = this.inputDirectory(session.cwd ?? null, events, source.seq)
+    if (!directory || request.cwd && !await sameDirectory(directory, request.cwd)) return
+    const cwd = request.cwd ?? await shortDramaProjectDirectory(directory, source.data) ?? directory
+    const candidate = await reviewBatchCandidate(cwd, source.data)
+    if (!candidate || episode < candidate.basis.firstEpisode || episode > candidate.basis.lastEpisode) return
+    const { wording, basis } = candidate
+    const selectionSeq = this.reviewSelectionSeq(events)
+    if (wording.kind === 'ambiguous') {
+      const llm = this.ctx.get('llm')
+      if (!llm || this.pendingReviewChange(main)) return
+      const { provider, model } = turn.data.message.source
+      const routeKey = JSON.stringify([provider, model, selectionSeq])
+      let check = this.reviewChecks.get(main.session)
+      if (check?.basis.sourceId !== basis.sourceId) check = undefined
+      if (check && (check.basis.project !== basis.project || check.basis.projectDir !== basis.projectDir)) return
+      const retry = check?.state.verdict === 'unavailable' || check?.state.verdict === 'verified' && check.routeKey !== routeKey
+      if (!check || retry && turn.seq > check.turnSeq && check.attempts < 2) {
+        const signal = AbortSignal.any([exec.signal, this.lifetime.signal, AbortSignal.timeout(12000)])
+        if (signal.aborted) return
+        const state: ReviewCheck['state'] = {}
+        const result = checkWorkArrangement(llm, { provider, model, sessionId: main.id }, wording, signal).then((verdict) => {
+          state.verdict = verdict
+          return verdict
+        })
+        check = { basis, routeKey, state, result, attempts: (check?.attempts ?? 0) + 1, turnSeq: turn.seq }
+        this.reviewChecks.set(main.session, check)
+      }
+      if (check.routeKey !== routeKey || await check.result !== 'verified') return
+    }
+    return { basis, sourceSeq: source.seq, selectionSeq }
+  }
+
+  private async reviewBatch(cwd: string, source: UserMessage, admitted: Assignment | undefined, prepared: BatchBasis | undefined) {
+    if (!admitted) {
+      if (prepared?.sourceId !== source.id) return establishReviewBatch(cwd, source)
+      const current = await personalReviewProject(cwd)
+      if (current?.id === prepared.project && current.path === prepared.projectDir) return prepared
+      return
+    }
     const { reviewBasis, humanReview } = admitted
     if (reviewBasis?.sourceId !== source.id || !humanReview) return
     const binding = await personalReviewProject(cwd)

@@ -92,6 +92,8 @@ Main receives routing instructions plus `coordinator_sessions`, `coordinator_rea
 
 History enters only when requested. Task lists and dispatch, reconcile and stop results add one row per task instead of every revision. Dispatch repeats the original task material and revision requirements in the chosen worker; terminal receipts add one bounded account to Main. Reconciliation adds a coordination-only verification request to the retained worker without duplicating its human messages. Report cards append the selected bounded receipt as ordinary logged tool output. The task watch does not call a model. Automatic re-dispatch reuses the task's idle ordinary worker when the directory and verified user inputs still match. The worker receives a new assignment brief. When a replacement is needed, it receives the original verified task material. Main receives one receipt per terminal revision.
 
+On a live Main tool turn, an otherwise verified personal-review request can require one short auxiliary call when its work modifier is ambiguous. It sends only the relevant excerpts through Main's current model route. The call has no tools and adds no conversation message. If it is unavailable, a later Main proposal can retry once for that owner message. The Host checks the quoted evidence and current project and owner before saving the batch. Later episodes reuse the saved range.
+
 #### KV Cache effect
 
 Stable policies and prior messages remain unchanged; new dispatches, reads and receipts append normal logged input or tool results.

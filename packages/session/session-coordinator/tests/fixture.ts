@@ -57,10 +57,11 @@ export async function makeAgent(ctx: Context, id: SessionId, preset: string, cwd
 
 /** Build one fixture with independent scopes; caller owns disposal and its private persistence root. */
 export async function setup(root: string, script: ConstructorParameters<typeof MockAdapter>[0],
-  pool = new MemoryMediaPool(), config: Config = {}) {
+  pool = new MemoryMediaPool(), config: Config = {}, installPtc?: (ctx: Context) => Promise<void>) {
   const ctx = new Context()
   try {
-    await mountAgentLoopTestDependencies(ctx)
+    if (installPtc) await installPtc(ctx)
+    await mountAgentLoopTestDependencies(ctx, installPtc ? { tools: { mode: 'ptc' } } : undefined)
     await ctx.plugin(TypertRegistry)
     await ctx.plugin(Persistence, { root })
     await ctx.plugin(TestSessionQuery)

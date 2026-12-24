@@ -233,8 +233,7 @@ function authoredVoicePeriod(plan: ProductionPlan, pack: ProductionPackage) {
 export async function registerProductionTool(ctx: Context, input: ProductionConfig, actionShotSeconds: number,
   speechCharsPerSecond = DEFAULT_SPEECH_CHARS_PER_SECOND): Promise<void> {
   const config = configSchema.parse(input)
-  const { productionRows, productionCard, publishProductionCard, readProductionLibrary,
-    reviewProductionVoicePeriod } = await import('@deepseek-ai/dsh-tool-jubian')
+  const { productionRows, productionCard, publishProductionCard, readProductionLibrary } = await import('@deepseek-ai/dsh-tool-jubian')
   const credentials = ctx.get('credentials'), video = ctx.get('jubianVideoSelection')
   if (!credentials || !video) throw new Error('Muse批量制作需要凭证与当前会话视频模型服务。')
   const client = configuredJubianClient(async () => (await credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? '', {
@@ -435,8 +434,10 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
           const reviewVoice = async (pack: ProductionPackage, receipt: { storyboard_id: number; snapshot_sha256: string }) => {
             const requirement = authoredVoicePeriod(plan, pack)
             if (!requirement) return
-            const review = await reviewProductionVoicePeriod(client, ledger, { ...receipt, ...requirement, project_dir: plan.project_dir,
-              script_id: plan.script_id, episode_id: plan.episode_id, source_sha256: plan.source_sha256 }, exec.signal)
+            const { voicePeriodReview: review } = await productionCard(client, receipt.storyboard_id, {
+              ledger, signal: exec.signal, snapshot_sha256: receipt.snapshot_sha256, ...requirement, project_dir: plan.project_dir,
+              script_id: plan.script_id, episode_id: plan.episode_id, source_sha256: plan.source_sha256,
+            })
             if (!review) return
             const changed = await checkInputs()
             return changed === undefined ? review
