@@ -1,4 +1,4 @@
-/** Real gateway delivery of the opt-in Skill publication document and its public assets. */
+/** Archived Skill assets in isolation and their absence from the account gateway. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -7,17 +7,18 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createMarketProxy} from './market-proxy.mjs';
 import {createAccountServer} from './gateway.mjs';
+import {archivedMarketServer} from './test-fixtures/archived-market.mjs';
 import {openStore} from './store.mjs';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
 async function close(server){server.closeAllConnections();if(server.listening)await new Promise(resolve=>server.close(resolve));}
-test('market assets are same-origin, credential-free and bounded by the active proxy policy',async t=>{
+test('archived market assets are same-origin, credential-free and bounded by the active proxy policy',async t=>{
  const root=await mkdtemp(join(tmpdir(),'muse-market-assets-')),servers=[];let market;let upstreamRequests=0;
  t.after(async()=>{await market?.close();for(const server of servers.reverse())await close(server);await rm(root,{recursive:true,force:true});});
  const upstream=http.createServer((_req,res)=>{upstreamRequests++;res.end('{}');});servers.push(upstream);const target=await listen(upstream),secretFile=join(root,'secret');await writeFile(secretFile,'r'.repeat(48),{mode:0o600});
- // The Skill publication page is opt-in; the default page is the Bot and Skill catalog production serves.
+ // Only the isolated adapter serves the former Skill publication page.
  const policy={upstream:target,secretFile,archiveBytes:1024,jsonRequestBytes:2048,jsonResponseBytes:4096,requestTimeoutMs:5000,requestRatePerMinute:1000,web:'skills'};market=await createMarketProxy(policy);
- const store=await openStore(join(root,'accounts.json')),server=createAccountServer({store,market,workspaceMode:'desktop',runtime:{ensure:async()=>{throw Error('Assets must not start a tenant');}}});servers.push(server);const origin=await listen(server);
+ const store=await openStore(join(root,'accounts.json')),server=archivedMarketServer({store,market,workspaceMode:'desktop',runtime:{ensure:async()=>{throw Error('Assets must not start a tenant');}}});servers.push(server);const origin=await listen(server);
  const request=(path,options)=>fetch(origin+path,{redirect:'manual',...options});
  const page=await request('/market');assert.equal(page.status,200);const html=await page.text();assert.match(html,/<script type="module" src="\/market\/client\.js"><\/script>/u);assert.match(html,/<link rel="stylesheet" href="\/market\/style\.css">/u);assert.match(page.headers.get('content-security-policy'),/script-src 'self'/u);assert.doesNotMatch(html,/<script[^>]*>[^<]+/u);
  for(const[id]of [['market-language'],['market-theme'],['catalog-search'],['catalog-list'],['publisher-select'],['archive-input'],['upload-retry'],['draft-result']])assert.ok(html.includes('id="'+id+'"'));
@@ -30,8 +31,13 @@ test('market assets are same-origin, credential-free and bounded by the active p
  assert.equal((await request('/market/missing.js')).status,404);assert.equal(upstreamRequests,0);
 });
 
-test('unconfigured gateways expose neither market UI assets nor public policy',async t=>{
+test('the account gateway exposes neither market UI assets nor public policy',async t=>{
  const root=await mkdtemp(join(tmpdir(),'muse-market-assets-disabled-')),store=await openStore(join(root,'accounts.json'));
  const server=createAccountServer({store,workspaceMode:'desktop'});t.after(async()=>{await close(server);await rm(root,{recursive:true,force:true});});const origin=await listen(server);
- for(const path of ['/market','/market/client.js','/market/style.css','/market/protocol.js','/market/config.json'])assert.equal((await fetch(origin+path,{redirect:'manual'})).status,404);
+ for(const path of ['/market','/market/client.js','/market/style.css','/market/protocol.js','/market/config.json']){
+  const response=await fetch(origin+path,{redirect:'manual'});
+  assert.equal(response.status,404);
+  assert.equal(response.headers.get('x-content-type-options'),'nosniff');
+  assert.deepEqual(await response.json(),{error:'market-disabled'});
+ }
 });

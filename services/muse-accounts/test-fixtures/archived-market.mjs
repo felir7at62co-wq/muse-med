@@ -13,7 +13,7 @@ export function archivedMarketServer({market,store,publicOrigin,httpServer=http.
  const sessionStore=createMemorySessionStore({now:Date.now});
  const accounts=createAccountServer({...options,store,publicOrigin,sessionStore,cookieName:'__Host-muse'});
  let stopped=false,calls=0;
- const reply=(res,status,body='',headers={})=>{res.writeHead(status,headers);res.end(body);};
+ const reply=(res,status,body='',headers={})=>{res.writeHead(status,{'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer',...headers});res.end(body);};
  httpServer.on('request',async(req,res)=>{
   if(!req.url.startsWith('/')||req.url.startsWith('//'))return reply(res,400);
   const path=new URL(req.url,'http://localhost').pathname;

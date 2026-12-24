@@ -1,4 +1,4 @@
-/** Source HTTP owner: the browser client against the Cordis cloud Skill host built from workspace TypeScript sources. */
+/** Archived browser protocol against a local Cordis Skill host through the isolated market adapter. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -9,7 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {register} from 'tsx/esm/api';
 import {createMarketBrowserClient,createUploadAttempt,marketWebPolicy} from './market-client.js';
 import {createMarketProxy} from './market-proxy.mjs';
-import {createAccountServer} from './gateway.mjs';
+import {archivedMarketServer} from './test-fixtures/archived-market.mjs';
 import {openStore} from './store.mjs';
 
 // Plain `node --test` has no TypeScript path mapping; tsx resolves workspace packages to their sources through the repository tsconfig.
@@ -47,7 +47,7 @@ async function fixture(t){
  });servers.push(carrier);const upstream=await listen(carrier),policy={upstream,secretFile,archiveBytes:limits.archiveBytes,jsonRequestBytes:4096,jsonResponseBytes:1048576,requestTimeoutMs:5000,requestRatePerMinute:1000};proxy=await createMarketProxy(policy);
  const accounts=await openStore(join(root,'accounts.json')),admin=await accounts.create('admin','pw',{admin:true}),author=await accounts.create('author','pw'),reader=await accounts.create('reader','pw');
  const server=http.createServer();servers.push(server);const origin=await listen(server);let tenants=0;
- createAccountServer({httpServer:server,store:accounts,market:proxy,publicOrigin:origin,workspaceMode:'desktop',runtime:{ensure:async()=>{tenants++;throw Error('No tenant is permitted');}}});
+ archivedMarketServer({httpServer:server,store:accounts,market:proxy,publicOrigin:origin,workspaceMode:'desktop',runtime:{ensure:async()=>{tenants++;throw Error('No tenant is permitted');}}});
  const login=async username=>{const response=await fetch(origin+'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'}),redirect:'manual'});assert.equal(response.status,303);await response.arrayBuffer();return response.headers.get('set-cookie').split(';')[0];};
  const cookies={admin:await login('admin'),author:await login('author'),reader:await login('reader')};let cookie=cookies.author;
  const invited=await fetch(origin+'/api/market/v1/publishers',{method:'POST',headers:{origin,cookie:cookies.admin,'content-type':'application/json','x-muse-market-account':admin.id},body:JSON.stringify({title:'Writing team',accountId:author.id})});assert.equal(invited.status,201);const publisher=(await invited.json()).id;
