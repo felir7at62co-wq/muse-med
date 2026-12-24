@@ -9,9 +9,14 @@ const guid = '[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}'
 const receiptName = new RegExp(`^retained-upgrade-(?:\\{${guid}\\}|${guid})\\.txt$`, 'iu')
 const maximumReceiptBytes = 32 * 1024
 
+function installDirectoryKey(path: string): string {
+  return win32.normalize(path).replace(/\\+$/u, '').toLowerCase()
+}
+
 /** Read-only receipt and separate user acknowledgement locations. */
 export interface UpgradeBackupNoticeOptions {
   readonly reports: string
+  readonly installDirectory: string
   readonly acknowledgements: string
   readonly locale: () => DesktopLocale
   readonly show: (options: MessageBoxOptions) => Promise<MessageBoxReturnValue>
@@ -45,18 +50,25 @@ export class UpgradeBackupNotice {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
         throw error
       }
+      const currentInstall = installDirectoryKey(this.options.installDirectory)
       for (const name of names) {
         if (this.isDisposed()) return
         const base = join(this.options.reports, name)
         const completed = `${base}.completed`
         const planned = this.validReceipt(name, await this.readReceipt(base), false)
         const candidate = this.validReceipt(name, await this.readReceipt(completed), true)
-        const blocked = this.validBlocked(await this.readReceipt(`${base}.blocked`))
+        const blockedPresent = entries.has(`${name}.blocked`)
+        const blocked = blockedPresent ? this.validBlocked(await this.readReceipt(`${base}.blocked`)) : undefined
         const plannedCurrent = planned?.split('\r\n')[0]?.slice('Prepared upgrade. Original directory: '.length)
         const completedCurrent = candidate?.split('\r\n')[1]?.slice('Current directory: '.length)
+        const blockedLines = blocked?.split('\r\n')
+        const blockedCurrent = blockedLines?.[0]?.slice('Upgrade blocked. Existing directory: '.length)
+        const blockedOwner = blockedCurrent === '<invalid-registered-path>'
+          ? blockedLines?.[1]?.slice('Requested directory: '.length) : blockedCurrent
+        const owner = blockedOwner ?? plannedCurrent ?? completedCurrent
+        if (owner === undefined || installDirectoryKey(owner) !== currentInstall) continue
         const done = plannedCurrent !== undefined && completedCurrent?.toLowerCase() === plannedCurrent.toLowerCase()
           ? candidate : undefined
-        const blockedPresent = entries.has(`${name}.blocked`)
         const completedPresent = entries.has(`${name}.completed`)
         const raw = blockedPresent ? blocked : completedPresent ? done : planned
         // An unreadable receipt is not a completed upgrade. Include the report path for inspection.
