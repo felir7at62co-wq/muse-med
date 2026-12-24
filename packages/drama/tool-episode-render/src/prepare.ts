@@ -27,6 +27,7 @@ import { deliveryPolicyFor, readProjectDelivery, resolveDeliveryPolicy } from '.
 import { appendClips, formatTimelineDocument, readTimeline } from './timeline.ts'
 import { ENDING_AUDIO_ASSET, ENDING_EFFECT_ASSET, type ShippedEndingAsset } from './delivery.ts'
 import type { SourceQaVerifier } from './source-qa.ts'
+import { summarizeSourcePictureResolution, type SourcePictureObservation } from './source-picture-resolution.ts'
 import { subtitleClockPath, verifySubtitleClock } from './subtitle-clock.ts'
 import type { RenderSettings, DeliverySubtitleVisual, EndingEffectFit, MediaToolkit, ProbedMedia, ProbedStream, ShotSource, SubtitleCue, Timeline, TimelineClip } from './types.ts'
 
@@ -120,6 +121,8 @@ export interface PreparedEpisode {
   readonly shots: readonly ResolvedShot[]
   /** The exact selected origins and picture digests saved in the prepared sources manifest. */
   readonly selectedSources: readonly (ShotSource & { readonly sha256: string })[]
+  /** Advisory measurement of the actual prepared picture, only for a project with an explicit target. */
+  readonly sourcePictureResolution?: ReturnType<typeof summarizeSourcePictureResolution>
   /** The timeline laid out from the probed durations. */
   readonly timeline: Timeline
   /** The cues installed with the subtitle. */
@@ -245,6 +248,19 @@ export async function resolveShots(
     startUs = endUs
   }
   return resolved
+}
+
+async function observeCopiedSource(toolkit: MediaToolkit, shot: number, path: string,
+  sha256: string): Promise<SourcePictureObservation> {
+  try {
+    const picture = firstStreamOfType(await probeMedia(toolkit, path), 'video')
+    if (picture !== undefined && await fileSha256(path) === sha256) {
+      return { shot, width: picture.width, height: picture.height }
+    }
+  } catch {
+    // An unavailable measurement does not change preparation or trigger a media request.
+  }
+  return { shot }
 }
 
 /**
@@ -384,6 +400,8 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
   const written: string[] = []
   const repeatedClipWarnings: string[] = []
   const firstShotByVideoHash = new Map<string, number>()
+  const minimumSourceShortEdge = delivery.min_source_short_edge_px
+  const observedSourcePictures: SourcePictureObservation[] = []
   await rm(paths.sources, { force: true })
   const selected = []
   await mkdir(paths.videoDir, { recursive: true })
@@ -396,6 +414,9 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
       throw new Error(`镜头 ${shot.source.shot} 复制期间已审核画面变化，请重新核对。`)
     }
     await assertVideoHashesAllowed(input.project, [sha256])
+    if (minimumSourceShortEdge !== undefined) {
+      observedSourcePictures.push(await observeCopiedSource(input.toolkit, shot.source.shot, target, sha256))
+    }
     const firstShot = firstShotByVideoHash.get(sha256)
     if (firstShot === undefined) {
       firstShotByVideoHash.set(sha256, shot.source.shot)
@@ -445,6 +466,9 @@ export async function prepareEpisode(input: PrepareInput): Promise<PreparedEpiso
 
   return {
     shots, selectedSources: selected, timeline, cues, written,
+    ...(minimumSourceShortEdge === undefined ? {} : {
+      sourcePictureResolution: summarizeSourcePictureResolution(observedSourcePictures, minimumSourceShortEdge),
+    }),
     warnings: [...subtitleWarnings, ...repeatedClipWarnings, ...subtitleTextWarnings(cues), ...deliveryPolicyFor(delivery).warnings,
       ...cueOverrunWarnings(cues, timeline.bodyEndSeconds)],
   }
