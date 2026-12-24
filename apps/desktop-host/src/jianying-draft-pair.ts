@@ -2,6 +2,7 @@
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type SubprocessRuntime from '@deepseek-ai/dsh-subprocess'
 import { deliveryPictureClockSchema, fileSha256, prepareRenderedDraftMix, readSourceRecord, renderedDraftMixSchema,
   requireRenderedPicturePts, sourceRecordPathFor, type RenderedDraftMix } from '@deepseek-ai/dsh-tool-episode-render/delivery'
@@ -22,6 +23,9 @@ const sourceRecord = z.object({
   request_sha256: sha, delivery_inputs: renderInputs,
   input_files: z.array(z.object({ path, sha256: sha.nullable() })).min(1),
 })
+const recoveryChecks = z.array(z.object({ id: z.string(), ok: z.boolean(), severity: z.enum(['failure', 'warning']) }))
+  .refine(rows => rows.every(row => row.ok || row.severity === 'warning')
+    && ['duration', 'video_stream', 'frame_rate', 'audio_stream', 'bitrate_floor'].every(id => rows.some(row => row.id === id && row.ok)))
 const savedReceipt = z.object({
   version: z.literal(1), episode: z.string(), audio_mode: z.literal('independent'),
   material_scope: z.literal('episode'), track_verification: z.literal('independent-v1'),
@@ -55,6 +59,16 @@ async function projectFile(root: string, value: string, label: string, limit?: n
   return await canonicalPath(value, 'file', label, limit)
 }
 
+function renderRecovery(cause?: unknown, destination?: string): HarnessError {
+  const scope = destination === undefined ? '' : `无法唯一核验项目根。请核对原项目及本集 ${destination}。`
+  return new HarnessError(scope + '缺少可核验的同集同版成片来源回执（delivery_inputs、配乐决定或输入绑定）。保留候选，勿手填回执。'
+    + '用 drama_render 复用本集已核验的素材和时间线。缺原生输入或选片变化时先 prepare（project、episode、shots、subtitle_srt）。'
+    + '按项目既有配乐决定和适用片尾完整 render（project、episode、timeline、subtitle_srt、last_shot、bgm 或 mix_profile、resume=true）。'
+    + '核对返回的 output 和回执，用该 MP4 的绝对路径填 rendered_output，按 render_preview 的实际主音轨和字幕重新配对。'
+    + '若项目未启用 require_music_decision，先核对同版交付要求，不自动改设置。',
+  'DRAFT_NATIVE_RENDER_REQUIRED', { cause })
+}
+
 type BoundFile = { path: string; sha256: string }
 
 /** The exact working render and draft inputs eligible for one generated playback track. */
@@ -85,24 +99,53 @@ export async function findPairedDraftRender(request: unknown, requestFile: strin
   const args = pairedRequest.safeParse(request)
   if (!args.success) throw new Error('配套成片需要 audio_mode=independent，以及本集成片、主音轨、时间线和最终字幕的绝对路径。')
   const { data } = args
-  const project = await canonicalPath(data.project, 'directory', '剧集项目')
-  if (workspace !== undefined) {
-    const owner = await realpath(workspace)
-    if (relative(owner, project) !== '' && !inside(owner, project)) throw new Error('配套成片项目需要位于当前工作区内。')
+  const declared = await canonicalPath(data.project, 'directory', '剧集项目')
+  const owner = workspace === undefined ? undefined : await realpath(workspace)
+  if (owner !== undefined && relative(owner, declared) !== '' && !inside(owner, declared)) {
+    throw new Error('配套成片项目需要位于当前工作区内。')
   }
-  await projectFile(project, requestFile, '草稿请求')
   const episode = String(data.episode).padStart(2, '0')
-  const episodeDir = join(project, '视频', `第${episode}集`)
   const drafts = await canonicalPath(draftRoot, 'directory', '草稿目录')
-  if (relative(join(episodeDir, '02_剪映草稿'), drafts) !== '') throw new Error('配套成片的草稿必须保存在本集 02_剪映草稿 目录。')
+  const project = dirname(dirname(dirname(drafts)))
+  const destination = join('视频', `第${episode}集`, '02_剪映草稿')
+  if (relative(join(project, destination), drafts) !== '') {
+    throw new Error(`配套成片的草稿必须保存在本集 02_剪映草稿 目录。请使用项目根下的 ${destination}。`)
+  }
+  if (relative(declared, project) === '') {
+    if (!inside(project, data.rendered_output)) throw renderRecovery(undefined, destination)
+    return verifyPairedRender(data, requestFile, project, episode, drafts, limit, signal)
+  }
+
+  // The caller's exact destination is the only candidate. Never search ancestors for a different receipt.
+  try {
+    if (owner === undefined || (relative(owner, project) !== '' && !inside(owner, project))
+      || relative(project, declared).split(sep)[0]?.toLowerCase() !== 'episodes') throw renderRecovery()
+    return await verifyPairedRender(data, requestFile, project, episode, drafts, limit, signal, declared)
+  } catch (error) {
+    signal.throwIfAborted()
+    throw renderRecovery(error, destination)
+  }
+}
+
+async function verifyPairedRender(data: z.infer<typeof pairedRequest>, requestFile: string, project: string,
+  episode: string, drafts: string, limit: number, signal: AbortSignal, staging?: string): Promise<PairedDraftRender> {
+  const request = await projectFile(project, requestFile, '草稿请求')
+  const episodeDir = dirname(drafts)
   const output = await projectFile(project, data.rendered_output, '配套成片')
   if (extname(output).toLowerCase() !== '.mp4') throw new Error('配套成片需要本次渲染实际返回的 MP4。')
-  const recordPath = await projectFile(project, sourceRecordPathFor(output), '成片来源回执', limit)
+  const recordPath = await projectFile(project, sourceRecordPathFor(output), '成片来源回执', limit).catch((error: unknown) => {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw renderRecovery(error)
+    throw error
+  })
   const recordSha = await fileSha256(recordPath, signal)
-  const saved = sourceRecord.safeParse(await readSourceRecord(recordPath))
+  const record = await readSourceRecord(recordPath).catch((error: unknown) => {
+    if (error instanceof Error && 'code' in error) throw error
+    throw renderRecovery(error)
+  })
+  const saved = sourceRecord.safeParse(record)
   if (!saved.success || saved.data.episode !== episode || relative(saved.data.output.path, output) !== ''
     || saved.data.delivery_inputs.videos.length !== data.videos.length) {
-    throw new Error('缺少同集、同版且有配乐决定的成片来源回执，请用 resume=true 重新渲染。')
+    throw renderRecovery()
   }
   const { delivery_inputs: inputs, input_files: inputFiles } = saved.data
   if (inputs.picture_clock !== undefined && (inputs.picture_clock.clips.length !== inputs.videos.length
@@ -117,6 +160,13 @@ export async function findPairedDraftRender(request: unknown, requestFile: strin
       throw new Error(`草稿的${label}与配套成片不同，请使用本次渲染实际采用的文件。`)
     }
     files.push({ path: actual, sha256: expected })
+  }
+  if (staging !== undefined) {
+    const configs = inputFiles.filter(row => basename(row.path).toLowerCase() === 'project_config.json')
+    if (configs.length !== 1 || !recoveryChecks.safeParse(record?.checks).success
+      || relative(data.audio, join(project, 'audio', `${episode}.wav`)) !== ''
+      || await fileSha256(output, signal) !== saved.data.output.sha256) throw renderRecovery()
+    await bind(join(project, 'project_config.json'), '项目配置', configs[0]?.sha256 ?? undefined)
   }
   await bind(data.timeline, '时间线', inputs.timeline_sha256)
   await bind(data.subtitle_srt, '字幕 (render_preview.subtitle.path)', inputs.subtitle_sha256)
@@ -133,6 +183,20 @@ export async function findPairedDraftRender(request: unknown, requestFile: strin
     const rendered = inputFiles.filter(row => basename(row.path).toLowerCase() === name && row.sha256 !== null)
     if (rendered.length !== (file === undefined ? 0 : 1)) throw new Error('草稿和成片的片尾来源不一致。')
     if (file !== undefined) await bind(file, name, rendered[0]?.sha256 ?? undefined, false)
+  }
+  if (staging !== undefined) {
+    const checked = new Set<string>()
+    const directories = files.map(file => dirname(file.path))
+    for (const start of [staging, dirname(request), dirname(output), drafts, ...directories]) {
+      for (let dir = start; inside(project, dir) && !checked.has(dir); dir = dirname(dir)) {
+        checked.add(dir)
+        const entry = await lstat(join(dir, 'project_config.json')).catch((error: unknown) => {
+          if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+          return undefined
+        })
+        if (entry !== undefined) throw renderRecovery()
+      }
+    }
   }
   return { project, episode, drafts, materialRoot: join(episodeDir, '制作资料', '剪映素材'), output: { path: output, sha256: saved.data.output.sha256 },
     receipt: { path: recordPath, sha256: recordSha }, files, inputs }

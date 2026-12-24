@@ -32,7 +32,7 @@ interface Target {
   selected_keys: unknown[]
 }
 interface Plan {
-  version: 1
+  version: 1 | 2
   operation: 'storyboard_edit'
   script_id: number
   edits: Edit[]
@@ -94,7 +94,7 @@ function snapshot(board: Row): Row {
   const { isGenerate: _generate, ...rest } = board
   return { ...rest, modelConfig: configOf(board), storyboardMaterialList: materialsOf(board) }
 }
-function comparable(board: Row): Row {
+function comparable(board: Row, version: Plan['version']): Row {
   const state = snapshot(board)
   const config = { ...configOf(board) }
   if (config.duration !== undefined) {
@@ -106,7 +106,9 @@ function comparable(board: Row): Row {
   }
   state.modelConfig = config
   state.storyboardMaterialList = materialsOf(board).map(row => Object.fromEntries(Object.entries(object(row))
-    .filter(([field]) => field !== 'id' && !(AUDIT_KEYS as readonly string[]).includes(field))))
+    // Jubian can assign the saving operator to the rebuilt material relation.
+    .filter(([field]) => field !== 'id' && !(version === 2 && field === 'userId')
+      && !(AUDIT_KEYS as readonly string[]).includes(field))))
   return Object.fromEntries(Object.entries(state).filter(([key]) => !(AUDIT_KEYS as readonly string[]).includes(key)))
 }
 function view(board: Row): Row {
@@ -357,15 +359,19 @@ function patched(board: Row, changes: Row, catalogue?: unknown): Row {
   for (const [key, field] of Object.entries(BOARD_FIELDS)) if (changes[key] !== undefined) next[field] = changes[key]
   return next
 }
-function targetOf(board: Row, next: Row): Target {
+function targetOf(board: Row, next: Row, version: Plan['version']): Target {
   const oldMarkers = markers(configOf(board).prompt)
   const newMarkers = markers(configOf(next).prompt)
-  const selectedKeys = materialsOf(board).map(row => object(row).materialKey ?? null)
+  const selected = materialsOf(board).map(object)
+  const selectedKeys = selected.map(row => row.materialKey ?? null)
   const promptKeys = newMarkers.map(marker => marker.key)
-  const needsReselect = stableJson(promptKeys) !== stableJson(selectedKeys)
+  const audioKeys = new Set(selected.filter(row => row.materialType === 'audio').map(row => row.materialKey))
+  const order = (keys: readonly unknown[]) => [keys.filter(key => !audioKeys.has(key)), keys.filter(key => audioKeys.has(key))]
+  const needsReselect = (version === 1 ? stableJson(promptKeys) !== stableJson(selectedKeys)
+    : stableJson(order(promptKeys)) !== stableJson(order(selectedKeys)))
     || (selectedKeys.length > 0 && stableJson(oldMarkers) !== stableJson(newMarkers))
   return { storyboard_id: positiveInteger(board.id), before_hash: stableSha256(snapshot(board)),
-    expected_hash: stableSha256(comparable(next)), request_hash: bodyHash(next), before: view(board), after: view(next),
+    expected_hash: stableSha256(comparable(next, version)), request_hash: bodyHash(next), before: view(board), after: view(next),
     selection_status: needsReselect ? 'needs_reselect' : 'unchanged', prompt_keys: promptKeys, selected_keys: selectedKeys }
 }
 /** Link each saved card material to the prompt key it binds. */
@@ -378,8 +384,8 @@ function savedMarkerMaterials(board: Row): SavedMarkerMaterial[] {
     return [{ key, identity, audio: isAudioMaterial(material) }]
   })
 }
-async function build(client: JubianClient, scriptId: number, edits: Edit[]):
-Promise<{ plan: Plan; review: SubjectMarkerReview }> {
+async function build(client: JubianClient, scriptId: number, edits: Edit[], version: Plan['version'] = 2):
+Promise<{ plan: Plan; review: SubjectMarkerReview; catalogue: unknown }> {
   const catalogue = edits.some(edit => MODEL_KEYS.some(key => edit.changes[key] !== undefined))
     ? (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data : undefined
   const episodes = edits.some(edit => edit.changes.episode_id !== undefined) ? await episodeIds(client, scriptId) : new Set<number>()
@@ -390,20 +396,20 @@ Promise<{ plan: Plan; review: SubjectMarkerReview }> {
       invalid(`episode_id ${JSON.stringify(edit.changes.episode_id)} is absent from this project's episode catalogue`)
     }
     const board = await readBoard(client, scriptId, edit.storyboard_id)
-    const target = targetOf(board, patched(board, edit.changes, catalogue))
+    const target = targetOf(board, patched(board, edit.changes, catalogue), version)
     targets.push(target)
     reviewCards.push({ storyboard_id: edit.storyboard_id,
       prompt: typeof target.after.prompt === 'string' ? target.after.prompt : '',
       savedMaterials: savedMarkerMaterials(board) })
   }
-  const plan = { version: 1, operation: 'storyboard_edit', script_id: scriptId, edits, targets } as const
+  const plan = { version, operation: 'storyboard_edit', script_id: scriptId, edits, targets } as const
   return { plan: { ...plan, fingerprint: stableSha256(plan) },
-    review: await subjectMarkerReview(client, scriptId, reviewCards) }
+    review: await subjectMarkerReview(client, scriptId, reviewCards), catalogue }
 }
 function destination(root: string, key: string): string { return join(root, 'video_tasks', `${key}.storyboard-edit.prepared.json`) }
 function parsePlan(value: unknown, limits: ImageBatchOptions): Plan {
   const row = object(value)
-  if (row.version !== 1 || row.operation !== 'storyboard_edit' || !Array.isArray(row.targets)) fail('Invalid storyboard edit preview')
+  if ((row.version !== 1 && row.version !== 2) || row.operation !== 'storyboard_edit' || !Array.isArray(row.targets)) fail('Invalid storyboard edit preview')
   const edits = editsOf(row.edits, limits)
   const targets = row.targets.map((raw): Target => {
     const target = object(raw)
@@ -417,7 +423,7 @@ function parsePlan(value: unknown, limits: ImageBatchOptions): Plan {
       expected_hash: target.expected_hash, request_hash: target.request_hash, before: object(target.before), after: object(target.after),
       selection_status: target.selection_status, prompt_keys: promptKeys, selected_keys: target.selected_keys }
   })
-  const plan = { version: 1, operation: 'storyboard_edit', script_id: positiveInteger(row.script_id), edits, targets } as const
+  const plan = { version: row.version, operation: 'storyboard_edit', script_id: positiveInteger(row.script_id), edits, targets } as const
   const result = { ...plan, fingerprint: stableSha256(plan) }
   if (row.fingerprint !== result.fingerprint || stableJson(row) !== stableJson(result)
     || stableJson(edits.map(edit => edit.storyboard_id)) !== stableJson(targets.map(target => target.storyboard_id))) fail('Preview fingerprint mismatch')
@@ -456,7 +462,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
         verifyClaim(recorded, scriptId, target.request_hash)
         try {
           const board = await readBoard(client, scriptId, target.storyboard_id)
-          verifiedReadback = stableSha256(comparable(board)) === target.expected_hash
+          verifiedReadback = stableSha256(comparable(board, plan.version)) === target.expected_hash
           status = verifiedReadback ? (target.selection_status === 'needs_reselect' ? 'needs_reselect' : 'applied') : 'readback_mismatch'
           if (!verifiedReadback) mismatch = unsavedFields(board, need(plan.edits[index]).changes, target.after)
         } catch (error) {
@@ -470,7 +476,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
     return { status: 'replayed', replayed: true, paid_requests: 0, items,
       next: '没有重复保存。unknown 先 get 对账；needs_reselect 先 select_assets；原计划不会继续发送。' }
   }
-  const live = await build(client, scriptId, plan.edits)
+  const live = await build(client, scriptId, plan.edits, plan.version)
   if (live.plan.fingerprint !== key) fail('Stale storyboard, episode catalogue or model selectors; preview again')
   const claim = await ledger.begin({ idempotencyKey: key, method: 'storyboard_save', scriptId, requestSha256: `sha256:${key}` })
   if (claim.replayed) return apply(client, ledger, args, limits)
@@ -485,24 +491,17 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
       try {
         const board = await readBoard(client, scriptId, target.storyboard_id)
         if (stableSha256(snapshot(board)) !== target.before_hash) { item.status = 'stale'; state.stopped = true; return }
-        const config = { ...configOf(board) }
-        // Frozen request hashes include the JSON member order for newly added configuration.
-        const body: Row = { ...board, isGenerate: 0, modelConfig: config }
-        for (const [key, value] of Object.entries(target.after)) {
-          if (key === 'name' || key === 'episode_id' || key === 'sort_order') {
-            if (edit.changes[key] !== undefined) body[BOARD_FIELDS[key]] = value
-          }
-          else if (value !== null) config[key] = value
-        }
-        body.modelConfig = typeof board.modelConfig === 'string' ? JSON.stringify(config) : config
+        const body = patched(board, edit.changes, live.catalogue)
         if (bodyHash(body) !== target.request_hash) fail('Preview request differs from the approved edit')
-        if (target.selection_status === 'needs_reselect') await markReselection(ledger, scriptId, target.storyboard_id, config.prompt)
+        if (target.selection_status === 'needs_reselect') {
+          await markReselection(ledger, scriptId, target.storyboard_id, configOf(body).prompt)
+        }
         const result = await writeUnderLedger(client, ledger, `${key}:${target.storyboard_id}`, 'storyboard_save', () => body,
           (payload) => { send.started = true; return client.request({ method: 'PUT', path: '/aigc/storyboard', body: need(payload) }) },
           undefined, { scriptId })
         if (result.replayed || result.outcome !== 'accepted') { item.status = 'unknown'; state.stopped = true; return }
         const verified = await readBoard(client, scriptId, target.storyboard_id)
-        item.verified_readback = stableSha256(comparable(verified)) === target.expected_hash
+        item.verified_readback = stableSha256(comparable(verified, plan.version)) === target.expected_hash
         item.status = item.verified_readback ? (target.selection_status === 'needs_reselect' ? 'needs_reselect' : 'applied') : 'readback_mismatch'
         if (!item.verified_readback) Object.assign(item, unsavedFields(verified, edit.changes, target.after))
       } catch (error) {
@@ -532,6 +531,10 @@ export async function storyboardEditMethod(client: JubianClient, ledger: JubianL
   limits: ImageBatchOptions, review?: PromptRiskReviewOptions): Promise<Row> {
   if (args.method === 'edit_apply') return apply(client, ledger, args, limits)
   if (args.method !== 'edit_preview' && args.method !== 'edit_batch_preview') invalid('Unknown storyboard edit method')
+  if (args.method === 'edit_batch_preview' && (args.storyboard_id !== undefined || args.changes !== undefined)) {
+    invalid('edit_batch_preview: put storyboard_id and changes inside each edits item, not at the top level')
+  }
+  if (args.method === 'edit_preview' && args.edits !== undefined) invalid('Use edit_batch_preview for edits')
   const edits = editsOf(args.method === 'edit_preview'
     ? [{ storyboard_id: need(args.storyboard_id, 'storyboard_id'), changes: need(args.changes, 'changes') }]
     : need(args.edits, 'edits'), limits)

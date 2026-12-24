@@ -100,11 +100,7 @@ async function abortAndExpectTreeStopped(promise: Promise<GateResult>, controlle
   controller.abort()
   const result = await promise
   expect(result.aborted).toBe(true)
-  const stopDeadline = Date.now() + 8000
-  while (!procStopped(pid) && Date.now() < stopDeadline) {
-    await new Promise(resolve => setTimeout(resolve, 50))
-  }
-  expect(procStopped(pid)).toBe(true)
+  await expect.poll(() => procStopped(pid), { interval: 50, timeout: 8000 }).toBe(true)
 }
 
 
@@ -1359,13 +1355,9 @@ describe('fail-fast scheduling', () => {
       expect(result.status).toBe('failed')
       // The descendant enumeration signals the detached grandchild at the same
       // time as the group signal reaches the direct child; the direct child's
-      // own death closes the gate pipes, so poll for the grandchild to stop
-      // executing rather than asserting on a fixed instant.
-      const stopDeadline = Date.now() + 5000
-      while (!procStopped(pid!) && Date.now() < stopDeadline) {
-        await new Promise(resolve => setTimeout(resolve, 20))
-      }
-      expect(procStopped(pid!)).toBe(true)
+      // own death closes the gate pipes. Assert on the stop observation itself
+      // because the process table can change before the next read.
+      await expect.poll(() => procStopped(pid!), { interval: 20, timeout: 5000 }).toBe(true)
     } finally {
       // A failed wait or assertion must not leave the forever-looping detached
       // grandchild behind on the host: abort the gate and wait for the

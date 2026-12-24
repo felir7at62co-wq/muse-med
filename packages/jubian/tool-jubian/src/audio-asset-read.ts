@@ -90,6 +90,11 @@ export function readAudioAsset(data: unknown, scriptId: number, assetId?: number
   if (project !== scriptId || (assetId !== undefined && id !== assetId) || source.assetType !== 4) {
     fail('Audio asset identity, project or category mismatch')
   }
+  if (source.asset_id !== undefined && identity(source.asset_id) !== id
+    || source.script_id !== undefined && identity(source.script_id) !== project
+    || source.asset_type !== undefined && source.asset_type !== 4) {
+    fail('Contradictory audio asset identity, project or category')
+  }
   const name = optionalText(source.assetName) ?? optionalText(source.name)
   return { asset_id: id, script_id: project, asset_type: 4, name,
     url: optionalText(source.assetUrl) ?? optionalText(source.url), audio_duration: null,
@@ -101,10 +106,12 @@ export function readAudioAsset(data: unknown, scriptId: number, assetId?: number
  * @param client - Authenticated provider transport.
  * @param scriptId - Project that must own the asset.
  * @param assetId - Exact audio parent identity.
+ * @param signal - Optional foreground cancellation.
  * @returns The validated audio asset, or null when the provider states it is absent.
  */
-export async function getAudioAsset(client: JubianClient, scriptId: number, assetId: number): Promise<AudioAsset | null> {
-  const { data } = await client.request({ method: 'GET', path: `/aigc/asset/${assetId}` })
+export async function getAudioAsset(client: JubianClient, scriptId: number, assetId: number,
+  signal?: AbortSignal): Promise<AudioAsset | null> {
+  const { data } = await client.request({ method: 'GET', path: `/aigc/asset/${assetId}`, ...(signal === undefined ? {} : { signal }) })
   return data === null ? null : readAudioAsset(data, scriptId, assetId)
 }
 

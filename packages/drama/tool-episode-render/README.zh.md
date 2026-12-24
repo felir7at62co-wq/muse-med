@@ -25,6 +25,8 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+仿真人参考片交付时，Host 可将 `MUSE_REFERENCE_BODY_ONLY_PROJECT_ID` 设为绑定的项目号以省略片尾并保留声明水印。当前项目设置优先于保存的时间线标志。
+
 把插件作为短剧预设的一行挂载；基本方法需要工具注册表，以及 `PATH` 上的 `ffmpeg` 与 `ffprobe`。严格源片复验还需要当前 Host 的文件系统、沙箱策略和 Session 投影。复验服务缺失时，严格渲染报 `SOURCE_QA_HOST_UNAVAILABLE` 并停止，基本方法仍可使用。
 
 ```yaml
@@ -111,6 +113,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 | `resume` | 可选，完整单集 `render` | 复用与当前输入完全一致且已复核的成片，或在项目内发布新候选 |
 
 使用 `resume: true` 时，渲染会将所选视频、整集原声、时间线、原始 SRT、提供的混音与字幕计划、实际使用的音乐和片尾文件，以及生效设置绑定到请求 SHA-256。只有集数和输出路径均匹配的来源记录、且独立 `verify` 通过时，才会复用成片。复用或发布前还会核对派生显示字幕和字形报告的当前文件。已经占用但缺少匹配证据的路径会保留，另选新路径发布。重试时传入相同的请求 `output`，后续工序使用返回的 `output`。显式字幕叠加计划会重新解析，供草稿接续使用。
+
+已启用 `require_music_decision` 且有可核验画面时钟时，续跑渲染将偏短的单声道或双声道有符号 PCM WAV 配乐补静音至正文终点。短缺超过 500 毫秒或正文的 2% 时停止渲染。主音轨和源文件保持不变。
 
 使用工具实际返回的成片和草稿归档。上传目录仅含 `第<集>集.mp4`，回执保存在目录旁。集数、输入字节或既有归档冲突时保留已有文件。工具返回待验候选，供内容和剪映实机验收。
 
@@ -247,7 +251,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 严格项目的 `prepare.clips[]` 返回实际选片路径、SHA-256 和已知的分包号。沿该路径检查，在完整审看工具调用 `status` 时传入 `review_id` 和 `include_source_records: true`，可取得该选片已签发的 OCR 和审看引用。按覆盖选择文件，逐项登记实际可见文字的判定。
 
-缺少证据时，先对完整选源运行 `video_ocr`，使用 `frame_interval_seconds: 0.5`，必要时按 `next_start_seconds` 继续。较长源片将每次签发的文件按顺序放入 `ocr` 数组；相邻区间须无缺口地覆盖同一源片，每份文件均独立核验当前 Session 成功工具记录。文字判定使用从 0 开始的 `ocr_index`。缺少 `evidence_algorithm: decoded-pts-spatial-v2` 的旧 OCR 文件须重新扫描，源文件和 Session 数据不变。读回原始文字行和时段，再优先用完整伴随工具 `video_source_review`，仅在 `video_inspect` 已启用完整审看模式时使用它。执行 `scan`，通过 `timestamps_seconds` 补入相关OCR或处理区间中点。用 `next` 实际展示每张图片，再用 `observe` 记录实际内容。`ocr.path`、`ocr.sha256` 分别取自 `raw_json_path`、`raw_json_sha256`。审看路径、摘要、会话身份和审看身份分别取自 `observation_report`、`observation_report_sha256`、`observation_session_id`、`review_id`。保留工具原路径，包括嵌套项目外的会话缓存路径。将这些值写入 `reviews/ep<集号>-p<包号>.json` 的 `source_qa`；处理过画面时对原片重复执行。只为实际看过的非对白字写精确判定。随后重跑 `prepare`、带 `resume: true` 的正式 `render` 和 `stage_delivery`。这些证据操作沿用既有授权，无须再次确认。
+缺少证据时，先对完整选源运行 `video_ocr`，新短剧复验使用 `frame_interval_seconds: 0.25`，必要时按 `next_start_seconds` 继续。较长源片将每次签发的文件按顺序放入 `ocr` 数组；相邻区间须无缺口地覆盖同一源片，每份文件均独立核验当前 Session 成功工具记录。文字判定使用从 0 开始的 `ocr_index`。缺少 `evidence_algorithm: decoded-pts-spatial-v2` 的旧 OCR 文件须重新扫描，源文件和 Session 数据不变。读回原始文字行和时段，再优先用完整伴随工具 `video_source_review`，仅在 `video_inspect` 已启用完整审看模式时使用它。执行 `scan`，通过 `timestamps_seconds` 补入相关OCR或处理区间中点。用 `next` 实际展示每张图片，再用 `observe` 记录实际内容。`ocr.path`、`ocr.sha256` 分别取自 `raw_json_path`、`raw_json_sha256`。审看路径、摘要、会话身份和审看身份分别取自 `observation_report`、`observation_report_sha256`、`observation_session_id`、`review_id`。保留工具原路径，包括嵌套项目外的会话缓存路径。将这些值写入 `reviews/ep<集号>-p<包号>.json` 的 `source_qa`；处理过画面时对原片重复执行。对实际看过的文字写精确判定。选用清理后的片段时，原片已去除的对白可声明为 `burned_dialogue`，实际 OCR 解码帧和已观察画面须在声明的 `affected_intervals` 内。选用片段只可认可非对白文字和合规水印。既有间隔不超过 0.5 秒的兼容扫描仍可使用。随后重跑 `prepare`、带 `resume: true` 的正式 `render` 和 `stage_delivery`。这些证据操作沿用既有授权，无须再次确认。
 
 已完成的 native 和 PTC 证据可在同一真实会话重启后恢复。`SOURCE_QA_TOOL_PENDING` 表示成功的子工具结果仍待提交。结束当前 `run_code`，在后续独立工具调用中重试 `render` 或 `stage_delivery`，保留已完成的 OCR 和观察。待处理或未知证据不能标记完成。新会话重新采用来源时需自行完成免费扫描和观察；已归档且字节未变的交付可走 Host 只读回执检查。
 

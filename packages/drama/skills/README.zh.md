@@ -28,6 +28,10 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
+用户明确追加分集时，`episode_coverage.py <project> register-scope <IDs...> --project-id <ID>` 先核对项目及分集原文，在清单锁内追加分工。该命令不授予付费提交权限。
+
+Windows 正式交付已确认且没有复核提醒的归档成片时，同版可编辑草稿以剧名加“第N集”保存到剪映设置中的草稿库，继续引用项目留存的素材。组装不启动剪映，不覆盖同名稿。报告给出草稿库路径或未入库原因，不阻断 MP4 交付。
+
 生成、重绘主角或为主角换装前，加载[主角资产图技能](skills/protagonist-asset-sheet/SKILL.md)。它在服装与剧情状态版本间保持已通过的身份，生成和视觉审核仍遵循项目的仿真人或 3D 资产规范。这是技能工作流要求，不拦截收费工具调用。
 
 [剧变项目上传 Skill](skills/jubian-project-upload/SKILL.md) 通过原生工具引导用户授权的文档上传、稿件登记、手动项目创建和向独立本地项目目录的迁移，分别保留原文件、版权信息、稿件 ID 与制作项目 ID；结果未知时按原操作 key 对账。

@@ -72,7 +72,10 @@ def main() -> None:
                                   creationflags=NO_WINDOW)
             if proc.returncode:
                 raise RuntimeError(proc.stderr[-3000:] or proc.stdout[-3000:])
-            state["tasks"][episode] = {"status": "succeeded", "output": str(project / "exports" / f"{episode}.mp4")}
+            rendered = json.loads(proc.stdout)
+            state["tasks"][episode] = {"status": "succeeded", "delivery_status": rendered["delivery_status"],
+                                      "output": rendered["output"], "subtitle_sha256": rendered["subtitle_sha256"],
+                                      "timeline_sha256": rendered["timeline_sha256"]}
         except Exception as exc:
             state["tasks"][episode] = {"status": "failed", "error": str(exc)}
         state_path.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")

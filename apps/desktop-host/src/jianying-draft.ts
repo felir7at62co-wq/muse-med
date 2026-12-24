@@ -219,7 +219,10 @@ async function runDraftScript(subprocess: SubprocessRuntime, input: DraftInput, 
   let playback: RenderedDraftMix | undefined
   try {
     if (pair !== undefined && request !== undefined && requestCopy !== undefined && mixCopy !== undefined) {
-      await writeFile(requestCopy, request.bytes, { flag: 'wx', signal: combined })
+      const prepared = request.json.project === pair.project ? request.bytes
+        : Buffer.from(JSON.stringify({ ...request.json, project: pair.project }))
+      if (prepared.byteLength > config.maxInputBytes) throw new Error('Draft request exceeds the input limit')
+      await writeFile(requestCopy, prepared, { flag: 'wx', signal: combined })
       playback = await preparePairedDraftMix(subprocess, pair, mixCopy, {
         ffmpeg: config.ffmpegPath ?? process.env.DSH_FFMPEG_PATH ?? 'ffmpeg',
         ffprobe: config.ffprobePath ?? process.env.DSH_FFPROBE_PATH ?? 'ffprobe',

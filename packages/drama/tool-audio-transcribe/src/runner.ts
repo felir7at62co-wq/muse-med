@@ -4,8 +4,8 @@ import { spawn } from 'node:child_process'
 import { createReadStream } from 'node:fs'
 import { pipeline } from 'node:stream/promises'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chmod, link, lstat, mkdir, open, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
-import { basename, dirname, join, resolve } from 'node:path'
+import { chmod, link, lstat, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import {
   MUSE_ASR_SERVICES, MuseAsrError, parseMuseAsrCost, parseMuseAsrMetadata, parseMuseAsrTimeline, type MuseAsrCost, type MuseAsrMetadata,
   type MuseAsrJob, type MuseAsrPurpose, type MuseAsrQuota, type MuseAsrSegment, type MuseAsrServiceListing, type MuseAsrServiceVersion,
@@ -155,12 +155,39 @@ function uploadRetryBudget(pacing?: AudioUploadPacing): UploadRetryBudget {
   return { remainingMs: pacing?.retryBudgetMs ?? 0 }
 }
 
+function insideReference(root: string, path: string): boolean {
+  const distance = relative(root, path)
+  return distance !== '..' && !distance.startsWith('..' + sep) && !isAbsolute(distance)
+}
+
+async function checkUploadSource(receipt: Receipt, file: string, sha256: string, signal?: AbortSignal): Promise<void> {
+  const root = process.env.MUSE_REFERENCE_MEDIA_EGRESS_ROOT?.trim()
+  const held = process.env.MUSE_HELD_MEDIA_SHA256?.trim().toLowerCase()
+  if (!root && !held) return
+  const blocked = new Error('Cloud transcription blocked by local media policy; check source and staged audio')
+  if (root) {
+    if (!isAbsolute(root)) throw blocked
+    const canonicalRoot = await realpath(root).catch(() => { throw blocked })
+    for (const path of [receipt.source, file]) {
+      if (!isAbsolute(path) || insideReference(root, path)
+        || insideReference(canonicalRoot, await realpath(path).catch(() => { throw blocked }))) throw blocked
+    }
+  }
+  if (held) {
+    const hashes = held.split(/[\s,]+/)
+    if (hashes.some(hash => !/^[a-f0-9]{64}$/.test(hash)) || !receipt.sourceSha256
+      || hashes.includes(receipt.sourceSha256.toLowerCase()) || hashes.includes(sha256.toLowerCase())) throw blocked
+  }
+  if (await digest(file, signal) !== sha256) throw blocked
+}
+
 /**
  * Upload staged audio under its persisted ID, waiting out `upload_busy` and `request_rate` refusals within the call's budget.
  * The gateway refuses both before it records the ID, and every retry sends the same file, ID, digest, language, purpose and service.
  * @param account - Current Host account operations.
  * @param file - Staged audio named by the receipt.
  * @param id - Persisted idempotency ID.
+ * @param receipt - Source identity shared by every part and retry.
  * @param sha256 - Digest of the staged audio.
  * @param language - Provider recognition language from the receipt.
  * @param purpose - Receipt purpose; undefined keeps legacy routing.
@@ -170,10 +197,11 @@ function uploadRetryBudget(pacing?: AudioUploadPacing): UploadRetryBudget {
  * @returns The gateway job for the persisted ID; any other refusal, a missing or
  * non-integer delay, or a delay above the remaining budget rejects unchanged.
  */
-async function submitStaged(account: AudioAccount, file: string, id: string, sha256: string, language: 'zh' | 'auto',
+async function submitStaged(account: AudioAccount, receipt: Receipt, file: string, id: string, sha256: string, language: 'zh' | 'auto',
   purpose: MuseAsrPurpose | undefined, service: MuseAsrServiceVersion | undefined, budget: UploadRetryBudget,
   signal?: AbortSignal): Promise<MuseAsrJob> {
   while (true) {
+    await checkUploadSource(receipt, file, sha256, signal)
     try { return await account.submitAudio(file, id, sha256, language, purpose, signal, service) }
     catch (error) {
       const seconds = error instanceof MuseAsrError && (error.code === 'upload_busy' || error.code === 'request_rate') ? error.retryAfterSeconds : undefined
@@ -889,7 +917,7 @@ async function startReceipt(projectPath: string, inputPath: string, language: 'z
     await createReceipt(receiptPath, receipt, signal)
     persisted = true
     signal?.throwIfAborted()
-    const job = await submitStaged(account, mp3, id, receipt.sha256, language, receipt.purpose, receipt.service, budget, signal)
+    const job = await submitStaged(account, receipt, mp3, id, receipt.sha256, language, receipt.purpose, receipt.service, budget, signal)
     signal?.throwIfAborted()
     if (job.id !== id) throw new Error('Cloud transcription returned a different task ID')
     assertJobPurpose(job, receipt.purpose)
@@ -1143,7 +1171,7 @@ async function finishReceipt(
     if (!unaccepted) throw error
     if (!allowResumeUpload) return unacceptedResult(project, receiptFile, receipt)
     signal?.throwIfAborted()
-    job = await submitStaged(account, receipt.mp3, receipt.id, receipt.sha256, receipt.language, receipt.purpose, receipt.service,
+    job = await submitStaged(account, receipt, receipt.mp3, receipt.id, receipt.sha256, receipt.language, receipt.purpose, receipt.service,
       budget, signal)
     submitted = true
   }
@@ -1154,7 +1182,7 @@ async function finishReceipt(
   if (allowResumeUpload && !submitted && canResumeUpload(job) && ['preparing', 'failed'].includes(job.status)
     && await stat(receipt.mp3).then(() => true, () => false)) {
     signal?.throwIfAborted()
-    job = await submitStaged(account, receipt.mp3, receipt.id, receipt.sha256, receipt.language, receipt.purpose, receipt.service,
+    job = await submitStaged(account, receipt, receipt.mp3, receipt.id, receipt.sha256, receipt.language, receipt.purpose, receipt.service,
       budget, signal)
   }
   signal?.throwIfAborted()
@@ -1210,7 +1238,8 @@ async function startParts(project: string, source: string, sourceSha256: string,
     persisted = true
     for (const [index, part] of parts.entries()) {
       signal?.throwIfAborted()
-      const job = await submitStaged(account, part.mp3, part.id, part.sha256, language, part.purpose, receipt.service, budget, signal)
+      const job = await submitStaged(account, receipt, part.mp3, part.id, part.sha256,
+        language, part.purpose, receipt.service, budget, signal)
       signal?.throwIfAborted()
       if (job.id !== part.id) throw new Error('Cloud transcription returned a different part ID')
       assertJobPurpose(job, part.purpose)
@@ -1267,7 +1296,8 @@ async function finishParts(
         return unacceptedResult(project, receiptFile, receipt, part.id)
       }
       if (await digest(part.mp3, signal) !== part.sha256) throw new Error('Staged audio part changed')
-      job = await submitStaged(account, part.mp3, part.id, part.sha256, receipt.language, part.purpose, receipt.service, budget, signal)
+      job = await submitStaged(account, receipt, part.mp3, part.id, part.sha256,
+        receipt.language, part.purpose, receipt.service, budget, signal)
       submitted = true
     }
     signal?.throwIfAborted()
@@ -1276,7 +1306,8 @@ async function finishParts(
     assertJobService(job, part)
     if (allowResumeUpload && !submitted && canResumeUpload(job) && ['preparing', 'failed'].includes(job.status) && !part.retentionExpired) {
       if (await digest(part.mp3, signal) !== part.sha256) throw new Error('Staged audio part changed')
-      job = await submitStaged(account, part.mp3, part.id, part.sha256, receipt.language, part.purpose, receipt.service, budget, signal)
+      job = await submitStaged(account, receipt, part.mp3, part.id, part.sha256,
+        receipt.language, part.purpose, receipt.service, budget, signal)
     }
     signal?.throwIfAborted()
     if (job.id !== part.id) throw new Error('Cloud transcription returned a different part ID')

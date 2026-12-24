@@ -8,6 +8,7 @@ import os
 import re
 import sys
 import tempfile
+from contextlib import ExitStack
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -15,7 +16,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from docx import Document
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tweet-drama-core" / "scripts"))
-from episode_scope import is_episode_id, read_episode_manifest, resolve_episode_scope
+from episode_scope import episode_manifest_lock, is_episode_id, read_episode_manifest, resolve_episode_scope
 
 
 EPISODE_MANIFEST = "manifest.json"
@@ -396,6 +397,7 @@ class ScriptProcessor:
         saves preserve all other episode files and manifest rows. ``None`` keeps
         an existing declaration; it never removes scope or count metadata.
         """
+        locks = ExitStack()
         try:
             if analysis.errors:
                 raise ValueError("；".join(analysis.errors))
@@ -452,6 +454,10 @@ class ScriptProcessor:
                 raise ValueError("分析分集必须与 work_scope.episode_ids 完全一致")
 
             os.makedirs(episodes_dir, exist_ok=True)
+            locks.enter_context(episode_manifest_lock(Path(episodes_dir)))
+            current = read_episode_manifest(Path(manifest_path)) if os.path.exists(manifest_path) else {}
+            if current != previous:
+                raise ValueError("分集清单已由其他制作任务更新，请重新读取后保存")
             staged: Dict[str, str] = {}
             try:
                 for episode in analysis.episodes:
@@ -481,6 +487,8 @@ class ScriptProcessor:
             return SaveResult(True, len(analysis.episodes), manifest_path)
         except Exception as exc:
             return SaveResult(False, error=str(exc))
+        finally:
+            locks.close()
 
     def process(
         self,

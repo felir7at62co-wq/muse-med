@@ -36,6 +36,20 @@ Readiness has one monotonic 120-second budget covering probe startup, response h
 
 A successful receipt records observed `publishedBindings`, `networkModes` and `transcriberRuntime`. The `profiles` field is removed because running containers do not establish which Compose profile flags started them; `images` identifies the observed services. Check the exit status and a fresh `verifiedAt` when using a receipt. Failed verification does not replace an earlier receipt.
 
+## Browser disk limits
+
+When browser disk reads compete with the Muse account gateway, set `DTK_BROWSER_BLOCK_DEVICE` to the absolute path of the host block device that serves the browser container's reads. The wrapper then adds [the browser override](compose.browser-io.yml). It caps physical reads at 32 MiB/s and 250 read IOPS on that device and limits the browser to one concurrent identity mint. Without the variable, the wrapper uses the original deployment configuration.
+
+Replace `/dev/vda` with the device verified on the deployment host. Use `config --quiet` to validate without printing the resolved private environment. Recreate only `browser-rpc` once its active requests can be interrupted.
+
+```sh
+export DTK_BROWSER_BLOCK_DEVICE=/dev/vda
+sh compose.sh config --quiet
+sh compose.sh up -d --no-deps --no-build --pull never --wait --wait-timeout 180 browser-rpc
+```
+
+Use the same variable for later Compose deployments. Verify the browser container is healthy, run one authorized download, and monitor disk latency and the Muse login endpoint before increasing traffic.
+
 ## Patched API image
 
 The API, worker and migration services run `muse-dtk-app:5.1.10`: the pinned API image with [patches](patches) applied to its Python package. [dtk-douyin-search.patch](patches/dtk-douyin-search.patch) adds Douyin post and account search, which Douyin answers to a signed-in identity only, with replay fixtures redacted from replies captured on 2026-11-15. `sh build-patched.sh` applies every patch to a copy of the pinned source, builds the image from [Dockerfile.patched](Dockerfile.patched), and labels it `com.muse.dtk.patches.sha256`; the upstream revision and version labels stay unchanged, so verification still checks the pin. Set `DTK_IMAGE=muse-dtk-app` in `/etc/muse/dtk.env`, then recreate only the application services:

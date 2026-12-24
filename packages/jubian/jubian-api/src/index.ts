@@ -24,6 +24,9 @@ export type { FolderNode } from './folder.ts'
 export { RESOLUTION_ORDER, VIDEO_TASK_TYPES, needsUpscale, readSubtaskPage, readTaskList, readTaskPage, readVideoFailure,
   resolutionRank } from './video.ts'
 export type { SubtitleBox, VideoSubtask, VideoTask, VideoVersionRecord } from './video.ts'
+export { episodeNumber } from './episode-number.ts'
+export { isManuscriptEpisodeHeading, manuscriptEpisodeIndex } from './manuscript-index.ts'
+export type { ManuscriptMaterialEpisode, ManuscriptMaterialEpisodeIndex, ManuscriptMaterialRange } from './manuscript-index.ts'
 export { readStoryboard, withGenerationDisabled, withGenerationEnabled } from './storyboard.ts'
 export type { StoryboardView } from './storyboard.ts'
 export { buildImageRequest, imageCandidates, readImageDisplayPrice, requestedImageStyle, resolveImageModel, resolveImageStyle,
@@ -52,7 +55,7 @@ export { FAILED_STATUSES, MARKER_LABEL_MAX_CHARS, NATIVE_MODEL_FIELDS, SUCCESS_S
   normalizedPrompt, promptMarkerOccurrences, promptMarkers, readBackIdentity,
   responseRecords, resolveVideoModel, seedanceVideoVersion, validateVideoDuration, stableJson, stableSha256, storyboardMaterials,
   subjectIdentitySignature, submissionSemantics, taskIdOf, taskSemanticFields, taskStatusOf,
-  terminalOutcome, validateNativeVideoPreview, validatedVideoMaterials, wireText } from './native.ts'
+  terminalOutcome, validateNativeVideoPreview, validatedVideoMaterials, videoDurationRange, wireText } from './native.ts'
 export type { HydratedTask, NativeClaim, NativeClaimExpectation, NativeEpisodeScope, NativeOrderedAsset, NativePreviewInput,
   NativeVideoPreview, PromptMarker, SeedanceVideoModel, SubjectIdentityItem } from './native.ts'
 export { encodeVoiceSlot, readVoiceSlot } from './voice-slot.ts'

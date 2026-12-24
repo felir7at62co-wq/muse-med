@@ -22,6 +22,8 @@ Host 工具 `audio_transcribe` 通过已登录的 Muse 账号，把本地音频�
 <a id="use-this-package"></a>
 ## 使用本包
 
+每次上传或补传前，Host 会按已设置的 `MUSE_REFERENCE_MEDIA_EGRESS_ROOT` 目录及 `MUSE_HELD_MEDIA_SHA256` 清单核对原文件与暂存音频。任一限制生效时，还会比对暂存字节和收据摘要。用 `inspect` 可只查原任务而不上传。
+
 桌面在标准、PTC、创造、编辑与短剧模式中装载此工具，极简模式除外。开始前须登录 Muse 账号，云端网关还须单独启用转写。模型不能提供服务商凭据。
 
 ```json

@@ -2,7 +2,7 @@
 import { constants, type BigIntStats } from 'node:fs'
 import { lstat, open } from 'node:fs/promises'
 import type { FileHandle } from 'node:fs/promises'
-import { readEpisodeDigest } from './episode-digest.ts'
+import { openEpisodeInput, readEpisodeDigest } from './episode-digest.ts'
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type {} from '@deepseek-ai/cordis'
@@ -241,11 +241,12 @@ export async function readEpisodeBytes(path: string, maxBytes: number, signal?: 
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT') return undefined
     throw error
   }
-  if (!before.isFile() || before.size > maxBytes) throw new Error('Episode journal must be a bounded regular file')
+  const sizeLimit = BigInt(maxBytes)
+  if (!before.isFile() || before.size > sizeLimit) throw new Error('Episode journal must be a bounded regular file')
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
   try {
     const opened = await file.stat({ bigint: true })
-    if (!opened.isFile() || opened.size > maxBytes) {
+    if (!opened.isFile() || opened.size > sizeLimit) {
       throw new Error('Episode journal changed while opening')
     }
     if (opened.dev !== before.dev || opened.ino !== before.ino) throw new EpisodeJournalReplacementError()
@@ -301,6 +302,11 @@ export interface EpisodeFileVersion {
   readonly ctimeMs: number
 }
 
+function sameFileVersion(left: BigIntStats, right: BigIntStats): boolean {
+  return left.dev === right.dev && left.ino === right.ino && left.size === right.size
+    && left.mtimeNs === right.mtimeNs && left.ctimeNs === right.ctimeNs
+}
+
 /**
  * Hash a local regular file through one descriptor and reject concurrent replacement or mutation.
  * @param path - Canonical local file owned by the caller.
@@ -308,26 +314,22 @@ export interface EpisodeFileVersion {
  * @returns Exact SHA, byte count and current file version, without the provider download ceiling.
  */
 export async function hashEpisodeFile(path: string, signal: AbortSignal): Promise<EpisodeFileVersion> {
-  signal.throwIfAborted()
-  const before = await lstat(path)
-  if (!before.isFile()) throw new Error('Episode input must be a regular file')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const { file, before } = await openEpisodeInput(path, signal)
   try {
-    const opened = await file.stat()
-    if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) {
+    const opened = await file.stat({ bigint: true })
+    if (!opened.isFile() || !sameFileVersion(before, opened)) {
       throw new Error('Episode input changed while opening')
     }
+    // Keep the established numeric receipt, including Node's fractional millisecond timestamps.
+    const receipt = await file.stat()
     const { sha256, bytes } = await readEpisodeDigest(file, signal)
-    const after = await file.stat(), current = await lstat(path)
-    if (!current.isFile() || current.dev !== opened.dev || current.ino !== opened.ino
-      || bytes !== opened.size || after.size !== opened.size || current.size !== opened.size
-      || after.mtimeMs !== opened.mtimeMs || current.mtimeMs !== opened.mtimeMs
-      || after.ctimeMs !== opened.ctimeMs || current.ctimeMs !== opened.ctimeMs) {
+    const after = await file.stat({ bigint: true }), current = await lstat(path, { bigint: true })
+    if (!current.isFile() || BigInt(bytes) !== opened.size || !sameFileVersion(after, opened) || !sameFileVersion(current, opened)) {
       throw new Error('Episode input changed during hashing')
     }
     signal.throwIfAborted()
     return { path, sha256, bytes,
-      dev: current.dev, ino: current.ino, mtimeMs: current.mtimeMs, ctimeMs: current.ctimeMs }
+      dev: receipt.dev, ino: receipt.ino, mtimeMs: receipt.mtimeMs, ctimeMs: receipt.ctimeMs }
   } finally { await file.close() }
 }
 

@@ -54,6 +54,44 @@ function watermark(f: Fixture) {
     kind: 'disclosure_watermark', reason: '观察到右下角AI标识', observation_frame_ids: ['F00001'] }]
 }
 
+function observedText(source: Fixture['selected'], content: string, kind: string) {
+  const frame = source.ocr.frames[5]!
+  frame.lines = [sourceQaOcrLine(content)]
+  source.ocr.text_status = 'candidate_text_detected'
+  source.ocr.segments = [{ text: content, start_seconds: 2.5, end_seconds: 3, evidence_frame_ids: [frame.id] }]
+  source.declaration.text_decisions = [{ segment_index: 0, text: content, start_seconds: 2.5, end_seconds: 3,
+    kind, reason: '实看本段文字并核对画面外观与对白', observation_frame_ids: ['F00001'] }]
+}
+
+it('retains original short burned dialogue as evidence and preserves narrative phone text in the cleaned clip', async () => {
+  const f = await fixture(true), original = f.original!
+  observedText(original, '幼幼', 'burned_dialogue')
+  observedText(f.selected, '确认付款', 'non_dialogue_text')
+  await Promise.all([original.save(), f.selected.save()])
+  await expect(verifySourceQa(f.input)).resolves.toMatchObject({ files: { length: 6 } })
+})
+
+it('never accepts a burned-dialogue declaration on the actual selected clip', async () => {
+  const f = await fixture(true)
+  observedText(f.selected, '结果出来了', 'burned_dialogue')
+  await f.selected.save()
+  await expect(verifySourceQa(f.input)).rejects.toThrow('没有精确对应允许的OCR时段')
+})
+
+it.each(['earlier decoded frame', 'unrecognized frame ID', 'empty frame IDs', 'missing frame IDs', 'observation outside cleanup'] as const)
+('rejects original dialogue not tied to real cleanup evidence: %s', async (reason) => {
+  const f = await fixture(true), original = f.original!
+  observedText(original, '幼幼', 'burned_dialogue')
+  if (reason === 'earlier decoded frame') original.ocr.frames[5]!.timestamp_seconds = 1.99
+  if (reason === 'unrecognized frame ID') original.ocr.segments[0]!.evidence_frame_ids = ['not-from-this-scan']
+  if (reason === 'empty frame IDs') original.ocr.segments[0]!.evidence_frame_ids = []
+  if (reason === 'missing frame IDs') Reflect.deleteProperty(original.ocr.segments[0]!, 'evidence_frame_ids')
+  if (reason === 'observation outside cleanup') f.qa.affected_intervals[0]!.end_seconds = 2.49
+  await original.save()
+  await expect(verifySourceQa(f.input)).rejects.toThrow(reason === 'observation outside cleanup'
+    ? '文字时段没有对应的已观察画面' : '原片烧录对白的识别帧超出去字幕时段')
+})
+
 const scanCases: [string, (f: Fixture) => void, RegExp][] = [
   ['non-array frames', (f) => { Reflect.set(f.selected.ocr, 'frames', {}) }, /OCR原帧不是/u],
   ['non-record frame', (f) => { Reflect.set(f.selected.ocr, 'frames', [null]) }, /OCR原帧不是/u],

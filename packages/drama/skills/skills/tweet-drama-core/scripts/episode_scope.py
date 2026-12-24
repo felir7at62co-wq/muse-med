@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 
 def is_episode_id(value: Any) -> bool:
@@ -59,3 +61,24 @@ def read_episode_manifest(path: Path) -> Any:
         return result
 
     return json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_object)
+
+
+@contextmanager
+def episode_manifest_lock(directory: Path) -> Iterator[None]:
+    """Serialize manifest writers across atomic replacements; the OS releases the lock on exit."""
+    path = directory / ".episode-manifest.lock"
+    if path.is_symlink():
+        raise ValueError("分集清单锁不能是符号链接")
+    with path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+            if not os.fstat(handle.fileno()).st_size:
+                handle.write(b"\0")
+                handle.flush()
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX)
+        # Closing this stable handle releases the byte-range lock or flock.
+        yield

@@ -17,6 +17,7 @@ vi.mock('node:child_process', async original => ({ ...await original<typeof impo
 const lock = validateBytevc2RuntimeLock(JSON.parse(await readFile(new URL('../scripts/bytevc2-runtime.lock.json', import.meta.url), 'utf8')))
 const roots: string[] = []
 afterEach(async () => {
+  vi.unstubAllGlobals()
   smoke.mockClear()
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
@@ -62,10 +63,13 @@ async function fixture(target: Bytevc2Target = 'mac-arm64', omit?: string, wrong
 }
 
 it('pins one release and its matching Librempeg source for every Desktop target', () => {
-  expect(lock.release).toBe('8.5')
+  expect(lock.release).toBe('9.0')
   expect(lock.helperRevision).toBe('cb1f8f3eef84999e61b27e2d44664858179bc240')
-  expect(lock.targets['mac-arm64'].archive.sha256).toBe('df90b0632fd147505cd7120b50f1ed4760d4b6dc630d1af8988be6c98bfd3958')
-  expect(lock.targets['mac-x64'].source.sha256).toBe(lock.targets['mac-arm64'].source.sha256)
+  expect(lock.targets['mac-arm64'].archive.sha256).toBe('d78c021374aa20ced97e93eed9acb4ef76b182d1c7261068cc0c5c69c5d5eb4b')
+  expect(lock.targets['mac-x64'].archive.sha256).toBe('50b55442b233b14b95533baba55f280052962ad6aafdf1b113f60e0c6d7439fd')
+  expect(lock.targets['win-x64'].archive.sha256).toBe('60e09a0925df8d4528c981f129bf000884dd3207ebe64feea3ff002e30e677c3')
+  expect(lock.targets['mac-arm64'].source).toEqual(lock.targets['win-x64'].source)
+  expect(lock.targets['mac-x64'].source).toEqual(lock.targets['win-x64'].source)
   for (const bad of [{ ...lock, release: 'latest' }, { ...lock, targets: {} },
     { ...lock, targets: { ...lock.targets, 'win-x64': { ...lock.targets['win-x64'],
       source: { ...lock.targets['win-x64'].source, url: 'https://example.com/source.tar.gz' } } } }]) {
@@ -80,6 +84,38 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares only the %s help
   const source = options.lock.targets[target].source
   expect(await readFile(join(options.output, source.filename))).toEqual(await readFile(join(options.releaseCache, source.filename)))
   await expect(prepareBytevc2Runtime(options)).resolves.toBe(options.output)
+})
+
+it.each([404, 410])('only retries a removed upstream release with an independently pinned decoder (%i)', async (status) => {
+  const options = await fixture()
+  await rm(join(options.releaseCache, options.lock.targets[options.target].archive.filename))
+  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status })).mockResolvedValueOnce(new Response('bad bytes'))
+  vi.stubGlobal('fetch', request)
+  await expect(prepareBytevc2Runtime(options)).rejects.toThrow('media size mismatch: muse-med-1.3.8-win-x64.exe')
+  expect(request).toHaveBeenCalledTimes(2)
+  expect(request.mock.calls[1]?.[0]).toBe('https://muse.tos-cn-beijing.volces.com/releases/1.3.8/win-x64/muse-med-1.3.8-win-x64.exe')
+  expect(smoke).not.toHaveBeenCalled()
+})
+
+it.each([403, 503])('keeps original failure for HTTP %i and never substitutes another source', async (status) => {
+  const options = await fixture()
+  await rm(join(options.releaseCache, options.lock.targets[options.target].source.filename))
+  const request = vi.fn().mockResolvedValue(new Response(null, { status }))
+  vi.stubGlobal('fetch', request)
+  await expect(prepareBytevc2Runtime(options)).rejects.toThrow(`HTTP ${status}`)
+  expect(request).toHaveBeenCalledTimes(1)
+  expect(smoke).not.toHaveBeenCalled()
+})
+
+it('does not hide a changed cached source behind a recovery payload', async () => {
+  const options = await fixture()
+  await writeFile(join(options.releaseCache, options.lock.targets[options.target].source.filename), 'bad')
+  await writeFile(join(options.releaseCache, 'muse-bytevc2-v9.0-mac-arm64.zip'), 'bad')
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  await expect(prepareBytevc2Runtime(options)).rejects.toThrow('media size mismatch: librempeg-')
+  expect(request).not.toHaveBeenCalled()
+  expect(smoke).not.toHaveBeenCalled()
 })
 
 it.each(['win-x64', 'mac-arm64'] as const)('prepares a fresh %s output from restored locked inputs while upstream is offline', async (target) => {

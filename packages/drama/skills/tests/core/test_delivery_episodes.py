@@ -64,11 +64,69 @@ class DeliveryEpisodeTests(unittest.TestCase):
     def rewrite_reviews(self, films):
         (self.config / 'film-reviews.json').write_text(json.dumps({'films': films}), encoding='utf-8')
 
-    def assemble(self, episode):
+    def test_editor_draft_after_delivery(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        library = Path(temporary.name).resolve()
+        local = self.project / "app"
+        settings = "app/JianyingPro/User Data/Config/globalSetting"
+        self.write(settings, f"[General]\ncurrentCustomDraftPath={library.as_posix()}\n".encode())
+        self.assertEqual(self.delivery.editor_library(local), library)
+        self.write("project_config.json", json.dumps({"project_bible": {"title": "裴总，你女儿长了乌鸦嘴"}}).encode())
+        master = self.write("ep01/01_可交付视频/第01集.mp4", self.masters[1].read_bytes())
+        digest = hashlib.sha256(master.read_bytes()).hexdigest()
+        draft = self.project / "ep01/02_剪映草稿/candidate"
+        draft.mkdir(parents=True)
+        files = []
+        for name in ("draft_meta_info.json", "draft_content.json"):
+            (draft / name).write_bytes(b"{}")
+            files.append({"path": name, "sha256": hashlib.sha256(b"{}").hexdigest()})
+        media = self.write("ep01/clip.mp4", b"clip")
+        proof = json.dumps({"episode": "01", "files": files, "materials": [{"path": str(media)}]}).encode()
+        (draft / "muse-episode-source.json").write_bytes(proof)
+        receipt = {"version": 1, "status": "candidate", "episode": "01", "video": str(master), "draft": str(draft),
+                   "sha256": digest, "draft_source_sha256": hashlib.sha256(proof).hexdigest()}
+        self.write("ep01/成片与草稿回执.json", json.dumps(receipt).encode())
+        mapping = self.config / "confirmed-films.json"
+        mapping.write_text(json.dumps({"films": {"01": str(master)}}), encoding="utf-8")
+        with patch.object(sys, "platform", "win32"), patch.object(self.delivery, "editor_library", return_value=library):
+            self.write("ep01/成片与草稿回执.json", json.dumps({
+                **receipt, "speech_pending": ["待核对字幕"],
+            }).encode())
+            report = self.assemble(1, local)
+            self.assertIn("待人工复核", report["editor_draft_warning"])
+            self.assertIn("待核对字幕", str(report["review"]["reminders"]))
+            self.assertEqual(report["film"]["sha256"], digest)
+            self.assertEqual((self.project / "delivery/00成片/01.mp4").read_bytes(), master.read_bytes())
+            self.assertFalse(list(library.iterdir()))
+            self.write("ep01/成片与草稿回执.json", json.dumps(receipt).encode())
+            (draft / "draft_content.json").write_bytes(b"changed")
+            self.assertIn("归档后草稿已变化", self.assemble(1, local)["editor_draft_warning"])
+            self.assertFalse(list(library.iterdir()))
+            (draft / "draft_content.json").write_bytes(b"{}")
+            report = self.assemble(1, local)
+            target = library / "裴总，你女儿长了乌鸦嘴第1集"
+            self.assertEqual(report["editor_draft"], str(target))
+            meta = json.loads((target / "draft_meta_info.json").read_bytes())
+            self.assertEqual(meta["draft_name"], target.name)
+            self.assertEqual(Path(meta["draft_fold_path"]), target)
+            self.assertEqual((draft / "draft_meta_info.json").read_bytes(), b"{}")
+            content = target / "draft_content.json"
+            content.write_bytes(b"manual edit")
+            self.assertEqual(self.assemble(1, local)["editor_draft"], str(target))
+            self.assertEqual(list(library.iterdir()), [target])
+            (target / ".muse-delivery.json").unlink()
+            self.assertIn("未覆盖", self.assemble(1, local)["editor_draft_warning"])
+            self.assertEqual(content.read_bytes(), b"manual edit")
+            media.unlink()
+            self.assertIn("素材", self.assemble(1, local)["editor_draft_warning"])
+            self.assertTrue((self.project / "delivery/00成片/01.mp4").is_file())
+
+    def assemble(self, episode, local=None):
         argv = ['assemble_delivery.py', '--project', str(self.project), '--episode', str(episode)]
         output = io.StringIO()
         with patch.object(sys, 'argv', argv), \
-                patch.dict(os.environ, {}, clear=True), \
+                patch.dict(os.environ, {"LOCALAPPDATA": str(local)} if local else {}, clear=True), \
                 patch.object(self.delivery, 'find_ffprobe', return_value=None), \
                 contextlib.redirect_stdout(output), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(self.delivery.main(), 0)
@@ -103,6 +161,53 @@ class DeliveryEpisodeTests(unittest.TestCase):
     def films(self):
         return {path.name: path.read_bytes()
                 for path in (self.project / 'delivery/00成片').iterdir()}
+
+    def test_partial_copy_leaves_existing_delivered_film_intact(self):
+        self.assemble(14)
+        old = self.films()['14.mp4']
+        copy = self.delivery.shutil.copy2
+
+        def partial_copy(source, destination):
+            if Path(source) != self.masters[14]:
+                return copy(source, destination)
+            Path(destination).write_bytes(b'partial copy')
+            raise OSError('simulated interrupted write')
+
+        with patch.object(self.delivery.shutil, 'copy2', side_effect=partial_copy):
+            self.assertIn('simulated interrupted write', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': old})
+        self.assertEqual(list((self.project / 'delivery').glob('.muse-publish-*')), [])
+
+    def test_old_writer_cannot_overwrite_an_episode_after_approval_changes(self):
+        self.assemble(14)
+        old = self.films()['14.mp4']
+        replacement = self.write('export/14-fix.mp4', b'new reviewed version')
+        copy = self.delivery.shutil.copy2
+        approval = self.config / 'confirmed-films.json'
+        new_entry = {'source': 'export/14-fix.mp4', 'sha256': hashlib.sha256(replacement.read_bytes()).hexdigest()}
+
+        def change_after_copy(source, destination):
+            result = copy(source, destination)
+            if Path(source) == self.masters[14]:
+                approval.write_text(json.dumps({'films': {'14': new_entry}}), encoding='utf-8')
+            return result
+
+        with patch.object(self.delivery.shutil, 'copy2', side_effect=change_after_copy):
+            self.assertIn('确认映射已更新', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': old})
+        report = self.assemble(14)
+        self.assertEqual(report['film']['sha256'], new_entry['sha256'])
+        self.assertEqual(self.films(), {'14.mp4': replacement.read_bytes()})
+
+    def test_rejects_new_bytes_at_a_previously_approved_path(self):
+        accepted_hash = self.assemble(14)['film']['sha256']
+        old = self.films()['14.mp4']
+        approval = self.config / 'confirmed-films.json'
+        approval.write_text(json.dumps({'films': {'14': {'source': 'export/14.mp4', 'sha256': accepted_hash}}}),
+                            encoding='utf-8')
+        self.masters[14].write_bytes(b'unreviewed render at the same path')
+        self.assertIn('确认的 SHA-256 不符', self.assemble_failure(14))
+        self.assertEqual(self.films(), {'14.mp4': old})
 
     def test_a_confirmed_version_with_pending_review_is_assembled_with_a_reminder(self):
         digest = self.review_entry(14)["sha256"]

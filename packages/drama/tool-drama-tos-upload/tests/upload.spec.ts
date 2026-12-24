@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { executeUpload, publicUrl, resolveUpload, type FileKind, type Platform, type RemoteObject, type TosUploadClient, type UploadLimits, type UploadLocation, type UploadRequest } from '../src/upload.ts'
 
 const LOCATION: UploadLocation = {
@@ -67,6 +67,34 @@ class FakeBucket implements TosUploadClient {
 }
 
 describe('resolveUpload', () => {
+  it('checks mixed sets before contact and rechecks reviewed bytes before transport', async () => {
+    const own = await file('own.mp4', 'own')
+    const copy = await file('renamed.mp4', 'held')
+    const bucket = new FakeBucket()
+    const planFor = (paths: string[]) => resolveUpload(request({
+      files: paths.map(path => ({ path, kind: 'video' as const })),
+    }), LOCATION, LIMITS, NOW, signal())
+    const mixed = await planFor([own, copy])
+    try {
+      vi.stubEnv('MUSE_HELD_MEDIA_SHA256', sha256('held').toUpperCase())
+      await expect(planFor([own, copy])).rejects.toThrow('未上传')
+      await expect(executeUpload(mixed, bucket, LOCATION, NOW, signal())).rejects.toThrow('未上传')
+      vi.stubEnv('MUSE_HELD_MEDIA_SHA256', undefined)
+      vi.stubEnv('MUSE_APPROVED_TOS_SHA256', sha256('own') + ',invalid')
+      await expect(planFor([own])).rejects.toThrow('未上传')
+      vi.stubEnv('MUSE_APPROVED_TOS_SHA256', sha256('own'))
+      await expect(planFor([copy])).rejects.toThrow('未上传')
+      expect(bucket.calls).toEqual([])
+      const plan = await planFor([own])
+      await writeFile(own, 'mix')
+      await expect(executeUpload(plan, bucket, LOCATION, NOW, signal())).rejects.toThrow('发生变化')
+      expect(bucket.objects.size).toBe(0)
+      await writeFile(own, 'own')
+      await executeUpload(plan, bucket, LOCATION, NOW, signal())
+      expect(bucket.objects.size).toBe(2)
+    } finally { vi.unstubAllEnvs() }
+  })
+
   it('plans dated keys, hashes local bytes and uses today in the configured time zone', async () => {
     const video = await file('001.mp4', 'video-1')
     const script = await file('剧本.docx', 'docx')

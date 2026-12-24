@@ -8,7 +8,7 @@ import { createUserMessage, ReasoningEffortId, resolveRetryPolicy } from '@deeps
 import { createScope, scopeTarget } from '@deepseek-ai/dsh-scope'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { MuseModels } from '../src/models.ts'
+import { MuseModels, type MuseModelsOptions } from '../src/models.ts'
 import * as sessionStorage from '../src/session.ts'
 import { writeMuseSession } from '../src/session.ts'
 import { oldSessionFixture, waitForIdle } from './model-routing-fixture.ts'
@@ -53,6 +53,8 @@ async function harness(script: SupplierScript, options: {
   hiddenProviderIds?: readonly string[]
   providers?: CatalogProvider[]
   retryBeforeModels?: boolean
+  modelRetryPolicy?: MuseModelsOptions['modelRetryPolicy']
+  modelStreamIdleTimeoutMs?: number
 } = {}): Promise<{ ctx: Context; agent: Agent; models: MuseModels; server: Awaited<ReturnType<typeof mockServer>>; root: string }> {
   const root = await mkdtemp(join(tmpdir(), 'muse-model-failover-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
@@ -67,6 +69,8 @@ async function harness(script: SupplierScript, options: {
     baseUrl: server.url,
     sessionFile: join(root, 'session.json'),
     requestTimeoutMs: 1_000,
+    ...(options.modelStreamIdleTimeoutMs === undefined ? {} : { modelStreamIdleTimeoutMs: options.modelStreamIdleTimeoutMs }),
+    ...(options.modelRetryPolicy === undefined ? {} : { modelRetryPolicy: options.modelRetryPolicy }),
     ...(options.hiddenProviderIds === undefined ? {} : { hiddenProviderIds: options.hiddenProviderIds }),
     fetcher: async () => Response.json({ providers: options.providers ?? catalog.providers }),
   })

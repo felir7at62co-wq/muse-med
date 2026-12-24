@@ -638,6 +638,35 @@ it.each(['journal', 'input'] as const)('refuses a real %s replacement between ls
   await expect(kind === 'journal' ? readEpisodeRecord(target, 16384) : f.job.admit(f.admission)).rejects.toThrow('changed while opening')
 })
 
+it.each(['journal', 'input'] as const)('distinguishes %s file IDs that round to the same number', async (kind) => {
+  const f = await fixture(), target = kind === 'journal' ? join(f.root, 'record.json') : f.input
+  if (kind === 'journal') await writeFile(target, '{}')
+  const inspectedId = 1n << 54n, openedId = inspectedId + 1n
+  expect(Number(inspectedId)).toBe(Number(openedId))
+  const lstat = files.lstat, open = files.open
+  const inspect = vi.spyOn(files, 'lstat').mockImplementation(async (...args) => {
+    const stats = await lstat(...args)
+    if (args[0] === target) Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? inspectedId : Number(inspectedId) })
+    return stats
+  })
+  const openTarget = vi.spyOn(files, 'open').mockImplementation(async (...args) => {
+    const file = await open(...args)
+    if (args[0] === target) {
+      const stat = file.stat.bind(file)
+      vi.spyOn(file, 'stat').mockImplementation(async (...options) => {
+        const stats = await stat(...options)
+        Object.defineProperty(stats, 'ino', { value: typeof stats.ino === 'bigint' ? openedId : Number(openedId) })
+        return stats
+      })
+    }
+    return file
+  })
+  try {
+    await expect(kind === 'journal' ? readEpisodeRecord(target, 16384) : f.job.admit(f.admission)).rejects.toThrow('changed while opening')
+    expect(await f.job.read()).toBeUndefined()
+  } finally { openTarget.mockRestore(); inspect.mockRestore() }
+})
+
 it.each(['journal', 'input'] as const)('refuses a real %s mutation between reading and final descriptor stat', async (kind) => {
   const f = await fixture(), target = kind === 'journal' ? join(f.root, 'record.json') : f.input
   if (kind === 'journal') await writeFile(target, '{}')

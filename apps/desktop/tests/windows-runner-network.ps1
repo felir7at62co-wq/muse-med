@@ -48,20 +48,25 @@ server.listen(0, '127.0.0.1', () => fs.writeFileSync(path.join(root, 'port'), St
     $parsed = Read-RunnerNetwork $root
     Set-RunnerNetwork $parsed
     Wait-RunnerNetwork $parsed
+    $requests = Join-Path $root 'requests'
+    function Get-FixtureRequestCount { @(Get-Content -LiteralPath $requests).Count }
     if ($env:NODE_USE_ENV_PROXY -ne '1' -or $env:HTTP_PROXY -ne $config.proxyUrl -or $env:HTTPS_PROXY -ne $config.proxyUrl) { throw 'Proxy environment was not applied.' }
     # Full startup requires the operator's installed packaging toolchain and persistent PATH.
     if ($CheckStartup) {
+        $beforeStartup = Get-FixtureRequestCount
         $output = & (Join-Path $PSHOME 'pwsh.exe') -NoProfile -File (Join-Path $PSScriptRoot '../scripts/start-windows-packaging-runner.ps1') -RunnerRoot $root -ConfigRoot $root -CheckOnly 2>&1 | Out-String
         if ($LASTEXITCODE -ne 0 -or -not $output.Contains('Runner network dependency ready')) { throw "Startup integration failed: $output" }
-        if ((Get-Content (Join-Path $root 'requests')).Count -ne 2) { throw 'Startup did not reach the configured proxy.' }
+        $startupRequests = (Get-FixtureRequestCount) - $beforeStartup
+        if ($startupRequests -lt 1 -or $startupRequests -gt $config.attempts) { throw 'Startup did not reach the configured proxy within its budget.' }
         Clear-Content (Join-Path $root 'requests')
         Wait-RunnerNetwork $parsed
     }
     $config.probeUrl = 'http://runner-probe.invalid/fail'
+    $beforeFailure = Get-FixtureRequestCount
     Write-Config
     $failed = $false
     try { Wait-RunnerNetwork (Read-RunnerNetwork $root) } catch { $failed = $_.Exception.Message.StartsWith('Runner network dependency unavailable;') }
-    if (-not $failed -or (Get-Content (Join-Path $root 'requests')).Count -ne 3) { throw 'Failed readiness did not stop at its budget.' }
+    if (-not $failed -or (Get-FixtureRequestCount) - $beforeFailure -ne $config.attempts) { throw 'Failed readiness did not stop at its budget.' }
     $config.serviceName = 'fixture-service'
     $config.probeUrl = 'http://runner-probe.invalid/ready'
     $script:serviceChecks = 0
@@ -70,27 +75,32 @@ server.listen(0, '127.0.0.1', () => fs.writeFileSync(path.join(root, 'port'), St
         $script:serviceChecks++
         [pscustomobject]@{ Status = if ($script:serviceChecks -eq 1) { 'Stopped' } else { 'Running' } }
     }
+    $beforeService = Get-FixtureRequestCount
     try {
         Wait-RunnerNetwork $config
-        if ($script:serviceChecks -ne 2 -or (Get-Content (Join-Path $root 'requests')).Count -ne 4) { throw 'Service readiness did not contain probes.' }
+        if ($script:serviceChecks -ne 2 -or (Get-FixtureRequestCount) - $beforeService -ne 1) { throw 'Service readiness did not contain probes.' }
+        $beforeMissingService = Get-FixtureRequestCount
         function Get-Service { throw 'fake-secret' }
         $failure = $null
         try { Wait-RunnerNetwork $config } catch { $failure = $_ }
-        if (-not $failure -or $failure.ToString().Contains('fake-secret') -or (Get-Content (Join-Path $root 'requests')).Count -ne 4) { throw 'Missing service was not contained.' }
+        if (-not $failure -or $failure.ToString().Contains('fake-secret') -or (Get-FixtureRequestCount) -ne $beforeMissingService) { throw 'Missing service was not contained.' }
     } finally { Remove-Item Function:Get-Service }
     $config.serviceName = ''
     $config.proxyUrl = 'http://127.0.0.1:1'
     $config.noProxy = '127.0.0.1'
     $config.probeUrl = "http://127.0.0.1:$port/ready"
     Set-RunnerNetwork $config
+    $beforeBypass = Get-FixtureRequestCount
     Wait-RunnerNetwork $config
-    if ((Get-Content (Join-Path $root 'requests')).Count -ne 5) { throw 'NO_PROXY did not bypass the unavailable proxy.' }
+    $bypassRequests = (Get-FixtureRequestCount) - $beforeBypass
+    if ($bypassRequests -lt 1 -or $bypassRequests -gt $config.attempts) { throw 'NO_PROXY did not bypass the unavailable proxy within its budget.' }
     $config.probeUrl = "http://127.0.0.1:$port/hang"
     $config.attempts = 1
     $config.timeoutSeconds = 1
+    $beforeHang = Get-FixtureRequestCount
     $failure = $null
     try { Wait-RunnerNetwork $config } catch { $failure = $_ }
-    if (-not $failure -or (Get-Content (Join-Path $root 'requests')).Count -ne 6) { throw 'Unresponsive endpoint did not terminate its probe.' }
+    if (-not $failure -or (Get-FixtureRequestCount) - $beforeHang -ne $config.attempts) { throw 'Unresponsive endpoint did not terminate its probe.' }
     foreach ($invalid in @('extra','credential','budget','type','wildcard','malformed')) {
         $bad = $config.Clone()
         switch ($invalid) {

@@ -25,6 +25,8 @@ Use this package when a short-drama pipeline must follow its hard rules without 
 <a id="use-this-package"></a>
 ## Use this package
 
+Set `MUSE_REFERENCE_MEDIA_EGRESS_ROOT` to an absolute directory to keep reference media local. The gate refuses transcription submissions and recovery uploads, reference or voice uploads, audio registration and TOS transfers involving that directory or unresolved paths. Transcription inspection, refresh and price queries remain available.
+
 Mount the plugin as one row of the drama preset. There is nothing to wire by hand: with the defaults it judges every tool call that session makes, and stays silent until a call breaks one of the rules.
 
 ### When to choose it

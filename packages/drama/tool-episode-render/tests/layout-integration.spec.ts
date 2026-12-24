@@ -183,7 +183,7 @@ it('returns repair checks before encoding when layout fails and preserves the ex
         "severity": "failure",
       },
       {
-        "fix": "检查随包字体与 libass 字族选择日志后重试，保持配置的交付字族（Muse 直出为朱雀仿宋），不以系统替代字体交付。",
+        "fix": "检查已配置字体文件与 libass 字族选择日志后重试，使用实际配置的交付字族。",
         "id": "subtitle_display_font",
         "ok": false,
         "severity": "failure",

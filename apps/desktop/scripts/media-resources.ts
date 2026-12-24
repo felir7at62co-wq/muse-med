@@ -90,7 +90,11 @@ export async function obtain(resource: MediaResource, cache: string): Promise<st
     const temporary = `${path}.${randomUUID()}.part`
     try {
       const response = await fetch(resource.url, { signal: AbortSignal.timeout(30 * 60_000) })
-      if (!response.ok || response.body === null) throw new Error(`media download failed: ${resource.filename}, HTTP ${response.status}`)
+      if (!response.ok || response.body === null) {
+        throw Object.assign(new Error(`media download failed: ${resource.filename}, HTTP ${response.status}`), {
+          mediaHttpStatus: response.status,
+        })
+      }
       let bytes = 0
       const source = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>)
       source.on('data', (chunk: Buffer) => {

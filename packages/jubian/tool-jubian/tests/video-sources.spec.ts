@@ -362,6 +362,31 @@ describe('task page coverage', () => {
         scope: { script_id: 5542, task_type: null }, project_complete: true } })
     expect(calls[0]?.path).not.toContain('taskType=')
   })
+  it.each([
+    { reason: 'duplicate task IDs', rows: [task(70), task(70)] },
+    { reason: 'a different project', rows: [task(70), task(71, { scriptId: 99 })] },
+    { reason: 'an unknown project', rows: [task(70, { scriptId: undefined })] },
+    { reason: 'a mismatched filter', rows: [task(70)], task_type: 20 },
+    { reason: 'an unknown filtered type', rows: [task(70, { taskType: undefined })], task_type: 1 },
+    { reason: 'more rows than requested', rows: [task(70), task(71)], page_size: 1 },
+  ])('preserves rows but denies coverage for $reason', async ({ rows, reason: _reason, ...options }) => {
+    const { client, calls } = fixture(() => ({ total: rows.length, rows }))
+    const ledger = new JubianLedger({ root: '/unused-video-page-fixture' })
+    const result = await videoMethod(client, ledger, { method: 'tasks', script_id: 5542, ...options })
+    expect(result).toMatchObject({
+      tasks: { rows: rows.map(row => ({ task_id: row.id })), total: rows.length, returned: rows.length,
+        total_verified: true, complete: false, project_complete: false },
+      guidance: includesText('本页任务清单可能不完整'),
+    })
+    expect(calls).toHaveLength(1)
+  })
+  it('confirms a matching filtered page without claiming full project coverage', async () => {
+    const { client } = fixture(() => ({ total: 1, rows: [task(70, { taskType: 20 })] }))
+    const ledger = new JubianLedger({ root: '/unused-video-page-fixture' })
+    const result = await videoMethod(client, ledger, { method: 'tasks', script_id: 5542, task_type: 20 })
+    expect(result.tasks).toMatchObject({ complete: true, project_complete: false })
+    expect(result.guidance).not.toContain('本页任务清单可能不完整')
+  })
   it.each([1, 10, 20, 777])('sends the explicit provider task type %s without claiming project coverage', async (task_type) => {
     const { client, calls } = fixture(path => path.includes('/task/list?') ? { total: 0, rows: [] } : undefined)
     const ledger = new JubianLedger({ root: '/unused-video-page-fixture' })

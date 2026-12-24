@@ -1598,6 +1598,45 @@ describe('JsonlSessionPersistence: durability and crash semantics', () => {
     expect(readTally.bySuffix.get(path)).toBe(2)
   })
 
+  it('shares one decode across overlapping current-generation opens and isolates cancellation', async () => {
+    const header = meta('current-shared-decode', '/work')
+    await writeLog(ctx.sessionPersistence, header, oneTurnLog())
+    const path = rawLogPath(root, '/work', header.id)
+    const pause = pausePhysicalRead(path)
+    readTally.enabled = true
+    const controller = new AbortController()
+    const reason = new Error('one current-generation reader left')
+    const persistence = ctx.sessionPersistence as SessionPersistence & {
+      currentPreparations: Map<SessionId, { waiters: number }>
+    }
+
+    const cancelled = persistence.open(header.id, 'read', { signal: controller.signal })
+    const continued = [persistence.open(header.id, 'read'), persistence.open(header.id, 'write')] as const
+    const settled = Promise.allSettled([cancelled, ...continued])
+    try {
+      await pause.entered
+      await expect.poll(() => (
+        persistence.currentPreparations?.get(header.id)?.waiters === 3
+        || (readTally.bySuffix.get(path) ?? 0) > 1
+      )).toBe(true)
+      expect(readTally.bySuffix.get(path)).toBe(1)
+      controller.abort(reason)
+      await expect(cancelled).rejects.toBe(reason)
+      pause.release()
+      const [reader, writer] = await Promise.all(continued)
+      const [readPage, resumeSeed] = await Promise.all([reader.read(1, 2), writer.read()])
+      expect(readPage.events).toEqual(oneTurnLog().slice(1, 3))
+      expect(readPage.events[0]).toBe(resumeSeed.events[1])
+      expect(readTally.bySuffix.get(path)).toBe(1)
+    } finally {
+      controller.abort(reason)
+      pause.release()
+      for (const result of await settled) {
+        if (result.status === 'fulfilled') await result.value.close()
+      }
+    }
+  })
+
   it('a foreign write misses the memo through the revision guard', async () => {
     const m = meta('memo-foreign', '/work')
     await writeLog(ctx.sessionPersistence, m, oneTurnLog())

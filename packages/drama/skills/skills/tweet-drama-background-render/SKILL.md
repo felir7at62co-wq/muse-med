@@ -36,7 +36,7 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 完整审看入口优先使用当前会话提供的 `video_source_review`，否则使用已启用完整模式的 `video_inspect`；下文的 `scan`、`next`、`observe` 和补采时间均作用于这个完整入口。普通creation会话保留原 `video_inspect` 的抽样及视频转剧本能力，不能把旧抽样结果当作完整源复验，也无需另开会话或让用户切换预设。
 
-对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.5 秒间隔读取全源。查看原始文字行和时段，再把待核时段的时间或实际处理前后区间一次传给完整审看的 `scan.timestamps_seconds`，按 `next` 和 `observe` 实看记录。疑似对白烧字须对照同源 SRT。招牌、物件文字与合规水印需要据图判定。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
+对本集选源清单的实际 `video` 路径运行 OCR 和审看。若已 `prepare`，使用 `clips[].source`，每包都在同一个路径完成检查。渲染生成的 `video/NN/shot_NNN.mp4` 供编码使用，即使字节相同也有独立的文件身份。启用 `require_source_review` 时，先用 `video_ocr` 按 0.25 秒间隔扫描全源，按回执 `next_start_seconds` 补齐分段。查看实际解码帧和文字时段。疑似对白烧字须实看并对照同源 SRT，处理前后复看疑点的首尾与邻近帧。招牌、手机界面等剧情文字据图单独判定。原片的已去除对白使用 `burned_dialogue` 判定，并将实际识别帧和已观察画面纳入 `affected_intervals`。选用的处理后画面逐段核对残留。OCR 失败、漏扫和噪声都不足以决定清理，禁止因此购买去字或重生成。
 
 确认源分包烧录了应清理的对白字时，先按源任务及结果身份查找已通过复核的去字幕输出。有适配结果就复用。没有结果时按本集本包原任务调用 `jubian_storyboard method=erase_subtitle`，传 `only_if_verified_free=true`、`task_id`、火山模型 `ark-erase-video-subtitle-pro`、`platform_id=AI_MEDIA_KIT`、真实 `video_width/video_height` 和该源固定的 `idempotency_key`。省略手填估价与坐标。该请求在同一次提交读取任务类型 10 目录并核实免费条件。免费路线确认不可用、已终态失败，或成功结果经实看不合格时，直接按既有项目预算调用羽点 `erase_subtitle`。使用 `model_id=quzimuToB`、`platform_id=YU_DIAN`、同一原分包与另一个该源固定的羽点 key，省略免费限定、手填估价与坐标，让提交读取羽点实时目录并按正常账本预留。已受理、仍在运行、提交结果未知时按原任务 ID 或原 key 对账，确认终态前不换通道或重提。
 
@@ -69,6 +69,8 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 完成观察后用 `observe` 的 `source_records`，续做时可用同会话的 `status` 传入 `review_id` 和 `include_source_records: true` 取回。从中选择完整覆盖的 OCR 和 `inspection` 引用，以 `prepare.clips[].source_sha256` 对应实际选片，写入 `reviews/epNN-pNN.json` 的 `source_qa.selected`。多次 OCR 扫描按实际覆盖选取有序分段。逐时段补写看过的文字判定与帧号。处理片还需原片记录和实际处理区间的前后观察。缺少观察时只补相关时间，再读取新记录。缺少可信内容结论时保留待核，继续独立镜头。路径和文件不变时复用本会话已完成的扫描；换片时按新源重新核验。现有授权无需重复确认。
 
 真人写实剧先用已有源片核对每个入画主角首个能看清脸的画面。并排看当前项目正式角色图，在完整审看工具的每帧 `observe.character_checks` 记录角色标识、参考资产 ID、可见依据，以及 `match`、`mismatch` 或 `needs_review`。缺正式参考或始终看不清时保留 `needs_review`。复看后更新原帧同一角色的结论。出现 `SOURCE_QA_CHARACTER_IDENTITY` 时先核对该分包的正式素材版本、原始任务回执及实际源片，按已有授权局部修复并复验。其他分包继续各自复验。
+
+局部返工同样从原项目的时间线和改正后的 SRT 进入 `drama_render`。只有原生流程无法完成时才用随包的 `scripts/render_episode.py`。交付要求朱雀仿宋时，ASS 使用完整内部家族名 `Zhuque Fangsong (technical preview)`。备用渲染回执的 `subtitle_burn` 含实际编码选择的字族、每句在最终 MP4 中的抽帧比对和视频 SHA-256。核对正在交付的文件与该哈希一致，并把验过的字幕同步进同版草稿。临时补字脚本只有 OCR、截图或 ASS 设置时保留候选，带修复结果回到原生渲染和归档入口。
 
 ## 媒介与交付策略
 
@@ -134,7 +136,7 @@ BGM 授权信息交接：`match/download` 的 `intended_use` 与计划中本集�
 
 ## 本地依赖与入口
 
-本包包含维护源码和片尾这两份素材（本技能目录下的 `assets/ending_effect.mp4`、`assets/ending_audio.mp3`），不包含 BGM、字体或 FFmpeg 二进制。安装 FFmpeg/ffprobe（需字幕滤镜和所选编码器）；路径读取 `DSH_FFMPEG_PATH` / `DSH_FFPROBE_PATH`，兼容 `FFMPEG_PATH` / `FFPROBE_PATH`，否则使用 PATH。Windows 与 macOS 产品媒体运行时均准备锁定的随包字体，具体安装包仍需验证；macOS 源码准备与模拟测试不能代替实际 Mac 安装及渲染验收。正式直出正文请求 `Zhuque Fangsong (technical preview)`，水印仍请求 OFL 授权的 Noto Sans CJK SC。Python 通过 `MUSE_FONTS_DIR`、`MUSE_SUBTITLE_FONT_FAMILY` 与 `MUSE_WATERMARK_FONT_FAMILY` 使用包内字体；产品环境的 `MUSE_FORCE_SUBTITLE_VISUAL=1` 与 `MUSE_DEFAULT_SUBTITLE_VISUAL` 共同对竖版启用统一视觉，不继承旧项目或时间线字幕样式，`MUSE_NORMALIZE_SUBTITLE_TEXT` 处理普通对白标点。正式 `drama_render` 由产品配置传入相同视觉意图。Python 不做字形宽度测量或词级断句，必须复用主流程按真实发声时间准备并核对过的 SRT；宽句不能因关闭折行就被视作安全。旧 `MUSE_FONT_FAMILY` 在对应专用变量缺失时仍作为两者的兼容回退。非产品部署没有随包字体，字族回落为系统发现的 SimHei（正文）与 Microsoft YaHei（水印），或用 `DSH_FONTS_DIR` 指定已授权目录，需自行确认字体可用且已获授权；字体名称与实际 FFmpeg 命中须分别核对。脚本仅依赖 Python 标准库和相邻 `tweet-drama-core/scripts/video_bans.py`，建议 Python 3.11+，运行时用 `python -B`。
+本包包含维护源码和片尾这两份素材（本技能目录下的 `assets/ending_effect.mp4`、`assets/ending_audio.mp3`），不包含 BGM、字体或 FFmpeg 二进制。安装 FFmpeg/ffprobe（需字幕滤镜和所选编码器）；路径读取 `DSH_FFMPEG_PATH` / `DSH_FFPROBE_PATH`，兼容 `FFMPEG_PATH` / `FFPROBE_PATH`，否则使用 PATH。Windows 与 macOS 产品媒体运行时均准备锁定的随包字体，具体安装包仍需验证；macOS 源码准备与模拟测试不能代替实际 Mac 安装及渲染验收。随包朱雀仿宋的内部字族名为 `Zhuque Fangsong (technical preview)`。水印仍请求 OFL 授权的 Noto Sans CJK SC。Python 通过 `MUSE_FONTS_DIR`、`MUSE_SUBTITLE_FONT_FAMILY` 与 `MUSE_WATERMARK_FONT_FAMILY` 使用包内字体；`MUSE_DEFAULT_SUBTITLE_VISUAL` 提供竖版默认视觉，项目或时间线中的字幕配置优先。部署显式开启 `MUSE_FORCE_SUBTITLE_VISUAL=1` 时才强制使用部署视觉。`MUSE_NORMALIZE_SUBTITLE_TEXT` 处理普通对白标点。Python 不做字形宽度测量或词级断句，必须复用主流程按真实发声时间准备并核对过的 SRT；宽句不能因关闭折行就被视作安全。旧 `MUSE_FONT_FAMILY` 在对应专用变量缺失时仍作为两者的兼容回退。非产品部署没有随包字体，字族回落为系统发现的 SimHei（正文）与 Microsoft YaHei（水印），或用 `DSH_FONTS_DIR` 指定已授权目录，需自行确认字体可用且已获授权；字体名称与实际 FFmpeg 命中须分别核对。脚本仅依赖 Python 标准库和相邻 `tweet-drama-core/scripts/video_bans.py`，建议 Python 3.11+，运行时用 `python -B`。
 
 单集入口 `scripts/render_episode.py` 的旧调用仍需显式提供 `--bgm`（本集实际选择并试听的配乐音轨，不限定曲数）；无后加配乐或项目级混音使用当前 `drama_render` schema 支持的显式方案，不以静音文件假装已经选曲。仿真人及旧项目还必须提供 `--ending-audio` 和 `--ending-effect`，指向本技能 `assets/` 下的两份素材，缺失或字节不符都明确失败。3D 动画无需片尾参数，即使传入也不读取。批量入口 `scripts/render_batch.py` 使用 `--bgm-dir` 中逐集的 `NN.mp3`，每集独立执行同一媒介策略。选曲情绪与使用授权由项目分段记录和试听核验，脚本不从已混音文件推断曲目。生成规格服从当前模型目录与分镜，脚本按时间线 `delivery` 快照输出并校验尺寸和帧率，缺少快照时保留上面的旧版默认。
 

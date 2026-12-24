@@ -28,6 +28,10 @@ Create and review drama scripts, reuse assets, maintain project state, prepare e
 <a id="use-this-package"></a>
 ## Use this package
 
+When the user explicitly assigns additional episodes, `episode_coverage.py <project> register-scope <IDs...> --project-id <ID>` verifies the project and source files before appending the assignments under a manifest lock. The command grants no authority to submit a paid job.
+
+On Windows, formal delivery of a confirmed staged episode without review reminders also saves its matching editable draft in Jianying’s configured library as the drama title followed by `第N集`. The draft references retained project media. Assembly never opens the editor or overwrites a same-name draft. The report gives the library path or a warning without blocking MP4 delivery.
+
 Before generating, redrawing, or changing a protagonist's costume, load [the protagonist asset sheet skill](skills/protagonist-asset-sheet/SKILL.md). It preserves the approved identity across costume and story-state versions, with generation and visual review following the project's photorealistic or 3D asset guidance. This is a skill workflow requirement; it does not intercept paid tool calls.
 
 The [Jubian project-upload skill](skills/jubian-project-upload/SKILL.md) guides authorized document upload, manuscript registration, manual project creation and migration into a separate local project directory with native tools. It keeps source files, copyright metadata, manuscript IDs and production project IDs distinct, and reconciles original operation keys after an unknown result.

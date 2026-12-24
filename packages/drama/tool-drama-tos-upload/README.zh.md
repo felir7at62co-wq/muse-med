@@ -53,6 +53,8 @@ kind: "package-reference"
 <a id="write-safety"></a>
 ## 写入安全
 
+可选清单 `MUSE_HELD_MEDIA_SHA256` 禁止上传命中的文件。设置 `MUSE_APPROVED_TOS_SHA256` 时仅允许清单内的文件。摘要之间用逗号或空白分隔。清单格式不合法时停止上传。设置任一清单后，上传端会在写入对象前再核对文件。
+
 - 每个键都由校验过的部分拼在 `<rootFolder>/<platform>/<date>/<work_id>/` 之下。远端文件名不能为空、不能以 `.` 开头、不能含 `/`、`\` 或控制字符，且不超过 200 个 UTF-8 字节。
 - 本地输入必须是普通文件；目录和符号链接在任何远端请求之前就被拒绝。
 - 上传和清单写入都设置 TOS 的 `forbidOverwrite`。已有键的大小和记录的 SHA-256 一致时报告为 `already_present`；其他已有键以 `TOS_UPLOAD_CONFLICT` 失败。

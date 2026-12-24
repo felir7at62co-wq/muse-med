@@ -289,7 +289,16 @@ function observedFrames(evidence: Evidence, ids: unknown): ObjectValue[] {
   return ids.map(id => frames.find(frame => frame.id === id) ?? fail('文字判定引用了其他审看的帧。observation_frame_ids 须来自本次 inspection.frames。'))
 }
 
-function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue[]): void {
+interface CleanupInterval {
+  readonly start_seconds: number
+  readonly end_seconds: number
+}
+
+function insideCleanup(time: number, intervals: readonly CleanupInterval[]): boolean {
+  return intervals.some(interval => time >= interval.start_seconds && time < interval.end_seconds)
+}
+
+function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue[], cleanup: readonly CleanupInterval[]): void {
   const segments = rows(evidence.ocr.segments, 'OCR文字时段')
   const frames = rows(evidence.ocr.frames, 'OCR原帧')
   const approved = new Set<number>()
@@ -297,14 +306,21 @@ function verifyTextDecisions(evidence: Evidence, decisions: readonly ObjectValue
     const index = decision.segment_index
     if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || approved.has(index)) fail('非对白文字判定的时段编号无效或重复。segment_index 须为不重复的非负整数。')
     const segment = segments[index]
+    const removed = decision.kind === 'burned_dialogue' && cleanup.length > 0
     if (segment === undefined || segment.text !== decision.text || typeof segment.start_seconds !== 'number'
       || typeof segment.end_seconds !== 'number' || !sameTime(decision.start_seconds, segment.start_seconds)
       || !sameTime(decision.end_seconds, segment.end_seconds)
-      || (decision.kind !== 'non_dialogue_text' && decision.kind !== 'disclosure_watermark')) fail('非对白文字判定没有精确对应OCR时段。segment_index 指向的时段须有相同的 text、start_seconds 与 end_seconds。')
-    text(decision.reason, '非对白文字判定理由')
+      || (!removed && decision.kind !== 'non_dialogue_text' && decision.kind !== 'disclosure_watermark')) fail('文字判定没有精确对应允许的OCR时段。segment_index 指向的时段须有相同的 text、start_seconds 与 end_seconds。')
+    text(decision.reason, '文字判定理由')
     const observations = observedFrames(evidence, decision.observation_frame_ids)
     if (!observations.some(frame => (frame.decoded_time as number) >= (segment.start_seconds as number)
-      && (frame.decoded_time as number) < (segment.end_seconds as number))) fail('非对白文字时段没有对应的已观察画面。observation_frame_ids 里须有 decoded_time 落在本时段内的审看帧。')
+      && (frame.decoded_time as number) < (segment.end_seconds as number)
+      && (!removed || insideCleanup(frame.decoded_time as number, cleanup)))) fail('文字时段没有对应的已观察画面。')
+    if (removed) {
+      const matching = Array.isArray(segment.evidence_frame_ids) ? segment.evidence_frame_ids : []
+      if (!matching.length || matching.some(id => !frames.some(frame => frame.id === id
+        && insideCleanup(frame.timestamp_seconds as number, cleanup)))) fail('原片烧录对白的识别帧超出去字幕时段。')
+    }
     approved.add(index)
   }
   for (const [index, segment] of segments.entries()) {
@@ -359,6 +375,7 @@ async function evidence(project: string, value: unknown, expectedMedia: string, 
 
 async function evidenceSet(project: string, value: unknown, expectedMedia: string, expectedSha256: string,
   verifier: SourceQaVerifier, staged?: SourceQaStagedAccess, processing: SourceProcessingEvidence = {},
+  cleanup: readonly CleanupInterval[] = [],
 ): Promise<readonly [Evidence, ...Evidence[]]> {
   if (!object(value)) fail('复验没有绑定本次实际源片。缺少 media_path、media_sha256、ocr 与 inspection 声明。')
   const refs: readonly unknown[] = Array.isArray(value.ocr) ? value.ocr : [value.ocr]
@@ -381,14 +398,15 @@ async function evidenceSet(project: string, value: unknown, expectedMedia: strin
     if (typeof index !== 'number' || !Number.isSafeInteger(index) || index < 0 || index >= parts.length) fail('文字判定缺少有效OCR分段编号。分段复验须给 ocr_index，且小于分段数。')
   }
   for (const [index, part] of parts.entries()) {
-    verifyTextDecisions(part, decisions.filter(decision => (decision.ocr_index ?? 0) === index))
+    verifyTextDecisions(part, decisions.filter(decision => (decision.ocr_index ?? 0) === index), cleanup)
   }
   return parts
 }
 
 /**
  * Require actual complete OCR and observed video evidence for the selected source.
- * Cleaned footage additionally needs its original and paired observations inside each affected interval.
+ * Cleaned footage additionally needs its original and paired observations inside each affected interval. Burned dialogue may
+ * be recorded on the original only when its actual OCR and observed frames support the declared cleanup.
  * Text categories remain model judgments grounded in observed frames.
  * @param input - Selected source identities, review decisions and the independent Host execution verifier.
  * @returns Current source QA digest and the exact files that must remain bound to the render.
@@ -432,18 +450,22 @@ export async function verifySourceQa(input: {
   }
   if (input.review.subtitle_cleanup === 'clean') {
     if (input.originalSha256 === input.videoSha256) fail('清理片与原片字节相同。originalSha256 与 videoSha256 一致，须核对实际去字幕结果。')
-    originalParts = await evidenceSet(input.project, qa.original, input.originalPath, input.originalSha256, input.verifier, input.staged)
+    const declaredIntervals = rows(qa.affected_intervals, '处理时段')
+    if (!declaredIntervals.length) fail('清理片缺少实际处理时段。')
+    const intervals = declaredIntervals.map(({ start_seconds, end_seconds }) => {
+      if (typeof start_seconds !== 'number' || !Number.isFinite(start_seconds) || start_seconds < 0
+        || !positive(end_seconds) || end_seconds <= start_seconds
+        || end_seconds > selected.duration + 0.001) fail('处理时段超出当前源片。')
+      return { start_seconds, end_seconds }
+    })
+    originalParts = await evidenceSet(input.project, qa.original, input.originalPath, input.originalSha256,
+      input.verifier, input.staged, {}, intervals)
     const [original] = originalParts
-    if (!sameTime(original.duration, selected.duration)) fail('清理片与原片时长不一致。original 与 selected 的 duration_seconds 不同，不能沿用原声。')
-    const intervals = rows(qa.affected_intervals, '处理时段')
-    if (!intervals.length) fail('清理片缺少实际处理时段。affected_intervals 须列出本次去字幕的实际区间。')
+    if (!sameTime(original.duration, selected.duration)) fail('清理片与原片时长不一致，不能沿用原声。')
     for (const interval of intervals) {
-      if (typeof interval.start_seconds !== 'number' || !Number.isFinite(interval.start_seconds) || interval.start_seconds < 0
-        || !positive(interval.end_seconds) || interval.end_seconds <= interval.start_seconds
-        || interval.end_seconds > selected.duration + 0.001) fail('处理时段超出当前源片。start_seconds 须为有限非负数，end_seconds 须大于起点且不超过 duration_seconds。')
       for (const source of [original, selected]) {
-        if (!rows(source.inspection.frames, '审看帧').some(frame => (frame.decoded_time as number) >= (interval.start_seconds as number)
-          && (frame.decoded_time as number) < (interval.end_seconds as number))) {
+        if (!rows(source.inspection.frames, '审看帧').some(frame => (frame.decoded_time as number) >= interval.start_seconds
+          && (frame.decoded_time as number) < interval.end_seconds)) {
           const midpoint = (interval.start_seconds + interval.end_seconds) / 2
           fail(`实际处理时段缺少清理前后的已观察画面，须补充审看。优先用video_source_review，或已启用完整模式的video_inspect，对对应源片运行scan并传timestamps_seconds:[${midpoint}]，然后next查看真实图片、observe记录观察，取得新报告后重验。`)
         }

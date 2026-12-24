@@ -1,14 +1,13 @@
 /** Project-owned episode admission and arm-before-running journal adapter. */
 import { randomUUID } from 'node:crypto'
-import { constants } from 'node:fs'
-import { lstat, realpath, mkdir, open, link, unlink, readdir } from 'node:fs/promises'
+import { lstat, realpath, mkdir, link, unlink, readdir } from 'node:fs/promises'
 import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { z } from 'zod'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { attemptIdentitySchema, executionIdentitySchema, runningExecutionSchema,
   executionDrainSchema, episodeHashSchema, readEpisodeRecord } from './episode-delivery.ts'
-import { readEpisodeDigest } from './episode-digest.ts'
+import { openEpisodeInput, readEpisodeDigest } from './episode-digest.ts'
 import type { AttemptIdentity, ExecutionIdentity, EpisodeApprovedSource, EpisodeExecutionId,
   RunningExecution, Sha256 } from './episode-delivery.ts'
 import type { VideoRecoveryDigest } from './types.ts'
@@ -123,11 +122,11 @@ function attemptFacts(value: AttemptIdentity): AttemptIdentity {
 
 interface FileVersion {
   readonly path: string
-  readonly dev: number
-  readonly ino: number
-  readonly size: number
-  readonly mtimeMs: number
-  readonly ctimeMs: number
+  readonly dev: bigint
+  readonly ino: bigint
+  readonly size: bigint
+  readonly mtimeNs: bigint
+  readonly ctimeNs: bigint
 }
 
 async function directory(path: string): Promise<void> {
@@ -139,23 +138,20 @@ async function directory(path: string): Promise<void> {
 }
 
 async function hashFile(path: string, signal?: AbortSignal): Promise<{ sha256: string; bytes: number; version: FileVersion }> {
-  signal?.throwIfAborted()
-  const before = await lstat(path)
-  if (!before.isFile()) throw new Error('Episode input must be a regular file')
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW)
+  const { file, before } = await openEpisodeInput(path, signal)
   try {
-    const opened = await file.stat()
+    const opened = await file.stat({ bigint: true })
     if (opened.dev !== before.dev || opened.ino !== before.ino || !opened.isFile()) {
       throw new Error('Episode input changed while opening')
     }
     const { sha256, bytes } = await readEpisodeDigest(file, signal)
-    const after = await file.stat(), current = await lstat(path)
-    if (bytes !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs
+    const after = await file.stat({ bigint: true }), current = await lstat(path, { bigint: true })
+    if (BigInt(bytes) !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs
       || !current.isFile() || current.dev !== opened.dev || current.ino !== opened.ino) {
       throw new Error('Episode input changed during hashing')
     }
     return { sha256, bytes,
-      version: { path, dev: current.dev, ino: current.ino, size: current.size, mtimeMs: current.mtimeMs, ctimeMs: current.ctimeMs } }
+      version: { path, dev: current.dev, ino: current.ino, size: current.size, mtimeNs: current.mtimeNs, ctimeNs: current.ctimeNs } }
   } finally { await file.close() }
 }
 
@@ -336,9 +332,9 @@ export async function createEpisodeDeliveryJob(options: {
         throw new Error('Episode admission changed before arming')
       }
       for (const version of checked.versions) {
-        const actual = await lstat(version.path)
+        const actual = await lstat(version.path, { bigint: true })
         if (!actual.isFile() || actual.dev !== version.dev || actual.ino !== version.ino || actual.size !== version.size
-          || actual.mtimeMs !== version.mtimeMs || actual.ctimeMs !== version.ctimeMs) {
+          || actual.mtimeNs !== version.mtimeNs || actual.ctimeNs !== version.ctimeNs) {
           throw new Error('Episode input changed after verification')
         }
       }

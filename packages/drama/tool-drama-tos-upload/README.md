@@ -53,6 +53,8 @@ The tool takes `platform` (`hongguo`, `fanqie` or `qimao`), `work_id` (the work'
 <a id="write-safety"></a>
 ## Write safety
 
+The optional `MUSE_HELD_MEDIA_SHA256` list blocks matching files. If `MUSE_APPROVED_TOS_SHA256` is set, only listed files qualify. Separate hashes with commas or whitespace. Invalid lists stop the upload. With either list set, the uploader verifies the file again before writing an object.
+
 - Every key is built from validated parts below `<rootFolder>/<platform>/<date>/<work_id>/`. Object names cannot be empty, start with `.`, contain `/`, `\` or control characters, or exceed 200 UTF-8 bytes.
 - Local inputs must be regular files; directories and symbolic links are rejected before any remote request.
 - Uploads and the manifest put set TOS `forbidOverwrite`. An existing key with the same size and recorded SHA-256 is reported as `already_present`; any other existing key fails with `TOS_UPLOAD_CONFLICT`.

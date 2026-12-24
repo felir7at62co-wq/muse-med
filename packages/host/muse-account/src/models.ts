@@ -156,6 +156,8 @@ export interface MuseModelsOptions {
   readonly visibleModels?: readonly { providerId: string; modelId: string }[]
   /** Base64 image-byte budget resolved by the provider adapter; omission keeps its default. */
   readonly modelRequestImageMaxBytes?: number
+  /** Maximum time to wait for the first and each subsequent stream chunk. */
+  readonly modelStreamIdleTimeoutMs?: number
   /** Provider retry policy given to every account route; omission keeps the adapter default. */
   readonly modelRetryPolicy?: RetryPolicyConfig
 }
@@ -416,6 +418,7 @@ export class MuseModels {
         headers: { origin: this.options.baseUrl },
         ...(this.options.modelRequestImageMaxBytes === undefined ? {}
           : { maxRequestImageBytes: this.options.modelRequestImageMaxBytes }),
+        ...(this.options.modelStreamIdleTimeoutMs === undefined ? {} : { streamIdleTimeoutMs: this.options.modelStreamIdleTimeoutMs }),
         ...(this.options.modelRetryPolicy === undefined ? {} : { retryPolicy: this.options.modelRetryPolicy }),
         // The role line is shown beside the model, never sent to the route.
         models: allowedModels.map(({ description: _role, unavailable: _mark, ...model }) => {

@@ -221,6 +221,16 @@ export function publicUrl(publicBaseUrl: string, key: string): string {
   return `${publicBaseUrl}/${key.split('/').map(encodeURIComponent).join('/')}`
 }
 
+function checkUploadDigest(digest: string): boolean {
+  const held = process.env.MUSE_HELD_MEDIA_SHA256?.trim().toLowerCase().split(/[\s,]+/)
+  const approved = process.env.MUSE_APPROVED_TOS_SHA256?.trim().toLowerCase().split(/[\s,]+/)
+  if (held?.includes(digest) || approved && !approved.includes(digest)
+    || [...held ?? [], ...approved ?? []].some(value => !/^[a-f0-9]{64}$/.test(value))) {
+    throw invalid('本地文件来源未通过核验，未上传。请核实授权及文件摘要，不要改名重试。')
+  }
+  return held !== undefined || approved !== undefined
+}
+
 async function sha256File(path: string, signal: AbortSignal): Promise<string> {
   const hash = createHash('sha256')
   for await (const chunk of createReadStream(path, { signal })) hash.update(chunk as Buffer)
@@ -271,6 +281,7 @@ export async function resolveUpload(request: UploadRequest, location: UploadLoca
     }
     signal.throwIfAborted()
     const sha256 = await sha256File(file.path, signal)
+    checkUploadDigest(sha256)
     files.push({ path: file.path, kind: file.kind, key, bytes: stat.size, sha256, contentType: contentType(name) })
   }
   return { platform: request.platform, workId: request.workId, title, date, directory, files, removeLocal: request.removeLocal === true }
@@ -296,11 +307,15 @@ function manifestStamp(now: Date): string {
 export async function executeUpload(plan: UploadPlan, client: TosUploadClient, location: UploadLocation,
   now: Date, signal: AbortSignal): Promise<UploadResult> {
   const objects: StoredObject[] = []
+  for (const file of plan.files) checkUploadDigest(file.sha256)
   for (const file of plan.files) {
     signal.throwIfAborted()
     const existing = await client.head(file.key, signal)
     let status: StoredObject['status'] = 'already_present'
     if (existing === null) {
+      if (checkUploadDigest(file.sha256) && await sha256File(file.path, signal) !== file.sha256) {
+        throw invalid('上传前文件发生变化，已停止。请重新核验。')
+      }
       await client.uploadFile(file.key, file.path, file.sha256, file.contentType, signal)
       if (!verified(await client.head(file.key, signal), file)) {
         throw new HarnessError(`上传后核对失败，远端大小或校验值与本地不一致：${file.key}`, 'TOS_UPLOAD_UNVERIFIED')

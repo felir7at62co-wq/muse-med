@@ -1001,6 +1001,44 @@ function page(args: MethodArgs): string {
   return `pageNum=${num}&pageSize=${size}`
 }
 
+async function storyboardWindow(client: JubianClient, scriptId: number, args: MethodArgs, signal?: AbortSignal) {
+  const { num, size } = pageSelection(args)
+  const start = (num - 1) * size, end = start + size
+  if (!Number.isSafeInteger(end)) throw new JubianError('INVALID_ARGUMENT', 'page offset exceeds safe integer range')
+  const read = async (width: number) => {
+    const rows: ReturnType<typeof readStoryboardPage>['rows'] = []
+    const seen = new Set<number>()
+    let total: number | null | undefined
+    for (let offset = start - start % width; offset < end; offset += width) {
+      signal?.throwIfAborted()
+      const result = await client.request({ method: 'GET',
+        path: `/aigc/storyboard/list?scriptId=${scriptId}&pageNum=${offset / width + 1}&pageSize=${width}` })
+      const current = readStoryboardPage(result.data, scriptId)
+      if (total !== undefined && total !== current.total) {
+        throw new JubianError('CONTRACT_CHANGED', '分镜总数变化，列表未核全；请重新读取，不要据此补建。')
+      }
+      total = current.total
+      if (current.rows.length > width || total !== null && current.rows.length !== Math.min(width, Math.max(0, total - offset))) {
+        throw new JubianError('CONTRACT_CHANGED', '分镜页长度与总数不符，不要按缺卡补建。')
+      }
+      for (const [index, row] of current.rows.entries()) {
+        if (seen.has(row.storyboard_id)) throw new JubianError('CONTRACT_CHANGED', '分镜页重复，不要按缺卡补建。')
+        seen.add(row.storyboard_id)
+        if (offset + index >= start && offset + index < end) rows.push(row)
+      }
+      if (current.rows.length < width || total === offset + width) break
+    }
+    return { total: total ?? null, rows }
+  }
+  const initial = Math.min(size, 100)
+  try { return await read(initial) }
+  catch (error) {
+    if (initial <= 20 || !(error instanceof JubianError) || error.code !== 'CONTRACT_CHANGED'
+      || !/^response body exceeded the \d+-byte cap$/u.test(error.detail ?? '')) throw error
+    return await read(20)
+  }
+}
+
 /**
  * Read provider catalogues with an optional deployment image-channel restriction.
  * @param client - Authenticated read transport.
@@ -1147,15 +1185,16 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
         throw new JubianError('CONTRACT_CHANGED', 'Generated-image response has no verified target asset')
       }
       // A task ID identifies the caller's requested attempt; its magnitude does not establish recency.
-      const taskId = (row: Record<string, unknown>): number => {
-        const value = row.taskId
-        if (typeof value !== 'number' && (typeof value !== 'string' || !/^[0-9]+$/u.test(value.trim()))) return -1
+      const generationId = (value: unknown): number | null => {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !/^[1-9][0-9]*$/u.test(value))) return null
         const parsed = Number(value)
-        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : -1
+        return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
       }
-      const matches = requestedTask === null ? scoped : scoped.filter(row => taskId(row) === requestedTask)
+      const matches = requestedTask === null ? scoped : scoped.filter(row => generationId(row.taskId) === requestedTask)
       const [selected] = matches
-      if (matches.length !== 1 || selected === undefined) {
+      const malformedIdentity = typeof selected?.resultStatus === 'string' && selected.resultStatus.trim() !== ''
+        && [selected.taskId, selected.resultId].some(value => value !== null && value !== undefined && generationId(value) === null)
+      if (matches.length !== 1 || selected === undefined || malformedIdentity) {
         const unverifiedCandidates = scoped.map((row) => {
           const rawMaterialId = row.id ?? row.materialId
           const parsedMaterialId = typeof rawMaterialId === 'number' || typeof rawMaterialId === 'string'
@@ -1168,7 +1207,7 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
             material_id: Number.isSafeInteger(parsedMaterialId) && parsedMaterialId > 0
               ? parsedMaterialId : null,
             url: typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl : null,
-            task_id: taskId(row) > 0 ? taskId(row) : null,
+            task_id: generationId(row.taskId),
             result_status: resultStatus === 'succeeded' || resultStatus === 'failed'
               ? resultStatus : ['submit', 'waiting', 'pending', 'running', 'processing'].includes(resultStatus ?? '')
                 ? 'pending' : resultStatus === undefined ? null : 'unknown',
@@ -1179,7 +1218,9 @@ export async function assetMethod(client: JubianClient, ledger: JubianLedger,
         })
         return { image: null, requires_review: true, unverified_candidates: unverifiedCandidates,
           rows_observed: scoped.length,
-          guidance: '该资产的生成图无法按已知任务 ID 唯一关联；任务 ID 大小不能确定新旧。图片仅供人工审图；不能把旧图当作本次新图，不能自动绑定或确认出演。' }
+          guidance: malformedIdentity
+            ? '生成图的任务或结果编号格式异常，仅供人工核对。请核对原任务，不要自动绑定、确认出演或重新提交。'
+            : '该资产的生成图无法按已知任务 ID 唯一关联；任务 ID 大小不能确定新旧。图片仅供人工审图；不能把旧图当作本次新图，不能自动绑定或确认出演。' }
       }
       const generation = readImageGeneration(selected)
       if (generation !== null && generation.status !== 'succeeded') {
@@ -1388,9 +1429,13 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         }
       }
       const { tasks, evidence } = await readPage(num)
-      return { tasks: { ...tasks, ...evidence, scope, project_complete: taskType === undefined && evidence.complete },
+      const consistent = tasks.rows.length <= size && new Set(tasks.rows.map(row => row.task_id)).size === tasks.rows.length
+        && tasks.rows.every(row => row.script_id === scriptId && (taskType === undefined || row.task_type === taskType))
+      const complete = evidence.complete && consistent
+      return { tasks: { ...tasks, ...evidence, scope, complete, project_complete: taskType === undefined && complete },
         ...settledField(await settleTaskRows(ledger, tasks.rows)),
-        guidance: 'tasks.rows 仅是本页；scope.task_type=null 表示没有按任务类型筛选。'
+        guidance: (consistent ? '' : '本页任务清单可能不完整，请检查重复编号、项目归属、类型筛选和分页大小。')
+          + 'tasks.rows 仅是本页；scope.task_type=null 表示没有按任务类型筛选。'
           + 'total_verified 和 complete 仅说明 scope 范围内的提供方列表；按类型筛选时 project_complete 恒为 false，'
           + '该类型为空不能说明项目没有任务。未按类型筛选且本次完整，也仅覆盖提供方本次返回的项目列表，不保证保留全部历史；已知任务 ID 仍须单独回读。'
           + '未读完所有页前，不能把未找到某集或某卡当作从未生成。'
@@ -1777,7 +1822,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           const settledChild = page.rows.some(row => row.video_url !== null
             || [...SUCCESS_STATUSES, ...ACTIVE_STATUSES].includes((row.status ?? '').trim().toLowerCase()))
           const charged = task.real_cost !== null && task.real_cost !== '0' && task.real_cost !== '0.0'
-          if (!terminalFailure || settledChild || charged) throw new JubianError('CONTRACT_CHANGED')
+          if (task.task_id !== taskId || !terminalFailure || settledChild || charged) throw new JubianError('CONTRACT_CHANGED')
           return undefined
         },
         () => client.request({ method: 'POST', path: `/admin/aigc/video/task/retry/${taskId}` }))
@@ -2018,9 +2063,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
 
     case 'list': {
       const scriptId = positiveInteger(need(args.script_id, 'script_id'))
-      const result = await client.request({ method: 'GET',
-        path: `/aigc/storyboard/list?scriptId=${scriptId}&${page(args)}` })
-      return { storyboards: readStoryboardPage(result.data, scriptId), page_num: args.page_num ?? 1,
+      return { storyboards: await storyboardWindow(client, scriptId, args, deps.signal), page_num: args.page_num ?? 1,
         page_size: args.page_size ?? 20,
         next: '按 total 与分页读取当前项目；total 未返回时继续到空页。先按内容确定视频包，不按空卡数量分包，多余空卡保留不用。'
           + '再按分集选择已有视频卡，get 读取详情，'

@@ -1,6 +1,7 @@
 """Offline checks; all synthetic files stay within this package."""
 import importlib.util
 import argparse
+import hashlib
 import shutil
 import subprocess
 import contextlib
@@ -583,6 +584,9 @@ class RenderDeliveryMediaTests(unittest.TestCase):
         self.assertEqual(result['expected_duration'], 0.5)
         self.assertEqual((result['width'], result['height'], result['fps']), (160, 96, 12))
         self.assertEqual(result['warnings'], [])
+        self.assertEqual(result['delivery_status'], 'candidate')
+        self.assertEqual(result['subtitle_sha256'], hashlib.sha256(args.subtitle_srt.read_bytes()).hexdigest())
+        self.assertEqual(result['timeline_sha256'], hashlib.sha256(args.timeline.read_bytes()).hexdigest())
         cache = next((args.project / 'exports/.render_cache/01').iterdir())
         ass = (cache / 'display.ass').read_text(encoding='utf-8-sig')
         self.assertNotIn('Watermark', ass)
@@ -594,6 +598,25 @@ class RenderDeliveryMediaTests(unittest.TestCase):
                                  '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], capture_output=True, check=True).stdout
         offset = (8 * 160 + 10) * 3
         self.assertTrue(all(value > 230 for value in pixels[offset:offset + 3]), 'source mark must remain')
+
+    def test_subtitle_or_timeline_edit_during_render_preserves_the_previous_output(self):
+        for filename in ('subtitle_srt', 'timeline'):
+            with self.subTest(filename=filename):
+                args = self.inputs('animation_3d')
+                result = self.render_tiny(args)
+                output = Path(result['output'])
+                previous = output.read_bytes()
+                source = getattr(args, filename)
+                assert_decodes = self.render.assert_decodes_throughout
+
+                def change_current_source(path, duration):
+                    assert_decodes(path, duration)
+                    source.write_bytes(source.read_bytes() + b'\n')
+
+                with patch.object(self.render, 'assert_decodes_throughout', side_effect=change_current_source):
+                    with self.assertRaisesRegex(ValueError, 'Subtitle or timeline changed during render'):
+                        self.render_tiny(args)
+                self.assertEqual(output.read_bytes(), previous)
 
     def test_partial_animation_render_validates_body_end_against_the_full_timeline(self):
         args = self.inputs('animation_3d')
@@ -830,6 +853,9 @@ class ProjectPathTests(unittest.TestCase):
         with patch.object(sys, 'argv', argv), patch.object(batch.subprocess, 'run') as run, \
                 contextlib.redirect_stdout(io.StringIO()):
             run.return_value.returncode = 0
+            run.return_value.stdout = json.dumps({'output': str(self.project / 'exports/01.mp4'),
+                                                  'delivery_status': 'candidate', 'subtitle_sha256': 'a' * 64,
+                                                  'timeline_sha256': 'b' * 64})
             batch.main()
         command = run.call_args.args[0]
         expected = {'--project': self.project, '--timeline': self.project / 'subtitles/01.timeline.json',
@@ -840,6 +866,8 @@ class ProjectPathTests(unittest.TestCase):
         self.assertTrue(Path(command[2]).is_absolute())
         state = json.loads((self.project / 'exports/batch_render_tasks.json').read_text(encoding='utf-8'))
         self.assertEqual(state['tasks']['01']['output'], str(self.project / 'exports/01.mp4'))
+        self.assertEqual(state['tasks']['01']['delivery_status'], 'candidate')
+        self.assertEqual(state['tasks']['01']['subtitle_sha256'], 'a' * 64)
         self.assertEqual(Path.cwd(), self.cwd)
 
 

@@ -21,6 +21,8 @@ The Host tool `audio_transcribe` turns a local audio or video file into a timed 
 
 ## Use this package
 
+Before each upload or retry, the Host checks both source and staged audio against the optional `MUSE_REFERENCE_MEDIA_EGRESS_ROOT` directory and `MUSE_HELD_MEDIA_SHA256` list. With either restriction active it rechecks staged bytes against the receipt. Use `inspect` to query the original job without uploading.
+
 Desktop mounts this tool in Standard, PTC, Creative, Editing, and Short Drama presets, excluding Minimal. Sign in to Muse Account before starting a task; the gateway separately enables transcription. The model cannot supply provider credentials.
 
 ```json
