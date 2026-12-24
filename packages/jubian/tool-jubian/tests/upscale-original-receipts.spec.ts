@@ -447,6 +447,43 @@ it('honors an explicitly selected historical result even with another source on 
   expect(await host.ledger.find(upscale.idempotency_key)).toMatchObject({ outcome: 'accepted', upscale_source_task_id: 701 })
 })
 
+it.each(['missing storyboard identity', 'missing original media URL', 'unreadable original card'] as const)(
+  'holds the HD write until this batch’s original evidence is restored: %s', async (fault) => {
+    const host = await fixture()
+    const preview = await generate(host, 'returned', production)
+    const generation = await host.ledger.records()
+    expect(generation).toMatchObject([{ method: 'storyboard_native_submit', idempotency_key: preview.idempotency_key,
+      outcome: 'accepted', video_storyboard_id: 401 }])
+    const { remote } = host
+    const { card, children } = remote
+    const callsBefore = remote.calls.length
+    if (fault === 'missing storyboard identity') {
+      remote.children = children.map(row => ({ ...row, storyboardId: null }))
+    } else if (fault === 'missing original media URL') {
+      remote.children = children.map(row => ({ ...row, videoMaterials: [{ videoUrl }],
+        resultList: [{ firstResultId: 901, taskType: 1, resultStatus: 'succeeded' }] }))
+    } else remote.card = {}
+
+    const refusal = await host.convert()
+    expect(refusal.isError).toBe(true)
+    expect(JSON.stringify(refusal.content)).toContain('无法核实本批生成原单及回片')
+    expect(remote.calls.slice(callsBefore).filter(call => call === 'GET /aigc/storyboard/401'))
+      .toHaveLength(fault === 'unreadable original card' ? 1 : 0)
+    await noAdditionalPurchase(host, generation)
+
+    remote.card = card
+    remote.children = children
+    const accepted = await host.convert()
+    expect(accepted.isError, JSON.stringify(accepted.content)).toBe(false)
+    expect(accepted.value).toMatchObject({ replayed: false, outcome: 'accepted', accepted_task_id: '1007' })
+    const hd = await host.ledger.find(upscale.idempotency_key)
+    expect(hd).toMatchObject({ outcome: 'accepted', upscale_source_task_id: 701, quoted_amount: '1.50' })
+    expect((await host.convert()).value).toMatchObject({ replayed: true, outcome: 'accepted' })
+    expect(remote.writes).toEqual(['generation', 'upscale'])
+    expect(await host.ledger.records()).toEqual([...generation, hd])
+    expect(host.ask).not.toHaveBeenCalled()
+  })
+
 async function generate(host: Host, mode: 'returned' | 'delayed' | 'unread' | 'pair' = 'returned', instruction?: string) {
   const { remote, responses, agent, ledger } = host
   remote.delayed = mode === 'delayed'

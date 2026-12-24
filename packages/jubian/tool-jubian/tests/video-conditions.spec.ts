@@ -28,6 +28,15 @@ type Review = {
   actions?: { checked_ref: string; include: number[] }
   scope_recovery?: { reason: string; grants_approval: boolean }
 }
+type ProviderWrite = {
+  id: number
+  isGenerate: number
+  scriptId: number
+  episodeId: number
+  episodeCount: number
+  sortOrder: number
+  storyboardName: string
+}
 
 async function fixture(instruction: string, multi = false, episodes?: readonly number[], extraCard = false,
   arrange?: (rows: { id: number; sortOrder: number; storyboardName: string }[]) => void,
@@ -66,6 +75,7 @@ async function fixture(instruction: string, multi = false, episodes?: readonly n
   arrange?.(rows)
   const sent: number[] = []
   let pending: { count: number; arrived: () => void; wait: Promise<void> } | undefined
+  let beforeWriteReply: ((body: ProviderWrite) => Promise<void>) | undefined
   const baseUrl = 'https://conditions.invalid'
   const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input))
@@ -74,7 +84,7 @@ async function fixture(instruction: string, multi = false, episodes?: readonly n
     let data: unknown
     if (init?.method === 'PUT' && path === '/aigc/storyboard') {
       if (typeof init.body !== 'string') throw new Error('Expected a JSON request body')
-      const body = JSON.parse(init.body) as { id: number; isGenerate: number }
+      const body = JSON.parse(init.body) as ProviderWrite
       if (body.isGenerate === 1) {
         sent.push(body.id)
         const stored = rows.find(row => row.id === body.id)
@@ -83,6 +93,7 @@ async function fixture(instruction: string, multi = false, episodes?: readonly n
           if (sent.length === pending.count) pending.arrived()
           await pending.wait
         }
+        if (beforeWriteReply) await beforeWriteReply(body)
       }
       data = 1
     } else if (path === '/aigc/storyboard/list') data = { rows, total: rows.length, hasMore: false }
@@ -180,9 +191,21 @@ async function fixture(instruction: string, multi = false, episodes?: readonly n
     onTestFinished(releaseWrites)
     return { arrived: arrived.promise, release: releaseWrites }
   }
+  const orderWriteReplies = (first: number, last: number) => {
+    const replies: ProviderWrite[] = []
+    const barrier = Promise.withResolvers<undefined>()
+    beforeWriteReply = async (body) => {
+      if (body.id === last) await barrier.promise
+      replies.push(body)
+      if (body.id === first) barrier.resolve(undefined)
+    }
+    onTestFinished(() => { barrier.resolve(undefined) })
+    return replies
+  }
   const scope = () => paidVideoIntent.stateSchema.parse(
     host.ctx.sessionProjections.checkpoint(host.agent.session).jubianPaidVideoIntent?.val)
-  return { check, inspect, direct, sent, rows, restart, say, questions, holdWrites, invoke, cards, root, priorBinding, scope }
+  return { check, inspect, direct, sent, rows, restart, say, questions, holdWrites, orderWriteReplies, invoke, cards, root,
+    priorBinding, scope }
 }
 
 it.each([
@@ -3316,8 +3339,12 @@ it('does not clear an object filter with an unbound inventory when the order onl
   expect(task.sent).toEqual([])
 })
 
-it('binds each completed choice to its own immediate video request across restart', async () => {
+it.each([
+  [24, 192],
+  [192, 24],
+] as const)('binds each completed choice to its own immediate video request across restart (provider replies %i then %i)', async (first, last) => {
   const task = await fixture('第27集第二包我选好了，请生成视频；第28集第一包我确认好了，请做成视频。', false, [27, 28, 29])
+  const ledger = new JubianLedger({ root: join(task.root, 'ledger') })
   await task.restart()
   for (const mixed of [[92, 124], [24, 192, 292]]) {
     const wrong = await task.check(mixed)
@@ -3325,12 +3352,28 @@ it('binds each completed choice to its own immediate video request across restar
     await wrong.submit()
     expect(task.sent).toEqual([])
   }
-  const valid = await task.check([24, 192])
+  expect(await ledger.records()).toEqual([])
+  const selected = [24, 192]
+  const packs = {
+    24: { id: 24, scriptId, episodeId: 327, episodeCount: 27, sortOrder: 1, storyboardName: 'EP27-P2' },
+    192: { id: 192, scriptId, episodeId: 328, episodeCount: 28, sortOrder: 0, storyboardName: 'EP28-P1' },
+  }
+  const valid = await task.check(selected)
   expect(valid.review.actions?.checked_ref).toBeTruthy()
-  expect((await valid.submit()).isError).toBe(false)
+  expect(valid.review.actions?.include.toSorted((left, right) => left - right)).toEqual(selected)
+  const replies = task.orderWriteReplies(first, last)
+  const result = await valid.submit()
+  expect(result.isError).toBe(false)
+  expect(replies).toMatchObject([packs[first], packs[last]])
+  expect(result.value).toMatchObject({ results: selected.map(id => ({
+    storyboard_id: id, idempotency_key: task.cards.get(id)?.idempotency_key, put_sent: true,
+  })) })
+  await expectCardWrites(task, selected)
+  const records = await ledger.records()
   await task.restart()
   await valid.submit()
-  expect(task.sent).toEqual([24, 192])
+  expect(task.sent.toSorted((left, right) => left - right)).toEqual(selected)
+  expect(await ledger.records()).toEqual(records)
 })
 
 it.each([
