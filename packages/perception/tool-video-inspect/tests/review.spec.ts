@@ -2019,19 +2019,62 @@ it('detects cumulative changes during an actual pan even when cut detection is i
   expect(h.review().frames.filter(frame => frame.reasons.includes('appearance_or_continuity') && frame.time > 0.5).length).toBeGreaterThan(2)
 }, 30_000)
 
-it('adds bounded adjacent observations when a viewed frame remains uncertain', async () => {
-  const h = await fixture()
+it.each([false, true])('adds bounded adjacent observations and explains stalled progress with automatic next=%s', async (enabled) => {
+  const h = await fixture({ loader: true, companion: true, config: { reviewObserveNextBatch: enabled } })
   await h.run(h.call('scan'), undefined)
-  const count = h.review().frames.length
+  const count = h.review().frames.length, pendingBefore = pendingReview(h.review())
   const first = h.review().frames[0]!
   await h.run(h.call('observe', { observations: [{ frame_id: first.id,
     visible: '画面是红色背景，没有可确认的人物或道具。', change: '初始画面。', uncertainty: '需要结合前后画面核实。' }] }), undefined)
   expect(h.review().frames.length).toBeGreaterThan(count)
-  expect(h.review().frames.some(frame => frame.reasons.includes('uncertainty_context') && !frame.exposed)).toBe(true)
+  const contextual = h.review().frames.filter(frame => frame.reasons.includes('uncertainty_context'))
+  expect(contextual.every(frame => frame.observation === undefined)).toBe(true)
+  if (!enabled) expect(contextual.some(frame => !frame.exposed)).toBe(true)
+  expect(h.review().frames.find(frame => frame.id === first.id)?.observation?.uncertainty).toBe('需要结合前后画面核实。')
+  const pendingAfter = pendingReview(h.review())
+  expect(pendingAfter).toBeGreaterThanOrEqual(pendingBefore)
+  const result = h.results().at(-1)?.content.find(block => block.type === 'text')
+  if (result?.type !== 'text') throw Error('Expected the native observe result')
+  const output = z.object({ notice: z.string(), recorded: z.number(), pending: z.number(), total: z.number() })
+    .parse(JSON.parse(result.text))
+  expect(output).toMatchObject({ recorded: 1, pending: pendingAfter, total: h.review().frames.length })
+  expect(output.notice).toContain('待核数未减少')
+  expect(output.notice).toContain(`${String(pendingBefore)}→${String(pendingAfter)}`)
+  expect(output.notice).toContain(`新增 ${String(h.review().frames.length - count)} 张邻近补看帧`)
+  expect(output.notice).toContain('声音、画外说话者身份')
+  expect(output.notice).toContain('真实视觉疑点仍需保留')
   const pending = JSON.stringify(h.review())
   await h.run({ name: 'present', args: { files: [{ path: h.manuscript }] } }, undefined)
   expect(h.results().at(-1)?.isError).toBe(false)
   expect(JSON.stringify(h.review())).toBe(pending)
+}, 30_000)
+
+it('warns when a concrete visual concern adds more adjacent frames than observations consumed', async () => {
+  const h = await fixture({ loader: true, companion: true, config: { reviewBatchFrames: 8 } })
+  await h.run(h.call('scan', { timestamps_seconds: [0.5] }), undefined)
+  const count = h.review().frames.length, pendingBefore = pendingReview(h.review())
+  const frame = h.review().frames.find(frame => Math.abs(frame.time - 0.5) < 0.001 && frame.exposed)
+  if (frame === undefined) throw Error('Expected the requested interior frame to have been exposed')
+  await h.run(h.call('observe', { observations: [{ frame_id: frame.id,
+    visible: '画面中是红色背景，没有可辨认的人物或道具。', change: '画面继续保持红色。', uncertainty: '需对照相邻画面核实边缘变化。' }] }), undefined)
+  expect(h.review().frames.length - count).toBe(2)
+  expect(pendingReview(h.review())).toBe(pendingBefore + 1)
+  expect(JSON.stringify(h.results().at(-1)?.content)).toContain('待核数未减少')
+  expect(h.review().frames.find(item => item.id === frame.id)?.observation?.uncertainty).toBe('需对照相邻画面核实边缘变化。')
+}, 30_000)
+
+it('does not warn about stalled progress when real context is added but the pending count decreases', async () => {
+  const h = await fixture({ loader: true, companion: true })
+  await h.run(h.call('scan'), undefined)
+  const exposed = h.review().frames.filter(frame => frame.exposed), pendingBefore = pendingReview(h.review())
+  expect(exposed).toHaveLength(2)
+  const count = h.review().frames.length
+  await h.run(h.call('observe', { observations: exposed.map((frame, index) => ({ frame_id: frame.id,
+    visible: '画面中是红色或蓝色背景，没有可见人物和道具。', change: '根据当前帧记录背景颜色。',
+    uncertainty: index === 0 ? '需对照相邻画面核实。' : '' })) }), undefined)
+  expect(h.review().frames.length).toBeGreaterThan(count)
+  expect(pendingReview(h.review())).toBeLessThan(pendingBefore)
+  expect(JSON.stringify(h.results().at(-1)?.content)).not.toContain('待核数未减少')
 }, 30_000)
 
 it.each([false, true])('records omitted uncertainty as an empty string without context expansion in ptc=%s', async (ptc) => {
@@ -2047,6 +2090,9 @@ it.each([false, true])('records omitted uncertainty as an empty string without c
   expect(h.review().frames).toHaveLength(count)
   expect(h.review().frames[0]?.observation).toEqual({ visible: '画面是合成红色背景，没有可见人物或道具。',
     change: '初始画面。', uncertainty: '' })
+  const result = h.results().at(-1)?.content.find(block => block.type === 'text')
+  if (result?.type !== 'text') throw Error('Expected the native observe result')
+  expect(result.text).not.toContain('待核数未减少')
 }, 30_000)
 
 it.each([null, 42])('rejects a non-string uncertainty value %j without recording or expanding frames', async (uncertainty) => {
