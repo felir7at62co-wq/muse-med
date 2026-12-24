@@ -2,7 +2,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, readdir, readFile, writeFile, mkdir, rm, chmod} from 'node:fs/promises';
-import {join} from 'node:path';
+import {basename, dirname, join, resolve} from 'node:path';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -331,17 +332,65 @@ test('fixed-origin verifier checks project identity, provider status, response b
   assert.deepEqual(resolveVoiceSlotOptions({MUSE_VOICE_SLOTS_DIR: '/private/voices', MUSE_VOICE_SLOTS_LEASE_MS: '50'}), {root: '/private/voices', reservationLeaseMs: 50, lockWaitMs: 10000, lockPollMs: 25, timeoutMs: 10000});
 });
 
-async function httpFixture(t, options = {}) {
+async function httpFixture(t, options = {}, serverFactory = createAccountServer) {
   const root = await mkdtemp(join(tmpdir(), 'muse-voice-http-')); let server;
-  t.after(async () => { if (server) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } await rm(root, {recursive: true, force: true}); });
+  async function stop() { if (server?.listening) { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); } }
+  t.after(async () => { await stop(); await rm(root, {recursive: true, force: true}); });
   const store = await openStore(join(root, 'accounts.json')); const alice = await store.create('alice', 'pw'); await store.create('bob', 'pw');
-  const origin = 'https://muse.test'; server = createAccountServer({store, publicOrigin: origin, ...options});
+  const origin = 'https://muse.test'; server = serverFactory({store, publicOrigin: origin, ...options});
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve)); const base = `http://127.0.0.1:${server.address().port}`;
   const call = (path, options = {}) => fetch(base + path, {redirect: 'manual', ...options});
   const login = async username => { const result = await call('/login', {method: 'POST', headers: {origin}, body: new URLSearchParams({username, password: 'pw'})}); assert.equal(result.status, 303); return result.headers.get('set-cookie').split(';')[0]; };
   const invoke = (cookie, values = {}, headers = {}) => call('/api/jubian/voice-slots', {method: 'POST', headers: {cookie, origin, 'content-type': 'application/json', 'x-jubian-token': 'private-jubian-token', ...headers}, body: JSON.stringify({...slot, action: 'acquire', ...values})});
-  return {store, alice, origin, call, login, invoke};
+  return {store, alice, origin, call, login, invoke, stop};
 }
+
+test('desktop short-name registration through the candidate gateway survives a restart', async t => {
+  const directory = process.env.MUSE_VOICE_GATEWAY_CANDIDATE ?? dirname(fileURLToPath(import.meta.url));
+  const gatewayFile = resolve(directory, 'gateway.mjs'), slotsFile = resolve(directory, 'voice-slots.mjs');
+  const gateway = await import(pathToFileURL(gatewayFile));
+  const slots = await import(pathToFileURL(slotsFile));
+  const root = await mkdtemp(join(tmpdir(), 'muse-voice-release-'));
+  t.after(() => rm(root, {recursive: true, force: true}));
+  const sample = {...asset(), assetName: '成年'};
+  const digest = 'sha256:' + createHash('sha256').update(JSON.stringify({name: sample.assetName, url: sample.assetUrl})).digest('hex');
+  const lookup = slots.createJubianVoiceVerifier({fetcher: async (url, init) => {
+    assert.equal(init.method, 'GET');
+    const path = new URL(url).pathname;
+    assert.ok(['/prod-api/aigc/script/42', '/prod-api/aigc/asset/51'].includes(path));
+    return Response.json({code: 200, data: path.endsWith('/42') ? {id: slot.script_id} : sample});
+  }});
+  async function launch() {
+    const voiceSlots = slots.createVoiceSlots({root, ...lookup});
+    await voiceSlots.ready();
+    return httpFixture(t, {voiceSlots}, gateway.createAccountServer);
+  }
+  const first = await launch(), owner = await first.login('alice');
+  async function accepted(server, cookie, values) {
+    const response = await server.invoke(cookie, values);
+    assert.equal(response.status, 200, values.action);
+    return response.json();
+  }
+  const reservation = await accepted(first, owner, {action: 'acquire', registration_sha256: digest});
+  assert.equal(reservation.state, 'reserved');
+  const lease = {lease_id: reservation.lease_id};
+  assert.equal((await accepted(first, owner, {action: 'start', ...lease})).started_now, true);
+  const complete = {action: 'complete', ...lease, asset_id: sample.id, registration_sha256: digest};
+  const mismatch = await first.invoke(owner, {...complete, registration_sha256: 'sha256:' + '0'.repeat(64)});
+  assert.equal(mismatch.status, 409);
+  const canonical = await accepted(first, owner, complete);
+  assert.equal(canonical.state, 'ready');
+  assert.equal(canonical.asset.registration_sha256, digest);
+  await first.stop();
+  const next = await launch();
+  const readback = await accepted(next, await next.login('bob'), {action: 'read', operation_key: 'second-session'});
+  assert.equal(readback.state, 'ready');
+  assert.deepEqual(readback.asset, canonical.asset);
+  assert.equal(readback.asset.asset_id, sample.id);
+  for (const file of [gatewayFile, slotsFile]) {
+    t.diagnostic(`${basename(file)} sha256 ${createHash('sha256').update(await readFile(file)).digest('hex')}`);
+  }
+});
 
 test('HTTP route supports cookie and bearer sessions, rejects CSRF and missing configuration', async t => {
   const calls = [], f = await httpFixture(t, {voiceSlots: {request: async (id, token, value, options) => { calls.push({id, token, value}); assert.equal(options.isAuthorized(), true); return {state: 'available'}; }}});
