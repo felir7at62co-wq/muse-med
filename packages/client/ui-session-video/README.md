@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+Desktop disables this optional review plugin. It keeps recorded files and uses ordinary conversation deliveries. The following controls apply only to a host that explicitly enables this plugin.
+
 Keep a whole drama in one conversation while choosing episodes, videos and original visual segments. Preview the selected video in the right Sidebar or a floating panel without changing the conversation or its draft. Select videos across episodes, request Agent review, then describe changes in ordinary chat. Advice links return to the exact recorded source range; selecting media does not modify or regenerate it.
 
 ## Table of Contents
@@ -50,7 +52,7 @@ The Muse Desktop composition mounts this UI and the [Session video service](../.
 
 The Host validates this non-secret presentation policy and includes it in the page bootstrap. A new page reads the resolved value before registering the surface; accepted live settings replace the startup switch. The `enabled` field is volatile and changes only presentation registrations, even when configuration HMR is disabled. It is separate from media-processing limits owned by the Session video service.
 
-The conversation entry and recorded-video cards open the same video workspace. The native right Sidebar owns docking, floating, resizing and tab navigation; these operations keep the same conversation, playback selection and composer. The video workspace does not create a new Session for an episode.
+The conversation entry and explicitly delivered video files open the same video workspace. Generation results stay in the Session inventory without a separate card at the end of the turn. The native right Sidebar owns docking, floating, resizing and tab navigation; these operations keep the same conversation, playback selection and composer. The video workspace does not create a new Session for an episode.
 
 The preview uses the panel height remaining after navigation and controls. Portrait and landscape media fit the available width and height without cropping or stretching. Resizing or floating the panel preserves playback. Short panels scroll internally while retaining a usable preview and access to the controls.
 

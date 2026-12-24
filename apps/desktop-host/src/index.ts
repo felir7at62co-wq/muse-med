@@ -84,6 +84,13 @@ async function desktopComposition(
     loadOverlayPatches('muse-med', DESKTOP_PATCH),
   ]
   const inheritedEntries = composeEntries(layers.slice(0, -1))
+  // Older profiles can explicitly enable the separate Bot, view or video
+  // bundles. Retain their data while keeping the Desktop session UI native.
+  for (const row of inheritedEntries) {
+    if (row.id && (row.name === 'ds-bot' || row.name === 'deep-view' || row.name === '@deepseek-ai/dsh-client-ui-session-video')) {
+      layers.push([{ id: row.id, disabled: true }])
+    }
+  }
   const configuredSkillFilesystem = inheritedEntries.find(row => row.id === 'skill-filesystem')
   layers.push(workspaceStorageLayer(inheritedEntries, dshHomePath('storages')))
   layers.push(generationLoopLayer(composeEntries(layers)))
@@ -291,8 +298,8 @@ async function main(): Promise<void> {
     docxReviewMode: 'advisory',
     // The 480 px portrait subtitle layout leaves 432 px for 46 px text.
     episodeSubtitles: { maxChars: 9 },
-    // The edit card lists the same public music library the presets give bgm_match; no sound-effect library is chosen yet.
-    museCut: { musicCatalogUrl: MUSIC_CATALOG_URL },
+    // Keep existing cuts available for export and versioning without the embedded editor.
+    museCut: { musicCatalogUrl: MUSIC_CATALOG_URL, cardEnabled: false },
     ...(forceDraftSubtitleVisual && productSubtitleVisual !== undefined ? { jianyingDraft: {
       enforceSubtitleVisual: true,
       defaultSubtitleVisual: JSON.parse(productSubtitleVisual) as NonNullable<NonNullable<desktopOffice.Config['jianyingDraft']>['defaultSubtitleVisual']>,

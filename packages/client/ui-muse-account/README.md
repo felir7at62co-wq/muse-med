@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+The sidebar opens Personal Space through the circular dot mark. The account status, browser sign-in and usage controls share the native settings surface.
+
 This client plugin adds a Muse account entry to the Desktop sidebar and Settings. It uses the authenticated Remote service from [muse-account](../../host/muse-account/README.md) to sign in, verify status, or sign out; passwords never enter a model conversation.
 
 ## Table of Contents

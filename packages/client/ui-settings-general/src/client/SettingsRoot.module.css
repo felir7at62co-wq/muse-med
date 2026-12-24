@@ -365,3 +365,22 @@
    ui-web base.css's `body > :not(#root)` subtraction covers it wherever it
    overlaps a chrome row's drag — including above every column, which an in-root
    overlay could not promise once a chrome row declares drag itself. */
+
+:global([data-muse]) .panel {
+  border-radius: 18px;
+  background: var(--dsw-alias-bg-base);
+}
+
+:global([data-muse]) .navLabel,
+:global([data-muse]) .triggerLabel {
+  font-size: 13px;
+}
+
+:global([data-muse]) .navCell {
+  border-radius: 9px;
+}
+
+:global([data-muse]) .trigger:not(.rail) {
+  height: 36px;
+  border-radius: 8px;
+}

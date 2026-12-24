@@ -46,6 +46,7 @@
     "src/client/index.ts",
     "src/client/mount.ts",
     "src/client/locales.ts",
+    "src/client/space-mark.ts",
     "src/client/MuseAccountLauncher.tsx",
     "src/client/MuseAccountOnboarding.tsx",
     "src/client/MuseAccountDetails.tsx",

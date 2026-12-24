@@ -358,3 +358,17 @@
   font-size: 12px;
   line-height: 15px;
 }
+
+:global([data-muse]) .userRow {
+  gap: 5px;
+}
+
+:global([data-muse]) .fileCard {
+  border-radius: 13px;
+  background: var(--dsw-alias-muse-selected);
+}
+
+:global([data-muse]) .fileMeta {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}

@@ -11,9 +11,9 @@ Host 等待应用收尾完成并通过 IPC 送达关闭确认后，才显式退�
 
 Host 为内置插件覆盖项提供文件 URL，使 Loader 可以从 Windows 和 POSIX 安装路径导入插件，包括含空格与非 ASCII 字符的路径。
 
-## Muse Bot 与保留数据
+## 桌面会话与保留数据
 
-Desktop 打开 Muse Bot。DS Bot 插件为主理人、普通 Bot 和群内成员使用 `short-drama-v2`。已归档的 `muse-bot` 配置保持停用，保留文件不会自动成为会话记忆。恢复与 profile 备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+桌面版直接打开原生会话工作区。桌面配置停用 DS Bot 和自定义卡片，原有 Bot 文件和会话历史保留在原处。恢复和配置备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
 
 工作区存储保留独占内核所有者和单独的后继目录。迁移已有旧存储字节时，必须在来源捕获和发布前确认其他 Desktop Host 已退出。没有来源文档的新 profile 可在独立 Host 运行时初始化；实际 JSON 后端必须在发布前再次确认同一路径仍无来源。来源出现、路径变化或读取失败都会拒绝初始化。独立实例仍不支持共享同一个 home。
 

@@ -92,8 +92,15 @@ it.each(['short-drama', 'short-drama-v2', 'standard', 'bot-coordinator'])('class
   const schemas = catalog.filter(entry => packages.has(entry.pkg)).flatMap(entry => entry.schemas)
   expect(schemas.length).toBeGreaterThan(30)
   const resident = new Set([...config.alwaysLoad, 'tool_search', 'tool_context'])
-  // The catalog boots shot-script with its optional remote packaging writer; Desktop mounts its local checker only.
-  const deferred = schemas.filter(schema => !resident.has(schema.name) && schema.name !== 'muse_production')
+  // The reference catalog includes optional remote packaging and chat token tools.
+  // Classify them only if their matching Desktop configuration makes them available.
+  const account = loadOverlayPatches('desktop-discovery-catalog', patchPath)
+    .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
+  const settings = account?.config
+  const allowTokenInChat = typeof settings === 'object' && settings !== null && 'connectorTokenSave' in settings
+    && settings.connectorTokenSave === 'own-session'
+  const deferred = schemas.filter(schema => !resident.has(schema.name) && schema.name !== 'muse_production'
+    && (schema.name !== 'muse_connector_token' || allowTokenInChat))
   expect(deferred.length).toBeGreaterThan(10)
   expect(deferred.filter(schema => capabilityMemberships(schema.name, config.capabilities ?? []).length === 0)
     .map(schema => schema.name)).toEqual([])
@@ -168,15 +175,13 @@ it('recalls the account data-station Douyin downloader without making it residen
   for (const retired of ['douyin_data', 'douyin_download_task']) expect(config.keywords).not.toHaveProperty(retired)
 })
 
-it('recalls the connector token tool by Chinese requests while keeping it deferred', () => {
+it('keeps connector access in Settings without asking for credentials in chat', () => {
   const account = loadOverlayPatches('desktop-connector-token-composition', patchPath)
     .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
-  expect(account?.config).toHaveProperty('connectorTokenSave', 'own-session')
-  for (const query of ['存 token', '消耗 token', '剧壳 token', '剧变令牌', '填写卡']) {
-    expect(catalogIndex.search(query, config.maxResults ?? 8).map(result => result.name), query).toContain('muse_connector_token')
-  }
-  expect(config.alwaysLoad).not.toContain('muse_connector_token')
-  expect(capabilityMemberships('muse_connector_token', config.capabilities ?? [])).toContain('data-sourcing')
+  expect(account?.config).toHaveProperty('connectors', true)
+  expect(account?.config).toHaveProperty('jubianConsoleTokenRef', 'JUBIANAI_ADMIN_TOKEN')
+  expect(account?.config).not.toHaveProperty('connectorTokenSave')
+  expect(capabilityMemberships('drama_spend_query', config.capabilities ?? [])).toContain('data-sourcing')
 })
 
 it('keeps the Hongguo downloader resident and recalls its title lookup for complete Douyin short dramas', async () => {
@@ -229,11 +234,11 @@ it('recalls the registered Lvpaopao background controls without contacting the n
 })
 
 it('removes Bot-only tools from product discovery while retaining native questions and task controls', () => {
-  expect(config.excludeFromSearch).toEqual(expect.arrayContaining(['ask_user_question', 'show_view']))
+  expect(config.excludeFromSearch).toEqual(['ask_user_question'])
   // The generative-card tool is archived: neither resident nor in a capability.
   expect(config.alwaysLoad).not.toContain('visualize')
   expect(capabilityMemberships('visualize', config.capabilities ?? [])).toEqual([])
-  for (const name of ['list_bots', 'message_bot', 'stop_bot', 'create_bot', 'update_bot', 'list_bot_models',
+  for (const name of ['show_view', 'muse_cut_card', 'muse_connector_token', 'list_bots', 'message_bot', 'stop_bot', 'create_bot', 'update_bot', 'list_bot_models',
     'create_group', 'update_group', 'delete_group', 'post_to_group', 'ask_user', 'request_secret',
     'list_secrets', 'group_relay', 'read_own_chat', 'read_group_chat', 'remember', 'forget', 'recall', 'read_browser',
     'list_capabilities', 'save_capability', 'delete_capability', 'attach_capability', 'detach_capability']) {
@@ -241,7 +246,7 @@ it('removes Bot-only tools from product discovery while retaining native questio
     expect(config.keywords?.[name], name).toBeUndefined()
     expect(capabilityMemberships(name, config.capabilities ?? []), name).toEqual([])
   }
-  for (const name of ['ask_user_question', 'show_view', 'present', 'job_output', 'job_list', 'job_kill', 'subagent',
+  for (const name of ['ask_user_question', 'present', 'job_output', 'job_list', 'job_kill', 'subagent',
     'subagent_fork', 'send_message', 'interrupt_agent', 'list_agents', 'web_search', 'web_fetch']) {
     expect(config.alwaysLoad, name).toContain(name)
     expect(capabilityMemberships(name, config.capabilities ?? []), name).not.toEqual([])

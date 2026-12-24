@@ -23,7 +23,7 @@ Var InstallerEditFrameBitmap
 !macroend
 
 Function InstallerDrawEditFrame
-    System::Call 'kernel32::MulDiv(i 384, i $InstallerDpi, i 96) i.R7'
+    System::Call 'kernel32::MulDiv(i 352, i $InstallerDpi, i 96) i.R7'
     System::Call 'kernel32::MulDiv(i 34, i $InstallerDpi, i 96) i.R8'
     System::Call 'kernel32::MulDiv(i 12, i $InstallerDpi, i 96) i.R3'
     System::Call 'gdiplus::GdipCreateBitmapFromScan0(i R7, i R8, i 0, i 0x26200A, p 0, *p .R5)'
@@ -107,7 +107,12 @@ Function InstallerPaintCheckbox
     System::Call 'kernel32::MulDiv(i 34, i $InstallerDpi, i 96) i.r0'
     System::Call '*$R2(i r0)'
     System::Call 'gdi32::SetBkMode(p R4, i 1)'
-    System::Call 'gdi32::SetTextColor(p R4, i $InstallerTextColorref)'
+    IntOp $R1 $R9 & 4 ; CDIS_DISABLED on reboot-required installations
+    ${If} $R1 != 0
+        System::Call 'gdi32::SetTextColor(p R4, i $InstallerDisabledText)'
+    ${Else}
+        System::Call 'gdi32::SetTextColor(p R4, i $InstallerTextColorref)'
+    ${EndIf}
     System::Call 'gdi32::SelectObject(p R4, p $InstallerSmallFont)'
     System::Call 'user32::DrawTextW(p R4, w "$(INSTALLER_LAUNCH)", i -1, p R2, i 0x24)'
     IntOp $R9 $R9 & 16

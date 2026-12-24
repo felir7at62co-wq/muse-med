@@ -19,7 +19,7 @@ import type { ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots'
-import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, SIDEBAR_AUTO_COLLAPSE, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, sidebarGeometry, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
@@ -167,7 +167,7 @@ export function AppFrame({
     }
   }, [actions])
 
-  const narrow = viewport < SIDEBAR_AUTO_COLLAPSE
+  const narrow = viewport < sidebarGeometry().narrow
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
   const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
@@ -180,14 +180,24 @@ export function AppFrame({
   }
   const sidebarPreference = sidebarCollapsed
     ? 0
-    : layoutInfo.sidebar === 0 ? SIDEBAR_DEFAULT : layoutInfo.sidebar
+    : layoutInfo.sidebar === 0 ? sidebarGeometry().initial : layoutInfo.sidebar
   const rightbarPreference = layoutInfo.rightbar ?? viewport * RIGHTBAR_DEFAULT_RATIO
   // Native desktop hides a closed sidebar unless its navigation shell retains the rail.
   // A navigation shell that draws its own column hides it on every platform.
   const darwin = document.documentElement.dataset.platform === 'darwin'
+  const muse = document.documentElement.hasAttribute('data-muse')
+  // Layout can start before the optional brand. Reconcile the untouched
+  // initial preference once, never when the user drags through that width.
+  const initialWidth = useRef(layoutInfo.sidebar)
+  useLayoutEffect(() => {
+    if (muse && initialWidth.current === SIDEBAR_DEFAULT) {
+      initialWidth.current = sidebarGeometry().initial
+      actions.setSidebar(initialWidth.current)
+    }
+  }, [actions, muse])
   const collapsedWidth = drawer || layoutInfo.sidebarRailHidden ? 0
     : layoutInfo.sidebarRailRetained ? SIDEBAR_COLLAPSED
-      : darwin || windowsTitlebar ? 0 : SIDEBAR_COLLAPSED
+      : darwin || windowsTitlebar || muse ? 0 : SIDEBAR_COLLAPSED
   // Opening on a narrow frame collapses the left sidebar. Eligibility must
   // include that space before the occupant's first shown report arrives.
   const normal = computeColumns(
@@ -270,7 +280,7 @@ export function AppFrame({
   // the discrete decisions (track present, collapse state) and the drag base.
   const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
   const sidebarWidth = drawer
-    ? Math.min(layoutInfo.sidebar || SIDEBAR_DEFAULT, Math.max(0, viewport - 48))
+    ? Math.min(layoutInfo.sidebar || sidebarGeometry().initial, Math.max(0, viewport - 48))
     : cols.sidebar
   const sidebar = useMemo(() => renderSlot('sidebar', {
     collapsed: sidebarCollapsed,
@@ -285,7 +295,7 @@ export function AppFrame({
   // Windows native captions keep their controls in the caption row instead.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
   const sidebarHidden = sidebarCollapsed && cols.sidebar === 0
-  const leadingMounted = drawer || darwin && sidebarHidden
+  const leadingMounted = drawer || (darwin || (muse && !windowsTitlebar)) && sidebarHidden
 
   return (
     <div

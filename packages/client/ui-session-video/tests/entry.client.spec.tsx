@@ -147,14 +147,13 @@ it('keeps settings mounted while disabling and remounting every optional contrib
   const injected = Reflect.apply(overlay.inject, undefined, [id]) as Partial<VideoInjected>
   if (!injected.detectShots) throw Error('Workspace detection is incomplete')
   const delivered = ctx.slots.entries('deliverables.video')[0]
-  const generated = ctx.slots.entries('conversation.chat.turnTail')[0]
-  if (!delivered?.select || !delivered.inject || !generated?.inject) throw Error('Video playback contributions are incomplete')
+  expect(ctx.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
+  if (!delivered?.select || !delivered.inject) throw Error('Video playback contributions are incomplete')
   // Registry entries erase the named chain's input type.
   const select = delivered.select as (props: Pick<PropsRuntime<'deliverables.video'>,
     'sourceUrl' | 'label' | 'path' | 'seq' | 'index'>) => boolean
   expect(select({ sourceUrl: '/delivered.mp4', label: 'Delivered video', path: 'delivered.mp4', seq: 1, index: 0 })).toBe(true)
   expect(Reflect.apply(delivered.inject, undefined, [id])).toBe(injected)
-  expect(Reflect.apply(generated.inject, undefined, [id])).toBe(injected)
   const controller = new AbortController()
   expect(injected.pixelsPerSecond).toBe(64)
   expect(await injected.detectShots(id, source().id, 'v1', controller.signal)).toEqual(analysis(source()))
@@ -176,6 +175,7 @@ it('keeps settings mounted while disabling and remounting every optional contrib
   expect(ctx.slots.entries('conversation.user.text.node')).toHaveLength(0)
   await settings.setEnabled(true)
   expect(ctx.slots.entries('conversation.session.header.utilities')).toHaveLength(1)
+  expect(ctx.slots.entries('conversation.chat.turnTail')).toHaveLength(0)
   expect(ctx.slots.entries('conversation.session.header.utilities')[0]).not.toBe(overlay)
   await dispose()
   expect(form.listenerCount()).toBe(0)

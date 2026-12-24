@@ -388,3 +388,38 @@
   height: 12px;
   color: var(--dsw-alias-menu-icon);
 }
+
+:global([data-muse]) .trigger {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+:global([data-muse]) .triggerLabel {
+  font-size: 12px;
+  font-weight: 450;
+}
+
+:global([data-muse]) .chevron {
+  width: 12px;
+  height: 12px;
+}
+
+:global([data-muse]) .menu {
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-base);
+}
+
+:global([data-muse]) .triggerEffort {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}
+
+:global([data-muse]) .option {
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+:global([data-muse]) .optionActive {
+  background: var(--dsw-alias-muse-selected);
+}

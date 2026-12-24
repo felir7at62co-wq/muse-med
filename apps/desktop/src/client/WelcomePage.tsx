@@ -12,7 +12,7 @@ type Page = 'entry' | 'key' | 'account'
  * Render the standalone welcome flow using shell-owned operations and localized copy.
  * Clearing the account attempt returns the sign-in status page to the initial choices.
  * @param props.api - isolated preload API; no account credentials reach the renderer.
- * @returns welcome pages with fixed bottom actions.
+ * @returns welcome pages with grouped actions.
  */
 export function Welcome({ api }: { api: WelcomeApi }) {
   const { messages: m } = api
@@ -176,15 +176,11 @@ export function Welcome({ api }: { api: WelcomeApi }) {
     <div className="titlebar" aria-hidden="true" />
     <main className="welcome" aria-labelledby={heading}>
       <span className="brand">
-        <picture>
-          <source srcSet="assets/welcome-mark-dark.png" media="(prefers-color-scheme: dark)" />
-          <img src="assets/welcome-mark.png" alt={m.welcomeBrand} width="33" height="33" />
-        </picture>
-        <span className="brand-name" aria-hidden="true">{m.welcomeBrand}</span>
+        <img src="assets/muse-mark.svg" alt={m.welcomeBrand} width="76" height="76" />
+        {page !== 'entry' && <span className="brand-name" aria-hidden="true">{m.welcomeBrand}</span>}
       </span>
       <div id="tagline" className="tagline" hidden={page !== 'entry'}>
         <h1 id="welcome-heading"><span>{m.welcomeTaglineBefore}</span><em>{m.welcomeTaglineBrand}</em><span>{m.welcomeTaglineAfter}</span></h1>
-        <p id="welcome-description">{m.welcomeDescription}</p>
       </div>
       <form id="key-form" className="key-form" hidden={page !== 'key'} noValidate onSubmit={(event) => { void saveKey(event) }} aria-busy={busy}>
         <header className="key-heading"><h1 id="key-title">{m.welcomeKeyTitle}</h1><p id="key-description">{m.welcomeKeyDescription}</p></header>

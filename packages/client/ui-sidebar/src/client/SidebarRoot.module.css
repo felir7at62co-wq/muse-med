@@ -862,3 +862,128 @@
     transform: none;
   }
 }
+
+:global([data-muse]) .root:not(.collapsed) {
+  /* The frame's 6px gap and 1px edge leave 5px to the common 12px row inset. */
+  --dsh-sidebar-inline-padding: 5px;
+  --dsh-sidebar-row-padding: 11px;
+  --dsh-sidebar-label-gap: 10px;
+  --dsh-sidebar-paint-inset: 0px;
+  padding-block: 0;
+  background: transparent;
+  font-size: 13px;
+}
+
+:global([data-muse]) .root:not(.collapsed) .logoRow {
+  height: 51px;
+  padding: 0 4px 4px 10px;
+}
+
+:global([data-muse]) .brandIdentity { gap: 8px; }
+:global([data-muse][data-windows-titlebar]) .root:not(.collapsed) .brand { padding-left: 0; }
+
+:global([data-muse]) .brandName,
+:global([data-muse]) .localBuildTitle {
+  color: var(--dsw-alias-muse-emphasis);
+  font-size: 20px;
+  line-height: 24px;
+  font-weight: 500;
+  letter-spacing: -.75px;
+}
+
+:global([data-muse]) .buildVersion { display: none; }
+
+:global([data-muse]) .root:not(.collapsed) .newSession {
+  height: 32px;
+  margin: 2px 0;
+  padding: 0 var(--dsh-sidebar-row-padding);
+  border: 0;
+  border-radius: 8px;
+  color: var(--dsw-alias-muse-emphasis);
+  background: transparent;
+  box-shadow: none;
+  font-size: 13px;
+  font-weight: 400;
+}
+
+/* Only the empty conversation owns the New Session highlight. */
+:global([data-muse]:has([data-muse-poetry])) .root:not(.collapsed) .newSession {
+  background: var(--dsw-alias-muse-selected);
+  font-weight: 500;
+}
+
+:global([data-muse]) .newSessionContent {
+  width: auto;
+  gap: 10px;
+  justify-content: flex-start;
+}
+
+:global([data-muse]) .newSessionContent > svg { width: 16px; height: 16px; }
+:global([data-muse]) .root:not(.collapsed) .newSessionShortcut {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 11px;
+  opacity: 1;
+}
+
+:global([data-muse]) .scrollRegion { margin-top: 1px; }
+:global([data-muse]) .panelList { margin-bottom: 14px; }
+:global([data-muse]) .panelEntryWide { border-radius: 8px; }
+:global([data-muse]) .root:not(.collapsed) .panelRow {
+  height: 32px;
+  font-size: 13px;
+  font-weight: 400;
+  gap: 10px;
+  padding-left: var(--dsh-sidebar-row-padding);
+  color: var(--dsw-alias-muse-emphasis);
+}
+
+:global([data-muse]) .root:not(.collapsed) .panelGlyph svg { width: 16px; height: 16px; }
+
+@media (hover: hover) {
+  :global([data-muse]) .root:not(.collapsed) .newSession:hover {
+    background: var(--dsw-alias-interactive-bg-active);
+  }
+}
+
+:global([data-muse]) .root:not(.collapsed) .scrollFade { display: none; }
+:global([data-muse]) .root:not(.collapsed) .scrollArea {
+  grid-template-rows: 1px max-content 2px max-content;
+}
+:global([data-muse]) .root[data-sidebar-opening] .regionArea,
+:global([data-muse]) .fading .regionArea {
+  width: calc(var(--dsh-sidebar-expanded-width) - 2 * var(--dsh-sidebar-inline-padding) - 12px);
+}
+
+/* The slot host uses display: contents. Reserve a real grid column for the
+   integration button so the injected full-width account row cannot displace it. */
+:global([data-muse]) .settingsArea:has(.integrationButton) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 30px;
+  align-items: center;
+  box-sizing: border-box;
+  padding-right: 3px;
+  gap: 4px;
+}
+
+.integrationButton {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dsw-alias-muse-muted);
+  cursor: pointer;
+}
+
+.integrationButton[aria-pressed='true'] { background: var(--dsw-alias-muse-selected); }
+@media (hover: hover) {
+  .integrationButton:hover { background: var(--dsw-alias-muse-selected); }
+}
+
+@media (pointer: coarse) {
+  :global([data-muse]) .root:not(.collapsed) .newSession,
+  :global([data-muse]) .root:not(.collapsed) .panelRow { min-height: 34px; }
+}

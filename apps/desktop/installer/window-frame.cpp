@@ -319,14 +319,21 @@ static LRESULT CALLBACK HiddenPageProc(HWND window, UINT message, WPARAM wparam,
     return DefSubclassProc(window, message, wparam, lparam);
 }
 
+// Keep the same logical coordinates as the NSIS page at every display scale.
+static constexpr REAL progressX = 110.0f;
+static constexpr REAL progressY = 490.0f;
+static constexpr REAL progressWidth = 380.0f;
+static constexpr REAL progressHeight = 4.0f;
+
 static void FillProgress(Graphics& graphics, Brush& brush, REAL width) {
     if (width <= 0) return;
-    if (width < 4) { graphics.FillRectangle(&brush, 64.0f, 482.0f, width, 6.0f); return; }
+    if (width < progressHeight) {
+        graphics.FillRectangle(&brush, progressX, progressY, width, progressHeight);
+        return;
+    }
     GraphicsPath path;
-    path.AddArc(64.0f, 482.0f, 4.0f, 4.0f, 180.0f, 90.0f);
-    path.AddArc(64.0f + width - 4, 482.0f, 4.0f, 4.0f, 270.0f, 90.0f);
-    path.AddArc(64.0f + width - 4, 484.0f, 4.0f, 4.0f, 0.0f, 90.0f);
-    path.AddArc(64.0f, 484.0f, 4.0f, 4.0f, 90.0f, 90.0f);
+    path.AddArc(progressX, progressY, progressHeight, progressHeight, 90.0f, 180.0f);
+    path.AddArc(progressX + width - progressHeight, progressY, progressHeight, progressHeight, 270.0f, 180.0f);
     path.CloseFigure();
     graphics.FillPath(&brush, &path);
 }
@@ -341,7 +348,7 @@ static UINT CaptionCommand(const ProgressPage& page, LPARAM position) {
 static void PaintCaptionButtons(Graphics& graphics, const ProgressPage& page) {
     SolidBrush background(page.dark ? Color(255, 21, 21, 23) : Color(255, 255, 255, 255));
     graphics.FillRectangle(&background, 504, 0, 96, 48);
-    SolidBrush ink(page.dark ? Color(255, 255, 255, 255) : Color(255, 15, 17, 21));
+    SolidBrush ink(page.dark ? Color(255, 255, 255, 255) : Color(255, 24, 24, 24));
     FontFamily family(L"Microsoft YaHei UI");
     Font font(&family, 16, FontStyleRegular, UnitPixel);
     StringFormat centered;
@@ -445,10 +452,10 @@ static LRESULT CALLBACK ProgressProc(HWND window, UINT message, WPARAM wparam, L
             const double fraction = reinterpret_cast<UINT_PTR>(GetPropW(GetParent(window), L"HarnessInstaller.ExtractProgress")) / 100.0;
             page->progress.Advance(stage, fraction, GetTickCount64());
             const int percent = static_cast<int>(page->progress.value);
-            SolidBrush track(page->dark ? Color(255, 97, 102, 107) : Color(255, 233, 236, 242));
-            SolidBrush ink(page->dark ? Color(255, 255, 255, 255) : Color(255, 15, 17, 21));
-            FillProgress(graphics, track, 472.0f);
-            FillProgress(graphics, ink, 472.0f * static_cast<REAL>(page->progress.value) / 100);
+            SolidBrush track(page->dark ? Color(255, 83, 83, 83) : Color(255, 234, 234, 234));
+            SolidBrush ink(page->dark ? Color(255, 255, 255, 255) : Color(255, 24, 24, 24));
+            FillProgress(graphics, track, progressWidth);
+            FillProgress(graphics, ink, progressWidth * static_cast<REAL>(page->progress.value) / 100);
             FontFamily family(L"Microsoft YaHei UI");
             Font font(&family, 14, FontStyleRegular, UnitPixel);
             StringFormat centered;

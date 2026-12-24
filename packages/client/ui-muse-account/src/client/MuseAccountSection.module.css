@@ -41,3 +41,18 @@
 .actions {
   margin-top: 4px;
 }
+
+:global([data-muse]) .title {
+  color: var(--dsw-alias-muse-emphasis);
+  font-size: 14px;
+  font-weight: 550;
+}
+
+:global([data-muse]) .description {
+  font-size: 13px;
+  line-height: 1.65;
+}
+
+:global([data-muse]) .group {
+  border-radius: 13px;
+}

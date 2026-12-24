@@ -435,8 +435,8 @@ function mountMuseRankTool(ctx: Context, client: MuseRankStation, { now, console
       + '日期：date 看一天；from、to 看一段，含两头；都不填时榜单看最新一天，全部收录不限日期。一天是那天的官方名次和涨跌（change，正数是上升）；'
       + '一段是数据站按每天的榜合算，上榜天数多的在前（daysOnBoard，写成上了几天/一共几天），再看平均名次（averageRank）；没采到的日子不补。'
       + '全部收录选了日期时，是这段时间新收进来的作品（firstCollectedAt）。'
-      + '结果同时作为数据榜卡片显示给用户，用户能在卡片上自己改筛选；回答时说要点，不必把整张表重抄。'
-      + '聊天应用里看不到卡片：消息开头是 [Chat app group …] 时，回答里用 Markdown 表格列出前 10 部（名次、剧名和主要指标）。'
+      + '回答时写明平台、榜单和日期，直接列出用户要看的作品、名次和主要指标，保留单位。'
+      + '消息开头是 [Chat app group …] 时，回答里用 Markdown 表格列出前 10 部（名次、剧名和主要指标）。'
       + '用户发来的「muse rank --platform … --list …」就是这个工具的参数，照着填。',
     parameters: {
       platform: { type: 'string', description: '红果 / 抖音 / 绿泡泡 / 番茄 / 七猫，或 hongguo、douyin、lvpaopao、fanqie、qimao；默认红果。' },

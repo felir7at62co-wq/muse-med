@@ -326,3 +326,15 @@
     animation-timing-function: step-end;
   }
 }
+
+:global([data-muse]) .panel[data-sidebar-right-open]:not([data-sidebar-right-panel='fullscreen']) {
+  background: var(--dsw-alias-bg-base);
+  border-inline-start: 1px solid var(--dsw-alias-muse-seam);
+  box-shadow: none;
+}
+
+:global([data-muse]) .panel :global([data-dockkit-host='dock']) {
+  background: var(--dsw-alias-bg-base);
+  box-shadow: none;
+  border-radius: 0;
+}

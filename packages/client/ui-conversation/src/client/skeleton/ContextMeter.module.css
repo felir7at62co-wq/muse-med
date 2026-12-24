@@ -225,3 +225,24 @@
   align-self: safe start;
   justify-self: safe end;
 }
+
+:global([data-muse]) .trigger {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}
+
+:global([data-muse]) .panel {
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-base);
+}
+
+:global([data-muse]) .headline {
+  color: var(--dsw-alias-muse-emphasis);
+  font-size: 14px;
+  font-weight: 550;
+}
+
+:global([data-muse]) .track {
+  height: 6px;
+  border-radius: 4px;
+}

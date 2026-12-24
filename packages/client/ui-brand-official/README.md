@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This package displays the muse-med spider artwork in the sidebar and conversation hero in every build profile. The sidebar supplies the localized muse-med name and retains version, commit, and dirty-state metadata. The package keeps its internal identifier, holds no runtime state, and does not affect model requests.
+The brand plugin owns the Muse theme marker while mounted. The sidebar uses the solid spider. The greeting animates individual dots from [particles.ts](src/client/particles.ts), with a static frame for reduced motion. The artwork never enters model requests.
 
 ## Table of Contents
 

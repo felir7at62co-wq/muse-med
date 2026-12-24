@@ -68,7 +68,7 @@ const jubianTestedRelay = 'jubian-tested'
 
 /** The direct route the profile's built-in default selection names; the Muse mirror of it is `muse-cloud-deepseek-official`. */
 const BUILT_IN_DEFAULT_PROVIDER = 'deepseek-official'
-const SIGN_IN_FIRST = '请先登录 Muse：点侧栏的「账号」登录，再发消息。Sign in to Muse first (Account, in the sidebar), then send again.'
+const SIGN_IN_FIRST = '请先登录 Muse。打开侧栏的「个人空间」完成登录后再发消息。Sign in to Muse under Personal space, then send again.'
 /** Longest a new Agent waits for the signed-in account's model catalog to finish loading, capped by the request timeout. */
 const CATALOG_WAIT_MS = 5000
 const CATALOG_UNAVAILABLE = 'Muse 的模型列表还没加载出来（网络或服务暂时不可用），稍后再发。The Muse model list is not available yet; try again shortly.'

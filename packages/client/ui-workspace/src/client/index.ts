@@ -48,7 +48,7 @@ import {
 import { createWorkspaceShortcutControls, installWorkspaceShortcuts } from './shortcuts.ts'
 import { UiWorkspaceService } from './navigation.ts'
 import { createWorkspaceViewStore } from './stores.ts'
-import { WorkspaceBrowser } from './rows/WorkspaceBrowser.tsx'
+import { WorkspaceBrowser, WorkspaceSearchEntry } from './rows/WorkspaceBrowser.tsx'
 import { ArchiveSessionRowButton, SessionArchiveConfirmDialog } from './session-actions/ArchiveSession.tsx'
 import { derive } from './session-actions/derived.ts'
 import { registerSessionMenus } from './session-actions/context-menus.tsx'
@@ -361,6 +361,10 @@ export function apply(ctx: Context): void {
   })
   // Each registration declares its owned children in the same call; slot
   // injection follows both the owner and declaration HMR lifetimes.
+  ctx.slots.inject('sidebar.session.entry', () => ctx.slots.register({
+    name: 'sidebar.session.entry', id: 'workspace-search', locale: NS,
+    inject: () => ({ requestSearch: shortcutControls.search, hooks: { shortcuts: ctx.shortcuts.catalog } }),
+  }, WorkspaceSearchEntry))
   ctx.slots.inject('sidebar.workspaces', () => ctx.slots.register(
     {
       name: 'sidebar.workspaces',

@@ -55,10 +55,21 @@ export function clampWidth(px: number, min: number, max: number): number {
 export function computeColumns(
   viewport: number, sidebar: number, rightbar: number, collapsedWidth = SIDEBAR_COLLAPSED, centeredSidebar = false,
 ): Columns {
-  const s = sidebar === 0 ? collapsedWidth : centeredSidebar ? viewport / 2 : clampWidth(sidebar, SIDEBAR_MIN, SIDEBAR_MAX)
+  const s = sidebar === 0 ? collapsedWidth : centeredSidebar ? viewport / 2 : clampWidth(sidebar, sidebarGeometry().min, SIDEBAR_MAX)
   const available = viewport - s - CENTER_MIN
   const r = rightbar === 0 || available < RIGHTBAR_MIN
     ? 0
     : Math.min(available, clampWidth(rightbar, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO))
   return { sidebar: s, center: Math.max(0, viewport - s - r), rightbar: r }
+}
+
+const nativeSidebar = { min: SIDEBAR_MIN, initial: SIDEBAR_DEFAULT, narrow: SIDEBAR_AUTO_COLLAPSE }
+const museSidebar = { min: 220, initial: 244, narrow: 820 }
+
+/** Read the active shell at layout time, including after brand plugin replacement.
+ * @returns Minimum, initial and responsive widths in CSS pixels.
+ */
+export function sidebarGeometry(): Readonly<typeof nativeSidebar> {
+  return typeof document !== 'undefined' && document.documentElement.hasAttribute('data-muse')
+    ? museSidebar : nativeSidebar
 }

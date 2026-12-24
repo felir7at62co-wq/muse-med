@@ -136,7 +136,7 @@ export function HeroShell({ t, renderSlot, children }: HeroShellProps) {
   return (
     <div className={css.root}>
       <div className={css.stack}>
-        {museDesktop ? <MusePoetry text={t('hero.poetry')} mark={renderSlot('conversation.hero.brand.mark', { size: 28, className: css.fish }, {
+        {museDesktop || document.documentElement.hasAttribute('data-muse') ? <MusePoetry text={t('hero.poetry')} mark={renderSlot('conversation.hero.brand.mark', { size: 28, className: css.fish }, {
           fallback: <HeroFish hovering={false} />,
         })} /> : <div className={css.headline}>
           {/* figma 34:10412: fish 34×25 leading the headline, gap 10. */}

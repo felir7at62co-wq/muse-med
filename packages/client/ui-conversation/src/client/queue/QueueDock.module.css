@@ -246,3 +246,25 @@
   cursor: default;
   opacity: 0.45;
 }
+
+:global([data-muse]) .panel {
+  border: 1px solid var(--dsw-alias-muse-seam);
+  border-radius: 18px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: none;
+}
+
+:global([data-muse]) .header {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}
+
+:global([data-muse]) .row,
+:global([data-muse]) .pendingRow {
+  border-radius: 10px;
+  font-size: 13px;
+}
+
+:global([data-muse]) .count {
+  font-variant-numeric: tabular-nums;
+}

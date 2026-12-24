@@ -94,7 +94,7 @@ Windows 更新确认说明 Muse 会暂时关闭，安装器显示进度窗口，
 以下情况跳过确认：安装更新的重启已确认过任务中断、致命错误恢复对话框中的退出或重启、开发版"重启应用与 Host"命令，以及操作系统关机、重启或注销：Windows 在确定性的会话结束消息上设置该状态；macOS 在关机通知上设置，而其他应用仍可能取消这次关机，因此主窗口下一次获得焦点或显示时会清除它。安装器接管退出时会取消尚未结束的普通退出决策；晚到的查询结果和弹框答复不会再次打开确认框或重复清理。窗口隐藏期间完成的用户主动发起的更新下载，把"安装并重启"确认推迟到窗口再次显示时；强制更新流程沿用其任务栏和 Dock 提醒。Windows 安装程序和卸载程序在应用仍在运行时提示用户先在系统托盘中退出。Desktop 默认开启 Host 定时任务服务；提醒只在已加载的会话中触发，未加载的会话既不计入，也要等到打开后才会继续。
 ## 关键技术决策
 
-[render-tray-icon.ts](scripts/render-tray-icon.ts) 为 `resources/muse-app-source.png` 添加圆角遮罩，生成 `renderer/icon.png` 与 Windows 可执行文件使用的 `renderer/icon.ico`，保留原图案。它还将高分辨率的[透明 Muse 蜘蛛](../web/public/muse-med-logo-white.webp)转为 `renderer/window-icon.png` 与 Windows 托盘 ICO，使用黑色轮廓且无底板。Windows 主窗口、插件窗口、欢迎窗口和策略登录窗口明确选用该透明 PNG 作为任务栏图标，独立于可执行文件和快捷方式图标。任一源图变化后运行 `pnpm run render:tray-icon`。[render-brand-assets.ps1](scripts/render-brand-assets.ps1) 从同一图标渲染安装页面的明暗主题图像，以及欢迎页的 `renderer/assets/welcome-mark*.png`；图标变化后重新运行它，使这些界面使用当前图案。卸载程序的欢迎和完成页共用 `installer/assets/uninstaller-sidebar.png`，准备阶段将其转换为 164×314 BMP。
+[render-tray-icon.ts](scripts/render-tray-icon.ts) 为 `resources/muse-app-source.png` 添加圆角遮罩，生成 `renderer/icon.png` 与 Windows 可执行文件使用的 `renderer/icon.ico`，保留原图案。它还将高分辨率的[透明 Muse 蜘蛛](../web/public/muse-med-logo-white.webp)转为 `renderer/window-icon.png` 与 Windows 托盘 ICO，使用黑色轮廓且无底板。Windows 主窗口、插件窗口、欢迎窗口和策略登录窗口明确选用该透明 PNG 作为任务栏图标，独立于可执行文件和快捷方式图标。任一源图变化后运行 `pnpm run render:tray-icon`。安装、欢迎和启动界面共用 [muse-mark.svg](renderer/assets/muse-mark.svg) 的点阵。修改首页点阵后运行 `node apps/desktop/scripts/render-muse-mark.mjs` 更新图案。Windows 准备阶段通过 [render-brand-assets.ps1](scripts/render-brand-assets.ps1) 在构建目录中生成明暗主题安装图与卸载图。
 
 快捷键覆盖保存在 `app.getPath('userData')/keybindings.json`，与 `DSH_HOME` 分离。主进程校验并串行保存修改后才发布已接受键位。读取失败保留上次接受的键位并阻止编辑，包括全部恢复；不可读和未来版本的文件保持不变。开发时可通过 `DSH_DESKTOP_DEV_USER_DATA_DIR` 选择独立位置，启动器会输出解析后的路径。格式和冲突语义见[快捷键服务](../../packages/client/shortcuts/README.zh.md)。
 
@@ -281,7 +281,7 @@ Web 侧的对应命令是 `pnpm run dev:web` 与 `pnpm run start:web`，见[开�
 
 Muse 在 Host 就绪后打开工作区。空白首启时，Web 客户端先提供 MUSE 账号登录，再检查是否有可用的模型提供方。登录成功后加载网关的共享模型目录，并授权模型调用、知识库和云端语音服务，无需填写供应商 API Key。服务器部署时准备[指定的官方 DeepSeek 和云映模型目录](../../services/muse-accounts/README.zh.md)，统一供应商密钥由服务器保管。桌面端显示账号供应的全部模型，不设置产品模型前缀过滤；自定义提供方和 Codex 仍可使用。产品预设默认值来自低于用户配置的 bundle 层，因此默认预设修改后会持久保存并在重启后生效。选择“稍后登录”或“稍后配置”后，仍可从侧栏进入对应设置。没有可用模型时，提示弹窗可直接打开模型设置；已有可用凭据则自动完成检查。
 
-每次冷启动都会显示启动页：主窗口上方一个独立的 `dsh-app://shell/boot.html` 视图，文档加载完成即显示。七个取自 ds-bot 画法的阶段 Bot（改编到交付）代表 Muse 的制作阶段；每完成一个启动步骤（系统环境、资料目录、下载工具、启动服务、连接、界面设置、打开工作区）就点亮一个，小蜘蛛 Muse 悬在最早未完成的步骤上方。某一步 8 秒没有变化时显示一行安抚提示。工作区显示后，应用 preload 上报主 Bot 头像位置（`[data-main-bot-tile]`），Muse 飞到头像上，各阶段依次淡出，视图关闭；6 秒内找不到头像（如窄栏布局）或系统要求减少动态效果时，启动页原地淡出。启动失败和欢迎窗口都会关闭启动页。`pnpm run render:boot-cast` 按 ds-bot 的角色画法重新生成 [boot-cast.js](renderer/boot-cast.js)。
+冷启动时，独立的 `dsh-app://shell/boot.html` 视图展示 Muse 点阵和当前启动步骤。七段指示器按 Host 的实际进度点亮。某一步持续八秒后显示等待提示。预加载脚本在首页就绪时上报蜘蛛画布位置，启动图案平滑移到该位置。恢复会话时原地淡出，开启减少动态效果时跳过移动。启动失败或显示欢迎窗口时，启动页关闭。
 
 侧栏主账号入口打开 MUSE 账号设置。Muse 不显示 DeepSeek Platform 的账号与余额入口、旧插画首启弹窗或原生 DeepSeek 凭据欢迎窗。DeepSeek 退出登录或会话失效不会隐藏工作区。原生 DeepSeek 的预置模型目录默认为空。用户仍可在模型设置中添加自己的原生 DeepSeek 模型和 API Key 引用；这些模型配置会持久保存并在重启后恢复。
 

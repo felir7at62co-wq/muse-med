@@ -1,32 +1,35 @@
-; Figma logical pixels, independent of the Windows display scale.
+; All coordinates use 96-DPI logical pixels. Keep the native progress page in window-frame.cpp aligned.
 !define INSTALLER_WINDOW_SIZE 600
 !define INSTALLER_BRAND_Y 174
 !define INSTALLER_BRAND_HEIGHT 196
-!define INSTALLER_BUTTON_X 240
+!define INSTALLER_BUTTON_X 202
 !define INSTALLER_BUTTON_Y 490
-!define INSTALLER_BUTTON_WIDTH 120
+!define INSTALLER_BUTTON_WIDTH 196
 !define INSTALLER_BUTTON_HEIGHT 44
-!define INSTALLER_BUTTON_DIAMETER 20
-!define INSTALLER_PROGRESS_X 64
-!define INSTALLER_PROGRESS_Y 482
-!define INSTALLER_PROGRESS_WIDTH 472
-!define INSTALLER_PROGRESS_HEIGHT 6
+!define INSTALLER_BUTTON_DIAMETER 36
+!define INSTALLER_CONTROL_DIAMETER 20
+!define INSTALLER_PROGRESS_X 110
+!define INSTALLER_PROGRESS_Y 490
+!define INSTALLER_PROGRESS_WIDTH 380
+!define INSTALLER_PROGRESS_HEIGHT 4
 !define INSTALLER_PROGRESS_DIAMETER 4
 !define INSTALLER_STATUS_Y 512
 !define INSTALLER_STATUS_HEIGHT 22
+!define INSTALLER_MESSAGE_Y 372
+!define INSTALLER_MESSAGE_HEIGHT 60
 !define INSTALLER_FONT "Microsoft YaHei UI"
-!define INSTALLER_BUTTON_FONT_SIZE 16
+!define INSTALLER_BUTTON_FONT_SIZE 15
 !define INSTALLER_STATUS_FONT_SIZE 14
 ; GDI+ ARGB values; GDI text uses COLORREF below.
-!define INSTALLER_PRIMARY 0xFF0F1115
-!define INSTALLER_PRIMARY_HOVER 0xFF2D3135
+!define INSTALLER_PRIMARY 0xFF181818
+!define INSTALLER_PRIMARY_HOVER 0xFF373737
 !define INSTALLER_PRIMARY_PRESSED 0xFF000000
-!define INSTALLER_CONTROL_HOVER 0xFFEEF0F2
-!define INSTALLER_CONTROL_PRESSED 0xFFD4DBE9
-!define INSTALLER_DARK_CONTROL_HOVER 0xFF303034
-!define INSTALLER_DARK_CONTROL_PRESSED 0xFF45454B
-!define INSTALLER_TRACK_COLOR 0xFFE9ECF2
-!define INSTALLER_TEXT_COLORREF 0x15110F
+!define INSTALLER_CONTROL_HOVER 0xFFEFEFEF
+!define INSTALLER_CONTROL_PRESSED 0xFFDADADA
+!define INSTALLER_DARK_CONTROL_HOVER 0xFF303030
+!define INSTALLER_DARK_CONTROL_PRESSED 0xFF454545
+!define INSTALLER_TRACK_COLOR 0xFFEAEAEA
+!define INSTALLER_TEXT_COLORREF 0x181818
 
 Var InstallerTheme
 Var InstallerBgHex
@@ -34,6 +37,7 @@ Var InstallerTextHex
 Var InstallerBgArgb
 Var InstallerBgColorref
 Var InstallerTextColorref
+Var InstallerDisabledText
 Var InstallerPrimary
 Var InstallerPrimaryHover
 Var InstallerPrimaryPressed
@@ -48,7 +52,7 @@ Var InstallerBorder
     ${If} $InstallerTheme == "dark"
         SetCtlColors ${HANDLE} FFFFFF 151517
     ${Else}
-        SetCtlColors ${HANDLE} 0F1115 FFFFFF
+        SetCtlColors ${HANDLE} 181818 FFFFFF
     ${EndIf}
 !macroend
 
@@ -71,20 +75,22 @@ Function InstallerResolveTheme
         StrCpy $InstallerBgArgb 0xFF151517
         StrCpy $InstallerBgColorref 0x171515
         StrCpy $InstallerTextColorref 0xFFFFFF
-        StrCpy $InstallerPrimary 0xFFF9FAFB
-        StrCpy $InstallerPrimaryHover 0xFFE9ECF2
-        StrCpy $InstallerPrimaryPressed 0xFFD4DBE9
+        StrCpy $InstallerDisabledText 0xAAAAAA
+        StrCpy $InstallerPrimary 0xFFF7F7F7
+        StrCpy $InstallerPrimaryHover 0xFFEAEAEA
+        StrCpy $InstallerPrimaryPressed 0xFFDADADA
         StrCpy $InstallerControlHover ${INSTALLER_DARK_CONTROL_HOVER}
         StrCpy $InstallerControlPressed ${INSTALLER_DARK_CONTROL_PRESSED}
-        StrCpy $InstallerTrack 0xFF61666B
-        StrCpy $InstallerButtonText 0x15110F
-        StrCpy $InstallerBorder 0xFF61666B
+        StrCpy $InstallerTrack 0xFF535353
+        StrCpy $InstallerButtonText 0x181818
+        StrCpy $InstallerBorder 0xFF535353
     ${Else}
         StrCpy $InstallerBgHex "FFFFFF"
-        StrCpy $InstallerTextHex "0F1115"
+        StrCpy $InstallerTextHex "181818"
         StrCpy $InstallerBgArgb 0xFFFFFFFF
         StrCpy $InstallerBgColorref 0xFFFFFF
         StrCpy $InstallerTextColorref ${INSTALLER_TEXT_COLORREF}
+        StrCpy $InstallerDisabledText 0x707070
         StrCpy $InstallerPrimary ${INSTALLER_PRIMARY}
         StrCpy $InstallerPrimaryHover ${INSTALLER_PRIMARY_HOVER}
         StrCpy $InstallerPrimaryPressed ${INSTALLER_PRIMARY_PRESSED}
@@ -92,6 +98,6 @@ Function InstallerResolveTheme
         StrCpy $InstallerControlPressed ${INSTALLER_CONTROL_PRESSED}
         StrCpy $InstallerTrack ${INSTALLER_TRACK_COLOR}
         StrCpy $InstallerButtonText 0xFFFFFF
-        StrCpy $InstallerBorder 0xFFBBC0C8
+        StrCpy $InstallerBorder 0xFFCFCFCF
     ${EndIf}
 FunctionEnd

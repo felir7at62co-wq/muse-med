@@ -75,16 +75,17 @@ it.each(readdirSync(renderer).filter(file => file.endsWith('.html')))('%s declar
   expect(clashes(classicScripts(document))).toEqual([])
 })
 
-it('runs every boot.html script in one page and draws the stages from the first view', async () => {
+it('renders only the particle mark and actual milestones, keeping the latest revision through handoff', async () => {
   const dom = new JSDOM(readFileSync(new URL('boot.html', renderer), 'utf8'), { runScripts: 'outside-only', pretendToBeVisual: true })
   try {
     dom.window.matchMedia = vi.fn((media: string) => Object.assign(new dom.window.EventTarget(),
       { matches: false, media, onchange: null, addListener: vi.fn(), removeListener: vi.fn() }))
     const steps = 7
-    const view: BootSceneView = { revision: 1, locale: 'zh', label: '启动中', stages: Array.from({ length: steps }, (_, i) => `阶段${i}`),
+    const view: BootSceneView = { revision: 1, locale: 'zh', label: '启动中', brand: 'Muse',
       captions: Array.from({ length: steps }, (_, i) => `说明${i}`), readyCaption: '好了', slowCaption: '稍等', done: Array<boolean>(steps).fill(false) }
+    const unsubscribe = vi.fn()
     const api = { status: vi.fn(async () => view), finished: vi.fn(async () => {}),
-      subscribe: vi.fn(() => () => {}) } satisfies BootSceneApi
+      subscribe: vi.fn((_listener: (next: BootSceneView) => void) => unsubscribe) } satisfies BootSceneApi
     Object.assign(dom.window, { dshBootScene: api })
     for (const [file, source] of classicScripts('boot.html')) {
       expect(() => { runInContext(source, dom.getInternalVMContext(), { filename: file }) }, file).not.toThrow()
@@ -92,8 +93,23 @@ it('runs every boot.html script in one page and draws the stages from the first 
     const page = dom.window.document
     expect(api.subscribe).toHaveBeenCalledOnce()
     await vi.waitFor(() => { expect(page.getElementById('scene')?.hidden).toBe(false) })
-    expect(page.querySelectorAll('#stage .bot')).toHaveLength(steps)
+    expect(page.querySelector('script[src="boot-cast.js"]')).toBeNull()
+    expect(page.querySelector('#mark')?.getAttribute('src')).toBe('assets/muse-mark.svg')
+    expect(page.querySelector('#brand')?.textContent).toBe('Muse')
+    expect(page.querySelectorAll('#steps i')).toHaveLength(steps)
     expect(page.getElementById('caption')?.textContent).toBe('说明0')
-    expect(page.documentElement.style.getPropertyValue('--bt-ink-orange')).not.toBe('')
+    const publish = api.subscribe.mock.calls[0]![0]
+    publish({ ...view, revision: 2, done: [true, false, true, false, false, false, false] })
+    publish(view)
+    expect(page.querySelector('#caption')?.textContent).toBe('说明1')
+    expect(page.querySelectorAll('#steps .done')).toHaveLength(2)
+    expect(page.querySelector('#steps i:nth-child(2)')?.className).toBe('now')
+    expect(api.finished).not.toHaveBeenCalled()
+    publish({ ...view, revision: 3, done: view.done.map(() => true), landing: null })
+    publish({ ...view, revision: 4 })
+    expect(page.querySelector('#caption')?.textContent).toBe('好了')
+    expect(api.finished).toHaveBeenCalledOnce()
+    dom.window.dispatchEvent(new dom.window.Event('pagehide'))
+    expect(unsubscribe).toHaveBeenCalledOnce()
   } finally { dom.window.close() }
 })

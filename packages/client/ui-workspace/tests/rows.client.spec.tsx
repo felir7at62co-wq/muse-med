@@ -659,6 +659,28 @@ describe('workspace browser rows', () => {
     expect(screen.getByRole('treeitem').querySelector('[data-state="done"]')).not.toBeNull()
   })
 
+  it('keeps the Muse workspace disclosure independent from its New Session action', () => {
+    document.documentElement.dataset.muse = ''
+    try {
+      const group: GroupNode = {
+        key: 'project', workspaceId: wid('project'), cwd: '/projects/project', createdAt: 0, label: 'Project',
+        sessionCount: 0, expanded: true, containsCurrent: true, sessions: [],
+      }
+      const onToggle = vi.fn(), onCreate = vi.fn()
+      const view = render(<ProjectRowItem group={group} onToggle={onToggle} onCreate={onCreate} t={t} />)
+      expect(screen.getByRole('treeitem').getAttribute('aria-expanded')).toBe('true')
+      fireEvent.click(screen.getByRole('button', { name: '在“Project”中新建会话' }))
+      expect(onCreate).toHaveBeenCalledExactlyOnceWith(group.workspaceId)
+      expect(onToggle).not.toHaveBeenCalled()
+      fireEvent.click(screen.getByText('Project'))
+      expect(onToggle).toHaveBeenCalledOnce()
+      view.rerender(<ProjectRowItem group={{ ...group, expanded: false }} onToggle={onToggle} onCreate={onCreate} t={t} />)
+      expect(screen.getByRole('treeitem').getAttribute('aria-expanded')).toBe('false')
+    } finally {
+      delete document.documentElement.dataset.muse
+    }
+  })
+
   it('gives right-click and the shared button the Workspace row target without changing expansion', () => {
     const openMenu = vi.fn(), onToggle = vi.fn()
     const renderFactorySlot = vi.fn(renderMenuButton)

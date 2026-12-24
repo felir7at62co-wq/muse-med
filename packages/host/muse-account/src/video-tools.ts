@@ -303,7 +303,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
       models: listed, ...remark, ...closed, guidance: closed.video_unavailable === undefined ? MODEL_UNUSABLE : NO_VIDEO_MODEL }) }
   }
 
-  /** Ask the owner once on the money card; without DS Bot, ordinary approval asks. */
+  /** Require one payment approval for this batch or resume, using native approval when DS Bot is absent. */
   async function ask(exec: ToolRunContext, reason: string): Promise<{ go: true } | { go: false; reason: string }> {
     const gate = ctx.get('museSpend') as SpendAsk | undefined
     if (gate !== undefined) {
@@ -311,7 +311,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
       return answer.go ? { go: true } : { go: false, reason: answer.reason }
     }
     const approval = ctx.get('approval')
-    const allowed = approval !== undefined && exec.agent !== undefined && await approval.request({
+    const allowed = approval !== undefined && exec.agent !== undefined && await approval.requestMoney({
       agent: exec.agent, callId: exec.callId, toolName: exec.name, reason, signal: exec.signal }) === 'allowed-once'
     return allowed ? { go: true } : { go: false, reason: '这一批没有得到确认，没有提交。' }
   }

@@ -9,6 +9,8 @@ kind: "package-reference"
 
 ## 概述
 
+通过侧栏的圆形点阵头像打开个人空间。账号状态、浏览器登录和用量功能沿用原生设置界面。
+
 这个客户端插件在桌面侧栏和设置中加入 Muse 账号入口。它通过 [muse-account](../../host/muse-account/README.zh.md) 提供的已认证 Remote 服务登录、验证状态或退出；密码不会进入模型对话。
 
 ## 目录

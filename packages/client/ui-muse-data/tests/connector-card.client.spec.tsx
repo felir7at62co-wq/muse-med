@@ -7,6 +7,7 @@ import type { MuseConnectorCard, MuseConnectorCardResult, MuseConnectorCardView 
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { afterEach, expect, it, vi } from 'vitest'
 import { BotConnectorCard, ConnectorCard, connectorCardOf, ToolConnectorCard, type ConnectorCardInjected } from '../src/client/ConnectorCard.tsx'
+import { ConnectorHistoryRow } from '../src/client/ConnectorHistoryRow.tsx'
 import { en } from '../src/client/locales.ts'
 
 const FAKE = 'fake-token-0000-1234'
@@ -128,6 +129,15 @@ function projections(cards?: Record<string, MuseConnectorCard>) {
   const view: MuseConnectorCardView | undefined = cards === undefined ? undefined : { cards }
   return { useProjection: (key: string, select: (value: MuseConnectorCardView | undefined) => unknown) => (key === 'museConnectorCards' ? select(view) : undefined) }
 }
+
+it('shows only the localized summary for a historical call, even with raw arguments and a legacy card result', () => {
+  const view = render(<ConnectorHistoryRow {...{ t, phase: 'result', block: result(meta('nexus'), false, FAKE),
+    callId: 'call-1', toolName: 'muse_connector_token', openFile: vi.fn(), loadImage: vi.fn(),
+    ...projections() } as Parameters<typeof ConnectorHistoryRow>[0]} />)
+  expect(view.getByText(en.connectorRow)).toBeTruthy()
+  expect(view.container.outerHTML).not.toContain(FAKE)
+  expect(view.container.querySelector('form, input, button')).toBeNull()
+})
 
 it('draws the card in a Bot bubble only for a result that shows one, with the saved state the Session projects', () => {
   const hold = vi.fn()

@@ -643,3 +643,32 @@
     transition: none;
   }
 }
+
+:global([data-muse]) .card {
+  border: 1px solid var(--dsw-alias-muse-seam);
+  border-radius: 18px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: none;
+}
+
+:global([data-muse]) .questionTitle {
+  color: var(--dsw-alias-muse-emphasis);
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.55;
+}
+
+:global([data-muse]) .option {
+  border-radius: 10px;
+}
+
+:global([data-muse]) .optionSelected {
+  background: var(--dsw-alias-muse-selected);
+  border-color: var(--dsw-alias-muse-muted);
+}
+
+:global([data-muse]) .description,
+:global([data-muse]) .progress {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}

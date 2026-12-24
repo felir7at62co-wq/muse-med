@@ -441,3 +441,22 @@
   max-height: calc(100vh - 24px);
   max-height: calc(100dvh - 24px);
 }
+
+:global([data-muse]) .list, :global([data-muse]) .submenu {
+  border-radius: 14px;
+  font-size: 13px;
+  color: var(--dsw-alias-muse-emphasis);
+  background: var(--dsw-alias-bg-base);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global([data-muse]) .list, :global([data-muse]) .submenu {
+    animation: museReveal 365ms cubic-bezier(.23,.74,.26,1);
+  }
+}
+
+/* Do not replace the positioning transform of a portalled or flipped menu. */
+@keyframes museReveal {
+  from { opacity: 0; translate: 0 3px; scale: .989; }
+  to { opacity: 1; translate: 0; scale: 1; }
+}

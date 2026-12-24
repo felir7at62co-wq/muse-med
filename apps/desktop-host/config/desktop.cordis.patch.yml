@@ -14,6 +14,11 @@
   config:
     transientErrorResume: { maxAttempts: 3, delayMs: 120000, codes: [SERVER, TIMEOUT, TRANSPORT, STREAM_CLOSED] }
 
+# The archived Bot bundle used to reserve the settings seat. Desktop now
+# loads DSH's session browser and the original Settings shell.
+- id: ui-settings-general
+  disabled: false
+
 # New tasks use one unified creative Agent; legacy preset ids remain recoverable.
 - id: agent-preset-registry
   config:
@@ -21,9 +26,8 @@
     selectablePresets: [short-drama, short-drama-v2]
     allowUserDefault: false
 
-# IM lives in the Bot workspace (Settings → IM). The earlier IM robot and the Feishu settings
-# page stay installed, because account remote access is packaged with them, but neither is
-# mounted. Their saved bots, credentials and chat bindings stay on disk.
+# Leave the earlier IM robot and Feishu settings unmounted. Account remote access
+# uses the same package, and existing bots, credentials and bindings stay on disk.
 - id: feishu-channel
   disabled: true
 - id: feishu
@@ -35,11 +39,7 @@
 - id: mcp-manager
   disabled: true
 
-# The generative-card tool (`visualize`, package `@nagi-ovo/dsh-visualize`) is archived since 2026-11-28:
-# Muse makes the episode itself, and the chat's main surface becomes the edit card. The package stays
-# installed and its code and tests stay in the repository, but neither row is mounted, so no session
-# offers the tool, its skill or its cards; DS Bot's own `show_view` stays. To bring it back, remove these
-# two rows and put `visualize` back in the tool lists below (see third_party/plugins/dsh-visualize/README.md).
+# The former generative-card tool stays archived along with the separate Bot and view plugins.
 - id: dsh-visualize
   disabled: true
 - id: dsh-visualize-bridge
@@ -76,9 +76,8 @@
 - id: preset-standard
   disabled: true
 
-# The "@" menu lists files and the team, not Sessions. DSH's Session list holds every Bot's parts, group relays and
-# skill reviews, which users do not recognize; a chat is referenced through DS Bot's "+ → Reference a chat", whose
-# mention still resolves.
+# Sessions can include historical Bot parts, group relays and skill reviews.
+# Keep the reference picker scoped to the current workspace files and team.
 - id: session-reference
   config:
     sessionCandidates: false
@@ -195,7 +194,7 @@
 
 - insert:
     # Jubian is an optional production channel: its tools are found only
-    # by a search that names 剧变, and they need the token saved under Settings → Connectors. It
+    # by a search that names 剧变, and they need the token saved under Settings → Jubian. It
     # also publishes the Remote services that connection reads, so it belongs on the Host
     # rather than inside one agent preset.
     - id: tool-jubian
@@ -276,14 +275,12 @@
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true
-        # The 数据 drawer tab reads rankings and the 储备看板 as the signed-in member.
+        # The data tools query rankings as the signed-in member.
         dataStation: true
-        # Connectors 消耗 and 剧壳: tokens are saved on the web console and kept by the gateway; Bots read through it.
+        # Connector tokens are saved in Settings or the web console. The gateway keeps them.
         connectors: true
         # The 剧变 token saved in Settings is also stored in this person's 剧变 connector, so the console reads their 剧变 projects (owner 12-05).
         jubianConsoleTokenRef: JUBIANAI_ADMIN_TOKEN
-        # A connector token the person sends in a Muse conversation is stored in their own account and hidden from later model requests (owner 12-05).
-        connectorTokenSave: own-session
         # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
         generationTools: true
         # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.
@@ -343,8 +340,8 @@
     - id: tool-discovery
       name: '@deepseek-ai/dsh-tool-discovery'
       config:
-        alwaysLoad: [read, read_image, write, edit, glob, grep, bash, pwsh, skill, present, ask_user_question, show_view, muse_feedback_submit, muse_feedback_status, todo_write, todo_update, job_output, job_list, job_kill, schedule_create, schedule_list, schedule_edit, schedule_view, create_goal, get_goal, update_goal, subagent, subagent_fork, send_message, interrupt_agent, list_agents, list_subagent_models, workflow, exit_plan_mode, web_search, web_fetch, video_inspect, hongguo_download, muse_cut_card, muse_cut_export, muse_cut_version]
-        excludeFromSearch: [ask_user_question, show_view]
+        alwaysLoad: [read, read_image, write, edit, glob, grep, bash, pwsh, skill, present, ask_user_question, muse_feedback_submit, muse_feedback_status, todo_write, todo_update, job_output, job_list, job_kill, schedule_create, schedule_list, schedule_edit, schedule_view, create_goal, get_goal, update_goal, subagent, subagent_fork, send_message, interrupt_agent, list_agents, list_subagent_models, workflow, exit_plan_mode, web_search, web_fetch, video_inspect, hongguo_download, muse_cut_export, muse_cut_version]
+        excludeFromSearch: [ask_user_question]
         maxResults: 8
         maxDescriptionChars: 320
         maxResultChars: 6000
@@ -408,7 +405,6 @@
           drama_script_search: [剧壳, 剧壳找剧, 剧壳剧本, 剧壳资源]
           drama_script_download: [剧壳下载, 下载剧壳剧本, 剧本下到工作区]
           drama_shell_upload: [剧壳上传, 上传到剧壳, 传剧壳, 剧壳建剧, 成片上传, 交付剧壳]
-          muse_connector_token: [存 token, 填 token, 连接器 token, 消耗 token, 剧壳 token, 剧变令牌, 剧变对账令牌, 连接消耗, 连接剧壳, token 填写卡, 填写卡]
           muse_media_data: [抖音数据, 抖音作品数据, 抖音链接数据, 抖音播放量, 抖音点赞, 抖音评论数, 抖音互动数据]
           douyin_download: [抖音下载, 下载视频, 下载抖音视频, 抖音合集下载, 抖音下载进度, 抖音下载额度, 数据站下载]
           hongguo_search: [红果搜索, 搜红果短剧, 按剧名找短剧, 红果剧集编号, 抖音短剧剧名]
@@ -428,7 +424,7 @@
         capabilities:
           - id: jubian
             title: 剧变（出视频）
-            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 连接 → 连接器 → 剧变 里连接。平时转高清和擦字幕用 video_upscale、subtitle_erase，走 Muse 登录，不需要连剧变。
+            description: 出视频用剧变：镜头视频、按集出片都在这里提交，用用户自己的剧变账号。用户点名剧变、或项目本来就在剧变上时，也在这里查项目与素材、出图、去字幕和超分。工具报未连接时，请用户到 设置 → 剧变 保存令牌，请勿通过聊天发送令牌。平时转高清和擦字幕用 video_upscale、subtitle_erase，走 Muse 登录，不需要连剧变。
             tools: ['jubian_*']
           - id: generation
             title: 图片与视频生成
@@ -436,8 +432,8 @@
             tools: [image_generate, video_project, video_settings, video_generate, video_batch, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
           - id: interaction
             title: 对话交互与反馈
-            description: 展示交互卡片、收集选择与表单，提交和查询产品反馈，下载有权查看的意见附件。
-            tools: [ask_user_question, show_view, muse_feedback_submit, muse_feedback_status, muse_feedback_download]
+            description: 向用户提问、收集选择，提交和查询产品反馈，下载有权查看的意见附件。
+            tools: [ask_user_question, muse_feedback_submit, muse_feedback_status, muse_feedback_download]
           - id: console
             title: 网页管理台
             description: 用这个人自己的 Muse 登录读写网页管理台，权限跟他在网页上一样：剧本库、任务表和认领、项目和资产、用量和记录、额度、意见箱、连接器、数据榜、我的电脑、服务器状态。先问「我能做什么」；改东西会在卡片上问本人。
@@ -464,8 +460,8 @@
             tools: [screenplay_export_docx, load_workspace_dependencies, office_convert, office_recalculate, office_render, jianying_draft, drama_draft_dir, drama_render, drama_video, drama_bgm, bgm_match]
           - id: data-sourcing
             title: 数据选材与下载
-            description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），存用户在对话里发来的连接器 token 或给用户出 token 填写卡，在剧壳里找剧并下剧本，采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
-            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, muse_connector_token, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
+            description: 看数据站的数据榜，在数据站全收录里找剧和原著，查各剧的投放消耗（消耗连接器），在剧壳里找剧并下剧本。连接器令牌由用户在网页管理台填写，请勿在会话中索取。采集红果、七猫与抖音公开数据，保存观测快照、比较指标、人工核验作品关系并生成选材报告，搜索和下载小说、剧目及视频素材。
+            tools: [data_station_rank, data_station_search, data_station_requeue, data_station_novel, data_station_douyin_curve, data_station_douyin_clips, data_station_adx_board, drama_spend_query, drama_script_search, drama_script_download, drama_shell_upload, 'hongguo_*', 'douyin_*', muse_media_data, 'fanqie_*', 'qimao_*', source_snapshot, source_report, work_mapping, lvpaopao]
           - id: knowledge
             title: 技能、公司知识库与项目资料
             description: 按当前权限查公司知识库和方法依据，管理技能与版本，读取已连接的 MCP 资源与项目资料。

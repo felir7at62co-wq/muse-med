@@ -22,7 +22,7 @@ import {
   IconChevronsUpDownOutlineRegular, IconClockOutlineRegular, IconCloseFillRegular,
   IconFlatListOutlineRegular, IconFolderCloseRegular, IconProjectAddOutlineRegular,
   IconQueueOutlineRegular, IconSearchOutlineRegular, IconSlidersTwoOutlineRegular,
-  IconWorkspaceTreeOutlineRegular, Menu, Tooltip,
+  IconWorkspaceTreeOutlineRegular, Menu, ShortcutKeys, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
   SessionListState, SessionSearchResultItem,
@@ -1447,5 +1447,30 @@ export function WorkspaceBrowser({
         request={workspaceActionRequest} workspaces={workspaces} renameWorkspace={renameWorkspace} deleteWorkspace={deleteWorkspace}
         settleWorkspaceAction={settleWorkspaceAction} t={t} />}
     </div>
+  )
+}
+
+/** Open the same session search as the keyboard command and the compact rail.
+ * @param props Live sidebar width, shortcut catalog and workspace search action.
+ * @returns A full-width shortcut when the official navigation is expanded.
+ */
+export function WorkspaceSearchEntry({ wide, requestSearch, useShortcuts, t }: {
+  wide: boolean
+} & Pick<WorkspaceBrowserProps, 'requestSearch' | 'useShortcuts' | 't'>) {
+  const shortcut = useShortcuts(rows => rows.find(row => row.id === 'session.search'))
+  if (!wide || !document.documentElement.hasAttribute('data-muse')) return null
+  return (
+    <button type="button" className={css.searchEntry} data-muse-search
+      aria-keyshortcuts={shortcut?.aria} onClick={(event) => {
+        // The search box's outside-click listener can mount during this event.
+        event.stopPropagation()
+        requestSearch()
+      }}>
+      <IconSearchOutlineRegular size={16} />
+      <span>{t('search.sessions.aria')}</span>
+      {shortcut !== undefined && shortcut.keys.length > 0 && <span aria-hidden="true">
+        <ShortcutKeys keys={shortcut.keys} />
+      </span>}
+    </button>
   )
 }

@@ -489,3 +489,55 @@
     transition: none;
   }
 }
+
+:global([data-muse]) .projectRow,
+:global([data-muse]) .sessionRow {
+  padding-inline-end: 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+
+:global([data-muse]) .projectRow { height: 31px; }
+:global([data-muse]) .projectText .title {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--dsw-alias-muse-emphasis);
+}
+
+:global([data-muse]) .projectRow .folder { display: inline-flex; }
+:global([data-muse]) .projectRow .folderActive { color: var(--dsw-alias-muse-emphasis); }
+:global([data-muse]) .projectRow .chevron {
+  display: inline-flex;
+  width: 12px;
+  order: 1;
+}
+:global([data-muse]) .projectRow.menuOpen .chevron { display: none; }
+@media (hover: hover) {
+  :global([data-muse]) .projectRow:hover:has(.rowActions:not(:empty)) .chevron { display: none; }
+}
+@media (hover: none) {
+  :global([data-muse]) .projectRow[aria-expanded='true']:has(.rowActions:not(:empty)) .chevron { display: none; }
+}
+
+:global([data-muse]) .sessionRow {
+  min-height: 29px;
+  height: 29px;
+  color: var(--dsw-alias-label-secondary);
+}
+:global([data-muse]) .sessionRow.selected {
+  background-color: var(--dsw-alias-muse-selected);
+  color: var(--dsw-alias-muse-emphasis);
+  font-weight: 500;
+}
+:global([data-muse]:has([data-muse-poetry])) .sessionRow[data-blank-session].selected:not(:hover) {
+  background-color: transparent;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
+}
+:global([data-muse]) .sessionRow .title { font-size: 12px; }
+:global([data-muse]) .sessionRow .time { font-size: 11px; font-weight: 400; color: var(--dsw-alias-muse-muted); }
+
+@media (pointer: coarse) {
+  :global([data-muse]) .projectRow,
+  :global([data-muse]) .sessionRow { min-height: 34px; }
+}

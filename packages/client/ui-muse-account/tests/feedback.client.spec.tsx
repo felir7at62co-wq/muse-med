@@ -19,7 +19,10 @@ it.each([
   'http://127.0.0.1:19488/feedback', 'http://[::1]:19488/feedback',
 ])('accepts an HTTPS or exact loopback HTTP feedback page (%s)', (feedbackUrl) => {
   expect(MuseAccountPageConfig({ feedbackUrl }))
-    .toEqual({ feedbackUrl, gatewayRetryMs: 3_000, videoBatchPollMs: 5_000, detailsTimeoutMs: 20_000, usageTimeoutMs: 15_000 })
+    .toEqual({
+      feedbackUrl, developmentLogin: false, gatewayRetryMs: 3_000, videoBatchPollMs: 5_000,
+      detailsTimeoutMs: 20_000, usageTimeoutMs: 15_000,
+    })
 })
 
 it.each([
@@ -56,8 +59,8 @@ it.each([
   render(<MuseAccountLauncher {...props} />)
   expect(screen.getAllByRole('button')).toHaveLength(1)
   expect(screen.queryByRole('button', { name: 'feedback' })).toBeNull()
-  expect(screen.getByRole('button', { name: 'nav' }).getAttribute('data-collapsed')).toBe(String(!wide))
-  fireEvent.click(screen.getByRole('button', { name: 'nav' }))
+  expect(screen.getByRole('button', { name: 'space' }).getAttribute('data-collapsed')).toBe(String(!wide))
+  fireEvent.click(screen.getByRole('button', { name: 'space' }))
   if (available) {
     expect(openSection).toHaveBeenCalledExactlyOnceWith('muse-account')
     expect(openSettings).not.toHaveBeenCalled()
