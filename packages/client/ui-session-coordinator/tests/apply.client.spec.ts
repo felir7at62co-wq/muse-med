@@ -243,7 +243,7 @@ it('ignores an initial open that was superseded, and reports a failed initial op
 
   const refused = await mount({ openMain: async () => ({ ok: false }) })
   refused.guards.get('sessionCoordinator/openMain')!()
-  await vi.waitFor(() => { expect(refused.notice()).toMatchObject({ key: 'failedMain', success: false }) })
+  await vi.waitFor(() => { expect(refused.notice()).toMatchObject({ key: 'failedMain', seq: 1 }) })
   expect(refused.hidden).toEqual([])
 })
 
@@ -320,7 +320,7 @@ it('warns and shows the failure notice when the identity watch fails, but not af
   const mounted = await mount({ watchMain: () => feed.stream() })
   mounted.guards.get('sessionCoordinator/watchMain')!()
   feed.push({ error: new Error('watch lost') })
-  await vi.waitFor(() => { expect(mounted.notice()).toMatchObject({ key: 'failedMain', success: false }) })
+  await vi.waitFor(() => { expect(mounted.notice()).toMatchObject({ key: 'failedMain', seq: 1 }) })
   expect(warn).toHaveBeenCalledWith('Main Session identity unavailable:', expect.objectContaining({ message: 'watch lost' }))
 
   const late = channel<SessionId | null>()
@@ -357,7 +357,7 @@ it('opens the retained Main Session from the sidebar entry on every request, hid
   const refused = await mount({ openMain: async () => ({ ok: false }) })
   await refused.openMain()
   expect(refused.opened).toEqual([])
-  expect(refused.notice()).toMatchObject({ key: 'failedMain', success: false })
+  expect(refused.notice()).toMatchObject({ key: 'failedMain', seq: 1 })
 })
 
 it('clears the notice when the toast is dismissed', async () => {

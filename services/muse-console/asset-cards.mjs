@@ -151,18 +151,3 @@ export function assetLabels(cards){
  }
  return labels;
 }
-
-/**
- * Dramas that have a card the viewer may see, with the newest time, for the asset library's list.
- * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{all:boolean,sees:Set<string>|null}} scope The viewer's scope.
- * @returns {Map<string,number>} Drama → newest card time.
- */
-export function assetCardProjects(db,scope){
- const out=new Map();
- let rows;
- try{rows=db.prepare('SELECT account,project,received_at FROM asset_cards').all();}
- catch{return out;}
- for(const row of rows)if(canSee(scope,row.account))out.set(row.project,Math.max(out.get(row.project)??0,row.received_at));
- return out;
-}

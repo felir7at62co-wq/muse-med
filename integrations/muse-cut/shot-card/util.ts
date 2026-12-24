@@ -52,9 +52,8 @@ export function springEasing(stiffness: number, damping: number): Curve {
   const points = Array.from({ length: 25 }, (_value, index) => (index === 24 ? 1 : at(end * index / 24)).toFixed(4))
   return { duration: Math.round(end * 1000), easing: `linear(${points.join(',')})` }
 }
-/** Reshapes a surface, answers a press, moves list rows, pops a mark in, glides without overshoot. */
+/** Reshapes a surface, moves list rows, pops a mark in, glides without overshoot. */
 export const SHAPE = springEasing(400, 31.2)
-export const TAP = springEasing(900, 48)
 export const LIST = springEasing(484, 35.2)
 export const POP = springEasing(500, 22)
 export const GLIDE = springEasing(1000, 63)

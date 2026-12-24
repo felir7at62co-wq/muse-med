@@ -15,8 +15,9 @@ import { MuseAccountPageConfig, PAGE_CONFIG_GLOBAL } from '../page-config.ts'
 
 export type { MuseAccountInjected, MuseAccountOutcome, MuseAccountSectionProps } from './MuseAccountSection.tsx'
 export type { MuseAccountLocaleKey } from './locales.ts'
-export type { VideoBatchSourceInjected, VideoBatchSourceProps } from './VideoBatchSource.tsx'
-export type { BackgroundSourceGroup, BackgroundSourcePlace, BackgroundSourceRow } from './video-batch-source.ts'
+export type {
+  BackgroundSourceGroup, BackgroundSourcePlace, BackgroundSourceRow, VideoBatchSourceInjected, VideoBatchSourceProps,
+} from './video-batch-source.ts'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {

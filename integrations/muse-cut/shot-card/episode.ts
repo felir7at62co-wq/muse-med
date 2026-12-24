@@ -8,7 +8,7 @@
  *
  * @module
  */
-import { covers, rangeOf } from '../src/cut.ts'
+import { covers } from '../src/cut.ts'
 import type { Clip, NewClip, Take } from '../src/cut.ts'
 import { MIN_SEGMENT_MS, segmentsOf } from '../card/segments.ts'
 
@@ -483,6 +483,3 @@ export function selectionOf(
     ...episode.place === undefined ? {} : { place: { ...episode.place, shot_ids: ids } },
   }
 }
-
-/** The range of a take a clip of a shot shows. */
-export const rangeIn = rangeOf

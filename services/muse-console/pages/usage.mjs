@@ -2,7 +2,7 @@
  * Usage pages (overview and one person), read from the gateway's money ledger. Bodies only; the shell comes from
  * `layout` in html.mjs. Amounts are fen; chat also shows tokens.
  */
-import {escape,number,yuan,yuanCents,time,day,tint,initial,seg,tokenText,departmentText,pager,pageAt} from '../html.mjs';
+import {escape,number,yuanCents,day,tint,initial,seg,tokenText,departmentText,pager,pageAt} from '../html.mjs';
 import {UNITS} from '../credit-data.mjs';
 import {SPEND_LINES,ROUNDING} from '../spent.mjs';
 import {daySeries} from '../usage-data.mjs';
@@ -15,7 +15,6 @@ export const KINDS=[{id:'language',label:'语言',color:'var(--k-language)'},{id
 export const USAGE_CSS=`details.pl>summary{list-style:none;cursor:pointer}details.pl>summary::-webkit-details-marker{display:none}details.pl>summary:hover{background:var(--hover)}details.pl>summary .rline b::before{content:'▸';display:inline-block;width:14px;color:var(--ink2);transition:transform .15s}details.pl[open]>summary .rline b::before{transform:rotate(90deg)}details.pl.g{margin-left:14px}details.pl.g>.line{margin-left:14px}details.pl>summary .rline b{font-weight:600}details.pl.g>summary .rline b{font-weight:500}
 .stk{display:flex;flex-direction:column-reverse;gap:2px;width:72%;max-width:22px;border-radius:4px 4px 0 0;overflow:hidden}.stk i{display:block;width:100%}
 .sw{display:inline-block;width:10px;height:10px;border-radius:3px;flex:none}.leg{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--ink2);white-space:nowrap}
-.kbar{display:flex;gap:2px;height:6px;border-radius:999px;background:var(--hover);overflow:hidden}.kbar i{display:block;height:100%}
 a.line,a.who{text-decoration:none;color:inherit}
 .urow{grid-template-columns:minmax(200px,1.6fr) repeat(4,minmax(96px,.7fr));min-width:640px;min-height:46px}.urow.on{background:var(--head);box-shadow:inset 3px 0 0 var(--accent)}
 .urow .num{font-weight:400}.urow .num.spent{font-weight:600}.urow .num.off{color:var(--ink2)}.urow .num.bad{color:var(--danger)}
@@ -53,10 +52,6 @@ a.qg{color:inherit;text-decoration:none}
 .s6{grid-template-columns:repeat(2,minmax(0,1fr))}.qt,.qg,.qm{grid-template-columns:minmax(0,1fr) 124px;min-width:0;row-gap:8px;padding:10px 14px}.qt.th,.qg.th{display:none}
 .qt .used,.qg .used{grid-column:1;grid-row:2}.qt .left{grid-column:2;grid-row:2}.qg .num{grid-column:2;grid-row:2;align-self:start}.qm>span:nth-child(3){display:none}.qm .num{grid-column:2;grid-row:1}.qm .used{grid-column:1 / -1;grid-row:2}.qm .who{padding-left:0}}`;
 
-const fen=value=>value===null||value===undefined?'—':yuan(value/100);
-const atLeast=(value,unpriced)=>(unpriced?'至少 ':'')+fen(value);
-const STEP_STATE={100:['bad','已停'],95:['warn','快用完'],80:['warn','到 80%'],0:['ok','正常']};
-
 // Bars per day for the given kinds; `key` picks each kind's value in a series item and `format` writes values.
 function stackedChart(series,{kinds,key=kind=>kind.id,format}){
  const value=(item,kind)=>item[key(kind)]??0;
@@ -74,11 +69,8 @@ function stackedChart(series,{kinds,key=kind=>kind.id,format}){
 <div class="area"><span class="grid base" style="bottom:0%"></span><span class="grid" style="bottom:50%"></span><span class="grid" style="bottom:100%"></span><div class="bars">${bars}</div></div></div>
 <div class="xax" aria-hidden="true">${xs}</div>`;
 }
-const MEDIA=KINDS.slice(1),CHAT=KINDS[0];
 
 const legend=showKinds=>KINDS.filter(kind=>showKinds.includes(kind.id)).map(kind=>`<span class="leg"><span class="sw" style="background:${kind.color}"></span>${kind.label}</span>`).join('');
-const splitBar=(split,lead)=>`<span class="kbar">${MEDIA.map(kind=>split[kind.id]>0?`<i style="background:${kind.color};width:${lead?(100*split[kind.id]/lead).toFixed(1):0}%"></i>`:'').join('')}</span>`;
-const tokenBar=(tokens,lead)=>`<span class="kbar"><i style="background:${CHAT.color};width:${lead?(100*tokens/lead).toFixed(1):0}%"></i></span>`;
 
 // ---- Money from the gateway's ledger (usage-data.mjs) ----
 const ledgerFen=value=>value===null||value===undefined?'—':yuanCents(value/100);

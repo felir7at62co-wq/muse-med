@@ -69,7 +69,6 @@ var EditCard = (() => {
     return { duration: Math.round(end * 1e3), easing: `linear(${points2.join(",")})` };
   }
   var SHAPE = springEasing(400, 31.2);
-  var TAP = springEasing(900, 48);
   var LIST = springEasing(484, 35.2);
   var POP = springEasing(500, 22);
   var GLIDE = springEasing(1e3, 63);
@@ -1125,7 +1124,6 @@ var EditCard = (() => {
   var marks = $("marks");
   var head = $("head");
   var landing = false;
-  var emptyWords = "没有镜头";
   var pixels = 0.024;
   var scale = () => pixels;
   function fit() {
@@ -1172,7 +1170,6 @@ var EditCard = (() => {
       node.querySelector(".job b").textContent = waiting ?? (job === void 0 ? "" : job.state === "queued" ? "排队" : "生成中");
     }
   }
-  var cited = /* @__PURE__ */ new Set();
   onChange(() => {
     const live = new Set(state.layout.map((item) => item.clip.id));
     for (const id of [...nodes.keys()]) {
@@ -1203,7 +1200,6 @@ var EditCard = (() => {
       node.classList.toggle("also", state.also.has(clip.id));
       node.classList.toggle("narrow", width2 < 46);
       node.classList.toggle("tiny", width2 < 26);
-      node.classList.toggle("cited", cited.has(clip.id));
       const before3 = state.layout[index - 1]?.clip, next = state.layout[index + 1]?.clip;
       node.classList.toggle("starts", before3 !== void 0 && before3.video !== clip.video);
       node.classList.toggle("ends", next !== void 0 && next.video !== clip.video);
@@ -1227,7 +1223,7 @@ var EditCard = (() => {
         empty = make("div", "empty");
         track.append(empty);
       }
-      empty.textContent = emptyWords;
+      empty.textContent = "没有镜头";
     } else empty?.remove();
     drawRuler();
     drawMarks();
@@ -1562,7 +1558,6 @@ var EditCard = (() => {
     grip.addEventListener("pointerup", end);
     grip.addEventListener("pointercancel", end);
   }
-  var carry;
   function drag(event, node) {
     const id = node.dataset.id;
     const touch = event.pointerType === "touch";
@@ -1572,7 +1567,6 @@ var EditCard = (() => {
     let pointerX = originX, pointerY = originY;
     let ghost;
     let grab = { x: 0, y: 0 };
-    let outside = false;
     let order = [];
     const lift = () => {
       const own = placed(id);
@@ -1603,12 +1597,10 @@ var EditCard = (() => {
     const creep = () => {
       if (!lifted) return;
       const box = strip.getBoundingClientRect();
-      if (!outside) {
-        const speed = pointerX < box.left + 36 ? -8 : pointerX > box.right - 36 ? 8 : 0;
-        if (speed !== 0) {
-          strip.scrollLeft += speed;
-          place();
-        }
+      const speed = pointerX < box.left + 36 ? -8 : pointerX > box.right - 36 ? 8 : 0;
+      if (speed !== 0) {
+        strip.scrollLeft += speed;
+        place();
       }
       requestAnimationFrame(creep);
     };
@@ -1616,12 +1608,6 @@ var EditCard = (() => {
       if (ghost === void 0) return;
       const x = pointerX - grab.x, y = pointerY - grab.y - (touch ? 34 : 0);
       ghost.style.transform = `translate(${String(x)}px,${String(y)}px)`;
-      const over = carry?.over(pointerX, pointerY) === true;
-      if (over !== outside) {
-        outside = over;
-        carry?.hint(over);
-        ghost.classList.toggle("citing", over);
-      }
       const own = placed(id);
       const width2 = own.end - own.start;
       const middle = laneMs(pointerX - grab.x + ghost.offsetWidth / 2);
@@ -1635,7 +1621,7 @@ var EditCard = (() => {
         const other = order[index];
         if (other !== void 0) at += other.end - other.start;
       }
-      target = outside ? own.index : best;
+      target = best;
       let x2 = 0;
       order.forEach((other, index) => {
         if (index === target) x2 += width2;
@@ -1664,7 +1650,6 @@ var EditCard = (() => {
       if (hold !== void 0) clearTimeout(hold);
       listen(false);
       document.documentElement.classList.remove("dragging");
-      carry?.hint(false);
       if (!lifted) return;
       lifted = false;
       state.busy = false;
@@ -1712,13 +1697,6 @@ var EditCard = (() => {
         const how = event.shiftKey ? "range" : event.metaKey || event.ctrlKey || selectingMany ? "toggle" : "only";
         select(id, how);
         if (how === "only") seek(laneMs(next.clientX));
-        return;
-      }
-      if (outside && ghost !== void 0) {
-        const box = ghost.getBoundingClientRect();
-        settle();
-        release();
-        carry?.drop(id, box);
         return;
       }
       const index = target;

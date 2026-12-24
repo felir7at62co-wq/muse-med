@@ -59,7 +59,7 @@
 }
 
 :global([data-muse]) .group {
-  border-radius: 13px;
+  border-radius: var(--dsw-radius-muse-card);
 }
 
 .disclosure[aria-expanded='true'] {

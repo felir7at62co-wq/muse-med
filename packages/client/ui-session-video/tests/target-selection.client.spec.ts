@@ -1,18 +1,16 @@
 /** Exact media selections survive browsing and refuse obsolete source versions. */
 import { expect, it } from 'vitest'
-import { parseVideoWorkspaceAddress, prepareVideoPrompt, serializeVideoTargets, targetKey, videoWorkspaceAddress } from '../src/client/target-selection.ts'
+import { parseVideoWorkspaceAddress, serializeVideoTargets, targetKey, videoWorkspaceAddress } from '../src/client/target-selection.ts'
 import { createVideoStore } from '../src/client/store.ts'
 import { authoredShots } from '../src/client/timeline.ts'
 import { sessionId, shot, source, whole } from './selection-fixture.client.ts'
 
 it('serializes source identity and original cut coordinates without model-facing playback routes', () => {
   const selected = shot(), item = source()
-  const result = prepareVideoPrompt('review', [selected, selected], [item], {
-    requests: { review: 'Review only; do not regenerate.', edit: 'Edit selected media.', regenerate: 'Regenerate selected media.' },
-    selection: 'Selected sources:',
-  }, sessionId)
+  const result = serializeVideoTargets([selected, selected], [item], sessionId)
   if (!result.ok) throw Error('Current source selection was refused')
-  expect(result.text).toMatch(/^Review only; do not regenerate\./u)
+  expect(result.text).toMatch(/^<muse-video-selection>\n/u)
+  expect(result.text).toMatch(/\n<\/muse-video-selection>$/u)
   expect(result.text).toContain('"path": "/project/first.mp4"')
   expect(result.text).toContain('"source_version": "v1"')
   expect(result.text).toContain('"start_seconds": 4')
@@ -68,7 +66,5 @@ it('retains authored shot numbers only for the current observed production inter
   const result = serializeVideoTargets([target], [item], sessionId)
   if (!result.ok) throw Error('The observed authored shot was not serialized')
   expect(result.text).toContain('"authored_shot_number": 12')
-  expect(prepareVideoPrompt('review', [target], [], {
-    requests: { review: 'Review', edit: 'Edit', regenerate: 'Regenerate' }, selection: 'Selected',
-  }, sessionId)).toMatchObject({ ok: false, reason: 'stale' })
+  expect(serializeVideoTargets([target], [], sessionId)).toEqual({ ok: false, reason: 'stale', targetKeys: [targetKey(target)] })
 })

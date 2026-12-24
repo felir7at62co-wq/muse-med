@@ -59,7 +59,6 @@
     "src/client/summary-count.ts",
     "src/client/MuseAccountConnections.tsx",
     "src/client/MuseAccountSection.tsx",
-    "src/client/video-batch-source.ts",
-    "src/client/VideoBatchSource.tsx"
+    "src/client/video-batch-source.ts"
   ]
 }

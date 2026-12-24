@@ -12,7 +12,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
-import { MuseGenerationError } from './generation.ts'
+import { generationRatio, MuseGenerationError } from './generation.ts'
 import {
   GENERATION_RATIOS, generationFailure, generationProject, generationResult, type MuseGenerationSaver,
 } from './generation-tools.ts'
@@ -82,7 +82,7 @@ export interface MuseBotSettings {
 }
 
 const savedSettings = z.object({ model: z.string().min(1), resolution: z.string().optional(),
-  ratio: z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']).optional(),
+  ratio: generationRatio.optional(),
   seconds: z.union([z.literal('script'), z.number().positive()]), saved_at: z.string() })
 
 /**

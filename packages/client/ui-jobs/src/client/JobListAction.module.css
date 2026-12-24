@@ -502,12 +502,12 @@
 }
 
 :global([data-muse]) .panel {
-  border-radius: 14px;
+  border-radius: var(--dsw-radius-muse-menu);
   background: var(--dsw-alias-bg-base);
 }
 
 :global([data-muse]) .row {
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-muse-row);
   font-size: 13px;
 }
 

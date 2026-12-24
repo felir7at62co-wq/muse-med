@@ -42,6 +42,8 @@ Concrete defaults: `Button` uses H28/R8 for `sm` and H36/R12 for `md`, including
 
 Code blocks, diffs, and preview cards share R16: changed-file entry cards, delivered-file cards, submitted-plan cards, generic file attachment cards before and after sending, and hover preview panels. The 40px icon tiles inside changed-file, delivery, and submitted-plan cards use R10 on all four corners as a component-specific exception and share the same neutral tile fill and border in both themes. Their hover fills keep the same contour.
 
+The compact Muse shell uses `--dsw-radius-muse-*` tokens for rows (9px), small items (10px), compact cards (13px), menus (14px), panels (18px), and the composer (23px). Controls at 8px or 12px reuse `--dsw-radius-sm` or `--dsw-radius-md`. These choices apply only to Muse surfaces.
+
 <a id="shapes"></a>
 ## Reuse tokens and preserve deliberate shapes
 

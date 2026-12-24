@@ -8,27 +8,12 @@
  * {@link readPayload}, so a rejection carries the structure of the payload it
  * refused rather than the bare code.
  */
-import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { readPayload } from './reading.ts'
-
-function invalid(): never { throw new JubianError('CONTRACT_CHANGED') }
+import { invalid, wireNullableText as optionalText, wireObject, wirePositiveId as positiveInteger, wireRows, wireTotal } from './wire.ts'
 
 function rows(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) invalid()
-  return value.map((row) => {
-    if (!row || typeof row !== 'object' || Array.isArray(row)) invalid()
-    return row as Record<string, unknown>
-  })
-}
-
-function positiveInteger(value: unknown): number {
-  const candidate = typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : value
-  if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || candidate < 1) invalid()
-  return candidate
-}
-
-function optionalText(value: unknown): string | null {
-  return typeof value === 'string' && value.trim() ? value : null
+  return value.map(wireObject)
 }
 
 /**
@@ -71,8 +56,7 @@ export function readScript(data: unknown): {
   project_settings: Record<string, unknown>
 } {
   return readPayload('readScript', data, () => {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) invalid()
-    const record = data as Record<string, unknown>
+    const record = wireObject(data)
     const id = record.id ?? record.scriptId
     if (typeof id !== 'number' && typeof id !== 'string') invalid()
     const projectSettings: Record<string, unknown> = {}
@@ -104,12 +88,9 @@ export function readEpisodes(data: unknown): {
   rows: { episode_id: number; episode_count: number | null; name: string | null }[]
 } {
   return readPayload('readEpisodes', data, () => {
-    if (!data || typeof data !== 'object' || Array.isArray(data)) invalid()
-    const record = data as Record<string, unknown>
-    const list = record.rows
-    if (!Array.isArray(list)) invalid()
-    return { total: typeof record.total === 'number' && Number.isSafeInteger(record.total) ? record.total : list.length,
-      rows: rows(list).map(item => ({ episode_id: positiveInteger(item.id ?? item.episodeId),
+    const list = wireRows(data)
+    return { total: wireTotal(data, list.length),
+      rows: list.map(item => ({ episode_id: positiveInteger(item.id ?? item.episodeId),
         episode_count: optionalCount(item.episodeCount),
         name: optionalText(item.episodeName) ?? optionalText(item.name) })) }
   })
@@ -126,8 +107,7 @@ export function readStoryboardPage(data: unknown, scriptId: number): {
   rows: { storyboard_id: number; script_id: number; episode_id: number | null; name: string | null }[]
 } {
   return readPayload('readStoryboardPage', data, () => {
-    if (!data || typeof data !== 'object') invalid()
-    const record = Array.isArray(data) ? { rows: data } : data as Record<string, unknown>
+    const record: Record<string, unknown> = Array.isArray(data) ? { rows: data } : wireObject(data)
     const total = record.total === undefined ? null : optionalCount(record.total)
     if (record.total !== undefined && total === null) invalid()
     const items = rows(record.rows ?? record.list).map((item) => {
@@ -170,15 +150,11 @@ export interface ScriptRow {
 
 /** The object holding `rows`: the payload itself, or the `data` it wraps. */
 function pageCarrier(data: unknown): Record<string, unknown> {
-  if (!data || typeof data !== 'object' || Array.isArray(data)) invalid()
-  const record = data as Record<string, unknown>
+  const record = wireObject(data)
   if (Array.isArray(record.rows)) return record
-  const nested = record.data
-  if (nested && typeof nested === 'object' && !Array.isArray(nested)
-    && Array.isArray((nested as Record<string, unknown>).rows)) {
-    return nested as Record<string, unknown>
-  }
-  invalid()
+  const nested = wireObject(record.data)
+  if (!Array.isArray(nested.rows)) invalid()
+  return nested
 }
 
 /**
@@ -202,7 +178,7 @@ export function readScriptList(data: unknown): { total: number; rows: ScriptRow[
     // stops the call here rather than reading as a complete single-page scan.
     const total = page.total
     if (typeof total !== 'number' || !Number.isSafeInteger(total) || total < 0) invalid()
-    return { total, rows: rows(page.rows).map(item => ({
+    return { total, rows: wireRows(page).map(item => ({
       script_id: positiveInteger(item.id ?? item.scriptId),
       script_name: optionalText(item.scriptName),
       manuscript_name: optionalText(item.manuscriptName),

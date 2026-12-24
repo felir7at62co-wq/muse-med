@@ -9,7 +9,7 @@
     "src/account.ts",
     "src/asset-batch.ts",
     "src/asset-card.ts",
-    "src/card-output.ts",
+    "src/workspace-path.ts",
     "src/console-session.ts",
     "src/native-console.ts",
     "src/native-console-policy.ts",
@@ -147,9 +147,6 @@
     },
     {
       "path": "../../core/session"
-    },
-    {
-      "path": "../../session/session-persistence"
     },
     {
       "path": "../../feedback/command-feedback"

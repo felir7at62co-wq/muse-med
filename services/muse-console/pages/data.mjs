@@ -5,7 +5,7 @@
  * 设置 for administrators. No script: views, filters and the open row are links (the title's link covers its row, so
  * the row can hold the link to our script); 放进储备, 自选 dates, search and settings are forms.
  */
-import {escape,number,time,seg,icon,ICONS,pager} from '../html.mjs';
+import {escape,number,time,seg,icon,pager} from '../html.mjs';
 import {BOARD_PRESETS,COLLECTED_PRESETS,PRESET_LABELS,presetRange,shiftRange,rangeText} from '../rank-choice.mjs';
 import {ADX_CSS,ADX_REASONS,adxConnectorCard} from './adx-connector.mjs';
 import {adxTopicCells,adxTopicCoverage,adxTopicDetail,fanqieTopicDetail} from './adx-topics.mjs';
@@ -246,7 +246,6 @@ ${custom}</div>`;
 
 const PAGE_SIZE=50;
 const firstDay=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms+8*3_600_000).toISOString().slice(0,10):'—';};
-const SOURCE_WORDS={topic:'话题',search:'搜索'};
 // A row whose title opens it in place; the link keeps the filters.
 const opener=(row,open,link)=>`<a class="open" href="${escape(link({open:open===row.id?null:row.id,page:null})+'#w-'+encodeURIComponent(row.id))}" aria-expanded="${open===row.id}">${escape(row.title)}</a>`;
 const rowLine=(row,columns,minWidth,cells,facts='')=>`<div class="row hov" id="w-${escape(row.id)}" style="grid-template-columns:${columns};min-width:${minWidth}px">${cells}</div>${facts}`;

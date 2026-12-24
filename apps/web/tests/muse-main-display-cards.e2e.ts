@@ -40,6 +40,15 @@ describe.skipIf(!enabled)('packaged Main display tools (set MUSE_MAIN_DEEP_VIEW_
   const composer = () => page.locator('[data-composer-input][contenteditable="true"]').last()
   const frame = () => page.locator(frameSelector).last().contentFrame()
 
+  async function expectNoTaskOverlays(): Promise<void> {
+    const mainContent = page.locator(`[data-conversation-content][data-conversation-session="${main.id}"]`)
+    const otherRow = page.locator(`[data-row-key="session:${other.id}"]`)
+    await mainContent.waitFor({ state: 'attached' })
+    await otherRow.waitFor({ state: 'attached' })
+    expect(await mainContent.locator('[data-muse-coordination-cards]').count()).toBe(0)
+    expect(await otherRow.locator('[data-task-status]').count()).toBe(0)
+  }
+
   async function select(agent: Agent): Promise<void> {
     if (agent === main) await page.getByRole('button', { name: 'Muse Main Session', exact: true }).click()
     else await page.locator(`[data-row-key="session:${agent.id}"]`).click()
@@ -198,7 +207,7 @@ describe.skipIf(!enabled)('packaged Main display tools (set MUSE_MAIN_DEEP_VIEW_
     await expect.poll(() => composer().innerText()).toBe('Independent Session draft')
     await select(main)
     await composer().fill('')
-    expect(await page.locator('[data-muse-coordination-cards], [data-muse-task-row-status]').count()).toBe(0)
+    await expectNoTaskOverlays()
     expect(consoleTripwire.pageErrors).toEqual([])
     await page.screenshot({ path: join(screenshots, 'main-visualize-light.png'), fullPage: true, animations: 'disabled' })
   }, 90000)
@@ -289,8 +298,8 @@ describe.skipIf(!enabled)('packaged Main display tools (set MUSE_MAIN_DEEP_VIEW_
     expect(adapter.requests).toHaveLength(beforeDismiss)
     await select(main)
     await page.reload({ waitUntil: 'load' })
+    await expectNoTaskOverlays()
     expect(await page.getByRole('group', { name: 'Superseded Main choice', exact: true }).count()).toBe(0)
-    expect(await page.locator('[data-muse-coordination-cards], [data-muse-task-row-status]').count()).toBe(0)
     expect(consoleTripwire.pageErrors).toEqual([])
     expect(consoleTripwire.warnings).toEqual([])
     expect(responses).toHaveLength(0)

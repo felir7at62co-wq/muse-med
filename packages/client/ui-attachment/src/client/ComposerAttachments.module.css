@@ -133,9 +133,5 @@
 
 :global([data-muse]) .thumbnail,
 :global([data-muse]) .imageItem {
-  border-radius: 10px;
-}
-
-:global([data-muse]) .remove {
-  border-radius: 50%;
+  border-radius: var(--dsw-radius-muse-item);
 }

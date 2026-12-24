@@ -14,7 +14,6 @@ const fail=(code,status=409)=>Object.assign(new Error(code),{code,status});
 const digest=value=>createHash('sha256').update(typeof value==='string'?value:JSON.stringify(value)).digest('hex');
 const roles=new Set(['owner','admin','member','viewer']);
 const projectRoles=new Set(['editor','viewer']);
-const activeStates=new Set(['reserved','running','unknown']);
 const serviceNames=new Set(['text','image','video','tts','postproduction','agent-task']);
 const isoTime=value=>typeof value==='string'&&Number.isFinite(Date.parse(value))&&new Date(value).toISOString()===value;
 function requireId(value){if(!identifier(value))throw fail('company_cli_invalid_id',400);return value;}

@@ -18,7 +18,8 @@ Muse Desktop 配置此前挂载 `@deepseek-ai/dsh-session-coordinator`、它的�
 ## 迁移
 
 1. 升级前，完成或记下主会话中仍未结束的任务。升级后主会话不再跟踪或核对它们。
-2. 升级后，新工作交给 Bot，或在“Muse 会话”下的普通对话中进行。之前的工作在原来执行它的会话里继续；该会话和其他对话一样列在所属工作间中。
+2. 升级后，在工作区的普通会话中开始新工作。之前的工作在原来执行它的会话里继续；该会话和其他对话一样列在所属工作间中。
 3. 如果配置补丁在 `selectablePresets` 或默认预设中写了 `main-session`，将其移除。
 4. 仍需要调度的自定义组合自行插入协调插件条目，做法见 [Web 测试 overlay](../../../../apps/web/tests/muse-session-coordinator.overlay.yml)。
-5. 确认结果：应用启动时不打开主会话，既有主会话能打开并显示历史，新对话的工具列表中没有 `coordinator_*` 名称。
+5. 如果自定义客户端使用 `@deepseek-ai/dsh-client-ui-session-coordinator/client`，请从工作区的会话列表打开执行会话，在对话中阅读任务汇报。仍需使用的旧任务控件文案请从 `muse-coordination` 移入自己的语言字典。涉及的键为 `stopRequested`、`tasks`、`stop`、`failedRead`、`failedStop`、`failedOpen`、`attention`、`details` 和 `unattendedAttention`。重新构建客户端，确认能从历史汇报打开所链接的文件。
+6. 确认结果：应用启动时不打开主会话，既有主会话能打开并显示历史，新对话的工具列表中没有 `coordinator_*` 名称。

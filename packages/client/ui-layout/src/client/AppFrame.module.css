@@ -374,7 +374,7 @@
   box-sizing: border-box;
   margin: 6px;
   border: 1px solid var(--dsw-alias-muse-edge);
-  border-radius: 18px;
+  border-radius: var(--dsw-radius-muse-panel);
   background: var(--dsw-alias-muse-rail);
   box-shadow: var(--dsw-alias-muse-inset);
   backdrop-filter: var(--dsw-alias-muse-frost);

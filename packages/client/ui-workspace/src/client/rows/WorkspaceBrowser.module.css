@@ -657,7 +657,7 @@
   margin-inline: 0;
   padding: 0 var(--dsh-sidebar-row-padding);
   border: none;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   background: transparent;
   color: var(--dsw-alias-muse-emphasis);
   font: inherit;

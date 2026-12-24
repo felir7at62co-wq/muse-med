@@ -265,6 +265,25 @@ describe('AppFrame', () => {
     expect(frame.querySelector('[data-shell-leading-band]')).toBeNull()
   })
 
+  it('keeps only the frame opener accessible while the Muse column is fully hidden', () => {
+    document.documentElement.setAttribute('data-muse', '')
+    try {
+      const { frame, instance, getByTestId } = mountFrame()
+      const sidebar = getByTestId('sidebar-content')
+      expect(sidebar.closest('[inert], [aria-hidden="true"]')).toBeNull()
+      act(() => { instance.actions.toggleSidebar() })
+      expect(tracks(frame)[0]).toBe(0)
+      expect(sidebar.closest('[inert][aria-hidden="true"]')).not.toBeNull()
+      expect(getByTestId('shell.leading-content').closest('[inert], [aria-hidden="true"]')).toBeNull()
+      act(() => { instance.actions.toggleSidebar() })
+      expect(getByTestId('sidebar-content')).toBe(sidebar)
+      expect(sidebar.closest('[inert], [aria-hidden="true"]')).toBeNull()
+      expect(frame.querySelector('[data-shell-leading]')).toBeNull()
+    } finally {
+      document.documentElement.removeAttribute('data-muse')
+    }
+  })
+
   it('mounts the shell.leading seat only while the darwin collapse hides the column', () => {
     document.documentElement.dataset.platform = 'darwin'
     const { frame, instance, sidebarOwner, queryByTestId } = mountFrame()
@@ -323,7 +342,7 @@ describe('AppFrame', () => {
     expect(sidebarOwner()).toEqual({ collapsed: true, width: 0, drawer: false })
     expect(frame.dataset.sidebarHidden).toBe('true')
     expect(frame.hasAttribute('data-sidebar-rail')).toBe(false)
-    expect(getByTestId('sidebar-content')).toBeTruthy()
+    expect(getByTestId('sidebar-content').closest('[inert][aria-hidden="true"]')).not.toBeNull()
     // A shell that hides the rail draws its own opener; the web frame mounts none.
     expect(queryByTestId('shell.leading-content')).toBeNull()
     let retain = () => {}
@@ -342,6 +361,7 @@ describe('AppFrame', () => {
     act(() => { layout.toggleSidebar() })
     act(hide)
     expect(tracks(frame)[0]).toBe(56)
+    expect(getByTestId('sidebar-content').closest('[inert], [aria-hidden="true"]')).toBeNull()
     act(retain)
     expect(tracks(frame)[0]).toBe(56)
     expect(frame.dataset.sidebarRail).toBe('true')

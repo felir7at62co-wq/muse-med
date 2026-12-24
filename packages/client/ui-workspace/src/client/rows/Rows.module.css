@@ -493,7 +493,7 @@
 :global([data-muse]) .projectRow,
 :global([data-muse]) .sessionRow {
   padding-inline-end: 10px;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   font-size: 12px;
 }
 
@@ -529,10 +529,21 @@
   color: var(--dsw-alias-muse-emphasis);
   font-weight: 500;
 }
-:global([data-muse]:has([data-muse-poetry])) .sessionRow[data-blank-session].selected:not(:hover) {
-  background-color: transparent;
-  color: var(--dsw-alias-label-secondary);
-  font-weight: 400;
+/* The empty poetry screen has no active conversation to highlight. A tap
+ * must not latch the pointer's temporary selection on a touch screen. */
+@media (hover: hover) {
+  :global([data-muse]:has([data-muse-poetry])) .sessionRow[data-blank-session].selected:not(:hover) {
+    background-color: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font-weight: 400;
+  }
+}
+@media (hover: none) {
+  :global([data-muse]:has([data-muse-poetry])) .sessionRow[data-blank-session].selected {
+    background-color: transparent;
+    color: var(--dsw-alias-label-secondary);
+    font-weight: 400;
+  }
 }
 :global([data-muse]) .sessionRow .title { font-size: 12px; }
 :global([data-muse]) .sessionRow .time { font-size: 11px; font-weight: 400; color: var(--dsw-alias-muse-muted); }

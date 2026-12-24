@@ -10,7 +10,7 @@ import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import type { MuseCallBot, MuseCallLabels } from './call-labels.ts'
-import { MuseGenerationError, PORTRAIT_ID, portraitId, videoFailureDiagnosticSchema, type MuseGenerationClient } from './generation.ts'
+import { generationRatio, MuseGenerationError, PORTRAIT_ID, portraitId, videoFailureDiagnosticSchema, type MuseGenerationClient } from './generation.ts'
 import type {
   MuseGenerationJob, MuseGenerationJobId, MuseGenerationModel, MuseGenerationModelFamily, MuseGenerationReceipt, MuseGenerationRef,
   MuseGenerationRequestId,
@@ -35,7 +35,6 @@ const batchIdPattern = /^vb[0-9a-f]{10}$/u
 const ref = z.string().regex(token).transform(value => brandString<MuseGenerationRef>(value))
 const jobId = z.string().regex(token).transform(value => brandString<MuseGenerationJobId>(value))
 const fen = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
-const ratio = z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'])
 const price = z.object({ unit: z.enum(['image', 'second', 'token']).optional(), yuan_per_unit: z.number().nonnegative().nullable().optional(),
   basis: z.string().optional() })
 const stop = z.object({
@@ -59,7 +58,8 @@ const clipPlace = z.object({
  */
 const sentBody = z.object({
   prompt: z.string().min(1), refs: z.array(ref).readonly().exactOptional(), first_frame: ref.exactOptional(),
-  duration_sec: z.number().positive(), model: z.string().min(1), resolution: z.string().exactOptional(), ratio: ratio.exactOptional(),
+  duration_sec: z.number().positive(), model: z.string().min(1),
+  resolution: z.string().exactOptional(), ratio: generationRatio.exactOptional(),
   audio: z.boolean().exactOptional(), project: z.string().exactOptional(), purpose: z.literal('shot').exactOptional(),
   episode: z.number().int().min(1).max(10_000).exactOptional(), clip: clipPlace.exactOptional(),
   expected_quote_fen: fen.nullable().exactOptional(), confirm_portrait_fallback: z.literal(true).exactOptional(),
@@ -104,7 +104,7 @@ const batchRecord = z.object({
   revision: z.number().int().nonnegative(),
   state: z.enum(['awaiting', 'running', 'stopped', 'done', 'interrupted']),
   session_id: z.string().nullable(), cwd: z.string().nullable(), project: z.string().nullable(),
-  params: z.object({ model: z.string().min(1), resolution: z.string().nullable(), ratio: ratio.nullable() }),
+  params: z.object({ model: z.string().min(1), resolution: z.string().nullable(), ratio: generationRatio.nullable() }),
   episodes: z.array(z.object({ episode: z.string().min(1).max(20), shots: z.array(shotRecord).min(1) })).min(1),
   stop: stop.optional(),
   created_at: z.string(), started_at: z.string(), finished_at: z.string().nullable(),

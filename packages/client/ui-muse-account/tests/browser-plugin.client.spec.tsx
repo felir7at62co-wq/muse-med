@@ -181,7 +181,9 @@ describe('MUSE account browser plugin', () => {
   it('leaves the archived DS Bot background slot empty without contacting the video service', async () => {
     const b = await bench(), dispose = await mountMuseAccountSettings(b.ctx, REMOTE)
     b.slots.register({ name: 'settings.section', id: 'bot-page', children: { 'bot.background.source': { kind: 'list', scope: 'root' } } } as never, () => null)
-    expect(b.slots.entries('bot.background.source')).toHaveLength(0)
+    expect(b.slots.snapshot('bot.background.source')).toMatchObject([
+      { type: 'slot', name: 'bot.background.source', occupants: [] },
+    ])
     expect(b.videoBatchActivity).not.toHaveBeenCalled()
     expect(b.videoBatchStop).not.toHaveBeenCalled()
     await dispose()

@@ -14,9 +14,6 @@ const strip = $('strip'), lane = $('lane'), ruler = $('ruler'), track = $('track
 // ── shots that arrive ──
 /** Shots whose video arrives play their arrival; meanwhile no marks and no trims. */
 let landing = false
-/** What the strip says when it has no shot. */
-let emptyWords = '没有镜头'
-export function setEmptyWords(words: string): void { emptyWords = words }
 
 let pixels = 0.024
 const scale = (): number => pixels
@@ -74,13 +71,6 @@ export function drawJobs(): void {
   }
 }
 
-let cited = new Set<string>()
-/** Shots that stand in the message box carry its mark. */
-export function drawCited(ids: Iterable<string>): void {
-  cited = new Set(ids)
-  for (const [id, node] of nodes) node.classList.toggle('cited', cited.has(id))
-}
-
 onChange(() => {
   const live = new Set(state.layout.map(item => item.clip.id))
   for (const id of [...nodes.keys()]) {
@@ -112,7 +102,6 @@ onChange(() => {
     node.classList.toggle('also', state.also.has(clip.id))
     node.classList.toggle('narrow', width < 46)
     node.classList.toggle('tiny', width < 26)
-    node.classList.toggle('cited', cited.has(clip.id))
     const before = state.layout[index - 1]?.clip, next = state.layout[index + 1]?.clip
     node.classList.toggle('starts', before !== undefined && before.video !== clip.video)
     node.classList.toggle('ends', next !== undefined && next.video !== clip.video)
@@ -136,7 +125,7 @@ onChange(() => {
       empty = make('div', 'empty')
       track.append(empty)
     }
-    empty.textContent = emptyWords
+    empty.textContent = '没有镜头'
   } else empty?.remove()
   drawRuler()
   drawMarks()
@@ -452,12 +441,7 @@ function trim(event: PointerEvent, node: HTMLElement, edge: 'l' | 'r'): void {
   grip.addEventListener('pointercancel', end)
 }
 
-// ── pointer: move a shot, or carry it to the message box ──
-interface Carry { over(x: number, y: number): boolean; hint(on: boolean): void; drop(id: string, ghost: DOMRect): void }
-let carry: Carry | undefined
-/** Where a shot can be dropped besides the strip. */
-export function onCarry(target: Carry): void { carry = target }
-
+// ── pointer: move a shot along the strip ──
 function drag(event: PointerEvent, node: HTMLElement): void {
   const id = node.dataset.id!
   const touch = event.pointerType === 'touch'
@@ -467,7 +451,6 @@ function drag(event: PointerEvent, node: HTMLElement): void {
   let pointerX = originX, pointerY = originY
   let ghost: HTMLElement | undefined
   let grab = { x: 0, y: 0 }
-  let outside = false
   let order: Placed[] = []
   const lift = (): void => {
     const own = placed(id)
@@ -499,22 +482,14 @@ function drag(event: PointerEvent, node: HTMLElement): void {
   const creep = (): void => {
     if (!lifted) return
     const box = strip.getBoundingClientRect()
-    if (!outside) {
-      const speed = pointerX < box.left + 36 ? -8 : pointerX > box.right - 36 ? 8 : 0
-      if (speed !== 0) { strip.scrollLeft += speed; place() }
-    }
+    const speed = pointerX < box.left + 36 ? -8 : pointerX > box.right - 36 ? 8 : 0
+    if (speed !== 0) { strip.scrollLeft += speed; place() }
     requestAnimationFrame(creep)
   }
   const place = (): void => {
     if (ghost === undefined) return
     const x = pointerX - grab.x, y = pointerY - grab.y - (touch ? 34 : 0)
     ghost.style.transform = `translate(${String(x)}px,${String(y)}px)`
-    const over = carry?.over(pointerX, pointerY) === true
-    if (over !== outside) {
-      outside = over
-      carry?.hint(over)
-      ghost.classList.toggle('citing', over)
-    }
     const own = placed(id)!
     const width = own.end - own.start
     const middle = laneMs(pointerX - grab.x + ghost.offsetWidth / 2)
@@ -525,7 +500,7 @@ function drag(event: PointerEvent, node: HTMLElement): void {
       const other = order[index]
       if (other !== undefined) at += other.end - other.start
     }
-    target = outside ? own.index : best
+    target = best
     // The others make room where it would land.
     let x2 = 0
     order.forEach((other, index) => {
@@ -535,7 +510,6 @@ function drag(event: PointerEvent, node: HTMLElement): void {
     })
     const slot = order.slice(0, target).reduce((sum, other) => sum + other.end - other.start, 0)
     node.style.transform = `translateX(${String((slot - own.start) * scale())}px)`
-    // While it is over the message box nothing moves here.
     marks.classList.add('hide')
   }
   const settle = (): void => {
@@ -554,7 +528,6 @@ function drag(event: PointerEvent, node: HTMLElement): void {
     if (hold !== undefined) clearTimeout(hold)
     listen(false)
     document.documentElement.classList.remove('dragging')
-    carry?.hint(false)
     if (!lifted) return
     lifted = false
     state.busy = false
@@ -595,13 +568,6 @@ function drag(event: PointerEvent, node: HTMLElement): void {
       const how = event.shiftKey ? 'range' : event.metaKey || event.ctrlKey || selectingMany ? 'toggle' : 'only'
       select(id, how)
       if (how === 'only') seek(laneMs(next.clientX))
-      return
-    }
-    if (outside && ghost !== undefined) {
-      const box = ghost.getBoundingClientRect()
-      settle()
-      release()
-      carry?.drop(id, box)
       return
     }
     const index = target

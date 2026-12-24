@@ -33,7 +33,7 @@
 :global([data-muse]) .iconButton[data-sidebar-opener] {
   width: 36px;
   height: 36px;
-  border-radius: 13px;
+  border-radius: var(--dsw-radius-muse-card);
   border: 1px solid var(--dsw-alias-muse-edge);
   background: var(--dsw-alias-muse-rail);
   box-shadow: var(--dsw-alias-muse-inset);

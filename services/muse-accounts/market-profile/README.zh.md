@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概览
 
-此目录定义独立的 `dsh` profile，包含两个插件：本机 HTTP 服务器和 Skill 目录提供者，不提供包级可执行入口或 agent（智能体）预设。[账户网关](../README.zh.md#skill-market-proxy)认证公开请求并转发到此私有目录；[市场包](../../../packages/host/muse-market/README.zh.md#account-bound-cloud)定义发布和安装行为。
+这个归档的 `dsh` profile 包含本机 HTTP 服务器和 Skill 目录提供者，没有包级可执行入口或智能体预设。即使保留历史代理配置，[账号网关](../README.zh.md#skill-market-proxy)也会对市场请求返回 HTTP 404。单独启动此服务不会恢复网关入口。[市场包](../../../packages/host/muse-market/README.zh.md#account-bound-cloud)说明了目录协议。
 
 ## 启动
 
@@ -19,7 +19,7 @@ kind: "package-reference"
 MUSE_MARKET_PORT=8921 MUSE_MARKET_POLICY=/etc/muse/market-catalog.json dsh --profile market
 ```
 
-两个环境变量都必须设置。端口为 0 至 65535 的整数；零表示由操作系统原子分配端口。提供者仅绑定 `127.0.0.1`。网关配置的上游必须使用目录实际监听的端口。启动器正常关闭时会停止路由接收新请求，中断尚未读完的请求体，等待已接收的 HTTP 工作完成，再关闭 SQLite。
+两个环境变量都必须设置。端口为 0 至 65535 的整数。零表示由操作系统原子分配端口。提供者仅绑定 `127.0.0.1`。独立客户端须使用实际监听的端口。启动器正常关闭时会停止接收新请求，中断尚未读完的请求体，等待已接收的 HTTP 请求完成，再关闭 SQLite。
 
 ## 私有策略
 

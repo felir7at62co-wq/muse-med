@@ -125,13 +125,6 @@ function drawProgress(cell: Cell, item: Version): void {
   cell.node.querySelector('.ring b')!.textContent = item.state === 'queued' ? '排队' : '生成中'
   cell.node.querySelector<SVGElement>('.part')!.style.strokeDashoffset = item.state === 'queued' ? '100' : '72'
 }
-/** Progress only; the rest of the list is not touched. */
-export function drawShelfJobs(): void {
-  for (const [key, cell] of cells) {
-    const item = version(key)
-    if (item !== undefined) drawProgress(cell, item)
-  }
-}
 
 const ordered = (clip: Clip): Version[] => versionsOf(clip).toReversed()
 onChange(() => {

@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-/** The task toast reports a settled task action outside any task card. */
+/** Main Session navigation failure feedback. */
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
@@ -23,20 +23,13 @@ it('renders no overlay while there is no notice', () => {
   expect(view.container.innerHTML).toBe('')
 })
 
-it('shows a success notice with the success icon and its localized text', () => {
-  render(toast({ seq: 1, key: 'stopRequested', success: true }))
-  const alert = screen.getByRole('alert')
-  expect(alert.textContent).toBe('已请求停止任务')
-  expect(alert.querySelector('span[aria-hidden]')).toBeTruthy()
-})
-
-it('shows a failure notice without the success icon and dismisses it when the banner fades', () => {
+it('shows the localized Main Session failure and dismisses it when the banner fades', () => {
   vi.useFakeTimers()
   try {
     const dismiss = vi.fn()
-    render(toast({ seq: 2, key: 'failedStop', success: false }, dismiss))
+    render(toast({ seq: 1, key: 'failedMain' }, dismiss))
     const alert = screen.getByRole('alert')
-    expect(alert.textContent).toBe('未能停止此任务')
+    expect(alert.textContent).toBe('未能打开主会话')
     expect(alert.querySelector('span[aria-hidden]')).toBeNull()
     vi.runAllTimers()
     expect(dismiss).toHaveBeenCalledOnce()

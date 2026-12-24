@@ -230,6 +230,8 @@ describe('web e2e: Muse Main Session coordination', () => {
       expect(await page.locator(`[data-row-key="session:${mainId}"]`).count()).toBe(0)
       expect(await page.locator(`[data-row-key="session:${workerId}"]`).count()).toBe(1)
     })
+    expect(await page.locator('[data-muse-coordination-cards]').count()).toBe(0)
+    expect(await workerRow.locator('[data-task-status]').count()).toBe(0)
     expect(scaffold.ctx.agents.list().filter(agent => scaffold.ctx.agentPresets.composedPreset(agent.ctx) === 'main-session')).toHaveLength(1)
   })
 

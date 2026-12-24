@@ -2025,7 +2025,6 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }
   const script=/^\/scripts\/(\d{1,9})\/(?:episodes\/(\d{1,5})|(final))$/.exec(path);
   if(script){await scriptPost(req,res,ctx,script);return;}
-  if(path==='/quota/members'){await membersPost(req,res,ctx);return;}
   if(path==='/quota/transfer'){await transferPost(req,res,ctx);return;}
   if(path==='/quota/grant'){await grantPost(req,res,ctx);return;}
   if(path==='/quota/holds/check'){await quotaHolds.checkPost(req,res,ctx);return;}

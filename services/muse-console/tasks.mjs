@@ -274,7 +274,7 @@ export function unassignTasksOf(db,{account,now,actor}){
  });
 }
 
-const liveTag=(db,id)=>db.prepare('SELECT * FROM task_tags WHERE id=?').get(id)??null;
+const tagRow=(db,id)=>db.prepare('SELECT * FROM task_tags WHERE id=?').get(id)??null;
 // The 小说版权 lists that hold a tag, deleted rows too, by row.
 const listsWith=(db,id)=>Object.fromEntries(db.prepare("SELECT id,rights_json v FROM tasks WHERE EXISTS(SELECT 1 FROM json_each(tasks.rights_json) WHERE value=?) ORDER BY id").all(id).map(row=>[row.id,listOf(parse(row.v))]));
 const setList=(db,id,list)=>db.prepare('UPDATE tasks SET rights_json=? WHERE id=?').run(JSON.stringify([...new Set(list.filter(item=>item!==null&&item!==undefined))]),id);
@@ -314,7 +314,7 @@ export function addTag(db,{set,name,color,actor,now}){
 export function renameTag(db,{id,name,actor,now}){
  const text=cleanTagName(name);
  return transaction(db,()=>{
-  const tag=liveTag(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
+  const tag=tagRow(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
   if(tag.name===text)return {batch:null};
   if(!tagNameFree(db,tag.set_name,text,tag.id))throw fail('tag_exists',409);
   const batch=nextBatch(db);
@@ -333,7 +333,7 @@ export function renameTag(db,{id,name,actor,now}){
 export function colorTag(db,{id,color,actor,now}){
  if(!TAG_COLORS.includes(color))throw fail('invalid_color',400);
  return transaction(db,()=>{
-  const tag=liveTag(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
+  const tag=tagRow(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
   if(tag.color===color)return {batch:null};
   const batch=nextBatch(db);
   writeLog(db,{batch,at:now,actor,via:'web',set:tag.set_name,kind:'tagcolor',before:{id,color:tag.color},after:{id,color}});
@@ -350,7 +350,7 @@ export function colorTag(db,{id,color,actor,now}){
  */
 export function moveTag(db,{id,to,actor,now}){
  return transaction(db,()=>{
-  const tag=liveTag(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
+  const tag=tagRow(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
   const before=order(db,tag.set_name),after=before.filter(item=>item!==id);
   after.splice(Math.max(0,Math.min(Number(to)||0,after.length)),0,id);
   if(after.join('|')===before.join('|'))return {batch:null};
@@ -369,7 +369,7 @@ export function moveTag(db,{id,to,actor,now}){
  */
 export function dropTag(db,{id,to=null,actor,now}){
  return transaction(db,()=>{
-  const tag=liveTag(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
+  const tag=tagRow(db,id);if(!tag||tag.deleted_at!==null)throw fail('tag_not_found',404);
   const target=to===null||to===undefined||to===''?null:Number(to);
   if(target!==null&&(target===id||!db.prepare('SELECT 1 FROM task_tags WHERE id=? AND set_name=? AND deleted_at IS NULL').get(target,tag.set_name)))throw fail('invalid_tag',400);
   const column=COLUMNS[tag.set_name],batch=nextBatch(db);
@@ -391,23 +391,11 @@ export function dropTag(db,{id,to=null,actor,now}){
  });
 }
 
-/**
- * Rename a group (shown in the task table and its filters).
- * @param {import('node:sqlite').DatabaseSync} db State database.
- * @param {{lead:string,name:string,actor:string,now:number}} input Group lead, name (1–20 characters), who and when.
- * @returns {void}
- */
-export function nameGroup(db,{lead,name,actor,now}){
- const text=cleanTagName(name);
- db.prepare('INSERT INTO task_groups(lead,name,set_by,set_at) VALUES(?,?,?,?) ON CONFLICT(lead) DO UPDATE SET name=excluded.name,set_by=excluded.set_by,set_at=excluded.set_at').run(lead,text,actor,now);
-}
-
 // ---- the log: liveness, undo and restore ----
 
 const rowOf=entry=>({...entry,before:parse(entry.before_json),after:parse(entry.after_json),refs:parse(entry.refs_json)??[]});
 /** Every log row of some batches, oldest first. */
 const batchRows=(db,batches)=>batches.length?db.prepare(`SELECT * FROM task_log WHERE batch IN (${batches.map(()=>'?').join(',')}) ORDER BY seq`).all(...batches).map(rowOf):[];
-const tagRow=(db,id)=>db.prepare('SELECT * FROM task_tags WHERE id=?').get(id)??null;
 const setSnapshot=(db,set)=>({tags:db.prepare('SELECT id,name,color,position,deleted_at IS NOT NULL deleted FROM task_tags WHERE set_name=? ORDER BY id').all(set).map(row=>({id:row.id,name:row.name,color:row.color,position:row.position,deleted:!!row.deleted})),
  values:Object.fromEntries(db.prepare(`SELECT id,${COLUMNS[set]} v FROM tasks ORDER BY id`).all().map(row=>[row.id,row.v??null]))});
 const equalJson=(a,b)=>JSON.stringify(a)===JSON.stringify(b);

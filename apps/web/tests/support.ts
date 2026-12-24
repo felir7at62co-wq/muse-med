@@ -319,20 +319,37 @@ export function probeFreePort(): Promise<number> {
 }
 
 /**
- * Open collapsed mobile navigation before using a sidebar action.
+ * Open fully hidden navigation before using a sidebar action, leaving visible rails and Windows captions alone.
  * @param page - browser page with the mounted sidebar.
  * @param locale - current UI language.
  */
 export async function revealNavigationDrawer(page: Page, locale: 'en' | 'zh' | 'ja'): Promise<void> {
   const drawer = await page.evaluate(() => window.innerWidth < 768
     && !document.documentElement.hasAttribute('data-windows-titlebar'))
-  await page.waitForFunction(expected => Boolean(document.querySelector('[data-sidebar-drawer]')) === expected, drawer)
-  const closed = page.locator('[data-sidebar-drawer][data-sidebar-collapsed]')
+  await page.waitForFunction(expected => document.querySelector('[data-shell-overlay]') !== null
+    && Boolean(document.querySelector('[data-sidebar-drawer]')) === expected, drawer)
+  const closed = page.locator('[data-sidebar-hidden]:has([data-shell-leading])')
   if (await closed.count() === 0) return
   await page.locator('[data-shell-leading]').getByRole('button', {
     name: { en: 'Open sidebar', zh: '打开侧边栏', ja: 'サイドバーを開く' }[locale], exact: true,
   }).click()
   await closed.waitFor({ state: 'detached' })
+}
+
+/**
+ * Match the active brand’s blank workspace prompt without accepting a locked composer.
+ * @param page - Mounted client page.
+ * @param locale - Language used for both the workspace picker and the composer.
+ * @param editable - Require an active editor when the scenario has an available model.
+ * @returns The composer with the expected prompt for this client.
+ */
+export function workspaceComposer(page: Page, locale: 'en' | 'zh' = 'en', editable = true): Locator {
+  const input = editable ? '[data-composer-input][contenteditable="true"]' : '[data-composer-input]'
+  const muse = locale === 'zh' ? '给 Muse 发消息，/ 调用指令，@ 引用文件' : 'Message Muse, / commands, @ files or sessions'
+  const native = locale === 'zh'
+    ? '描述你想要构建的内容, / 调用指令, @ 文件或对话'
+    : 'Describe what you want to build, / commands, @ files or sessions'
+  return page.locator(`html[data-muse] ${input}[data-placeholder="${muse}"], html:not([data-muse]) ${input}[data-placeholder="${native}"]`)
 }
 
 /**
@@ -365,7 +382,7 @@ export async function connectFreshWorkspace(page: Page, root: string, name = 'wo
   await dialog.getByRole('button', { name: 'Open', exact: true }).click()
   // The pick connected the workspace: the blank session's live composer
   // replaces the locked placeholder and enables.
-  await page.locator('[data-composer-input][contenteditable="true"][data-placeholder="Describe what you want to build, / commands, @ files or sessions"]')
+  await workspaceComposer(page)
     .waitFor({ timeout: 15_000 })
 }
 
@@ -390,8 +407,7 @@ export async function connectFreshWorkspaceZh(page: Page, root: string, name = '
   await pathInput.fill(join(root, name))
   await pathInput.press('Enter')
   await dialog.getByRole('button', { name: '打开', exact: true }).click()
-  const editable = modelAvailable ? '[contenteditable="true"]' : ''
-  await page.locator(`[data-composer-input]${editable}[data-placeholder="描述你想要构建的内容, / 调用指令, @ 文件或对话"]`)
+  await workspaceComposer(page, 'zh', modelAvailable)
     .waitFor({ timeout: 15_000 })
 }
 

@@ -676,7 +676,7 @@ async function main(): Promise<void> {
   })
   const appPreload = fileURLToPath(new URL('./preload-app.cjs', import.meta.url))
   const applicationUrl = `${SCHEME}://app/`
-  // DS Bot's per-session notices; a click focuses Muse and tells the application document which session to open.
+  // The application document owns session navigation after a notification click.
   const sessionNotices = new DesktopSessionNotices({
     native: { isSupported: () => Notification.isSupported(), isForeground: museInForeground, create: options => new Notification(options),
       onFocus: onMuseFocus },

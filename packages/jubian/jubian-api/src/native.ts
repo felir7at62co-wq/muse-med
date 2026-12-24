@@ -19,7 +19,7 @@
  */
 import { createHash } from 'node:crypto'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
+import { wireInteger as integer, wireHttpsUrl as httpUrl, wireObject as object, wireRows } from './wire.ts'
 import { childAudioUrls, referenceAudioUrls, validateAudioMaterial } from './audio.ts'
 import { channelCheckSummary, materialChannelValues, readMaterialChannelIds } from './material-channel.ts'
 import type { MaterialChannelIds } from './material-channel.ts'
@@ -149,16 +149,11 @@ export type NativeClaim =
   | { status: 'reconcile_conflict' }
   | { status: 'none' }
 
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
-  return value as Record<string, unknown>
-}
-
 function records(value: unknown): Record<string, unknown>[] {
   if (Array.isArray(value)) return value.map(object)
   if (!value || typeof value !== 'object') return []
   const nested = value as Record<string, unknown>
-  if ('rows' in nested) return Array.isArray(nested.rows) ? nested.rows.map(object) : invalid()
+  if ('rows' in nested) return wireRows(nested)
   return [nested]
 }
 

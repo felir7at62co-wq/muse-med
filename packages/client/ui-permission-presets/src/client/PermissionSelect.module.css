@@ -104,7 +104,7 @@
 :global([data-muse]) .trigger {
   color: var(--dsw-alias-muse-muted);
   font-size: 12px;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
 }
 
 :global([data-muse]) .triggerLabel {

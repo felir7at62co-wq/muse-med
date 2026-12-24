@@ -163,7 +163,7 @@ Desktop Host 为所有桌面会话只组合一次短剧设置和剧变工具；�
 
 当没有 Muse 窗口获得焦点时，根 Agent 的一个轮次完成后还会请求无声的原生通知，主窗口隐藏或最小化时同样适用。前台完成任务和提问提示不弹通知。点击通知会返回 Muse，但不切换到其他会话；通知不会自动唤起窗口。只保留最新一条通知。回到前台、更换所属文档、销毁窗口、渲染进程失败、Host 停止或更换以及应用退出都会清理通知；不回放历史或错过的事件。通知使用当前壳语言，不包含任务内容。Windows 使用安装包的应用 ID；操作系统支持、通知权限和勿扰模式可能抑制横幅。操作系统拒绝通知时，例如 macOS 没给通知权限，Muse 只提示一次**系统通知没打开**，说明去系统通知设置里打开 Muse；在 macOS 和 Windows 上还带一个打开该设置的按钮。Muse 在后台时被拒，提示会等到某个 Muse 窗口获得焦点再出现。提示出现后在 Electron userData 下写入 `notification-help-shown`，之后的拒绝和以后的运行都不再提示；更新保留该标记，卸载会删除它。
 
-应用文档还可以通过 `window.dshDesktop.notifications` 为自己的会话弹无声通知；DS Bot 在 `window.dshDesktop?.protocolVersion === 1` 且有 `notify` 函数时使用它。`notify({ sessionId, title, body })` 接收文档已经翻译好的文字，标题截到 120 字、正文截到 400 字，每个会话只保留一条：同一会话的新通知替换旧通知。操作系统显示了通知或 5 秒内没有任何回应时返回 `shown`，系统拒绝时返回 `refused`，系统不支持通知、Desktop 正在退出或请求不合法时返回 `unsupported`；它从不报错。被拒时同样只提示一次**系统通知没打开**，文档不必自己再提示。`onOpenSession(listener)` 返回取消订阅的函数；点击通知会把 Muse 提到前面，再把该通知的会话 ID 交给监听者。某个 Muse 窗口获得焦点或应用退出时，这些通知会被清理。
+主应用文档可以通过 `window.dshDesktop.notifications` 为各会话请求无声通知。`notify({ sessionId, title, body })` 接收已本地化的文字，标题最多 120 个字符，正文最多 400 个字符。新通知会替换同一会话的旧通知。系统显示通知、通知在系统回应前被撤回，或系统 5 秒内未回应时，返回 `shown`。系统拒绝时返回 `refused`，并触发同一个仅显示一次的**系统通知没打开**提示。请求无效、系统不支持通知或 Desktop 正在退出时，返回 `unsupported`。该 Promise 不会被拒绝。点击通知会将 Muse 切回前台，并把会话 ID 传给文档的 `onOpenSession` 监听者。`onOpenSession(listener)` 返回取消订阅的函数。任一 Muse 窗口获得焦点或应用退出时，会清除所有会话通知。
 
 本地启动页提供启动状态与恢复。插件清单、安装、启用及包诊断使用共享 Host [插件管理器](../../packages/boot/plugin-manager/README.zh.md)，不再并行运行另一套原生包写入器。应用渲染进程不能直接访问文件系统、shell 或任意 pnpm 参数。
 
@@ -195,17 +195,17 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 ### 运行时与插件激活
 
-[社区源码构建器](../../third_party/plugins/README.zh.md)提供必需的本地 tarball 根包；缺少输入会停止打包准备，不回退到 registry 二进制。FFmpeg 工具、技能/MCP 面板、Deep View 卡片、已归档的 Visualize 卡片包（已安装，不挂载）、`@wenbin_wb/dsh-bridge`、`@xmanrui/dsh-im` 及红果数据工具是内置 profile bundle。启动时在 profile 清单中替换旧飞书 bundle，保留其依赖记录、凭证设置、Session 日志及聊天映射；修改前备份清单，每次重写都保留独立副本，不覆盖之前的备份，并保留无关插件的顺序。Host 负责[旧配置项名称迁移](../desktop-host/README.zh.md)。新建和升级的配置各装载一份卡片 bundle，用户显式禁用的设置仍然有效。插件市场不挂载。启动时先备份 profile 清单，再从内置列表移除已退役的 Ponytail bundle；个人组合条目按[升级步骤](../../docs/upgrade-guide/v0.2.1-alpha.1/desktop-ponytail-removal/guide.zh.md)处理。
+[社区源码构建器](../../third_party/plugins/README.zh.md)提供必需的本地 tarball 根包。缺少输入会停止打包准备，不回退到 registry 二进制。内置 profile bundle 包括 FFmpeg 工具、技能/MCP 面板、`@wenbin_wb/dsh-bridge`、`@xmanrui/dsh-im` 和红果数据工具。新建和升级后的 profile 各列出一次 Deep View 和 Visualize。Desktop Host 在运行时停用这两个卡片插件，并保留用户显式禁用的设置。启动时在 profile 清单中替换旧飞书 bundle，保留其依赖记录、凭证设置、会话日志、聊天映射及无关插件的顺序。每次重写前都会单独备份。Host 负责[旧配置项名称迁移](../desktop-host/README.zh.md)。插件市场不挂载。启动时先备份 profile 清单，再从内置列表移除已退役的 Ponytail bundle。个人组合条目按[升级步骤](../../docs/upgrade-guide/v0.2.1-alpha.1/desktop-ponytail-removal/guide.zh.md)处理。
 
 保留的 CI 包记录绑定同一来源树中 `muse-product.json` 的 Muse 产品版本与独立的 DSH Core 版本。发布验证这两个原始版本；缺少已验证 Core 身份的旧记录会被拒绝，须从已验证来源恢复证据或重新构建。
 
-Desktop 默认运行时不包含已归档的 Bot 包。启动时先将原配置逐字备份为私有独立副本，再停用旧保留 profile 的 Bot bundle 与配置行；依赖、Bot 数据和 Session 文件保持原样。[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)说明备份位置，以及使用相同 home 恢复归档应用的方法。
+Desktop 的打包清单和内置 profile 都包含 `ds-bot`。Desktop Host 启动时停用它，打开原生会话工作区。迁移 profile 时会从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。每个文件在改写前都会逐字节备份为独立的私有副本，Bot 依赖、数据和会话文件保持原样。备份位置及沿用原主目录的恢复方式见[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
 
 共享 [Web 插件管理器](../../packages/client/ui-plugin-manager/README.zh.md)负责包操作和清单。Muse 产品隐藏插件管理导航，不再挂载独立原生插件窗口或第二套包写入器。
 
 除极简模式外，各预设提供 `hongguo_search`、`hongguo_detail`、`hongguo_rankings` 和 `hongguo_collections`，无需登录、key 或初始配置。工具检索红果公开数据，分别保留收藏、点赞、热度、来源链接及未完整覆盖的情况。搜索覆盖首屏窗口，榜单覆盖所选公开榜单；工具不下载视频。源码构建器保留恢复的原发行包，在各预设自己的工具作用域启用 provider 前核对源码清单。
 
-原生 IM 提供方管理设置 → IM机器人及其机器人连接。旧 `feishu.enabled` 开关仅控制已配置应用的一次性导入，不会关闭原生设置页或新配置的机器人。导入的机器人要求群消息精确 @ 当前机器人，并保留原允许群的使用范围，已登记的主人也可在新群使用。原生访问策略仍然生效；新群其他成员不会因此获得本机权限，控制命令和操作卡片仍仅向主人开放。凭证通过 Host 凭据服务迁移，原 Session 日志保持不变；已有私聊绑定需要真实入站消息证明旧聊天对应的发送者。同一飞书机器人的私聊和群聊共享其设置中选择的工作区，聊天历史各自独立。旧工作区绑定及文件的处理详见 [IM 迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)。产品补丁现在停用 `feishu-channel` 和 `feishu` 两行：设置 → IM 属于 Bot 工作区，原生 IM 提供方和飞书设置页不再挂载，它们保存的机器人、凭据和绑定仍留在磁盘上。见 [IM 机器人说明](../../docs/upgrade-guide/v0.2.2-rc.2/muse-im-robot-off/guide.zh.md)。
+Desktop 产品补丁停用 `feishu-channel` 和 `feishu`，因此原生 IM 提供方和飞书设置页不挂载。已保存的机器人、凭据和聊天绑定保留在磁盘上。Muse 账号仍可使用独立的远程访问提供方。使用原生 IM 的 profile 可查阅 [IM 迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)，了解凭据导入、工作区绑定和已有文件的处理方式。[IM 机器人说明](../../docs/upgrade-guide/v0.2.2-rc.2/muse-im-robot-off/guide.zh.md)介绍的是已归档的 Bot 工作区。
 
 桥接的独立 `./remote` provider 为 Muse 账号访问提供私有出站桌面连接。账号认证与设备绑定选择该账号自己的 Host；本地 HTTP 转发与原生 `/api/remote.mux` WebSocket 帧保留应用既有路由。审核后的产物不启动局域网代理、公共 Cloudflare 隧道或上游独立服务端。复用模块与已测传输行为见[源码与兼容性审核](../../third_party/plugins/README.zh.md)。
 
@@ -222,7 +222,7 @@ Desktop 默认运行时不包含已归档的 Bot 包。启动时先将原配置�
 签名资源中的 `resources/app.asar/dsh/desktop-runtime.json` 绑定内置 DSH 版本、内置 Node 版本、平台、架构、共享包版本和最终文件清单。启动读取元数据，并检查共享包记录。发布 schema、内置 DSH 版本、目标兼容性和文件完整性在打包时验证。只有出现打包校验与实际 Host 诊断无法充分解释的具体安装故障，才重新引入启动时的发布信息比较。首次启动不会把核心包复制到 profile 存储或通过 pnpm 安装核心包。
 
 1. 主窗口在 profile 准备或 Host 启动前显示本地加载页。新的保留 profile 写入经审核的 Muse bundle 列表，其他文件保持原样。
-2. 启动验证内置运行时，只迁移已识别的产品 bundle 列表。每次 manifest 修改都在原目录留下唯一备份。退役 Bot 的激活行在私有、原样 patch 备份后停用；依赖、插件数据和 Session 日志完整保留。
+2. 启动时验证内置运行时，只迁移已识别的产品 bundle 列表。每次修改 manifest 都会在原目录单独备份。停用旧版 `muse-bot` 配置项前，Desktop 会将 profile 补丁原样备份为私有副本。Bot 依赖、插件数据和会话日志完整保留。
 3. Desktop 清理过时的共享包链接投影。Host 通过共享 app-boot 和 plugin-manager 准备并验证已安装依赖、执行已批准的包操作并报告失败。失败的操作保留文件供修复；Desktop 不另设包事务或自动回滚。
 
 [Web 插件 UI](../../packages/client/ui-plugin-manager/README.zh.md)负责管理界面。Desktop profile 初始化和恢复保留已安装插件文件。

@@ -124,7 +124,6 @@ export class DtkReader {
 }
 
 const HOUR = 3_600_000;
-const beijingTime = new Intl.DateTimeFormat('zh-CN', { timeZone: 'Asia/Shanghai', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
 
 /** Per-account limits of the station's Douyin reads. */
 export interface DouyinSearchBudgetOptions {

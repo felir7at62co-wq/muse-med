@@ -1,5 +1,5 @@
 /** Immutable prompt revisions, exact asset-image copies and generation-time input evidence. */
-const fs=require('node:fs'),{randomUUID,createHash}=require('node:crypto'),{AsyncLocalStorage}=require('node:async_hooks');
+const {randomUUID,createHash}=require('node:crypto'),{AsyncLocalStorage}=require('node:async_hooks');
 const media=require('./musePostproductionMedia'),edit=require('./museEditCas');
 const contexts=new WeakMap(),assetTables={character:'characters',scene:'scenes',prop:'props',storyboard:'storyboards'};
 const ordered=value=>Array.isArray(value)?value.map(ordered):value&&typeof value==='object'?Object.fromEntries(Object.keys(value).sort().map(key=>[key,ordered(value[key])])):value;

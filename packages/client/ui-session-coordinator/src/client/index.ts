@@ -6,7 +6,8 @@ import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { TaskToast, type TaskNotice, type TaskToastInjected } from './TaskToast.tsx'
 import type { Context } from '@deepseek-ai/cordis'
 import { SessionId } from '@deepseek-ai/dsh-session/types'
-import type { CoordinationTask } from '@deepseek-ai/dsh-session-coordinator/types'
+import type { CoordinationTask, CoordinationTaskId } from '@deepseek-ai/dsh-session-coordinator/types'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ResourceProvider } from '@deepseek-ai/dsh-client-resources/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -22,9 +23,17 @@ import { ReportCardNode, type ReportCardActions } from './ReportCard.tsx'
 import { reportDefinition } from './report-definition.ts'
 import { openRetainedMain } from './open-main.ts'
 import { followInitialMain } from './initial-main.ts'
-import { NS, de, en, es, fr, ja, pt, ru, zh, type CoordinationKey } from './locales.ts'
+import { NS, de, en, es, fr, ja, pt, ru, zh } from './locales.ts'
 
-export type { TaskActions, TaskCardsProps } from './TaskCards.tsx'
+/** Actions for consumers of the task overlay types. Stop targets one execution revision. */
+export interface TaskActions {
+  readonly openSession: (id: SessionId) => void
+  readonly stop: (owner: SessionId, taskId: CoordinationTaskId, revision: number) => Promise<void>
+  readonly openFile: (path: string) => Promise<void>
+}
+
+/** Public overlay props for independent renderers. This plugin leaves the overlay empty. */
+export type TaskCardsProps = PropsRuntime<'conversation.content.overlay'> & PropsLocale<typeof NS> & TaskActions
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface ResourceProtocolMap {
@@ -80,20 +89,20 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     }, ReportCardNode))
     const notice = createSnapshotStore<TaskNotice | null>(null)
     let noticeSeq = 0
-    const showNotice = (key: CoordinationKey, success: boolean): void => { notice.set({ seq: ++noticeSeq, key, success }) }
+    const showMainFailure = (): void => { notice.set({ seq: ++noticeSeq, key: 'failedMain' }) }
     scope.remoteAccess.whenAccess('sessionCoordinator/openMain', () => followInitialMain(
       lifetime.signal,
       follow => scope.on('connection/reset', follow),
       signal => scope.uiWorkspace.openInitialSession(async (navigation) => {
         const result = await scope.remote.sessionCoordinator.openMain()
         if (navigation.aborted) return undefined
-        if (!result.ok) { showNotice('failedMain', false); return undefined }
+        if (!result.ok) { showMainFailure(); return undefined }
         identityEpoch++
         rememberMain(result.value)
         mainIdKnown = true
         return result.value
       }, signal),
-      (error) => { console.warn('Initial Main Session unavailable:', error); showNotice('failedMain', false) },
+      (error) => { console.warn('Initial Main Session unavailable:', error); showMainFailure() },
     ))
     const followSignedIn = async (): Promise<void> => {
       const current = mainId
@@ -101,7 +110,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
       const epoch = ++identityEpoch
       const result = await scope.remote.sessionCoordinator.openMain()
       if (lifetime.signal.aborted || epoch !== identityEpoch || !scope.get('sessions')?.list.getSnapshot().byId[current]?.retainedBy.mainView) return
-      if (!result.ok) { showNotice('failedMain', false); return }
+      if (!result.ok) { showMainFailure(); return }
       rememberMain(result.value)
       mainIdKnown = true
       if (current !== result.value) scope.uiWorkspace.openSession(result.value)
@@ -127,7 +136,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
           } catch (error) {
             if (!signal.aborted) {
               console.warn('Main Session identity unavailable:', error)
-              showNotice('failedMain', false)
+              showMainFailure()
             }
           }
         })()
@@ -154,7 +163,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
           mainIdKnown = true
           scope.uiWorkspace.openSession(id)
         },
-        () => { showNotice('failedMain', false) },
+        showMainFailure,
       ) }),
     }, MainEntry))
   })

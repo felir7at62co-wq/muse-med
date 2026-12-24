@@ -26,7 +26,7 @@ export const NO_DEPARTMENT='未分部门',NO_GROUP='未分组';
  * @returns {number} Shared leading nodes.
  */
 export function sharedDepth(members){
- // A path of the root alone names no department (access.mjs `homeDepartments`), so it does not hold the depth back.
+ // A path containing only the company root identifies no department.
  const paths=members.flatMap(member=>(member.departmentPaths??[]).filter(path=>path.length>1).slice(0,1));
  if(!paths.length)return 0;
  let depth=0;

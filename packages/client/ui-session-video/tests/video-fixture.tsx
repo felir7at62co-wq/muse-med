@@ -10,7 +10,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { createVideoStore } from '../src/client/store.ts'
 import { VideoHeader } from '../src/client/VideoHeader.tsx'
-import { DeliveredVideoCard, GeneratedVideoCards } from '../src/client/InlineVideoCard.tsx'
+import { DeliveredVideoCard } from '../src/client/InlineVideoCard.tsx'
 import type { VideoInjected } from '../src/client/face.ts'
 import { NS, en, zh } from '../src/client/locales.ts'
 import type { OwnerOf } from '@deepseek-ai/dsh-client-ui-slots'
@@ -100,7 +100,7 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
   const injected = { detectShots, pixelsPerSecond: 48, openWorkspace, refreshVideos, addTargetReference, removeTargetReference,
     setReviewMode: vi.fn().mockReturnValue(true) }
   await runtime.declare({ 'conversation.session.header.utilities': { kind: 'list', scope: 'session' },
-    'test.video.delivered': { kind: 'list', scope: 'session' }, 'conversation.chat.turnTail': { kind: 'list', scope: 'session' } })
+    'test.video.delivered': { kind: 'list', scope: 'session' } })
   await runtime.mount({ inject: ['slots'], apply(ctx) {
     ctx.slots.register({ name: 'test.video.delivered', id: 'owner',
       children: { 'deliverables.video': { kind: 'chain', scope: 'session' } } },
@@ -109,10 +109,8 @@ export async function fixture(items: SessionVideoSource[] = [source()]) {
       inject: () => injected }, VideoHeader)
     ctx.slots.register({ name: 'deliverables.video', store, locale: NS, select: () => true,
       inject: () => injected }, DeliveredVideoCard)
-    ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'generated', store, locale: NS,
-      inject: () => injected }, GeneratedVideoCards)
   } })
   const panel = runtime.renderSlot('conversation.session.header.utilities', { activeView: null, selectView: vi.fn() }, { session: reference })
   const instance = runtime.storeOf('conversation.session.header.utilities', reference) as ReturnType<typeof store.create>
-  return { runtime, panel, reference, instance, detectShots, inputActions, input, openWorkspace, resource }
+  return { runtime, panel, reference, instance, detectShots, inputActions, input, openWorkspace }
 }

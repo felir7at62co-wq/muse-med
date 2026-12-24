@@ -249,7 +249,7 @@
 
 :global([data-muse]) .panel {
   border: 1px solid var(--dsw-alias-muse-seam);
-  border-radius: 18px;
+  border-radius: var(--dsw-radius-muse-panel);
   background: var(--dsw-alias-bg-base);
   box-shadow: none;
 }
@@ -261,7 +261,7 @@
 
 :global([data-muse]) .row,
 :global([data-muse]) .pendingRow {
-  border-radius: 10px;
+  border-radius: var(--dsw-radius-muse-item);
   font-size: 13px;
 }
 

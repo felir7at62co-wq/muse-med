@@ -13,23 +13,13 @@
  */
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { readPayload } from './reading.ts'
+import { wireObject, wirePositiveId as positive } from './wire.ts'
 
 function invalid(detail?: string): never { throw new JubianError('CONTRACT_CHANGED', detail) }
 
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
-  return value as Record<string, unknown>
-}
-
 function rows(value: unknown): Record<string, unknown>[] {
   if (!Array.isArray(value)) invalid()
-  return value.map(object)
-}
-
-function positive(value: unknown): number {
-  const candidate = typeof value === 'string' && /^[1-9][0-9]*$/.test(value) ? Number(value) : value
-  if (typeof candidate !== 'number' || !Number.isSafeInteger(candidate) || candidate < 1) invalid()
-  return candidate
+  return value.map(wireObject)
 }
 
 function text(value: unknown, multiline = false): string {

@@ -19,9 +19,9 @@ import { MuseConnectorError, type MuseConnectorClient } from './connectors.ts'
 import { MuseAdminError, museAdminFailure, type MuseAdminConsoleClient } from './admin-console.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
-import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import { generationRatio, MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import type {
-  MuseGenerationJobId, MuseGenerationRatio, MuseGenerationRef, MuseVideoSettings, MuseVideoSettingsChoice,
+  MuseGenerationJobId, MuseGenerationRef, MuseVideoSettings, MuseVideoSettingsChoice,
 } from './generation-types.ts'
 import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
 import { videoSettingsToSave, type MuseBotSettings } from './video-tools.ts'
@@ -94,9 +94,6 @@ export interface MuseAccountServiceOptions {
   /** The account gateway's money ledger as the signed-in person sees it. */
   readonly credit?: Pick<MuseCreditClient, 'me' | 'summary' | 'wallets' | 'transfers' | 'transfer'>
 }
-
-/** Ratios a video batch takes (the gateway's list). */
-const VIDEO_RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
 
 /** A gateway job id or output reference from a caller: a short opaque token, or a fixed refusal. */
 function generationToken(value: string): string {
@@ -472,9 +469,9 @@ export class MuseAccountService extends TypertRemoteService {
   @Remote('videoEstimate')
   async videoEstimate(batchId: string, edits: MuseVideoEstimateEdits): Promise<MuseVideoBatchReading> {
     return await this.withGenerations(this.videoBatches, async (batches) => {
-      const ratio = edits.ratio === undefined ? undefined : VIDEO_RATIOS.find(choice => choice === edits.ratio)
+      const ratio = edits.ratio === undefined ? undefined : generationRatio.options.find(choice => choice === edits.ratio)
       if (edits.ratio !== undefined && ratio === undefined) {
-        throw new MuseGenerationError('invalid-input', `画幅只能是 ${VIDEO_RATIOS.join('、')}`)
+        throw new MuseGenerationError('invalid-input', `画幅只能是 ${generationRatio.options.join('、')}`)
       }
       return await batches.estimate(parseVideoBatchId(batchId), { ...(edits.model === undefined ? {} : { model: edits.model }),
         ...(edits.resolution === undefined ? {} : { resolution: edits.resolution }), ...(ratio === undefined ? {} : { ratio }),

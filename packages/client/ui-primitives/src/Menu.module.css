@@ -443,10 +443,9 @@
 }
 
 :global([data-muse]) .list, :global([data-muse]) .submenu {
-  border-radius: 14px;
+  border-radius: var(--dsw-radius-muse-menu);
   font-size: 13px;
   color: var(--dsw-alias-muse-emphasis);
-  background: var(--dsw-alias-bg-base);
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -1,5 +1,5 @@
 /** Resumable byte-verified Jubian exchange import; source identifiers never become native primary keys. */
-const fs=require('node:fs'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto'),{spawnSync}=require('node:child_process');
+const {createHash,randomUUID}=require('node:crypto'),{spawnSync}=require('node:child_process');
 const media=require('./musePostproductionMedia'),active=new WeakMap();
 const fail=(code,status=409)=>Object.assign(Error(code),{code,status}),hash=value=>createHash('sha256').update(value).digest('hex');
 const canonical=value=>Array.isArray(value)?'['+value.map(canonical).join(',')+']':value&&typeof value==='object'?'{'+Object.keys(value).sort().map(key=>JSON.stringify(key)+':'+canonical(value[key])).join(',')+'}':JSON.stringify(value);

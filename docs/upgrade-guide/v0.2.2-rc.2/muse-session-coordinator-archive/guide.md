@@ -18,7 +18,8 @@ This affects anyone who routed work through the Main Session and any automation 
 ## Migration
 
 1. Before upgrading, finish or write down the tasks that are still open in the Main Session. After the upgrade Main no longer tracks or reconciles them.
-2. After upgrading, start new work in a Bot or in an ordinary conversation under “Muse 会话”. Continue earlier work in the Session that did it; it is listed in its workspace like any other conversation.
+2. After upgrading, start new work in a workspace conversation. Continue earlier work in the Session that did it; it is listed in its workspace like any other conversation.
 3. Remove `main-session` from any profile patch that names it in `selectablePresets` or as a default preset.
 4. A custom composition that still needs routing inserts the coordinator entries itself, as the [Web test overlay](../../../../apps/web/tests/muse-session-coordinator.overlay.yml) does.
-5. Confirm the result: the app starts without opening a Main Session, an existing Main Session opens with its history, and the tool list of a new conversation contains no `coordinator_*` name.
+5. In custom clients that use `@deepseek-ai/dsh-client-ui-session-coordinator/client`, open worker Sessions from their workspace rows and read task reports in the conversation. Move any labels for the old task controls from `muse-coordination` into your own locale dictionary. This affects `stopRequested`, `tasks`, `stop`, `failedRead`, `failedStop`, `failedOpen`, `attention`, `details` and `unattendedAttention`. Rebuild the client and verify that a saved report opens its linked files.
+6. Confirm the result: the app starts without opening a Main Session, an existing Main Session opens with its history, and the tool list of a new conversation contains no `coordinator_*` name.

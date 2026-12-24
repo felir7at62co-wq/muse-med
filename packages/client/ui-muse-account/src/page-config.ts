@@ -37,5 +37,5 @@ export const MuseAccountPageConfig: z<Partial<MuseAccountPageConfig>, MuseAccoun
   usageTimeoutMs: z.number().step(1).min(1_000).max(120_000).default(15_000),
 })
 
-/** Bootstrap key for the public page configuration; the bundled ds-bot plugin also reads `feedbackUrl` from it. */
+/** Bootstrap key for the public account page configuration. */
 export const PAGE_CONFIG_GLOBAL = '__MUSE_FEEDBACK_CONFIG__'

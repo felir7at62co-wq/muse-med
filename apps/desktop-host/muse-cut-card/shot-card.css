@@ -147,7 +147,6 @@ p{margin:0}
 .clip.making canvas{filter:brightness(.62) saturate(.8)}
 .clip .dot{right:6px;top:6px}
 .clip.fresh .off{right:20px}
-.clip.cited .tag{background:#fff;color:#070707;box-shadow:0 0 0 1.5px #070707}
 .clip.narrow .len{display:none}
 .clip.narrow.making .tag,.clip.tiny .tag,.clip.tiny .job,.clip.tiny .off{display:none}
 .clip .was{z-index:1}
@@ -185,7 +184,6 @@ p{margin:0}
 .dragging,.dragging *{cursor:grabbing!important}
 .trimming,.trimming *{cursor:ew-resize!important}
 .ghost{position:fixed;left:0;top:0;z-index:20;pointer-events:none;border-radius:10px;overflow:hidden;box-shadow:0 10px 28px rgba(0,0,0,.3);transition:opacity .15s ease}
-.ghost.citing{opacity:.82;outline:2px solid #fff;outline-offset:-2px}
 .ghost canvas{display:block;height:100%}
 .flying{position:fixed;left:0;top:0;z-index:30;pointer-events:none;border-radius:8px;overflow:hidden;transform-origin:0 0;box-shadow:0 8px 22px rgba(0,0,0,.28)}
 .flying canvas{width:100%;height:100%;display:block}

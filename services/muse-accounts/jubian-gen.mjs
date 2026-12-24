@@ -14,8 +14,6 @@ export class JubianGenError extends Error{
 }
 /** 剧变 portrait id (`char_id`). Only the 剧变 account that uploaded a portrait can read or use it. */
 export const PORTRAIT_ID=/^c_[A-Za-z0-9_-]{1,80}$/;
-/** Failure kinds after which 剧变 certainly did not run the request. */
-export const UNSENT_KINDS=Object.freeze(['unsent','source_failed','not_configured']);
 const SENT_UNKNOWN=new Set(['timeout','network','aborted']);
 /** @param {string} kind Failure kind. @returns {boolean} Whether a paid request may have run without a definite answer. */
 export const outcomeUnknown=kind=>SENT_UNKNOWN.has(kind);

@@ -1,5 +1,5 @@
 ---
-description: "Build and serve the standalone Muse Skill market with the shared Desktop presentation and existing account gateway."
+description: "Build and inspect the archived standalone Muse Skill market client."
 kind: reference
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Browse public Skills, inspect their requirements, download packages for Muse and upload a Skill ZIP as a private team draft. The website shares cards, details, characters, publication filters and guidance with the [Desktop market UI](../../packages/client/ui-muse-market/README.md). Browser downloads do not install, enable or run a Skill; import the downloaded ZIP in Muse and choose its version for new chats.
+The [Muse account gateway](../../services/muse-accounts/README.md#skill-market-proxy) returns HTTP 404 for the market website and API. The archived client shares its catalog, package details and upload views with the [Desktop market UI](../../packages/client/ui-muse-market/README.md). The sections below describe the client and its former deployment contract.
 
 ## Table of Contents
 
@@ -23,9 +23,9 @@ Browse public Skills, inspect their requirements, download packages for Muse and
 <a id="build-and-deployment"></a>
 ## Build and deployment
 
-After installing workspace dependencies, run `pnpm --filter @deepseek-ai/dsh-market-web run build` from the repository root. Vite writes the static website to `tmp/market-cloud-web/`, using `/market/ui/` as its asset base. This private workspace application has no npm publication payload; deploy its static build to the gateway. Building prepares files; deployment is a separate operation.
+With workspace dependencies installed, run `pnpm --filter @deepseek-ai/dsh-market-web run build` from the repository root. Vite writes the static files to `tmp/market-cloud-web/` with `/market/ui/` as the asset base. Building these files leaves the current gateway settings unchanged.
 
-Serve the same built HTML at these existing routes. The application chooses its view from the pathname and query string and supports browser history navigation.
+The former deployment served the same HTML at the following routes. The client chooses a page from the path and query string and supports browser history.
 
 | Route | View |
 |---|---|
@@ -33,18 +33,18 @@ Serve the same built HTML at these existing routes. The application chooses its 
 | `/market/manage` | Current account's publications and moderation |
 | `/market/manage?view=upload` | Separate ZIP preview and upload page |
 
-Serve the build's content-hashed files under `/market/ui/assets/` with immutable caching. Serve HTML and deployment-owned `/market/ui/config.json` without caching. Keep configuration requests separate from the HTML fallback. Preserve `/market/catalog.json`, `/market/downloads/`, `/api/market/v1/*`, `/api/muse.account` and existing account routes on their current owners; deploying this website does not replace the gateway or its account logic.
+The former deployment cached hashed files under `/market/ui/assets/` indefinitely. It served HTML and `/market/ui/config.json` without caching, keeping configuration requests separate from the HTML fallback. The client expects separate routes for `/market/catalog.json`, `/market/downloads/`, `/api/market/v1/*` and `/api/muse.account`.
 
 The public configuration supplies `limits.archiveBytes`, `limits.expandedBytes`, `limits.fileCount`, `requestTimeoutMs` and `metadataBytes`. Optional `limits.recordBytes` defaults to 4 MiB; optional `catalogLimit` defaults to 100 and cannot exceed 100. The configuration contains no credentials or private storage paths. Missing or invalid configuration presents a retry action. The [transport implementation](src/transport.ts) defines accepted bounds.
 
 <a id="packages-and-account-access"></a>
 ## Packages and account access
 
-Public catalogs omit login cookies so an expired login cannot block discovery. Private publication reads, uploads, downloads requiring membership and moderation use the browser's existing same-origin Muse login and remain subject to the gateway's current permissions. The website does not read cookies or construct authentication secrets. Account changes invalidate private results and prevent an upload retry from switching to another account.
+The archived client omits login cookies on public catalog requests. Its private views, uploads, member downloads and moderation actions require a compatible same-origin account service. Account changes invalidate private results and prevent upload retries under a different account.
 
 Selecting a ZIP only previews it locally. The preview validates the complete package and uses its saved character, or automatically assigns an unbound character with the same matcher as Desktop. Confirmation uploads those prepared bytes as a private draft. Retries retain the original file, account, team and request key. Submission for review and approval are separate actions; uploading never publishes automatically.
 
-Published packages are downloaded only after their byte count, digest and manifest have been verified. Original Skills from `/market/catalog.json` are verified against their listed ZIP digests, then converted in the browser into canonical Muse packages before download. This conversion leaves the original catalog and ZIP files unchanged. The downloaded package can be imported directly in the current Muse market; installation and default selection remain explicit Desktop actions.
+The client verifies each published package's byte count, digest and manifest before downloading it. For entries from `/market/catalog.json`, the client verifies the listed ZIP digest and converts a copy into a Muse package in the browser. The source ZIP and catalog stay intact. Downloading a file leaves installed Skills and default versions unchanged.
 
 <a id="verification"></a>
 ## Verification

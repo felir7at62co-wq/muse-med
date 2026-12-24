@@ -7,13 +7,14 @@
  * 对照考试名单 is held by the gateway: search marks it with `exam`, and a download answers state `exam` with that sentence.
  */
 import { lstat, mkdir, open, realpath, rename, rm } from 'node:fs/promises'
-import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { join, relative, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { callBotOf } from './call-labels.ts'
 import { MuseConnectorError, type MuseConnectorClient, type MuseConnectorFailure, type MuseShellDrama } from './connectors.ts'
 import { beijingDay, NEXUS_CHANNELS, shiftDay, type MuseNexusSpend, type NexusAnswer } from './nexus.ts'
 import { TOKEN_IN_CHAT } from './connector-token-tool.ts'
+import { within } from './workspace-path.ts'
 
 /** Validated bounds of the connector tools. */
 export interface MuseConnectorToolOptions {
@@ -137,10 +138,6 @@ const listed = (drama: MuseShellDrama) => ({
 const examined = (id: string, name: string, sentence: string | undefined) =>
   ({ state: 'exam' as const, id, ...name === '' ? {} : { name }, guidance: sentence ?? GUIDANCE.exam })
 
-const within = (root: string, path: string): boolean => {
-  const inside = relative(root, path)
-  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
-}
 // One path segment from a name the library gave: no separators, no leading dots, at most 120 characters.
 const segment = (name: string): string => name.replace(/[\\/:*?"<>|\u0000-\u001f]/gu, '_').replace(/^\.+/u, '').trim().slice(0, 120) || '未命名'
 

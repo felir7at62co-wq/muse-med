@@ -1,21 +1,15 @@
 /** Build a relocatable Windows media payload from hash-locked public inputs; never copy a user environment. */
-import { createHash, randomUUID } from 'node:crypto'
-import { spawn } from 'node:child_process'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { cp, lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
-import { pipeline } from 'node:stream/promises'
-import { Readable } from 'node:stream'
 import { parseArgs } from 'node:util'
-import extractZip from 'extract-zip'
-import { shortStage } from './media-resources.ts'
+import { assertMediaArchivePath, inventory, obtain, run, shortStage, unzip, verifyMediaResource, type MediaResource } from './media-resources.ts'
 import { type BgmRuntimeLock, prepareBgmRuntime, smokeBgmRuntime, validateBgmRuntimeLock, verifyPreparedBgmRuntime } from './prepare-bgm-runtime.ts'
 import { extract } from 'tar'
 
+export { assertMediaArchivePath, verifyMediaResource, type MediaResource }
+
 /** One payload file accepted only with the recorded size and SHA-256. */
 export interface MediaFile { filename: string; bytes: number; sha256: string }
-/** One public resource downloaded from a fixed HTTPS URL. */
-export interface MediaResource extends MediaFile { url: string }
 /** Audited Windows x64 inputs, including source-only zhconv and redistribution notices. */
 export interface MediaLock {
   version: 1
@@ -30,18 +24,6 @@ export interface MediaLock {
   zhconv?: MediaResource
   wheels: MediaResource[]
   notices: MediaResource[]
-}
-
-/** Reject paths that escape or alias installation files on Windows.
- * @param name - Archive member with POSIX separators.
- */
-export function assertMediaArchivePath(name: string): void {
-  const parts = name.replace(/\/$/u, '').split('/')
-  if (name === '' || /[\\:\u0000-\u001f]/u.test(name) || parts.some(part =>
-    part === '' || part === '.' || part === '..' || /[. ]$/u.test(part)
-    || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/iu.test(part))) {
-    throw new Error('media archive: unsafe member path')
-  }
 }
 
 /** Validate a resource lock before it can select network sources or local destinations.
@@ -84,53 +66,6 @@ export function validateMediaLock(value: unknown): MediaLock {
   return lock
 }
 
-/** Check downloaded or extracted bytes without modifying the file.
- * @param path - File to verify.
- * @param resource - Expected size and SHA-256.
- */
-export async function verifyMediaResource(path: string, resource: MediaFile): Promise<void> {
-  if ((await stat(path)).size !== resource.bytes) throw new Error(`media size mismatch: ${resource.filename}`)
-  const hash = createHash('sha256')
-  for await (const chunk of createReadStream(path)) hash.update(chunk)
-  if (hash.digest('hex') !== resource.sha256) throw new Error(`media checksum mismatch: ${resource.filename}`)
-}
-
-async function obtain(resource: MediaResource, cache: string): Promise<string> {
-  const path = join(cache, resource.filename)
-  try { await stat(path) } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-    const temporary = `${path}.${randomUUID()}.part`
-    try {
-      const response = await fetch(resource.url, { signal: AbortSignal.timeout(30 * 60_000) })
-      if (!response.ok || response.body === null) throw new Error(`media download failed: ${resource.filename}, HTTP ${response.status}`)
-      let bytes = 0
-      const source = Readable.fromWeb(response.body as import('node:stream/web').ReadableStream<Uint8Array>)
-      source.on('data', (chunk: Buffer) => {
-        bytes += chunk.length
-        if (bytes > resource.bytes) source.destroy(new Error(`media download exceeds locked size: ${resource.filename}`))
-      })
-      await pipeline(source, createWriteStream(temporary, { flags: 'wx' }))
-      await verifyMediaResource(temporary, resource)
-      await rename(temporary, path)
-    } finally { await rm(temporary, { force: true }) }
-  }
-  await verifyMediaResource(path, resource)
-  return path
-}
-
-async function unzip(path: string, target: string): Promise<void> {
-  const names = new Set<string>()
-  await mkdir(target, { recursive: true })
-  await extractZip(path, { dir: target, onEntry(entry) {
-    assertMediaArchivePath(entry.fileName)
-    const mode = (entry.externalFileAttributes >>> 16) & 0o170000
-    if (mode !== 0 && mode !== 0o100000 && mode !== 0o040000) throw new Error('media archive: links and special files refused')
-    const key = entry.fileName.toLowerCase()
-    if (names.has(key)) throw new Error('media archive: duplicate Windows member')
-    names.add(key)
-  } })
-}
-
 /** Install the one locked TTF from an authenticated release ZIP into the payload font directory.
  * @param archive - Downloaded and verified ZIP path.
  * @param root - Fresh media payload staging directory.
@@ -149,29 +84,6 @@ export async function extractSubtitleFont(archive: string, root: string, font: M
     await verifyMediaResource(source, font)
     await rename(source, join(root, 'fonts', font.filename))
   } finally { await rm(extracted, { recursive: true, force: true }) }
-}
-
-function run(binary: string, args: string[], env: NodeJS.ProcessEnv): Promise<void> {
-  return new Promise((accept, reject) => {
-    const child = spawn(binary, args, { env, stdio: 'inherit', windowsHide: true })
-    child.once('error', reject)
-    child.once('close', code => code === 0 ? accept() : reject(new Error(`media command failed (${String(code)}): ${binary}`)))
-  })
-}
-
-async function inventory(root: string, relative = ''): Promise<Array<{ path: string; bytes: number; sha256: string }>> {
-  const output: Array<{ path: string; bytes: number; sha256: string }> = []
-  for (const entry of await readdir(join(root, relative), { withFileTypes: true })) {
-    const name = relative ? `${relative}/${entry.name}` : entry.name
-    if (entry.isSymbolicLink()) throw new Error('media payload: symbolic links refused')
-    if (entry.isDirectory()) output.push(...await inventory(root, name))
-    else if (entry.isFile()) {
-      const hash = createHash('sha256')
-      for await (const chunk of createReadStream(join(root, name))) hash.update(chunk)
-      output.push({ path: name, bytes: (await stat(join(root, name))).size, sha256: hash.digest('hex') })
-    } else throw new Error('media payload: special files refused')
-  }
-  return output.sort((a, b) => a.path.localeCompare(b.path))
 }
 
 /** The BGM section every descriptor carries, so a reuse verifies the same facts it was built with.

@@ -8,7 +8,7 @@
  */
 import { createHash, randomUUID } from 'node:crypto'
 import { lstat, mkdir, readFile, realpath, stat } from 'node:fs/promises'
-import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { extname, join, relative, resolve, sep } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -17,6 +17,7 @@ import { defineTool, ToolArgsError, type ToolRunContext } from '@deepseek-ai/dsh
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { batchApprovalText, batchNotice, madeUnder, newestImage, redoRefusal } from './asset-batch.ts'
 import { PORTRAIT_ID, type MuseGenerationClient } from './generation.ts'
+import { within } from './workspace-path.ts'
 import {
   GENERATION_RATIOS, IMAGE_CHECK, generationFailure, generationResult, type MuseGenerationUploads, type MuseImageGeneration,
   type MuseImageItem,
@@ -335,12 +336,6 @@ export interface AssetManifestOptions {
 const fail = (message: string): never => { throw new ToolArgsError([message]) }
 const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error))
 
-/** Whether `path` is `folder` or below it. */
-function isInside(folder: string, path: string): boolean {
-  const inside = relative(folder, path)
-  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
-}
-
 /**
  * The project folder of a request: a folder inside the Session's workspace, the workspace itself when none is named.
  * @param workspace - The Session's working folder.
@@ -351,7 +346,7 @@ function isInside(folder: string, path: string): boolean {
 export async function assetProject(workspace: string, project: string | undefined): Promise<string> {
   const root = await realpath(workspace)
   const target = await realpath(resolve(workspace, project ?? '.')).catch(() => fail(`找不到项目文件夹 ${project ?? '.'}。`))
-  if (!isInside(root, target)) fail('项目文件夹必须在会话的工作区里。')
+  if (!within(root, target)) fail('项目文件夹必须在会话的工作区里。')
   if (!(await stat(target)).isDirectory()) fail('项目路径不是文件夹。')
   return target
 }
@@ -361,7 +356,7 @@ async function assetFolder(project: string): Promise<string> {
   const folder = join(project, ASSET_DIR)
   await mkdir(folder).catch((error: unknown) => { if ((error as { code?: unknown }).code !== 'EEXIST') throw error })
   const real = await realpath(folder)
-  if (!isInside(project, real) || !(await stat(real)).isDirectory()) fail('项目里的 assets 不是项目里的文件夹。')
+  if (!within(project, real) || !(await stat(real)).isDirectory()) fail('项目里的 assets 不是项目里的文件夹。')
   return real
 }
 
@@ -649,7 +644,7 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
       throw error
     })
     if (folder === undefined) return undefined
-    if (!isInside(project, folder)) fail('项目里的 assets 不是项目里的文件夹。')
+    if (!within(project, folder)) fail('项目里的 assets 不是项目里的文件夹。')
     const path = join(folder, CARD_FILE)
     const info = await lstat(path).catch((error: unknown) => {
       if ((error as { code?: unknown }).code === 'ENOENT') return undefined
@@ -1036,7 +1031,7 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
   /** A reference image named by the agent, as the manifest keeps it: relative to the project, inside it, an image file. */
   const referenceOf = async (project: string, file: string): Promise<string> => {
     const full = await realpath(resolve(project, file)).catch(() => fail(`找不到参考图 ${file}。`))
-    if (!isInside(project, full) || IMAGE_TYPES[extname(full).toLowerCase()] === undefined) fail(`参考图 ${file} 要是项目里的 png、jpg 或 webp。`)
+    if (!within(project, full) || IMAGE_TYPES[extname(full).toLowerCase()] === undefined) fail(`参考图 ${file} 要是项目里的 png、jpg 或 webp。`)
     return relative(project, full).split(sep).join('/')
   }
   /** An asset as one image request: its own references, and its base's image last. */

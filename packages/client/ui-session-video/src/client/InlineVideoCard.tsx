@@ -51,21 +51,3 @@ export function DeliveredVideoCard(props: PropsRuntime<'deliverables.video'> & V
   return <InlineVideoCard source={source} sourceUrl={props.sourceUrl} label={props.label} actions={props.actions}
     openWorkspace={props.openWorkspace} t={props.t} />
 }
-
-/** Display provider-generated results even when no explicit present call was made.
- * @param props - Closing Turn and the observed Session inventory.
- * @returns Generated videos recorded inside this Turn without a duplicate delivery card.
- */
-export function GeneratedVideoCards(props: PropsRuntime<'conversation.chat.turnTail'> & VideoShared) {
-  const sources = props.useResource<'session-video'>(videoWorkspaceAddress(props.sessionId)).value?.sources ?? []
-  const start = props.turn.start?.seq
-  const end = props.turn.end?.seq ?? props.seq
-  if (start === undefined) return null
-  return <>{sources.flatMap((source) => {
-    if (source.origin !== 'generated' || source.presentedIndex !== null || source.eventSeq < start
-      || source.eventSeq > end || source.playbackUrl === null
-      || sources.some(item => item.presentedIndex !== null && item.path !== null && item.path === source.path)) return []
-    return [<InlineVideoCard key={source.id} source={source} sourceUrl={source.playbackUrl}
-      label={source.label} actions={props.actions} openWorkspace={props.openWorkspace} t={props.t} />]
-  })}</>
-}

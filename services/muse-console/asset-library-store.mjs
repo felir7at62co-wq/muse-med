@@ -13,7 +13,6 @@ import {transaction} from './state.mjs';
 /** The categories a person or the Agent files a record under (owner 12-11), listed here and nowhere else. An import may keep another name. */
 export const CATEGORIES=Object.freeze(['角色','场景','道具','其他']);
 /** Where an image can be read from; the part after the colon is the key. */
-export const POINTER_KINDS=Object.freeze(['tos','go','kb']);
 const POINTER=/^(?:tos|go|kb):[^\s\u0000-\u001f]{1,400}$/;
 const ID=/^[A-Za-z0-9][A-Za-z0-9:._-]{0,159}$/;
 const CAPTION_MAX=2000,CATEGORY_MAX=20,TAG_MAX=20,TAGS_MAX=24,LABEL_MAX=120;

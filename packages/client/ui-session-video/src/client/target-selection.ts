@@ -38,16 +38,7 @@ export type VideoTarget = {
 /** Episode browsing leaves unassigned sources distinct from the complete inventory. */
 export type VideoEpisodeFilter = 'all' | 'unassigned' | number
 
-/** User intent determines whether the request asks for advice or an actual modification. */
-export type VideoPromptIntent = 'review' | 'edit' | 'regenerate'
-
-/** Localized request copy supplied by the owning interface. */
-export interface VideoPromptCopy {
-  readonly requests: Readonly<Record<VideoPromptIntent, string>>
-  readonly selection: string
-}
-
-/** A rejected preparation retains the selected labels for explicit reselection. */
+/** Serialized source evidence or the keys of selections that need refreshing. */
 export type VideoPromptResult =
   | { readonly ok: true; readonly text: string }
   | { readonly ok: false; readonly reason: 'empty' | 'stale'; readonly targetKeys: readonly string[] }
@@ -106,27 +97,6 @@ export function parseVideoWorkspaceAddress(address: string): VideoWorkspaceNavig
   const startSeconds = Number(start), endSeconds = Number(end)
   if (!Number.isFinite(startSeconds) || !Number.isFinite(endSeconds) || startSeconds < 0 || endSeconds <= startSeconds) return null
   return { sessionId, target: { ...common, kind: 'shot', shotId: brandString<SessionVideoShotId>(shot), startSeconds, endSeconds } }
-}
-
-/** Prepare source evidence without accepting a replaced or unavailable source version.
- * @param intent - Advice, modification, or regeneration requested by the user.
- * @param targets - Selected versions and source-local cut ranges in display order.
- * @param sources - Latest inventory of this same Session.
- * @param copy - Localized request and selection heading.
- * @param sessionId - Conversation to reopen from advice links.
- * @returns User-visible prompt text, or the selections requiring another choice.
- */
-export function prepareVideoPrompt(
-  intent: VideoPromptIntent,
-  targets: readonly VideoTarget[],
-  sources: readonly SessionVideoSource[],
-  copy: VideoPromptCopy,
-  sessionId: SessionId,
-): VideoPromptResult {
-  const selection = serializeVideoTargets(targets, sources, sessionId)
-  return selection.ok
-    ? { ok: true, text: `${copy.requests[intent]}\n\n${copy.selection}\n${selection.text}` }
-    : selection
 }
 
 /** Serialize selected source evidence after checking the latest inventory.

@@ -20,7 +20,7 @@ export async function openEpisodeInput(path: string, signal?: AbortSignal): Prom
 
 /**
  * Read an opened episode input without changing descriptor ownership.
- * @param file - Descriptor positioned at the start, closed by its caller.
+ * @param file - Caller-owned descriptor. Reading starts at the current offset and continues through EOF.
  * @param signal - Optional cancellation between reads.
  * @returns Exact SHA and byte count of the consumed input.
  */

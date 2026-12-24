@@ -473,7 +473,7 @@
 
 :global([data-muse]) .card {
   border: 1px solid var(--dsw-alias-muse-edge);
-  border-radius: 23px;
+  border-radius: var(--dsw-radius-muse-composer);
   padding: 10px 3px 2px;
   background: var(--dsw-alias-muse-glass);
   backdrop-filter: var(--dsw-alias-muse-frost);

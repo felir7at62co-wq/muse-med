@@ -26,7 +26,7 @@
  */
 import { createHash } from 'node:crypto'
 import { readFile, realpath, stat } from 'node:fs/promises'
-import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setImmediate as yieldTurn } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -37,6 +37,7 @@ import type { MuseConsoleClient, MuseConsoleFailure, MuseScriptHandIn, MuseScrip
 import { isDesktopOwnerTurn } from './desktop-turn.ts'
 import type { ExamTextCheck } from './knowledge-guard.ts'
 import { describeScriptContamination, scanScriptContamination } from './script-contamination.ts'
+import { within } from './workspace-path.ts'
 
 /** Tool name registered for one-time Desktop confirmation when finalizing. */
 export const SCRIPT_HAND_IN_TOOL = 'muse_script_hand_in'
@@ -229,12 +230,6 @@ const lengthOf = (text: string): number => Array.from(text).length
 interface EpisodeArg { readonly order: number; readonly file: string; readonly title?: string }
 /** One episode as read, and its file below the folder it was read from, for the exam check's log. */
 interface ReadEpisode { readonly episode: { order: number; title?: string; content: string }; readonly place: string }
-
-/** Whether `path` is `root` or below it. */
-function within(root: string, path: string): boolean {
-  const inside = relative(root, path)
-  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
-}
 
 /** A refusal before anything was sent. */
 class HandInRefusal extends Error {}

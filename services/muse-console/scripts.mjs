@@ -248,15 +248,11 @@ export function reserveScripts(db){
     episodes:row.episodes,episodesTotal:row.episodes_total??null,category:styles.get(row.id)??null,status:row.status,updatedAt:row.updated_at,claim:claimAt(db,key),archived:!!dramaRow(db,key)?.archived_at};});
 }
 /**
- * 来源大类 shown in the library list (owner 12-03, with the 主脑's 12-03 rule for made scripts): a script made from another
- * is our own writing (自写) whatever its first version came from, and its original drama stays in 溯源; a first version is
- * 自写 when 原创, else 剧壳导入, 商务购本, or 其他 for everything else (transcriptions, novels, 剧变, 待补).
- */
-export const SOURCE_CLASSES=Object.freeze({own:'自写',shell:'剧壳导入',purchase:'商务购本',other:'其他'});
-/**
- * The 来源大类 of a script.
+ * A script made from another counts as 自写 regardless of its first version. 溯源 keeps the original drama.
+ * First versions count as 自写 for 原创, 剧壳导入 for shell imports, and 商务购本 for purchases.
+ * Other sources, including transcriptions, novels, 剧变 and 待补, count as 其他.
  * @param {{source:{value:string}|null,method:{value:string}|null}|null} lineage From `lineageReader`.
- * @returns {'own'|'shell'|'purchase'|'other'} A key of `SOURCE_CLASSES`.
+ * @returns {'own'|'shell'|'purchase'|'other'} The script's 来源大类 for list filtering.
  */
 export function sourceClassOf(lineage){
  if(lineage?.method)return 'own';
@@ -855,7 +851,7 @@ export function libraryFilters(params,segments=null){
 /**
  * The script library list. `status` keeps states of `stateOf`; `mine` the scripts an account made or saved a version of;
  * `only` one script by id, as the list shows it (archived and unofficial ones too); `groups` the dramas held for any of these groups (我们组的); `free` the dramas nobody holds (没人做); `sourceClass` one
- * key of `SOURCE_CLASSES`; `pin` a script shown first on the first page whatever the sort (the one just uploaded);
+ * value returned by `sourceClassOf`. `pin` shows a script first on the first page whatever the sort (the one just uploaded).
  * `archived: 'only'` just archived dramas; `q` matches title, work id or the
  * original drama's title; `kind` keeps one 做法; `platform` one platform (the script's, else its drama's); `group` the
  * scripts made in that group; `tag` the scripts carrying that tag value in any kind; `spend` a key of `SPEND_RANGES`;

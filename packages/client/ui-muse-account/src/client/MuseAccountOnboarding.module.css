@@ -33,7 +33,7 @@
 }
 
 :global([data-muse]) .dialog {
-  border-radius: 18px;
+  border-radius: var(--dsw-radius-muse-panel);
   background: var(--dsw-alias-bg-base);
 }
 

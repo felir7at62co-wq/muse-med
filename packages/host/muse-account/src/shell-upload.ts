@@ -18,7 +18,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { createReadStream, type Stats } from 'node:fs'
 import { open, readdir, readFile, realpath, rename, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { setTimeout as wait } from 'node:timers/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
@@ -29,6 +29,7 @@ import {
   type MuseShellFile, type MuseShellFileFields,
 } from './connectors.ts'
 import { TOKEN_IN_CHAT } from './connector-token-tool.ts'
+import { within } from './workspace-path.ts'
 
 /** Tool name, also named to the approval service as one whose question is asked under every permission mode. */
 export const SHELL_UPLOAD_TOOL = 'drama_shell_upload'
@@ -226,10 +227,6 @@ export function classifyShellFile(path: string): ShellFileClass {
   return { kind: null, reason: '不是能传的类型' }
 }
 
-const within = (root: string, path: string): boolean => {
-  const inside = relative(root, path)
-  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
-}
 const size = (bytes: number): string => bytes >= 1024 ** 3 ? `${(bytes / 1024 ** 3).toFixed(2)} GB` : bytes >= 1024 ** 2 ? `${(bytes / 1024 ** 2).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`
 const normal = (title: string): string => title.normalize('NFKC').replace(/[\s\p{P}\p{S}]/gu, '').toLowerCase()
 const writable = (drama: MuseShellDramaInfo): boolean => drama.writable ?? drama.can_manage

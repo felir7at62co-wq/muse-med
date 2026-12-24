@@ -90,25 +90,6 @@ export function accountFilter(scope,wanted=null){
 }
 
 /**
- * The departments a person's own work belongs to: the last node of each of their department paths. Feishu paths start
- * at the company root, so a path with that one node names no department and the root never puts everyone together.
- * @param {{departmentPaths?:Array<Array<{id:string}>>}|null|undefined} member Organization member.
- * @returns {Set<string>} Department ids.
- */
-export const homeDepartments=member=>new Set((member?.departmentPaths??[]).filter(path=>path.length>1).map(path=>path.at(-1).id));
-/**
- * Whether `viewer` is in a department `maker`'s work belongs to, sub-departments included (owner 11-28: a project
- * belongs to its maker's department and everyone in that department sees it).
- * @param {{departmentPaths?:Array<Array<{id:string}>>}|null|undefined} viewer Who looks.
- * @param {{departmentPaths?:Array<Array<{id:string}>>}|null|undefined} maker Whose work it is.
- * @returns {boolean} Whether they share it.
- */
-export function sharesDepartment(viewer,maker){
- const nodes=new Set((viewer?.departmentPaths??[]).flatMap(path=>path.map(node=>node.id)));
- return [...homeDepartments(maker)].some(id=>nodes.has(id));
-}
-
-/**
  * The viewers file the gateway reads to decide whose generated pictures, videos and video projects an account may open
  * (`sees`), and who may change whose video projects (`groups`). The owner and full administrators open all; everyone
  * else opens those of the people in their own groups and, for a lead, of their members (owner 12-11: 「能看」收窄到组;

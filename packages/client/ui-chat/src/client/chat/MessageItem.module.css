@@ -364,7 +364,7 @@
 }
 
 :global([data-muse]) .fileCard {
-  border-radius: 13px;
+  border-radius: var(--dsw-radius-muse-card);
   background: var(--dsw-alias-muse-selected);
 }
 

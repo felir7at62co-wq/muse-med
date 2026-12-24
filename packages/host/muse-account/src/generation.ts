@@ -24,6 +24,8 @@ const ref = z.string().regex(token).transform(value => brandString<MuseGeneratio
 export const PORTRAIT_ID = /^c_[A-Za-z0-9_-]{1,80}$/u
 /** A portrait ID in the gateway's format, branded. */
 export const portraitId = z.string().regex(PORTRAIT_ID).transform(value => brandString<MusePortraitId>(value))
+/** Gateway aspect ratios in tool display order. Each model may accept a subset. */
+export const generationRatio = z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9'])
 const state = z.enum(['queued', 'running', 'done', 'failed', 'canceled', 'uncertain'])
 const kind = z.enum(['image', 'video', 'upscale', 'erase'])
 const mediaType = z.enum(['image', 'video'])
@@ -115,7 +117,7 @@ const inputSnapshot = z.object({
   reference_ids: z.array(ref).max(9).nullable(), first_frame_known: z.boolean(), first_frame_id: ref.nullable(),
   parameters: z.object({ duration_sec: z.number().int().min(1).max(60).nullable(),
     resolution: z.enum(['480p', '720p', '1080p', '2k', '4k']).nullable(),
-    ratio: z.enum(['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']).nullable(), audio: z.boolean().nullable() }),
+    ratio: generationRatio.nullable(), audio: z.boolean().nullable() }),
   clip_id: z.string().regex(/^cl_[0-9a-f]{16}$/u).transform(value => brandString<MuseVideoClipId>(value)).nullable(),
   prompt_sha256: z.string().regex(/^[0-9a-f]{64}$/u).nullable(),
   asset_versions: z.array(z.object({ version: z.number().int().positive().nullable(), ref: ref.nullable() })).max(20).nullable(),

@@ -14,10 +14,11 @@ import { defineTool, type ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { snapshotJsonValue, type JsonValue } from '@deepseek-ai/dsh-util-values'
 import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { z } from 'zod'
-import { MuseGenerationError, type MuseGenerationClient } from './generation.ts'
+import { generationRatio, MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import { callBotOf } from './call-labels.ts'
 import { jobNotes, modelNotes, OTHER_IMAGE_MODEL, quotaNote } from './generation-notes.ts'
 import { defaultImageModel } from './image-family.ts'
+import { within } from './workspace-path.ts'
 import type {
   MuseGenerationAlternative, MuseGenerationFailure, MuseGenerationJob, MuseGenerationJobId, MuseGenerationKind, MuseGenerationListQuery,
   MuseGenerationMediaLink, MuseGenerationMediaType, MuseGenerationQuota, MuseGenerationQuote, MuseGenerationRatio, MuseGenerationReceipt,
@@ -29,7 +30,7 @@ import type { MuseImageSpec } from './types.ts'
 export const MUSE_GENERATION_PAID_TOOLS = ['image_generate', 'video_generate', 'video_upscale', 'subtitle_erase', 'video_batch'] as const
 
 /** Aspect ratios a generation call may name; a model may support only some of them. */
-export const GENERATION_RATIOS: readonly MuseGenerationRatio[] = ['1:1', '2:3', '3:2', '3:4', '4:3', '9:16', '16:9', '21:9']
+export const GENERATION_RATIOS: readonly MuseGenerationRatio[] = generationRatio.options
 const STATES = ['queued', 'running', 'done', 'failed', 'canceled', 'uncertain'] as const
 const KINDS = ['image', 'video', 'upscale', 'erase'] as const
 const MIME: Readonly<Record<string, { kind: MuseGenerationMediaType; mime: string }>> = {
@@ -259,12 +260,6 @@ async function pool<T, R>(items: readonly T[], limit: number, task: (item: T, in
   const worker = async () => { for (const [index, item] of queue) results[index] = await task(item, index) }
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker))
   return results
-}
-
-/** Whether `path` is `root` or below it. */
-function within(root: string, path: string): boolean {
-  const inside = relative(root, path)
-  return inside === '' || (inside !== '..' && !inside.startsWith(`..${sep}`) && !isAbsolute(inside))
 }
 
 /** Resolve a path the person or agent named; anything outside the Session's working directory, or the directory itself, is refused. */

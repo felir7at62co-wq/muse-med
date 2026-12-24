@@ -11,7 +11,7 @@
 }
 
 :global([data-muse]) .bubble {
-  border-radius: 18px;
+  border-radius: var(--dsw-radius-muse-panel);
   background: var(--dsw-alias-muse-selected);
   color: var(--dsw-alias-muse-emphasis);
   line-height: 1.65;

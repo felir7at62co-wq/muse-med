@@ -1,6 +1,5 @@
 /** Feedback inbox and its administrator controls share one responsive page. */
 import {siteNavigation} from './site-shell.mjs';
-const escape=value=>String(value).replace(/[&<>"']/g,char=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
 
 /** Render the authenticated page; feedback content is loaded as text by the client.
  * @param {object} account Authenticated account and administrator flag.

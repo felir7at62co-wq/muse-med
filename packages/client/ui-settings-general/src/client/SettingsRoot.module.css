@@ -367,7 +367,7 @@
    overlay could not promise once a chrome row declares drag itself. */
 
 :global([data-muse]) .panel {
-  border-radius: 18px;
+  border-radius: var(--dsw-radius-muse-panel);
   background: var(--dsw-alias-bg-base);
 }
 
@@ -377,10 +377,10 @@
 }
 
 :global([data-muse]) .navCell {
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-muse-row);
 }
 
 :global([data-muse]) .trigger:not(.rail) {
   height: 36px;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
 }

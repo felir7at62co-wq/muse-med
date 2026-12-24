@@ -1,5 +1,5 @@
 /** Durable LibTV Agent tasks, explicit result import and immutable native-generation lineage. */
-const fs=require('node:fs'),path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
+const path=require('node:path'),{createHash,randomUUID}=require('node:crypto');
 const http=require('./museLibTvHttp'),media=require('./musePostproductionMedia'),audio=require('./museLibTvAudio'),budget=require('./museBudget');
 const running=new WeakMap(),imports=new WeakMap(),observations=new WeakMap(),sha=value=>createHash('sha256').update(value).digest('hex'),digest=value=>sha(JSON.stringify(value)),now=()=>new Date().toISOString(),fail=http.fail;
 const operation=value=>{if(typeof value!=='string'||!/^[A-Za-z0-9_-]{8,128}$/.test(value))throw fail('libtv_operation_id_required',400);return value};

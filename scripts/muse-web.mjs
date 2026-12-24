@@ -40,9 +40,6 @@ const MUSE_WEB_PORT = '327'
 /** Bundle that contributes the Feishu bridge row to a profile listing it. */
 const FEISHU_BUNDLE = '@moyu-good/dsh-lark-bridge'
 
-/** Row id that bundle inserts, and the id this launcher's gate patches. */
-const FEISHU_ROW_ID = 'feishu-channel'
-
 /** Package whose row mounts the product's own Feishu switch and Settings page. */
 const FEISHU_SETTINGS_PACKAGE = '@deepseek-ai/dsh-feishu-settings'
 

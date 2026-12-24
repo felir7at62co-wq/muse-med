@@ -103,7 +103,7 @@ export const ROUTES={
  '/assets/undo':{ability:'assets.library.undo'},
  '/assets':{abilities:['assets.list','assets.project','assets.characters','assets.library.list','assets.library.read','assets.library.import.plan','assets.library.import.apply',
   'assets.library.add','assets.library.edit','assets.library.remove','assets.library.restore','assets.library.undo']},
- '/asset-card':{never:'这部剧的资产页是给人看的；Muse 自己的资产卡在本机项目里，用 muse_asset_card 读，选版本和出图也在聊天的卡里。'},
+ '/asset-card':{never:'这部剧的资产页供人查看。Muse 用 muse_asset_manifest 读取本机项目资产清单或选择版本，需要生成新图片时用 muse_asset_generate。'},
  '/workbench':{never:'视频生成页是给人看的；Muse 用 video_project 读写同一份视频项目（镜头、片子、溯源），出视频用 video_generate，确认卡在聊天里。'},
  '/workbench/clip':{never:'这是视频生成页播放片子的地址；Muse 用 video_project 拿片子。'},
  '/computers':{ability:'computers.list'},
@@ -153,7 +153,7 @@ export const ROUTES={
  '/api/script':{ability:'scripts.read'},
  '/api/scripts':{abilities:['scripts.list','scripts.hand_in']},
  '/api/scripts/count':{ability:'scripts.count'},
- '/api/asset-cards':{never:'资产卡由 Host 的资产卡在每次变化后推送，不由模型写；Muse 读自己的卡用 muse_asset_card。'},
+ '/api/asset-cards':{never:'此接口保留给兼容客户端。Muse 用 muse_asset_manifest 读取本机项目资产清单。'},
  '/api/releases':{never:'放行记录由 Host 的放行工具 transcribe_release 写入和读回，不由模型写；模型只调那个工具，写的人和时间由 Host 和管理台记。'},
  '/api/systems':{ability:'server.status'},
  '/api/tasks':{ability:'tasks.list'},
@@ -1120,7 +1120,7 @@ if(sources.data)add({name:'data.topic',kind:'change',title:'数据榜：给储�
 // No card (owner 2026-12-01 10:09, 「以后不弹卡」): starting costs nothing, the new row is in the task log and tasks.undo
 // takes it back, and transcription still waits for 主理人's release.
 add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工',asker:'owner',card:false,
- summary:'把选题数据包里的一个候选开工：用它的剧名、剧本库底子和集数建一行任务，候选标成已开工，和页面上候选的「开工」一样。'
+ summary:'把选题数据包里的一个候选开工：用它的剧名、剧本库底子和集数建一行任务，候选标成已开工。'
   +'谁能建任务行谁就能开工（建的行在自己组）；别人已经开工的回 conflict。day 和 key 用 tasks.candidates 读到的。'
   +'不弹卡，按账号权限直接做；新建的那行记在任务表日志里，回包的 batch 交给 tasks.undo 就能撤回这一行。开工不等于开转，转写照旧等主理人放行。',
  args:{day:'候选单是哪天的，YYYY-MM-DD',key:'候选的 key'},
@@ -1142,7 +1142,7 @@ add({name:'tasks.candidates.start',kind:'change',title:'任务表：候选开工
   }catch(error){if(error?.message==='taken')throw fail('conflict');throw error;}
  }});
 add({name:'tasks.candidates.build',kind:'change',title:'任务表：重拼候选单',asker:'owner',card:false,
- summary:'现在重拼今天的选题数据包（平时每天 08:30 自动拼），和页面上的「重拼」一样。只有主人和管理员能做。'+DIRECT+'拼好用 tasks.candidates 看。',
+ summary:'现在重拼今天的选题数据包（平时每天 08:30 自动拼）。只有主人和管理员能做。'+DIRECT+'拼好用 tasks.candidates 看。',
  args:{},
  plan:async ctx=>{
   if(!manages(ctx.scope))throw fail('forbidden');

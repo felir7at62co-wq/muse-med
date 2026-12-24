@@ -15,15 +15,13 @@
  * official URL and name. Those fields are not interchangeable.
  */
 import { JubianError } from '@deepseek-ai/dsh-jubian'
-import { wireInteger as integer, wireHttpsUrl as httpUrl } from './wire.ts'
+import { invalid, wireInteger as integer, wireHttpsUrl as httpUrl, wireObject as object } from './wire.ts'
 import { readPayload } from './reading.ts'
 import { referenceAudioUrls } from './audio.ts'
 import { normalizedPrompt, audioMarkerName, isAudioMaterial, markerLabel, promptMarkerOccurrences, promptMarkers,
   stableJson, stableSha256, wireText } from './native.ts'
 import type { PromptMarker } from './native.ts'
 import { materialChannelValues, resolveMaterialChannelIds } from './material-channel.ts'
-
-function invalid(): never { throw new JubianError('CONTRACT_CHANGED') }
 
 /** One prompt marker this selection leaves without an audio material. */
 export interface PendingAudioMarker {
@@ -66,11 +64,6 @@ export interface SubjectSelectionPlan {
   pendingAudioMarkers: PendingAudioMarker[]
   nextAction: string | null
   paidRequests: 0
-}
-
-function object(value: unknown): Record<string, unknown> {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) invalid()
-  return value as Record<string, unknown>
 }
 
 function parseField(value: unknown): { value: unknown; serialized: boolean } {

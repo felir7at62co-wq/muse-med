@@ -898,7 +898,7 @@
   margin: 2px 0;
   padding: 0 var(--dsh-sidebar-row-padding);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--dsw-radius-sm);
   color: var(--dsw-alias-muse-emphasis);
   background: transparent;
   box-shadow: none;
@@ -927,7 +927,7 @@
 
 :global([data-muse]) .scrollRegion { margin-top: 1px; }
 :global([data-muse]) .panelList { margin-bottom: 14px; }
-:global([data-muse]) .panelEntryWide { border-radius: 8px; }
+:global([data-muse]) .panelEntryWide { border-radius: var(--dsw-radius-sm); }
 :global([data-muse]) .root:not(.collapsed) .panelRow {
   height: 32px;
   font-size: 13px;
@@ -972,7 +972,7 @@
   width: 30px;
   height: 30px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-muse-row);
   background: transparent;
   color: var(--dsw-alias-muse-muted);
   cursor: pointer;

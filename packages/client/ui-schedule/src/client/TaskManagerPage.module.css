@@ -80,6 +80,7 @@
   font-size: 20px;
   line-height: 28px;
   font-weight: 500;
+  letter-spacing: var(--dsh-task-title-spacing, inherit);
 }
 
 /* The Plugins toolbar: the heading's trailing group on its 16px gap. */
@@ -1488,18 +1489,8 @@
   }
 }
 
-:global([data-muse]) .page {
-  background: var(--dsw-alias-bg-base);
-}
-
-:global([data-muse]) .pageHeading h1 {
-  font-size: 21px;
-  font-weight: 550;
-  letter-spacing: -.025em;
-}
-
-:global([data-muse]) .row {
-  border-radius: 12px;
+:global([data-muse]) .pageHeading {
+  --dsh-task-title-spacing: -.025em;
 }
 
 :global([data-muse]) .rowTitle {
@@ -1514,5 +1505,5 @@
 }
 
 :global([data-muse]) .confirmDialog {
-  border-radius: 18px;
+  border-radius: var(--dsw-radius-muse-panel);
 }

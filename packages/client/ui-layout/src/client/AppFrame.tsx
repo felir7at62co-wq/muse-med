@@ -19,7 +19,7 @@ import type { ReactNode } from 'react'
 import type {
   HostObservable, InjectFace, PropsLocale, PropsRenderSlots, PropsRuntime, PropsStore,
 } from '@deepseek-ai/dsh-client-ui-slots'
-import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, sidebarGeometry, SIDEBAR_COLLAPSED, SIDEBAR_DEFAULT, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
+import { CENTER_MIN, clampWidth, computeColumns, RIGHTBAR_DEFAULT_RATIO, RIGHTBAR_MAX_RATIO, RIGHTBAR_MIN, sidebarGeometry, SIDEBAR_COLLAPSED, SIDEBAR_DRAWER_BREAKPOINT } from './columns.ts'
 import { DocumentTitle } from './DocumentTitle.tsx'
 import type { createLayoutStore } from './stores.ts'
 import css from './AppFrame.module.css'
@@ -186,15 +186,6 @@ export function AppFrame({
   // A navigation shell that draws its own column hides it on every platform.
   const darwin = document.documentElement.dataset.platform === 'darwin'
   const muse = document.documentElement.hasAttribute('data-muse')
-  // Layout can start before the optional brand. Reconcile the untouched
-  // initial preference once, never when the user drags through that width.
-  const initialWidth = useRef(layoutInfo.sidebar)
-  useLayoutEffect(() => {
-    if (muse && initialWidth.current === SIDEBAR_DEFAULT) {
-      initialWidth.current = sidebarGeometry().initial
-      actions.setSidebar(initialWidth.current)
-    }
-  }, [actions, muse])
   const collapsedWidth = drawer || layoutInfo.sidebarRailHidden ? 0
     : layoutInfo.sidebarRailRetained ? SIDEBAR_COLLAPSED
       : darwin || windowsTitlebar || muse ? 0 : SIDEBAR_COLLAPSED
@@ -295,6 +286,7 @@ export function AppFrame({
   // Windows native captions keep their controls in the caption row instead.
   const leading = useMemo(() => renderSlot('shell.leading', {}), [renderSlot])
   const sidebarHidden = sidebarCollapsed && cols.sidebar === 0
+  const sidebarInactive = sidebarHidden && !windowsTitlebar
   const leadingMounted = drawer || (darwin || (muse && !windowsTitlebar)) && sidebarHidden
 
   return (
@@ -325,9 +317,11 @@ export function AppFrame({
       />
       {drawer && <div className={css.drawerMask} data-sidebar-mask aria-hidden="true"
         onClick={drawerOpen ? () => { actions.toggleSidebar() } : undefined} />}
+      {/* A hidden column keeps its state and exit motion. Only the visible opener remains interactive. */}
       <div className={css.sidebarCol}
         style={drawer ? { width: sidebarWidth } : undefined}
-        {...{ inert: drawer && sidebarCollapsed ? '' : undefined }}>
+        aria-hidden={sidebarInactive || undefined}
+        {...{ inert: sidebarInactive ? '' : undefined }}>
         {sidebar}
       </div>
       <>

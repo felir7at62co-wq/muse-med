@@ -232,7 +232,7 @@
 }
 
 :global([data-muse]) .panel {
-  border-radius: 14px;
+  border-radius: var(--dsw-radius-muse-menu);
   background: var(--dsw-alias-bg-base);
 }
 

@@ -68,6 +68,21 @@ it('downloads only the locked redistributable when its cache is absent', async (
   expect(await readdir(join(root, 'cache'))).toEqual([vcResource.filename])
 })
 
+it('stops on HTTP 404 even when the response contains the locked redistributable', async (test) => {
+  const root = await mkdtemp(join(tmpdir(), 'installer-vc-http-'))
+  test.onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })
+  const cache = join(root, 'cache')
+  const output = join(root, 'payload')
+  const fetch = vi.fn(async () => new Response(bytes, { status: 404 }))
+  vi.stubGlobal('fetch', fetch)
+  await expect(prepareVisualCppPrerequisite({ output, cache, lock, environment: { SystemRoot: 'C:\\Windows' } }))
+    .rejects.toMatchObject({ message: `media download failed: ${vcResource.filename}, HTTP 404`, mediaHttpStatus: 404 })
+  expect(fetch).toHaveBeenCalledTimes(1)
+  expect(await readdir(cache)).toEqual([])
+  await expect(readdir(output)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(mocked.spawn).not.toHaveBeenCalled()
+})
+
 it('rejects changed cached bytes without replacing them or downloading another runtime', async (test) => {
   const root = await mkdtemp(join(tmpdir(), 'installer-vc-changed-'))
   test.onTestFinished(async () => { await rm(root, { recursive: true, force: true }) })

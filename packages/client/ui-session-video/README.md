@@ -33,7 +33,7 @@ Controls, notices and drafted review or edit requests have complete dictionaries
 
 This package owns the optional Muse video workspace. In **Settings → General → Muse video workspace**, turn it on or off without restarting or reloading the page. The accepted switch persists in the profile through the native configuration forms. Disabling releases this presentation's registrations and preview media while preserving the conversation, draft, attachments, recorded files and running Agent tasks. Re-enabling creates a fresh presentation scope without duplicate controls. The settings row remains available while the package is installed.
 
-The Muse Desktop composition mounts this UI and the [Session video service](../../drama/session-video/README.md). Ordinary Web profiles do not activate either package by default. A custom composition retains the canonical `ui-session-video` entry id for its live settings and needs both rows plus the native Chat, Deliverables, locale, renderer and Remote services.
+Muse Desktop keeps the [Session video service](../../drama/session-video/README.md) active with the optional workspace disabled. Ordinary Web profiles do not activate either package by default. To enable the workspace in a custom composition, include both rows below alongside the native Chat, Deliverables, locale, renderer and Remote services. Keep the `ui-session-video` entry id for live settings.
 
 ```yaml
 - insert:
@@ -66,7 +66,7 @@ Pressing the playhead preserves its position. Dragging maps the pointer through 
 
 Authored shot buttons use observed, version-bound `shotRanges` independently of detected cuts. Shots without observed timing remain disabled with an explanation. Selecting an authored shot seeks to its real interval and includes that shot number in the ordinary conversation reference.
 
-Selected-video references can accompany a natural-language modification request in the same composer. Reference serialization checks the latest inventory before submitting source evidence; a changed or unavailable source refuses submission and keeps the draft for reselection. **Prepare edit** removes the read-only review reference and adds an editable modification request without sending it. Modification and regeneration requests instruct the Agent to retain the original version and unaffected content. Media selection alone authorizes neither operation.
+You can describe changes alongside video references in the same composer. At submission, the plugin checks each reference against the latest inventory. If a source has changed or is unavailable, the plugin blocks submission and keeps the draft for reselection. **Prepare edit** removes the read-only review reference and adds an editable request to preserve the original version and unaffected content. It leaves the draft unsent. Selecting media alone authorizes neither editing nor regeneration.
 
 Agent advice links reopen the same workspace at the recorded source version and original range. Stale links report that the selection must be refreshed rather than silently targeting a different version. Delivered-video contributions show compact entries that open the right-hand preview; native file preview and opening actions remain with Deliverables.
 

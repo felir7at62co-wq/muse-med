@@ -54,7 +54,7 @@
   height: 38px;
   padding-inline: 8px;
   gap: 9px;
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-muse-row);
   font-size: 13px;
   color: var(--dsw-alias-muse-emphasis);
 }

@@ -771,7 +771,7 @@
 :global([data-muse]) .tab {
   margin: 0;
   padding: 4px 12px;
-  border-radius: 9px;
+  border-radius: var(--dsw-radius-muse-row);
   min-height: 32px;
 }
 :global([data-muse]) .tabActive { background: var(--dsw-alias-muse-selected); }

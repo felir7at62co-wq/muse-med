@@ -2,29 +2,14 @@
 /** Compact inline entries retain source identity and open the same conversation's video workspace. */
 import { act, fireEvent, render } from '@testing-library/react'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import { ConversationLocationIndex } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import type { TurnLocation } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { SessionSeq } from '@deepseek-ai/dsh-session/types'
 import type { SessionVideoSource } from '@deepseek-ai/dsh-session-video/types'
 import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { InlineVideoCard } from '../src/client/InlineVideoCard.tsx'
 import { en } from '../src/client/locales.ts'
 import { fixture, source } from './video-fixture.tsx'
 
-function turn(start = true, end = true): TurnLocation {
-  const index = new ConversationLocationIndex()
-  index.rebuild([
-    start ? { type: 'event', event: { seq: SessionSeq(1), time: 0, type: 'turn/start', data: { turn: 1 } } }
-      : { type: 'event', event: { seq: SessionSeq(1), time: 0, type: 'step/start', data: { turn: 1, step: 1 } } },
-    ...end ? [{ type: 'event' as const, event: { seq: SessionSeq(10), time: 0, type: 'turn/end' as const, data: { turn: 1, reason: { kind: 'completed' as const } } } }] : [],
-  ])
-  const result = index.snapshot().turns.get(1)
-  if (!result) throw Error('Fixture did not assemble a Turn')
-  return result
-}
-
 it('keeps a delivered entry usable when its muted thumbnail fails and follows an updated authorized URL', async () => {
-  const item = { ...source(), presentedIndex: 0 }
+  const item: SessionVideoSource = { ...source(), origin: 'presented', presentedIndex: 0 }
   const { runtime, reference, openWorkspace } = await fixture([item])
   const card = runtime.renderSlot('test.video.delivered', { sourceUrl: '/delivered/original.mp4', label: 'Delivered original',
     path: item.path ?? '', seq: 4, index: 0 }, { session: reference })
@@ -45,25 +30,19 @@ it('keeps a delivered entry usable when its muted thumbnail fails and follows an
   expect(video.getAttribute('src')).toBe('/delivered/updated.mp4')
 })
 
-it('shows only generated sources in the current Turn and omits a path already owned by a delivered card', async () => {
-  const original = source(), duplicate = source('duplicate')
-  const sources: SessionVideoSource[] = [original,
-    { ...source('attachment'), origin: 'attachment' },
-    { ...source('delivered'), presentedIndex: 1 },
-    { ...source('older'), eventSeq: 0 }, { ...source('later'), eventSeq: 12 },
-    { ...source('unavailable'), playbackUrl: null }, duplicate,
-    { ...source('duplicate-delivered'), path: duplicate.path, presentedIndex: 2 },
-  ]
-  const { runtime, reference, resource } = await fixture(sources)
-  const cards = runtime.renderSlot('conversation.chat.turnTail', { turn: turn(), seq: 10, openFile: () => {} }, { session: reference })
-  expect(cards.container.querySelectorAll('video')).toHaveLength(1)
-  expect(cards.view.getByRole('button', { name: makeTranslate(en)('source', { name: original.label }) })).toBeTruthy()
-  cards.update({ turn: turn(false), seq: 10, openFile: () => {} })
-  expect(cards.container.querySelectorAll('video')).toHaveLength(0)
-  cards.update({ turn: turn(true, false), seq: 20, openFile: () => {} })
-  expect(cards.container.querySelectorAll('video')).toHaveLength(2)
-  act(() => { resource.set({ status: 'loading', value: undefined, failure: undefined }) })
-  expect(cards.container.querySelectorAll('video')).toHaveLength(0)
+it('opens the exact delivery when the inventory also contains a generated copy of the same file', async () => {
+  const item: SessionVideoSource = { ...source('delivered'), origin: 'presented', presentedIndex: 1 }
+  const { runtime, reference, instance, openWorkspace } = await fixture([
+    { ...source(), eventSeq: 2, path: item.path },
+    { ...source('previous'), origin: 'presented', eventSeq: 3, presentedIndex: 1 },
+    { ...source('sibling'), origin: 'presented', presentedIndex: 0 },
+    item,
+  ])
+  const card = runtime.renderSlot('test.video.delivered', { sourceUrl: '/delivered/selected.mp4', label: item.label,
+    path: item.path ?? '', seq: 4, index: 1 }, { session: reference })
+  fireEvent.click(card.view.getByRole('button', { name: makeTranslate(en)('source', { name: item.label }) }))
+  expect(openWorkspace).toHaveBeenCalledOnce()
+  expect(instance.getSnapshot().selected).toBe(item.id)
 })
 
 it('opens the video workspace from the native Session header without adding another coordinator', async () => {

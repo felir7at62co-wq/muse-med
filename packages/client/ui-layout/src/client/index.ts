@@ -16,6 +16,7 @@ import type { HostObservable, SnapshotSelectorHook } from '@deepseek-ai/dsh-clie
 import type { PanelInfo } from './service.ts'
 import { AppFrame } from './AppFrame.tsx'
 import type { AppFrameInjected } from './AppFrame.tsx'
+import { sidebarGeometry } from './columns.ts'
 import { createLayoutStore } from './stores.ts'
 import { LayoutController } from './service.ts'
 import type { ShortcutCommandId } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -176,7 +177,21 @@ export function apply(ctx: ClientContext): void {
     }
     const handle = createLayoutStore()
     const instance = handle.create()
-    const store: typeof handle = { ...handle, create: () => instance }
+    // The shell can install its brand after the service starts. Resolve the
+    // open width on first root use, before a drag can set a user preference.
+    let firstUse = true
+    const store: typeof handle = {
+      ...handle,
+      create() {
+        if (firstUse) {
+          firstUse = false
+          const { sidebar } = instance.getSnapshot().layoutInfo
+          const { initial } = sidebarGeometry()
+          if (sidebar !== 0 && sidebar !== initial) instance.actions.setSidebar(initial)
+        }
+        return instance
+      },
+    }
     const retainMainPanels = (): void => {
       instance.actions.retainMainPanels(ctx.slots.entries('main').flatMap(entry =>
         entry.options.key === undefined ? [] : [entry.options.key]))

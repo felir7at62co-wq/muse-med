@@ -32,6 +32,12 @@
   display: none;
 }
 
+/* Menu and SubmenuPanel keep a presentation viewport even while dismissing,
+ * when the parent drops its menu role. Other popups keep their own material. */
+:global([data-muse]) .surface:has(> [role='presentation']) {
+  background: var(--dsw-alias-bg-base);
+}
+
 .opaque .material {
   background: var(--dsw-alias-bg-base);
   backdrop-filter: none;

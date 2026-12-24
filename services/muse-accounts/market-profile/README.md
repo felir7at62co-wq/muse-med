@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This directory defines a dedicated `dsh` profile with two plugins: the loopback HTTP server and the Skill catalog provider. It has no package binary or agent preset. The [account gateway](../README.md#skill-market-proxy) authenticates public requests and forwards them to this private catalog; the [market package](../../../packages/host/muse-market/README.md#account-bound-cloud) defines publication and installation behavior.
+This archived `dsh` profile combines a loopback HTTP server with a Skill catalog provider. It has no package binary or agent preset. The [account gateway](../README.md#skill-market-proxy) returns HTTP 404 for market requests even with historical proxy settings. Starting this profile leaves those routes closed. The [market package](../../../packages/host/muse-market/README.md#account-bound-cloud) documents the catalog protocol.
 
 ## Launch
 
@@ -19,7 +19,7 @@ Copy `package.json` and `cordis.patch.yml` into `$DSH_HOME/profiles/market`, the
 MUSE_MARKET_PORT=8921 MUSE_MARKET_POLICY=/etc/muse/market-catalog.json dsh --profile market
 ```
 
-Both environment variables are required. The port is an integer from 0 through 65535; zero asks the operating system to allocate a port atomically. The provider binds only `127.0.0.1`. The gateway's configured upstream must use the actual catalog port. Normal launcher shutdown stops route admission, interrupts incomplete request bodies, awaits admitted HTTP work and closes SQLite.
+Both environment variables are required. The port is an integer from 0 through 65535. Zero lets the operating system allocate a port atomically. The provider binds only to `127.0.0.1`. A standalone client must use the actual listening port. Normal launcher shutdown stops route admission, interrupts incomplete request bodies, waits for accepted HTTP requests and closes SQLite.
 
 ## Private policy
 
