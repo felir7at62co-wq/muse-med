@@ -540,6 +540,31 @@ it('reviews the actual native prepared prompt when cards are authored without co
   expect(f.calls.filter(call => call.method === 'PUT' && call.body?.isGenerate === 1)).toEqual([])
 })
 
+it('returns a nonblocking continuity reminder for a saved legacy shot sequence', async () => {
+  const f = await fixture(), plan = await f.preview()
+  await f.call({ method: 'apply', plan_path: plan.plan_path })
+  const card = f.cards.get(10000)
+  if (card === undefined) throw new Error('Missing authored card')
+  const config = JSON.parse(String(card.modelConfig)) as Record<string, unknown>
+  const references = String(config.prompt).match(/@\[[^\]\n]+\]\([^)]+\)/gu)?.join(' ') ?? ''
+  const prompt = `写实风格 ${references}\r\n镜头五：桌上摆着两枚锁，女孩把手上那一枚放到桌上。\r\n镜头六：女孩对比桌上两枚锁。`
+  card.modelConfig = JSON.stringify({ ...config, prompt })
+  await f.ctx.plugin(Publication, { baseUrl: 'https://production.invalid', workspaceSecrets: false,
+    ledgerRoot: join(f.root, 'ledger') })
+  const result = await executeModelToolFixture(f.ctx, { name: 'jubian_storyboard', agent: f.agent,
+    arguments: { method: 'prepare_video', storyboard_id: 10000, project_dir: f.root },
+    callId: ToolCallId('native-legacy-preflight'), signal: new AbortController().signal })
+  expect(result.isError, JSON.stringify(result.content)).toBe(false)
+  expect(result.value).toMatchObject({ first_pass_review: { status: 'needs_review', media_acceptance: false,
+    evidence_kind: 'legacy_headings_only', findings: [{ code: 'legacy_shot_layout_unchecked', line: 2 }] } })
+  const actual = result.value as { payload: { modelConfig: string }; preview_path: string; idempotencyKey: string }
+  expect(JSON.parse(actual.payload.modelConfig)).toHaveProperty('prompt', prompt)
+  const recorded: unknown = JSON.parse(await readFile(actual.preview_path, 'utf8'))
+  expect(recorded).toHaveProperty('idempotencyKey', actual.idempotencyKey)
+  expect(recorded).not.toHaveProperty('first_pass_review')
+  expect(f.calls.filter(call => call.method === 'PUT' && call.body?.isGenerate === 1)).toEqual([])
+})
+
 it('reports estimated performance overruns and speech errors before the first paid generation', async () => {
   const f = await fixture(), plan = await f.preview()
   await f.call({ method: 'apply', plan_path: plan.plan_path })
