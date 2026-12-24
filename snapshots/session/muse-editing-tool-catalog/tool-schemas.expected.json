@@ -1732,6 +1732,41 @@
       }
     },
     {
+      "name": "select_skill_task",
+      "description": "Keep separate projects in this conversation on their own skill versions. Before loading a skill for an independent project, use new. Use resume to return to a paused project, or list to find its label. Keep the current task for ordinary follow-ups. Only when asked to continue work from another conversation, use sources and then continue with the selected reference. Ask the user to identify the project if ambiguous.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "Use list, new or resume here. Use sources or continue for a previous conversation.",
+            "enum": [
+              "list",
+              "new",
+              "resume",
+              "sources",
+              "continue"
+            ]
+          },
+          "task": {
+            "type": "string",
+            "description": "A new label, exact label to resume or the reference from the last sources page. Omit for list and sources."
+          },
+          "cursor": {
+            "type": "string",
+            "description": "Use nextCursor only to request the next sources page."
+          },
+          "previous": {
+            "type": "string",
+            "description": "Optional label for an unnamed current task when starting a new one."
+          }
+        },
+        "required": [
+          "action"
+        ]
+      }
+    },
+    {
       "name": "send_message",
       "description": "Send a message to an agent. A working agent receives it at its next step; an idle agent starts a new turn with it. Returns delivery confirmation.",
       "parameters": {

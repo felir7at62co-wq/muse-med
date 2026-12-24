@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { createAccountServer } from '../../../services/muse-accounts/gateway.mjs'
+import { archivedMarketServer } from '../../../services/muse-accounts/test-fixtures/archived-market.mjs'
 import { createMarketProxy } from '../../../services/muse-accounts/market-proxy.mjs'
 import { openStore } from '../../../services/muse-accounts/store.mjs'
 import { importSnapshotModule } from '../muse-fixture-import.mjs'
@@ -115,7 +115,7 @@ export async function apply(ctx, config) {
   carrier = http.createServer()
   const origin = await listen(carrier)
   let tenantStarts = 0
-  gateway = createAccountServer({ httpServer: carrier, publicOrigin: origin, store, market: proxy, workspaceMode: 'desktop',
+  gateway = archivedMarketServer({ httpServer: carrier, publicOrigin: origin, store, market: proxy, workspaceMode: 'desktop',
     runtime: { ensure: async () => { tenantStarts++; throw new Error('Cloud market does not start a tenant') } } })
   const sessionFile = join(root, 'account', 'session.json')
   await ctx.plugin(market.default, { root: join(root, 'local'), ...limits }).await()
