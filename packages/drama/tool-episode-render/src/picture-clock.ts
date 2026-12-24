@@ -5,8 +5,10 @@ import { MediaCommandError } from './ffmpeg.ts'
 import type { MediaToolkit, TimelineClip } from './types.ts'
 
 const microsecondsPerSecond = 1_000_000
-const maxSeconds = 120
-const maxFrames = 7_200
+// One bounded local decode covers a three-minute episode at the delivery clock of 60 fps.
+const maxSeconds = 180
+const maxFrames = maxSeconds * 60
+const maxClips = 7_200
 const frameIndex = z.number().int().nonnegative()
 
 function roundNearestEven(value: number): number {
@@ -72,7 +74,7 @@ export const deliveryPictureClockSchema = z.strictObject({
   clips: z.array(z.strictObject({
     shot: z.number().int().positive(), start_frame: frameIndex, end_frame: z.number().int().positive(),
     start_us: frameIndex, duration_us: z.number().int().positive(),
-  })).min(1).max(maxFrames),
+  })).min(1).max(maxClips),
 }).refine((clock) => {
   if (clock.total_frames > maxFrames || clock.total_frames > maxSeconds * clock.fps || clock.body_end_frame > clock.total_frames
     || clock.body_end_us !== deliveryFrameTimeUs(clock.body_end_frame, clock.fps)) return false
@@ -103,7 +105,7 @@ export function planDeliveryPictureClock(clips: readonly TimelineClip[], fps: nu
   const rows: DeliveryPictureClock['clips'] = []
   for (const clip of clips) {
     const endUs = clip.startUs + clip.durationUs
-    if (clip.startUs !== previousEndUs || endUs > maxSeconds * microsecondsPerSecond || rows.length === maxFrames) return undefined
+    if (clip.startUs !== previousEndUs || endUs > maxSeconds * microsecondsPerSecond || rows.length === maxClips) return undefined
     previousEndUs = endUs
     rows.push({ shot: clip.shot, ...deliveryFrameCut(clip, fps) })
   }

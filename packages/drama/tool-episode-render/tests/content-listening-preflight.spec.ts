@@ -172,3 +172,39 @@ it('rejects incomplete source, clock, music, and subtitle receipts before readin
   await reject({ ...needsStem, music_stem_sha256: 'invalid' }, '缺少同版独立音乐轨摘要')
   await reject(source, '与当前成片绑定的实际显示字幕不符', subtitle)
 })
+
+it.skipIf(!hasFfmpeg)('checks the actual playback for missing dialogue after minute two without an external reviewer', async () => {
+  const project = await realpath(await mkdtemp(join(tmpdir(), 'muse-long-audio-preflight-'))), runner = createMediaRunner()
+  onTestFinished(async () => {
+    await runner.dispose()
+    await rm(project, { recursive: true, force: true })
+  })
+  const master = join(project, 'audio', '10.wav'), output = join(project, 'long.mp4')
+  await mkdir(join(project, 'audio'))
+  const durationSeconds = 130.25, rate = 48_000
+  const clock = deliveryPictureClockSchema.parse(planDeliveryPictureClock([{ shot: 1, startUs: 0,
+    durationUs: durationSeconds * 1_000_000 }], 60, 0))
+  const run = async (args: readonly string[]) => {
+    const encoded = await runner.runCommand(ffmpeg, ['-nostdin', '-v', 'error', '-threads', '1', ...args])
+    expect(encoded.code, encoded.stderr).toBe(0)
+  }
+  await run(['-f', 'lavfi', '-i', `anoisesrc=r=${String(rate)}:a=0.2:d=${String(durationSeconds)}:seed=737`,
+    '-ac', '2', '-c:a', 'pcm_s16le', master])
+  // Remove the last second of the actual audio while retaining the original stream duration.
+  await run(['-f', 'lavfi', '-i', `color=black:s=24x24:r=60:d=${String(durationSeconds)}`, '-i', master,
+    '-af', 'atrim=end_sample=6204000,apad,atrim=end_sample=6252000', '-c:v', 'mpeg4', '-c:a', 'aac',
+    '-ar', String(rate), '-movie_timescale', String(rate), output])
+  const [sha, masterSha, outputStats] = await Promise.all([fileSha256(output), fileSha256(master), stat(output)])
+  const record = sourceRecordPathFor(output)
+  await writeSourceRecord(record, { version: SOURCE_RECORD_VERSION, episode: '10', rendered_at: new Date(0).toISOString(),
+    output: { path: output, sha256: sha, size_bytes: outputStats.size, duration_seconds: durationSeconds },
+    inputs: [], input_files: [{ path: master, sha256: masterSha }], encoder: 'mpeg4', checks: [],
+    delivery_inputs: { timeline_sha256: sha, master_audio_sha256: masterSha, subtitle_sha256: sha,
+      picture_clock: clock, videos: [{ shot: 1, sha256: sha }], music: { mode: 'none', gain: 0 } } })
+  const result = await preflightContentListening({ project, output, episode: '10',
+    toolkit: { ffmpeg, ffprobe, channel: runner.channel } })
+  expect(result).toMatchObject({ status: 'issues_found', expected_body_end_us: 130_250_000, source_sha256: sha,
+    listening_verified: false, grants_approval: false, external_requests: 0 })
+  expect(result.findings).toContainEqual(expect.objectContaining({ start_us: 129_500_000, status: 'missing_reference_signal' }))
+  expect(await fileSha256(record)).toBe(result.source_record_sha256)
+}, 30_000)

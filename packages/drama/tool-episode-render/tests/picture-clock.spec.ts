@@ -4,10 +4,11 @@ import {
 } from '../src/picture-clock.ts'
 import type { MediaToolkit } from '../src/types.ts'
 
-function probe(timestamps: readonly number[], stderr = ''): MediaToolkit {
+function probe(timestamps: readonly number[], stderr = '', declaredFrames = 4): MediaToolkit {
   return { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: { run: async () => ({ code: 0, stderr,
     stdout: JSON.stringify({
-      streams: [{ time_base: '1/15360', avg_frame_rate: '60/1', r_frame_rate: '60/1', duration_ts: 1024, nb_frames: '4' }],
+      streams: [{ time_base: '1/15360', avg_frame_rate: '60/1', r_frame_rate: '60/1',
+        duration_ts: declaredFrames * 256, nb_frames: String(declaredFrames) }],
       frames: timestamps.map(pts => ({ pts })),
     }),
   }) } }
@@ -16,9 +17,10 @@ function probe(timestamps: readonly number[], stderr = ''): MediaToolkit {
 describe('exact native picture clock', () => {
   it('does not advertise a picture clock for unsupported or discontinuous timelines', () => {
     const clip = { shot: 1, startUs: 0, durationUs: 1_000_000 }
-    expect(planDeliveryPictureClock([clip], 7_201, 0)).toBeUndefined()
+    expect(planDeliveryPictureClock([clip], 10_801, 0)).toBeUndefined()
     expect(planDeliveryPictureClock([clip], 120, 0)?.total_frames).toBe(120)
-    expect(planDeliveryPictureClock([clip], 60, 120)).toBeUndefined()
+    expect(planDeliveryPictureClock([clip], 60, 179)?.total_frames).toBe(10_800)
+    expect(planDeliveryPictureClock([clip], 60, 180)).toBeUndefined()
     expect(planDeliveryPictureClock([{ ...clip, startUs: 1 }], 60, 0)).toBeUndefined()
   })
 
@@ -52,6 +54,23 @@ describe('exact native picture clock', () => {
     await expect(requirePictureFrameGrid(probe([0, 256, 513, 768]), 'video.mp4', 60, 4))
       .rejects.toMatchObject({ code: 'RENDER_FRAME_CLOCK' })
     await expect(requirePictureFrameGrid(probe([0, 256, 512, 768], 'Decode failure'), 'video.mp4', 60, 4))
+      .rejects.toMatchObject({ code: 'RENDER_FRAME_CLOCK' })
+  })
+
+  it('records the 130.25-second body and ending clock and checks the final decoded timestamp', async () => {
+    const durations = [18_041_667, 20_041_666, 16_041_667, 25_041_667, 28_041_666, 21_041_667]
+    let startUs = 0
+    const clips = durations.map((durationUs, index) => {
+      const clip = { shot: index + 1, startUs, durationUs }
+      startUs += durationUs
+      return clip
+    })
+    const clock = deliveryPictureClockSchema.parse(planDeliveryPictureClock(clips, 60, 2))
+    expect(clock).toMatchObject({ body_end_frame: 7_695, total_frames: 7_815, body_end_us: 128_250_000 })
+    const timestamps = Array.from({ length: clock.total_frames }, (_, index) => index * 256)
+    await expect(requireRenderedPicturePts(probe(timestamps, '', clock.total_frames), 'output.mp4', clock)).resolves.toBeUndefined()
+    timestamps[clock.total_frames - 1] = clock.total_frames * 256
+    await expect(requireRenderedPicturePts(probe(timestamps, '', clock.total_frames), 'output.mp4', clock))
       .rejects.toMatchObject({ code: 'RENDER_FRAME_CLOCK' })
   })
 

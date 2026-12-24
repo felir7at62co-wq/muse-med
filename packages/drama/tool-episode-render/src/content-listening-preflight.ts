@@ -18,7 +18,8 @@ import { parseSrtDocument } from './subtitles.ts'
 import type { MediaToolkit } from './types.ts'
 
 const bytesPerFrame = 8 // stereo float32
-const maxUs = 120_000_000
+// Bound each local decoded float track independently of the paid review transport limits.
+const maxTrackBytes = 12 * 1024 * 1024
 const windowSamples = acousticRate / 8
 const sample = (us: number): number => Math.round(us * acousticRate / 1_000_000)
 const timestamp = (frames: number): number => Math.round(frames * 1_000_000 / acousticRate)
@@ -102,7 +103,8 @@ export async function preflightContentListening(input: ContentListeningProject &
   const clock = deliveryPictureClockSchema.safeParse(delivery.picture_clock)
   requirePreflight(clock.success, '当前成片缺少已核实的正文画面时间，声音错位留待核实。')
   const totalUs = deliveryFrameTimeUs(clock.data.total_frames, clock.data.fps)
-  requirePreflight(totalUs <= maxUs && clock.data.body_end_us <= totalUs, '成片超出本机预检的画面时钟范围。')
+  const count = sample(totalUs)
+  requirePreflight(count * bytesPerFrame <= maxTrackBytes && clock.data.body_end_us <= totalUs, '成片超出本机预检的画面时钟范围。')
   const master = await requireProjectAudioFile(project, episodePaths(project, input.episode).masterAudio)
   requirePreflight(await findListeningSourceInput(input, inputs, master, delivery.master_audio_sha256) !== undefined,
     '当前成片未绑定本集正文母轨。')
@@ -140,7 +142,7 @@ export async function preflightContentListening(input: ContentListeningProject &
   const prep = await prepareContentListeningAudio({ ...input, output })
   requirePreflight(prep.source_record_sha256 === recordSha && Math.abs(prep.duration_us - totalUs) <= 21,
     '整集播放轨和正式画面时钟不一致。')
-  const directory = dirname(prep.wav_path), count = sample(totalUs)
+  const directory = dirname(prep.wav_path)
   const scratch = [join(directory, 'mix.f32'), join(directory, 'master.f32'), join(directory, 'music.f32')] as const
   try {
     const playback = await measureFile(toolkit, prep.wav_path, scratch[0], count, signal)
