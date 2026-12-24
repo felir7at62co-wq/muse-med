@@ -1,0 +1,10 @@
+{
+  "mode": "picture-review",
+  "fakeCodeWasNotExecuted": true,
+  "loggedGenericNotices": 0,
+  "noticeActuallyReceived": false,
+  "toolCalls": [],
+  "reviewerRequests": 0,
+  "successfulPresentEvents": 0,
+  "reminderBeforeActualExecution": false
+}
