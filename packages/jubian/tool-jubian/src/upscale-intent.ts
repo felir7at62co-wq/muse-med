@@ -10,7 +10,7 @@ import { FAILED_STATUSES, readProjectDetail, readSubtaskPage, readTaskPage, resp
   type VideoSubtask, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 import { boardContext } from './board-context.ts'
-import { postProductionOrder } from './board-intent.ts'
+import { boardRequest, postProductionOrder, singlePackLabel } from './board-intent.ts'
 import { conditionalDispatch, isOrder, modifierOnly } from './episode-order.ts'
 import { readEpisodeBytes } from './episode-delivery.ts'
 import { nativeOrderFacts } from './goal-local-handoff.ts'
@@ -124,16 +124,20 @@ function selectionFor(text: string, source: string, prior: State['choice'], atta
       if (order?.production !== subject || values?.length !== episode.values.length
         || !values.every(value => episode.values.includes(value))) return
     }
-    return { source, project: settings.constraints.project, slots: [{ episodes: episode.values, packs: [] }],
+    const { project } = settings.constraints
+    return { source, ...(project !== undefined && { project }), slots: [{ episodes: episode.values, packs: [] }],
       ...(!attached ? { output: true } : {}), ...(readback ? { readback: true } : {}) }
   }
   const slots: Slot[] = []
+  const historical = new Set<Slot>()
   const excluded = new Set<number>()
   const packHolds = new Map<number, ReadonlySet<number>>()
   const unchanged = new Set<number>()
   let keepsRemainder = false
   const production = clauses.length > 1 && text.includes('高清') ? postProductionOrder(text, source, !attached) : undefined
-  const productionEpisodes = wholeOutput(production?.order)
+  const separatedEpisodes = wholeOutput(production?.order)
+  const productionEpisodes = new Set(separatedEpisodes)
+  const productionPacks = new Map<number, Set<number>>()
   let project: number | undefined
   let narrow = false
   let exclusive = false
@@ -175,8 +179,22 @@ function selectionFor(text: string, source: string, prior: State['choice'], atta
       continue
     }
     if (!part.includes('高清')) {
-      if (generationOnly(part) || finishingRole(part)) continue
-      if (productionEpisodes?.length && production?.production === clause) continue
+      if (generationOnly(part)) {
+        const order = boardRequest(clause, source, { round: null })
+        for (const value of wholeOutput(order) ?? []) productionEpisodes.add(value)
+        if (order?.mode === 'execute' && !order.choice && !order.terms.missing) {
+          const episode = order.objects.points[0]?.values[0]
+          const pack = singlePackLabel(order.objects.points)
+          if (episode && pack) {
+            const selected = productionPacks.get(episode) ?? new Set<number>()
+            selected.add(pack)
+            productionPacks.set(episode, selected)
+          }
+        }
+        continue
+      }
+      if (finishingRole(part)) continue
+      if (separatedEpisodes?.length && production?.production === clause) continue
       if (episode?.unit === 'episode' && !episode.negative && !episode.edge && !pack && !task && editorialInstead(predicate)) {
         for (const value of episode.values) excluded.add(value)
         continue
@@ -253,11 +271,20 @@ function selectionFor(text: string, source: string, prior: State['choice'], atta
     exclusive ||= /[只仅]/u.test(predicate)
     if (slots.length && (exclusive || !episode || slots.some(item => !item.episodes.length
       || item.task && item.task === task || episode.values.some(value => item.episodes.includes(value))))) return
-    slots.push({ episodes: episode?.values ?? [], packs: pack?.values ?? [], task, result })
+    const slot = { episodes: episode?.values ?? [], packs: pack?.values ?? [],
+      ...(task !== undefined && { task }), ...(result !== undefined && { result }) }
+    const media = existingResult.exec(request)?.[0]
+    const existing = media && (/^(?:用)?(?:[已现旧]|原有)/u.test(media) || pack && /^(?:用)?原/u.test(media))
+    if (task || existing) historical.add(slot)
+    slots.push(slot)
   }
   const remaining = restricted?.episodes
   if (completed && !restricted) return
-  if (productionEpisodes && slots.some(item => item.episodes.some(value => productionEpisodes.includes(value)))) return
+  if (slots.some(item => !historical.has(item) && item.episodes.some((value) => {
+    if (productionEpisodes.has(value)) return true
+    const packs = productionPacks.get(value)
+    return !!packs && (!item.packs.length || item.packs.some(pack => packs.has(pack)))
+  }))) return
   if ((keepsRemainder || unchanged.size)
     && (slots.length || [...unchanged].some(value => excluded.has(value) || packHolds.has(value)))) return
   if (restricted && (slots.length || !omissions.has(restricted.action) || prior?.slots.some(item =>
@@ -283,7 +310,7 @@ function selectionFor(text: string, source: string, prior: State['choice'], atta
   if (!available.length || available.reduce((count, item) => count + item.episodes.length + item.packs.length, 0) > 500) return null
   return retained ? { ...retained, slots: available,
     ...(completed ? { readback: true, frozen: retained.frozen ?? seen?.map(item => item.digest) ?? [] } : {}) }
-    : { source, project, slots: available }
+    : { source, ...(project !== undefined && { project }), slots: available }
 }
 
 const goalChange = z.object({ operation: z.string(), goal: z.object({ id: z.string(), revision: number,
@@ -344,7 +371,7 @@ function recordSubmission(state: State, event: SessionEvent): State {
 
 /** Session projection for the operator's selected HD source results and task scope. */
 export const upscaleIntent = {
-  key: 'jubianUpscaleIntent', stateSchema, stateVersion: 7,
+  key: 'jubianUpscaleIntent', stateSchema, stateVersion: 8,
   init: (header, inherited): State => ({ cwd: header.cwd ?? null, inherited }),
   onHistoryLoss: (state): State => ({ cwd: state.cwd, inherited: state.inherited, choice: null }),
   apply(state, event): State {
@@ -369,11 +396,12 @@ export const upscaleIntent = {
       const [block, extra] = message.content
       const receipt = sourceResult.safeParse(!message.isError && !extra && block?.type === 'text' && stageJson(block.text))
       const seen = state.seen ?? []
-      if (!receipt.success || seen.length >= 500) return { ...state, reading: undefined }
+      const { reading: _completed, ...settled } = state
+      if (!receipt.success || seen.length >= 500) return settled
       const { script_id, storyboard_id, sources: [row] } = receipt.data.sources
-      if (seen.some(item => item.task === row.task_id || item.card === storyboard_id)) return { ...state, reading: undefined }
+      if (seen.some(item => item.task === row.task_id || item.card === storyboard_id)) return settled
       const digest = sourceReference(script_id, storyboard_id, row.task_id, row.subtask_id, row.first_result_id, row.video_url)
-      return { ...state, reading: undefined, seen: [...seen, { task: row.task_id, card: storyboard_id, digest }] }
+      return { ...settled, seen: [...seen, { task: row.task_id, card: storyboard_id, digest }] }
     }
     if (event.type !== 'user/message') return recordSubmission(state, event)
     if (event.data.source.kind !== 'user') {
@@ -388,7 +416,9 @@ export const upscaleIntent = {
     if (state.choice?.output && !state.inherited && state.cwd && isAbsolute(state.cwd) && event.data.content.length === 1
       && boardContext.voiceWorkflowContinuation(text)) return state
     const choice = selectionFor(text, event.data.id, state.choice, event.data.content.length > 1, state.seen)
-    return { ...state, choice, reading: undefined, seen: choice && choice.source === state.choice?.source ? state.seen : undefined }
+    const { choice: previous, reading: _reading, seen, ...rest } = state
+    return { ...rest, ...(choice !== undefined && { choice }),
+      ...(choice && choice.source === previous?.source && seen && { seen }) }
   },
 } satisfies ProjectionDefinition<'jubianUpscaleIntent', State>
 
@@ -489,6 +519,51 @@ async function verifySource(account: JubianClient, { task, media, slot }: Source
   throw changed()
 }
 
+function originalOutputOrder(choice: NonNullable<State['choice']>, { task, slot }: Source) {
+  const card = slot.storyboard_id
+  if (!card) return
+  const [order, duplicate] = choice.submitted?.filter(item => item.task === task.task_id) ?? []
+  if (!order || duplicate || order.card && order.card !== card
+    || choice.submitted?.some(item => item !== order && item.key === order.key)) return
+  return { order, card }
+}
+
+function originalOutputMedia(directory: Awaited<ReturnType<typeof recoveryProject>>, { media, slot }: Source) {
+  return directory.scriptId === media.scriptId && slot.base_video_url === media.videoUrl && !slot.upscaled
+}
+
+async function readOriginalOutput(ledger: JubianLedger, session: string, round: string, source: Source,
+  { order, card }: NonNullable<ReturnType<typeof originalOutputOrder>>, directory: Awaited<ReturnType<typeof recoveryProject>>,
+  signal: AbortSignal) {
+  if (!originalOutputMedia(directory, source)) return
+  const { task, media } = source
+  const original = await ledger.find(order.key)
+  if (original?.outcome !== 'accepted' || original.retained_video_reservation || !original.before_task_ids
+    || original.before_task_ids.includes(String(task.task_id)) || original.script_id !== media.scriptId
+    || original.video_storyboard_id !== card
+    || original.video_episode_id !== undefined && original.video_episode_id !== media.episodeId
+    || !original.response_sha256 || !original.video_preview_path
+    || receiptDigest(original.video_preview_path, original.response_sha256, order.returned ? media.videoUrl : undefined)
+      !== order.receipt) return
+  const saved = await recordedVideoPreview(original, directory, signal)
+  if (!saved) return
+  for (const frozen of await readVideoBatchPreviews([{ preview_path: saved, idempotency_key: order.key }], 1)) {
+    const target = paymentTarget(saved, frozen.preview)
+    const label = inventoryVideoPack(task.task_name)
+    if (target.scriptId !== media.scriptId || target.storyboardId !== card || target.episode !== media.episodeCount
+      || target.providerEpisodeId !== media.episodeId || label.pack !== undefined && label.pack !== target.pack
+      || !await hasCurrentPreview(ledger.root, session, target, round)) return
+    return { frozen, target }
+  }
+}
+
+async function confirmsOriginalOutput(account: JubianClient, ledger: JubianLedger, taskId: number,
+  { frozen, target }: NonNullable<Awaited<ReturnType<typeof readOriginalOutput>>>, signal: AbortSignal) {
+  const verified = await reconcileRecordedVideo(account, ledger, frozen, signal)
+  return verified?.status === 'submitted' && verified.task_id === String(taskId) && verified.outcome === 'accepted'
+    && await currentShotVersion(account, target)
+}
+
 async function namedOutputWitness(ledger: JubianLedger, account: JubianClient, session: string, start: State,
   video: VideoState, source: Source, signal: AbortSignal, inspect: boolean) {
   const { choice, cwd } = start
@@ -504,11 +579,10 @@ async function namedOutputWitness(ledger: JubianLedger, account: JubianClient, s
     || terms.orientation || video.projectId !== media.scriptId || terms.project !== media.scriptId || !all || more
     || all.packs.length || all.task || all.result || all.episodes.length !== range.episodes.length
     || range.episodes.some((episode, index) => all.episodes[index] !== episode)) return
-  const [order, duplicate] = choice.submitted?.filter(item => item.task === task.task_id) ?? []
-  if (!order || duplicate || !slot.storyboard_id || order.card && order.card !== slot.storyboard_id
-    || choice.submitted?.some(item => item !== order && item.key === order.key)) return
-  const seen = start.seen?.find(item => item.card === slot.storyboard_id || item.task === task.task_id)
-  if (seen && seen.digest !== sourceReference(media.scriptId, slot.storyboard_id, task.task_id,
+  const accepted = originalOutputOrder(choice, source)
+  if (!accepted) return
+  const seen = start.seen?.find(item => item.card === accepted.card || item.task === task.task_id)
+  if (seen && seen.digest !== sourceReference(media.scriptId, accepted.card, task.task_id,
     slot.subtask_id, media.firstResultId, media.videoUrl)) return
   const root = ledger.root
   const path = contextPath(root, session, choice.source)
@@ -520,37 +594,27 @@ async function namedOutputWitness(ledger: JubianLedger, account: JubianClient, s
       session, video)) return
   const directory = await recoveryProject(cwd, signal, 256 * 1024)
   const version = witness + directory.configSha256
-  if (directory.scriptId !== media.scriptId || slot.base_video_url !== media.videoUrl || slot.upscaled) return
-  if (!inspect) return version
-  const original = await ledger.find(order.key)
-  if (original?.outcome !== 'accepted' || original.retained_video_reservation || !original.before_task_ids
-    || original.script_id !== media.scriptId || original.video_storyboard_id !== slot.storyboard_id
-    || original.video_episode_id !== undefined && original.video_episode_id !== media.episodeId
-    || !original.response_sha256 || !original.video_preview_path
-    || receiptDigest(original.video_preview_path, original.response_sha256, order.returned ? media.videoUrl : undefined)
-      !== order.receipt) return
-  const saved = await recordedVideoPreview(original, directory, signal)
-  if (!saved) return
-  for (const frozen of await readVideoBatchPreviews([{ preview_path: saved, idempotency_key: order.key }], 1)) {
-    const target = paymentTarget(saved, frozen.preview)
-    const label = inventoryVideoPack(task.task_name)
-    if (label.pack !== undefined && label.pack !== target.pack || target.scriptId !== media.scriptId
-      || target.storyboardId !== slot.storyboard_id
-      || target.episode !== media.episodeCount || target.providerEpisodeId !== media.episodeId
-      || target.model?.modelId !== terms.modelId || target.model.resolution !== terms.resolution
-      || !await hasCurrentPreview(root, session, target, choice.source)) return
-    const config = await readEpisodeBytes(join(cwd, 'project_config.json'), 256 * 1024, signal)
-    const local = config && nativeOrderFacts.scopeConfig.safeParse(stageJson(config.toString('utf8').replace(/^\uFEFF/u, '')))
-    if (!local?.success || local.data.project_bible && !local.data.project_bible.title?.trim()) return
-    await assertNamedVideoProject(root, session, video, { ...target, readProjectTitle: async () => {
-      const result = await account.request({ method: 'GET', path: '/aigc/script/' + String(media.scriptId), signal })
-      const live = readProjectDetail(result.data)
-      return live.script_id === media.scriptId ? live.name ?? undefined : undefined
-    } })
-    const verified = await reconcileRecordedVideo(account, ledger, frozen, signal)
-    if (verified?.status === 'submitted' && verified.task_id === String(task.task_id) && verified.outcome === 'accepted'
-      && await currentShotVersion(account, target)) return version
-  }
+  if (!inspect) return originalOutputMedia(directory, source) ? version : undefined
+  const proof = await readOriginalOutput(ledger, session, choice.source, source, accepted, directory, signal)
+  if (!proof || proof.target.model?.modelId !== terms.modelId || proof.target.model.resolution !== terms.resolution) return
+  const config = await readEpisodeBytes(join(cwd, 'project_config.json'), 256 * 1024, signal)
+  const local = config && nativeOrderFacts.scopeConfig.safeParse(stageJson(config.toString('utf8').replace(/^\uFEFF/u, '')))
+  if (!local?.success || local.data.project_bible && !local.data.project_bible.title?.trim()) return
+  await assertNamedVideoProject(root, session, video, { ...proof.target, readProjectTitle: async () => {
+    const result = await account.request({ method: 'GET', path: '/aigc/script/' + String(media.scriptId), signal })
+    const live = readProjectDetail(result.data)
+    return live.script_id === media.scriptId ? live.name ?? undefined : undefined
+  } })
+  if (await confirmsOriginalOutput(account, ledger, task.task_id, proof, signal)) return version
+}
+
+async function submittedOutputMatches(ledger: JubianLedger, account: JubianClient, session: string, choice: NonNullable<State['choice']>,
+  cwd: string, source: Source, signal: AbortSignal, inspect: boolean): Promise<boolean> {
+  const accepted = originalOutputOrder(choice, source)
+  if (!accepted) return false
+  const directory = await recoveryProject(cwd, signal, 256 * 1024)
+  const proof = await readOriginalOutput(ledger, session, choice.source, source, accepted, directory, signal)
+  return !!proof && (!inspect || await confirmsOriginalOutput(account, ledger, source.task.task_id, proof, signal))
 }
 
 /**
@@ -619,6 +683,11 @@ export function upscaleCheck(handle: ProjectionHandle<State> | undefined, agent:
       }
       if (binding === undefined ? choice.output || !choice.project : binding !== JSON.stringify(String(media.scriptId))) {
         throw new JubianError('INVALID_ARGUMENT', '缺少同一项目的原始高清选片记录，先只读核对原项目、选片和任务归属。')
+      }
+      if (choice.output && !await submittedOutputMatches(ledger, account, agent.session.id, choice,
+        start.cwd, source, signal, phase !== 'reserve')
+        .catch(() => { signal.throwIfAborted(); return false })) {
+        throw new JubianError('INVALID_ARGUMENT', '无法核实本批生成原单及回片。先只读核对本轮已受理任务，不使用旧片或重发。')
       }
     }
     if (phase !== 'reserve') await verifySource(account, source, match, signal, limits, choice.readback)

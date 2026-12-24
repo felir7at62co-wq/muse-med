@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
@@ -30,59 +30,95 @@ const fixtureRows = episodeIds.flatMap(episode => [1, 2].map((pack) => {
   return { episode, pack, id, taskId: 1000 + id, result: 2000 + id, subtaskId: 3000 + id, url: origin + '/file/' + String(id) }
 }))
 
-async function fixture(reads: number[] = [], atCatalogue?: () => Promise<void>) {
-  const home = await mkdtemp(join(tmpdir(), 'jubian-upscale-partition-'))
+async function fixture(reads: number[] = [], atCatalogue?: () => Promise<void>, generate = false) {
+  const home = await mkdtemp(join(generate ? await realpath(tmpdir()) : tmpdir(), 'jubian-upscale-partition-'))
   const ledgerRoot = join(home, 'ledger')
   const ledger = new JubianLedger({ root: ledgerRoot })
   const sent: number[] = []
+  const generated = new Map<number, { modelConfig: unknown; imageMaterials: unknown }>()
+  const image = origin + '/lead.png'
+  const model = { platformId: 'YU_DIAN', modelId: 'happywan', standardId: 11, genType: 3, modelGenerationTypeId: 7,
+    videoStandardId: 91, duration: 8, ratio: '9:16', resolution: '480p', genNum: 1, materialList: [], backupModelList: [],
+    prompt: '@[Lead](lead) waits quietly in the courtyard without dialogue.' }
+  const scope = (row: typeof fixtureRows[number]) => ({ scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode })
+  const parent = (row: typeof fixtureRows[number]) => ({ ...scope(row), id: row.taskId, taskType: 1,
+    taskStatus: 'succeeded', storyboardId: row.id, taskName: `EP${row.episode}-P${row.pack}` })
+  const board = (row: typeof fixtureRows[number]) => ({ ...scope(row), id: row.id, sortOrder: row.pack, isGenerate: 0,
+    storyboardName: `EP${row.episode}-P${corruptPack ? 9 : row.pack}`, modelConfig: JSON.stringify(model),
+    storyboardMaterialList: [{ assetId: 'asset-lead', materialAssetId: 81285, fileName: 'Lead', materialKey: 'lead',
+      materialType: 'image', materialUrl: image, sortOrder: 1 }] })
   const asked = vi.fn(() => { throw new Error('Unexpected approval request') })
   await mkdir(ledgerRoot)
   await writeFile(join(ledgerRoot, 'authorization.json'),
-    JSON.stringify({ version: 1, projects: { [projectId]: { limit: '35', unit: 'CNY' } } }))
+    JSON.stringify({ version: 1, projects: { [projectId]: { limit: '35', unit: 'CNY',
+      ...(generate ? { estimates: { storyboard_native_submit: '1' } } : {}) } },
+    ...(generate ? { episode_video_limits: { [projectId]: { 413: 1000, 414: 1000 } } } : {}) }))
   await writeFile(join(home, 'project_config.json'), JSON.stringify({ jubian_script_id: projectId }))
   let corruptPack = false
   let sourceChange: 'media' | 'parent' | undefined
   const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
-    const url = new URL(input instanceof Request ? input.url : String(input))
+    const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input)
     expect(url.origin).toBe(origin)
     const method = init?.method ?? 'GET'
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as {
-      aigcVideoTaskId?: number
+      aigcVideoTaskId?: number | string
       firstResultId?: number
       parentResultId?: number
       episodeId?: number
       scriptId?: number
+      id?: number
+      isGenerate?: number
+      modelConfig?: unknown
+      storyboardMaterialList?: unknown
     } : undefined
     const key = url.pathname.split('/').at(-1)
     let data: unknown
     if (method === 'GET' && url.pathname === '/admin/aigc/video/task/list') {
       expect(url.searchParams.get('scriptId')).toBe(String(projectId))
-      data = { rows: [], total: 0 }
+      const rows = generate && url.searchParams.get('taskType') !== '20'
+        ? fixtureRows.filter(row => generated.has(row.id)).map(parent) : []
+      data = { rows, total: rows.length }
     } else if (method === 'GET' && url.pathname.startsWith('/admin/aigc/video/task/')) {
       const row = fixtureRows.find(value => value.taskId === Number(key))
       if (!row) throw new Error('Unexpected video source')
-      data = { id: row.taskId, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
-        taskType: 1, taskStatus: 'succeeded', storyboardId: row.id, taskName: `EP${row.episode}-P${row.pack}` }
+      data = parent(row)
     } else if (method === 'POST' && url.pathname === '/admin/aigc/video/task/sub/list') {
-      const row = fixtureRows.find(value => value.taskId === body?.aigcVideoTaskId)
+      const row = fixtureRows.find(value => value.taskId === Number(body?.aigcVideoTaskId))
       if (!row) throw new Error('Unexpected video result')
       data = { total: 1, rows: [{ id: row.subtaskId, aigcVideoTaskId: row.taskId, taskStatus: 'succeeded',
         storyboardId: row.id, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
-        duration: 13.5, firstResultId: row.result, parentResultId: row.result + Number(sourceChange === 'parent'),
-        resultList: [{ tosVideoUrl: sourceChange === 'media' ? `${row.url}-replacement` : row.url }] }] }
+        duration: generated.has(row.id) ? 8 : 13.5, firstResultId: row.result, parentResultId: row.result + Number(sourceChange === 'parent'),
+        resultList: [{ tosVideoUrl: sourceChange === 'media' ? `${row.url}-replacement` : row.url }],
+        ...generated.get(row.id) }] }
     } else if (reads.length && method === 'GET' && url.pathname.startsWith('/aigc/storyboard/byStoryboard/')) {
       const row = fixtureRows.find(value => value.id === Number(key))
       if (!row) throw new Error('Unexpected history')
-      data = { total: 1, rows: [{ id: row.taskId, scriptId: projectId, storyboardId: row.id }] }
+      const rows = !generate || !reads.includes(row.id) || generated.has(row.id) ? [parent(row)] : []
+      data = { total: rows.length, rows }
+    } else if (generate && method === 'GET' && url.pathname === '/aigc/storyboard/list') {
+      const rows = fixtureRows.map(board)
+      data = { total: rows.length, rows }
     } else if (method === 'GET' && url.pathname.startsWith('/aigc/storyboard/')) {
       const row = fixtureRows.find(value => value.id === Number(key))
       if (!row) throw new Error('Unexpected storyboard')
-      data = { id: row.id, scriptId: projectId, episodeId: 400 + row.episode, episodeCount: row.episode,
-        storyboardName: `EP${row.episode}-P${corruptPack ? 9 : row.pack}` }
+      data = generate ? board(row) : { ...scope(row), id: row.id, storyboardName: `EP${row.episode}-P${corruptPack ? 9 : row.pack}` }
+    } else if (generate && method === 'GET' && url.pathname === '/aigc/asset/81285') {
+      data = { id: 81285, scriptId: projectId, assetUrl: image, name: 'Lead' }
+    } else if (generate && method === 'GET' && url.pathname === '/aigc/material/list') {
+      data = { total: 1, rows: [{ id: 1, scriptId: projectId, assetId: 81285, hsAssetId: 'asset-lead',
+        assetUrl: image, assetName: 'Lead', hsAssetStatus: 'Active', isUsed: 1 }] }
+    } else if (generate && method === 'PUT' && url.pathname === '/aigc/storyboard') {
+      const row = fixtureRows.find(item => item.id === body?.id)
+      if (!row || !reads.includes(row.id) || generated.has(row.id)) throw new Error('Unexpected generation order')
+      expect(body).toMatchObject({ scriptId: projectId, episodeId: 400 + row.episode, isGenerate: 1 })
+      generated.set(row.id, { modelConfig: body?.modelConfig, imageMaterials: body?.storyboardMaterialList })
+      data = 1
     } else if (method === 'GET' && url.pathname === '/model/charge/getSelectList') {
       await atCatalogue?.()
       data = [{ id: 27, modelId: 'AI MediaKit', platformId: 'AI_MEDIA_KIT', unit: '元/分钟(1系数)', unitPrice: 0.375,
-        genTypes: [], videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0 }] }]
+        genTypes: [], videoStandards: [{ id: 165, modelId: 'AI MediaKit', resolution: '1080p', height: 4, width: 0 }] },
+      ...(generate ? [{ id: 11, standardId: 11, modelId: model.modelId, platformId: model.platformId, genTypes: [{ id: 7, type: 3 }],
+        videoStandards: [{ id: 91, ratio: model.ratio, resolution: model.resolution, genNum: 1 }] }] : [])]
     } else if (method === 'POST' && url.pathname === '/aigc/storyboard/hdConversion') {
       const row = fixtureRows.find(value => value.result === body?.firstResultId)
       if (!row) throw new Error('Unexpected paid target')
@@ -101,17 +137,46 @@ async function fixture(reads: number[] = [], atCatalogue?: () => Promise<void>) 
       { id: 'executor', name: 'cordis:executor' },
       { id: 'credentials', name: 'cordis:credentials', config: { JUBIANAI_ADMIN_TOKEN: 'fixture' } },
       { id: 'jubian', name: 'cordis:jubian',
-        config: { baseUrl: origin, ledgerRoot, workspaceSecrets: false, requireVideoIntent: true, generationWatch: false } },
+        config: { baseUrl: origin, ledgerRoot, workspaceSecrets: false, requireVideoIntent: true, generationWatch: false,
+          ...(generate ? { sessionVideoSelection: true } : {}) } },
     ], builtins: { prompt: SystemPrompt, tools: Tools, executor: NativeToolExecutor, credentials: MemoryCredentials, jubian: Jubian } })
     await ctx.plugin(Llm); await ctx.plugin(SessionStore); await ctx.plugin(SessionProjections)
     await ctx.plugin(AgentRegistry); await ctx.plugin(Persistence, { root: join(home, 'sessions'), compression: 'none' })
     await ctx.plugin(AgentLoop, { agents: [] })
     ctx.provide('userQuestions', { ask: asked })
-    const sources = resume ? [] : reads.map(id => toolCallResponse('source-' + String(id), 'jubian_video',
-      { method: 'sources', script_id: projectId, storyboard_id: id }))
+    const sources: ConstructorParameters<typeof MockAdapter>[0] = []
+    const last = () => {
+      const event = agent.session.snapshotEvents().findLast(item => item.type === 'tool/result')
+      const block = event?.data.message.content[0]
+      if (event?.data.message.isError || block?.type !== 'text') throw new Error(JSON.stringify(event?.data.message.content))
+      return JSON.parse(block.text) as { preview_path: string; idempotencyKey: string; actions: Record<string, unknown> }
+    }
+    if (!resume) for (const id of reads) {
+      const suffix = String(id)
+      if (generate) {
+        let preview: { preview_path: string; idempotency_key: string; estimated_cost_cny: string; estimate_basis: string }
+        sources.push(toolCallResponse('prepare-' + suffix, 'jubian_storyboard',
+          { method: 'prepare_video', storyboard_id: id, project_dir: home }),
+        () => {
+          const result = last()
+          preview = { preview_path: result.preview_path, idempotency_key: result.idempotencyKey,
+            estimated_cost_cny: '1.00', estimate_basis: 'fixture' }
+          return toolCallResponse('check-' + suffix, 'jubian_storyboard', { method: 'check_video_scope', ...preview,
+            actions: { operation: 'generate', script_id: projectId, include: [id] } })
+        },
+        () => toolCallResponse('dispatch-' + suffix, 'jubian_storyboard',
+          { method: 'submit_video', storyboard_id: id, ...preview, actions: last().actions }))
+      }
+      sources.push(toolCallResponse('source-' + suffix, 'jubian_video', { method: 'sources', script_id: projectId, storyboard_id: id }))
+    }
     ctx.llm.registerAdapter(['fixture'], new MockAdapter([...sources, ...Array.from({ length: 8 }, () => textResponse('OK'))]))
     const agent = resume ? (await ctx.agents.resume({ resumeSessionId: sid })).agent
       : await ctx.agentLoop.create(sid, { provider: 'fixture', model: 'fixture' }, { cwd: home })
+    if (!resume && generate) {
+      const menu = ctx.get('jubianVideoSelection')
+      if (!menu) throw new Error('Missing generation catalogue')
+      await menu.select(agent, '11:480p', menu.current(agent)?.revision ?? 0)
+    }
     return { ctx, agent }
   }
   let active = await mount(false)
@@ -142,6 +207,14 @@ async function fixture(reads: number[] = [], atCatalogue?: () => Promise<void>) 
   const say = async (text: string) => {
     active.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }))
     await active.agent.whenIdle()
+    if (generate) {
+      const checkpoint = active.ctx.sessionProjections.checkpoint(active.agent.session).jubianUpscaleIntent
+      const state = upscaleIntent.stateSchema.parse(checkpoint?.val)
+      const outputs = active.agent.session.snapshotEvents().flatMap(event => event.type === 'tool/result'
+        ? event.data.message.content : [])
+      expect([...generated.keys()]).toEqual(reads)
+      expect(state.choice?.submitted?.map(item => item.task), JSON.stringify(outputs)).toEqual(reads.map(id => id + 1000))
+    }
   }
   let calls = 0
   const upscale = (id: number) => executeToolFixture(active.ctx, {
@@ -203,7 +276,7 @@ it.each([
   { turns: [originals, '第13集我这边已经转好了，只要同事转第14集。'], allowed: [] },
   { turns: ['第13至14集请你制作视频，等我确认以后都要转高清。'], allowed: [] },
 ])('MED-252 keeps the returned source and the original assignment across restart: $turns', async ({ turns, allowed }) => {
-  const host = await fixture([131, 141])
+  const host = await fixture([131, 141], undefined, turns[0] === production)
   for (const text of turns) await host.say(text)
   await host.cold()
   expect(host.sent).toEqual([])
@@ -218,7 +291,7 @@ it.each([
 
 it.each([{ turns: [production] }, { turns: [originals, completed] }])(
   'MED-252 rejects changed pack identity even with the original receipt: $turns', async ({ turns }) => {
-    const host = await fixture([131, 141])
+    const host = await fixture([131, 141], undefined, turns[0] === production)
     for (const text of turns) await host.say(text)
     host.corruptPack()
     expect((await host.upscale(141)).isError).toBe(true)

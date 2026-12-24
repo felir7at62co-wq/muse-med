@@ -1701,7 +1701,10 @@ export function proposalRelation(instruction: string, source: string, prepared?:
   if (!subordinate && clauses.some((clause) => {
     const point = clause.indexOf('◉')
     const carrier = point >= 0 && storyboardHead.exec(clause.slice(point))
-    return carrier && carrier[0].includes('分镜') && production(clause) && !completeProductPredicate(clause.replace(collection, ''))
+    if (!carrier || !carrier[0].includes('分镜') || !production(clause)) return false
+    const coordinates = carrier[0].replace(/[^◉◌]/gu, '')
+    const predicate = clause.slice(0, point) + coordinates + clause.slice(point + carrier[0].length)
+    return !completeProductPredicate(predicate.replace(collection, ''))
   })) return
   const residual = marked.replace(collection, '')
   if (/包|镜|卡|段|首|末|开头|结尾/u.test(residual)) return

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -43,7 +43,7 @@ const readbackSchema = z.object({
 type Readback = z.infer<typeof readbackSchema>
 
 async function workspace(instruction: string, prompts: readonly string[] = originals, generationWatch = false) {
-  const cwd = await mkdtemp(join(tmpdir(), 'prepare-guidance-'))
+  const cwd = await mkdtemp(join(await realpath(tmpdir()), 'prepare-guidance-'))
   const ledgerRoot = join(cwd, 'ledger')
   const ledger = new JubianLedger({ root: ledgerRoot })
   vi.stubEnv('DSH_HOME', cwd)

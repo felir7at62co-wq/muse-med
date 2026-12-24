@@ -161,6 +161,75 @@ describe('agent/request-error', () => {
     expect(events.find(event => event.type === 'turn/end')).toMatchObject({ data: { reason: { kind: 'completed' } } })
   })
 
+  it('keeps the request failure and prior tool result when a model guard blocks provider recovery', async () => {
+    const original = { provider: 'mock', model: 'primary' }
+    const failure = { code: 'TIMEOUT', message: 'request timed out', status: 504, providerRetryAfterMs: 1200 }
+    const first = new MockAdapter([
+      toolCallResponse('committed', 'submit', {}),
+      [
+        ...toolCallResponse('incomplete', 'submit', {}).slice(0, -1),
+        { type: 'finish', reason: { kind: 'error', failure } },
+      ],
+      textResponse('still available'),
+    ])
+    const backup = new MockAdapter([textResponse('unused')])
+    const ctx = await harness(first)
+    const owner = new AbortController()
+    try {
+      ctx.llm.registerAdapter(['backup'], backup)
+      const submit = vi.fn(async () => [{ type: 'text' as const, text: 'recorded' }])
+      ctx.tools.register(defineContentToolFixture({ name: 'submit', description: 'Record a submission', parameters: {}, execute: submit }))
+      const agent = await ctx.agentLoop.create(SessionId('request-error-switch-guarded'), original)
+      const guard = agent.model.guard?.(original, owner.signal)
+      if (!guard) throw new Error('Expected a model guard')
+      ctx.on('agent/request-error', async () => ({ kind: 'switch', selection: { provider: 'backup', model: 'other' } }))
+
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+
+      const events = agent.session.snapshotEvents()
+      expect(events.find(event => event.type === 'turn/end')?.data.reason).toStrictEqual({ kind: 'error', error: failure })
+      expect(events.filter(event => event.type === 'assistant/attempt')).toHaveLength(1)
+      expect(events.filter(event => event.type === 'tool/result').map(event => event.data.message.source.callId))
+        .toEqual(['committed'])
+      expect(events.filter(event => event.type === 'model/selection')).toHaveLength(0)
+      expect(first.requests).toHaveLength(2)
+      expect(agent.model.current()).toEqual(original)
+      guard.assertCurrent()
+      expect(guard.signal.aborted).toBe(false)
+
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'status' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(agent.session.snapshotEvents().filter(event => event.type === 'turn/end').map(event => event.data.reason.kind))
+        .toEqual(['error', 'completed'])
+      expect(first.requests).toHaveLength(3)
+      expect(backup.requests).toHaveLength(0)
+      expect(submit).toHaveBeenCalledTimes(1)
+    } finally {
+      owner.abort()
+      await ctx.fiber.dispose()
+    }
+  })
+
+  it.each([false, true])('propagates a selection failure with the same message as a guard refusal, coded: %s', async (coded) => {
+    const first = new MockAdapter([fail('offline deadline', 'TIMEOUT')])
+    const ctx = await harness(first)
+    try {
+      const agent = await ctx.agentLoop.create(SessionId('request-error-switch-write'), { provider: 'mock', model: 'primary' })
+      const message = 'guarded model selection cannot change'
+      const other = coded ? new LlmError(message, 'SERVER') : new Error(message)
+      vi.spyOn(agent.model, 'select').mockImplementationOnce(() => { throw other })
+      ctx.on('agent/request-error', async () => ({ kind: 'switch', selection: { provider: 'backup', model: 'other' } }))
+      agent.followup(createUserMessage({ content: [{ type: 'text', text: 'go' }], source: { kind: 'user' } }))
+      await agent.whenIdle()
+      expect(first.requests).toHaveLength(1)
+      expect(agent.session.snapshotEvents().find(event => event.type === 'turn/end')?.data.reason)
+        .toStrictEqual({ kind: 'error', error: { message, code: coded ? 'SERVER' : 'UNKNOWN' } })
+    } finally {
+      await ctx.fiber.dispose()
+    }
+  })
+
   it('keeps a newer user selection when a provider switch arrives after it', async () => {
     const first = new MockAdapter([fail('unavailable', 'SERVER')])
     const backup = new MockAdapter([textResponse('unused')])

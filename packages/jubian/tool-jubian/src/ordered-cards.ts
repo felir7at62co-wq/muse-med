@@ -244,7 +244,11 @@ export async function readObjectBoard(client: JubianClient,
   scope: { script: number; episode: number; label: string; cwd: string; exclude?: true },
   limits: { pageSize: number; pageLimit: number; concurrency: number }, signal: AbortSignal,
   review?: { checkpoint: (version: string, rows: BoardRow[]) => Promise<boolean>; adopted: (digest: string) => boolean }
-    | { rows: BoardRow[]; selected: BoardRow | undefined; parents: BoardRow[] }) {
+    | { rows: BoardRow[]; selected: BoardRow | undefined; parents: BoardRow[] }): Promise<{
+      cards: { id: number; stamp: string; prompt: string; materials: BoardRow[] }[]
+      named: boolean
+      digest: string
+    } | undefined> {
   const { script, episode, label } = scope
   const { pageSize, pageLimit, concurrency } = limits
   const rows = review && 'rows' in review ? review.rows : await productionRows(client, script, 'storyboard', pageSize, pageLimit, signal)

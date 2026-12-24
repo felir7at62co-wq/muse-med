@@ -24,6 +24,8 @@ Only Main can dispatch unattended production. The operator must request it expli
 
 For a new multi-episode request in a bound project where the user explicitly reserves final review, Main may set `human_review_episode` per fresh worker. Workers report `candidate_video` and `candidate_draft` without presenting them. A verified pair frees capacity but never records approval. Main can queue independent episodes in advance; a new instruction stops old queued work. Single episodes, previews and replicas keep the ordinary route.
 
+The Host verifies the first candidate against the original owner message and saves the admitted project and episode range. Other episodes in the same batch reuse that record. Before releasing a queued worker, the Host checks the current owner message and project binding. A progress question preserves the batch. The record carries no payment authority.
+
 When checking new video payments, the Host verifies the worker's current assignment revision, the consumed operator input and the assigned project and episode. For a changed instruction, Main keeps the original previews and orders and checks whether its latest operator input supports an updated assignment. A progress inquiry preserves the current assignment.
 
 Mount the default export on the Host and `/worker` alongside ordinary tools. Compose `/main` only inside the configured Main preset. Muse offers `main-session` and retains `short-drama` as its default. The optional [Main Session navigation plugin](../../client/ui-session-coordinator/README.md) provides the retained Main entry and startup navigation. Worker Sessions keep their native sidebar rows; results return through Main chat messages. Removing the Host plugin retains ledger files and ordinary Session history.

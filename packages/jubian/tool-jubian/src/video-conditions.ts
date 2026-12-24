@@ -3,7 +3,7 @@ import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { z } from 'zod'
 import { boardContext } from './board-context.ts'
 import {
-  boardMention, countedVideoHandoff, isolatedEpisodeWork, locateBoardOperands, packAnnotations, redoVideo, splitAssignments,
+  boardMention, boardRequest, countedVideoHandoff, isolatedEpisodeWork, locateBoardOperands, packAnnotations, redoVideo, splitAssignments,
   type protectedEpisodeOrder,
 } from './board-intent.ts'
 import { preparedMaterialState, productionDispatch, productionFrameTerms, productionObjectFrame } from './episode-order.ts'
@@ -191,7 +191,7 @@ function objectCondition(text: string, scope: Scope, original?: string) {
  * @param text - The single normalized operator clause.
  * @returns The original referent when the remaining frame is accounted for.
  */
-export function shotReference(text: string) {
+export function shotReference(text: string): string | undefined {
   const marked = operatorParts.groupsOf(text, true)?.rest
   if (!marked || [operatorParts.veto, operatorParts.nonOrder, operatorParts.prospective,
     operatorParts.reported, operatorParts.deferred].some(rule => rule.test(marked))) return
@@ -297,7 +297,8 @@ function originalReference(label: string, named: boolean, prompt: string, materi
  * @param exclude - Require an explicit cast list corroborated by adopted images on every card.
  * @returns Original card facts, including any counterexamples that cannot be resolved.
  */
-export function originalReferences(label: string, inventory: NonNullable<Awaited<ReturnType<typeof readObjectBoard>>>, exclude = false) {
+export function originalReferences(label: string, inventory: NonNullable<Awaited<ReturnType<typeof readObjectBoard>>>,
+  exclude = false): { matches: number[]; unresolved: number[]; digest: string; remaining?: number[] } {
   const matches = [], unresolved = []
   const remaining = []
   for (const { id, prompt, materials } of inventory.cards) {
@@ -316,29 +317,39 @@ function productionScope(scope: Scope, source: string): boolean {
 
 const finalDraft = '定稿'
 
-function sourceQualifiedWork(text: string, scope: Scope) {
+function sourceCard(basis: string, counted: boolean) {
+  if (counted) {
+    const material = carrier.exec(basis)
+    return material && basis.slice(material.index)
+  }
+  const input = operand(basis)
+  if (input?.roles.join(':') === 'original:carrier') return input.terms[1]
+}
+
+function sourceQualifiedWork(text: string, binding: NonNullable<Scope['board'] | Scope['boundary']>) {
   const cue = boardContext.materialCue.exec(text)
   if (!cue) return
   const tail = text.slice(cue.index + cue[0].length)
   const verb = action.exec(tail)
   if (!verb) return
-  const basis = tail.slice(0, verb.index)
-  if (basis !== finalDraft) {
-    const input = operand(basis)
-    const noun = input?.terms[1]
-    if (!noun || input.roles.join(':') !== 'original:carrier' || operatorParts.storyboardHead.exec(noun)?.[0] !== noun) return
-  }
   const predicate = tail.slice(verb.index)
   if (!predicate.match(operatorParts.productName) || !operatorParts.completeProductPredicate(predicate)) return
   const head = text.slice(0, cue.index)
-  if (scope.boundary) {
-    const parsed = operatorParts.groupsOf(head, true)
-    if (parsed && productionObjectFrame(parsed.rest)
-      && isDeepStrictEqual(operatorParts.selections(parsed.groups), scope.boundary.slices)) return head + predicate
-  } else if (basis !== finalDraft) {
-    const marked = coordinateFrame(head, scope)
-    if (marked && productionObjectFrame(marked)) return head + predicate
+  const basis = tail.slice(0, verb.index)
+  const counted = 'objects' in binding
+  if (basis !== finalDraft) {
+    const noun = sourceCard(basis, counted)
+    if (!noun || operatorParts.storyboardHead.exec(noun)?.[0] !== noun) return
   }
+  if (counted) {
+    const clause = boardRequest(text, binding.source, { round: null })
+    if (clause?.completeInput && isDeepStrictEqual(clause.objects, binding.objects)
+      && isDeepStrictEqual({ ...binding.terms, ...clause.terms }, binding.terms)) return head + predicate
+    return
+  }
+  const parsed = operatorParts.groupsOf(head, true)
+  if (parsed && productionObjectFrame(parsed.rest)
+    && isDeepStrictEqual(operatorParts.selections(parsed.groups), binding.slices)) return head + predicate
 }
 
 function boundOperands(frame: ReturnType<typeof boardContext.collect>[number], scope: Scope, source: string) {
@@ -348,7 +359,7 @@ function boundOperands(frame: ReturnType<typeof boardContext.collect>[number], s
   if (board?.source === source && board.mode === 'execute') {
     const [episode, position, extra] = board.objects.points
     if (!boundary && board.completeInput && !board.terms.missing && board.objects.counts.length && text === frame.raw
-      && !board.terms.priorRound && !board.terms.choiceRound && !board.choice) text = sourceQualifiedWork(text, scope) ?? text
+      && !board.terms.priorRound && !board.terms.choiceRound && !board.choice) text = sourceQualifiedWork(text, board) ?? text
     if (pace && !board.terms.priorRound && !board.terms.choiceRound && !board.choice
       && !position && episode?.unit === 'episode' && episode.whole && !episode.negative && same(episode.values, [pace.episode])) {
       const [amount, other] = board.objects.counts
@@ -362,7 +373,7 @@ function boundOperands(frame: ReturnType<typeof boardContext.collect>[number], s
     }
   }
   if (boundary?.source === source && !boundary.choiceRound && !boundary.priorRound && !boundary.heldEpisodes?.length) {
-    if (text === frame.raw) text = sourceQualifiedWork(text, scope) ?? text
+    if (text === frame.raw) text = sourceQualifiedWork(text, boundary) ?? text
     const [total, extra] = text.matchAll(operatorParts.quantity)
     if (!extra && total?.index === 0 && total[2] !== '集'
       && boundary.slices.every(row => row.unit === 'pack' && row.include.length && !row.exclude.length)) {

@@ -26,7 +26,7 @@ import { recordedVideoPreview, recoveryProject } from './video-recovery-project.
 import { hasPromptSpeech, matchesAttachedVoice, readVoiceCharacters, speakingVoices } from './video-voice-continuity.ts'
 import { assertAudioNotHeld } from './audio-source.ts'
 import { referenceAudioWarnings } from './audio-readback.ts'
-import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
+import { lstat, mkdir, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
@@ -1111,6 +1111,7 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => true | void):
   const storyboardId = positiveInteger(need(args.storyboard_id))
   const { preview, estimate } = await livePreview(client, storyboardId, new Date().toISOString())
   const binding = await validateProjectBinding(need(args.project_dir), preview.scriptId)
+  const project = await realpath(binding.project_root)
   const modelConfig = JSON.parse(String(preview.payload.modelConfig)) as Record<string, unknown>
   await assertSelectionReady(ledger, preview.scriptId, storyboardId, modelConfig.prompt)
   const duration = positiveInteger(modelConfig.duration)
@@ -1118,12 +1119,21 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => true | void):
   if (args.content_duration_ms !== undefined && args.content_duration_ms !== contentDurationMs) {
     throw new JubianError('CONTRACT_CHANGED')
   }
-  const root = resolve(binding.project_root, 'video_tasks')
+  const root = join(project, 'video_tasks')
   const destination = resolve(root, `storyboard-${storyboardId}-${preview.idempotencyKey.slice(0, 12)}`
     + '.storyboard-native.prepared.json')
+  const previewEntry = async (path: string, kind: 'directory' | 'file') => {
+    const entry = await lstat(path, { bigint: true })
+    if (kind === 'directory' ? !entry.isDirectory() : !entry.isFile()) throw new JubianError('CONTRACT_CHANGED')
+    const identity = `${entry.dev}:${entry.ino}`
+    return kind === 'directory' ? identity : `${identity}:${entry.size}:${entry.mtimeNs}`
+  }
+  await mkdir(root, { recursive: true })
+  const directory = await previewEntry(root, 'directory')
   await atomicWriteJson(destination, preview)
+  const written = await previewEntry(destination, 'file')
   const audio = storyboardMaterials(preview.payload).materials.filter(material => material.materialType === 'audio')
-  const speakers = speakingVoices(preview, await readVoiceCharacters(binding.project_root))
+  const speakers = speakingVoices(preview, await readVoiceCharacters(project))
   const hasDialogue = speakers.length > 0 || hasPromptSpeech(String(modelConfig.prompt))
   const sceneVoiceOnly = speakers.some(speaker => speaker.scene_voice_only)
   const existingVideoSources = await readVideoSources(client,
@@ -1136,10 +1146,14 @@ signal?: AbortSignal, onPrepared?: (target: VideoPaymentTarget) => true | void):
       : { status: 'voice_reference_present_unverified',
         message: '本卡有音频参考，仍须逐角色核对实际说话人、引用身份及生成后的听感；存在参考不保证同音色。' }
     : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；若原剧本本镜有对白，仅核对本镜说话人与声线。' }
-  const assetReferenceReview = await reviewAssetReferences(binding.project_root, String(modelConfig.prompt),
+  const assetReferenceReview = await reviewAssetReferences(project, String(modelConfig.prompt),
     () => nativeEpisodeScope(preview.payload).episodeCount, preview)
   const preparedEstimate = estimate()
   if (preparedEstimate && !client.isHistoryReadOnly()) await noteVideoEstimate(ledger.root, preview.idempotencyKey, preparedEstimate)
+  if (await realpath(binding.project_root) !== project || await previewEntry(root, 'directory') !== directory
+    || await previewEntry(destination, 'file') !== written) {
+    throw new JubianError('CONTRACT_CHANGED', 'Video preview location changed during preparation')
+  }
   const quoted = onPrepared?.(paymentTarget(destination, preview))
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
     ...(quoted ? { video_estimate: preparedEstimate ?? null } : {}),

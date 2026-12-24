@@ -1487,7 +1487,7 @@ describe('prepare_video', () => {
   })
   it('writes one atomic preview under video_tasks and sends no PUT', async () => {
     const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {} }
-    const directory = await project()
+    const directory = await realpath(await project())
     const result = await prepareVideoMethod(clientFor(provider), ledger, { storyboard_id: 916953,
       project_dir: directory })
     expect(putCalls(provider)).toHaveLength(0)

@@ -197,9 +197,9 @@ async function fixture(options: FixtureOptions = {}) {
     observationSource, pair, preview, previewPath, progressNote, switchModel, nested, events, recordPreview, goal }
 }
 
-it('MED-189 keeps the title-matched local path and uses the normal v138 source', async () => {
+it('MED-189 keeps the title-matched local path and uses the normal v139 source', async () => {
   const task = await fixture({ localTitle: title })
-  expect(paidVideoIntent.stateVersion).toBe(138)
+  expect(paidVideoIntent.stateVersion).toBe(139)
   const accepted = await task.ledger.records()
   expect(accepted).toHaveLength(5)
   const report = await task.current()

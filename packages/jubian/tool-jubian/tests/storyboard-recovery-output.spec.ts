@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it, onTestFinished, vi } from 'vitest'
@@ -37,7 +37,7 @@ const model = { modelId: 'happywan', platformId: 'YU_DIAN', resolution: '480p' }
 const image = 'https://images.invalid/lead.png'
 
 async function fixture(instruction: string, dialogue = false, goalReplies?: ConstructorParameters<typeof MockAdapter>[0]) {
-  const root = await mkdtemp(join(tmpdir(), 'storyboard-receipts-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'storyboard-receipts-'))
   const ledgerRoot = join(root, 'ledger')
   const ledger = new JubianLedger({ root: ledgerRoot })
   const calls: number[] = []

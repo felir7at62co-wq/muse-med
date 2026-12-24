@@ -562,7 +562,7 @@ describe('native batch receipt inventory', () => {
   }
 
   async function inventory(config: (root: string) => Partial<Config> = () => ({})) {
-    const root = mkdtempSync(join(realpathSync(tmpdir()), 'session-batch-'))
+    const root = mkdtempSync(join(realpathSync.native(tmpdir()), 'session-batch-'))
     roots.push(root)
     const { ctx, routes } = await openFixture(root, config(root))
     const session = ctx.sessions.create(SessionId('batch-playback'), { meta: { cwd: root } })

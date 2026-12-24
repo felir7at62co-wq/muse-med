@@ -150,6 +150,14 @@ export function singlePackLabel(points: readonly Point[]): number | undefined {
 
 export { locate as locateBoardOperands, redoVideo }
 
+/**
+ * Parse board operands while recording the quantity constraints found in the fragment.
+ * @param fragment - Normalized operator text for this part of the request.
+ * @param subject - Accumulator for the request's coordinates and counts.
+ * @param singular - Whether the request already identifies a singular selection.
+ * @param existing - Optional set that receives counts explicitly attributed to the existing inventory.
+ * @returns Parsed coordinates and any attached pack count marker, or `undefined` for an invalid selection.
+ */
 function locate(fragment: string, subject: Objects, singular = false, existing?: Set<Objects['counts'][number]>):
   (NonNullable<ReturnType<typeof operatorParts.groupsOf>> & { attachedPackCount: boolean }) | undefined {
   const listing = enumerated.exec(fragment)
@@ -1696,11 +1704,14 @@ export function boardRequest(input: string, source: string, previous: PreviousSe
       active.whole = true
       if (role === 'execute' && countedEpisode && parsed.attachedPackCount && part === frame.raw
         && frames.every(other => other === frame || !other.raw || other.note === 'finishing')) {
-        countedOriginal = operatorParts.completeProductPredicate(rest, (prefix) => {
+        countedOriginal = operatorParts.completeProductPredicate(part, (prefix) => {
           const cue = boardContext.materialCue.exec(prefix)
-          if (!cue || !productionObjectFrame(prefix.slice(0, cue.index))) return false
+          if (!cue) return false
           const basis = prefix.slice(cue.index)
-          return originalBasis.exec(basis)?.[0] === basis
+          if (basis === cue[0] || inputCard.test(basis) && originalBasis.exec(basis)?.[0] !== basis) return false
+          const consumed = basis.match(operatorParts.sourcePhrase)?.[0] === basis
+          const task = part.slice(consumed ? prefix.length : cue.index)
+          return rest.endsWith(task) && productionObjectFrame(rest.slice(0, -task.length))
         })
       }
     }
@@ -1822,6 +1833,7 @@ const preservePredicate = new RegExp(
 const retainedArtifact = /(?:既有|原有|现有|已归档的?)?(?:候选(?:成片)?|分镜卡(?:片)?|预览(?:图)?|回执|(?:试验|验收)证据|台账)/u
 const artifactRetention = new RegExp('^(?:请|都|仍然)?保留' + retainedArtifact.source
   + '(?:[和及与、]' + retainedArtifact.source + ')*$', 'u')
+/** Match redo wording so callers can normalize it after checking the existing-card scope. */
 const redoVideo = /(?:(?:按(?:照)?|沿用|用)(?:原(?:来|有)?的?|现有的?)(?:分镜卡?|卡片?))?(?:重新(?:生成|制作|做|拍摄)|重(?:做|拍|制)(?=视频|成片|正片|第?\d|EP\d|$))/giu
 const handoverSource = /^(?:按(?:照)?|依据|根据)(?:[\p{L}\p{N}_-]+(?:\\_[\p{L}\p{N}_-]+)*\.(?:md|txt)|(?:制作|工作流)?交接(?:文档|说明))(?:接手|交接|续做)$/iu
 const existingCardFact = new RegExp(/^(?:(?<domain>全剧|全项目|本项目|整个项目|本批|这批|本轮|本次)的?)?/.source
@@ -1930,12 +1942,16 @@ function nativeVideoHandoff(clause: string, located?: ReturnType<typeof operator
     return complement !== undefined && productionObjectFrame(production.slice(0, match.index)) && productionObjectFrame(complement)
   })
   if (!action) return
-  const head = text.slice(0, recipient).replace(handoffAspect, '')
+  const bareAction = after === action[0]
+  const extent = parsed.rest.slice(output.index + output[0].length, route.index)
+  const localExtent = bareAction && singlePackLabel(parsed.groups) !== undefined
+    && extent === operatorParts.coverAll.exec(extent)?.[0] && extent !== '整集' ? extent : ''
+  const head = text.slice(0, recipient - localExtent.length).replace(handoffAspect, '')
   const timing = handoffTiming.exec(head)
   const object = timing ? head.slice(0, timing.index) : head
-  const fronted = after === action[0] && acting.test(action[0])
-    && parsed.rest.slice(output.index + output[0].length, route.index) === (timing?.[0] ?? '')
-  return { request: (timing?.[0] ?? '') + object + '你来' + text.slice(recipient + route[0].length),
+  const fronted = bareAction && acting.test(action[0])
+    && extent === (timing?.[0] ?? '')
+  return { request: (timing?.[0] ?? '') + object + '你来' + localExtent + text.slice(recipient + route[0].length),
     frame: before + '你来' + after, subject: before, fronted }
 }
 

@@ -141,7 +141,8 @@ function bindDisplay(output: string, display: ReturnType<typeof displayHashes>) 
  * @param cues - Parsed display SRT supplied for verification.
  * @returns Independent clock and line comparisons, or no finding without a bound receipt.
  */
-export function compareBurnedSubtitles(record: DeliverySourceRecord, cues: readonly SubtitleCue[]) {
+export function compareBurnedSubtitles(record: DeliverySourceRecord, cues: readonly SubtitleCue[]):
+{ timing: boolean; lines: boolean } | undefined {
   const saved = record.burned_subtitles
   if (!saved || saved.binding_sha256 !== bindDisplay(record.output.sha256, saved)) return
   const claimed = displayHashes(cues)

@@ -1,9 +1,9 @@
-import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JubianClient, JubianLedger, type JubianLedgerRecord } from '@deepseek-ai/dsh-jubian'
 import { readSubtaskPage, readTaskPage } from '@deepseek-ai/dsh-jubian-api'
 import Llm, { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
@@ -51,7 +51,7 @@ const upscale = { method: 'upscale', script_id: 19, task_id: 701, upscale_provid
 type Row = Record<string, unknown>
 
 async function fixture() {
-  const home = await mkdtemp(join(tmpdir(), 'hd-receipts-'))
+  const home = await mkdtemp(join(await realpath(tmpdir()), 'hd-receipts-'))
   const ledgerRoot = join(home, 'ledger')
   const ledger = new JubianLedger({ root: ledgerRoot })
   const config = join(home, 'project_config.json')
@@ -65,6 +65,7 @@ async function fixture() {
       fileName: 'Lead', materialKey: 'lead', materialType: 'image', materialUrl: image, sortOrder: 1 }] }
   const remote = {
     delayed: false, paired: false, raceOrder: false, nextChildren: [] as Row[],
+    sourceReadOffset: 0,
     card: { ...board } as Row, script: { id: 19, scriptName: title, name: title } as Row,
     parent: { ...task } as Row, children: [{ ...child }] as Row[], tasks: [{ ...task }] as Row[],
     history: [{ ...task }] as Row[], orders: [] as Row[], calls: [] as string[], writes: [] as string[],
@@ -195,6 +196,13 @@ function source(parent: Row = task, row: Row = child) {
 async function noPurchase(host: Host) {
   expect(host.remote.writes).toEqual([])
   expect(await host.ledger.records()).toEqual([])
+  expect(host.ask).not.toHaveBeenCalled()
+}
+
+async function noAdditionalPurchase(host: Host, generation: JubianLedgerRecord[]) {
+  expect(host.remote.writes).toEqual(generation.map(() => 'generation'))
+  expect(await host.ledger.records()).toEqual(generation)
+  expect(await host.ledger.find(upscale.idempotency_key)).toBeUndefined()
   expect(host.ask).not.toHaveBeenCalled()
 }
 
@@ -354,7 +362,10 @@ it.each([901, 902, 903])('checks both result identities against order %i appeari
 
 it.each(['intact', 'lost scope', 'lost project', 'paused'] as const)('uses an earlier production binding only with its exact scope: %s', async (mode) => {
   const host = await fixture()
-  await host.say(production)
+  if (mode === 'intact') await generate(host, 'returned', production)
+  else await host.say(production)
+  const generation = await host.ledger.records()
+  expect(generation).toHaveLength(mode === 'intact' ? 1 : 0)
   const path = host.record()
   expect(host.state().choice).toMatchObject({ output: true })
   expect(await readFile(path, 'utf8')).toBe('"19"')
@@ -366,7 +377,8 @@ it.each(['intact', 'lost scope', 'lost project', 'paused'] as const)('uses an ea
   const result = verify(host.client, host.client, source(), 'quote')
   if (mode === 'intact') await expect(result).resolves.toBeUndefined()
   else await expect(result).rejects.toMatchObject(unbound)
-  await noPurchase(host)
+  if (mode === 'intact') await noAdditionalPurchase(host, generation)
+  else await noPurchase(host)
 })
 
 it('requires the explicit original project when a standalone legacy selection lacks a file', async () => {
@@ -380,8 +392,9 @@ it('requires the explicit original project when a standalone legacy selection la
 
 it.each(['running', 'failed', 'missing', 'unchanged'] as const)('revalidates card history after native source readback: %s', async (mode) => {
   const host = await fixture()
-  host.responses.push(toolCallResponse('select', 'jubian_video', sources))
-  await host.say('第3至4集请你按照剧本制作视频，做好以后都要转高清。')
+  await generate(host, 'returned', '第3至4集请你按照剧本制作视频，做好以后都要转高清。')
+  const generation = await host.ledger.records()
+  expect(generation).toHaveLength(1)
   expect(host.state()).toMatchObject({ choice: { readback: true }, seen: [{ card: 401, task: 701 }] })
   const { verify } = host.check()
   await verify(host.client, host.client, source(), 'quote')
@@ -390,18 +403,58 @@ it.each(['running', 'failed', 'missing', 'unchanged'] as const)('revalidates car
   const dispatch = verify(host.client, host.client, source(), 'dispatch')
   if (mode === 'failed' || mode === 'unchanged') await expect(dispatch).resolves.toBeUndefined()
   else await expect(dispatch).rejects.toMatchObject(refused('无法对应原先回读的任务及结果'))
-  expect(host.remote.calls.filter(call => call.endsWith('/byStoryboard/401'))).toHaveLength(2)
-  await noPurchase(host)
+  expect(host.remote.calls.slice(host.remote.sourceReadOffset).filter(call => call.endsWith('/byStoryboard/401'))).toHaveLength(2)
+  await noAdditionalPurchase(host, generation)
 })
 
-async function generate(host: Host, mode: 'returned' | 'delayed' | 'unread' | 'pair' = 'returned') {
+it.each(['running', 'missing', 'failed', 'unchanged'] as const)('dispatches this batch only with complete matching card history: %s', async (mode) => {
+  const host = await fixture()
+  await generate(host, 'returned', '第3至4集请你按照剧本制作视频，做好以后都要转高清。')
+  const generation = await host.ledger.records()
+  if (mode === 'missing') host.remote.history = []
+  if (mode === 'running' || mode === 'failed') host.remote.history.push({ ...task, id: 702, taskStatus: mode })
+  const blocked = mode === 'missing' || mode === 'running'
+  const response = await host.convert()
+  expect(response.isError, JSON.stringify(response.content)).toBe(blocked)
+  if (blocked) expect(JSON.stringify(response.content)).toContain('无法对应原先回读的任务及结果')
+  else expect(response.value).toMatchObject({ replayed: false, outcome: 'accepted', accepted_task_id: '1007' })
+  const originalHd = await host.ledger.find(upscale.idempotency_key)
+  expect(originalHd).toMatchObject(blocked ? { outcome: 'unknown', http_status: null, response_sha256: null }
+    : { outcome: 'accepted', upscale_source_task_id: 701 })
+  const replay = await host.convert()
+  expect(replay.value).toMatchObject({ replayed: true, outcome: blocked ? 'unknown' : 'accepted' })
+  expect(await host.ledger.records()).toEqual([...generation, originalHd])
+  expect(host.remote.writes).toEqual(blocked ? ['generation'] : ['generation', 'upscale'])
+  expect(host.remote.calls.slice(host.remote.sourceReadOffset).filter(call => call.endsWith('/byStoryboard/401'))).toHaveLength(2)
+  expect(host.ask).not.toHaveBeenCalled()
+})
+
+it('honors an explicitly selected historical result even with another source on the same card', async () => {
+  const host = await fixture()
+  const other = { ...task, id: 702 }
+  host.remote.history.push(other)
+  host.remote.tasks.push(other)
+  host.remote.nextChildren = [{ ...child, id: 802, aigcVideoTaskId: 702, firstResultId: 902, parentResultId: 902,
+    resultList: [{ ...child.resultList[0], firstResultId: 902, tosVideoUrl: origin + '/other.mp4' }] }]
+  await host.say(exact)
+  expect(host.state().choice?.slots).toMatchObject([{ task: 701, result: 901 }])
+  expect(host.state().choice?.readback).toBeUndefined()
+  const response = await host.convert()
+  expect(response.isError, JSON.stringify(response.content)).toBe(false)
+  expect(response.value).toMatchObject({ accepted_task_id: '1007', outcome: 'accepted' })
+  expect(host.remote.calls.filter(call => call.endsWith('/byStoryboard/401'))).toEqual([])
+  expect(host.remote.writes).toEqual(['upscale'])
+  expect(await host.ledger.find(upscale.idempotency_key)).toMatchObject({ outcome: 'accepted', upscale_source_task_id: 701 })
+})
+
+async function generate(host: Host, mode: 'returned' | 'delayed' | 'unread' | 'pair' = 'returned', instruction?: string) {
   const { remote, responses, agent, ledger } = host
   remote.delayed = mode === 'delayed'
   remote.paired = mode === 'pair'
   remote.tasks = []
   remote.history = []
   remote.children = []
-  await host.say(named)
+  if (instruction === undefined) await host.say(named)
   let preview: { preview_path: string; idempotency_key: string; estimated_cost_cny: string; estimate_basis: string } | undefined
   const results = () => agent.session.snapshotEvents().flatMap(event => event.type === 'tool/result' ? [event.data.message] : [])
   const last = () => {
@@ -420,17 +473,18 @@ async function generate(host: Host, mode: 'returned' | 'delayed' | 'unread' | 'p
         preview = { preview_path: String(response.preview_path), idempotency_key: String(response.idempotencyKey),
           estimated_cost_cny: '1.00', estimate_basis: 'fixture' }
         return toolCallResponse('check-' + suffix, 'jubian_storyboard', { method: 'check_video_scope', ...preview,
-          actions: { operation: 'fill_missing', script_id: 19, include: [card] } })
+          actions: { operation: instruction === undefined ? 'fill_missing' : 'generate', script_id: 19, include: [card] } })
       },
       () => toolCallResponse('dispatch-' + suffix, 'jubian_storyboard',
         { method: 'submit_video', storyboard_id: card, ...preview, actions: last().actions }),
     )
     if (mode !== 'unread') responses.push(() => {
       if (remote.delayed) remote.children = remote.children.map(item => ({ ...item, ...child }))
+      remote.sourceReadOffset = remote.calls.length
       return toolCallResponse('read-' + suffix, 'jubian_video', { ...sources, storyboard_id: card })
     })
   }
-  await host.say(production)
+  await host.say(instruction ?? production)
   const events = results()
   expect(events.map(result => result.isError === true), JSON.stringify(events.filter(row => row.isError).map(row => row.content)))
     .toEqual(cards.flatMap(() => mode === 'unread' ? [false, false, false] : [false, false, false, false]))

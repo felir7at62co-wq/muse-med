@@ -162,6 +162,7 @@ async function host(options: {
   projectId?: number
   generationWatch?: boolean
   sessionVideoSelection?: boolean
+  preserveTempAlias?: boolean
   nestedProject?: boolean | 'managed'
   parentSession?: boolean
   sharedWatch?: string
@@ -196,7 +197,7 @@ async function host(options: {
   coordinated?: boolean
   persistAttachments?: boolean
 } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'muse-watch-dispatch-'))
+  const root = await mkdtemp(join(options.preserveTempAlias ? tmpdir() : await realpath(tmpdir()), 'muse-watch-dispatch-'))
   const project = options.nestedProject === 'managed' ? join(root, 'short-drama', 'projects', 'current-project')
     : options.nestedProject ? join(root, 'current-project') : root
   const scriptId = options.projectId ?? 2708
@@ -12568,7 +12569,7 @@ it('reads a legacy generation record even when the relative preview no longer ex
 })
 
 it.each([true, false])('keeps the original watch spelling on replay (canonical first: %s)', async (canonicalFirst) => {
-  const f = await host({ recorded: false })
+  const f = await host({ recorded: false, preserveTempAlias: true })
   const key = f.plan.idempotencyKey
   const physical = await realpath(f.plan.preview_path)
   // Windows runners can have a real 8.3 temp prefix. Exercise the same comparison on POSIX.

@@ -18,7 +18,7 @@ import { reviewPresentationMeta, unattendedMode } from './session-video.ts'
 import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
 import { productionManifestPath, publishProductionManifest } from './production-manifest.ts'
 import type { ProductionManifestResult } from './production-manifest.ts'
-import type { ProductionChoice, ProductionPlan, ProductionRequirement } from './production-types.ts'
+import type { ProductionChoice, ProductionPackage, ProductionPlan, ProductionRequirement } from './production-types.ts'
 
 /** Deployment limits and the same account ledger root used by the native Jubian tools. */
 export interface ProductionConfig {
@@ -207,6 +207,22 @@ function view(plan: ProductionPlan, path: string, args: ProductionArgs): Record<
     next: '候选和时长均为提示，不要求警告清零。实际看图／听音并对照逐镜剧情；用update按镜号选择或更正版本。read分页读取完整matches/packages/warnings；候选被截断时读assets完整库存。apply免费批量写卡并回读，不会生成；仅按原任务授权另行prepare_video。' })
 }
 
+function authoredVoicePeriod(plan: ProductionPlan, pack: ProductionPackage) {
+  const [shot, nextShot] = pack.shots
+  if (shot === undefined || nextShot !== undefined) return
+  const [requirement, otherRequirement] = plan.requirements.filter(row => row.shot === shot && row.kind === 'voice')
+  if (!requirement?.character_id || !requirement.voice_period_id || otherRequirement) return
+  const [match, otherMatch] = plan.matches.filter(row => row.shot === shot && row.kind === 'voice')
+  if (!match || otherMatch || match.character_id !== requirement.character_id
+    || match.voice_period_id !== requirement.voice_period_id || match.selection_basis === 'omitted') return
+  const [candidate, anotherCandidate] = match.candidates.filter(row => row.compatible
+    && row.character_id === requirement.character_id && row.voice_period_id === requirement.voice_period_id)
+  const replacement = !match.candidates_truncated && candidate?.usable && candidate.url
+    && candidate.duration_seconds !== undefined && !anotherCandidate
+    ? { asset_id: candidate.asset_id, url: candidate.url, duration_seconds: candidate.duration_seconds } : undefined
+  return { shot, character_id: requirement.character_id, voice_period_id: requirement.voice_period_id, replacement }
+}
+
 /** Register the Muse batch tool beside the existing advisory compiler.
  * @param ctx - Scoped tool registry, credentials and session video-selection owner.
  * @param input - Deployment transport and inventory bounds.
@@ -217,7 +233,8 @@ function view(plan: ProductionPlan, path: string, args: ProductionArgs): Record<
 export async function registerProductionTool(ctx: Context, input: ProductionConfig, actionShotSeconds: number,
   speechCharsPerSecond = DEFAULT_SPEECH_CHARS_PER_SECOND): Promise<void> {
   const config = configSchema.parse(input)
-  const { productionRows, productionCard, publishProductionCard, readProductionLibrary } = await import('@deepseek-ai/dsh-tool-jubian')
+  const { productionRows, productionCard, publishProductionCard, readProductionLibrary,
+    reviewProductionVoicePeriod } = await import('@deepseek-ai/dsh-tool-jubian')
   const credentials = ctx.get('credentials'), video = ctx.get('jubianVideoSelection')
   if (!credentials || !video) throw new Error('Muse批量制作需要凭证与当前会话视频模型服务。')
   const client = configuredJubianClient(async () => (await credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? '', {
@@ -415,6 +432,16 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
           catch (error) { if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error }
           const results: Record<string, unknown>[] = []
           const catalogue = restored ? (await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data : undefined
+          const reviewVoice = async (pack: ProductionPackage, receipt: { storyboard_id: number; snapshot_sha256: string }) => {
+            const requirement = authoredVoicePeriod(plan, pack)
+            if (!requirement) return
+            const review = await reviewProductionVoicePeriod(client, ledger, { ...receipt, ...requirement, project_dir: plan.project_dir,
+              script_id: plan.script_id, episode_id: plan.episode_id, source_sha256: plan.source_sha256 }, exec.signal)
+            if (!review) return
+            const changed = await checkInputs()
+            return changed === undefined ? review
+              : { status: changed, next: '核对声线时项目、原稿或模型已变化；用 update 重新核对本镜。' }
+          }
           for (const pack of plan.packages) {
             exec.signal.throwIfAborted()
             const affectedShots = outdatedProps.get(pack.index)
@@ -428,15 +455,16 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
                 paid_requests: 0, next: '当前存在多个同集同名原卡；update用targets选择实际卡ID，其他独立视频包继续。' })
               continue
             }
-            const prior = receipts[String(pack.index)]
-            if (prior) {
-              const current = await productionCard(client, prior.storyboard_id)
-              results.push({ index: pack.index, name: pack.name, storyboard_id: prior.storyboard_id,
-                status: current.sha256 === prior.snapshot_sha256 ? 'already_saved' : 'current_card_changed',
-                verified_readback: current.card, paid_requests: 0 })
-              continue
-            }
             try {
+              const prior = receipts[String(pack.index)]
+              if (prior) {
+                const current = await productionCard(client, prior.storyboard_id)
+                const unchanged = current.sha256 === prior.snapshot_sha256
+                results.push({ index: pack.index, name: pack.name, storyboard_id: prior.storyboard_id,
+                  status: unchanged ? 'already_saved' : 'current_card_changed',
+                  verified_readback: current.card, paid_requests: 0, ...(unchanged ? await reviewVoice(pack, prior) : undefined) })
+                continue
+              }
               const selectors = frozenSelectors(plan.model)
               if (restored) {
                 if (pack.duration > restored.maxDurationSeconds) {
@@ -452,18 +480,22 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
                 script_id: plan.script_id, script_name: plan.script_name, episode: plan.episode, episode_id: plan.episode_id,
                 key: `muse-production-${plan.fingerprint}-${pack.index}`, model: { ...selectors, duration: pack.duration,
                   genNum: 1, prompt: pack.prompt }, page_size: config.pageSize, page_limit: config.pageLimit }, exec.signal)
-              results.push({ index: pack.index, name: pack.name, ...result })
-              if (result.status === 'billing_safety_violation') break
+              let voiceReview
               if (result.status === 'saved' && typeof result.storyboard_id === 'number' && typeof result.snapshot_sha256 === 'string') {
-                receipts[String(pack.index)] = { storyboard_id: result.storyboard_id, snapshot_sha256: result.snapshot_sha256 }
+                const receipt = { storyboard_id: result.storyboard_id, snapshot_sha256: result.snapshot_sha256 }
+                receipts[String(pack.index)] = receipt
                 await writeFileAtomic(receiptPath, JSON.stringify(receipts) + '\n', { mode: 0o600, dirMode: 0o700 })
+                voiceReview = await reviewVoice(pack, receipt)
               }
+              results.push({ index: pack.index, name: pack.name, ...result, ...voiceReview })
+              if (result.status === 'billing_safety_violation') break
             } catch (error) {
               results.push({ index: pack.index, name: pack.name, status: 'reconcile_required', paid_requests: 0,
                 next: '本项失败或结果未知，保留原方案和key回读核对，不换key重建。', error: error instanceof Error ? error.message : 'Publication failed' })
             }
           }
           const manifestPath = productionManifestPath(plan)
+          const voicePending = results.some(item => item.status === 'voice_period_rebind_required')
           let manifest: ProductionManifestResult = { status: 'not_published', path: manifestPath, reason: 'package_results_incomplete' }
           if (results.length === plan.packages.length && results.every(item => item.status === 'saved' || item.status === 'already_saved')) {
             try {
@@ -480,7 +512,8 @@ export async function registerProductionTool(ctx: Context, input: ProductionConf
             next: manifest.status === 'published' || manifest.status === 'unchanged'
               ? '逐卡核对真实回读与本镜要求；保存不等于艺术质量通过，也未生成。缺声线沿预览voice_follow_up处理，再按原授权prepare_video。'
               : outdatedProps.size > 0 ? '先用update重建画外道具冲突包的计划，再沿用原卡保存；制作来源清单待全部包回读一致后发布。'
-                : '制作来源清单尚未发布；不要正式合成或提交生成。沿原方案与key回读对账，保留已保存卡的回执，再恢复apply。' }
+                : voicePending ? '只处理标记声线时期冲突的卡，按其回执免费改绑并核对回读。其他已核实的独立卡可按原授权继续；整集来源清单等修正后再发布。'
+                  : '制作来源清单尚未发布；不要正式合成或提交生成。沿原方案与key回读对账，保留已保存卡的回执，再恢复apply。' }
         }, { signal: exec.signal, ...(config.timeoutMs === undefined ? {} : { waitMs: config.timeoutMs }) })
       },
       { signal: exec.signal, ...(config.timeoutMs === undefined ? {} : { waitMs: config.timeoutMs }) }) as Record<string, JsonValue>

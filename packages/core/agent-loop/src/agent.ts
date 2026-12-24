@@ -21,6 +21,7 @@ import type {
 import { AgentModel, agentEvents, assembleContextFor } from '@deepseek-ai/dsh-agent'
 import type { GenerateOptions, LlmCallConfig, Message, MessageId, PreparedLlmCall } from '@deepseek-ai/dsh-llm'
 import {
+  HarnessError,
   LlmError,
   createAssistantMessage,
   createDeveloperMessage,
@@ -596,7 +597,12 @@ export class ReactLoopAgent implements Agent {
               && current?.provider === decision.selection.provider
               && current.model === decision.selection.model
               && current.reasoningEffort === decision.selection.reasoningEffort) {
-              this.model.select(action.selection)
+              try {
+                this.model.select(action.selection)
+              } catch (error: unknown) {
+                if (!(error instanceof HarnessError) || error.code !== 'AGENT_MODEL_SELECTION_GUARDED') throw error
+                throw LlmError.fromFailure(finish.failure, { cause: error })
+              }
             }
             return null
           }

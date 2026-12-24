@@ -23,6 +23,14 @@ export interface WorkerReport {
   readonly throughSeq: number
 }
 
+/** Scope admitted from the original owner message for a batch of personal-review candidates. */
+export interface ReviewBatchBasis {
+  readonly sourceId: MessageId
+  readonly projectDir: string
+  readonly firstEpisode: number
+  readonly lastEpisode: number
+}
+
 /** Immutable request and mutable receipt for one revision of a goal. */
 export interface Assignment {
   readonly revision: number
@@ -36,6 +44,7 @@ export interface Assignment {
   /** The verified current Main input explicitly asked to run this production without interactive questions. */
   readonly unattendedProduction?: true | undefined
   readonly humanReview?: { readonly project: number; readonly episode: number } | undefined
+  readonly reviewBasis?: ReviewBatchBasis | undefined
   readonly production?: ScheduledStep | undefined
   /** Existing worker input and log position recorded at reconciliation; reconciliation never replays its business command. */
   readonly reconciliation?: {

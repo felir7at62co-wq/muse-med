@@ -1456,7 +1456,28 @@ function requestedObject(state: State, text: string): { label: string; exclude?:
  * @returns A live verifier for the frozen card, never an independent grant.
  */
 export async function originalObject(client: JubianClient, root: string, owner: string, state: State,
-  limits: { pageSize: number; pageLimit: number; concurrency: number }, signal: AbortSignal, stage: 'prepare' | 'check' | 'submit') {
+  limits: { pageSize: number; pageLimit: number; concurrency: number }, signal: AbortSignal,
+  stage: 'prepare' | 'check' | 'submit'): Promise<{
+    id: number | undefined
+    facts: {
+      script_id: number
+      episode: number
+      reference: string
+      original_matches: number[]
+      direction?: string
+      remaining?: number[]
+      unresolved: number[]
+      status: string
+    }
+    proof: (rows: Record<string, unknown>[], preview: { scriptId: number; storyboardId: number }) => {
+      id: number
+      digest: string
+      inspected: (row: Record<string, unknown>, assets: Record<string, unknown>[]) => void
+      excluded?: number[]
+      current: () => Promise<boolean>
+    } | undefined
+    inventory: Record<string, unknown>[] | undefined
+  } | undefined> {
   const source = state.messageId
   const episode = state.board?.objects.points[0]?.values[0] ?? state.boundary?.slices[0]?.episode
   const exclusion = state.boundary?.exclusion
@@ -2540,7 +2561,7 @@ class TaskReviewTurn {
 }
 
 const scopeProjection = {
-  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 138,
+  key: 'jubianPaidVideoIntent', stateSchema, stateVersion: 139,
   onHistoryLoss: (state, initial): State => ({
     ...initial, cwd: state.cwd, human: true, interrupted: true,
     ...(state.paidScopeSeen || hasEstablishedScope(state) ? { paidScopeSeen: true } : {}),
@@ -2708,7 +2729,16 @@ const scopeProjection = {
         }
       }
       const retained = retainsLiveScope(state, text, existingScope, original, !assetPreparation && original === nativeInstruction)
-      if (retained) return retained === 'original' && !state.requireOriginalProject ? { ...state, requireOriginalProject: true } : state
+      if (retained) {
+        if (state.requireOriginalProject) return state
+        const fragments = operatorParts.statusFragments(original, true)
+        const tail = fragments.length > 1 && fragments.at(-1)
+        const bind = retained === 'original' || !state.interrupted && tail
+          && !operatorParts.nonOrder.test(tail) && !operatorParts.reported.test(tail)
+          && !progressAside(tail, boardContext.neutralContinuation) && progressAside(original, boardContext.neutralContinuation)
+          && operatorProof(tail, event.data.id).evidence.clauses.some(clause => clause.roles.includes('read_or_quote'))
+        return bind ? { ...state, requireOriginalProject: true } : state
+      }
       if (existingScope && !assetPreparation && !budgetHold && state.menuOwner && !state.inherited
         && !state.stoppedOrder && !state.scopeNote && !state.projectRedirect && !state.prepared && !state.previewRequest
         && !state.previewApproval && productionSupplement(original) && plainPauseSource(state)) {

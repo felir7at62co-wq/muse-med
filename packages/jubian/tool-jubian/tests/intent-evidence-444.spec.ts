@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
@@ -27,7 +27,7 @@ const title = '沙洲纸鸢'
 type State = ReturnType<typeof paidVideoIntent.stateSchema.parse>
 
 async function workspace() {
-  const root = await mkdtemp(join(tmpdir(), 'intent-facts-'))
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'intent-facts-'))
   onTestFinished(() => rm(root, { recursive: true, force: true }))
   const cwd = join(root, 'fixtures')
   await mkdir(cwd)

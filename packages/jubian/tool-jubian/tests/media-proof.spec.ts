@@ -1,16 +1,24 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, sep } from 'node:path'
-import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
-import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { Context } from '@deepseek-ai/cordis'
+import AgentRegistry from '@deepseek-ai/dsh-agent'
+import AgentLoop from '@deepseek-ai/dsh-agent-loop'
+import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import SessionStore, { Session, SessionId } from '@deepseek-ai/dsh-session'
+import SessionProjections from '@deepseek-ai/dsh-session-projection'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
+import Tools from '@deepseek-ai/dsh-tools'
+import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest'
 import { upscaleBudgetReviewInstruction } from '../src/budget.ts'
 import { videoBatchReport } from '../src/native.ts'
 import { captureMediaOutputRoot, MediaDownloadBatch } from '../src/media-batch.ts'
 import * as downloads from '../src/media-download.ts'
+import { generationWorkspaceIdentitySchema } from '../src/generation-binding.ts'
 
 let root: string
 let batch: MediaDownloadBatch
@@ -26,6 +34,35 @@ function request(output = join(root, 'result.mp4')) {
     downloads: [{ storyboard_id: 1, media_url: url, output_path: output }] }
 }
 
+async function mediaOwner(withWorkingDirectory = false) {
+  const ctx = new Context()
+  onTestFinished(() => ctx.fiber.dispose())
+  await ctx.plugin(Llm)
+  await ctx.plugin(SessionStore)
+  await ctx.plugin(SessionProjections)
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(Tools)
+  await ctx.plugin(NativeExecutor)
+  await ctx.plugin(AgentRegistry)
+  await ctx.plugin(AgentLoop, { agents: [] })
+  if (withWorkingDirectory) {
+    await ctx.plugin(LocalFileSystem, { cwd: root })
+    await ctx.plugin(WorkingDirectory, { defaultDirectory: root })
+  }
+  const handle = await ctx.agents.create({
+    sessionId: session.id, agentOptions: { provider: 'offline', model: 'offline' }, meta: { cwd: root },
+  })
+  const identity = generationWorkspaceIdentitySchema.parse({
+    version: 1, authorityId: randomUUID(), workspaceId: 'media-proof', workspaceCreatedAt: new Date(0).toISOString(),
+    workspacePath: root, membershipEpoch: randomUUID(), sessionId: handle.agent.session.id,
+  })
+  const capture = vi.fn(async () => identity)
+  ctx.provide('generationWorkspaceAuthority', {
+    capture, acquire: () => Promise.reject(new Error('Unexpected workspace lease')),
+  })
+  return { ctx, handle, capture }
+}
+
 beforeEach(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), 'media-proof-')))
   batch = new MediaDownloadBatch()
@@ -38,12 +75,8 @@ afterEach(async () => {
 })
 
 it('checks workspace ownership and rejects stale, unavailable and cancelled captures', async () => {
-  const agent = { session: Session.create(session.id, [], { ...session.header, cwd: root }), id: 'local' } as unknown as Agent
-  const identity = { sessionId: 'local', workspacePath: root }
-  const capture = vi.fn(async () => identity)
-  const services = { agents: new Map([['local', agent]]), sessions: new Map([['local', agent.session]]),
-    generationWorkspaceAuthority: { capture } }
-  const ctx = { get: (name: keyof typeof services) => services[name] } as unknown as Context
+  const { ctx, handle, capture } = await mediaOwner()
+  const { agent } = handle
   expect(await captureMediaOutputRoot(ctx, undefined, signal)).toBeUndefined()
   capture.mockRejectedValueOnce(new Error('offline'))
   expect(await captureMediaOutputRoot(ctx, agent, signal)).toBeUndefined()
@@ -51,7 +84,7 @@ it('checks workspace ownership and rejects stale, unavailable and cancelled capt
   await expect(captureMediaOutputRoot(ctx, agent, AbortSignal.abort())).rejects.toMatchObject({ name: 'AbortError' })
   const owned = await captureMediaOutputRoot(ctx, agent, signal)
   expect(owned?.path).toBe(root)
-  services.agents.clear()
+  await handle.dispose()
   await expect(owned?.verify()).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
 })
 
@@ -63,15 +96,10 @@ it.each(['relative.mp4', 'bad.', 'part/../result.mp4', 'bad?/clip.mp4', 'bad//cl
 })
 
 it('rejects a changed working directory before issuing an owned transfer', async () => {
-  let directory = root
-  const agent = { session: Session.create(session.id, [], { ...session.header, cwd: root }), id: 'local' } as unknown as Agent
-  const services = { agents: new Map([['local', agent]]), sessions: new Map([['local', agent.session]]),
-    workingDirectory: { get: () => directory },
-    generationWorkspaceAuthority: { capture: async () => ({ sessionId: 'local', workspacePath: root }) } }
-  const ctx = { get: (name: keyof typeof services) => services[name] } as unknown as Context
+  const { ctx, handle: { agent } } = await mediaOwner(true)
   const owner = await captureMediaOutputRoot(ctx, agent, signal)
   expect(owner?.path).toBe(root)
-  directory = join(root, '..')
+  await ctx.workingDirectory.set(agent, join(root, '..'))
   await expect(owner?.verify()).rejects.toThrow('当前目录已改变')
   expect(await captureMediaOutputRoot(ctx, agent, signal)).toBeUndefined()
   expect(await readdir(root)).toEqual([])

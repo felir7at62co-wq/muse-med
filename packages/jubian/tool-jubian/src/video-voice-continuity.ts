@@ -38,6 +38,8 @@ const visualField = /(?:^|[\s；;：:])(?:场景|道具|布景|站位)(?:[与和
 const speechLabel = /台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue/u
 const speechField = new RegExp(String.raw`^(?:${speechLabel.source})\s*(?:[（(][^（）()]*[）)]\s*)?[：:]`, 'iu')
 const silentDirection = /不说话|不发声|没有发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音)|^\s*(?:沉默|默不作声|一言不发|闭口不言|静默)\s*$/u
+const emptySpeech = /^(?:无(?:对白|台词|旁白|语音|声音)?|没有(?:台词|对白|旁白)?|暂无(?:台词|对白|旁白)?|不说话|不发声|none|null)[。.!！]?$/iu
+const independentSoundField = /^[ \t]*(?:音效|配乐)[ \t]*[：:]/mu
 const wardrobeLabel = /(?:服装|服饰|衣着|穿搭|造型|妆发|发型)(?:口径|说明|描述|锁定|设定)?/u
 const wardrobeHeading = new RegExp(String.raw`^${wardrobeLabel.source}\s*[：:]?$`, 'u')
 const inlineWardrobe = new RegExp(
@@ -81,6 +83,29 @@ export async function readVoiceCharacters(root: string): Promise<Row[]> {
     project_bible?: { characters?: unknown }
   }
   return rows(config.project_bible?.characters)
+}
+
+export function mismatchedProductionVoice(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[],
+  characterId: string, expectedPeriod: string) {
+  const config = JSON.parse(String(preview.payload.modelConfig)) as Row
+  const prompt = withoutWardrobeDescriptions(text(config.prompt))
+  if ([...prompt.matchAll(nativeDialogue)].length !== 1 || anonymousVoice.test(prompt)
+    || mixedVoice.test(prompt.replace(quotedText, ''))) return
+  let directCues = 0
+  const [speaker, anotherSpeaker] = speakingVoices(preview, characters, () => { directCues += 1 })
+  if (!speaker || anotherSpeaker || directCues !== 1 || speaker.status !== 'bound' || !speaker.clear_dialogue) return
+  const [character, sameName] = characters.filter(row => aliases(row).includes(speaker.name))
+  if (!character || sameName || character.character_id !== characterId) return
+  const profiles = voiceProfiles(character)
+  if (profiles.filter(profile => text(profile.voice_period_id) === expectedPeriod).length !== 1) return
+  const [audio, extraAudio] = storyboardMaterials(preview.payload).materials.filter(row => row.materialType === 'audio')
+  if (!audio || extraAudio || typeof audio.materialKey !== 'string') return
+  const [actual, duplicate] = profiles.filter(profile => text(profile.voice_period_id)
+    && speaker.slot.endsWith('/' + text(profile.voice_period_id))
+    && sameAudioSource(profile.reference_audio, audio.materialUrl))
+  if (!actual || duplicate || text(actual.voice_period_id) === expectedPeriod) return
+  return { name: speaker.name, period_id: text(actual.voice_period_id),
+    asset_id: Number(actual.reference_audio_asset_id), material_key: audio.materialKey }
 }
 
 function withDeclaredOffscreenCues(prompt: string): string {
@@ -164,7 +189,6 @@ export function hasPromptSpeech(prompt: string): boolean {
     '人物', '角色', '角色名', '出镜人物', '说话人', '主体', '主体状态追踪', '道具', '关键道具',
     '风格', '声音', '声音参考', '音色', '语气', '语速', '音量', '停顿', '音效', '配乐', '说明', '参考',
     '字幕', '画面', '画面文字', '屏幕显示', '发声类型', '语音类型', '负面提示', '负向提示', '禁止', '规则', '提示词'])
-  const emptySpeech = /^(?:无(?:对白|台词|旁白|语音|声音)?|没有(?:台词|对白|旁白)?|暂无(?:台词|对白|旁白)?|不说话|不发声|none|null)[。.!！]?$/iu
   const negativeField = /^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)$/iu
   const negatedCue = /(?:不要|不得|禁止|避免|不写|无|没有|不|并未)(?:使用|通过|用)?\s*$/u
   const speakerName = /^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u
@@ -292,6 +316,45 @@ function verifiedVoiceKeys(profile: Row, audio: Row[], modelRows: Row[]): string
   })
 }
 
+/**
+ * Check whether a single action shot supersedes the card's sole direct-dialogue reference.
+ * @param preview - Current card and both saved material lists.
+ * @param replacement - Full replacement prompt for the same card.
+ * @param readCharacters - Read adopted voice profiles only for a candidate removal.
+ * @returns Whether the old audio is bound exclusively to dialogue removed by this update.
+ */
+export async function replacesOnlyDialogueVoice(preview: Pick<NativeVideoPreview, 'payload'>, replacement: string,
+  readCharacters: () => Promise<Row[]>): Promise<boolean> {
+  const sections = replacement.split(/\r?\n/u).filter(line => nativeShotHeading.test(line.trim()))
+  const [type, conflictingType] = replacement.matchAll(nativeVoiceType)
+  if (sections.length !== 1 || type?.[1]?.trim().toLowerCase() !== 'action' || conflictingType
+    || [...replacement.matchAll(nativeDialogue)].some(line => !emptySpeech.test(text(line[1])))
+    || offscreenDirection.test(replacement) || sceneConstraint.test(replacement)
+    || independentSoundField.test(replacement) || hasPromptSpeech(replacement)) return false
+  const config = JSON.parse(String(preview.payload.modelConfig)) as Row
+  const [audio, extra] = storyboardMaterials(preview.payload).materials.filter(row => row.materialType === 'audio')
+  const [copy, extraCopy] = storyboardMaterials({ storyboardMaterialList: config.materialList ?? [] })
+    .materials.filter(row => row.materialType === 'audio')
+  const assetId = Number(audio?.materialAssetId)
+  if (!audio || extra || !copy || extraCopy || !Number.isSafeInteger(assetId) || assetId < 1
+    || Number(copy.materialAssetId) !== assetId || copy.materialKey !== audio.materialKey
+    || !sameAudioSource(copy.materialUrl, audio.materialUrl)) return false
+  const placeholder = /@\[[^\]\n]+\]\(([^()\s]+)\)/gu
+  const original = text(config.prompt)
+  if (offscreenDirection.test(original) || sceneConstraint.test(original) || independentSoundField.test(original)) return false
+  const oldMarkers = [...original.matchAll(placeholder)]
+  const [voice, duplicate] = oldMarkers.filter(marker => marker[1] === audio.materialKey)
+  if (!voice || duplicate || replacement.includes('](' + String(audio.materialKey) + ')')
+    || JSON.stringify(oldMarkers.filter(marker => marker !== voice).map(marker => marker[0]))
+      !== JSON.stringify([...replacement.matchAll(placeholder)].map(marker => marker[0]))) return false
+  const spokenKeys: string[] = []
+  const [speaker, other] = speakingVoices(preview, await readCharacters(), (_slot, _line, key) => {
+    if (key) spokenKeys.push(key)
+  })
+  return !other && speaker?.status === 'bound' && !speaker.slot.endsWith('/')
+    && spokenKeys.length === 1 && spokenKeys[0] === audio.materialKey
+}
+
 /** Identify speaker cues on the frozen card and verify audio against both saved material lists.
  * @param preview - Immutable paid preview, including saved prompt and material lists.
  * @param characters - Characters and adopted voice profiles in the same project.
@@ -299,7 +362,7 @@ function verifiedVoiceKeys(profile: Row, audio: Row[], modelRows: Row[]): string
  * @returns Speakers with an explicit dialogue cue, including named offscreen roles awaiting an identity.
  */
 export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, characters: Row[],
-  directCue?: (slot: string, line: string) => void): SpeakingVoice[] {
+  directCue?: (slot: string, line: string, key: string | undefined) => void): SpeakingVoice[] {
   const config = JSON.parse(String(preview.payload.modelConfig)) as Row
   const prompt = text(config.prompt)
   const declaredPrompt = withoutWardrobeDescriptions(prompt)
@@ -432,7 +495,7 @@ export function speakingVoices(preview: Pick<NativeVideoPreview, 'payload'>, cha
       sceneSlots.set(slot, !!standalone && sceneSlots.get(slot) !== false)
     }
     if (directCue && (!faceIds || assetId && faceIds.has(assetId))) {
-      for (const match of direct) directCue(slot, String(match[3]))
+      for (const match of direct) directCue(slot, String(match[3]), match[2])
     }
     const prior = result.get(slot)
     const mergedStatus = prior && statusPriority[prior.status] > statusPriority[status] ? prior.status : status
