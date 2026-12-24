@@ -10,13 +10,15 @@ const electron = vi.hoisted(() => ({
 vi.mock('electron', () => electron)
 
 function tile(box: { left: number; top: number; size: number }): HTMLElement {
-  const button = document.createElement('button')
-  button.setAttribute('data-main-bot-tile', '')
-  const avatar = document.createElement('span')
-  avatar.className = 'bt-mark'
+  const hero = document.createElement('span')
+  hero.setAttribute('data-muse-poetry', '')
+  const avatar = document.createElement('canvas')
   avatar.getBoundingClientRect = () => DOMRect.fromRect({ x: box.left, y: box.top, width: box.size, height: box.size })
-  button.append(avatar)
-  return button
+  const decoration = document.createElement('span')
+  decoration.setAttribute('aria-hidden', 'true')
+  decoration.append(avatar)
+  hero.append(decoration)
+  return hero
 }
 
 beforeEach(() => {
@@ -29,7 +31,7 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('waits for ds-bot to insert the Main Bot tile and reports its avatar box in zoomed device pixels', async () => {
+it('waits for the particle canvas and reports its box in zoomed device pixels', async () => {
   electron.webFrame.getZoomFactor.mockReturnValue(1.25)
   const found = findMainTile(6000)
   document.body.append(tile({ left: 110, top: 124, size: 60 }))
@@ -37,9 +39,24 @@ it('waits for ds-bot to insert the Main Bot tile and reports its avatar box in z
   await expect(found).resolves.toEqual({ x: 175, y: 192.5, size: 75 })
 })
 
-it('reports null when the tile does not appear before the deadline, as in the narrow rail layout', async () => {
+it('reports null when the greeting does not appear before the deadline', async () => {
   const found = findMainTile(6000)
   await vi.advanceTimersByTimeAsync(6000)
+  await expect(found).resolves.toBeNull()
+})
+
+it('ignores an inactive greeting and fades out when a session is restored without waiting for the timeout', async () => {
+  const inactive = tile({ left: 100, top: 120, size: 46 })
+  inactive.hidden = true
+  const resumed = document.createElement('div')
+  resumed.dataset.conversationContent = ''
+  resumed.dataset.contentPhase = 'settling'
+  resumed.getBoundingClientRect = () => DOMRect.fromRect({ width: 720, height: 650 })
+  document.body.append(inactive, resumed)
+  const found = findMainTile(6000)
+  await vi.advanceTimersByTimeAsync(40)
+  resumed.dataset.contentPhase = 'active'
+  await vi.advanceTimersByTimeAsync(40)
   await expect(found).resolves.toBeNull()
 })
 

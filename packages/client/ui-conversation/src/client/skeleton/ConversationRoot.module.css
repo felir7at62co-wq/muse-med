@@ -718,3 +718,61 @@
 .embeddedBody[data-content-phase='settling'] .composerSeat {
   visibility: hidden;
 }
+
+:global([data-muse]) .header { border-bottom: none; }
+:global([data-muse]) .body:not(.embeddedBody) {
+  --dsh-chat-content-width: var(--dsh-chat-user-width, 716px);
+  --dsh-composer-side-clearance: clamp(12px, 2vw, 19px);
+}
+
+:global([data-muse]) .root[data-phase='hero'] .scrollBody {
+  scrollbar-gutter: auto;
+  margin-right: 0;
+  justify-content: safe center;
+}
+
+:global([data-muse]) .composerHero {
+  gap: clamp(16px, 4.5vh, 38px);
+  padding-bottom: clamp(8px, 8vh, 88px);
+}
+
+:global([data-muse]) .heroWorkspaceRow {
+  padding: 0;
+  margin: 0;
+}
+
+@media (max-height: 520px) {
+  :global([data-muse]) .composerHero { gap: 8px; padding-bottom: 8px; }
+}
+
+/* In the standard header, keep DSH's own tabs and place them beside its
+   native utilities. A long breadcrumb yields before any control shrinks. */
+:global([data-muse]) .header:has(.tabs) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 60px;
+  padding: 10px 16px 10px max(16px, var(--dsh-frame-leading-clearance, 0px));
+}
+
+:global([data-muse]) .header:has(.tabs) .titleRow { display: contents; }
+:global([data-muse]) .header:has(.tabs) .headerUtilities { order: 2; margin-left: 4px; }
+:global([data-muse]) .header:has(.tabs) .headerCorner { order: 3; }
+:global([data-muse]) .header .tabs {
+  order: 1;
+  width: auto;
+  padding: 0;
+  margin: 0 0 0 auto;
+  align-items: center;
+  gap: 6px;
+}
+
+:global([data-muse]) .viewTabs { gap: 4px; align-items: center; }
+:global([data-muse]) .tab {
+  margin: 0;
+  padding: 4px 12px;
+  border-radius: 9px;
+  min-height: 32px;
+}
+:global([data-muse]) .tabActive { background: var(--dsw-alias-muse-selected); }
+:global([data-muse]) .tab::after { display: none; }

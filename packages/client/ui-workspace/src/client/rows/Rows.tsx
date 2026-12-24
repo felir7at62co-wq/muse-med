@@ -289,6 +289,7 @@ function ProjectRow({
   // The ungrouped bucket has no workspace title: its label is dictionary copy.
   const label = row.workspaceId === undefined ? t('group.ungrouped') : row.label
   const active = containsCurrentDescendant || (group.expanded && group.containsCurrent)
+  const muse = document.documentElement.hasAttribute('data-muse')
   const menuOpen = useContextMenuTarget(target => target?.kind === 'workspace' && target.value.workspaceId === row.workspaceId)
   const dragPreview = useRowDragPreview(css.dragPreview as string, DRAG_PREVIEW_PROPERTIES)
   const workspaceMenuTarget = row.workspaceId !== undefined && row.cwd !== undefined
@@ -313,10 +314,20 @@ function ProjectRow({
       onDragEnd={() => { if (dragPreview.clear()) drag?.end() }}
     >
       <span className={clsx(css.slot, css.folder, active && css.folderActive)}>
-        {row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
+        {muse && row.expanded
+          ? <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth=".6" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M2 7Q2 4 5 4H9L12 6.7H19Q22 6.7 22 10V17Q22 20 19 20H5Q2 20 2 17Z" fill="currentColor" />
+            <path d="M2 10Q2 8 4 8H22" stroke="var(--dsw-alias-bg-base)" opacity=".65" strokeWidth="1.3" />
+          </svg>
+          : row.expanded ? <IconFolderOpenRegular /> : <IconFolderCloseRegular />}
       </span>
       <span className={clsx(css.slot, css.chevron)}>
-        <IconTriangleRightFillRegular className={clsx(css.arrow, row.expanded && css.arrowOpen)} />
+        {muse
+          ? <svg className={clsx(css.arrow, row.expanded && css.arrowOpen)} width="12" height="12" viewBox="0 0 24 24"
+            fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="m9 6 6 6-6 6" />
+          </svg>
+          : <IconTriangleRightFillRegular className={clsx(css.arrow, row.expanded && css.arrowOpen)} />}
       </span>
       <span className={css.projectText}>
         <span className={css.title}>{label}</span>
@@ -657,6 +668,7 @@ export function SessionNodeItem({
     <div
       ref={rowRef}
       data-row-key={`session:${node.id}`}
+      data-blank-session={row.blank || undefined}
       className={clsx(
         css.sessionRow, selected && css.selected, menuOpen && css.menuOpen,
         row.archived && css.archived,

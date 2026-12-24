@@ -11,9 +11,9 @@ The Host awaits application teardown and IPC delivery of its shutdown acknowledg
 
 The Host supplies file URLs for its packaged plugin overrides so the Loader can import them from Windows and POSIX installation paths, including spaces and non-ASCII characters.
 
-## Muse Bot and retained data
+## Desktop sessions and retained data
 
-Desktop opens Muse Bot. The DS Bot plugin uses `short-drama-v2` for its main Bot, individual Bots and group participants. The archived `muse-bot` profile stays inactive. Retained files do not automatically become Session memory. Recovery and profile backups are documented in the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md).
+Desktop opens the native conversation workspace. The desktop profile disables DS Bot and its custom cards. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
 

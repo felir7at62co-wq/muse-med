@@ -174,6 +174,8 @@ it('registers a deferred tool that presents its call by filter and goes away on 
   const f = await fixture()
   const tool = f.ctx.tools.get('data_station_rank')
   expect(f.ctx.tools.schemas().find(row => row.name === 'data_station_rank')?.deferLoading).toBe(true)
+  expect(tool?.description).toContain('回答时写明平台、榜单和日期')
+  expect(tool?.description).not.toContain('卡片')
   expect(tool?.presentCall?.({ list: '综合收藏', category: 'AI剧' })).toEqual({ card: 'generic', title: '红果 · 综合收藏 · AI剧', kind: 'read' })
   expect(tool?.presentResult?.({}, { content: [], isError: true })).toBeUndefined()
   await f.fiber.dispose()

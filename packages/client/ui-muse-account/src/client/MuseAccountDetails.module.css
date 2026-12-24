@@ -160,3 +160,27 @@
   justify-content: center;
   gap: 12px;
 }
+
+:global([data-muse]) .card {
+  border: 1px solid var(--dsw-alias-muse-seam);
+  border-radius: 18px;
+  background: var(--dsw-alias-bg-base);
+  box-shadow: none;
+}
+
+:global([data-muse]) .heading {
+  color: var(--dsw-alias-muse-emphasis);
+  font-size: 14px;
+  font-weight: 550;
+}
+
+:global([data-muse]) .metricCoverage,
+:global([data-muse]) .note {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}
+
+:global([data-muse]) .table {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}

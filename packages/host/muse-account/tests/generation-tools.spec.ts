@@ -45,6 +45,8 @@ afterEach(async () => {
 })
 
 interface Setup {
+  /** When supplied, mount the native approval test double before registering paid tools. */
+  readonly approval?: Pick<Context['approval'], 'requestMoney' | 'allowMoneyAsks'>
   readonly imageWaitMs?: number
   readonly mode?: 'danger-full-access' | 'read-only' | 'workspace-write'
   readonly maxDownloadBytes?: number
@@ -74,6 +76,7 @@ async function fixture(gate?: { confirm: ReturnType<typeof vi.fn>; preview?: Ret
   if (setup.noSubprocess !== true) await ctx.plugin(SubprocessLocal)
   await ctx.plugin(SandboxPolicy, { mode: setup.mode ?? 'danger-full-access', workspaceRoot: cwd })
   if (gate !== undefined) ctx.provide('museSpend', gate)
+  if (setup.approval !== undefined) ctx.provide('approval', setup.approval)
   const client = { quote: vi.fn<MuseGenerationClient['quote']>(), submit: vi.fn<MuseGenerationClient['submit']>(),
     job: vi.fn<MuseGenerationClient['job']>(), list: vi.fn<MuseGenerationClient['list']>(), upload: vi.fn<MuseGenerationClient['upload']>(),
     mediaCapacity: vi.fn<MuseGenerationClient['mediaCapacity']>(),
@@ -130,6 +133,36 @@ it('defers four generation tools and removes every registration on unload', asyn
   expect(f.ctx.tools.schemas().every(row => row.deferLoading === true)).toBe(true)
   await f.fiber.dispose()
   expect(f.ctx.tools.schemas()).toEqual([])
+})
+
+it('registers all five paid tools and submits only the call with native one-time payment approval', async () => {
+  const registered = new Set<string>()
+  const requestMoney = vi.fn<Context['approval']['requestMoney']>()
+    .mockResolvedValueOnce('unavailable').mockResolvedValueOnce('rejected')
+    .mockResolvedValueOnce('cancelled').mockResolvedValueOnce('allowed-once')
+  const f = await fixture(undefined, { approval: { requestMoney, allowMoneyAsks: (name) => {
+    registered.add(name)
+    return () => { registered.delete(name) }
+  } } })
+  expect([...registered].sort()).toEqual(['image_generate', 'subtitle_erase', 'video_batch', 'video_generate', 'video_upscale'])
+  f.client.quote.mockResolvedValue({ fen: 60, basis: 'mock' })
+  const image = { request_id: 'poster', items: [{ prompt: '雨夜海报' }] }
+  expect(await f.call('image_generate', image)).toMatchObject({ state: 'not-confirmed' })
+  expect(requestMoney).not.toHaveBeenCalled()
+  expect(await f.callAs('image_generate', image)).toMatchObject({ state: 'not-confirmed' })
+  expect(await f.callAs('video_upscale', { request_id: 'u', source: 'out-1' })).toMatchObject({ state: 'not-confirmed' })
+  expect(await f.callAs('subtitle_erase', { request_id: 'e', source: 'out-1' })).toMatchObject({ state: 'not-confirmed' })
+  expect(f.client.submit).not.toHaveBeenCalled()
+  f.client.submit.mockResolvedValueOnce(receipt('job-1', 'poster-1'))
+  expect(await f.callAs('image_generate', image)).toMatchObject({ state: 'submitted' })
+  expect(requestMoney.mock.calls.map(([req]) => [req.toolName, req.callId])).toEqual([
+    ['image_generate', 'gen-2'], ['video_upscale', 'gen-3'], ['subtitle_erase', 'gen-4'], ['image_generate', 'gen-5'],
+  ])
+  expect(requestMoney.mock.calls[3]![0].reason).toContain('0.60')
+  expect(f.client.submit).toHaveBeenCalledTimes(1)
+  expect(f.client.submit.mock.calls[0]![3]).toBe(true)
+  await f.fiber.dispose()
+  expect(registered.size).toBe(0)
 })
 
 it('asks the spending rule once with the whole batch price and submits each item under its own key, asking for no brands or unasked text', async () => {

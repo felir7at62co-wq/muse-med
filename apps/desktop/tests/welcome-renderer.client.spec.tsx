@@ -37,7 +37,6 @@ function mount(language = 'zh-CN', takeNotice = vi.fn<() => Promise<WelcomeNotic
     const heading = document.querySelector('main')!.getAttribute('aria-labelledby')!
     return [
       document.title, document.querySelector('img')!.alt, document.getElementById(heading)!.textContent,
-      ...heading === 'welcome-heading' ? [document.querySelector('#welcome-description')!.textContent] : [],
       ...heading === 'key-title' ? [document.querySelector('#key-description')!.textContent, `${input.placeholder} [password]`] : [],
       ...[...document.querySelectorAll('button')].filter(item => item.closest('[hidden]') === null)
         .map(item => `${item.textContent || item.getAttribute('aria-label')}${item.disabled ? ' [disabled]' : ''}`),
@@ -53,11 +52,13 @@ describe('desktop welcome presentation', () => {
     expect(view.document.documentElement.lang).toBe(language)
     const brand = view.document.querySelector('.brand')!
     expect(brand.querySelector('img')!.getAttribute('alt')).toBe('Muse')
-    expect(brand.querySelector('.brand-name')!.textContent).toBe('Muse')
-    expect(view.document.querySelector('img')!.getAttribute('src')).toBe('assets/welcome-mark.png')
+    expect(brand.querySelector('.brand-name')).toBeNull()
+    expect(view.document.querySelector('#welcome-heading em')?.textContent).toBe('Muse')
+    expect(view.document.querySelector('img')!.getAttribute('src')).toBe('assets/muse-mark.svg')
     await expect(view.copy()).toMatchFileSnapshot(`./expected/welcome/${language}.expected.txt`)
     fireEvent.click(view.button('#api-key'))
     expect(view.document.activeElement).toBe(view.input)
+    expect(brand.querySelector('.brand-name')?.textContent).toBe('Muse')
     expect(view.input.type).toBe('password')
     await expect(view.copy()).toMatchFileSnapshot(`./expected/welcome/${language}-api-key.expected.txt`)
   })

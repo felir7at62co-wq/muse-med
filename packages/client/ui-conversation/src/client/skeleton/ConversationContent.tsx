@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import clsx from 'clsx'
 import type { WorkspaceId } from '@deepseek-ai/dsh-workspace/types'
 import { workspaceDisplayTitle } from '@deepseek-ai/dsh-api-workspace-controller/default-workspace'
@@ -29,6 +29,40 @@ export function ConversationContent(props: ConversationContentProps) {
   const Views = useFactorySlot('views', ConversationSessionView)
   const WidthControls = useFactorySlot('widthControls', NoConversationWidthControls)
   const [body, setBody] = useState<HTMLDivElement | null>(null)
+  const muse = props.variant === 'main' && document.documentElement.hasAttribute('data-muse')
+  const origin = useRef<{ id: typeof sessionId; top: number } | null>(null)
+
+  // Capture the live editing surface before paint. Only the same blank Session
+  // entering its first turn may travel to the dock. Replay and switches never do.
+  useLayoutEffect(() => {
+    const from = origin.current
+    origin.current = null
+    const card = body?.querySelector<HTMLElement>('[data-composer-card]')
+    if (!muse || !body || !card || !sessionId || !card.animate
+      || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (phase === 'hero') {
+      const measure = () => { origin.current = { id: sessionId, top: card.getBoundingClientRect().top } }
+      measure()
+      const observer = new ResizeObserver(measure)
+      observer.observe(body)
+      observer.observe(card)
+      return () => { observer.disconnect() }
+    }
+    if (phase !== 'active' || from?.id !== sessionId) return
+    const offset = from.top - card.getBoundingClientRect().top
+    if (Math.abs(offset) < 4) return
+    const travel = card.animate([
+      { transform: 'translateY(' + offset + 'px)' },
+      { transform: 'translateY(0)' },
+    ], { duration: 565, easing: 'cubic-bezier(.22,.72,.24,1)' })
+    const reveal = Array.from(body.querySelectorAll<HTMLElement>('[data-conversation-scroll] > :not([data-composer-seat])'))
+      .map(view => view.animate([{ opacity: 0 }, { opacity: 1 }],
+        { duration: 365, delay: 130, fill: 'backwards', easing: 'ease-out' }))
+    return () => {
+      travel.cancel()
+      for (const animation of reveal) animation.cancel()
+    }
+  }, [body, muse, phase, sessionId])
   const pendingInteraction = useSessionStatus(snapshot =>
     sessionId === undefined ? undefined : snapshot.get(sessionId)?.pendingInteraction)
   const inputState = useInput(s => s)
@@ -147,6 +181,7 @@ export function ConversationContent(props: ConversationContentProps) {
   const inputBar = renderSlot('conversation.composer.bar', {
     variant: hero ? 'hero' : 'composer',
     occurrence: props.variant,
+    ...(muse && hero ? { accessory: heroWorkspaceRow } : {}),
     ...(inert
       ? {
         disabled: true,
@@ -159,13 +194,13 @@ export function ConversationContent(props: ConversationContentProps) {
         // block keeps the model seat live because choosing a model is how the
         // user clears it.
         ? { blocked: composerBlock, placeholder: composerBlock.reason }
-        : hero ? { placeholder: t('placeholder.hero') } : {}),
+        : hero ? { placeholder: t(muse ? 'placeholder.muse' : 'placeholder.hero') } : {}),
   })
 
   const composerBar = (
     <div className={clsx(css.composerStack, hero && css.composerHero)}>
       {hero && <HeroShell t={t} renderSlot={renderSlot} />}
-      {hero && heroWorkspaceRow}
+      {hero && !muse && heroWorkspaceRow}
       {zone !== undefined && renderSlot('conversation.input.dock', zone)}
       {inputBar}
     </div>

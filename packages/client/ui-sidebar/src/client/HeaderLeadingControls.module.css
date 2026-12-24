@@ -29,3 +29,25 @@
     background: var(--dsw-alias-interactive-bg-hover);
   }
 }
+
+:global([data-muse]) .iconButton[data-sidebar-opener] {
+  width: 36px;
+  height: 36px;
+  border-radius: 13px;
+  border: 1px solid var(--dsw-alias-muse-edge);
+  background: var(--dsw-alias-muse-rail);
+  box-shadow: var(--dsw-alias-muse-inset);
+  color: var(--dsw-alias-muse-emphasis);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global([data-muse]) .iconButton[data-sidebar-opener] {
+    animation: settle 520ms ease-out both;
+  }
+}
+
+@keyframes settle {
+  0%, 35% { opacity: 0; transform: scale(.95); }
+  77% { opacity: 1; transform: scale(1.035); }
+  100% { opacity: 1; transform: scale(1); }
+}

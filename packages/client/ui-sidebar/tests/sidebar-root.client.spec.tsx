@@ -31,6 +31,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup()
   delete document.documentElement.dataset.platform
+  delete document.documentElement.dataset.muse
   vi.unstubAllEnvs()
   vi.unstubAllGlobals()
   vi.useRealTimers()
@@ -78,6 +79,7 @@ function mountShell({
   anchor?: boolean
 } = {}) {
   const startSession = vi.fn()
+  const selectPanel = vi.fn<SidebarRootComponentProps['selectPanel']>()
   const toggleSidebar = vi.fn()
   const trackEntryClick = vi.fn<SidebarRootComponentProps['trackEntryClick']>()
   let regionOwner: SidebarSectionOwnerProps | undefined
@@ -92,7 +94,7 @@ function mountShell({
       drawer={current.drawer}
       collapsed={current.collapsed} width={current.width}
       useSessions={neverHook} useSessionStatus={useSessionStatus} useSessionRetainInfo={neverHook}
-      usePanelInfo={usePanelInfo} selectPanel={() => {}} usePanels={selector => selector(panels)} useEntryPins={selector => selector([])}
+      usePanelInfo={usePanelInfo} selectPanel={selectPanel} usePanels={selector => selector(panels)} useEntryPins={selector => selector([])}
       useEntryActions={selector => selector(false)} useWorkspaceEntries={selector => selector(workspaceEntries)} setPinned={vi.fn()}
       useShortcuts={selector => selector(shortcuts)}
       useContextMenu={contextMenuHook()} useResource={useResource} useWorkspaces={neverHook}
@@ -130,6 +132,7 @@ function mountShell({
   return {
     container: view.container,
     startSession,
+    selectPanel,
     toggleSidebar,
     trackEntryClick,
     regionOwner: () => {
@@ -156,6 +159,24 @@ function mountShell({
 }
 
 describe('SidebarRoot shell', () => {
+  it('keeps Muse session and automation actions in place and opens integrations from the footer', () => {
+    document.documentElement.dataset.muse = ''
+    document.documentElement.dataset.platform = 'darwin'
+    const shell = mountShell({ panels: [
+      { id: 'skill-mcp' as SidebarPanelMetadata['id'], order: 1, label: 'Skill / MCP' },
+      { id: 'schedules' as SidebarPanelMetadata['id'], order: 2, label: 'Automation' },
+    ] })
+    const automation = screen.getByRole('button', { name: 'Automation' })
+    const integrations = screen.getByRole('button', { name: 'Skill / MCP' })
+    expect(screen.getByRole('navigation').contains(automation)).toBe(true)
+    expect(screen.getByTestId('settings-seat').parentElement?.contains(integrations)).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'New session' }))
+    fireEvent.click(automation)
+    fireEvent.click(integrations)
+    expect(shell.startSession).toHaveBeenCalledOnce()
+    expect(shell.selectPanel.mock.calls).toEqual([['schedules'], ['skill-mcp']])
+  })
+
   it('puts navigation and workspaces in one viewport without scrolling primary controls or the footer', () => {
     mountShell({ panels: [{ id: 'notes' as SidebarPanelMetadata['id'], order: 1, label: 'Notes' }] })
     const viewport = document.querySelector('[data-sidebar-scrollport]')!

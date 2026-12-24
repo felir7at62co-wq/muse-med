@@ -470,3 +470,46 @@
 .activity { display: flex; align-items: center; flex: none; }
 .activity:empty { display: none; }
 .activityExpanded { flex: 1; min-width: 0; }
+
+:global([data-muse]) .card {
+  border: 1px solid var(--dsw-alias-muse-edge);
+  border-radius: 23px;
+  padding: 10px 3px 2px;
+  background: var(--dsw-alias-muse-glass);
+  backdrop-filter: var(--dsw-alias-muse-frost);
+  box-shadow: var(--dsw-alias-muse-inset);
+  transition: border-color 230ms ease;
+}
+
+:global([data-muse]) .card:focus-within { border-color: var(--dsw-alias-border-l4); }
+:global([data-muse]) .cardWorkspaceTrigger::after { display: none; }
+:global([data-muse]) .input { min-height: 44px; padding: 7px 14px 0 16px; }
+:global([data-muse]) .hero .input { min-height: 60px; }
+:global([data-muse]) .placeholder { inset: 7px 14px auto 16px; color: var(--dsw-alias-muse-muted); }
+:global([data-muse]) .row { gap: 6px; padding: 0 8px 8px; }
+:global([data-muse]) .tools,
+:global([data-muse]) .modes,
+:global([data-muse]) .standardControls,
+:global([data-muse]) .trailing { gap: 8px; font-size: 12px; }
+:global([data-muse]) .tools { min-width: 0; }
+:global([data-muse]) .add { background: transparent; color: var(--dsw-alias-muse-emphasis); }
+:global([data-muse]) .add svg { width: 18px; height: 18px; }
+:global([data-muse]) .primary:disabled { background: var(--dsw-alias-muse-disabled); opacity: 1; }
+:global([data-muse]) .primary:not(:disabled) {
+  background: var(--dsw-alias-muse-emphasis);
+  color: var(--dsw-alias-bg-base);
+}
+
+.workspaceSeat {
+  min-width: 0;
+  max-width: clamp(96px, 21cqw, 174px);
+}
+
+@container (max-width: 530px) {
+  :global([data-muse]) .tools, :global([data-muse]) .trailing { gap: 4px; }
+  .workspaceSeat { max-width: 94px; }
+}
+
+@media (hover: hover) {
+  :global([data-muse]) .add:not(:disabled):hover { background: var(--dsw-alias-muse-selected); }
+}

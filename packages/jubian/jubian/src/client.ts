@@ -26,11 +26,11 @@ import { historicalJubianRequest, jubianHistoryReadOnly, refuseJubianHistoryRequ
 export const JUBIAN_DEFAULT_BASE_URL = 'https://web.jubianai.net/prod-api'
 
 /**
- * User-facing sentences the model relays as written: where a new token goes (the chat card or Settings, never a file),
+ * User-facing sentences the model relays as written: where a new token goes (Settings, never the conversation or a file),
  * that it works at once, and, for one that stopped working, where a new one comes from.
  */
-const CREDENTIAL_MISSING_ZH = '还没保存剧变 token：在对话里的填写卡里贴上，或到 设置 → 连接 → 连接器 → 剧变 填写，存好马上生效，不用改文件'
-const CREDENTIAL_INVALID_ZH = '剧变 token 用不了了（过期了或者不完整）：在对话里的填写卡里贴一个新的，或到 设置 → 连接 → 连接器 → 剧变 重新填写，存好马上生效，不用改文件。'
+const CREDENTIAL_MISSING_ZH = '还没保存剧变 token：请勿在聊天中粘贴令牌，请到 设置 → 剧变 填写，存好马上生效，不用改文件'
+const CREDENTIAL_INVALID_ZH = '剧变 token 用不了了（过期了或者不完整）：请勿在聊天中粘贴令牌，请到 设置 → 剧变 重新填写，存好马上生效，不用改文件。'
   + '新 token 的取法：在浏览器里登录剧变，按 F12，到「应用程序」→「Cookie」里复制 Admin-Token 的值'
 /** Detail for a 401 from Jubian: the saved credential reached the provider and was refused. */
 const CREDENTIAL_REJECTED = `Jubian rejected the saved credential (${CREDENTIAL_INVALID_ZH})`

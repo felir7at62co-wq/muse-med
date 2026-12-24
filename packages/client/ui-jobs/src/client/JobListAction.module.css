@@ -500,3 +500,19 @@
   align-self: safe start;
   justify-self: safe end;
 }
+
+:global([data-muse]) .panel {
+  border-radius: 14px;
+  background: var(--dsw-alias-bg-base);
+}
+
+:global([data-muse]) .row {
+  border-radius: 9px;
+  font-size: 13px;
+}
+
+:global([data-muse]) .secondary,
+:global([data-muse]) .duration {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}

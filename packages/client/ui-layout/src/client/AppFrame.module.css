@@ -369,3 +369,48 @@
 .overlayLayer > * {
   pointer-events: auto;
 }
+
+:global([data-muse]) .frame:not([data-sidebar-rail]) .sidebarCol {
+  box-sizing: border-box;
+  margin: 6px;
+  border: 1px solid var(--dsw-alias-muse-edge);
+  border-radius: 18px;
+  background: var(--dsw-alias-muse-rail);
+  box-shadow: var(--dsw-alias-muse-inset);
+  backdrop-filter: var(--dsw-alias-muse-frost);
+}
+
+:global([data-muse]) .frame[data-sidebar-hidden]:not([data-sidebar-drawer]) .sidebarCol {
+  margin-inline: 0;
+  border-inline: 0;
+}
+
+:global([data-muse]) .frame[data-sidebar-drawer] .sidebarCol {
+  background-color: var(--dsw-alias-bg-base);
+  background-image: var(--dsw-alias-muse-rail);
+}
+
+:global([data-muse]) .frame .centerCol {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+:global([data-muse]:not([data-platform='darwin'])) .frame .leadingSeat {
+  top: 12px;
+  left: 14px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  :global([data-muse]) .frame[data-animating] {
+    transition: grid-template-columns 480ms cubic-bezier(.24, .76, .22, 1);
+  }
+}
+
+:global([data-muse]:not([data-platform='darwin'])) .frame[data-sidebar-hidden] {
+  --dsh-frame-leading-clearance: 61px;
+}
+
+:global([data-muse][data-platform='darwin']) .frame {
+  background: var(--dsw-alias-bg-base);
+}

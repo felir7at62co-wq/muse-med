@@ -8,6 +8,24 @@ beforeEach(() => { vi.stubGlobal('innerWidth', 1920) })
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('createLayoutStore', () => {
+  it('uses the compact Muse sidebar at 960px and leaves the drawer responsive', () => {
+    document.documentElement.setAttribute('data-muse', '')
+    try {
+      const { store, actions } = createLayoutStore().create()
+      actions.setViewportWidth(960)
+      expect(store.getSnapshot().layoutInfo.sidebar).toBe(244)
+      actions.toggleSidebar()
+      expect(store.getSnapshot().layoutInfo.sidebar).toBe(0)
+      actions.toggleSidebar()
+      expect(store.getSnapshot().layoutInfo.sidebar).toBe(244)
+      actions.setViewportWidth(760)
+      actions.toggleSidebar()
+      expect(store.getSnapshot().layoutInfo.narrowExpanded).toBe(true)
+    } finally {
+      document.documentElement.removeAttribute('data-muse')
+    }
+  })
+
   it('starts with the default sidebar and no right panel preference', () => {
     const { store } = createLayoutStore().create()
     expect(store.getSnapshot()).toEqual({

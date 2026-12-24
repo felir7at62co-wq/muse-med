@@ -26,7 +26,7 @@ afterEach(async () => {
 })
 
 interface Setup {
-  /** Leave DS Bot's spending service out; ordinary approval is then the only way to ask. */
+  /** Leave DS Bot's spending service out so only native payment approval can authorize a batch. */
   readonly noSpend?: boolean
   /** Leave DS Bot's Bot settings service out. */
   readonly noSettings?: boolean
@@ -441,7 +441,7 @@ it('sends a shot\'s video project place with its job and keeps it in the batch r
   expect(String(bad.reason)).toContain('clip')
 })
 
-it('submits nothing and keeps no batch when the person does not confirm, and falls back to ordinary approval without DS Bot', async () => {
+it('submits nothing and keeps no batch when the owner declines or no approval service is available', async () => {
   const f = await fixture({ saved })
   f.spend.ask.mockResolvedValueOnce({ go: false, state: 'not-confirmed', reason: '没有得到确认，没有提交。' })
   expect(await f.call('video_generate', { episodes: [shots('1', 1, 5)] })).toEqual({ state: 'not-confirmed', reason: '没有得到确认，没有提交。',
@@ -451,6 +451,27 @@ it('submits nothing and keeps no batch when the person does not confirm, and fal
   const bare = await fixture({ saved, noSpend: true })
   expect(await bare.call('video_generate', { episodes: [shots('1', 1, 5)] })).toMatchObject({ state: 'not-confirmed', reason: '这一批没有得到确认，没有提交。' })
   expect(bare.gateway.client.submit).not.toHaveBeenCalled()
+})
+
+it('requires a fresh native payment approval for a video batch and again on resume without DS Bot', async () => {
+  const f = await fixture({ noSpend: true, noSettings: true,
+    decide: () => ({ state: 'failed', error: { kind: 'upstream', text: 'failed' } }) })
+  const requestMoney = vi.fn<Context['approval']['requestMoney']>()
+    .mockResolvedValueOnce('unavailable').mockResolvedValueOnce('rejected')
+    .mockResolvedValueOnce('allowed-once').mockResolvedValueOnce('cancelled')
+  f.ctx.provide('approval', { requestMoney })
+  const args = { model: 'seedance-2.0', episodes: [shots('1', 1, 5)] }
+  expect(await f.call('video_generate', args)).toMatchObject({ state: 'not-confirmed' })
+  expect(await f.call('video_generate', args)).toMatchObject({ state: 'not-confirmed' })
+  expect(f.gateway.client.submit).not.toHaveBeenCalled()
+  expect(await f.call('video_batch', { action: 'list' })).toEqual({ state: 'ok', batches: [] })
+  const started = await f.call('video_generate', args)
+  expect(started).toMatchObject({ state: 'started' })
+  expect((await done(f, started.batch_id))?.state).toBe('stopped')
+  expect(await f.call('video_batch', { action: 'resume', batch_id: started.batch_id })).toMatchObject({ state: 'not-confirmed' })
+  expect(requestMoney.mock.calls.map(([req]) => req.toolName)).toEqual(['video_generate', 'video_generate', 'video_generate', 'video_batch'])
+  expect(requestMoney.mock.calls[2]![0].reason).toContain('报价 ¥5.00')
+  expect(f.gateway.client.submit).toHaveBeenCalledTimes(1)
 })
 
 it('takes shot lengths from the shot script, or the saved fixed seconds, and names a shot without one', async () => {

@@ -22,9 +22,7 @@ export type JubianErrorCode =
 
 const MESSAGES: Record<JubianErrorCode, string> = {
   AUTHENTICATION_REQUIRED: 'Jubian login is unavailable or expired. Tell the user plainly that the 剧变 token stopped working '
-    + 'and that a new one goes right here: show a card in the chat for it (a request_secret tool with the connection "jubian", '
-    + 'or the card of muse_connector_token with the connector "jubian", whichever is offered), or they save it under '
-    + 'Settings → 连接 (Connect) → 连接器 (Connectors) → 剧变 (Jubian). No file needs editing and nothing restarts: '
+    + 'and to save the new one in Settings → 剧变 (Jubian). Never request or repeat a token in chat. No file needs editing and nothing restarts: '
     + 'the next 剧变 call reads the saved token, so carry on with the step that failed once it is saved. '
     + 'When this comes right after the user saved a new token, that token is wrong or already expired: say so and ask for a fresh one',
   PERMISSION_DENIED: 'Jubian account cannot access this resource',

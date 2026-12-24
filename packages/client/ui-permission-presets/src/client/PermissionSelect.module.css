@@ -100,3 +100,19 @@
 .chevronOpen {
   transform: rotate(180deg);
 }
+
+:global([data-muse]) .trigger {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+  border-radius: 8px;
+}
+
+:global([data-muse]) .triggerLabel {
+  font-size: 12px;
+  font-weight: 450;
+}
+
+:global([data-muse]) .chevron {
+  width: 12px;
+  height: 12px;
+}

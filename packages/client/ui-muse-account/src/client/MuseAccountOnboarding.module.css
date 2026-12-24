@@ -31,3 +31,18 @@
   display: flex;
   justify-content: flex-end;
 }
+
+:global([data-muse]) .dialog {
+  border-radius: 18px;
+  background: var(--dsw-alias-bg-base);
+}
+
+:global([data-muse]) .title {
+  font-size: 20px;
+  font-weight: 550;
+}
+
+:global([data-muse]) .description {
+  font-size: 13px;
+  line-height: 1.65;
+}

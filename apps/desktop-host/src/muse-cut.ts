@@ -61,6 +61,8 @@ export interface Config {
    * `muse-cut-card` in the Desktop Host package.
    */
   readonly cardDirectory?: string
+  /** A false value omits the editor UI and its tool while retaining saved cuts, exports and versions. */
+  readonly cardEnabled?: boolean
   /**
    * Folder of the host where ffmpeg writes before a file is moved into the project; `muse-cut` in the harness cache folder when not
    * given. It must lie outside every folder the Bot may write (the workspace of the session, its extra folders, `/tmp` and the temp
@@ -91,6 +93,7 @@ const timeout = (): z<number> => z.number().step(1).min(1000).max(24 * 60 * 60 *
 export const Config: z<Config> = z.object({
   ffmpegPath: z.string().min(1), ffprobePath: z.string().min(1), fontsDir: z.string().min(1),
   subtitleFontFamily: z.string().min(1).max(128), watermarkFontFamily: z.string().min(1).max(128), cardDirectory: z.string().min(1),
+  cardEnabled: z.boolean(),
   stagingDirectory: z.string().min(1), exportTimeoutMs: timeout(), joinTimeoutMs: timeout(), previewTimeoutMs: timeout(),
   draft: z.union([z.const(undefined), jianyingDraft.Config]),
   musicCatalogUrl: z.string().pattern(/^https:\/\//u), effectsCatalogUrl: z.string().pattern(/^https:\/\//u),
@@ -617,7 +620,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     } catch (error) { return refuse(409, messageOf(error)) }
   })
 
-  route('/api/muse-cut/asset', ['GET'], async (request) => {
+  if (config.cardEnabled !== false) route('/api/muse-cut/asset', ['GET'], async (request) => {
     const file = new URL(request.url).searchParams.get('name') ?? ''
     const type = ASSETS[file]
     if (type === undefined) return refuse(404, 'unknown file')
@@ -808,7 +811,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     return await checkedProject(cwd, project).catch((error: unknown) => { throw new ToolArgsError([messageOf(error)]) })
   }
 
-  scope.effect(() => scope.addTool(defineTool({
+  if (config.cardEnabled !== false) scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_card',
     description: '在聊天里显示剪辑卡片：左边是已做好的集数（新做好的集会自动加进来），右边是选中那一集的剪辑：裁剪、调序、删除片段，改字幕文字和时间，加转场，选一段重新生成，导出成片。'
       + '短剧项目里第一集做好后调用一次即可，后面的集会自己出现在列表里；已经显示过的卡片不必重复调用。project 默认是当前工作区；episode 指定先显示哪一集。'
@@ -846,8 +849,8 @@ export function registerCard(scope: CardScope, config: Config): void {
 
   scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_export',
-    description: '把剪辑卡片里剪好的一集导出成 MP4（字幕、水印烧进画面，转场按剪辑保存的样子做）。卡片里的「导出」按钮做同一件事；用户在对话里说「导出第 N 集」时用这个。'
-      + '返回成片路径和需要告诉用户的提示（用了近似的转场、字幕没烧进去等）。还没在卡片里剪过的集没有可导出的剪辑，成片就是 exports/NN.mp4。',
+    description: '把已保存剪辑的一集导出成 MP4（字幕、水印烧进画面，保留已保存的转场）。用户在对话里说「导出第 N 集」时用这个。'
+      + '返回成片路径和需要告诉用户的提示（用了近似的转场、字幕没烧进去等）。尚未保存剪辑的集没有可导出的剪辑，成片就是 exports/NN.mp4。',
     parameters: {
       project: { type: 'string', description: '短剧项目文件夹；默认当前工作区。' },
       episode: { type: 'integer', required: true, description: '集号。' },
@@ -856,7 +859,7 @@ export function registerCard(scope: CardScope, config: Config): void {
     execute: (args, exec) => owned((async () => {
       const project = await resolveProject(scope.toolWorkspace(exec), args.project)
       const cut = await loadCut(cutFilePath(project, args.episode))
-      if (cut === undefined) throw new ToolArgsError([`第 ${String(args.episode)} 集还没有在剪辑卡片里保存过剪辑；成片就是 exports/${String(args.episode).padStart(2, '0')}.mp4。`])
+      if (cut === undefined) throw new ToolArgsError([`第 ${String(args.episode)} 集还没有保存过剪辑；成片就是 exports/${String(args.episode).padStart(2, '0')}.mp4。`])
       const { output, durationMs, notes } = await exportInTurn(project, cut, exec.signal)
       return { output, durationMs, notes: [...notes] }
     })()),
@@ -864,7 +867,7 @@ export function registerCard(scope: CardScope, config: Config): void {
 
   scope.effect(() => scope.addTool(defineTool({
     name: 'muse_cut_version',
-    description: '把重新生成好的片段视频登记给剪辑卡片，卡片会把这一段换成新版本。重新生成并下载完成后调用。segment 是卡片请求里给的片段编号（如 seg:s3）；'
+    description: '把重新生成好的片段视频登记为当前剪辑的新版本。重新生成并下载完成后调用。segment 是已保存剪辑里的片段编号（如 seg:s3）；'
       + '新视频必须正好是这一段的画面和声音（从 0 秒开始，时长就是它的长度）。',
     parameters: {
       project: { type: 'string', description: '短剧项目文件夹；默认当前工作区。' },

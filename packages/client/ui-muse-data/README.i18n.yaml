@@ -3,20 +3,20 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/client/ui-muse-data/README.md
 /:
-  en: 8d23364381f9bec3
-  zh: 2cf6cb29ad156dc4
+  en: 45060d643359cb1d
+  zh: 7d900a4a1db33cd6
 /deepseek-ai-dsh-client-ui-muse-data:
   en: 9aa0ed4855cd4fa4
   zh: a620824ee442db79
 /deepseek-ai-dsh-client-ui-muse-data/summary:
-  en: 01fda8018db08835
-  zh: ce3d7039726b7d8a
+  en: b4b8bec86b4247d4
+  zh: 1f06d249d4687abc
 /deepseek-ai-dsh-client-ui-muse-data/table-of-contents:
   en: d4e9596852e22009
   zh: b400ee6889b06318
 /deepseek-ai-dsh-client-ui-muse-data/use-this-package:
-  en: a19435a4b4a1764a
-  zh: ab56a484b27c9f03
+  en: 9efbc7f4fe1e509c
+  zh: e9e53a330e5f0f50
 /deepseek-ai-dsh-client-ui-muse-data/model-experience:
   en: 215e7ba838619b7b
   zh: a311da3843709f90
@@ -32,33 +32,9 @@
 /deepseek-ai-dsh-client-ui-muse-data/model-experience/opening-the-tabs/kv-cache-effect:
   en: 475708423c9b0bf6
   zh: 87df19bdff0976b3
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card:
-  en: d4b009523ab1d391
-  zh: 7a723df9d98e5d69
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/what-the-model-sees:
-  en: c972e5775adbe1ad
-  zh: 279a8f8ab7eab5b0
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/token-effect:
-  en: d79b5953efdd2d10
-  zh: a5df02715f33cbd2
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-rank-card/kv-cache-effect:
-  en: 385fc3d2e4d1cd92
-  zh: 0baf2d79c6cab71b
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card:
-  en: 53dc6b69bf8fec9e
-  zh: e90633c8963a1998
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card/what-the-model-sees:
-  en: 07f22793f0f5f1f9
-  zh: a589a14f9283c239
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card/token-effect:
-  en: 84fcafd278046639
-  zh: f082375b36ec0a51
-/deepseek-ai-dsh-client-ui-muse-data/model-experience/the-connector-fill-in-card/kv-cache-effect:
-  en: 385fc3d2e4d1cd92
-  zh: 0baf2d79c6cab71b
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work:
-  en: bb0733bc309da197
-  zh: 405642fcf2ce9415
+  en: 4332f52a7b81029f
+  zh: 7ce939384b4b8919
 /deepseek-ai-dsh-client-ui-muse-data/known-limitations-and-deferred-work/dev-note:
   en: 45ec51258109208a
   zh: df6c6297ba72dc14

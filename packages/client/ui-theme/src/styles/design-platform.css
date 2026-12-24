@@ -531,3 +531,93 @@ html[data-platform='darwin'] body[data-ds-dark-theme] {
   --dsw-specific-sidebar-wash-bottom: rgb(143 137 184 / 0.07);
   --dsw-specific-sidebar-wash-top: rgb(122 155 240 / 0.08);
 }
+
+/* The official Muse shell shares one neutral palette across native slots and portals.
+   Only the navigation rail and composer use the translucent surface. */
+html[data-muse] body {
+  --dsw-static-blue-100: #ebebeb;
+  --dsw-static-blue-300: #c5c5c5;
+  --dsw-static-blue-400: #a7a7a7;
+  --dsw-static-blue-450: #6f6f6f;
+  --dsw-static-blue-500: #181818;
+  --dsw-static-blue-50: #f6f6f6;
+  --dsw-static-blue-50p: #f6f6f6;
+  --dsw-static-blue-600: #2b2b2b;
+  --dsw-static-blue-75: #f4f4f4;
+  --dsw-static-blue-800: #272727;
+  --dsw-static-blue-900: #171717;
+  --dsw-static-blue-950: #121212;
+  --dsw-static-deepseek-100: #ebebeb;
+  --dsw-static-deepseek-200: #dbdbdb;
+  --dsw-static-deepseek-300: #c5c5c5;
+  --dsw-static-deepseek-400: #a7a7a7;
+  --dsw-static-deepseek-450: #6f6f6f;
+  --dsw-static-deepseek-500: #181818;
+  --dsw-static-deepseek-50: #f6f6f6;
+  --dsw-static-deepseek-600: #2b2b2b;
+  --dsw-static-deepseek-700-delete: #2f2f2f;
+  --dsw-static-deepseek-800: #272727;
+  --dsw-static-deepseek-900: #171717;
+  --dsw-static-neutral-bluish-00: #ffffff;
+  --dsw-static-neutral-bluish-1000: #0c0c0c;
+  --dsw-static-neutral-bluish-100: #f0f0f0;
+  --dsw-static-neutral-bluish-150: #eaeaea;
+  --dsw-static-neutral-bluish-200: #e1e1e1;
+  --dsw-static-neutral-bluish-300: #cacaca;
+  --dsw-static-neutral-bluish-310: #c6c6c6;
+  --dsw-static-neutral-bluish-400: #a0a0a0;
+  --dsw-static-neutral-bluish-500: #767676;
+  --dsw-static-neutral-bluish-50: #f8f8f8;
+  --dsw-static-neutral-bluish-55: #f7f7f7;
+  --dsw-static-neutral-bluish-600: #616161;
+  --dsw-static-neutral-bluish-60: #f6f6f6;
+  --dsw-static-neutral-bluish-700: #494949;
+  --dsw-static-neutral-bluish-750: #414141;
+  --dsw-static-neutral-bluish-75: #f4f4f4;
+  --dsw-static-neutral-bluish-800: #363636;
+  --dsw-static-neutral-bluish-850: #2a2a2a;
+  --dsw-static-neutral-bluish-875: #272727;
+  --dsw-static-neutral-bluish-900: #1f1f1f;
+  --dsw-static-neutral-bluish-90: #f2f2f2;
+  --dsw-static-neutral-bluish-950: #151515;
+  --dsw-alias-muse-glass: linear-gradient(155deg,#ffffffae 4%,#e3e3e385 40%,#f6f6f6a1 62%,#d4d4d456 91%,#ffffffd6),linear-gradient(173deg,#f6f6f6a8,#fff9 45%,#eaeaeac9);
+  --dsw-alias-muse-rail: linear-gradient(148deg,#ffffffde 0%,#fafafab8 11%,#e1e1e18c 27%,#ffffffad 46%,#eeeeee99 58%,#dcdcdc82 81%,#ffffffe6 99%),linear-gradient(72deg,#edededc7,#fafafae0 37%,#e9e9e9cf 75%,#fff9);
+  --dsw-alias-muse-edge: #d4d4d4;
+  --dsw-alias-muse-paper: #eee;
+  --dsw-alias-muse-ink: #222;
+  --dsw-alias-muse-seam: #e6e6e6;
+  --dsw-alias-muse-inset: inset 0 2px 1px #fff, inset 0 -2px 1px #ffffffed,
+    inset 0 0 0 1px #ffffffcf, inset 0 0 6px 3px #0000000b;
+  --dsw-alias-muse-frost: blur(22px) brightness(1.04);
+  --dsw-alias-muse-selected: rgb(0 0 0 / 6%);
+  --dsw-alias-muse-emphasis: #181818;
+  --dsw-alias-muse-muted: #646464;
+  --dsw-alias-muse-disabled: #ccc;
+  --dsw-specific-sidebar-fill: #fff;
+}
+
+html[data-muse] body[data-ds-dark-theme] {
+  --dsw-static-deepseek-400: #ebebeb;
+  --dsw-static-deepseek-500: #dadada;
+  --dsw-static-blue-400: #ebebeb;
+  --dsw-static-blue-500: #dadada;
+  --dsw-alias-muse-glass: linear-gradient(155deg, #303030ee, #232323dd, #383838ee);
+  --dsw-alias-muse-rail: var(--dsw-alias-muse-glass);
+  --dsw-alias-muse-edge: #494949;
+  --dsw-alias-muse-seam: #353535;
+  --dsw-alias-muse-inset: inset 0 1px 2px #ffffff14;
+  --dsw-alias-muse-selected: rgb(255 255 255 / 9%);
+  --dsw-alias-muse-emphasis: #eee;
+  --dsw-alias-muse-muted: #bcbcbc;
+  --dsw-alias-muse-disabled: #525252;
+  --dsw-specific-sidebar-fill: var(--dsw-alias-bg-base);
+}
+
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  html[data-muse] body, html[data-muse] body[data-ds-dark-theme] {
+    --dsw-alias-muse-inset: none;
+    --dsw-alias-muse-glass: var(--dsw-alias-bg-base);
+    --dsw-alias-muse-rail: var(--dsw-alias-bg-base);
+    --dsw-alias-muse-frost: none;
+  }
+}

@@ -21,7 +21,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperti
 import clsx from 'clsx'
 import {
   FishLogo, IconAppsAddOutlineRegular, IconNewChatOutlineMedium, IconNewChatOutlineRegular,
-  IconPanelLeftOutlineRegular, IconPinFillRegular, focusWithoutRing, isBehindModal, isDarwinDesktop, Menu, ShortcutKeys, Toast,
+  IconPanelLeftOutlineRegular, IconPinFillRegular, IconSlidersTwoOutlineRegular, focusWithoutRing, isBehindModal,
+  isDarwinDesktop, Menu, ShortcutKeys, Toast,
   Tooltip, useModalLayer, writeClipboard,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { InjectFace, PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
@@ -59,7 +60,7 @@ type PanelRowProps =
   & Pick<SidebarSectionOwnerProps, 'wide'>
   & Pick<PropsRuntime<'sidebar'>, 'usePanelInfo'>
   & Pick<InjectFace<SidebarRootInjected>, 'selectPanel' | 'trackEntryClick' | 'setPinned'>
-  & { readonly unpinLabel: string; readonly unpinTooltip: string; readonly canUnpin: boolean }
+  & { readonly unpinLabel: string; readonly unpinTooltip: string; readonly canUnpin: boolean; readonly muse: boolean }
   & PropsRenderFactories
 
 /** Analytics category of an official panel; other panels are never reported. */
@@ -70,7 +71,7 @@ function officialEntry(id: string): 'plugin' | 'cron' | undefined {
 
 /** Each panel row subscribes only to its own selection state. */
 function PanelRow({
-  id, label, wide, unpinLabel, unpinTooltip, canUnpin, usePanelInfo, selectPanel, setPinned, trackEntryClick, renderFactorySlot,
+  id, label, wide, unpinLabel, unpinTooltip, canUnpin, muse, usePanelInfo, selectPanel, setPinned, trackEntryClick, renderFactorySlot,
 }: PanelRowProps) {
   const active = usePanelInfo(info => info.activePanelId === id)
   return (
@@ -88,7 +89,13 @@ function PanelRow({
           }}
         >
           <span className={css.panelGlyph} aria-hidden="true">
-            {renderFactorySlot('sidebar.panel.icon', { id, size: wide ? 16 : 18, active })}
+            {muse && wide && id === 'schedules'
+              ? <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20H7Q3 20 3 16V8Q3 4 7 4H16Q20 4 20 8V10M7.5 2V6M15.5 2V6M3 9H20" />
+                <circle cx="17.5" cy="17" r="4.6" />
+                <path d="M17.5 15v2l1.6.8" />
+              </svg>
+              : renderFactorySlot('sidebar.panel.icon', { id, size: wide ? 16 : 18, active })}
           </span>
           {wide && (
             <span className={clsx(css.panelTitle, css.wide)}>
@@ -167,7 +174,13 @@ export function SidebarRoot({
   renderSlot,
   renderFactorySlot,
 }: SidebarRootComponentProps) {
-  const panels = usePanels(snapshot => snapshot)
+  const registeredPanels = usePanels(snapshot => snapshot)
+  // Keep library commands and Skill settings registered without extra Muse navigation rows.
+  const muse = document.documentElement.hasAttribute('data-muse')
+  const integrations = muse && (!collapsed || drawer) ? registeredPanels.find(({ id }) => id === 'skill-mcp') : undefined
+  const panels = muse
+    ? registeredPanels.filter(({ id }) => id !== 'character-library' && id !== 'muse-market' && id !== integrations?.id)
+    : registeredPanels
   const unpinned = useEntryPins(ids => ids)
   const activePanelId = usePanelInfo(info => info.activePanelId)
   const hasEntryActions = useEntryActions(registered => registered)
@@ -315,9 +328,13 @@ export function SidebarRoot({
         onClick={openNewSession}
       >
         <span className={css.newSessionLabelMask}><span className={css.newSessionContent}>
-          {wide
-            ? <IconNewChatOutlineMedium size={14} />
-            : <IconNewChatOutlineRegular size={windowsTitlebar ? 16 : 18} />}
+          {muse && wide
+            ? <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 4H7Q3 4 3 8V17Q3 21 7 21H16Q20 21 20 17V12M10 11L18.1 2.9A2.1 2.1 0 0121.1 5.9L13 14L9 15ZM16 5L19 8" />
+            </svg>
+            : wide
+              ? <IconNewChatOutlineMedium size={14} />
+              : <IconNewChatOutlineRegular size={windowsTitlebar ? 16 : 18} />}
           {wide && <span className={clsx(css.newSessionLabel, css.wide)}>{t('session.new')}</span>}
         </span></span>
         {wide && newShortcut !== undefined && newShortcut.keys.length > 0 && <span className={css.newSessionShortcut} aria-hidden="true">
@@ -377,7 +394,7 @@ export function SidebarRoot({
           const identity = (
             <span className={css.brandIdentity} aria-hidden="true">
               <span className={css.brandMark}>
-                {renderSlot('sidebar.brand.mark', { size: 24 }, {
+                {renderSlot('sidebar.brand.mark', { size: muse ? 22 : 24 }, {
                   fallback: buildVersion === undefined
                     ? <FishLogo size={24} />
                     : <span className={css.copyVersion} data-copy-version onClick={copyVersion(buildVersion)}><FishLogo size={24} /></span>,
@@ -386,10 +403,10 @@ export function SidebarRoot({
               <span className={css.brandName}>
                 {renderSlot('sidebar.brand.name', {}, {
                   fallback: buildVersion === undefined
-                    ? <span className={css.fallbackBrandName}>{t('brand.name')}</span>
+                    ? <span className={css.fallbackBrandName}>{t(muse ? 'brand.muse' : 'brand.name')}</span>
                     : (
                       <span className={clsx(css.localBuildBrand, css.copyVersion)} data-copy-version onClick={copyVersion(buildVersion)}>
-                        <span className={css.localBuildTitle}>{t('brand.name')}</span>
+                        <span className={css.localBuildTitle}>{t(muse ? 'brand.muse' : 'brand.name')}</span>
                         <span className={css.buildVersion}>{buildVersion}</span>
                       </span>
                     ),
@@ -417,9 +434,9 @@ export function SidebarRoot({
         {(!darwinDesktop || desktopRail) && toggle}
       </div>
 
-      {canStartSession && renderSlot('sidebar.session.entry', { wide })}
-
+      {!muse && canStartSession && renderSlot('sidebar.session.entry', { wide })}
       {!hasWorkspaceEntries && newSessionControl}
+      {muse && canStartSession && renderSlot('sidebar.session.entry', { wide })}
 
       <div className={css.scrollRegion}>
         <div
@@ -435,6 +452,7 @@ export function SidebarRoot({
                   id={id}
                   label={label}
                   wide={wide}
+                  muse={muse}
                   unpinLabel={t('panels.unpin', { name: label })}
                   unpinTooltip={t('panels.unpinTooltip')}
                   canUnpin={hasEntryActions && id !== FIXED_PANEL_ID}
@@ -488,6 +506,12 @@ export function SidebarRoot({
         </div>
         <div className={css.settingsArea}>
           {renderSlot('sidebar.settings', { wide })}
+          {integrations !== undefined && <Tooltip label={integrations.label} side="top" portal>
+            <button type="button" className={css.integrationButton} aria-label={integrations.label}
+              aria-pressed={activePanelId === integrations.id} onClick={() => { selectPanel(integrations.id) }}>
+              <IconSlidersTwoOutlineRegular size={15} />
+            </button>
+          </Tooltip>}
         </div>
       </div>
     </div>

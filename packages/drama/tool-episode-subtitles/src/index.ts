@@ -89,7 +89,7 @@ export function apply(ctx: Context, input: Config): void {
 
 按集出字幕和剪映草稿只用三步：
 1. episode_subtitles build；status 为 waiting 时用相同参数再调。
-2. 有 needs_review 时调 episode_subtitles review，用 show_view 把待核处给用户看，把用户的选择作为 decisions 传回。
+2. 有 needs_review 时调 episode_subtitles review，列出待核处，用 ask_user_question 请用户选择，把用户的选择作为 decisions 传回。
 3. jianying_draft。refused 为 subtitles_stale、subtitles_missing 或 subtitles_unverified 时回到第 1 步。
 
 镜头重新生成、换版本或修剪后从第 1 步重跑，不手改偏移，不运行 align_subtitles.py。` })

@@ -40,8 +40,8 @@ const AUDIENCE = '微信系 = 视频号端、视频号付费、视频号官小�
 
 const GUIDANCE: Record<MuseConnectorFailure, string> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse，再重试。',
-  'not-connected': '还没连接。请用户到 设置 → 连接 → 连接器，点这一项的「连接」，在打开的网页里填自己的 token 并测试连接。',
-  expired: 'token 已过期，已停止调用。请用户到 设置 → 连接 → 连接器，点这一项的「重新连接」，在网页里重新填 token。',
+  'not-connected': '还没连接。请用户到网页管理台 → 连接器，填写自己的 token 并测试连接。请勿在对话里索取 token。',
+  expired: 'token 已过期，已停止调用。请用户到网页管理台 → 连接器，重新填写 token 并重新连接。请勿在对话里索取 token。',
   'not-configured': '服务器上还没开这个连接器。请用户找管理员。',
   'upstream-failed': '对方后台没有正常回答。稍后再试。',
   'rate-limited': '一分钟内查得太多了，等一分钟再查，或把时间段缩短。',

@@ -952,7 +952,7 @@ export function mountMuseGenerationTools(ctx: Context,
   const saving = new Set<Promise<undefined>>()
   ctx.effect(() => async () => { stop.abort(); await Promise.allSettled([...saving]) }, 'muse-account: settle generation saves')
 
-  /** Ask the owner when the spending rule says so; returns whether a card was answered yes, or the refusal. */
+  /** Apply the owner's spending rule. Without it, require explicit one-time payment approval for this call. */
   async function spend(exec: ToolRunContext, reason: string, fen: number | null): Promise<{ carded: boolean } | { refused: string }> {
     const gate = ctx.get('museSpend') as SpendGate | undefined
     if (gate !== undefined) {
@@ -960,7 +960,7 @@ export function mountMuseGenerationTools(ctx: Context,
       return answer.go ? { carded: answer.asked === true } : { refused: answer.reason }
     }
     const approval = ctx.get('approval')
-    const allowed = approval !== undefined && exec.agent !== undefined && await approval.request({
+    const allowed = approval !== undefined && exec.agent !== undefined && await approval.requestMoney({
       agent: exec.agent, callId: exec.callId, toolName: exec.name, reason, signal: exec.signal }) === 'allowed-once'
     return allowed ? { carded: true } : { refused: '这次生成没有得到确认，没有提交。' }
   }

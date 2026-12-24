@@ -1487,3 +1487,32 @@
     font-size: 16px;
   }
 }
+
+:global([data-muse]) .page {
+  background: var(--dsw-alias-bg-base);
+}
+
+:global([data-muse]) .pageHeading h1 {
+  font-size: 21px;
+  font-weight: 550;
+  letter-spacing: -.025em;
+}
+
+:global([data-muse]) .row {
+  border-radius: 12px;
+}
+
+:global([data-muse]) .rowTitle {
+  color: var(--dsw-alias-muse-emphasis);
+  font-size: 14px;
+  font-weight: 550;
+}
+
+:global([data-muse]) .rowSummary {
+  color: var(--dsw-alias-muse-muted);
+  font-size: 12px;
+}
+
+:global([data-muse]) .confirmDialog {
+  border-radius: 18px;
+}

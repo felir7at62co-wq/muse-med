@@ -3,6 +3,7 @@
 /** Simplified Chinese dictionary (the key-set source of truth). */
 export const zh = {
   'brand.name': 'Muse-Med',
+  'brand.muse': 'Muse',
   'panels.unpinTooltip': '从左侧栏取消固定',
   'panels.unpin': '从侧边栏取消固定{name}',
   'session.new': '新会话',
@@ -21,6 +22,7 @@ export type SidebarKey = keyof typeof zh
 /** English dictionary, checked complete against the zh key set. */
 export const en = {
   'brand.name': 'Muse-Med',
+  'brand.muse': 'Muse',
   'panels.unpinTooltip': 'Unpin from left sidebar',
   'panels.unpin': 'Unpin {name} from sidebar',
   'session.new': 'New Session',
@@ -36,6 +38,7 @@ export const en = {
 /** Japanese copy, checked against the English keys. */
 export const ja = {
   'brand.name': en['brand.name'],
+  'brand.muse': en['brand.muse'],
   'panels.unpinTooltip': '左サイドバーから固定解除',
   'panels.unpin': '{name}をサイドバーから固定解除',
   'session.new': '新規セッション',
@@ -51,6 +54,7 @@ export const ja = {
 /** Spanish dictionary, checked against the English keys. */
 export const es = {
   'brand.name': en['brand.name'],
+  'brand.muse': en['brand.muse'],
   'panels.unpinTooltip': 'Desanclar de la barra lateral izquierda',
   'panels.unpin': 'Desfijar {name} de la barra lateral',
   'session.new': 'Nueva sesión',
@@ -66,6 +70,7 @@ export const es = {
 /** French dictionary, checked against the English keys. */
 export const fr = {
   'brand.name': en['brand.name'],
+  'brand.muse': en['brand.muse'],
   'panels.unpinTooltip': "Retirer l'épingle de la barre latérale gauche",
   'panels.unpin': 'Désépingler {name} de la barre latérale',
   'session.new': 'Nouvelle séance',
@@ -81,6 +86,7 @@ export const fr = {
 /** German dictionary, checked against the English keys. */
 export const de = {
   'brand.name': en['brand.name'],
+  'brand.muse': en['brand.muse'],
   'panels.unpinTooltip': 'Von der linken Seitenleiste lösen',
   'panels.unpin': '{name} von der Seitenleiste lösen',
   'session.new': 'Neue Sitzung',
@@ -96,6 +102,7 @@ export const de = {
 /** Russian dictionary, checked against the English keys. */
 export const ru = {
   'brand.name': en['brand.name'],
+  'brand.muse': en['brand.muse'],
   'panels.unpinTooltip': 'Открепить от левой боковой панели',
   'panels.unpin': 'Открепить {name} от боковой панели',
   'session.new': 'Новая сессия',
@@ -111,6 +118,7 @@ export const ru = {
 /** Portuguese dictionary, checked against the English keys. */
 export const pt = {
   'brand.name': en['brand.name'],
+  'brand.muse': en['brand.muse'],
   'panels.unpinTooltip': 'Soltar da barra lateral esquerda',
   'panels.unpin': 'Desafixar {name} da barra lateral',
   'session.new': 'Nova sessão',

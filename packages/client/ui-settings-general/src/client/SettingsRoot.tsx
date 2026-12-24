@@ -152,7 +152,9 @@ export function SettingsRoot(props: SettingsRootComponentProps) {
       : undefined
 
   useEffect(() => {
-    if (onboardingActive) return
+    // A dismissed Muse introduction stays dismissed until this window closes.
+    // Explicit sign-in from Personal space remains available in every Session.
+    if (onboardingActive || document.documentElement.hasAttribute('data-muse')) return
     setCompletedOnboarding(new Set())
   }, [onboardingActive])
 

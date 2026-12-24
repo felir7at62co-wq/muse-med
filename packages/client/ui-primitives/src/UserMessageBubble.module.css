@@ -9,3 +9,10 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+:global([data-muse]) .bubble {
+  border-radius: 18px;
+  background: var(--dsw-alias-muse-selected);
+  color: var(--dsw-alias-muse-emphasis);
+  line-height: 1.65;
+}

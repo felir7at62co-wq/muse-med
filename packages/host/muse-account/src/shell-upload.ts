@@ -115,8 +115,8 @@ interface Refusal { readonly state: 'error'; readonly code: string; readonly gui
 const refusal = (code: string, guidance: string, extra: Record<string, JsonValue> = {}): Refusal => ({ state: 'error', code, guidance, ...extra })
 const isRefusal = (value: object): value is Refusal => 'state' in value && value.state === 'error'
 
-const NOT_CONNECTED = '还没连接剧壳。请用户到 设置 → 连接 → 连接器 → 剧壳 连接。'
-const EXPIRED = '剧壳 token 已过期，已停止上传。请用户到 设置 → 连接 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。'
+const NOT_CONNECTED = '还没连接剧壳。请用户到 网页管理台 → 连接器 → 剧壳 连接。'
+const EXPIRED = '剧壳 token 已过期，已停止上传。请用户到 网页管理台 → 连接器 → 剧壳 重新连接，之后再调一次会接着传。'
 const GUIDANCE: Partial<Record<MuseConnectorFailure, string>> = {
   'sign-in-required': '未登录 Muse 账号或登录已失效。请用户先在设置中登录 Muse。',
   'not-connected': NOT_CONNECTED,

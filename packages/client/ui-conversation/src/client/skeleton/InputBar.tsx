@@ -334,6 +334,7 @@ export const InputBar = memo(function InputBar({
     keepDraftFocus(e, editor)
   }
 
+  const inlineWorkspace = variant === 'hero' && document.documentElement.hasAttribute('data-muse')
   const onCardMouseDown = (e: MouseEvent<HTMLDivElement>): void => {
     if (!editable || editor === null || e.button !== 0 || e.defaultPrevented) return
     const target = e.target
@@ -437,7 +438,7 @@ export const InputBar = memo(function InputBar({
   // (the gate never consults plan mode), so the actionable hint wins.
     : canSteerQueue
       ? t('placeholder.steerQueue')
-      : planActive ? t('placeholder.plan') : t('placeholder.default'))
+      : planActive ? t('placeholder.plan') : t(document.documentElement.hasAttribute('data-muse') ? 'placeholder.muse' : 'placeholder.default'))
 
   return (
     <div className={clsx(css.root, variant === 'hero' && css.hero)}>
@@ -472,7 +473,7 @@ export const InputBar = memo(function InputBar({
         {sessionId !== undefined && (
           <div className={css.overlayAnchor} data-composer-overlay>{renderSlot('conversation.input.overlay', {})}</div>
         )}
-        {accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
+        {!inlineWorkspace && accessory !== undefined && <div className={css.accessory}>{accessory}</div>}
         {renderSlot('conversation.input.attachments', {
           attachments,
           canAcceptDrop,
@@ -531,6 +532,9 @@ export const InputBar = memo(function InputBar({
               hidden
               onChange={onPickFiles}
             />
+            {inlineWorkspace && accessory !== undefined && (
+              <div className={css.workspaceSeat} onClick={(event) => { event.stopPropagation() }}>{accessory}</div>
+            )}
             <div className={css.modes}>
               {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}
               {sessionId === undefined ? null : renderSlot('conversation.input.plan', { locked })}

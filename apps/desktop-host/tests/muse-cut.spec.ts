@@ -118,6 +118,13 @@ async function workspace() {
   return { root, project, card }
 }
 
+it('keeps cut production and existing cuts accessible without the Desktop editor', async () => {
+  const { tools, routes } = await mounted({ cardEnabled: false }, undefined)
+  expect([...tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
+  expect(routes.has('/api/muse-cut/asset')).toBe(false)
+  expect([...routes.keys()]).toEqual(expect.arrayContaining(['/api/muse-cut/versions', '/api/muse-cut/export', '/api/muse-cut/draft']))
+})
+
 it('registers the card, export and version tools and the card routes', async () => {
   const { tools, routes } = await mounted({}, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_card', 'muse_cut_export', 'muse_cut_version'])
@@ -568,7 +575,7 @@ it('exports on request only an episode that was cut in the card, and registers a
   const { root, project } = await workspace()
   const real = await realpath(project)
   const exporting = await mounted({ ffmpegPath: (await fakeFfmpeg(' T.. ass  V->V\n T.. subtitles  V->V\n')).path, ffprobePath: FIXTURE_PROBE }, root)
-  await expect(exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).rejects.toThrow(/还没有在剪辑卡片里保存过/)
+  await expect(exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).rejects.toThrow(/还没有保存过剪辑/)
   await mkdir(cutDirectory(real, 1), { recursive: true })
   await writeFile(cutFilePath(real, 1), JSON.stringify(cutOf(1, join(real, 'e1.mp4'))))
   if (process.platform !== 'win32') expect(await exporting.run('muse_cut_export', { project: 'drama', episode: 1 })).toMatchObject({ output: join(cutDirectory(real, 1), 'ep01-cut.mp4') })

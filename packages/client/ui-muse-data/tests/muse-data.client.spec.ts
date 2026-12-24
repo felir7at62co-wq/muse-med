@@ -1,12 +1,11 @@
 // @vitest-environment jsdom
-/** The workspace tab, the Bot drawer's data tab and the rank card mount and unmount with the plugin. */
+/** The workspace, data sources and read-only connector summary mount and unmount with the plugin. */
 import { Context } from '@deepseek-ai/cordis'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { SidebarRightTabRegistry } from '@deepseek-ai/dsh-client-ui-sidebar-right/src/client/tab-registry.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { expect, it, onTestFinished, vi } from 'vitest'
-import type { ConnectorCardInjected } from '../src/client/ConnectorCard.tsx'
 import * as museData from '../src/client/index.ts'
 
 it('opens and removes the workspace tab with the plugin', async () => {
@@ -42,7 +41,7 @@ it('opens and removes the workspace tab with the plugin', async () => {
   expect(slots.entries('sidebar.right.pane.tab')).toHaveLength(0)
 })
 
-it('fills the Bot drawer\'s data slot and the rank card slots once the account Remote and the resource registry arrive', async () => {
+it('keeps the data sources accessible without installing any business card', async () => {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await ctx.plugin(SlotRegistry).await()
@@ -56,6 +55,7 @@ it('fills the Bot drawer\'s data slot and the rank card slots once the account R
   const active = ctx.plugin(museData)
   await active.await()
   expect(slots.entries('bot.drawer.data')).toHaveLength(0)
+  expect(slots.entries('tool.call.toolview').map(entry => entry.options.key)).toEqual(['muse_connector_token'])
   type Entry = { protocol: string; open: (address: string, options: { signal: AbortSignal }) => AsyncIterable<string> }
   const register = vi.fn((_entry: Entry) => () => {})
   const api = {
@@ -110,17 +110,8 @@ it('fills the Bot drawer\'s data slot and the rank card slots once the account R
   expect(api.dataRush).toHaveBeenCalledWith('hongguo:1')
   await expect(rush('hongguo:2')).rejects.toThrow('refused')
   const slotKeys = (['bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name).map(entry => entry.options.key))
-  expect(slotKeys).toEqual([['data_station_rank', 'muse_connector_token'], ['data_station_rank', 'muse_connector_token']])
-  const cards = (['bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name)[0])
-  expect(cards.map(card => Object.keys(card!.inject!().hooks as object))).toEqual([['accountEpoch'], ['accountEpoch']])
-  for (const name of ['bot.tool.card', 'tool.call.toolview'] as const) {
-    // A session-scope registration's inject receives the displayed Session.
-    const save = slots.entries(name)[1]!.inject!('session-1' as never).save as ConnectorCardInjected['save']
-    expect(await save('call-1', 'fake-token-0000-1234', undefined)).toEqual({ status: 'saved', card: { connector: 'nexus', status: 'ready' } })
-    expect(await save('call-2', 'fake-token-0000-1234', 7)).toBeUndefined()
-  }
-  const saved = ['session-1', 'call-1', 'fake-token-0000-1234', undefined], lost = ['session-1', 'call-2', 'fake-token-0000-1234', 7]
-  expect(api.connectorCardSave.mock.calls).toEqual([saved, lost, saved, lost])
+  expect(slotKeys).toEqual([[], ['muse_connector_token']])
+  expect(api.connectorCardSave).not.toHaveBeenCalled()
   await active.dispose()
   expect((['bot.drawer.data', 'bot.tool.card', 'tool.call.toolview'] as const).map(name => slots.entries(name).length)).toEqual([0, 0, 0])
 })

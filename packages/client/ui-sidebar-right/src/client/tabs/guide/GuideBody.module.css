@@ -126,3 +126,6 @@
 .moreAnchor .entry[aria-expanded='true'] { background: var(--dsw-alias-interactive-bg-hover); }
 
 .moreMenu { width: max-content; max-width: min(480px, calc(100vw - 24px)); }
+
+:global([data-muse]) .entryIcon { filter: grayscale(1); }
+:global([data-muse]) .entry { border-radius: 13px; }

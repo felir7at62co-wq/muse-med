@@ -6,6 +6,7 @@ export const zh = {
   onboardingDescription: '使用飞书登录后即可使用 MUSE 网页版模型和语音服务。也可以在模型设置中添加自己的模型。',
   onboardingLater: '稍后登录',
   nav: 'MUSE',
+  space: '个人空间',
   feedback: '意见反馈',
   title: 'MUSE',
   description: '使用飞书官方页面授权登录 MUSE',
@@ -268,6 +269,7 @@ export const en = {
   onboardingDescription: 'Sign in with Feishu to use MUSE web models and speech services. You can also add your own models in Settings.',
   onboardingLater: 'Sign in later',
   nav: 'MUSE',
+  space: 'Personal space',
   feedback: 'Feedback',
   title: 'MUSE',
   description: 'Sign in to MUSE on the official Feishu page.',
@@ -327,6 +329,7 @@ export const en = {
 
 /** Japanese interface copy. */
 export const ja = {
+  space: '個人スペース',
   ...detailsCopy,
   developmentDescription: '開発サイトでログインし、このデバイスを確認してください。',
   developmentSignIn: '開発サイトにログイン',
@@ -390,6 +393,7 @@ export const ja = {
 
 /** Spanish interface copy. */
 export const es = {
+  space: 'Espacio personal',
   ...detailsCopy,
   developmentDescription: 'Inicia sesión en el sitio de desarrollo y confirma este dispositivo.',
   developmentSignIn: 'Iniciar sesión en desarrollo',
@@ -453,6 +457,7 @@ export const es = {
 
 /** French interface copy. */
 export const fr = {
+  space: 'Espace personnel',
   ...detailsCopy,
   developmentDescription: 'Connectez-vous au site de développement, puis confirmez cet appareil.',
   developmentSignIn: 'Se connecter au site de développement',
@@ -516,6 +521,7 @@ export const fr = {
 
 /** German interface copy. */
 export const de = {
+  space: 'Persönlicher Bereich',
   ...detailsCopy,
   developmentDescription: 'Melden Sie sich auf der Entwicklungsseite an und bestätigen Sie dieses Gerät.',
   developmentSignIn: 'Auf der Entwicklungsseite anmelden',
@@ -579,6 +585,7 @@ export const de = {
 
 /** Russian interface copy. */
 export const ru = {
+  space: 'Личное пространство',
   ...detailsCopy,
   developmentDescription: 'Войдите на сайт разработки и подтвердите это устройство.',
   developmentSignIn: 'Войти на сайт разработки',
@@ -642,6 +649,7 @@ export const ru = {
 
 /** Portuguese interface copy. */
 export const pt = {
+  space: 'Espaço pessoal',
   ...detailsCopy,
   developmentDescription: 'Inicie sessão no site de desenvolvimento e confirme este dispositivo.',
   developmentSignIn: 'Iniciar sessão no desenvolvimento',

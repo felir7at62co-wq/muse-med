@@ -17,7 +17,7 @@ import remote from '@deepseek-ai/dsh-session-video/remote'
 import { createVideoStore } from './store.ts'
 import { NS, en, zh, ja, es, fr, de, ru, pt } from './locales.ts'
 import { VideoHeader } from './VideoHeader.tsx'
-import { DeliveredVideoCard, GeneratedVideoCards } from './InlineVideoCard.tsx'
+import { DeliveredVideoCard } from './InlineVideoCard.tsx'
 import type { VideoInjected } from './face.ts'
 import { readSessionVideoConfig, SETTINGS_ENTRY } from '../config.ts'
 import { PresentationRuntime } from './presentation-runtime.ts'
@@ -183,9 +183,6 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         child.slots.inject('deliverables.video', () => child.slots.register({
           name: 'deliverables.video', select: () => true, locale: NS, store, inject: injected,
         }, DeliveredVideoCard))
-        child.slots.inject('conversation.chat.turnTail', () => child.slots.register({
-          name: 'conversation.chat.turnTail', id: 'muse-generated-video', locale: NS, store, inject: injected,
-        }, GeneratedVideoCards))
       })
       try { await childScope.await() } catch (error) { await childScope.dispose(); throw error }
       return { dispose: () => childScope.dispose() }
