@@ -60,7 +60,7 @@ function reject(): never { throw new JubianError('CONTRACT_CHANGED') }
  * @param origins - Allowed origins.
  * @returns The parsed URL.
  */
-function parseOrigin(source: string, origins: readonly string[]): URL {
+export function parseMediaOrigin(source: string, origins: readonly string[] = MEDIA_ALLOWED_ORIGINS): URL {
   if (typeof source !== 'string' || source.length > 16384 || !source.isWellFormed()
     || /[\u0000-\u0020\u007f]/.test(source)) reject()
   let url: URL
@@ -111,7 +111,7 @@ export async function downloadMedia(source: string, options: DownloadMediaOption
   if (!Number.isSafeInteger(maximum) || maximum < 1 || maximum > ceiling) reject()
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 300000
     || !Array.isArray(origins) || !origins.length) reject()
-  const url = parseOrigin(source, origins)
+  const url = parseMediaOrigin(source, origins)
   const transport = options.fetch ?? fetch
   const timeout = AbortSignal.timeout(timeoutMs)
   const signal = options.signal === undefined ? timeout : AbortSignal.any([options.signal, timeout])

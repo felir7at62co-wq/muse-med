@@ -15,6 +15,7 @@
  * writes it belongs to the package that consumes it rather than to a generic
  * configuration surface that can write any reference.
  */
+import { readFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { deletionInspectionReason } from './storyboard-delete.ts'
 import { resolveDeletionTaskScanOptions } from './storyboard-delete-tasks.ts'
@@ -26,24 +27,46 @@ import { resolveAssetRegistrationScanOptions } from './asset-register.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type {} from '@deepseek-ai/dsh-subagent'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { readMediaPostprocess } from './mediakit.ts'
+import { captureMediaOutputRoot, MediaDownloadBatch } from './media-batch.ts'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
-import { ProjectSelectionRequired, assertPaidVideoIntent, captureEpisodeContext, compoundRepairScopeFeedback,
-  confirmImplicitVideoTargets, paidVideoIntent,
-  canOfferPreview, preparedVideoRecorder, type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+import { assertProposalExposure } from './request-exposure.ts'
+import { goalProgressNote, goalReadObservationSource } from './goal-progress-note.ts'
+import { goalLocalReadHandoff } from './goal-local-handoff.ts'
+import { orderedCards, uniqueShot, unpositionedEpisodes } from './ordered-cards.ts'
+import { collectionBoardMatch, currentInventoryCount, inventoryFactMismatch, resolveBoard, resolveCollectionMembership } from './board-intent.ts'
+import { neutralVideoAssignment } from './episode-order.ts'
+import { productionRows } from './project-inventory.ts'
+import { ActionRecordError, ProjectSelectionRequired, actionBudget, actionState, assertCompleteEpisode,
+  actionPointer, assertNamedVideoProject, assertPaidVideoIntent, contextPath, matchesTaskRecord,
+  captureEpisodeContext, compoundRepairScopeFeedback, namedSeriesRequiresInventory, needsWholeEpisode, originalObject,
+  confirmImplicitVideoTargets, paidVideoIntent, pendingOperator, recordActionTurn, recordVideoInstruction,
+  sameVideoProjectDirectory, taskCollectionMatch, voiceInputRequired, previewPresentationRequired,
+  canOfferPreview, hasCurrentPreview, hasPreviewGroup, missingActionContext, preparedVideoRecorder, VideoActionsRequired,
+  NamedVideoProjectUnverified, unnumberedNamedSeries, VideoProjectRedirectMismatch,
+  type ConfirmedVideoPreviews, type VideoPaymentTarget } from './video-intent.ts'
+import { withinSelection } from './operator-boundary.ts'
+import { VideoConditionError } from './video-conditions.ts'
+import { MEDIAKIT_UPSCALE_MODEL, readProjectDetail } from '@deepseek-ai/dsh-jubian-api'
 export type { SerialDeliveryEvidence } from './video-intent.ts'
-import type { ContentBlock } from '@deepseek-ai/dsh-llm'
+import { installCoordinatedVideoFence } from './coordinated-video-control.ts'
+export type { CheckCoordinatedVideoOwner, CoordinatedVideoTarget, CoordinatedVideoFence } from './coordinated-video-control.ts'
+import { HarnessError, type ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
-import { JUBIAN_TOKEN_REF, centsOf, configuredJubianClient, JubianError, JubianLedger,
+import type { AskUserQuestionItem } from '@deepseek-ai/dsh-user-questions'
+import { JUBIAN_TOKEN_REF, checkBudget, configuredJubianClient, JubianError, JubianLedger,
   readProjectBudget, reconcileUpscaleBatchCharges, updateEpisodeVideoBudget, updateProjectBudget, updateUpscaleBatchBudget, workspacePipelineToken } from '@deepseek-ai/dsh-jubian'
 import { museVoiceCoordinator } from './voice-coordination.ts'
-import { budgetApproval, budgetCents, episodeVideoBudgetQuestion, JubianBudgets } from './budget.ts'
-import { readUpscaleCharges } from './upscale-orders.ts'
+import { budgetApproval, budgetCents, episodeVideoBudgetQuestion, JubianBudgets, upscaleBudgetReviewInstruction } from './budget.ts'
+import { readUpscaleBudgetProposal, readUpscaleCharges } from './upscale-orders.ts'
+import { recordUpscaleProject, upscaleCheck, upscaleIntent } from './upscale-intent.ts'
 import { assertNewNativeDispatchAllowed, reconcileFencedVideo, reconcileMixedVideoBatch, reconcileRecordedVideo, recordedBudgetEpisode, resolveGenerateMethod, resolvePreviewPath, validateProjectBinding } from './native.ts'
 import { assetMethod, catalogMethod, mediaMethod, resolveImageBatchOptions, resolveStoryboardBatchOptions, storyboardMethod, videoMethod } from './methods.ts'
 import type { ImageMethodOptions, MethodArgs } from './methods.ts'
@@ -64,7 +87,11 @@ import { ASSET_CATEGORIES, resolveNaming } from './naming.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
-import { paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, videoBatchReport } from './native.ts'
+import { checkNativeEpisodeBudget, currentShotVersion, occupiedVideoCards, paymentTarget, readVideoBatchPreviews, resolveVideoBatchOptions, unusedCanvasPlaceholders, videoBatchReport, videoCatalogue } from './native.ts'
+import { checkActionBudget, checkedVideoActions, videoActionArgument, VideoActionRecheck, VideoEstimateRequired,
+  videoOrderContext } from './video-actions.ts'
+import { increasedVideoEstimate, videoEstimate, VideoQuoteMismatch } from './video-quote.ts'
+import { NO_ALTERNATE_VIDEO_SUBMISSION, videoScopeRecovery } from './video-scope-recovery.ts'
 import { JubianToken } from './token.ts'
 import { JubianVideoSelection, assertSavedVideoModel, readSavedVideoModel, unattendedMode } from './video-session.ts'
 export { JubianVideoSelection } from './video-session.ts'
@@ -86,6 +113,7 @@ import type {
 import { resolveWatchConfig, watchArgs, watchJob } from './watch.ts'
 import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
+import { managedVideoReceipt } from './managed-video-receipt.ts'
 import { GenerationSessionBindings, GenerationWorkspaceBusy, captureGenerationBinding, containsGenerationPath } from './generation-binding.ts'
 import type { GenerationSessionBinding, GenerationWorkspaceIdentity } from './generation-binding.ts'
 import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
@@ -407,6 +435,32 @@ const ARGS = {
 /** One canonical value, as the tool registry requires it to be losslessly JSON. */
 type ToolValue = Record<string, JsonValue>
 
+function batchFeedback(receipt: ToolValue): ToolValue {
+  if (!Array.isArray(receipt.results) || (!receipt.waiting_for_voice_reference && !receipt.reconcile_required)) return receipt
+  const waiting: number[] = []
+  const unrecorded: number[] = []
+  const results = receipt.results.map((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)
+      || item.put_sent !== false || typeof item.storyboard_id !== 'number') return item
+    if (item.status === 'waiting_for_voice_reference') waiting.push(item.storyboard_id)
+    if (item.status !== 'reconcile_required' || item.recorded !== false) return item
+    unrecorded.push(item.storyboard_id)
+    return { ...item, next: '本次未发。先核对项目原单、当前委托、原预览和报价，不据此拆单或补发。' }
+  })
+  if (!waiting.length && !unrecorded.length) return receipt
+  let next = ''
+  if (waiting.length) next += `分镜卡 ${waiting.join('、')} 等待声线，本次未发。按 waiting_speakers 核对角色、时期和样本；原任务中未暂停的独立项继续。`
+  if (unrecorded.length) next += `分镜卡 ${unrecorded.join('、')} 本次未发，本机未见原键预约，不代表平台无单。`
+  if (typeof receipt.reconcile_required === 'number' && receipt.reconcile_required > unrecorded.length) {
+    next += '已有记录的待核项用 project_dir 和原键 reconcile_video 只读对账，不重投。'
+  }
+  const { submitted } = receipt
+  if (typeof submitted === 'number' && submitted) {
+    next += `已核实 ${submitted} 个任务号，用 jubian_video subtasks 逐项回读，受理不等于出片。`
+  }
+  return { ...receipt, results, next }
+}
+
 /** One shared output contract: a canonical JSON object rendered as pretty text. */
 const OUTPUT = {
   schema: { type: 'object', additionalProperties: true },
@@ -449,6 +503,7 @@ type GenerationPresentation = {
 
 const storyboardOutput = (generationBindings: WeakMap<object, GenerationPresentation>) => ({
   schema: { type: 'object', additionalProperties: true, properties: {
+    can_submit_here: { type: 'boolean', description: '仅说明当前会话能否作为提交主体，不代表预算或订单已通过。returned_to_parent 仅已回传原预览指针，workspace_required 需回原工作区，均未发单。' },
     verified_free: { type: 'boolean', enum: [true], description: '本次仅免费去字幕请求已核实零价，或原 key 已有已核实的零价凭据；完成状态须另行回读。' },
     existing_video_sources: VIDEO_SOURCES_SCHEMA,
     original_idempotency_key: { type: 'string',
@@ -553,15 +608,29 @@ function guarded<A = MethodArgs>(
 ): (args: unknown) => Promise<ToolValue> {
   return async (args: unknown) => {
     requireArguments(tool, args as { method?: string } & Record<string, unknown>)
-    return await run(args as A) as ToolValue
+    try { return await run(args as A) as ToolValue }
+    catch (error) {
+      if (error instanceof JubianError && error.code === 'JUBIAN_LEDGER_INTEGRITY') {
+        throw new HarnessError(`${error.code}: ${error.message}`, error.code, { cause: error })
+      }
+      throw error
+    }
   }
 }
 
-const PAID_ROUTE_STOP = '暂停受阻项的付费操作，保留已有预览与原键，通过 Muse 工具核对原单或解除阻塞。不得用终端、脚本、浏览器或供应商 API 代交。授权范围内的免费工作可继续。'
+const PAID_ROUTE_STOP = '暂停受阻项的付费操作，保留已有预览与原键，用 Muse 工具只读核对原单。'
+  + NO_ALTERNATE_VIDEO_SUBMISSION + '只继续未被叫停且在原范围内的免费工作。'
+
+function requireJubianFailure(error: unknown, code?: JubianError['code']): JubianError {
+  if (!(error instanceof JubianError) || code !== undefined && error.code !== code) throw error
+  return error
+}
 
 function paidRouteRefusal(error: JubianError): JubianError {
   const detail = error.detail ? `${error.detail} ${PAID_ROUTE_STOP}` : PAID_ROUTE_STOP
-  return new JubianError(error.code, detail, error.responseEvidence)
+  const refusal = new JubianError(error.code, detail, error.responseEvidence)
+  if (error.code === 'INVALID_ARGUMENT' && error.detail) refusal.message = detail
+  return refusal
 }
 
 /** Resolve an existing parent only for the controller's registered live child. */
@@ -571,6 +640,39 @@ function registeredVideoParent(ctx: Context, agent: Agent, owner: Awaited<Return
     || owner.error.details.reason !== 'use subagent delivery for this child session' || header.origin !== 'subagent'
     || ctx.get('agents')?.get(agent.id) !== agent || ctx.get('sessions')?.get(agent.id) !== agent.session) return undefined
   return header.parentSession
+}
+
+const workspaceRequired = { status: 'workspace_required',
+  reason: '未核实主会话的原工作区、目录与模型绑定。请回到原工作区已关联的主会话，核对原单、原预览和当前授权。'
+    + '不要按路径新建或补绑工作区。挂接工作区或询问进度不代表授权。' } as const
+const ownerUnavailable = { status: 'unavailable',
+  reason: '无法核实原生主会话或直属委托关系。保留原预览和原键，请回原主会话只读核对，不要代交。' } as const
+const childPaymentRefusal = '子会话只能免费准备或核对原任务。请把已核实的原单、选片和缺项回传原主会话，不用用户复述，不代为付费。'
+
+async function ordinarySubmissionRoute(ctx: Context, agent: Agent, paths: string[], signal: AbortSignal) {
+  const controller = ctx.get('sessionController')
+  if (!controller || ctx.get('agents')?.get(agent.id) !== agent || ctx.get('sessions')?.get(agent.id) !== agent.session) {
+    return ownerUnavailable
+  }
+  const resolution = await controller.resolveAgent(agent.id)
+  const child = agent.session.header.origin === 'subagent'
+  const owner = child ? ctx.get('subagents')?.rootOf(agent) : agent
+  if (!owner || owner.session.header.origin === 'subagent' || ctx.get('sessions')?.get(owner.id) !== owner.session
+    || (child && registeredVideoParent(ctx, agent, resolution) !== owner.id)) {
+    return ownerUnavailable
+  }
+  const direct = child ? await controller.resolveAgent(owner.id) : resolution
+  if (!('agent' in direct) || direct.agent !== owner) return ownerUnavailable
+  const binding = await captureGenerationBinding(ctx, owner, signal)
+  if (!binding || binding.sessionId !== owner.id) return workspaceRequired
+  if (!child) return
+  if (!sameVideoProjectDirectory(ctx.get('workingDirectory')?.get(agent.session) ?? '', binding.workingDirectory)
+    || !await containsGenerationPath(binding.workspacePath, binding.workingDirectory)
+    || !(await Promise.all(paths.map(path => containsGenerationPath(binding.workingDirectory, path)))).every(Boolean)) {
+    return ownerUnavailable
+  }
+  return { status: 'handoff_required',
+    reason: '制作范围匹配，但仅原主会话可发单。用原路径和原键调用提交工具只会回传预览指针，不代为付费。' } as const
 }
 
 const QA_READ_METHODS = {
@@ -683,6 +785,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     throw new TypeError('historicalVideoSourceVerification must be a boolean')
   }
   const historicalVideoSourceVerification = config.historicalVideoSourceVerification === true
+  const mediaDownloads = historicalVideoSourceVerification ? undefined : new MediaDownloadBatch()
   const verifiedVoices = historicalVideoSourceVerification && /^[1-9]\d*$/u.test(process.env.MUSE_GENERATED_VOICE_PROJECT_ID ?? '')
   const historicalVideoSources = new WeakMap<object, readonly HistoricalVideoSourceEvidence[]>()
   if (historicalVideoSourceVerification) ctx.inject(['sessionProjections'], async (scope) => {
@@ -691,36 +794,275 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     scope.effect(() => scope.provide('jubianHistoricalVideoSource', verify))
   })
   const proposedVideoTurns = new WeakMap<Agent['session'], string>()
+  const proposedUpscaleBudgetTurns = new WeakMap<Agent['session'], string>()
+  const boardChecks = new WeakMap<Agent['session'], Map<string, number>>()
   const retakeTurns = new WeakMap<Agent['session'], string>()
   const intentHandles = new Set<ProjectionHandle<ReturnType<typeof paidVideoIntent.stateSchema.parse>>>()
   const operatorIntent = () => intentHandles.values().next().value
+  const upscaleHandles = new Set<ProjectionHandle<ReturnType<typeof upscaleIntent.stateSchema.parse>>>()
+  const assignments = new WeakMap<Agent['session'], { owner: Agent; instruction: string; task: string; neutral: boolean }>()
   if (config.requireVideoIntent) ctx.inject(['sessionProjections'], async (scope) => {
     const handle = await scope.sessionProjections.register(paidVideoIntent)
+    const upscale = await scope.sessionProjections.register(upscaleIntent)
+    await installCoordinatedVideoFence(scope)
     scope.fiber.assertActive()
+    scope.on('subagent/assigned', (info) => {
+      const child = scope.get('agents')?.get(info.id)
+      const owner = scope.get('agents')?.get(info.parentSessionId)
+      if (!child || !owner || info.promptParts !== 1 || owner.session.header.origin === 'subagent') return
+      const state = actionState(handle.stateOf(owner.session))
+      const assigned = !state.grant && !state.interrupted && state.board?.mode === 'execute'
+        && state.board.source === state.messageId && state.grantId === state.messageId
+      if (!state.messageId || pendingOperator(owner) || !assigned && (state.grant?.kind !== 'episodes' || state.grant.serialDelivery)) return
+      assignments.set(child.session, { owner, instruction: state.messageId, task: info.messageId, neutral: false })
+    })
     scope.on('session/event', (session, event) => {
+      if (event.type === 'working-directory/change') {
+        const current = handle.stateOf(session)
+        recordVideoInstruction(ledger.root, session.id, current)
+        recordActionTurn(ledger.root, session.id, current)
+        return
+      }
       if (event.type !== 'user/message' || event.data.source.kind !== 'user') return
-      const current = handle.stateOf(session)
-      if (current.messageId === event.data.id) captureEpisodeContext(ledger.root, session.id, current,
-        scope.get('workspaceRegistry')?.list().map(workspace => workspace.path))
+      const current = actionState(handle.stateOf(session))
+      if (!('principal' in event.data.source)) {
+        recordUpscaleProject(ledger.root, session.id, upscale.stateOf(session), event.data.id, current)
+      }
+      const assignment = assignments.get(session)
+      if (assignment) {
+        const prompt = event.data.content[0]
+        if (event.data.id === assignment.task && prompt?.type === 'text' && neutralVideoAssignment(prompt.text)) {
+          assignment.neutral = true
+        } else assignments.delete(session)
+      }
+      if (current.messageId !== event.data.id) return
+      recordVideoInstruction(ledger.root, session.id, current)
+      recordActionTurn(ledger.root, session.id, current)
+      const [request, other] = event.data.content
+      const instruction = !('principal' in event.data.source) && session.header.origin !== 'subagent'
+        && !other && request?.type === 'text' ? request.text : undefined
+      captureEpisodeContext(ledger.root, session.id, current,
+        scope.get('workspaceRegistry')?.list().map(workspace => workspace.path), instruction)
     })
     scope.effect(() => {
       intentHandles.add(handle)
-      return () => { intentHandles.delete(handle) }
+      upscaleHandles.add(upscale)
+      return () => {
+        intentHandles.delete(handle)
+        upscaleHandles.delete(upscale)
+      }
     })
   })
-  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews,
-    chooseProject?: (labels: string[]) => Promise<string | undefined>) => config.requireVideoIntent
-    ? async (target: VideoPaymentTarget) => {
-      try {
-        return await assertPaidVideoIntent(ctx, operatorIntent(), agent, target, ledger.root, confirmed, true, signal, chooseProject)
-      } catch (error) {
-        if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
-          throw paidRouteRefusal(error)
+  type CheckedPlan = Awaited<ReturnType<typeof checkedVideoActions>>
+  const projectTitleReader = (signal: AbortSignal) => {
+    const projectTitles = new Map<number, Promise<string | undefined>>()
+    return (scriptId: number) => {
+      const title = projectTitles.get(scriptId) ?? (async () => {
+        try {
+          const result = await client.request({ method: 'GET', path: `/aigc/script/${scriptId}`, signal })
+          const project = readProjectDetail(result.data)
+          return project.script_id === scriptId ? project.name ?? undefined : undefined
+        } catch {
+          signal.throwIfAborted()
+          return undefined
         }
-        throw error
+      })()
+      projectTitles.set(scriptId, title)
+      return title
+    }
+  }
+  const resolveTargets = (agent: Agent | undefined, signal: AbortSignal, plan?: CheckedPlan,
+    readProjectTitle = projectTitleReader(signal)) => {
+    const snapshot = agent && operatorIntent()?.stateOf(agent.session)
+    const state = plan && snapshot ? actionState(snapshot, plan.match) : snapshot
+    const grant = state?.grant
+    const sequence = state?.conditions?.order && plan?.selected.map(({ preview, preview_path }) =>
+      ({ id: preview.storyboardId, episode: paymentTarget(preview_path, preview).episode }))
+    const placeholders = plan?.match?.placeholders && new Set(plan.match.placeholders.map(card => card.id))
+    const inventory = new Map<number, Promise<Record<string, unknown>[]>>()
+    if (plan?.rows) inventory.set(plan.actions.script_id, Promise.resolve(plan.rows))
+    const boardRows = (scriptId: number) => {
+      const rows = inventory.get(scriptId) ?? productionRows(client, scriptId, 'storyboard',
+        videoSources.pageSize, videoSources.pageLimit, signal)
+      inventory.set(scriptId, rows)
+      return rows
+    }
+    const inspected = new Map<string, Promise<boolean>>()
+    const previewGroups = new Map<string, Promise<boolean>>()
+    let groupReservation: VideoPaymentTarget['reservation']
+    let counted: Map<number, number> | undefined
+    return async (target: VideoPaymentTarget): Promise<VideoPaymentTarget> => {
+      const subject = plan && target.storyboardId && plan.actions.target_refs?.[plan.actions.include.indexOf(target.storyboardId)]
+      const row = subject && state?.boundary?.source === state?.messageId
+        ? state?.boundary?.slices[subject - 1] : undefined
+      const shot = row?.unit === 'shot' ? row.include : typeof state?.clarify === 'object' && state.clarify.shot
+      if (plan && state?.messageId) {
+        const selected = plan.selected.find(card => card.idempotency_key === target.key
+          && card.preview.storyboardId === target.storyboardId && card.preview.scriptId === target.scriptId)
+        if (!selected || plan.actions.target_refs && row?.episode !== target.episode) {
+          throw new JubianError('INVALID_ARGUMENT', '当前预览不属于已核实操作。保留原键，重新核对。')
+        }
+        if (grant?.kind === 'episodes' && (grant.actionOnly || grant.missingOnly)
+          && (!agent || !await hasCurrentPreview(ledger.root, agent.id, target, plan.object && state.messageId))) {
+          throw new JubianError('INVALID_ARGUMENT', '没有当前会话同卡同版的原生预览回执。先查原单，无单再免费准备该卡。')
+        }
+        const referenced = state.boundaryPreviewGroup
+        if (target.reservation !== groupReservation) {
+          if (target.reservation) groupReservation = target.reservation
+          if (referenced) inventory.delete(target.scriptId)
+          previewGroups.clear()
+          inspected.clear()
+        }
+        const boundaryMatch = !plan.match && referenced && agent && await resolveProductionBoard({ source: state.messageId,
+          mode: 'execute', terms: { missing: false, project: target.scriptId, priorRound: referenced.round }, originalPreviewGroup: true,
+          ...(referenced.choice ? { choice: referenced.choice } : {}),
+          ...(referenced.directPreviewGroup ? { directPreviewGroup: true } : {}),
+          ...(referenced.reviewPaths ? { reviewPaths: referenced.reviewPaths } : {}),
+          objects: { counts: Array.isArray(referenced.selection) ? referenced.selection : [],
+            points: referenced.slices.flatMap(slice => [
+              { unit: 'episode' as const, values: [slice.episode], negative: false,
+                ...(slice.unit === 'episode' ? { whole: true as const } : {}) },
+              ...(slice.unit !== 'episode' && slice.include.length ? [{ unit: slice.unit, values: slice.include, negative: false }] : []),
+              ...(slice.exclude.length ? [{ unit: slice.unit, values: slice.exclude, negative: true }] : []),
+            ]) } }, agent.id, target.scriptId, await boardRows(target.scriptId), signal)
+        if (referenced && !plan.match && (!boundaryMatch || !target.storyboardId
+          || !boundaryMatch.receiptCards?.includes(target.storyboardId))) {
+          throw new JubianError('INVALID_ARGUMENT', '原预览组无法与当前完整卡清单及原键对应。先免费核对原单和整组原件，不拆批。')
+        }
+        const match = plan.match ?? (boundaryMatch || undefined)
+        if (match?.receiptCards || match?.reviewPaths) {
+          const prepared = boundaryMatch && referenced.selection === 'prepared'
+            ? { slices: referenced.slices, targets: plan.selected.map(item => item.preview.storyboardId) } : undefined
+          const verified = previewGroups.get(target.projectDir) ?? (async () => hasPreviewGroup(ledger.root, match, target.projectDir, {
+            rows: await boardRows(target.scriptId),
+            current: (member) => {
+              const current = inspected.get(member.key) ?? currentShotVersion(client, member, plan.checkQuote)
+              inspected.set(member.key, current)
+              return current
+            },
+            ...(prepared ? { prepared } : {}),
+          }))()
+          previewGroups.set(target.projectDir, verified)
+          if (!await verified) throw new JubianError('INVALID_ARGUMENT',
+            match.reviewPaths ? previewPresentationRequired
+              : '指定数量的预览缺少同轮、同项目的有效回执。请核对原单和整组选卡，不能拆批或更换预览键试投。')
+        }
+        const ordered = state.conditions?.order?.kind === 'board'
+        if ((state.boundary?.choiceRound || plan.match || plan.object || ordered) && row) {
+          const collection = plan.match?.collection
+          const member = collection?.find(group => group.episode === row.episode)
+          const cards = collection ? undefined : orderedCards(await boardRows(target.scriptId), target.scriptId, row.episode,
+            plan.match || plan.object || ordered ? target.providerEpisodeId ?? null : undefined, placeholders)
+          const covered = collection
+            ? !!member && member.episodeId === target.providerEpisodeId && !!target.storyboardId
+              && member.labels[target.storyboardId] === selected.preview.payload.storyboardName
+            : target.storyboardId !== undefined && cards?.includes(target.storyboardId)
+          if (!covered) {
+            throw new JubianError('INVALID_ARGUMENT', '无法将上轮选择对应到本集唯一在用卡。请先核对本项目的卡片与版本。')
+          }
+          const matches = inspected.get(selected.idempotency_key)
+            ?? currentShotVersion(client, target, plan.checkQuote, plan.object?.inspected)
+          inspected.set(selected.idempotency_key, matches)
+          if (!await matches) throw new JubianError('INVALID_ARGUMENT', '选择后分镜已变化。先查原单和当前版本，不能按旧预览重发。')
+          if (ordered && cards) target = { ...target, orderedCards: cards }
+        }
+        if (grant?.kind === 'prepared' && grant.presented && !await currentShotVersion(client, target)) {
+          throw new JubianError('INVALID_ARGUMENT', previewPresentationRequired)
+        }
+        if (state.boundary?.inventoryCount) {
+          if (!counted) {
+            const rows = await boardRows(target.scriptId)
+            const owners = new Map<number, number>()
+            for (const { episode } of state.boundary.slices) {
+              const cards = orderedCards(rows, target.scriptId, episode)
+              if (!cards) throw new JubianError('INVALID_ARGUMENT', '无法核实指定集的完整卡数。请先回读本集清单，核对集归属和采用版本。')
+              for (const id of cards) owners.set(id, episode)
+            }
+            counted = owners
+          }
+          if (counted.size !== state.boundary.inventoryCount || counted.get(selected.preview.storyboardId) !== target.episode) {
+            throw new JubianError('INVALID_ARGUMENT', '当前卡片清单与指定集或总数不符。请核对完整清单，不要拆批或重新下单。')
+          }
+        }
+        if (state.boundary?.selectedModel || unnumberedNamedSeries(state)) {
+          const choice = agent && ctx.get('jubianVideoSelection')?.selectionFor(agent.session)
+          if (!choice || choice.modelId !== target.model?.modelId || choice.resolution !== target.model.resolution) {
+            throw new JubianError('INVALID_ARGUMENT', '请核对会话所选模型与预览规格。先查原单，无单才按当前选择免费重建预览。')
+          }
+        }
+        const scriptId = target.scriptId
+        target = {
+          ...target,
+          checkedAction: {
+            source: state.messageId,
+            operation: plan.actions.operation,
+            match: plan.match,
+            ...(plan.object ? { object: plan.object } : {}),
+            ...(state.trialOrigin && plan.rows ? { trial: { ledger, rows: plan.rows,
+              current: (prior: VideoPaymentTarget) => currentShotVersion(client, prior) } } : {}),
+            ...(sequence ? { sequence } : {}),
+          },
+          readProjectTitle: () => readProjectTitle(scriptId),
+        }
+      }
+      if (plan && shot && target.shotLabel === undefined && grant?.kind === 'episodes' && (row || target.episode === grant.first)) {
+        const marker = uniqueShot(await boardRows(target.scriptId), target, shot)
+        if (!marker) throw new JubianError('INVALID_ARGUMENT',
+          '镜号与分包是不同编号。请核对本集清单、镜头结构和采用版本；仍有多张匹配时只澄清目标卡，不要改用包号试投。')
+        target = { ...target, shotLabel: marker, singleShot: target.shotMarkers?.length === 1 }
+      }
+      const candidate = target.shotLabel ?? target.pack
+      if (agent && shot && target.key && grant?.kind === 'episodes' && !grant.currentEpisodeCap && (row || grant.first === target.episode)
+        && candidate && shot.includes(candidate) && target.shotMarkers?.includes(candidate) && target.retryId === undefined) {
+        if (!await hasCurrentPreview(ledger.root, agent.id, target)) {
+          throw new JubianError('INVALID_ARGUMENT', '缺少该卡的当前预览回执，请先查原单，无单再免费准备这张卡，不能按镜号猜包号。')
+        }
+        signal.throwIfAborted()
+        const matches = inspected.get(target.key) ?? currentShotVersion(client, target)
+        inspected.set(target.key, matches)
+        if (!await matches) throw new JubianError('INVALID_ARGUMENT', '分镜卡版本已更新，请先回读当前卡与原单，不得按旧预览重拍。')
+        return { ...target, shotProof: target.singleShot ? 'single' : 'candidate' }
+      }
+      if (grant?.kind !== 'episodes' || !target.episode || !row && (grant.first !== grant.last || target.episode !== grant.first)
+        || !grant.ordinal && !grant.currentEpisodeCap && !(grant.maxCents && state && needsWholeEpisode(state))
+          && row?.unit !== 'ordinal' && row?.unit !== 'position') return target
+      const cards = orderedCards(await boardRows(target.scriptId), target.scriptId, target.episode,
+        grant.currentEpisodeCap ? target.providerEpisodeId ?? null : undefined, placeholders)
+      if (!cards) throw new JubianError('INVALID_ARGUMENT', '无法确认第' + String(target.episode)
+        + '集卡片的唯一顺序。请先回读本集列表，核对项目、集归属、卡名、排序和采用版本。不要按包号猜。')
+      if (row?.unit === 'position' && row.include.length > cards.length) {
+        throw new JubianError('INVALID_ARGUMENT', '当前集卡数不足以对应指定位置。请先核对本集清单和顺序。')
+      }
+      if (row?.unit === 'position' && (row.include.includes(2) || row.exclude.includes(2)) && cards.length % 2 === 0) {
+        throw new JubianError('INVALID_ARGUMENT', '当前集有两个居中的分镜卡。请先核对顺序，只澄清中间要用的那一张。')
+      }
+      return { ...target, orderedCards: cards }
+    }
+  }
+  const videoIntentFor = (signal: AbortSignal, agent?: Agent, confirmed?: ConfirmedVideoPreviews,
+    chooseProject?: (labels: string[]) => Promise<string | undefined>, plan?: CheckedPlan) => {
+    if (!config.requireVideoIntent) return
+    const message = agent && operatorIntent()?.stateOf(agent.session).messageId
+    const resolve = resolveTargets(agent, signal, plan)
+    let checkedReservation: VideoPaymentTarget['reservation']
+    return async (target: VideoPaymentTarget) => {
+      try {
+        const verified = await resolve(target)
+        const latest = agent && operatorIntent()?.stateOf(agent.session)
+        if (plan && agent && latest && latest.messageId === message && target.reservation && target.reservation !== checkedReservation) {
+          const scope = actionBudget(actionState(latest, plan.match), ledger.root, agent.id)
+          if (scope) await checkActionBudget(ledger, scope, plan, target.reservation)
+          checkedReservation = target.reservation
+        }
+        if (agent && operatorIntent()?.stateOf(agent.session).messageId !== message) {
+          throw new JubianError('INVALID_ARGUMENT', '制作指令已更新，请按最新范围重新核对原单和原预览。')
+        }
+        return await assertPaidVideoIntent(ctx, operatorIntent(), agent, verified, ledger.root, confirmed, true, signal, chooseProject)
+      } catch (error) {
+        throw paidRouteRefusal(requireJubianFailure(error, 'INVALID_ARGUMENT'))
       }
     }
-    : undefined
+  }
   const generationBindings = new WeakMap<object, GenerationPresentation>()
   const generationSessionBindings = new GenerationSessionBindings(ctx)
   ctx.provide('jubianGenerationSessionBindings', generationSessionBindings)
@@ -806,6 +1148,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         return (item as NonNullable<typeof item>).preview.scriptId
       } catch { return undefined }
     }) })
+  const orderContext = videoOrderContext(join(ledger.root, 'video-order-context'))
+  if (config.requireVideoIntent) ctx.on('credentials/reference-updated', (ref) => {
+    if (ref === JUBIAN_TOKEN_REF) {
+      void orderContext.invalidate().catch(() => { ctx.logger.warn('Unable to persist the video order context change') })
+    }
+  })
+  const resolveProductionBoard = async (board: Parameters<typeof resolveBoard>[0], owner: string, script: number,
+    rows: Parameters<typeof resolveBoard>[3], signal: AbortSignal) => {
+    const match = resolveBoard(board, owner, script, rows)
+    if (!match?.placeholders) return match
+    try {
+      if (await unusedCanvasPlaceholders(client, ledger, script, match.placeholders, signal, videoBatch.concurrency)) return match
+    } catch (error) {
+      signal.throwIfAborted()
+      requireJubianFailure(error)
+    }
+  }
   const qaCharacterReferenceStore = await openCharacterReferenceQaAuthorizationStore({
     ...(config.characterReferenceQaAuthorizationDataRoot === undefined
       ? {} : { dataRoot: config.characterReferenceQaAuthorizationDataRoot }),
@@ -873,7 +1232,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         : 'Update only: user-approved total budget in yuan, at most two decimal places; this is not an increment.' },
       expected_revision: { type: 'string', description: 'Update only: exact revision returned by read. Stale writes do not change the authorization.' },
       batch_id: { type: 'string', description: 'Stable project-local identifier for update_upscale_batch.' },
-      source_task_ids: { type: 'array', items: { type: 'integer' }, description: 'Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling.' },
+      source_task_ids: { type: 'array', items: { type: 'integer' }, description: 'Original video task IDs resolved from selected sources. Muse shows the verified episodes, packages, quote and ceiling when confirmation is needed.' },
       ...(config.episodeVideoBudget === true ? { episode_ids: { type: 'array' as const, items: { type: 'integer' as const },
         description: 'update_episode_video only: Exact Jubian episode IDs. The stated CNY ceiling applies separately to each episode. The Host asks the user to confirm.' } } : {}),
     },
@@ -898,15 +1257,30 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         ? resolve(cwd).toLowerCase() === binding.project_root.toLowerCase() : resolve(cwd) === binding.project_root)
       if (args.action === 'update_episode_video') {
         const episodeIds = args.episode_ids
-        const questions = ctx.get('userQuestions')
-        if (config.episodeVideoBudget !== true || !sessionProject || !episodeIds || !questions
-          || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) {
-          throw new Error('Episode video budgeting needs the original bound Muse session and a live human approval.')
-        }
-        const question = await episodeVideoBudgetQuestion(client, args.script_id, episodeIds, cents, exec.signal)
+        const approvalError = 'Episode video budgeting needs the original bound Muse session and a live human approval.'
+        if (config.episodeVideoBudget !== true || !sessionProject || !episodeIds) throw new Error(approvalError)
         const before = await readProjectBudget(ledger, args.script_id)
-        if (episodeIds.every(id => before.episode_video_limits_cents?.[String(id)] === cents)) return { ...before }
-        if (before.revision !== args.expected_revision) throw new Error('Budget revision changed; read it again before requesting approval.')
+        const revisionError = 'Budget revision changed; read it again before requesting approval.'
+        if (episodeIds.every(id => before.episode_video_limits_cents?.[String(id)] === cents)) {
+          await episodeVideoBudgetQuestion(client, args.script_id, episodeIds, cents, exec.signal)
+          const rebound = await validateProjectBinding(args.project_dir, args.script_id)
+          const latest = await readProjectBudget(ledger, args.script_id)
+          exec.signal.throwIfAborted()
+          if (latest.revision !== before.revision) throw new Error(revisionError)
+          const currentIntent = operatorIntent()?.stateOf(exec.agent.session)
+          const currentDirectory = ctx.get('workingDirectory')?.get(exec.agent.session) ?? cwd
+          if (!sameVideoProjectDirectory(rebound.project_root, binding.project_root)
+            || !sameVideoProjectDirectory(currentDirectory, binding.project_root)
+            || pendingOperator(exec.agent) || currentIntent?.interrupted || currentIntent?.scopeNote?.kind === 'paused') {
+            throw new Error('The bound project or current session changed. Read the existing episode allowance in the original session.')
+          }
+          return { ...latest, status: 'unchanged', budget_updated: false }
+        }
+        if (before.revision !== args.expected_revision) throw new Error(revisionError)
+        const questions = ctx.get('userQuestions')
+        if (!questions || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) throw new Error(approvalError)
+        const question = await episodeVideoBudgetQuestion(client, args.script_id, episodeIds, cents, exec.signal)
+        if ((await readProjectBudget(ledger, args.script_id)).revision !== before.revision) throw new Error(revisionError)
         const answer = await questions.ask({ questions: [question], agent: exec.agent, signal: exec.signal })
         if (answer.answers.length !== 1 || answer.answers[0]?.id !== question.id
           || answer.answers[0].selected.length !== 1 || answer.answers[0].selected[0] !== '同意' || answer.answers[0].custom !== undefined) {
@@ -921,12 +1295,76 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       }
       const messages = exec.agent.session.deriveMessages()
       if (args.action === 'update_upscale_batch') {
-        if (!args.batch_id || !args.source_task_ids?.length) throw new Error('An upscale allowance requires a batch_id and original source_task_ids.')
-        const authorization = budgetApproval(messages, exec.agent.session.id, args.script_id, cents, sessionProject, args.source_task_ids)
+        const sourceIds = args.source_task_ids
+        if (!args.batch_id || !sourceIds?.length) throw new Error('An upscale allowance requires a batch_id and original source_task_ids.')
+        const { agent } = exec
+        if (agent.session.header.origin === 'subagent' && !unattendedMode(ctx)) {
+          return { status: 'handoff_required', submitted: false, budget_updated: false,
+            next: '请把已有选片和原单证据回传原主会话。在主会话核对最新意图、选片和高清额度。子会话的建议不代替用户决定，无需用户复述。' }
+        }
+        let authorization: ReturnType<typeof budgetApproval>
+        let charges: Awaited<ReturnType<typeof readUpscaleCharges>> | undefined
+        try {
+          authorization = budgetApproval(messages, agent.session.id, args.script_id, cents, sessionProject, sourceIds)
+        } catch (error) {
+          const refusal = requireJubianFailure(error, 'INVALID_ARGUMENT')
+          const questions = ctx.get('userQuestions')
+          const instruction = upscaleBudgetReviewInstruction(messages, args.script_id, cents)
+          const current = () => !pendingOperator(agent)
+            && sameVideoProjectDirectory(ctx.get('workingDirectory')?.get(agent.session) ?? cwd ?? '', binding.project_root)
+            && upscaleBudgetReviewInstruction(agent.session.deriveMessages(), args.script_id, cents) === instruction
+            && operatorIntent()?.stateOf(agent.session).scopeNote?.kind !== 'paused'
+          if (!sessionProject || agent.session.header.origin === 'subagent' || !instruction || !current() || !questions
+            || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })) throw refusal
+          const before = await readProjectBudget(ledger, args.script_id)
+          if (before.upscale_batches?.some(batch => batch.batch_id === args.batch_id && budgetCents(batch.limit_cny) === cents
+            && batch.source_task_ids.length === sourceIds.length && batch.source_task_ids.every(id => sourceIds.includes(id)))) {
+            return { ...before }
+          }
+          if (proposedUpscaleBudgetTurns.get(agent.session) === instruction) {
+            throw new JubianError('INVALID_ARGUMENT', '这次高清额度已展示过确认。保留原选片和原单，不重复询问或登记。')
+          }
+          if (before.revision !== args.expected_revision) throw new Error('高清额度版本已变化，先只读核对原选片和预算。')
+          const proposal = await readUpscaleBudgetProposal(client, args.script_id, sourceIds, exec.signal)
+          if (proposal.status === 'existing_order') {
+            return { status: 'existing_order', submitted: false, budget_updated: false,
+              orders: proposal.charges.map(charge => ({ ...charge })),
+              next: '这组选片已有高清原单。先核对原单状态，只为另行明确选定的未处理分包核对额度。' }
+          }
+          const quoted = proposal.sources.reduce((sum, source) => sum + budgetCents(source.quote_cny), 0)
+          if (!Number.isSafeInteger(quoted) || quoted > cents) {
+            throw new JubianError('BUDGET_EXCEEDED', '本批高清实时报价超过拟定额度，未登记、未下单。保留原选片，核对费用，不自动加额。')
+          }
+          exec.signal.throwIfAborted()
+          if (!current() || proposedUpscaleBudgetTurns.get(agent.session) === instruction) {
+            throw new JubianError('INVALID_ARGUMENT', '用户指令已变更或已有本轮确认。未登记高清额度。')
+          }
+          proposedUpscaleBudgetTurns.set(agent.session, instruction)
+          const scope = proposal.sources.map(source => `第${source.episode}集第${source.pack}包（${source.quote_cny} 元）`).join('、')
+          const question = { id: 'jubian-hd-selection', header: '确认高清专项额度',
+            question: `项目 ${args.script_id} 的剧变云端 1080p 选片：${scope}。合计预估 ${(quoted / 100).toFixed(2)} 元，额度上限 ${(cents / 100).toFixed(2)} 元。`,
+            detail: '同意后只登记这组选片的额度，不下单。',
+            options: [{ label: '同意这组选片和额度' }, { label: '保留，不登记' }],
+            intent: { kind: 'approval', approve: '同意这组选片和额度', reject: '保留，不登记' } } satisfies AskUserQuestionItem
+          const answer = await questions.ask({ questions: [question], agent, signal: exec.signal })
+          if (answer.answers.length !== 1 || answer.answers[0]?.id !== question.id
+            || answer.answers[0].selected.length !== 1 || answer.answers[0].selected[0] !== question.intent.approve
+            || answer.answers[0].custom !== undefined) {
+            throw new JubianError('INVALID_ARGUMENT', '未批准这组选片的高清额度。保留现状，无需再确认，本次未下单。')
+          }
+          const final = await readUpscaleBudgetProposal(client, args.script_id, sourceIds, exec.signal)
+          const rebound = await validateProjectBinding(args.project_dir, args.script_id)
+          exec.signal.throwIfAborted()
+          if (!current() || rebound.project_root !== binding.project_root || JSON.stringify(final) !== JSON.stringify(proposal)) {
+            throw new JubianError('INVALID_ARGUMENT', '确认后选片、原单、报价或会话发生变化，未登记高清额度，也未下单。')
+          }
+          authorization = { kind: 'user-answer' as const, reference: agent.session.id + '/' + exec.callId, text: question.question }
+          charges = []
+        }
         exec.signal.throwIfAborted()
-        const charges = await readUpscaleCharges(client, args.script_id, args.source_task_ids, exec.signal)
+        charges ??= await readUpscaleCharges(client, args.script_id, sourceIds, exec.signal)
         return { ...await updateUpscaleBatchBudget(ledger, { script_id: args.script_id, batch_id: args.batch_id,
-          source_task_ids: args.source_task_ids, limit_cny: args.limit_cny, charges,
+          source_task_ids: sourceIds, limit_cny: args.limit_cny, charges,
           expected_revision: args.expected_revision, authorization }) }
       }
       const authorization = budgetApproval(messages, exec.agent.session.id, args.script_id, cents, sessionProject)
@@ -937,6 +1375,35 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   })))
   const storedCredential = async () => (await ctx.credentials.resolve(credentialRef(JUBIAN_TOKEN_REF)))?.value ?? ''
   const client = configuredJubianClient(storedCredential, config, process.cwd())
+  if (config.requireVideoIntent) ctx.effect(() => ctx.provide('goalReadObservationSource',
+    (agent: Agent, events: readonly SessionEvent[]) => {
+      if (unattendedMode(ctx) || client.isHistoryReadOnly() || ctx.get('agents')?.get(agent.id) !== agent) return
+      const state = operatorIntent()?.stateOf(agent.session)
+      if (state?.cwd && ctx.get('workingDirectory')?.get(agent.session) === state.cwd) {
+        return goalReadObservationSource(agent, events, state)
+      }
+    }))
+  if (config.requireVideoIntent) ctx.effect(() => ctx.provide('goalReadProgressNote',
+    async (agent: Agent, ownerInput: string, after: readonly SessionEvent[], signal: AbortSignal) => {
+      if (unattendedMode(ctx) || client.isHistoryReadOnly() || ctx.get('agents')?.get(agent.id) !== agent) return
+      const note = await goalProgressNote(agent, ownerInput, after, () => operatorIntent()?.stateOf(agent.session), ledger, signal)
+      if (ctx.get('agents')?.get(agent.id) === agent) return note
+    }))
+  if (config.requireVideoIntent) ctx.effect(() => ctx.provide('goalLocalReadHandoff',
+    async (agent: Agent, ownerInput: string, after: readonly SessionEvent[], signal: AbortSignal, recovery?: 'goal-resume') => {
+      const directory = ctx.get('workingDirectory')
+      const cwd = directory?.get(agent.session)
+      if (!cwd) return
+      const scope = () => {
+        if (signal.aborted || ctx.get('agents')?.get(agent.id) !== agent || directory?.get(agent.session) !== cwd
+          || unattendedMode(ctx) || client.isHistoryReadOnly()) return
+        const state = operatorIntent()?.stateOf(agent.session)
+        if (state?.cwd === cwd) return state
+      }
+      const selection = recovery ? ctx.get('jubianVideoSelection')?.current(agent) : undefined
+      if (recovery && (!selection || after.some(event => event.type === 'jubian/video-selection'))) return
+      return goalLocalReadHandoff(agent, ownerInput, after, scope, ledger, signal, selection ?? undefined)
+    }))
   await mountVideoRecovery(ctx, recovery, { ledger,
     settingsPath: join(home, 'jubian', 'video-recovery.json'),
     clientForProject: directory => configuredJubianClient(storedCredential, config, directory),
@@ -950,6 +1417,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     const projection = await registerGenerationWatchDelivery(scope)
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
     scope.provide('jubianNativeWatchRunForNotice', deliver.activeRun)
+    scope.provide('jubianManagedVideoReceipt', managedVideoReceipt(scope.sessionPersistence, generationSessionBindings, watchStore, ledger))
     scope.effect(() => {
       const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
         store: watchStore,
@@ -978,6 +1446,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   }
   ctx.plugin(JubianImageRoutes, { client, ...imageCataloguePolicy })
   ctx.plugin(JubianVideoSelection, { client, ledger, enabled: config.sessionVideoSelection ?? false,
+    ...(config.requireVideoIntent ? { readOrderContext: orderContext.read } : {}),
     ...(config.defaultVideoModel === undefined ? {} : { defaultModel: config.defaultVideoModel }) })
   if (config.sessionVideoSelection) {
     ctx.effect(() => registerJubianTool(defineTool({
@@ -1377,10 +1846,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     execute: guarded('jubian_model', args => modelMethod(client, ledger, args)),
   }))
 
+  let episodeInventoryActive = false
   registerJubianTool(defineTool({
     name: 'jubian_storyboard',
     description: '剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
       + '返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；'
+      + 'create_batch 顶层必填 script_id 和 storyboards。以本人当前选定项目为准，读全 jubian_catalog episodes 对齐集号与分集 ID，分页查全原卡，只建确认缺少或明确要求新增的卡。'
       + 'create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。'
       + '写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。'
       + '用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。'
@@ -1391,25 +1862,27 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '命中须对照剧本来源区分原台词与自行描述；修正后重新预览、保存并核对真实回读，生成前重新 prepare_video。'
       + '支持修复 episode_id、duration 与提示词；修改素材标记后 needs_reselect，重新 select_assets 再准备视频。'
       + 'delete_preview 只读检查精确目标，delete_apply 不可恢复地删除已检查的卡；删除 Hook 要求核对项目、内容与生成记录是否在用户授权范围。'
-      + 'list 按当前 script_id 分页查询分镜 ID 与分集归属，空列表正常，不需要模型设置、本地项目文件或用户手工样本。'
+      + 'list 查当前项目分镜；已知远端分集 ID（非集号）优先用 episode_ids，全项目可分页。空列表正常，无需模型设置、本地文件或样本。'
       + '**submit_video 及 generate 的提交阶段会真实计费且不可撤销；erase_subtitle 按实时目录计价**。'
       + 'generate 是原生生成通道的兼容入口：新调用不带 preview_path 时按 prepare_video 免费准备，'
       + '必须给 storyboard_id 与 project_dir；用户最新请求若为只预览或先看，到此展示结果，不沿用此前制作授权付费提交。'
       + '本次请求包含已授权生成时，核对预览后再带 preview_path、预览 idempotencyKey 原值作为 idempotency_key，以及估价提交，等同 submit_video。'
       + '旧 storyboard_generate key 只读返回原账本结果，不重新准备、不重投；unknown 不代表失败，不可换 key 重试。'
-      + '**主体视频的唯一正常通道是 select_assets(isGenerate=0) → prepare_video → submit_video**：'
+      + '**主体视频：select_assets(isGenerate=0) → prepare_video → 单张 submit_video 或整批 submit_video_batch**。'
       + '每镜用到的已有角色、场景、道具、音频，均在相应画面、动作或声音描述处内联引用 `@[素材名称](material_key)` 并明确用途；后续镜头再次提及时继续引用，不以顶部素材清单代替，不引用未用素材，不为补引用新增资产，不修改原文对白。名称/key与实际查询和绑定一致。'
-      + 'select_assets 的图片素材按正文 key 首次出现的顺序去重后选一次，重复内联引用不重复绑定。选定资产写进分镜，永远强制 isGenerate=0（免费），PUT 后回读身份/URL/名称/顺序；'
+      + 'select_assets 按图片 key 首次引用顺序去重绑定，强制 isGenerate=0（免费）。status=applied 且 verification.matches=true 时，回执核验一致即确认本次保存，需全文或有变化再 get；异常仍须核对。'
       + 'prepare_video 读取实时分镜、主体设定与模型目录；启用会话选择时先免费同步本次卡的模型/分辨率，保留比例、时长、提示词与素材，回读后准备预览；无会话选择的部署保留已存模型，'
       + '缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。'
       + '按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，'
       + '同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；'
+          + '用户只要求看预览时，在原会话用 present 展示待审的原生预览，明确未生成；已准备文件或文本声称看过不等于已展示，更不是付费授权。'
       + (config.requireVideoIntent
-        ? 'video_submission_scope 是本会话对该冻结预览的当前制作范围核对。旧会话曾称未授权或准备要求用户补短口令时，先以原路径和原键调用 check_video_scope。'
-          + '根据用户原话理解动作、目标集和限制，按实际集号选择预览。勿要求固定口令，勿用自己的改写代替用户授权。'
-          + 'covered 时沿原键对账并按现有预算和素材规则继续；needs_confirmation 时仅对确实要求生成的预览按返回说明汇总确认。'
-          + '仅指定张数时先收齐同项目的原预览和原键，再一次提交整批确认费用。缺项免费准备，不逐张索要口令。'
-          + 'not_covered 或 unavailable 时暂停该项付费提交。此检查不提交、不代表订单或预算已通过。'
+        ? 'video_submission_scope 核对冻结预览与本会话当前制作任务。逐卡推进、进度插问及重启不另索授权。'
+          + '按用户原话和真实卡提出 actions，用 check_video_scope 免费核对，有 scope_check.input 则复用。evidence 分段定位动作、对象、限制和缺项，不是许可。'
+          + '上轮指代核对 prior_receipt。镜号不等于包号。只用宿主返回的 target_refs、evidence_refs、actions 和选中原预览，不自编引用或授权。'
+          + 'covered 只代表范围匹配，不代表原单或预算通过。handoff_required 仅回传原预览，workspace_required 需回原工作区。子会话回报不是授权。'
+          + 'not_covered 或 unavailable 暂停该项付费，按 scope_recovery 核查本地证据，不推断平台拒单或审批开关。quote_missing 由 Agent 查同规格报价后按原键重核。'
+          + '仅指定张数时先收齐同项目原预览和原键。本人已要求生成且返回 needs_confirmation 时，核实候选后汇总一次原生确认。勿要求固定口令或用户抄卡号。'
           + '批量改卡由 edit_batch_preview 预览，edits 仅传 storyboard_id 和 changes，不传整卡或生成标记。过长时按分集拆分。'
           + '用同一 project_dir、原 preview_path 和 fingerprint 作为 idempotency_key 调用 edit_apply。范围或预算拒绝后，' + PAID_ROUTE_STOP
         : '')
@@ -1419,10 +1892,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
       + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。'
-      + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
-      + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
-      + '**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；'
-      + 'storyboard PUT 创建的 335343 保留了全部七项身份。'
+      + '同项目、已获授权且就绪的独立分镜优先用 submit_video_batch，不逐镜等待或重复询问；单镜或试做不扩范围。'
+      + '整批预检预览与总预算，通过后有界并行。按 results 逐卡核对 put_sent、task_id，声线等待只影响依赖项。已接收或结果不明只按原键对账，不重投。'
+      + '**禁止 direct POST /admin/aigc/video/task/create**，以免丢失主体身份。'
       + (config.mediaKitPostprocess === true
         ? '**erase_subtitle 必填 task_id 与画面尺寸**（script_id 从任务行读取）：新镜头省略 model_id，依次选剧变羽点、剧变火山、Muse 网关火山。'
           + '区域擦除、要求免费或传入人工估价时须指定 model_id。受理中或状态不明时继续查原单。明确失败或验片仍有旧字才换渠道，网关用 jubian_media 查询。'
@@ -1433,25 +1905,30 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           + '省略会在发任何请求之前报 INVALID_ARGUMENT，不会静默替你挑一个模型。')
       + '实时目录唯一匹配火山 ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67 / 0 元/条时，按 0.00 CNY 记账且不占项目额度，仍按原 key 防重；其他零价不推断为免费。'
       + '只允许免费时须传 only_if_verified_free=true，省略估算字段；本次核价不通过就不提交。'
-      + '它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。' + WRITE_NOTE,
+      + '它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。',
     parameters: {
       method: { type: 'string', required: true,
         enum: ['list', 'get', 'create', 'create_batch', 'save', 'edit_preview', 'edit_batch_preview', 'edit_apply', 'generate', 'select_assets', 'prepare_video', 'submit_video',
           'submit_video_batch', ...(config.requireVideoIntent ? ['check_video_scope'] : []),
           'reconcile_video', 'erase_subtitle', 'delete_preview', 'delete_apply', 'audio_preview', 'audio_apply'],
-        description: 'list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
+        description: 'list=按 episode_ids 或分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；'
           + 'save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；'
           + 'select_assets=写入选定资产（免费，强制 isGenerate=0）；'
           + 'prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；'
           + 'submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；'
           + (config.requireVideoIntent
-            ? 'check_video_scope=只读核对当前会话对原冻结预览的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；' : '')
+            ? 'check_video_scope=只读核对当前会话的制作范围，传原 preview_path 和 idempotency_key 或 video_previews 列表；'
+              + '若返回 actions_missing，优先用 scope_recheck.actions，否则按当前任务核对项目和卡片。沿用原键与逐卡报价，只读重核一次；'
+              + '当前明确限定批量补缺时，预检可能把 generate 收窄为 fill_missing；只使用返回的 actions 与 selection。'
+              + '若返回 fill_missing_required，用原预览、原键和报价改用 fill_missing 只读重核一次。两者都不找用户重授权。' : '')
           + 'reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；'
           + 'delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；'
           + 'erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；'
           + '只有 status=applied 且 verified_readback=true 才可报告音频绑定完成，accepted 不代表完成。' },
       storyboard_id: ARGS.storyboard_id, content_duration_ms: ARGS.content_duration_ms,
       page_num: ARGS.page_num, page_size: ARGS.page_size,
+      episode_ids: { type: 'array', items: { type: 'integer' },
+        description: '仅 list：1 至 20 个本项目的真实分集 ID，不是显示集号；不混传分页。仅 complete=true 表示本次逐集清单核全。' },
       task_id: ARGS.task_id, script_id: ARGS.script_id,
       model_id: config.mediaKitPostprocess === true ? { ...ARGS.model_id,
         description: 'erase_subtitle 普通自动擦除可省略。区域擦除、要求免费或传入人工估价时，填写实时目录精确 modelId。' }
@@ -1463,15 +1940,18 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       only_if_verified_free: { type: 'boolean', description: '仅用于去字幕。为 true 时禁止估算，提交前必须核实本次实时目录精确匹配已知免费路线；无证明时不发送，即使项目仍有预算。' },
       episode: ARGS.episode, package_number: ARGS.package_number,
       video_width: ARGS.video_width, video_height: ARGS.video_height, subtitle_box: ARGS.subtitle_box,
-      storyboards: { type: 'array', description: 'create_batch 必填：仅已有视频卡不足或用户明确要求新增时使用；先写好并检查全部包的提示词与 body，再一次传入整批。每项独立 key、body 或 body_path；默认最多 1000 项，并发 4 项提交，无需等待逐项完成。字段见 body。',
+      storyboards: { type: 'array', description: 'create_batch 顶层必填 script_id 和 storyboards。仅已有视频卡不足或用户明确要求新增时使用。先检查全部提示词和 body，再整批传入。每项独立固定 idempotency_key，body 与 body_path 二选一。文件用核实的绝对路径。逐项核对 scriptId 与顶层一致、episodeId 对应目标集，其他字段见 body。默认最多 1000 项，并发 4 项提交，无需等待逐项完成。',
         items: { type: 'object', additionalProperties: false, properties: {
           idempotency_key: { type: 'string', required: true, description: '本项固定重放键；不得重复。' },
           body: ARGS.body, body_path: ARGS.body_path,
         } } },
       body: ARGS.body, body_path: ARGS.body_path,
       idempotency_key: { ...ARGS.idempotency_key,
-        description: `generate 不带预览时可省略；提交须原样使用预览返回的 idempotencyKey（指纹），旧操作对账使用原 key。${WRITE_NOTE}` },
-      prompt: { type: 'string', description: 'audio_preview 必填：完整新提示词，保留原图片素材标记及其顺序；音频标签不能为空，同一 key 的重复标签须一致，首次出现顺序与 audio_references 一致。' },
+        description: config.requireVideoIntent
+          ? 'generate 无预览可省略。写入须同请求同键，不同请求勿复用。check_video_scope 和提交沿用 submission_ref.idempotency_key，批量逐项提供。结果不明用原键 reconcile_video。'
+          : `generate 不带预览时可省略；提交须原样使用预览返回的 idempotencyKey（指纹），旧操作对账使用原 key。${WRITE_NOTE}` },
+      prompt: { type: 'string', description: 'audio_preview 修改时提供完整提示词；只核对原卡声线时省略或照原样传入。'
+        + '保留原图片标记及顺序；音频标签不能为空，同一 key 的重复标签须一致，首次出现顺序与 audio_references 一致。' },
       audio_references: { type: 'array', description: 'audio_preview 必填：最终完整、有序的音频引用列表；每项须有非空 fileName 或 materialName；[] 明确移除全部声音引用，保留原图片。', items: {
         type: 'object', additionalProperties: false, properties: {
           materialType: { type: 'string', enum: ['audio'], required: true },
@@ -1482,10 +1962,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           audioDuration: { type: 'number', description: '实测秒数，大于0且不超过15；未知时省略，不按文件名猜测。' },
           audio_asset_id: { type: 'integer', description: '已登记的真实音频资产 ID；工具复验同项目、类别4与URL，字段不伪造图片父资产 ID。' },
           character_id: { type: 'string', description: '可选本地稳定角色 ID；提供后须与当前项目该角色声线的资产 ID、URL 精确一致，不发送给视频提供方。' },
-          voice_period_id: { type: 'string', description: '同角色的明确人生时期 ID，如 child/adult；角色有分期声线时必须提供，不能回退或混用。须同时提供 character_id。' },
+          voice_period_id: { type: 'string', description: '同角色的明确时期，须同时提供 character_id。'
+            + '原卡已绑定且只核对原声时可省略：工具从两列现有引用和正式样本回读唯一时期，不会返回应用键。不能按名字猜，不让用户手填内部 ID。' },
         },
       } },
       expected_fingerprint: { type: 'string', description: 'audio_apply 必填：已检查的 audio_preview fingerprint；idempotency_key 必须相同。' },
+      compact_preview: { type: 'boolean', description: '改卡预览默认完整；长提示词可选去重，见同卡 after.prompt。' },
       changes: { type: 'object', additionalProperties: false, description: 'edit_preview 必填：仅修改提供的字段，其余原样保留；duration 是所选模型实际请求的整数秒。', properties: {
         prompt: { type: 'string', description: '新的完整包提示词；已有素材按所在镜头内联引用，不以顶部素材清单代替；素材标记或首次出现顺序改变后须重新选源。' },
         duration: { type: 'integer', description: '正整数秒；SD2.0 为4–15秒，SD2.5 为4–30秒，其他目录模型按各自能力与镜头内容确定。' },
@@ -1511,16 +1993,52 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       preview_path: { ...ARGS.preview_path,
         description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
       video_previews: ARGS.video_previews,
+      ...(config.requireVideoIntent ? { actions: videoActionArgument } : {}),
       ...VIDEO_ESTIMATE_ARGS,
     },
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
+      const scopedInventory = args.episode_ids !== undefined
+      if (scopedInventory && args.method !== 'list') {
+        throw new JubianError('INVALID_ARGUMENT', 'episode_ids 仅用于 list。')
+      }
       const dispatchInput = async (original: MethodArgs & Record<string, unknown>): Promise<Record<string, unknown>> => {
         const warnings = new Set<string>()
         const historyReadOnly = client.isHistoryReadOnly()
         const agent = exec.agent
         const method = original.method === 'generate' ? await resolveGenerateMethod(ledger, original) : original.method
+        const ordinary = !unattendedMode(ctx)
+        const submitting = method === 'submit_video' || method === 'submit_video_batch'
+        const intent = operatorIntent()
+        const snapshot = agent && intent?.stateOf(agent.session)
+        let projected = original.actions && snapshot ? actionState(snapshot) : snapshot
+        const evidence = projected?.evidence?.source === projected?.messageId ? projected?.evidence : undefined
+        const activeInstruction = () => !!agent && !!projected?.messageId && !pendingOperator(agent)
+          && intent?.stateOf(agent.session).messageId === projected.messageId
+        const ensureCurrent = () => {
+          if (!activeInstruction()) throw new JubianError('INVALID_ARGUMENT', '操作核对期间用户指令已更新，先处理新消息。')
+        }
+        const recoveryEvidence = () => {
+          ensureCurrent()
+          return { state: projected, evidence }
+        }
+        const ordinaryChild = ordinary && (submitting || method === 'erase_subtitle' || method === 'check_video_scope')
+          && agent?.session.header.origin === 'subagent'
+        if (ordinaryChild && method === 'erase_subtitle' && original.only_if_verified_free !== true) {
+          throw new JubianError('INVALID_ARGUMENT', childPaymentRefusal)
+        }
+        const returnOnly = ordinaryChild && submitting
         let previewOwner: GenerationWorkspaceIdentity | undefined
+        if (ordinary && submitting && !ordinaryChild && config.generationWatch && !historyReadOnly) {
+          if (!agent) throw new JubianError('INVALID_ARGUMENT', ownerUnavailable.reason)
+          const authority = ctx.get('generationWorkspaceAuthority')
+          if (authority && agent.session.requestHeader()) {
+            previewOwner = await authority.capture(agent.session.id, exec.signal)
+            if (!previewOwner) {
+              return { status: workspaceRequired.status, put_sent: false, can_submit_here: false, next: workspaceRequired.reason }
+            }
+          }
+        }
         let previewDirectory: string | undefined
         const assertPreviewMembership = (binding: GenerationSessionBinding) => {
           if (previewOwner && (binding.authorityId !== previewOwner.authorityId || binding.workspaceId !== previewOwner.workspaceId
@@ -1537,7 +2055,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             return directory ? { sessionDirectory: directory } : undefined
           }
           if (agent) {
-            previewOwner = await authority.capture(agent.session.id, exec.signal)
+            if (!previewOwner) previewOwner = await authority.capture(agent.session.id, exec.signal)
             if (previewOwner) {
               previewDirectory = ctx.get('workingDirectory')?.get(agent.session) ?? previewOwner.workspacePath
               return { workspacePath: previewOwner.workspacePath, workingDirectory: previewDirectory }
@@ -1556,18 +2074,315 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
           throw new Error('Relative video previews require a Session with its original owned workspace')
         })
-        if (!historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
-          const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
-          if (recovered) {
-            const counted = agent && operatorIntent()?.stateOf(agent.session)
-            const remaining = recovered.results.filter(item => item.recorded === false).map(item => item.storyboard_id)
-            return { ...recovered, ...(counted?.clarify && counted.clarifyCount && remaining.length ? {
-              next: `本批仅回查已有订单，本次没有发单。未预约的分镜卡：${remaining.join('、')}。`
-                + '将剩余原预览作为一批继续；已有本轮整批确认的原键可复用。若尚未确认，只需用户一条消息指定剩余卡号，无需逐卡授权。',
-            } : {}), ...warnings.size ? { warnings: [...warnings] } : {} }
+        let actionPlan: CheckedPlan | undefined
+        const checkedContext = original.actions === undefined ? undefined : await orderContext.read()
+        let staleProposal: VideoActionRecheck | undefined
+        const inProject = (target: VideoPaymentTarget) => {
+          if ((submitting || method === 'check_video_scope') && input.script_id !== undefined && input.script_id !== target.scriptId) {
+            throw new JubianError('INVALID_ARGUMENT', '顶层 script_id 与原预览不符。先按原键查单，核对原委托、项目和清单。'
+              + '仅工具参数填错时由 Agent 纠正，保留原预览、原键和报价重新免费核对，无需用户重填或再确认。')
+          }
+          return target
+        }
+        const readProjectTitle = projectTitleReader(exec.signal)
+        const board = projected?.board?.mode === 'execute' && projected.board.source === projected.messageId
+          && !projected.interrupted && !projected.grant && !ordinaryChild ? projected.board : undefined
+        const object = (snapshot?.conditions?.include && (board || snapshot.boundary) || snapshot?.boundary?.exclusion)
+          && ordinary && !ordinaryChild
+          && !historyReadOnly && agent && agent.session.header.origin !== 'subagent' && activeInstruction()
+          ? await originalObject(client, ledger.root, agent.id, snapshot, { ...videoSources, concurrency: videoBatch.concurrency },
+            exec.signal, submitting ? 'submit' : method === 'check_video_scope' ? 'check' : 'prepare') : undefined
+        const withObjectFacts = (recovery: ReturnType<typeof videoScopeRecovery>) => {
+          if (!object || recovery.reason !== 'object_filter_unverified' || !activeInstruction()) return recovery
+          const next = object.facts.status === 'retry_read'
+            ? '原集版本已留存。只读步骤未完成，恢复后按原提案、原预览和原键免费重试 check_video_scope，不提交、不改卡。'
+            : object.facts.status === 'changed' || object.facts.status === 'no_original'
+              ? '无法核实同版完整原集。保留原预览、原键并查原单和原始清单，不用当前卡替换原卡，不要求重发委托。'
+              : recovery.next + ' 对照原卡 get 的场景、角色、原描述与 jubian_asset.materials 的采用版本。'
+                + '仅纠正提案时按原卡原键重新免费核对；不得改卡补证或把素材绑定当作实际入镜、发声证明。'
+          return { ...recovery, object_evidence: object.facts, next }
+        }
+        const boundaryMissing = projected?.boundary && projected.boundary.source === projected.messageId && projected.boundary.missing
+        const missingOnly = board?.terms.missing || boundaryMissing
+        const inventoryInput = board?.inventoryInput && !boundaryMissing
+        const proposedAction = original.actions
+        const needsFill = method === 'check_video_scope' && proposedAction && typeof proposedAction === 'object'
+          && 'operation' in proposedAction && proposedAction.operation === 'generate'
+        const narrowNamedInventory = needsFill && !!board && !!projected && !historyReadOnly && activeInstruction()
+          && namedSeriesRequiresInventory(projected)
+        const reconcileInventory = needsFill && (inventoryInput || narrowNamedInventory
+          || board?.skipOccupied && board.terms.missing && !historyReadOnly && activeInstruction())
+        if (missingOnly && !ordinaryChild && needsFill && !reconcileInventory) {
+          if (!board?.terms.title || !board.terms.project) {
+            throw new JubianError('INVALID_ARGUMENT', '本次只补缺。保留原预览、原键和逐卡报价，用 check_video_scope 的 actions.operation=fill_missing 核对真实卡 ID。'
+              + '会查原单并只保留缺项，无需用户重说。')
+          }
+          const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'fill_missing_required' })
+          return { put_sent: false, status: 'needs_inventory', required_fields: ['actions.operation'],
+            scope_recovery, next: scope_recovery.next }
+        }
+        if (!proposedAction && (submitting || method === 'check_video_scope') && (board || missingOnly && !ordinaryChild)) {
+          const previews = input.video_previews ?? [input]
+          const required_fields = ['actions']
+          if (previews.some(item => !item.estimated_cost_cny?.trim())) required_fields.push('estimated_cost_cny')
+          if (previews.some(item => !item.estimate_basis?.trim())) required_fields.push('estimate_basis')
+          const next = (inventoryInput ? '本次按当前分镜清单核对。' : '')
+            + '工具调用缺少 actions。Agent 按原制作指令核对项目、实际分镜 ID、包含及排除项，保留原预览、原键和已有逐卡报价。'
+            + '按原键只读查单。缺报价时由 Agent 按原卡核实费用，再用 check_video_scope 附 actions 核对选择。'
+            + (missingOnly ? '为防重复下单，本次用 actions.operation=fill_missing 只读核对可执行部分，原制作要求照旧。' : '')
+            + '已受理、在途或状态不明的分镜只查原单，不重购。无需用户重发制作指令。'
+            + NO_ALTERNATE_VIDEO_SUBMISSION
+          const result = { put_sent: false, status: 'needs_inventory', required_fields }
+          if (submitting && board?.reviewPaths) throw new JubianError('INVALID_ARGUMENT', next)
+          if (method !== 'check_video_scope') return { ...result, next }
+          const recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'actions_missing' })
+          const scope_recovery = recovery.reason === 'actions_missing' ? { ...recovery, unresolved: required_fields, next } : recovery
+          const recoverBoard = async () => {
+            if (!ordinary || ordinaryChild || historyReadOnly || !agent || !intent || !projected?.human || !projected.cwd
+              || !projected.messageId || projected.menuOwner !== agent.id || projected.grantId !== projected.messageId
+              || projected.interrupted || projected.pausedBudget || projected.clarify || projected.conditions || projected.scopeNote
+              || projected.stoppedOrder || projected.previewApproval || projected.projectRedirect || projected.trialOrigin
+              || board?.reviewPaths || board?.choice || board?.priceLink || board?.skipOccupied || !activeInstruction()
+              || input.video_previews && (input.preview_path || input.idempotency_key)) return
+            const terms = board?.terms ?? projected.boundary
+            if (!terms || terms.priorRound || terms.choiceRound || terms.title || terms.batchCeiling || terms.episodeCeiling) return
+            const items = input.video_previews ?? [{
+              preview_path: need(input.preview_path), idempotency_key: requireKey(input.idempotency_key),
+              estimated_cost_cny: input.estimated_cost_cny, estimate_basis: input.estimate_basis }]
+            const cards = await readVideoBatchPreviews(items, videoBatch.maxItems, 'dispatch')
+            const first = need(cards[0])
+            const script = first.preview.scriptId
+            if (terms.project && terms.project !== script || projected.projectId !== null && projected.projectId !== script) return
+            const record = await readFile(actionPointer(ledger.root, agent.id), 'utf8')
+            if (!matchesTaskRecord(record, agent.id, projected)
+              || await readFile(contextPath(ledger.root, agent.id, projected.messageId), 'utf8') !== JSON.stringify(String(script))) return
+            const targets = cards.map(({ preview_path, preview }, index) =>
+              inProject(paymentTarget(preview_path, preview, need(items[index]).preview_path)))
+            for (const target of targets) {
+              if (!sameVideoProjectDirectory(projected.cwd, target.projectDir) || !target.key || !target.storyboardId
+                || !target.episode || projected.excluded.includes(target.episode) || await ledger.find(target.key)
+                || !await hasCurrentPreview(ledger.root, agent.id, target)) return
+            }
+            if (config.generationWatch
+              && await ordinarySubmissionRoute(ctx, agent, cards.map(card => card.preview_path), exec.signal)) return
+            const rows = await productionRows(client, script, 'storyboard',
+              videoSources.pageSize, videoSources.pageLimit, exec.signal)
+            const collection = board?.nonpositionalCollection && resolveCollectionMembership(board, script, rows)
+            const match = board && (collection ? collectionBoardMatch(board, agent.id, script, collection)
+              : await resolveProductionBoard(board, agent.id, script, rows, exec.signal))
+            const scope = board ? match?.boundary : projected.boundary
+            if (!scope || scope.source !== projected.messageId || match?.receiptCards || match?.otherReviews) return
+            const include = cards.map(card => card.preview.storyboardId)
+            if (match && (match.completeInput || match.collection || board.inventoryInput)) {
+              const inventory = match.inventory.flat()
+              if (inventory.length !== include.length || !inventory.every(id => include.includes(id))) {
+                return { scope_read: { tool: 'jubian_storyboard', input: { method: 'list', script_id: script } } }
+              }
+            }
+            for (const [index, card] of cards.entries()) {
+              const target = need(targets[index])
+              const group = match?.inventory.find(ids => ids.includes(card.preview.storyboardId))
+              const slice = scope.slices.find(part => part.episode === target.episode)
+              if (!slice || match && !group || slice.unit === 'shot'
+                || !withinSelection(slice, group ? { ...target, orderedCards: group } : target)
+                || scope.modelId && scope.modelId !== target.model?.modelId.toLowerCase()
+                || scope.resolution && scope.resolution !== target.model?.resolution.toLowerCase()
+                || !rows.some(row => Number(row.id) === target.storyboardId && row.storyboardName === card.preview.payload.storyboardName
+                  && Number(row.episodeId) === target.providerEpisodeId)) return
+            }
+            const video_previews = []
+            const missing_estimates = []
+            let catalogue: Promise<unknown> | undefined
+            for (const [index, card] of cards.entries()) {
+              const target = need(targets[index])
+              const { preview_path, idempotency_key, estimated_cost_cny, estimate_basis } = need(items[index])
+              if (estimatedCostReservation(card)) {
+                video_previews.push({ preview_path, idempotency_key, estimated_cost_cny, estimate_basis })
+                continue
+              }
+              const quote = videoEstimate(card.preview, await (catalogue ??= videoCatalogue(client)), target.episode)
+              if (!quote) {
+                missing_estimates.push(card.preview.storyboardId)
+                video_previews.push({ preview_path, idempotency_key })
+                continue
+              }
+              video_previews.push({ preview_path, idempotency_key, estimated_cost_cny: (quote.cents / 100).toFixed(2),
+                estimate_basis: `目录标准 ${quote.standardId}/${quote.videoStandardId}，${quote.price}${quote.unit}，${quote.seconds}秒` })
+            }
+            const actions = { operation: missingOnly || match?.collection ? 'fill_missing' : 'generate', script_id: script, include }
+            if (missing_estimates.length) return {
+              scope_proposal: { actions, video_previews, missing_estimates, required_fields: ['estimated_cost_cny', 'estimate_basis'] },
+              scope_read: { tool: 'jubian_catalog', input: { method: 'models', task_type: 1 }, already_read: true, repeat: false },
+            }
+            return { scope_recheck: { method: 'check_video_scope', actions, video_previews } }
+          }
+          const suggestion = recovery.reason === 'actions_missing' && await recoverBoard().catch(() => { exec.signal.throwIfAborted() })
+          if (!suggestion || !activeInstruction() || !agent || intent?.stateOf(agent.session) !== projected) {
+            return { ...result, scope_recovery, next: scope_recovery.next }
+          }
+          const guidance = 'scope_recheck' in suggestion
+            ? '本次未发单。将 scope_recheck 原样用于 check_video_scope 免费重核一次，按原键查单，不能直接提交。'
+            : 'scope_proposal' in suggestion
+              ? '本次未发单。已按当前分镜清单核对原卡。目录已查，无法直接估价，不重复查询。按 scope_proposal.missing_estimates 中的卡号对应 actions.include 的顺序，'
+                + '仅用同一预览已有的可信逐卡估价及依据补齐 video_previews，再带候选 actions 免费调用 check_video_scope 一次。'
+                + '未核实只读，保留原键，不猜价、不让用户填价、不能提交。'
+              : '本次未发单。按 scope_read.tool 和 scope_read.input 免费核对缺项。证据不足时保留原键，不猜测或提交。'
+          const instruction = guidance + NO_ALTERNATE_VIDEO_SUBMISSION
+          return { ...result, ...suggestion, scope_recovery: { ...scope_recovery, next: instruction }, next: instruction }
+        }
+        if (original.actions !== undefined) {
+          if (!agent || !projected?.messageId || !activeInstruction() || historyReadOnly
+            || !submitting && method !== 'check_video_scope' || input.video_previews && (input.preview_path || input.idempotency_key)
+            || submitting && (method === 'submit_video_batch') !== !!input.video_previews) {
+            throw new JubianError('INVALID_ARGUMENT', '请在有效的原任务内核对操作。只提供一组原预览清单或一对原路径与原键。')
+          }
+          const items = input.video_previews ?? [{ preview_path: need(input.preview_path, 'preview_path'),
+            idempotency_key: requireKey(input.idempotency_key), estimated_cost_cny: input.estimated_cost_cny,
+            estimate_basis: input.estimate_basis }]
+          const cards = await readVideoBatchPreviews(items, videoBatch.maxItems, 'dispatch')
+          const origin: [string, string] = [agent.id, projected.messageId]
+          const script = cards[0]?.preview.scriptId
+          if (board && script && unnumberedNamedSeries(projected) && agent.session.header.origin !== 'subagent') {
+            const first = need(cards[0])
+            const target = paymentTarget(first.preview_path, first.preview, need(items[0]).preview_path)
+            try {
+              await assertNamedVideoProject(ledger.root, agent.id, projected, { ...target,
+                readProjectTitle: () => readProjectTitle(script) })
+              ensureCurrent()
+            } catch (error) {
+              if (submitting || !(error instanceof NamedVideoProjectUnverified)) throw error
+              const scope_feedback = { kind: 'project_unverified', grants_approval: false }
+              const rejected = cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
+                status: 'not_covered', reason: error.detail, scope_feedback }))
+              const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), items: rejected })
+              return { items: rejected, put_sent: false, scope_recovery, next: scope_recovery.next }
+            }
+          }
+          const collectionTarget = board?.nonpositionalCollection && agent.session.header.origin !== 'subagent' && cards[0]
+            ? paymentTarget(cards[0].preview_path, cards[0].preview) : undefined
+          const existingCollection = board && currentInventoryCount(board) !== undefined
+          const pinned = !existingCollection && collectionTarget
+            ? await taskCollectionMatch(ledger.root, agent.id, projected, collectionTarget, exec.signal) : undefined
+          const scoped = object && object.facts.script_id === script ? object : undefined
+          const rows = !pinned && (board || scoped?.id) && script && agent.session.header.origin !== 'subagent'
+            && (projected.projectId === null || projected.projectId === script) && cards.every(item => item.preview.scriptId === script)
+            ? scoped?.inventory ?? await productionRows(client, script, 'storyboard',
+              videoSources.pageSize, videoSources.pageLimit, exec.signal)
+            : undefined
+          const existingMatch = existingCollection && collectionTarget && rows && activeInstruction()
+            ? await taskCollectionMatch(ledger.root, agent.id, projected, collectionTarget, exec.signal, rows, !submitting, ledger)
+            : undefined
+          const ordered = !existingMatch && rows && script && board
+            ? await resolveProductionBoard(board, agent.id, script, rows, exec.signal) : undefined
+          const match = pinned ?? existingMatch ?? ordered ?? (!existingCollection && collectionTarget && rows && !submitting
+            && activeInstruction()
+            ? await taskCollectionMatch(ledger.root, agent.id, projected, collectionTarget, exec.signal, rows)
+            : undefined)
+          const outside = match && (narrowNamedInventory || match.collection) && proposedAction && typeof proposedAction === 'object'
+            && 'include' in proposedAction && Array.isArray(proposedAction.include)
+            && proposedAction.include.some((id: unknown) => typeof id !== 'number' || !match.inventory.some(group => group.includes(id)))
+          if (board && (!match || outside)) {
+            const reason = '本次选择与真实项目、卡序、数量或排除项无法一一核对。先查当前清单和原单，保留预览，不要换键或扩大范围。'
+            if (submitting) throw new JubianError('INVALID_ARGUMENT', reason)
+            if (rows && activeInstruction() && inventoryFactMismatch(board, rows)) {
+              const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'inventory_count_unverified' })
+              return { items: cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
+                status: 'not_covered', reason: '原委托所报卡数与当前完整清单尚不能核对一致。' })),
+              put_sent: false, scope_recovery, next: scope_recovery.next }
+            }
+            const conditions = projected.conditions
+            if (!match && rows && activeInstruction() && conditions && (conditions.include || conditions.exclude || conditions.order)) {
+              const error = new VideoConditionError(conditions.include || conditions.exclude ? 'object_filter_unverified' : 'sequence_unverified')
+              const items = cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
+                status: 'not_covered', reason: error.detail, scope_feedback: { kind: error.reason, grants_approval: false } }))
+              const scope_recovery = withObjectFacts(videoScopeRecovery({ ...recoveryEvidence(), items }))
+              return { items, put_sent: false, scope_recovery, next: scope_recovery.next }
+            }
+            const collectionScopeUnknown = () => {
+              if (match || !rows || !script || !projected?.human || !projected.cwd || projected.interrupted || !activeInstruction()
+                || projected.grantId !== board.source || projected.messageId !== board.source
+                || board.choice || board.partialEpisode || board.checkQuantity || board.completePrefix || board.numberedInventory
+                || board.objects.counts.length || board.terms.priorRound || board.terms.choiceRound
+                || board.objects.points.some(point => point.unit !== 'episode' || point.edge || !point.negative && !point.whole)) return false
+              const directory = projected.cwd
+              const eligible = new Set(board.objects.points.filter(point => !point.negative).flatMap(point => point.values))
+              for (const point of board.objects.points) if (point.negative) for (const episode of point.values) eligible.delete(episode)
+              for (const episode of projected.excluded) eligible.delete(episode)
+              try {
+                const { episodes } = unpositionedEpisodes(rows, script)
+                if ([...eligible].some(episode => !episodes[episode])) return false
+                return cards.length > 0 && cards.every(({ preview, preview_path }) => {
+                  const target = paymentTarget(preview_path, preview)
+                  const group = target.episode && episodes[target.episode]
+                  return !!group && target.episode !== null && eligible.has(target.episode)
+                    && sameVideoProjectDirectory(directory, target.projectDir)
+                    && target.providerEpisodeId === group.episodeId
+                    && group.labels[preview.storyboardId] === preview.payload.storyboardName
+                })
+              } catch { return false }
+            }
+            if (collectionScopeUnknown()) {
+              const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'collection_scope_unverified' })
+              const collectionReason = '已核实卡片归属，尚缺可用的非位置制作范围证据。'
+              return { items: cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
+                status: 'not_covered', reason: collectionReason })), put_sent: false, scope_recovery, next: scope_recovery.next }
+            }
+            const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'inventory_unverified' })
+            return { items: cards.map(item => ({ storyboard_id: item.preview.storyboardId, idempotency_key: item.idempotency_key,
+              status: 'not_covered', reason })), put_sent: false, scope_recovery, next: scope_recovery.next }
+          }
+          const [candidate, extra] = cards
+          const reference = rows && candidate && !extra ? scoped?.proof(rows, candidate.preview) : undefined
+          const actions = reconcileInventory || match?.collection && needsFill ? { ...proposedAction, operation: 'fill_missing' } : proposedAction
+          const inspectProposal = (proposal: unknown) => checkedVideoActions(proposal, cards, origin, submitting,
+            selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency),
+            snapshot?.boundary?.source === origin[1] ? snapshot.boundary : undefined, evidence, match, checkedContext, reference)
+          try {
+            actionPlan = await inspectProposal(actions)
+          } catch (error) {
+            if (method !== 'check_video_scope') throw error
+            if (error instanceof VideoQuoteMismatch) return { status: 'unavailable', reason: 'quote_unverified',
+              put_sent: false, next: error.detail }
+            if (error instanceof VideoActionRecheck && activeInstruction() && !ordinaryChild && !board
+              && projected.human && !projected.interrupted && !projected.pausedBudget && !projected.clarify) {
+              staleProposal = error
+              actionPlan = await inspectProposal(error.recheck)
+            } else {
+              if (!(error instanceof VideoEstimateRequired)) throw error
+              const scope_recovery = videoScopeRecovery({ ...recoveryEvidence(), issue: 'quote_missing' })
+              if (scope_recovery.reason !== 'quote_missing') throw new JubianError('INVALID_ARGUMENT', scope_recovery.next)
+              return { status: 'unavailable', put_sent: false, required_fields: ['estimated_cost_cny', 'estimate_basis'],
+                scope_recovery, next: scope_recovery.next }
+            }
+          }
+          if (match || actionPlan.object) {
+            projected = actionState(projected, match)
+            actionPlan.rows = rows
+          }
+          if (match || actionPlan.object || projected.grant?.kind === 'prepared' && projected.grant.presented) {
+            const expires = boardChecks.get(agent.session)?.get(actionPlan.actions.checked_ref)
+            if (submitting && (!expires || expires <= Date.now())) throw new JubianError('INVALID_ARGUMENT',
+              '本会话的清单核对已失效。请按原键先查单，免费重新核对 check_video_scope，保留原始报价。')
+          }
+          if ((missingOnly || match?.collection) && actionPlan.actions.operation !== 'fill_missing') {
+            throw new JubianError('INVALID_ARGUMENT', '用户限定只补缺，不能改为普通生成。先按原键查单。')
+          }
+          if (!actionPlan.selected.length) return { items: [], put_sent: false, status: 'reconcile_required',
+            next: '这些卡已有原单或在途记录。只读对账，不能当成缺项重发。' }
+          const ceiling = actionBudget(projected, ledger.root, agent.id)
+          if (ceiling && !submitting) await checkActionBudget(ledger, ceiling, actionPlan)
+          ensureCurrent()
+          if (input.video_previews) {
+            const selected = new Set(actionPlan.selected.map(item => item.idempotency_key))
+            input = { ...input, video_previews: input.video_previews.filter(item => selected.has(item.idempotency_key)) }
           }
         }
-        if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(input.method)) {
+        const current = projected
+        if (!returnOnly && !historyReadOnly && (config.generationWatch || config.sessionVideoSelection) && input.method === 'submit_video_batch') {
+          const recovered = await reconcileMixedVideoBatch(client, ledger, input.video_previews, videoBatch, exec.signal, warnings)
+          if (recovered) return { ...recovered, ...warnings.size ? { warnings: [...warnings] } : {} }
+        }
+        if (!returnOnly && !historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(input.method)) {
           if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
           const service = ctx.get('jubianVideoSelection')
           if (service) await service.reconcile(exec.agent, input, warnings)
@@ -1580,8 +2395,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         }
         let confirmed: ConfirmedVideoPreviews | undefined
-        const intent = operatorIntent()
-        const current = agent && intent?.stateOf(agent.session)
         const questions = ctx.get('userQuestions')
         const chooseProject = current?.grant && agent && !historyReadOnly && agent.session.header.origin !== 'subagent'
           && questions && !unattendedMode(ctx) && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
@@ -1591,35 +2404,158 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               options: ['仅保留预览', ...labels].map(label => ({ label })) }] })
             return answer.answers[0]?.selected.length === 1 ? answer.answers[0].selected[0] : undefined
           } : undefined
-        const propose = current?.clarify && !current.grant && agent && !historyReadOnly
+        const shot = typeof current?.clarify === 'object' && current.clarify.shot
+        const estimatesByProject = new Map<number, Promise<number | undefined>>()
+        const previewEstimate = async (scriptId: number, item: Parameters<typeof estimatedCostReservation>[0]) => {
+          const quoted = estimatedCostReservation(item)
+          if (quoted) return budgetCents(quoted.amount)
+          const estimate = estimatesByProject.get(scriptId) ?? checkBudget({ ledger, scriptId, method: 'storyboard_native_submit' })
+            .then(result => result.status === 'authorized' && result.chargedUnit === 'CNY'
+              ? budgetCents(need(result.chargedAmount, 'estimated_cost_cny')) : undefined)
+          estimatesByProject.set(scriptId, estimate)
+          return await estimate
+        }
+        const propose = current?.clarify && (!current.grant || shot) && agent && !historyReadOnly
           && agent.session.header.origin !== 'subagent' && proposedVideoTurns.get(agent.session) !== current.messageId
           && !!ctx.get('userQuestions') && !ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
-        const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>) => {
-          const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems)
+        const checkedTargets = new Map<string, VideoPaymentTarget>()
+        const missingActionTargets = new Map<string, VideoPaymentTarget>()
+        const projectCeilings = new Map<number, number>()
+        const relayOwner = () => {
+          if (!ordinaryChild || !intent || !current || current.grant || current.clarify || current.interrupted) return
+          const assignment = assignments.get(agent.session)
+          if (!assignment?.neutral || assignment.task !== current.messageId || pendingOperator(agent)) return
+          const { owner, instruction } = assignment
+          if (ctx.get('agents')?.get(owner.id) === owner && owner.id === agent.session.header.parentSession
+            && intent.stateOf(owner.session).messageId === instruction && !pendingOperator(owner)) return owner
+        }
+        let ownedPreparedDirectory: string | undefined
+        const inspectScopes = async (items: NonNullable<MethodArgs['video_previews']>, preparing = false) => {
+          const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems, returnOnly ? 'dispatch' : undefined)
+          const inspectOwner = ordinary && (config.generationWatch || ordinaryChild)
+          const route = !agent || !inspectOwner ? undefined : !generationWatch || historyReadOnly ? ownerUnavailable
+            : await ordinarySubmissionRoute(ctx, agent, frozen.map(pack => pack.preview_path), exec.signal)
+          const relay = route?.status === 'handoff_required' ? relayOwner() : undefined
+          const parent = relay && intent?.stateOf(relay.session)
+          let inspection = actionPlan
+          if (relay && parent?.board?.mode === 'execute' && parent.messageId === parent.board.source
+            && !parent.interrupted && !parent.grant && actionPlan) {
+            const { operation, script_id, include } = actionPlan.actions
+            const sameProject = parent.projectId === null || parent.projectId === script_id
+            const rows = sameProject && (!parent.board.terms.missing || operation === 'fill_missing')
+              ? await productionRows(client, script_id, 'storyboard', videoSources.pageSize, videoSources.pageLimit, exec.signal)
+              : undefined
+            const match = rows && await resolveProductionBoard(parent.board, relay.id, script_id, rows, exec.signal)
+            if (match && relay === relayOwner()) {
+              inspection = await checkedVideoActions({ operation, script_id, include }, actionPlan.selected,
+                [relay.id, parent.messageId], false,
+                selected => occupiedVideoCards(client, ledger, selected, exec.signal, videoBatch.concurrency), undefined, undefined, match)
+              inspection.rows = rows
+              const ceiling = actionBudget(actionState(parent, match), ledger.root, relay.id)
+              if (ceiling) await checkActionBudget(ledger, ceiling, inspection)
+            }
+          }
+          const resolve = resolveTargets(relay ?? agent, exec.signal, inspection, readProjectTitle)
+          let catalogue: Promise<unknown> | undefined
           return await Promise.all(frozen.map(async (pack, index) => {
-            const target = paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path)
+            let target = inProject(paymentTarget(pack.preview_path, pack.preview, need(items[index], 'video_previews').preview_path))
+            if (preparing && !route) ownedPreparedDirectory = target.projectDir
             const identity = { idempotency_key: pack.idempotency_key, script_id: target.scriptId,
-              storyboard_id: pack.preview.storyboardId, episode: target.episode }
+              storyboard_id: pack.preview.storyboardId, episode: target.episode,
+              ...(agent && evidence?.prior_round && input.method === 'check_video_scope'
+                ? { prior_receipt: await hasCurrentPreview(ledger.root, agent.id, target, evidence.prior_round) } : {}),
+              ...(inspectOwner ? { can_submit_here: false } : {}),
+              ...(shot ? { shot_scope: { requested: shot, pack: target.pack, preview_markers: target.shotMarkers ?? [] } } : {}) }
             if (!intent || !agent) return { ...identity, status: 'unavailable',
               reason: '当前宿主或调用方没有可核对的会话制作授权。' }
             try {
-              const ceiling = await assertPaidVideoIntent(ctx, intent, agent, target, ledger.root, undefined, false, exec.signal)
-              return { ...identity, status: 'covered',
+              target = await resolve(target)
+              const ceiling = await assertPaidVideoIntent(ctx, intent, relay ?? agent, target, ledger.root, undefined, false, exec.signal,
+                undefined, cents => projectCeilings.set(target.scriptId, Math.min(cents, projectCeilings.get(target.scriptId) ?? cents)))
+              if (input.method === 'check_video_scope' && !route && !historyReadOnly && !inspection?.checkQuote) {
+                const change = await increasedVideoEstimate(ledger.root, pack.idempotency_key, pack.estimated_cost_cny, async () => {
+                  if (await ledger.find(pack.idempotency_key)) return null
+                  return videoEstimate(pack.preview, await (catalogue ??= videoCatalogue(client)), target.episode)
+                })
+                if (change) return { ...identity, status: 'unavailable', ...change }
+              }
+              checkedTargets.set(pack.idempotency_key, target)
+              if (route?.status === 'handoff_required') {
+                if (relay && relay !== relayOwner()) return { ...identity, ...ownerUnavailable, scope_status: 'not_covered' }
+                const filename = `storyboard-${pack.preview.storyboardId}-${pack.idempotency_key.slice(0, 12)}.storyboard-native.prepared.json`
+                if (pack.preview_path !== join(target.projectDir, 'video_tasks', filename)) {
+                  return { ...identity, ...ownerUnavailable, scope_status: 'covered' }
+                }
+                return { ...identity, ...route, scope_status: 'covered', preview_path: pack.preview_path }
+              }
+              if (route) return { ...identity, ...route, scope_status: 'covered' }
+              return { ...identity, status: 'covered', ...(inspectOwner ? { can_submit_here: true } : {}),
                 ...(ceiling === undefined ? {} : { requested_episode_video_ceiling_cny: (ceiling / 100).toFixed(2) }) }
-            } catch (error) {
-              if (error instanceof JubianError && error.code === 'INVALID_ARGUMENT') {
+            } catch (failure) {
+              const error = requireJubianFailure(failure)
+              if (preparing && error instanceof VideoActionsRequired && !route) missingActionTargets.set(pack.idempotency_key, target)
+              if (error instanceof VideoActionsRequired && input.method === 'check_video_scope' && original.actions === undefined
+                && !ordinaryChild && !historyReadOnly) {
+                if (route?.status === 'workspace_required') return { ...identity, status: 'not_covered', reason: route.reason,
+                  scope_feedback: { kind: 'project_unverified', grants_approval: false } }
+                if (!route) missingActionTargets.set(pack.idempotency_key, target)
+              }
+              if (error.code === 'BUDGET_EXCEEDED') {
+                return { ...identity, status: 'unavailable', reason: error.detail }
+              }
+              if (error.code === 'INVALID_ARGUMENT') {
+                if (error instanceof ActionRecordError || error instanceof VideoConditionError) {
+                  return { ...identity, status: 'not_covered', reason: error.detail,
+                    scope_feedback: { kind: error.reason, grants_approval: false } }
+                }
+                if (error instanceof VideoProjectRedirectMismatch || error instanceof NamedVideoProjectUnverified) {
+                  return { ...identity, status: 'not_covered', reason: error.detail,
+                    scope_feedback: { kind: 'project_unverified', grants_approval: false } }
+                }
+                if (error.detail === voiceInputRequired) {
+                  return { ...identity, status: 'unavailable', scope_status: 'covered', reason: voiceInputRequired }
+                }
+                if (error.detail === previewPresentationRequired) {
+                  return { ...identity, status: 'not_covered', reason: error.detail,
+                    scope_feedback: { kind: 'preview_presentation_unverified', grants_approval: false } }
+                }
+                if (route && (propose || chooseProject && error instanceof ProjectSelectionRequired)) {
+                  return { ...identity, ...route, scope_status: 'not_covered' }
+                }
                 if (chooseProject && error instanceof ProjectSelectionRequired) {
-                  return { ...identity, status: 'needs_confirmation', reason: error.detail }
+                  return { ...identity, status: 'needs_confirmation', confirmation_kind: 'project' as const, reason: error.detail }
+                }
+                if (propose && shot) {
+                  if (canOfferPreview(current, target)) return { ...identity, status: 'needs_confirmation',
+                    confirmation_kind: 'paid_previews' as const,
+                    reason: '已核实当前卡含指定镜头，但提交会生成整张卡。先按原键查单，无单才用该预览进行一次整卡确认。' }
+                  return { ...identity, status: 'not_covered',
+                    reason: `${error.detail} 先按原键查单，回读本集卡片与镜头结构。按 shot_scope 核对，不能把镜号当成包号。`
+                      + '只对匹配的当前卡免费核对预览；仍不唯一时仅澄清对应卡，不要要求用户照抄指令。' }
+                }
+                if (propose && typeof current.clarify === 'object' && (current.clarify.pack || current.clarify.filtered?.manifest)
+                  && canOfferPreview(current, target)) {
+                  return { ...identity, status: 'needs_confirmation', confirmation_kind: 'paid_previews' as const, reason: error.detail }
                 }
                 if (propose && !current.clarifyCount && canOfferPreview(current, target)) {
                   if (typeof current.clarify === 'object' && current.clarify.filtered) {
                     return { ...identity, status: 'needs_confirmation',
+                      confirmation_kind: 'paid_previews' as const,
                       reason: '已识别按条件筛选的生成请求，尚未付费。先核对原任务、同名卡版本和素材，收齐用户指定各集的候选原预览，附每卡预估费用和依据，用 submit_video_batch 一次展示整批清单。不要拆批试投或改为整集授权。' }
                   }
                   return { ...identity, status: 'needs_confirmation',
-                    reason: '尚未授权。按用户原话理解要生成的范围，只有确实要求生成时才汇总本批全部预览，用 submit_video_batch 一次展示清单。用户选择计费后才可发单；拒绝或未答复则停止。' }
+                    confirmation_kind: 'paid_previews' as const,
+                    reason: '本地尚缺原生清单确认。只有确实要求生成时，才用 submit_video_batch 一次展示已核实的原预览与报价；拒绝或未答复即停止。' }
                 }
-                const feedback = compoundRepairScopeFeedback(ctx, intent, agent, target)
+                const pendingEpisode = evidence?.pending_episode
+                const continuation = current && !ordinaryChild && !relay && activeInstruction() && pendingEpisode
+                  && evidence.source === current.messageId && pendingEpisode === target.episode
+                  && (!current.projectId || current.projectId === target.scriptId)
+                  && current.cwd && sameVideoProjectDirectory(current.cwd, target.projectDir)
+                  ? { kind: 'continuation_needs_reconciliation', episode: pendingEpisode, grants_approval: false,
+                    next: '保留该集的当前卡片与原预览，先按原键查原单。核对最新模型、分辨率和完整清单。'
+                      + '已有单继续查结果，只有确需新付费且现有授权不足时，才汇总受影响卡片确认一次。' } : undefined
+                const feedback = continuation ?? compoundRepairScopeFeedback(ctx, intent, agent, target)
                 return { ...identity, status: 'not_covered', reason: error.detail,
                   ...(feedback === undefined ? {} : { scope_feedback: feedback }) }
               }
@@ -1627,15 +2563,271 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             }
           }))
         }
+        const selection = async (items: NonNullable<MethodArgs['video_previews']>) => {
+          const grant = current?.grant
+          if (!agent || !intent || !current || current.clarify && !shot || grant?.kind !== 'episodes'
+            || !grant.pack || grant.first !== grant.last || items.length < 2) return
+          const requested = typeof grant.pack === 'number' ? [grant.pack] : grant.pack.only
+          if (!requested) return
+          const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems, 'dispatch')
+          const targets = frozen.map((pack, index) => inProject(paymentTarget(pack.preview_path, pack.preview,
+            need(items[index], 'video_previews').preview_path)))
+          if (targets.some(target => target.episode !== grant.first)) return
+          const resolve = resolveTargets(agent, exec.signal, actionPlan)
+          const inventory = grant.ordinal ? (await resolve(need(targets[0], 'scope'))).orderedCards : undefined
+          const keys = new Set<string>()
+          for (const unit of requested) {
+            const matches = targets.filter(target => inventory ? inventory[unit - 1] === target.storyboardId
+              : shot ? target.shotMarkers?.includes(unit) && (target.shotLabel ?? target.pack) === unit : target.pack === unit)
+            const target = matches[0]
+            if (matches.length !== 1 || !target?.key) {
+              throw new JubianError('INVALID_ARGUMENT', '指定的包缺失或有多个候选版本，请回读采用卡和原订单，保留预览。')
+            }
+            keys.add(target.key)
+            const verified = await resolve(target)
+            if (!shot || !canOfferPreview(current, verified)) {
+              await assertPaidVideoIntent(ctx, intent, agent, verified, ledger.root, undefined, false, exec.signal)
+            }
+          }
+          if (intent.stateOf(agent.session).messageId !== current.messageId) {
+            throw new JubianError('INVALID_ARGUMENT', '用户指令已更新，请重新核对当前范围。')
+          }
+          return items.filter(item => keys.has(item.idempotency_key))
+        }
+        const requestedPack = current?.grant?.kind === 'episodes' && current.grant.pack
+        if (!historyReadOnly && requestedPack && typeof requestedPack === 'object' && requestedPack.only
+          && (method === 'submit_video' || method === 'submit_video_batch')) {
+          const keys = method === 'submit_video' ? [requireKey(input.idempotency_key)]
+            : need(input.video_previews, 'video_previews').map(item => item.idempotency_key)
+          if (keys.length < requestedPack.only.length && !(await Promise.all(keys.map(key => ledger.find(key)))).every(Boolean)) {
+            const partial = method === 'submit_video' ? [{ preview_path: await resolvePreviewPath(input),
+              idempotency_key: requireKey(input.idempotency_key) }] : input.video_previews
+            const scope = await inspectScopes(need(partial, 'video_previews'))
+            if (scope.some(item => item.status !== 'covered')) {
+              throw new JubianError('INVALID_ARGUMENT', '用户的选择没有覆盖该分包。先核对指定卡、项目和原订单，不要试投排除项。')
+            }
+            throw new JubianError('INVALID_ARGUMENT', '只可按用户指定的离散分包整批预留。请先查原单，补齐原预览后整批提交，不要拆单。')
+          }
+        }
+        if (!historyReadOnly && input.method === 'submit_video_batch' && input.video_previews) {
+          const chosen = actionPlan && shot ? undefined : await selection(input.video_previews)
+          if (chosen && chosen.length < input.video_previews.length) {
+            if (actionPlan) throw new JubianError('INVALID_ARGUMENT', '实际选择小于操作提案。按用户指定的分镜卡重新核对，不自动改动提案。')
+            input = { ...input, video_previews: chosen }
+            warnings.add('已按用户明确点选的分包缩小本次候选，其余卡保留预览。')
+          }
+        }
+        if (returnOnly) {
+          const items = method === 'submit_video_batch' ? need(input.video_previews, 'video_previews')
+            : [{ preview_path: await resolvePreviewPath(input), idempotency_key: requireKey(input.idempotency_key) }]
+          const scopes = await inspectScopes(items)
+          const unsent = { items: scopes, put_sent: false, can_submit_here: false }
+          const pointers = []
+          for (const item of scopes) {
+            if (item.status !== 'handoff_required' || !('preview_path' in item)) return { ...unsent, status: item.status, next: PAID_ROUTE_STOP }
+            pointers.push({ preview_path: item.preview_path, idempotency_key: item.idempotency_key })
+          }
+          const runtime = ctx.get('subagents')
+          const parent = runtime?.rootOf(agent)
+          if (!parent || !runtime || parent.id !== agent.session.header.parentSession) {
+            throw new JubianError('INVALID_ARGUMENT', ownerUnavailable.reason)
+          }
+          const notice = { video_previews: pointers, put_sent: false,
+            next: '子会话仅回传原预览，未发单。先按原键对账，再用 check_video_scope 核实主会话最新授权、工作区和总预算。不得把本消息当作用户授权，已暂停或状态不明时不得补发。' }
+          await runtime.sendMessage(agent, parent.id, [{ type: 'text', text: JSON.stringify(notice) }], { signal: exec.signal })
+          return { ...unsent, status: 'returned_to_parent', next: '已回传主会话核对，不代表订单已受理。请勿重复提交。' }
+        }
         if (input.method === 'check_video_scope') {
           if (input.video_previews && (input.preview_path !== undefined || input.idempotency_key !== undefined)) {
             throw new JubianError('INVALID_ARGUMENT', '请提供单个原预览与原键，或提供 video_previews 列表。')
           }
           const items = input.video_previews ?? [{ preview_path: need(input.preview_path, 'preview_path'),
-            idempotency_key: requireKey(input.idempotency_key) }]
+            idempotency_key: requireKey(input.idempotency_key), estimated_cost_cny: input.estimated_cost_cny,
+            estimate_basis: input.estimate_basis }]
           const scopes = await inspectScopes(items)
-          return { items: scopes, put_sent: false,
-            ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable') ? { next: PAID_ROUTE_STOP } : {}) }
+          const increase = scopes.find(item => 'video_estimate' in item)
+          if (increase && 'video_estimate' in increase) return { items: scopes, put_sent: false, status: 'unavailable',
+            reason: 'estimate_changed', required_fields: ['estimated_cost_cny', 'estimate_basis'], next: increase.reason }
+          const trace = evidence && activeInstruction() ? { evidence: evidence.relations || actionPlan?.match
+            || actionPlan?.object?.excluded && scopes.every(item => item.status === 'covered')
+            ? { source: evidence.source, clauses: evidence.clauses, ...(evidence.prior_round ? { prior_round: evidence.prior_round } : {}),
+              ...(actionPlan?.match?.boundary.choiceRound ? { prior_round: actionPlan.match.boundary.choiceRound } : {}),
+              recovered_from: evidence.missing, missing: [] }
+            : evidence } : {}
+          if (current?.singleCandidate) {
+            const offers = scopes.filter(item => 'confirmation_kind' in item && item.confirmation_kind === 'paid_previews')
+            if (offers.length > 1) {
+              const recorded = await Promise.all(offers.map(item => ledger.find(item.idempotency_key)))
+              if (recorded.filter(entry => !entry).length > 1) {
+                const reason = '用户只指向一张分镜，但有多个待核候选。按原键查单并核对已展示预览和目标；无法确定时只澄清对应分镜，不任意选卡或拆批确认。'
+                return { items: scopes.map((item) => {
+                  if (!('confirmation_kind' in item) || item.confirmation_kind !== 'paid_previews') return item
+                  const { confirmation_kind: _confirmationKind, ...identity } = item
+                  return { ...identity, status: 'not_covered', reason }
+                }), put_sent: false, ...trace, next: reason + NO_ALTERNATE_VIDEO_SUBMISSION }
+              }
+            }
+          }
+          const covered = scopes.filter(item => item.status === 'covered')
+          const recovery = (issue?: Parameters<typeof videoScopeRecovery>[0]['issue']) => {
+            const live = activeInstruction()
+            const scope_recovery = withObjectFacts(videoScopeRecovery({ state: live ? current : undefined,
+              evidence: live ? trace.evidence : undefined, items: scopes, issue,
+              confirmationOffered: !!agent && live && proposedVideoTurns.get(agent.session) === current?.messageId }))
+            return { scope_recovery, next: scope_recovery.next }
+          }
+          const diagnoseActions = async () => {
+            if (!agent || !current || !activeInstruction() || missingActionTargets.size !== items.length
+              || scopes.some(item => item.status !== 'not_covered' || 'scope_feedback' in item || item.prior_receipt === false)) return
+            const first = need(missingActionTargets.get(need(items[0]).idempotency_key))
+            const context = await missingActionContext(ledger.root, agent.id, current, first)
+            if (!context) return
+            const { scope, limit } = context
+            const prices: (number | undefined)[] = []
+            const include: number[] = []
+            const exclude: number[] = []
+            for (const item of items) {
+              const target = need(missingActionTargets.get(item.idempotency_key))
+              if (!target.providerEpisodeId || target.episode === null) return
+              const row = scope.slices.find(part => part.episode === target.episode)
+              if (!row || current.excluded.includes(target.episode)) continue
+              if (row.unit === 'pack' && target.pack === undefined) return
+              if (!withinSelection(row, target)) {
+                if (row.unit === 'pack' && target.pack && row.exclude.includes(target.pack) && target.storyboardId) {
+                  exclude.push(target.storyboardId)
+                }
+                continue
+              }
+              if (scope.modelId && scope.modelId !== target.model?.modelId.toLowerCase()
+                || scope.resolution && scope.resolution !== target.model?.resolution.toLowerCase()) return 'configuration_unverified' as const
+              if (await ledger.find(item.idempotency_key)) return
+              if (!await hasCurrentPreview(ledger.root, agent.id, target) || !await currentShotVersion(client, target)) {
+                return 'preview_version_unverified' as const
+              }
+              const priced = item.estimated_cost_cny !== undefined && item.estimate_basis?.trim()
+              const price = priced ? estimatedCostReservation(item) : undefined
+              prices.push(price ? budgetCents(price.amount) : undefined)
+              if (target.storyboardId) include.push(target.storyboardId)
+            }
+            if (!prices.length || !activeInstruction()) return
+            if (prices.some(price => price === undefined)) return 'actions_and_quote_missing' as const
+            try { await assertProposalExposure(ledger, first.scriptId, limit, prices) }
+            catch (error) {
+              if (!(error instanceof JubianError) || error.code !== 'BUDGET_EXCEEDED') throw error
+              return 'budget_unverified' as const
+            }
+            if (!ordinary || current.conditions || current.scopeNote || current.stoppedOrder || current.previewApproval
+              || !intent || intent.stateOf(agent.session) !== current
+              || !include.length || include.length + exclude.length !== items.length) {
+              return 'actions_missing' as const
+            }
+            return { method: 'check_video_scope', actions: { operation: 'generate', script_id: first.scriptId, include, exclude } } as const
+          }
+          const diagnosis = await diagnoseActions().catch(() => undefined)
+          const actionIssue = typeof diagnosis === 'object' ? 'actions_missing' : diagnosis
+          if (actionIssue && activeInstruction()) {
+            const report = recovery(actionIssue)
+            const reason = report.scope_recovery.reason
+            const required = reason === 'actions_missing' || actionIssue === 'actions_and_quote_missing' && reason === 'quote_missing'
+            return { items: scopes, put_sent: false, ...trace, ...report,
+              ...(reason === 'actions_missing' && typeof diagnosis === 'object' ? { scope_recheck: diagnosis } : {}),
+              ...(required ? { required_fields: report.scope_recovery.unresolved } : {}) }
+          }
+          const grant = current?.grant
+          for (const [scriptId, limit] of projectCeilings) {
+            const estimates = []
+            for (const item of items) {
+              if (checkedTargets.get(item.idempotency_key)?.scriptId !== scriptId || await ledger.find(item.idempotency_key)) continue
+              estimates.push(await previewEstimate(scriptId, item))
+            }
+            if (!estimates.length) continue
+            try { await assertProposalExposure(ledger, scriptId, limit, estimates) }
+            catch (error) {
+              const failure = requireJubianFailure(error)
+              const missing = estimates.some(estimate => estimate === undefined)
+              return { items: scopes.map(item => item.script_id === scriptId && checkedTargets.has(item.idempotency_key)
+                ? { ...item, status: 'unavailable', reason: failure.detail, ...('scope_status' in item ? { scope_status: 'not_covered' } : {}) }
+                : item), put_sent: false,
+              ...(missing ? { required_fields: ['estimated_cost_cny', 'estimate_basis'], ...recovery('quote_missing') } : { next: PAID_ROUTE_STOP }) }
+            }
+          }
+          if (grant?.kind === 'episodes' && (grant.maxCents || grant.currentEpisodeCap) && covered.length) {
+            const keys = new Set(covered.map(item => item.idempotency_key))
+            const target = need(checkedTargets.get(need(covered[0]).idempotency_key))
+            const estimates = []
+            for (const item of items) {
+              if (!keys.has(item.idempotency_key) || await ledger.find(item.idempotency_key)) continue
+              const card = need(checkedTargets.get(item.idempotency_key))
+              estimates.push({ card, cents: await previewEstimate(card.scriptId, item) })
+            }
+            if (estimates.length) {
+              try {
+                const limit = grant.maxCents ?? Number.MAX_SAFE_INTEGER
+                if ((projectCeilings.get(target.scriptId) ?? Infinity) > limit) {
+                  await assertProposalExposure(ledger, target.scriptId, limit, estimates.map(item => item.cents))
+                }
+                if (grant.currentEpisodeCap) {
+                  if (current && needsWholeEpisode(current)) assertCompleteEpisode(target, covered.map(item => item.storyboard_id))
+                  await checkNativeEpisodeBudget(ledger, target.scriptId, target.projectDir, estimates.map(({ card, cents }) => ({
+                    episodeId: need(card.providerEpisodeId), requestedLimit: grant.episodeBudgetCents,
+                    amount: (need(cents) / 100).toFixed(2), unit: 'CNY',
+                  })), exec.signal)
+                }
+              } catch (error) {
+                const failure = requireJubianFailure(error)
+                const missing = estimates.some(item => item.cents === undefined)
+                const fallback = missing ? { required_fields: ['estimated_cost_cny', 'estimate_basis'], ...recovery('quote_missing') }
+                  : { next: PAID_ROUTE_STOP }
+                return { items: scopes.map(item => item.status === 'covered'
+                  ? { ...item, status: 'unavailable', reason: failure.detail } : item), put_sent: false, ...fallback }
+              }
+            }
+          }
+          if (staleProposal) {
+            const card = actionPlan?.selected[0]
+            const target = card && checkedTargets.get(card.idempotency_key)
+            if (!agent || !card || !target || covered.length !== 1 || !activeInstruction()
+              || await ledger.find(card.idempotency_key) || !await hasCurrentPreview(ledger.root, agent.id, target)
+              || !await currentShotVersion(client, target)
+              || (await occupiedVideoCards(client, ledger, [card], exec.signal, videoBatch.concurrency)).size) throw staleProposal
+            ensureCurrent()
+            throw new JubianError('INVALID_ARGUMENT', String(staleProposal.detail)
+              + ' 本次未通过。仅替换原预检的 actions，原路径、原键、报价和依据不变，只读重查一次，不提交。'
+              + '\nscope_recheck=' + JSON.stringify({ method, actions: staleProposal.recheck }))
+          }
+          if (actionPlan && activeInstruction() && scopes.every(item => item.status === 'covered'
+            || item.status === 'needs_confirmation' || item.status === 'handoff_required' && 'scope_status' in item && item.scope_status === 'covered')) {
+            await orderContext.assertCurrent(checkedContext)
+            ensureCurrent()
+            if ((actionPlan.match || actionPlan.object || current?.grant?.kind === 'prepared' && current.grant.presented) && agent) {
+              if (covered.length !== scopes.length) return { items: scopes, put_sent: false, ...trace }
+              const checks = boardChecks.get(agent.session) ?? new Map<string, number>()
+              for (const [ref, expiry] of checks) if (expiry <= Date.now() || checks.size >= 128) checks.delete(ref)
+              checks.set(actionPlan.actions.checked_ref, Date.now() + 15 * 60_000)
+              boardChecks.set(agent.session, checks)
+            }
+            return { items: scopes, put_sent: false, ...trace, actions: actionPlan.actions,
+              selection: { idempotency_keys: scopes.map(item => item.idempotency_key) },
+              ...(scopes.some(item => item.status === 'needs_confirmation') ? recovery()
+                : { next: (narrowNamedInventory || actionPlan.match?.collection ? '已按用户限制只读核对原单，回执只包含确认无原单的缺项。' : '')
+                  + '只按 selection 内的原键、原预览和原报价继续，带回 actions。子会话仅回传；状态不明先查单。' }) }
+          }
+          if (grant?.kind === 'episodes' && typeof grant.pack === 'number' && grant.first === grant.last
+            && covered.length === 1 && scopes.length > 1 && !scopes.some(item => item.status === 'unavailable')
+            && agent && intent?.stateOf(agent.session).messageId === current?.messageId) {
+            return { items: scopes, put_sent: false, selection: { episode: grant.first,
+              ...(grant.ordinal ? { storyboard_ordinal: grant.pack } : shot ? { shot: grant.pack } : { pack: grant.pack }),
+              idempotency_keys: covered.map(item => item.idempotency_key) },
+            next: '核对目标卡版本和原单，仅按 selection 内的原键继续，其他卡保留预览。' }
+          }
+          if (trace.evidence && scopes.some(item => item.status === 'not_covered')) {
+            const missing = scopes.some(item => 'scope_feedback' in item && item.scope_feedback.kind === 'object_filter_unverified')
+              ? ['object_limit'] : trace.evidence.missing.length ? trace.evidence.missing : ['card_or_receipt']
+            return { items: scopes, put_sent: false, evidence: { ...trace.evidence, missing }, ...recovery() }
+          }
+          return { items: scopes, put_sent: false, ...trace,
+            ...(scopes.some(item => item.status === 'not_covered' || item.status === 'unavailable' || item.status === 'needs_confirmation'
+              || item.status === 'workspace_required') ? recovery() : {}) }
         }
         if (propose) {
           const method = input.method === 'generate' ? await resolveGenerateMethod(ledger, input) : input.method
@@ -1647,20 +2839,34 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             const frozen = await readVideoBatchPreviews(items, videoBatch.maxItems, filter
               ? { client, signal: exec.signal, filter, concurrency: videoBatch.concurrency } : 'dispatch')
             const targets = []
+            const verify = resolveTargets(agent, exec.signal, actionPlan)
             for (const pack of frozen) {
               if (await ledger.find(pack.idempotency_key)) continue
-              const target = paymentTarget(pack.preview_path, pack.preview)
-              const cents = centsOf(estimatedCostReservation(pack)?.amount)
-              if (cents !== null) target.estimatedCents = cents
+              const target = await verify(inProject(paymentTarget(pack.preview_path, pack.preview)))
+              const cents = await previewEstimate(target.scriptId, pack)
+              if (cents !== undefined) target.estimatedCents = cents
               targets.push(target)
             }
             if (intent?.stateOf(agent.session).messageId === current.messageId) {
-              confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal, ledger.root, proposedVideoTurns)
+              confirmed = await confirmImplicitVideoTargets(ctx, intent, agent, targets, exec.signal,
+                ledger.root, proposedVideoTurns, ledger)
             }
           }
         }
-        const assertVideoIntent = videoIntentFor(exec.signal, agent, confirmed, chooseProject)
-        if (assertVideoIntent && chooseProject && current?.messageId && questions && agent && intent) {
+        if (actionPlan) ensureCurrent()
+        const authorize = videoIntentFor(exec.signal, agent, confirmed, chooseProject, actionPlan)
+        const assertVideoIntent = authorize && (async (target: VideoPaymentTarget) => {
+          if (actionPlan) await orderContext.assertCurrent(checkedContext)
+          const limit = await authorize(inProject(target))
+          if (actionPlan) {
+            await orderContext.assertCurrent(checkedContext)
+            ensureCurrent()
+          }
+          return limit
+        })
+        if (assertVideoIntent && actionPlan?.checkQuote) Object.assign(assertVideoIntent, { checkQuote: actionPlan.checkQuote })
+        if (assertVideoIntent && chooseProject && current?.messageId && questions && agent && intent
+          && !missingOnly && actionPlan?.actions.operation !== 'fill_missing') {
           const message = current.messageId
           Object.assign(assertVideoIntent, {
             async reviewRetake(target: VideoPaymentTarget, previous: string[], amount: string) {
@@ -1693,7 +2899,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
-            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
+            naming, videoBatch: projected?.conditions?.order ? { ...videoBatch, concurrency: 1 } : videoBatch,
+            storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, warnings,
             onVideoPrepared: preparedVideoRecorder(ctx, intent, agent, ledger.root, warnings),
             postprocess: mediaKit(), defaultErasureRouting: config.mediaKitPostprocess === true, readJubianCredential,
             projectInventoryLimits: projectShare, historicalVideoSourceVerification,
@@ -1706,12 +2913,66 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
           if (config.requireVideoIntent && (input.method === 'prepare_video' || result.canonical_method === 'prepare_video')) {
-            try {
-              const pair = { preview_path: String(safe.preview_path), idempotency_key: String(safe.idempotencyKey) }
-              const [scope] = await inspectScopes([pair])
-              safe.video_submission_scope = scope
-            } catch {
-              safe.video_submission_scope = { status: 'unavailable', reason: '无法核实刚保存的预览。请用原路径与原键调用 check_video_scope。' }
+            const pair = typeof safe.preview_path === 'string' && safe.preview_path.trim()
+              && typeof safe.idempotencyKey === 'string' && safe.idempotencyKey.trim()
+              ? { preview_path: safe.preview_path, idempotency_key: safe.idempotencyKey } : undefined
+            const [scope] = pair ? await inspectScopes([pair], true).catch(() => []) : []
+            const inspected = scope ?? { status: 'unavailable', reason: '无法核实刚保存的预览，保留原卡，不推断授权。' }
+            safe.video_submission_scope = inspected
+            const needsActions = pair && (missingActionTargets.has(pair.idempotency_key)
+              || object && object.id === safe.storyboardId && scope && 'scope_feedback' in scope
+                && scope.scope_feedback.kind === 'object_filter_unverified')
+            const currentPreparation = !historyReadOnly && agent?.session.header.origin !== 'subagent'
+              && current?.human && activeInstruction() && !current.interrupted && !current.scopeNote && !current.clarify
+              && !current.pausedBudget && !current.previewRequest
+            const currentReceipt = pair && scope && scope.idempotency_key === pair.idempotency_key
+              && scope.storyboard_id === safe.storyboardId && scope.script_id === safe.scriptId && currentPreparation
+            const checkable = currentReceipt && (scope.status === 'covered' || scope.status === 'not_covered' && needsActions)
+            if (inspected.status === 'not_covered' || inspected.status === 'unavailable') {
+              const recovery = withObjectFacts(videoScopeRecovery({ items: [inspected],
+                ...(inspected.status === 'not_covered' && activeInstruction() ? { state: current, evidence } : {}) }))
+              const [groupEpisode] = board?.objects.points ?? []
+              const [groupCount] = board?.objects.counts ?? []
+              const groupNext = ordinary && currentReceipt && !checkable && scope.status === 'not_covered'
+                && recovery.reason === 'scope_unresolved' && !('scope_feedback' in scope)
+                && ownedPreparedDirectory && current.cwd && resolve(current.cwd) === ownedPreparedDirectory
+                && board && board.source === current.grantId && !current.conditions
+                && (board.terms.project ?? current.projectId ?? scope.script_id) === scope.script_id
+                && board.objects.points.length === 1 && groupEpisode?.unit === 'episode' && groupEpisode.whole && !groupEpisode.negative
+                && groupEpisode.values.some(episode => episode === scope.episode && !current.excluded.includes(episode))
+                && board.objects.counts.length === 1 && groupCount?.unit === 'selected'
+                && groupCount.value > 1 && groupCount.value <= videoBatch.maxItems
+                ? '本次仅免费准备，单卡范围未匹配不代表整批拒绝。按原委托核对清单与原单，收齐各卡 submission_ref 的原预览、原键及逐卡报价和依据后，'
+                  + '带实际 actions 一次调用 check_video_scope 免费核对；不改范围、报价或引用，不新增授权、不提交。'
+                : undefined
+              safe.scope_recovery = recovery
+              safe.next = recovery.next + (groupNext ?? '')
+                + '本次仅保存免费预览，未提交生成。按声线、素材与提示词核查结果处理，保留历史成片。'
+                + '用户最新请求若为只预览或先看，到此展示结果；已暂停同样到此为止。'
+                + '不沿用此前制作授权进入付费提交，也不额外生图。'
+              const held = recovery.reason === 'paused' || recovery.reason === 'quote_only' || recovery.reason === 'preparation_only'
+                || recovery.reason === 'upscale_only' || recovery.reason === 'scope_unresolved' && current?.interrupted
+              safe.nextAction = groupNext ?? (!pair ? '预览路径或原键缺失，先只读核对当前卡的原始预览回执，不猜填、不提交。'
+                : held ? '按 scope_recovery.next 处理，不沿用原任务提交生成。'
+                  : '当前委托仍要求生成时，先只读核对当前项目清单、当前卡、原单和同规格报价。证据变化后用原 preview_path 和原键（idempotencyKey 传入 idempotency_key）调用 check_video_scope，不换键、不自动提交。')
+            }
+            if (ordinary && pair && currentPreparation && typeof safe.next === 'string'
+              && (current.board?.mode === 'execute' || current.boundary || current.grant)) {
+              safe.next += '提交前用本轮已读的本人委托和原剧本，一并核对 payload.modelConfig 的提示词与 payload.storyboardMaterialList；'
+                + '准备成功不代表符合成片要求。发现差异时先查 existing_video_sources；有旧单或状态不明，按原键只读对账，不重买。'
+                + '确认可修时用 edit_preview/edit_apply 免费改卡并回读，只重新准备改动卡，未改卡沿用原键和报价，再免费核对原范围。'
+            }
+            if (checkable) {
+              safe.scope_check = {
+                input: { method: 'check_video_scope', video_previews: [pair] },
+                per_preview_fields: ['estimated_cost_cny', 'estimate_basis'], actions_location: 'top_level',
+                ...(needsActions ? { required_top_level: ['actions'] } : {}),
+                grants_approval: false,
+              }
+              if (needsActions) safe.nextAction = '仅在原委托仍要求生成时，核对当前项目清单、当前卡、原单和同规格报价。复用 scope_check.input 免费预检，'
+                + '保留每项 preview_path 和 idempotency_key，在 video_previews 每项内补 estimated_cost_cny 与 estimate_basis，'
+                + '多卡逐项使用各自 submission_ref 和报价。需要 actions 时放在顶层，不把报价放进 actions，不复用旧引用。'
+                + 'check_video_scope 不授权、不提交，不让用户填写工具参数。'
             }
           }
           if (warnings.size) {
@@ -1784,6 +3045,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         }
         const owner = await sessionController.resolveAgent(agent.session.id)
+        if (ordinary && 'agent' in owner && owner.agent !== agent) throw new JubianError('INVALID_ARGUMENT', ownerUnavailable.reason)
         if ('error' in owner) {
           if (!unattendedMode(ctx)) throw new Error('Submit paid video from the ordinary owning Muse session so it can resume after restart.')
           const parentId = registeredVideoParent(ctx, agent, owner)
@@ -1887,15 +3149,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           }
         } finally { captured.lease.release() }
       }
+      if (scopedInventory && episodeInventoryActive) {
+        throw new JubianError('RATE_LIMITED', '已有逐集清单在读取中，暂不并发或排队读取。')
+      }
+      if (scopedInventory) episodeInventoryActive = true
       try {
-        return await guarded('jubian_storyboard', dispatchInput)(args)
+        const receipt = await guarded('jubian_storyboard', dispatchInput)(args)
+        return args.method === 'submit_video_batch' ? batchFeedback(receipt) : receipt
       } catch (error) {
         if (error instanceof JubianError && error.code === 'BUDGET_EXCEEDED'
           && (args.method === 'submit_video' || args.method === 'submit_video_batch' || args.method === 'generate')) {
           throw paidRouteRefusal(error)
         }
         throw error
-      }
+      } finally { if (scopedInventory) episodeInventoryActive = false }
     },
   }))
 
@@ -1987,6 +3254,32 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       } } : VIDEO_OUTPUT,
     execute: async (args, exec) => await guarded('jubian_video', async (received) => {
       const input = videoOperationArguments(received, qaCharacterReferenceStore !== undefined)
+      if (!QA_READ_METHODS.jubian_video.has(input.method) && exec.agent?.session.header.origin === 'subagent' && !unattendedMode(ctx)) {
+        if (input.method === 'upscale') {
+          const route = await ordinarySubmissionRoute(ctx, exec.agent, [], exec.signal).catch(() => ownerUnavailable)
+          exec.signal.throwIfAborted()
+          if (route?.status !== 'handoff_required') throw new JubianError('INVALID_ARGUMENT', childPaymentRefusal)
+          const handoff = { status: 'handoff_required', operation: 'upscale', submitted: false, can_submit_here: false,
+            next: childPaymentRefusal }
+          const projectDir = ctx.get('workingDirectory')?.get(exec.agent.session)
+          if (!projectDir || !input.script_id || !input.task_id) return { ...handoff, missing: ['bound_source', 'quote'] }
+          await validateProjectBinding(projectDir, input.script_id)
+          if (input.upscale_provider !== 'jubian' || (input.resolution ?? '1080p') !== '1080p'
+            || (input.model_id ?? MEDIAKIT_UPSCALE_MODEL.modelId) !== MEDIAKIT_UPSCALE_MODEL.modelId
+            || (input.platform_id ?? MEDIAKIT_UPSCALE_MODEL.platformId) !== MEDIAKIT_UPSCALE_MODEL.platformId) {
+            const orders = await readUpscaleCharges(client, input.script_id, [input.task_id], exec.signal)
+            return { ...handoff, cloud_orders: orders.map(charge => ({ ...charge })), missing: ['selected_route_quote', 'selected_route_orders'] }
+          }
+          const proposal = await readUpscaleBudgetProposal(client, input.script_id, [input.task_id], exec.signal)
+          if (proposal.status === 'existing_order') {
+            return { ...handoff, cloud_orders: proposal.charges.map(charge => ({ ...charge })), missing: ['order_status'] }
+          }
+          const verifiedSources = proposal.sources.map(({ task_id, episode, pack, result_id, quote_cny }) =>
+            ({ task_id, episode, pack, result_id, quote_cny }))
+          return { ...handoff, script_id: input.script_id, verified_sources: verifiedSources, missing: ['parent_review'] }
+        }
+        throw new JubianError('INVALID_ARGUMENT', childPaymentRefusal)
+      }
       if (historicalVideoSourceVerification && input.method === 'sources') historicalVideoSources.delete(args)
       const characterReferenceGeneration = input.character_reference === undefined
         ? undefined
@@ -1997,13 +3290,23 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             characterReferenceGenerationRequest(input), exec.signal)
         })()
       const assertVideoIntent = videoIntentFor(exec.signal, exec.agent)
-      return await videoMethod(client, ledger, input, { ...(assertVideoIntent ? { assertVideoIntent,
+      const owner = exec.agent
+      const checkUpscale = config.requireVideoIntent && input.method === 'upscale'
+        ? upscaleCheck(upscaleHandles.values().next().value, owner, input.task_id, ledger, operatorIntent(),
+          () => owner && ctx.get('agents')?.get(owner.id) === owner
+            ? ctx.get('workingDirectory')?.get(owner.session) ?? owner.session.header.cwd : undefined, exec.signal)
+        : undefined
+      const recordSource = input.method === 'sources'
+        ? mediaDownloads?.beginSourceRead(exec.agent?.session, input.script_id, input.storyboard_id) : undefined
+      const value = await videoMethod(client, ledger, input, { checkUpscale, ...(assertVideoIntent ? { assertVideoIntent,
         retryProjectDir: exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session) } : {}), image: image(), imageBatch, imageReferenceScan, videoSources,
       signal: exec.signal, naming, postprocess: mediaKit(), readJubianCredential,
       ...(config.episodeVideoBudget === true ? { episodeVideoBudget: true } : {}),
       ...(historicalVideoSourceVerification && input.method === 'sources'
         ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
       ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })
+      recordSource?.(value)
+      return value
     })(args),
   }))
 
@@ -2047,17 +3350,33 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '不产生费用、不需要凭证（该 CDN 是公开的）。'
       + '下载后请用你自己的看图工具（如 read_image）或抽帧工具读取该路径——'
       + '本工具不会把图片或视频内容放进返回值。'
+      + (mediaDownloads === undefined ? '' : '当前会话已用 sources 核对原卡，且各输出目录都已存在于同一已核原项目或 Host 当前会话所属工作区内时，可用 download_batch，一次最多八段，双路下载，按原顺序返回 results 与各自回执，失败项可单独续跑。serial_fallback 表示尚未下载，直接按 next 使用原 downloads 逐项调用单条 download，无需用户补填或改目录。')
       + (config.mediaKitPostprocess === true
         ? '用 processing_job_key 查询火山处理状态或下载已完成成片，保留返回的本地下载回执。' : ''),
     parameters: {
       method: { type: 'string', required: true,
-        enum: config.mediaKitPostprocess === true ? ['download', 'status', 'download_processed'] : ['download'],
-        description: config.mediaKitPostprocess === true
+        enum: ['download', ...(mediaDownloads === undefined ? [] : ['download_batch']),
+          ...(config.mediaKitPostprocess === true ? ['status', 'download_processed'] : [])],
+        description: (config.mediaKitPostprocess === true
           ? 'download=下载剧变 media_url（需 media_kind 和 output_path）；status=查火山任务；download_processed=下载已完成的火山成片（需 output_path）。'
-          : 'download=从 media_url 下载到本地，按实际格式修正扩展名；读取返回的 path。' },
-      media_url: { ...ARGS.media_url, ...(config.mediaKitPostprocess === true ? {} : { required: true }) },
-      media_kind: { ...ARGS.media_kind, ...(config.mediaKitPostprocess === true ? {} : { required: true }) },
-      output_path: { ...ARGS.output_path, ...(config.mediaKitPostprocess === true ? {} : { required: true }) },
+          : mediaDownloads === undefined ? 'download=从 media_url 下载到本地，按实际格式修正扩展名；读取返回的 path。'
+            : 'download=下载剧变 media_url（需 media_kind 和 output_path），按实际格式修正扩展名；读取返回的 path。')
+          + (mediaDownloads === undefined ? '' : 'download_batch=免费取回同项目已核原卡视频（需 script_id、project_dir、downloads）。') },
+      media_url: { ...ARGS.media_url, ...(config.mediaKitPostprocess === true || mediaDownloads !== undefined ? {} : { required: true }) },
+      media_kind: { ...ARGS.media_kind,
+        ...(config.mediaKitPostprocess === true || mediaDownloads !== undefined ? {} : { required: true }) },
+      output_path: { ...ARGS.output_path,
+        ...(config.mediaKitPostprocess === true || mediaDownloads !== undefined ? {} : { required: true }) },
+      ...(mediaDownloads === undefined ? {} : {
+        script_id: { ...ARGS.script_id, description: 'download_batch：原 sources 查询的同一项目 ID。' },
+        project_dir: { ...ARGS.project_dir, description: 'download_batch：已有 project_config.json 的原项目目录，Host 将核验输出位置及归属。' },
+        downloads: { type: 'array' as const, description: 'download_batch：本会话已核对的独立视频，每项保留原卡、URL 和本地绝对输出路径。',
+          items: { type: 'object' as const, additionalProperties: false, properties: {
+            storyboard_id: { ...ARGS.storyboard_id, required: true },
+            media_url: { ...ARGS.media_url, required: true },
+            output_path: { ...ARGS.output_path, required: true },
+          } } },
+      }),
       ...(config.mediaKitPostprocess === true
         ? { processing_job_key: { type: 'string', description: 'status 和 download_processed 所需的原火山任务查询编号。' } }
         : {}),
@@ -2068,13 +3387,20 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         ? { path: value.path ?? null, bytes: value.bytes ?? null, source_sha256: value.source_sha256 ?? null,
           sha256: value.sha256 ?? null, download_receipt_path: value.download_receipt_path ?? null,
           kind: value.kind ?? null, media_type: value.media_type ?? null, reused: value.reused }
-        : undefined } : MEDIA_OUTPUT,
+        : undefined } : { ...MEDIA_OUTPUT, preserveBodyMeta: true,
+      presentationMeta: args => mediaDownloads?.presentationMeta(args) },
     execute: (args, exec) => guarded('jubian_media', (input) => {
-      if (config.mediaKitPostprocess === true && (input.method === 'status' || input.method === 'download_processed')) {
-        return readMediaPostprocess(mediaKit(), need(input.processing_job_key, 'processing_job_key'),
-          input.method === 'download_processed' ? need(input.output_path, 'output_path') : undefined, exec.signal, ledger)
+      if (input.method === 'download_batch' && mediaDownloads !== undefined) {
+        return mediaDownloads.download(args, exec.agent?.session, validateProjectBinding, exec.signal,
+          () => captureMediaOutputRoot(ctx, exec.agent, exec.signal))
       }
-      return mediaMethod(input, exec.signal)
+      if (config.mediaKitPostprocess === true && (input.method === 'status' || input.method === 'download_processed')) {
+        const read = () => readMediaPostprocess(mediaKit(), need(input.processing_job_key, 'processing_job_key'),
+          input.method === 'download_processed' ? need(input.output_path, 'output_path') : undefined, exec.signal, ledger)
+        return input.method === 'download_processed' && mediaDownloads !== undefined ? mediaDownloads.single(read, exec.signal) : read()
+      }
+      const download = () => mediaMethod(input, exec.signal)
+      return mediaDownloads === undefined ? download() : mediaDownloads.single(download, exec.signal)
     })(args),
   }))
 }

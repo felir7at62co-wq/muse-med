@@ -17,7 +17,7 @@ import { JobId } from '@deepseek-ai/dsh-jobs'
 import type { JobView } from '@deepseek-ai/dsh-jobs'
 import type {} from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-tool-present/types'
-import type {} from '@deepseek-ai/dsh-tool-jubian'
+import type { CoordinatedVideoTarget, CoordinatedVideoFence, CheckCoordinatedVideoOwner } from '@deepseek-ai/dsh-tool-jubian'
 import type {} from '@deepseek-ai/dsh-tool-jubian/generation-binding'
 import type {} from '@deepseek-ai/dsh-session-activity'
 import { createUserMessage, boundContextSummary } from '@deepseek-ai/dsh-llm'
@@ -32,7 +32,8 @@ import { videoAuthorizationWait, videoAuthorizationWaitIssue } from './video-aut
 import { continuesUnattendedProduction, requestsUnattendedProduction } from './unattended-production.ts'
 import { equivalentStep, fileVersion, invalidInput, productionOrder, stageProgress, waitingFor, workClock } from './production-queue.ts'
 import { stepSchema } from './production-step.ts'
-import { shortDramaProjectDirectory } from './project-directory.ts'
+import { establishReviewBatch, personalReviewProject, reviewBatchCandidate, reviewBatchProject, shortDramaProjectDirectory } from './project-directory.ts'
+import { checkWorkArrangement, readReviewDispatch, type ReviewOwnerVerdict } from './review-owner.ts'
 import { completedWatchRunMatches, unattendedWatchProjection } from './watch-completion-report.ts'
 import { imageAt, outlineTurns, scanSteps, stepItems } from './history-views.ts'
 import { SessionQueryError } from '@deepseek-ai/dsh-session-query'
@@ -60,10 +61,25 @@ async function sameDirectory(left: string, right: string): Promise<boolean> {
 const reconciliationInputSchema = zod.object({
   humanId: zod.string().nullable(),
   humanSeq: zod.number().int().nonnegative().nullable(),
-  brief: zod.object({ id: zod.string(), taskId: zod.string(), revision: zod.number().int().positive() }).nullable(),
+  humanNative: zod.boolean(),
+  brief: zod.object({ id: zod.string(), taskId: zod.string(), revision: zod.number().int().positive(),
+    sender: zod.string(), seq: zod.number().int().nonnegative() }).nullable(),
 })
 type ReconciliationInput = zod.infer<typeof reconciliationInputSchema>
 const reconciliationReads = new Set(['read', 'read_image', 'glob', 'grep', 'present', 'coordinator_report'])
+type ProgressRead = { readonly session: Session; readonly seq: number }
+const progressBoundaries = new Set(['working-directory/change', 'jubian/video-selection', 'model/selection', 'agent-preset/selected',
+  'goal/change', 'goal/wait', 'approval/asked', 'approval/decided', 'approval/policy', 'permission/preset'])
+
+function progressInquiry(message: UserMessage): boolean {
+  const [part] = message.content
+  if (message.source.kind !== 'user' || 'principal' in message.source || message.content.length !== 1
+    || part?.type !== 'text' || part.text.length > 160) return false
+  const question = part.text.normalize('NFKC').replace(/\s+/gu, '').replace(/^不打断你?[,、]?/u, '')
+    .replace(/^(?:只)?(?:提问|问一下|请问)[,:、]?/u, '').replace(/^(?:现在|目前|当前)/u, '')
+  return /^(?:进度(?:如何|怎么样|到哪了?)?|(?:做|进行)?到哪(?:一步|一集)?了?|还有多久|完成了?多少集)[呢啊]?[?。!]*$/u.test(question)
+}
+
 /** Latest statuses that count toward `maxWorkers`. */
 const slotStatuses: ReadonlySet<AssignmentStatus> = new Set(['reconciling', 'accepted', 'running', 'finishing', 'stopping'])
 /** Attribution of `dsh-schedule` reminders, compared as text so the coordinator does not depend on that plugin. */
@@ -136,6 +152,16 @@ export type * from './types.ts'
 declare module '@deepseek-ai/cordis' {
   interface Events {
     /**
+     * Verify a working pair without publishing it or signing off.
+     * @mode serial
+     * @param entry - Worker paths with the assigned episode.
+     * @param cwd - Selected project directory.
+     * @param project - Pinned project identity.
+     * @param signal - Coordinator lifetime.
+     */
+    'deliverables/verify-human-candidate'(entry: { episode: number; video: string; draft: string }, cwd: string,
+      project: number, signal: AbortSignal): Promise<true | undefined>
+    /**
      * Validate a completed worker report against the durable evidence for its current assignment.
      * @mode serial
      * @param events - Worker history already verified by the coordinator.
@@ -144,6 +170,7 @@ declare module '@deepseek-ai/cordis' {
      * @param assignment - Optional original operator inputs and active worker for product delivery checks.
      */
     'deliverables/validate-completion'(events: readonly SessionEvent[], briefSeq: number, cwd: string, assignment?: {
+      intermediateStage?: true
       originalMessages(): Promise<readonly UserMessage[]>
       session: Session
       signal: AbortSignal
@@ -206,6 +233,16 @@ export interface Config {
 
 /** Validated configuration; only `taskRoot` has no default. */
 type ResolvedConfig = Required<Omit<Config, 'taskRoot'>> & Pick<Config, 'taskRoot'>
+type BatchBasis = NonNullable<Awaited<ReturnType<typeof establishReviewBatch>>>
+type ReviewAdmission = { basis: BatchBasis; sourceSeq: number; selectionSeq: number | undefined }
+type ReviewCheck = {
+  basis: BatchBasis
+  routeKey: string
+  turnSeq: number
+  attempts: number
+  state: { verdict?: ReviewOwnerVerdict }
+  result: Promise<ReviewOwnerVerdict>
+}
 
 /** Task router whose durable writes precede Session creation and message delivery. */
 export class SessionCoordinator extends TypertRemoteService {
@@ -231,6 +268,7 @@ export class SessionCoordinator extends TypertRemoteService {
   private readonly observers = new Set<() => void>()
   private generation = 0
   private readonly treeWaits = new Map<Agent, Promise<void>>()
+  private readonly reviewChecks = new WeakMap<Session, ReviewCheck>()
   private reconciliationInput!: ProjectionHandle<ReconciliationInput>
   private unattendedWatch!: ProjectionHandle<ReturnType<typeof unattendedWatchProjection.init>>
   /** Activity digests of executing workers, keyed by task; present only while `sessionActivity` is mounted. */
@@ -265,14 +303,17 @@ export class SessionCoordinator extends TypertRemoteService {
       await domain.close()
     })
     this.reconciliationInput = await this.ctx.sessionProjections.register({
-      key: 'museCoordinationInput', stateVersion: 2, stateSchema: reconciliationInputSchema,
-      init: () => ({ humanId: null, humanSeq: null, brief: null }),
+      key: 'museCoordinationInput', stateVersion: 3, stateSchema: reconciliationInputSchema,
+      init: () => ({ humanId: null, humanSeq: null, humanNative: false, brief: null }),
       apply: (state, event) => {
         if (event.type !== 'user/message') return state
-        if (event.data.source.kind === 'user') return { ...state, humanId: event.data.id, humanSeq: event.seq }
+        if (event.data.source.kind === 'user') {
+          return { ...state, humanId: event.data.id, humanSeq: event.seq, humanNative: !('principal' in event.data.source) }
+        }
         const source = event.data.source
-        return source.kind === 'muse-coordination' && source.purpose === 'assignment'
-          ? { ...state, brief: { id: event.data.id, taskId: source.taskId, revision: source.revision } } : state
+        return source.kind === 'muse-coordination' && source.form === 'relay' && source.purpose === 'assignment'
+          ? { ...state, brief: { id: event.data.id, taskId: source.taskId, revision: source.revision,
+            sender: source.sender, seq: event.seq } } : state
       },
     })
     this.unattendedWatch = await this.ctx.sessionProjections.register(unattendedWatchProjection)
@@ -314,6 +355,7 @@ export class SessionCoordinator extends TypertRemoteService {
             const log = await this.ctx.sessionQuery.readSession(session.id)
             const anchor = log.events.find(item => item.type === 'user/message' && item.data.id === attempt.messageId)
             if (anchor === undefined || event.seq <= anchor.seq) continue
+            if (progressInquiry(input) && this.ordinaryProgress(task, session, anchor, log.events) !== undefined) continue
             await this.publish(revise(task, { status: 'interrupted', report: null, changedInputSeq: event.seq,
               issue: 'Worker received a later direct human request; the new work was not stopped. Wait for the next receipt before calling coordinator_reconcile.' }))
           }
@@ -678,11 +720,14 @@ export class SessionCoordinator extends TypertRemoteService {
    */
   async dispatch(main: Agent, request: DispatchRequest): Promise<CoordinationTask> {
     await this.requireMain(main)
+    const exec = readReviewDispatch(request, main)
+    const admission = exec && await this.reviewAdmission(main, request, exec)
     return this.serial(async () => {
       if ([request.key, request.title, request.instructions, request.reason].some(value => value.trim() === '')) throw new Error('Dispatch key, title, instructions and reason must be nonempty')
       if ((request.taskId === undefined) !== (request.expectedRevision === undefined)) throw new Error('Continuations require both task id and expected revision')
       const requestHash = createHash('sha256').update(JSON.stringify({
         key: request.key, title: request.title, instructions: request.instructions, reason: request.reason,
+        humanReviewEpisode: request.humanReviewEpisode,
         ...request.production ? { production: stepSchema.parse(request.production) } : {},
         sessionId: request.sessionId ?? null, cwd: request.cwd ?? null, taskId: request.taskId ?? null,
         expectedRevision: request.expectedRevision ?? null,
@@ -692,16 +737,20 @@ export class SessionCoordinator extends TypertRemoteService {
       if (existing !== undefined) {
         if (existing.attempt.requestHash !== requestHash) throw new Error('Dispatch key already names different work')
         const current = latest(existing.task)
+        if (current.humanReview && current.status === 'completed') return this.currentCandidate(existing.task)
         if (current.status !== 'dispatching' || ((current.createSession || current.queuedForWorker) && !await this.startsNow(existing.task))) return existing.task
         return this.deliver(existing.task)
       }
       this.requireNotes(request)
       const mainLog = await this.ctx.sessionQuery.readSession(main.id)
-      const source = mainLog.events.findLast(event => this.dispatchSource(event))
-      if (source?.type !== 'user/message') throw new Error('A human request is required before dispatch')
       const previous = request.taskId === undefined ? undefined : this.owned(main.id, request.taskId)
       if (previous !== undefined && latest(previous).revision !== request.expectedRevision) throw new Error('Task revision changed; read tasks again')
       if (previous !== undefined && (reservesWorker(latest(previous)) || latest(previous).status === 'dispatching')) throw new Error('Stop or settle the current assignment before revising it')
+      const previousAssignment = previous === undefined ? undefined : latest(previous)
+      const episode = request.humanReviewEpisode ?? previousAssignment?.humanReview?.episode
+      const source = episode === undefined ? mainLog.events.findLast(event => this.dispatchSource(event))
+        : this.reviewSource(mainLog.events)
+      if (source?.type !== 'user/message') throw new Error('A human request is required before dispatch')
       const id = previous?.id ?? brandString<CoordinationTaskId>(`task-${randomUUID()}`)
       const folder = this.taskFolder(id)
       if (folder !== undefined && request.cwd !== undefined && !await sameDirectory(request.cwd, folder)) {
@@ -715,7 +764,6 @@ export class SessionCoordinator extends TypertRemoteService {
         throw new ToolArgsError(['Each task works in its own folder; reuse only a worker of this task, or omit session_id'])
       }
       const sourceCwd = this.inputDirectory(mainLog.session.cwd ?? null, mainLog.events, source.seq)
-      const previousAssignment = previous === undefined ? undefined : latest(previous)
       let discovered: string | undefined
       if (folder === undefined && request.cwd === undefined && this.config.workerPreset === 'short-drama' && sourceCwd !== null) {
         discovered = await shortDramaProjectDirectory(sourceCwd, source.data, previousAssignment?.cwd)
@@ -749,6 +797,46 @@ export class SessionCoordinator extends TypertRemoteService {
       if (request.production && (process.env.MUSE_UNATTENDED_QUEUE !== '1' || !unattendedProduction || this.config.taskRoot)) {
         throw new ToolArgsError(['工序排队只用于已启用调度的明确无人值守制作，且必须共用项目目录。普通任务请按原方式派发。'])
       }
+      let humanReview: Assignment['humanReview']
+      let reviewBasis: Assignment['reviewBasis']
+      if (episode !== undefined) {
+        const tasks = this.list(main.id)
+        const admitted = tasks.map(latest).find(attempt => attempt.sourceSeq === source.seq && attempt.reviewBasis && attempt.humanReview)
+        if (admitted && (admitted.videoKey !== videoKey || !await sameDirectory(admitted.cwd, cwd))) {
+          throw new ToolArgsError(['不能改变已启动批次的项目或终审方式。'])
+        }
+        const currentAdmission = admission?.sourceSeq === source.seq && admission.selectionSeq === this.reviewSelectionSeq(mainLog.events)
+          && !exec?.signal.aborted && !this.lifetime.signal.aborted ? admission.basis : undefined
+        const batch = sourceCwd && (discovered !== undefined || await sameDirectory(sourceCwd, cwd))
+          ? await this.reviewBatch(cwd, source.data, admitted, currentAdmission) : undefined
+        if (!batch || !Number.isSafeInteger(episode) || episode < batch.firstEpisode || episode > batch.lastEpisode
+          || request.production || this.config.taskRoot || request.sessionId || this.config.workerPreset !== 'short-drama'
+          || this.pendingReviewChange(main)
+          || previousAssignment && (!sameProject || previousAssignment.humanReview?.project !== batch.project
+            || previousAssignment.humanReview.episode !== episode || previousAssignment.status !== 'blocked')) {
+          throw new ToolArgsError(['只可为当前项目明确由本人终审的新多集制作排候选；单集、复刻、先看再做和已有普通任务按原流程处理。'])
+        }
+        const { project, ...basis } = batch
+        for (const item of tasks) {
+          if (item.id === previous?.id) continue
+          const active = latest(item)
+          if (active.sourceSeq === source.seq && (!active.humanReview || active.humanReview.project !== project
+            || !await sameDirectory(active.cwd, cwd))) throw new ToolArgsError(['不能改变已启动批次的项目或终审方式。'])
+          if (active.humanReview?.project === project && active.humanReview.episode === episode) {
+            if (!await sameDirectory(active.cwd, cwd)) throw new ToolArgsError(['同项目已有其他目录的任务，请核对原任务。'])
+            return active.status === 'completed' ? this.currentCandidate(item) : item
+          }
+          if ((active.production?.episode === episode || !active.humanReview && !active.production && reservesWorker(active))
+            && await sameDirectory(active.cwd, cwd)) {
+            throw new ToolArgsError(['已有同集工序或范围未明的在途任务，先核对原任务。'])
+          }
+        }
+        humanReview = { project, episode }
+        reviewBasis = basis
+      }
+      if (!humanReview && this.list(main.id).some(item => latest(item).humanReview && latest(item).sourceSeq === source.seq)) {
+        throw new ToolArgsError(['本批已有人工终审任务。核对在途任务，按原范围派独立集，勿改成普通整批重复派发。'])
+      }
       const priorStep = previousAssignment?.production
       if (priorStep && request.production && (priorStep.episode !== request.production.episode
         || priorStep.unit !== request.production.unit || priorStep.stage !== request.production.stage || !sameProject)) {
@@ -761,6 +849,8 @@ export class SessionCoordinator extends TypertRemoteService {
         attempts: [...previous?.attempts ?? [], {
           revision: (previous === undefined ? 0 : latest(previous).revision) + 1,
           key: request.key, requestHash, instructions: request.instructions, reason: request.reason, sourceSeq: source.seq,
+          ...humanReview ? { humanReview } : {},
+          ...reviewBasis ? { reviewBasis } : {},
           ...(unattendedProduction ? { unattendedProduction: true as const } : {}),
           ...request.production ? { production: { ...stepSchema.parse(request.production), queued: Date.now() } } : {},
           messageId, forwardedIds: [], briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
@@ -838,16 +928,45 @@ export class SessionCoordinator extends TypertRemoteService {
       if (human?.type !== 'user/message' || human.data.source.kind !== 'user' || 'principal' in human.data.source) {
         throw new ToolContextUnavailableError('Reconciliation requires a retained local owner input in the original worker')
       }
+      const ownerSeq = main.session.seq
       const source = (await this.ctx.sessionQuery.readSession(main.id)).events.findLast(event => this.dispatchSource(event))
       if (source === undefined) throw new ToolContextUnavailableError('A retained Main owner request is required')
       const reconciliation = { throughSeq, humanSeq: human.seq, humanMessageId: human.data.id }
+      const worker = resolved.agent
+      const watch = this.unattendedWatch.stateOf(worker.session)
+      const submission = watch.submissions.length === 1 ? watch.submissions[0] : undefined
+      let receipt: string | undefined
+      if (!this.config.unattended && !attempt.unattendedProduction && !attempt.reconciliation && !attempt.production
+        && !attempt.humanReview && !attempt.redispatch && worker.session.header.origin !== 'subagent'
+        && watch.brief?.id === attempt.briefId && watch.brief.taskId === previous.id && watch.brief.revision === attempt.revision
+        && watch.submissions.length) {
+        const unchanged = () => main.session.seq === ownerSeq && worker.session.seq - 1 === throughSeq
+          && this.ctx.agents.get(main.id) === main && this.ctx.agents.get(worker.id) === worker
+          && ![main, worker].some(agent => [...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(message => message.source.kind === 'user'))
+        let status = 'unverified'
+        if (submission && submission.seq > human.seq && source.seq === attempt.sourceSeq
+          && human.data.id === attempt.messageId && attempt.forwardedIds.at(-1) === human.data.id && unchanged()) {
+          const read = this.ctx.get('jubianManagedVideoReceipt')
+          const result = await read?.(worker, { owner: main.id, taskId: previous.id, revision: attempt.revision,
+            briefId: attempt.briefId, cwd: attempt.cwd, runId: submission.runId, ...reconciliation }).catch(() => undefined)
+          if (unchanged() && (result === 'accepted' || result === 'succeeded' || result === 'failed')) status = result
+        }
+        const next = status === 'succeeded' ? '托管记录已见成功结果，未证明本地交付。仅核对已有文件，缺失时报告原任务待取回。'
+          : status === 'accepted' ? '已受理，尚无终态证据。保留原单等已有托管通知，不另轮询。'
+            : status === 'failed' ? '托管记录显示失败，仅报告原任务失败。'
+              : '原单状态待核。交回原主会话核对派工、最新停改及原记录，不能推断未受理。'
+        receipt = `托管快照（${status}）。${next}这不是实时查单。遵守最新暂停和变更，不重投、不下载、不要求用户找单号或重述授权。缺交付文件时按 blocked 汇报。`
+      }
       let task: CoordinationTask = { ...previous, attempts: [...previous.attempts, {
         revision: attempt.revision + 1, key: request.key, requestHash, instructions: request.instructions, reason: request.reason,
         sourceSeq: source.seq, messageId: human.data.id, forwardedIds: [],
         briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
         noticeId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
+        humanReview: attempt.humanReview,
+        ...source.seq === attempt.sourceSeq && attempt.reviewBasis ? { reviewBasis: attempt.reviewBasis } : {},
         sessionId: attempt.sessionId, createSession: false, cwd: attempt.cwd, sourceCwd: main.session.header.cwd ?? null,
         videoKey: attempt.videoKey, status: 'reconciling', report: null, issue: null, notifiedStatus: null, reconciliation,
+        ...(receipt ? { warnings: [receipt] } : {}),
       }] }
       await this.humanInputs(task)
       await this.save(task)
@@ -1011,11 +1130,12 @@ export class SessionCoordinator extends TypertRemoteService {
    * @param outcome - Explicit business result, not inferred from idle.
    * @param summary - Worker account supported by its native tool log, at most
    * `summaryChars` characters; for `needs-input`, the question for the user.
+   * @param candidate - Optional working pair for an assigned human review.
    * @param callId - Host-recorded tool invocation for a report from a generation watcher.
    * @returns task in finishing state; completion is published after quiescence.
    */
   report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string,
-    callId?: ToolCallId): Promise<CoordinationTask> {
+    callId?: ToolCallId, candidate?: WorkerReport['candidate']): Promise<CoordinationTask> {
     return this.serial(async () => {
       if (this.ctx.agents.get(worker.id) !== worker) throw new ToolContextUnavailableError('Report requires the current live worker instance')
       if (summary.length > this.config.summaryChars) {
@@ -1035,7 +1155,7 @@ export class SessionCoordinator extends TypertRemoteService {
         && event.data.source.kind === 'muse-coordination' && event.data.source.purpose === 'assignment'
         && event.data.source.taskId === task.id && event.data.source.revision === revision)
       if (brief === undefined) throw new ToolArgsError(['The current revision coordination brief has not been consumed'])
-      if (laterHumanInput(latest(task), events) !== undefined) {
+      if (laterHumanInput(attempt, events) !== undefined && this.ordinaryProgress(task, worker.session, input, events) === undefined) {
         throw new ToolArgsError(['Worker input changed; inspect and reconcile this task from Main before reporting it'])
       }
       const assertWatchReport = () => {
@@ -1050,7 +1170,27 @@ export class SessionCoordinator extends TypertRemoteService {
         }
       }
       assertWatchReport()
-      if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd, {
+      if (candidate && !attempt.humanReview) throw new ToolArgsError(['本任务不是人工终审候选，请按原交付规则报告。'])
+      if (attempt.humanReview && outcome === 'completed') {
+        const review = attempt.humanReview
+        let verified = false
+        let issue = '版本未核实。先核对同集来源记录、当前字幕音轨与同版草稿，仅补缺项，不重购或用旧版覆盖。'
+        if (candidate?.video && candidate.draft && !events.some(event => event.seq > input.seq && event.type === 'deliverables/presented')) {
+          try {
+            verified = await this.ctx.serial('deliverables/verify-human-candidate', { ...candidate, episode: review.episode },
+              attempt.cwd, review.project, this.lifetime.signal) === true
+          } catch (error) {
+            this.lifetime.signal.throwIfAborted()
+            if (error instanceof Error && error.name === 'CandidateEvidenceError') issue = error.message
+          }
+        }
+        if (!verified) outcome = 'blocked'
+        summary = (verified ? '同集工作成片和草稿已核实，待本人终审，未归档。'
+          : !candidate?.video || !candidate.draft ? '缺少工作成片或草稿路径。沿用本集已有文件，补齐两个路径，不重渲。'
+            : issue).slice(0, this.config.summaryChars)
+      } else if (outcome === 'completed') await this.ctx.serial('deliverables/validate-completion', events, brief.seq, latest(task).cwd, {
+        ...attempt.unattendedProduction && attempt.production && attempt.production.stage !== 'candidate'
+          ? { intermediateStage: true as const } : {},
         originalMessages: async () => (await this.humanInputs(task)).map(source => source.message),
         session: worker.session,
         signal: this.lifetime.signal,
@@ -1060,6 +1200,7 @@ export class SessionCoordinator extends TypertRemoteService {
       assertWatchReport()
       const watch = attempt.production && outcome === 'blocked' && this.unattendedWatch.stateOf(worker.session)
       return this.save(revise(task, { status: 'finishing', issue: null, report: {
+        ...candidate && outcome === 'completed' ? { candidate } : {},
         outcome, summary, files, throughSeq: events.reduce((_seq, event) => event.seq, input.seq),
       }, ...attempt.production ? { production: { ...attempt.production,
         ...workClock(events.filter(event => event.seq > brief.seq)),
@@ -1076,10 +1217,155 @@ export class SessionCoordinator extends TypertRemoteService {
     return registry === undefined ? agent.session.header.agentPreset : registry.composedPreset(agent.ctx)
   }
 
-  /** A Main input that can authorize dispatch: a human message, or a schedule reminder when unattended. */
+  private ordinaryProgress(
+    task: CoordinationTask, session: Session, input: SessionEvent, events: readonly SessionEvent[],
+  ): ProgressRead | undefined {
+    const attempt = latest(task)
+    const worker = this.ctx.agents.get(attempt.sessionId)
+    if (this.config.unattended || attempt.unattendedProduction || attempt.production || attempt.humanReview
+      || attempt.reconciliation || attempt.redispatch || attempt.attention || attempt.changedInputSeq !== undefined
+      || !['accepted', 'running', 'finishing', 'needs-report'].includes(attempt.status) || task.title.startsWith('【只读审片】')
+      || worker?.session !== session || worker.id === task.owner || session.header.origin === 'subagent' || session.header.cwd !== attempt.cwd
+      || this.presetOf(worker) !== this.config.workerPreset || this.ctx.workspaceRegistry.archivedSessionIds.includes(worker.id)
+      || input.type !== 'user/message' || input.data.source.kind !== 'user' || 'principal' in input.data.source
+      || input.data.id !== attempt.messageId || attempt.forwardedIds.at(-1) !== attempt.messageId) return
+    const { brief, humanSeq, humanId } = this.reconciliationInput.stateOf(session)
+    if (brief?.id !== attempt.briefId || brief.taskId !== task.id || brief.revision !== attempt.revision || humanSeq === null
+      || humanSeq <= input.seq || session.seq - 1 !== events.at(-1)?.seq
+      || this.unattendedWatch.stateOf(session).submissions.length) return
+    if (!events.some(event => event.seq < input.seq && event.type === 'user/message' && event.data.id === brief.id
+      && event.data.source.kind === 'muse-coordination' && event.data.source.form === 'relay' && event.data.source.purpose === 'assignment'
+      && event.data.source.sender === task.owner && event.data.source.taskId === task.id && event.data.source.revision === attempt.revision)
+      || !events.some(event => event.seq === humanSeq && event.type === 'user/message' && event.data.id === humanId)) return
+    if (events.some(event => event.seq > input.seq && (progressBoundaries.has(event.type)
+      || event.type === 'user/message' && (event.data.source.kind === scheduleSource
+        || event.data.source.kind === 'user' && !progressInquiry(event.data))))) return
+    return { session, seq: session.seq }
+  }
+
+  /** The current native owner message for a personal-review batch, ignoring progress inquiries. */
+  private reviewSource(events: readonly SessionEvent[]): SessionEvent | undefined {
+    const source = events.findLast(event => event.type === 'user/message' && this.dispatchSource(event) && !progressInquiry(event.data))
+    if (source?.type === 'user/message' && source.data.source.kind === 'user' && !('principal' in source.data.source)
+      && !events.some(event => event.seq > source.seq && event.type === 'working-directory/change')) return source
+  }
+
+  private pendingReviewChange(main: Agent): boolean {
+    return [...main.inbox.nextTurn, ...main.inbox.nextStep].some(message => message.source.kind === scheduleSource
+      || message.source.kind === 'user' && ('principal' in message.source || !progressInquiry(message)))
+  }
+
+  private reviewSelectionSeq(events: readonly SessionEvent[]): number | undefined {
+    return events.findLast(event => event.type === 'jubian/video-selection' || event.type === 'model/selection')?.seq
+  }
+
+  private async reviewAdmission(
+    main: Agent, request: DispatchRequest, exec: NonNullable<ReturnType<typeof readReviewDispatch>>,
+  ): Promise<ReviewAdmission | undefined> {
+    const episode = request.humanReviewEpisode
+    if (main.status !== 'running' || episode === undefined
+      || !Number.isSafeInteger(episode) || request.taskId || request.sessionId || request.production || this.config.unattended
+      || this.config.taskRoot || this.config.workerPreset !== 'short-drama' || exec.signal.aborted || this.pendingReviewChange(main)) return
+    const { events, session } = await this.ctx.sessionQuery.readSession(main.id)
+    const source = this.reviewSource(events)
+    const turn = events.findLast(event => event.type === 'assistant/message' || event.type === 'turn/start' || event.type === 'turn/end')
+    if (source?.type !== 'user/message' || turn?.type !== 'assistant/message' || turn.seq <= source.seq
+      || !turn.data.message.content.some(block => block.type === 'tool-call' && block.id === exec.rootCallId
+        && block.name === 'coordinator_dispatch')) return
+    if (this.list(main.id).some(task => task.attempts.some(item => item.key === request.key)
+      || latest(task).sourceSeq === source.seq && latest(task).reviewBasis)) return
+    const directory = this.inputDirectory(session.cwd ?? null, events, source.seq)
+    if (!directory || request.cwd && !await sameDirectory(directory, request.cwd)) return
+    const cwd = request.cwd ?? await shortDramaProjectDirectory(directory, source.data) ?? directory
+    const candidate = await reviewBatchCandidate(cwd, source.data)
+    if (!candidate || episode < candidate.basis.firstEpisode || episode > candidate.basis.lastEpisode) return
+    const { wording, basis } = candidate
+    const selectionSeq = this.reviewSelectionSeq(events)
+    if (wording.kind === 'ambiguous') {
+      const llm = this.ctx.get('llm')
+      if (!llm || this.pendingReviewChange(main)) return
+      const { provider, model } = turn.data.message.source
+      const routeKey = JSON.stringify([provider, model, selectionSeq])
+      let check = this.reviewChecks.get(main.session)
+      if (check?.basis.sourceId !== basis.sourceId) check = undefined
+      if (check && (check.basis.project !== basis.project || check.basis.projectDir !== basis.projectDir)) return
+      const retry = check?.state.verdict === 'unavailable' || check?.state.verdict === 'verified' && check.routeKey !== routeKey
+      if (!check || retry && turn.seq > check.turnSeq && check.attempts < 2) {
+        const signal = AbortSignal.any([exec.signal, this.lifetime.signal, AbortSignal.timeout(12000)])
+        if (signal.aborted) return
+        const state: ReviewCheck['state'] = {}
+        const result = checkWorkArrangement(llm, { provider, model, sessionId: main.id }, wording, signal).then((verdict) => {
+          state.verdict = verdict
+          return verdict
+        })
+        check = { basis, routeKey, state, result, attempts: (check?.attempts ?? 0) + 1, turnSeq: turn.seq }
+        this.reviewChecks.set(main.session, check)
+      }
+      if (check.routeKey !== routeKey || await check.result !== 'verified') return
+    }
+    return { basis, sourceSeq: source.seq, selectionSeq }
+  }
+
+  private async reviewBatch(cwd: string, source: UserMessage, admitted: Assignment | undefined, prepared: BatchBasis | undefined) {
+    if (!admitted) {
+      if (prepared?.sourceId !== source.id) return establishReviewBatch(cwd, source)
+      const current = await personalReviewProject(cwd)
+      if (current?.id === prepared.project && current.path === prepared.projectDir) return prepared
+      return
+    }
+    const { reviewBasis, humanReview } = admitted
+    if (reviewBasis?.sourceId !== source.id || !humanReview) return
+    const binding = await personalReviewProject(cwd)
+    if (binding?.id !== humanReview.project || binding.path !== reviewBasis.projectDir) return
+    return { ...reviewBasis, project: humanReview.project }
+  }
+
+  private async queuedReview(task: CoordinationTask, humanReview: NonNullable<Assignment['humanReview']>): Promise<(() => boolean) | undefined> {
+    const { sourceSeq, reviewBasis, cwd, videoKey } = latest(task)
+    const history = await this.ctx.sessionQuery.readSession(task.owner)
+    const source = this.reviewSource(history.events)
+    if (source?.type !== 'user/message' || source.seq !== sourceSeq) return
+    const video = history.events.findLast(event => event.seq > sourceSeq && event.type === 'jubian/video-selection')
+    if (video?.type === 'jubian/video-selection' && video.data.selection.key !== videoKey) return
+    if (reviewBasis) {
+      if (source.data.id !== reviewBasis.sourceId) return
+      const binding = await personalReviewProject(cwd)
+      if (binding?.id !== humanReview.project || binding.path !== reviewBasis.projectDir) return
+    } else if (await reviewBatchProject(cwd, source.data, humanReview.episode) !== humanReview.project) return
+    const through = history.events.at(-1)?.seq
+    return () => {
+      if (this.ctx.workspaceRegistry.archivedSessionIds.includes(task.owner)) return false
+      const main = this.ctx.agents.get(task.owner)
+      return !main || main.session.seq - 1 === through && !this.pendingReviewChange(main)
+    }
+  }
+
   private dispatchSource(event: SessionEvent): boolean {
     return event.type === 'user/message'
       && (event.data.source.kind === 'user' || (this.config.unattended && event.data.source.kind === scheduleSource))
+  }
+
+  private queuedProgress(task: CoordinationTask, events: readonly SessionEvent[]): (() => boolean) | undefined {
+    const attempt = latest(task)
+    const main = this.ctx.agents.get(task.owner)
+    const worker = this.ctx.agents.get(attempt.sessionId)
+    const recent = events.findLast(event => this.dispatchSource(event))
+    const original = events.findLast(event => event.type === 'user/message' && this.dispatchSource(event) && !progressInquiry(event.data))
+    if (attempt.status !== 'dispatching' || !attempt.queuedForWorker || attempt.createSession || !attempt.unattendedProduction
+      || attempt.production?.stage !== 'check' || attempt.production.started !== undefined || attempt.sourceCwd !== attempt.cwd
+      || attempt.redispatch || attempt.attention || attempt.changedInputSeq !== undefined || !main || !worker
+      || this.presetOf(main) !== this.config.mainPreset || this.presetOf(worker) !== this.config.workerPreset
+      || worker.session.header.cwd !== attempt.cwd || this.reconciliationInput.stateOf(worker.session).humanId !== null
+      || main.session.seq - 1 !== events.at(-1)?.seq || events.some(event => event.seq > attempt.sourceSeq
+        && (progressBoundaries.has(event.type) || event.type === 'user/message' && event.data.source.kind === scheduleSource))
+      || recent?.type !== 'user/message' || !progressInquiry(recent.data)
+      || original?.type !== 'user/message' || original.seq !== attempt.sourceSeq || !requestsUnattendedProduction(original.data)) return
+    const mainSeq = main.session.seq
+    const workerSeq = worker.session.seq
+    return () => main.session.seq === mainSeq && worker.session.seq === workerSeq
+      && [main, worker].every(agent => this.ctx.agents.get(agent.id) === agent && agent.session.header.origin !== 'subagent'
+        && !this.ctx.workspaceRegistry.archivedSessionIds.includes(agent.id)
+        && ![...agent.inbox.nextTurn, ...agent.inbox.nextStep].some(input => input.source.kind === 'user' || input.source.kind === scheduleSource))
   }
 
   private taskFolder(id: CoordinationTaskId): string | undefined {
@@ -1278,6 +1564,60 @@ export class SessionCoordinator extends TypertRemoteService {
   }
 
   /**
+   * Fence a fresh video payment to the current ordinary worker assignment and its owner's changes.
+   * @param agent - Current native execution subject.
+   * @param target - Provider-verified project and episode.
+   * @param checkOwner - The video tool's live restriction check for the durable owner and source sequence.
+   * @returns Independent input or the exact active assignment, with unsafe changes blocked.
+   */
+  async videoPaymentFence(
+    agent: Agent, target: CoordinatedVideoTarget, checkOwner: CheckCoordinatedVideoOwner,
+  ): Promise<CoordinatedVideoFence> {
+    const blocked = (reason: string): CoordinatedVideoFence => ({ kind: 'blocked', reason })
+    const worker = this.executionRoot(agent)
+    const state = this.reconciliationInput.stateOf(worker.session)
+    const brief = state.brief
+    if (!brief) {
+      if ([...this.table.entries()].some(([, task]) => latest(task).sessionId === worker.id && reservesWorker(latest(task)))) {
+        return blocked('无法核实当前制作会话已消费的原派工。')
+      }
+      return { kind: 'direct' }
+    }
+    const task = this.table.get(brandString<CoordinationTaskId>(brief.taskId))
+    if (!task || task.owner !== brief.sender) return blocked('无法核实原派工及主会话身份。')
+    const attempt = latest(task)
+    if (state.humanNative && state.humanId && state.humanSeq !== null && state.humanSeq > brief.seq
+      && !task.attempts.some(item => item.sessionId === worker.id && item.forwardedIds.some(id => id === state.humanId))) {
+      return { kind: 'direct', sourceId: state.humanId }
+    }
+    if (this.config.unattended || attempt.production) return { kind: 'managed' }
+    const active = () => {
+      const current = this.table.get(task.id)
+      const currentAttempt = current && latest(current)
+      const input = this.reconciliationInput.stateOf(worker.session)
+      return currentAttempt !== undefined && this.ctx.agents.get(worker.id) === worker
+        && currentAttempt.sessionId === worker.id && currentAttempt.revision === brief.revision
+        && currentAttempt.sourceSeq === attempt.sourceSeq && currentAttempt.briefId === brief.id
+        && currentAttempt.messageId === attempt.messageId && input.brief?.id === brief.id
+        && input.humanNative && input.humanId === attempt.messageId
+        && currentAttempt.forwardedIds.at(-1) === attempt.messageId
+        && !currentAttempt.queuedForWorker && !currentAttempt.reconciliation && !currentAttempt.attention
+        && ['dispatching', 'accepted', 'running'].includes(currentAttempt.status)
+        && !this.ctx.workspaceRegistry.archivedSessionIds.includes(worker.id)
+    }
+    if (!active()) return blocked('原派工已停止、变更或无法核实，不能发新视频订单。')
+    if (attempt.humanReview && (attempt.humanReview.project !== target.scriptId
+      || attempt.humanReview.episode !== target.episode || !await sameDirectory(attempt.cwd, target.projectDir))) {
+      return blocked('本制作会话只负责已分派的原项目及集号，其他集保留原预览与原任务。')
+    }
+    const ownerCurrent = await checkOwner(task.owner, attempt.sourceSeq)
+    if (!ownerCurrent || !active() || this.lifetime.signal.aborted || this.ctx.workspaceRegistry.archivedSessionIds.includes(task.owner)) {
+      return blocked('原主会话的最新停改、分工或费用限制已影响本次制作，按其最新指令核对原单及任务，暂不新增付费。')
+    }
+    return { kind: 'assigned', identity: JSON.stringify([task.owner, task.id, attempt.revision, brief.id, attempt.messageId]) }
+  }
+
+  /**
    * Recognize the first model step of a leased production assignment before the Agent logs its claimed inputs.
    * @param agent - Live execution Agent about to enter a model step.
    * @param messages - Original messages claimed by the Host for this step.
@@ -1383,7 +1723,7 @@ export class SessionCoordinator extends TypertRemoteService {
     }
     worker.followup({ ...createUserMessage({
       source: { kind: 'muse-coordination', form: 'relay', purpose: 'assignment', sender: task.owner, taskId: task.id, revision: attempt.revision },
-      content: [{ type: 'text', text: `Main Session reconciliation ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nReason: ${attempt.reason}\nInspection note: ${attempt.instructions}\nVerified existing human input: message ${reconciliation.humanMessageId}, seq ${reconciliation.humanSeq}; history recorded through seq ${reconciliation.throughSeq}. The human message remains in this original Session and is not being resent.\nOnly inspect the existing work and report its actual state. Do not repeat downloads, generation, writing or any other business action. Do not broaden the human request. Judge whether human messages after the original assignment belong to this goal; work for an unrelated request is not this task's delivery. Missing work must be reported as blocked or needs-input; Main routes any further work. Use present only to declare already existing final files, then call coordinator_report with this exact task id and revision. Completion is not human acceptance.\n` }],
+      content: [{ type: 'text', text: `Main Session reconciliation ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nReason: ${attempt.reason}\nInspection note: ${attempt.instructions}\nVerified existing human input: message ${reconciliation.humanMessageId}, seq ${reconciliation.humanSeq}; history recorded through seq ${reconciliation.throughSeq}. The human message remains in this original Session and is not being resent.\n${attempt.warnings?.[0] ? attempt.warnings[0] + '\n' : ''}Only inspect the existing work and report its actual state. Do not repeat downloads, generation, writing or any other business action. Do not broaden the human request. Judge whether human messages after the original assignment belong to this goal; work for an unrelated request is not this task's delivery. Missing work must be reported as blocked or needs-input; Main routes any further work. Use present only to declare already existing final files, then call coordinator_report with this exact task id and revision. Completion is not human acceptance.\n` }],
     }), id: attempt.briefId })
     await this.ctx.sessions.flush(worker.session)
     return this.save(revise(task, { status: 'accepted', issue: null }))
@@ -1423,18 +1763,29 @@ export class SessionCoordinator extends TypertRemoteService {
 
   private async deliver(task: CoordinationTask): Promise<CoordinationTask> {
     let attempt = latest(task)
+    let progressCurrent: (() => boolean) | undefined
+    let review: { current: () => boolean; humanReview: NonNullable<Assignment['humanReview']> } | undefined
+    const changed = '主会话指令已变更，保留已有进度，不执行旧队列。'
+    const blocked = async (issue: string) => {
+      await this.publish(revise(task, { status: 'blocked', issue, queuedForWorker: false }))
+      return this.owned(task.owner, task.id)
+    }
+    const reviewChanged = '主会话指令或项目已改变，暂停旧批次。'
+    const humanReview = attempt.humanReview
+    if (humanReview) {
+      const current = await this.queuedReview(task, humanReview)
+      if (!current?.()) return blocked(reviewChanged)
+      review = { current, humanReview }
+    }
     if (attempt.production) {
-      const blocked = async (issue: string) => {
-        await this.publish(revise(task, { status: 'blocked', issue, queuedForWorker: false }))
-        return this.owned(task.owner, task.id)
-      }
       if (process.env.MUSE_UNATTENDED_QUEUE !== '1') return blocked('无人值守调度未启用。')
       const tasks = new Map(this.list(task.owner).map(item => [item.id, item]))
       const invalid = await invalidInput(attempt, tasks)
       if (invalid) return blocked('前置任务或文件不可用，仅暂停依赖工序：' + invalid)
       const history = await this.ctx.sessionQuery.readSession(task.owner)
       if (history.events.findLast(event => this.dispatchSource(event))?.seq !== attempt.sourceSeq) {
-        return blocked('主会话指令已变更，保留已有进度，不执行旧队列。')
+        progressCurrent = this.queuedProgress(task, history.events)
+        if (!progressCurrent?.()) return blocked(changed)
       }
       task = await this.save(revise(task, { production: { ...attempt.production, started: attempt.production.started ?? Date.now() } }))
       attempt = latest(task)
@@ -1451,7 +1802,13 @@ export class SessionCoordinator extends TypertRemoteService {
           return this.owned(task.owner, task.id)
         }
       }
+      if (progressCurrent && [...this.table.entries()].some(([key, assigned]) => {
+        const watched = latest(assigned)
+        return key !== task.id && watched.sessionId === attempt.sessionId && watched.status === 'blocked'
+          && watched.unattendedProduction === true && watched.production?.watchPending === true
+      })) return blocked(changed)
       if (this.ctx.workspaceRegistry.archivedSessionIds.includes(attempt.sessionId) || header.cwd !== attempt.cwd) {
+        if (progressCurrent) return blocked(changed)
         task = await this.save(revise(task, { sessionId: SessionId(`session-${randomUUID()}`), createSession: true, queuedForWorker: false,
           warnings: [...attempt.warnings ?? [], '排队期间原工作区或会话状态发生变化，改在任务原目录派发。'],
           briefId: createUserMessage({ content: [], source: { kind: 'user' } }).id,
@@ -1474,6 +1831,7 @@ export class SessionCoordinator extends TypertRemoteService {
     const resolved = await this.ctx.sessionController.resolveAgent(attempt.sessionId)
     if ('error' in resolved) throw resolved.error
     worker = resolved.agent
+    if (progressCurrent && (worker !== this.ctx.agents.get(attempt.sessionId) || !progressCurrent())) return blocked(changed)
     const warnings = new Set(attempt.warnings)
     const retainedWarningCount = warnings.size
     if (this.config.unattended) {
@@ -1486,6 +1844,7 @@ export class SessionCoordinator extends TypertRemoteService {
       }
     } else await this.ensureWorkerWorkspace(worker)
     const events = (await this.ctx.sessionQuery.readSession(worker.id)).events
+    if (progressCurrent && (!progressCurrent() || events.some(event => progressBoundaries.has(event.type)))) return blocked(changed)
     const pending = [...worker.inbox.nextTurn, ...worker.inbox.nextStep].some(message => message.id === attempt.messageId)
     const ids = new Set([attempt.briefId, ...attempt.forwardedIds])
     const received = events.some(event => (event.type === 'user/message' && ids.has(event.data.id))
@@ -1526,26 +1885,28 @@ export class SessionCoordinator extends TypertRemoteService {
       : attempt.unattendedProduction === true
         ? '无人值守制作无需在执行会话中等待人工答复。'
         : 'If you need a decision from the user, call coordinator_report with outcome needs-input and put one concrete question in summary instead of asking here; use ask_user_question here only when a tool requires the answer in this Session.'
-    const productionRules = attempt.unattendedProduction === true
-      ? [
-        ...attempt.production ? ['仅执行当前工序，不扩大授权：' + JSON.stringify(stepSchema.parse({
-          episode: attempt.production.episode, stage: attempt.production.stage,
-          unit: attempt.production.unit, after: attempt.production.after,
-        }))] : [],
-        ' 最新真人原话已明确要求无人值守。不要弹确认卡或要求重发短指令，旧回执的猜测和操作提示不代表本轮授权状态。',
-        '如已有冻结预览，先用 jubian_storyboard 的 check_video_scope 回读当前 Host 结果，传原 preview_path 和 idempotency_key，可用 video_previews 批量检查。',
-        '若最新原话明确要求登记本次制作范围，首次付费提交前必须加载 tweet-drama-core，从技能目录运行 python -B scripts/episode_coverage.py "<已核对的项目目录>" register-scope <本次明确分配的规范集号> --project-id <已核对的剧变项目号>。',
-        '核验登记回执 status=passed、project_id 正确且 effective_episodes 包含本次集号。added 为空表示已登记。登记失败先保留原预览和原键，报具体原因并继续独立工作。不要手改清单或追加其他集。',
-        '仅对返回 covered 的原任务核对原订单并按现有预算继续。not_covered 或 unavailable 时保留当前预览，继续独立步骤，向主会话报告该步骤的具体原因。',
-        '检查本身不会下单、登记预算或扩大制作范围。',
-        '收到 SOURCE_SUBTITLE_REPAIR_REQUIRED 时按回执处理对应源片和秒点，沿用当前去字幕流程、原订单和预算。回读并复查净片，只替换受影响的镜头，再输出同版成片与草稿。',
-        '正式重渲染前先核对实际选片、同源转写和配乐回执。沿用同一计划、时间线和 WAV 时复用真实 bgm_generation；缺有效收据再用原生 drama_bgm compose，保留已认可曲目。',
-        '源片审看或声文回执不足时，把这两项拆成逐包任务。用 video_source_review 观察采用画面，用同源词级转写和 drama_render speech_coverage 核对显示字幕。每包完成立即保存真实证据，续跑只补未完成或已换源的包。',
-        '优先读 transcript/jobs 下的实际转写回执，逐镜核对采用的原声路径和 SHA，再写 speech_transcripts 映射；只有缺同源证据才补转写。',
-        '这些本地补证步骤可直接继续。只有明确工具不可用、同源证据无法核实或超出授权时，才报告具体未完成项。人工试听仍未发生时记录待听，不写已经通过。',
-        '正式成片由 drama_render stage_delivery 归档并回读。归档失败时保留候选在工作目录，继续能完成的复核，不手动复制候选到交付目录。',
-      ].join('')
-      : ''
+    const productionRules = attempt.humanReview
+      ? '仅制作第' + String(attempt.humanReview.episode) + '集，用户本人终审。完整单集首次 drama_render render 使用 resume=true，保留 delivery_inputs、input_files 和配套同版草稿。按项目设置核对字幕音轨和素材，工作成片与草稿落盘后 coordinator_report completed，填 candidate_video 和 candidate_draft。不要 present、归档或代签；缺证报告 blocked 和原单恢复步骤。'
+      : attempt.unattendedProduction === true
+        ? [
+          ...attempt.production ? ['仅执行当前工序，不扩大授权：' + JSON.stringify(stepSchema.parse({
+            episode: attempt.production.episode, stage: attempt.production.stage,
+            unit: attempt.production.unit, after: attempt.production.after,
+          }))] : [],
+          ' 最新真人原话已明确要求无人值守。不要弹确认卡或要求重发短指令，旧回执的猜测和操作提示不代表本轮授权状态。',
+          '如已有冻结预览，先用 jubian_storyboard 的 check_video_scope 回读当前 Host 结果，传原 preview_path 和 idempotency_key，可用 video_previews 批量检查。',
+          '若最新原话明确要求登记本次制作范围，首次付费提交前必须加载 tweet-drama-core，从技能目录运行 python -B scripts/episode_coverage.py "<已核对的项目目录>" register-scope <本次明确分配的规范集号> --project-id <已核对的剧变项目号>。',
+          '核验登记回执 status=passed、project_id 正确且 effective_episodes 包含本次集号。added 为空表示已登记。登记失败先保留原预览和原键，报具体原因并继续独立工作。不要手改清单或追加其他集。',
+          '仅对返回 covered 的原任务核对原订单并按现有预算继续。not_covered 或 unavailable 时保留当前预览，继续独立步骤，向主会话报告该步骤的具体原因。',
+          '检查本身不会下单、登记预算或扩大制作范围。',
+          '收到 SOURCE_SUBTITLE_REPAIR_REQUIRED 时按回执处理对应源片和秒点，沿用当前去字幕流程、原订单和预算。回读并复查净片，只替换受影响的镜头，再输出同版成片与草稿。',
+          '正式重渲染前先核对实际选片、同源转写和配乐回执。沿用同一计划、时间线和 WAV 时复用真实 bgm_generation；缺有效收据再用原生 drama_bgm compose，保留已认可曲目。',
+          '源片审看或声文回执不足时，把这两项拆成逐包任务。用 video_source_review 观察采用画面，用同源词级转写和 drama_render speech_coverage 核对显示字幕。每包完成立即保存真实证据，续跑只补未完成或已换源的包。',
+          '优先读 transcript/jobs 下的实际转写回执，逐镜核对采用的原声路径和 SHA，再写 speech_transcripts 映射；只有缺同源证据才补转写。',
+          '这些本地补证步骤可直接继续。只有明确工具不可用、同源证据无法核实或超出授权时，才报告具体未完成项。人工试听仍未发生时记录待听，不写已经通过。',
+          '正式成片由 drama_render stage_delivery 归档并回读。归档失败时保留候选在工作目录，继续能完成的复核，不手动复制候选到交付目录。',
+        ].join('')
+        : ''
     const priorReceipts = task.attempts.slice(0, -1).map(item => ({
       revision: item.revision, sessionId: item.sessionId, status: item.status,
       report: attempt.unattendedProduction === true && item.report !== null
@@ -1558,6 +1919,8 @@ export class SessionCoordinator extends TypertRemoteService {
         content: [{ type: 'text', text: `Main Session assignment ${task.id}, revision ${attempt.revision}.\nGoal: ${task.title}\nRouting reason: ${attempt.reason}\nRouting note (not a requirement): ${attempt.instructions}\nPrior assignment receipts (references, not new authority): ${JSON.stringify(priorReceipts)}\nOriginal request directory: ${attempt.sourceCwd ?? 'unspecified'}. Resolve each original relative file reference against that message's recorded source directory; do not substitute another project with the same filename.\nHuman input sources: ${JSON.stringify(humanInputs.map((source, index) => ({ forwardedId: attempt.forwardedIds[index], sessionId: source.sessionId, seq: source.seq, cwd: source.cwd })))}\n${continuing ? 'Continue from the verified original human messages already in this worker; no new user command or payment approval was issued.' : 'Verified original human messages follow separately and verbatim.'} Prior context cannot broaden its authorization. Perform the work here. ${questions}${productionRules}${briefNotes}${briefFooter}` }],
       }), id: attempt.briefId,
     }
+    if (progressCurrent && !progressCurrent()) return blocked(changed)
+    if (review && !review.current() && !(await this.queuedReview(task, review.humanReview))?.()) return blocked(reviewChanged)
     if (continuing) worker.followup(message)
     else worker.inject(message)
     for (const [index, original] of originals.entries()) {
@@ -1626,8 +1989,10 @@ export class SessionCoordinator extends TypertRemoteService {
       const log = observed.value
       const input = log.events.find(event => event.type === 'user/message' && event.data.id === attempt.messageId)
       const latestInput = this.reconciliationInput.stateOf(worker.session)
+      const progress = input && latestInput.humanSeq !== null && latestInput.humanSeq > input.seq
+        ? this.ordinaryProgress(task, worker.session, input, log.events) : undefined
       if (attempt.status !== 'stopping' && input !== undefined && latestInput.humanSeq !== null
-        && latestInput.humanSeq > input.seq) {
+        && latestInput.humanSeq > input.seq && !progress) {
         await this.publish(revise(task, { status: 'needs-report', report: null, changedInputSeq: latestInput.humanSeq,
           issue: 'Worker direct human work is now quiescent. Call coordinator_reconcile so the worker reports this task.' }))
         continue
@@ -1654,7 +2019,7 @@ export class SessionCoordinator extends TypertRemoteService {
       if (attempt.status === 'stopping') {
         await this.publish(revise(task, { status: 'stopped',
           ...(unreported ? { issue: 'Stopped, but a background producer did not confirm resource release.' } : {}) }))
-      } else if (attempt.report !== null) await this.publish(revise(task, { status: attempt.report.outcome }), signal)
+      } else if (attempt.report !== null) await this.publish(revise(task, { status: attempt.report.outcome }), signal, progress)
       else if (![...worker.inbox.nextTurn, ...worker.inbox.nextStep].some(message => message.id === attempt.briefId
         || message.id === attempt.messageId || attempt.forwardedIds.includes(message.id))) {
         if (input !== undefined && settledAfter !== undefined) {
@@ -1676,7 +2041,7 @@ export class SessionCoordinator extends TypertRemoteService {
     }
   }
 
-  private invalidatedReport(task: CoordinationTask, signal?: AbortSignal): CoordinationTask {
+  private invalidatedReport(task: CoordinationTask, signal?: AbortSignal, progress?: ProgressRead): CoordinationTask {
     const attempt = latest(task)
     if (attempt.report === null || attempt.status !== attempt.report.outcome) return task
     if (signal?.aborted) return revise(task, { status: 'interrupted', report: null,
@@ -1685,8 +2050,8 @@ export class SessionCoordinator extends TypertRemoteService {
     if (worker === undefined) return revise(task, { status: 'interrupted', report: null,
       issue: 'Worker became unavailable before its report was published; inspect before continuing.' })
     const state = this.reconciliationInput.stateOf(worker.session)
-    // The report was accepted with no human input after the assignment input, through `report.throughSeq`.
-    if (state.humanSeq === null || state.humanSeq <= attempt.report.throughSeq) return task
+    if (state.humanSeq === null || state.humanSeq <= attempt.report.throughSeq
+      || progress?.session === worker.session && progress.seq === worker.session.seq) return task
     const busy = this.busy(worker.id)
     return revise(task, { status: busy ? 'interrupted' : 'needs-report', report: null,
       changedInputSeq: state.humanSeq,
@@ -1695,7 +2060,7 @@ export class SessionCoordinator extends TypertRemoteService {
   }
 
   /** Persist a receipt, record an unattended attention mark before Main hears of it, and notify Main. */
-  private async publish(task: CoordinationTask, signal?: AbortSignal): Promise<void> {
+  private async publish(task: CoordinationTask, signal?: AbortSignal, progress?: ProgressRead): Promise<void> {
     const step = latest(task).production
     if (step) {
       if (latest(task).status === 'completed' && step.after.length) {
@@ -1706,9 +2071,9 @@ export class SessionCoordinator extends TypertRemoteService {
       const evidence = await fileVersion(latest(task))
       task = revise(task, { production: { ...step, ended: Date.now(), evidence } })
     }
-    const checked = this.invalidatedReport(task, signal)
+    const checked = this.invalidatedReport(task, signal, progress)
     await this.save(checked)
-    let current = this.invalidatedReport(checked, signal)
+    let current = this.invalidatedReport(checked, signal, progress)
     if (current !== checked) await this.save(current)
     // An attended receipt follows the status write with no extra await; an unattended attention mark is written first.
     const next = this.awaitsFollowUp(latest(current)) ? await this.followUpOf(current) : undefined
@@ -1716,7 +2081,7 @@ export class SessionCoordinator extends TypertRemoteService {
       current = revise(current, { attention: { reason: next.reason, at: Date.now() } })
       await this.save(current)
     }
-    await this.notify(current, true, signal)
+    await this.notify(current, true, signal, progress)
   }
 
   /**
@@ -1728,7 +2093,7 @@ export class SessionCoordinator extends TypertRemoteService {
     const attempt = latest(task)
     if (!this.awaitsFollowUp(attempt)) return { kind: 'none' }
     const reason = (detail: string): string => `${attempt.status}: ${detail}`.slice(0, this.config.summaryChars)
-    if (attempt.production) return { kind: 'attention', reason: reason(String(attempt.issue ?? attempt.report?.summary)) }
+    if (attempt.production || attempt.humanReview) return { kind: 'attention', reason: reason(String(attempt.issue ?? attempt.report?.summary)) }
     if (attempt.status === 'needs-input' && attempt.issue === videoAuthorizationWaitIssue) {
       return { kind: 'attention', reason: reason(videoAuthorizationWaitIssue) }
     }
@@ -1826,7 +2191,7 @@ export class SessionCoordinator extends TypertRemoteService {
     return selection?.type === 'jubian/video-selection' ? selection.data.selection.key : attempt.videoKey
   }
 
-  private async notify(task: CoordinationTask, verifyInput = false, signal?: AbortSignal): Promise<void> {
+  private async notify(task: CoordinationTask, verifyInput = false, signal?: AbortSignal, progress?: ProgressRead): Promise<void> {
     if (this.unloading()) return
     const attempt = latest(task)
     if (attempt.notifiedStatus === attempt.status && attempt.notifiedInputSeq === attempt.changedInputSeq) return
@@ -1841,7 +2206,7 @@ export class SessionCoordinator extends TypertRemoteService {
     if (history.kind === 'aborted') return
     const logged = history.value.events.some(event => (event.type === 'user/message' && event.data.id === noticeId) || (event.type === 'agent/inbox/spliced' && event.data.inserted.some(message => message.id === noticeId)))
     if (verifyInput) {
-      const current = this.invalidatedReport(task, signal)
+      const current = this.invalidatedReport(task, signal, progress)
       if (current !== task) {
         await this.publish(current, signal)
         return
@@ -1857,13 +2222,20 @@ export class SessionCoordinator extends TypertRemoteService {
           ...(attempt.warnings === undefined ? {} : { warnings: attempt.warnings }),
           ...(attempt.production ? { stage: attempt.production.stage, episode: attempt.production.episode, unit: attempt.production.unit,
             progress: stageProgress(this.list(task.owner), attempt) } : {}),
-          instruction: attempt.production
-            ? '这是工序回执，不代表人工验收。已排队的依赖项由程序推进，不要重新派发或轮询；遇到异常只处理受影响的工序，不扩大范围或重下订单。'
-            : this.config.unattended
-              ? 'Unattended run: nobody answers questions. Record the outcome, files or attention reason in brief text and ask nothing. The coordinator re-dispatches unresolved tasks itself and marks the rest for attention; do not dispatch, reconcile or stop this task for that. Worker completion is not human acceptance.'
-              : attempt.unattendedProduction === true
-                ? '转达有回执的结果和文件。确需人工处理时报告具体原因与已有进度。不要替用户确认、不弹确认卡，只在收到新的真人指令后续派原任务。'
-                : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
+          ...attempt.humanReview ? { humanReview: attempt.humanReview, pendingReview: attempt.status === 'completed' } : {},
+          instruction: attempt.humanReview
+            ? attempt.status === 'completed'
+              ? '仅候选待审，不代签或归档。遵守最新暂停指令；原范围内已排队的独立集自动补位，不重派、重购或等待审片。'
+              : attempt.status === 'blocked' && attempt.revision === 1 && attempt.report
+                ? '本集待补，未进入待审，不会自动重派。仅原指令、项目与范围仍有效且有明确可恢复的本地证据时，可用原 task_id、当前 expected_revision 和原 human_review_episode 修订一次。优先找同版草稿，必要时仅补本地草稿；不重渲成片、不新建任务、不下单。暂停、变更、权限或证据不明则只报原因。其余已排独立集按原范围继续。'
+                : '本集未进入待审。仅记录当前状态和原因，不自动重派、不循环修订、不下单；遵守暂停和范围变更，不影响其他获准的独立集。'
+            : attempt.production
+              ? '这是工序回执，不代表人工验收。已排队的依赖项由程序推进，不要重新派发或轮询；遇到异常只处理受影响的工序，不扩大范围或重下订单。'
+              : this.config.unattended
+                ? 'Unattended run: nobody answers questions. Record the outcome, files or attention reason in brief text and ask nothing. The coordinator re-dispatches unresolved tasks itself and marks the rest for attention; do not dispatch, reconcile or stop this task for that. Worker completion is not human acceptance.'
+                : attempt.unattendedProduction === true
+                  ? '转达有回执的结果和文件。确需人工处理时报告具体原因与已有进度。不要替用户确认、不弹确认卡，只在收到新的真人指令后续派原任务。'
+                  : 'Relay the verified outcome and files to the user. For needs-input, relay the summary question verbatim as plain text, not a card, and dispatch the revision after the user replies. Worker completion is not human acceptance. Route further work to execution Sessions.' }) }],
       }), id: noticeId })
       const checkpoint = await this.optional(this.ctx.sessions.flush(owner.session))
       durable = checkpoint.kind === 'value' && checkpoint.value
@@ -1871,6 +2243,21 @@ export class SessionCoordinator extends TypertRemoteService {
     if (!durable || this.unloading()) return
     await this.save(revise(task, { notifiedStatus: attempt.status,
       ...(attempt.changedInputSeq === undefined ? {} : { notifiedInputSeq: attempt.changedInputSeq }) }))
+  }
+
+  private async currentCandidate(task: CoordinationTask): Promise<CoordinationTask> {
+    const attempt = latest(task)
+    if (attempt.humanReview && attempt.report?.candidate) {
+      try {
+        if (await this.ctx.serial('deliverables/verify-human-candidate',
+          { ...attempt.report.candidate, episode: attempt.humanReview.episode }, attempt.cwd,
+          attempt.humanReview.project, this.lifetime.signal)) return task
+      } catch {
+        this.lifetime.signal.throwIfAborted()
+      }
+    }
+    return this.save(revise(task, { status: 'blocked', report: null,
+      issue: '候选或同版依据已变化，仅复核本集并沿用已有订单，勿用旧版覆盖修订。' }))
   }
 
   /** Count assignments of every owner whose latest status holds a `maxWorkers` slot. */
@@ -1894,6 +2281,7 @@ export class SessionCoordinator extends TypertRemoteService {
     const scopes = new Map<SessionId, Map<string, CoordinationTask>>()
     for (const task of productionOrder(this.waiting(), Date.now())) {
       const attempt = latest(task)
+      if (attempt.humanReview && this.occupied() >= 3) continue
       if (attempt.production) {
         const tasks = scopes.get(task.owner) ?? new Map(this.list(task.owner).map(item => [item.id, item]))
         scopes.set(task.owner, tasks)

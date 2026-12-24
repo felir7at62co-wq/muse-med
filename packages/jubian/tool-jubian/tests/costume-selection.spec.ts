@@ -11,6 +11,45 @@ const choices = (ids: number[]) => ids.map((id, index) => ({ asset_id: id, mater
 const generic = '@[图片 角色甲](0) 和 @[角色乙](1)'
 
 describe('storyboard costume choices', () => {
+  const alternate = ['角色甲-居家西装-深色', '角色甲-居家西装-浅色'].map((assetName, index) => ({
+    assetName, assetId: 101 + index, scriptId: 7331, assetType: 1, hsAssetStatus: 'Active', isUsed: '1',
+  }))
+  const saved = { ...card, storyboardMaterialList: materials([101]) }
+  const change = '@[图片２ 角色甲-居家西装-浅色](0)'
+
+  it('checks every label on the selected key against the exact registered look, not a shared costume word', () => {
+    const select = (id: number, prompt: string) => reviewCostumeSelection(saved, choices([id]), alternate, prompt)
+    expect(() => select(101, change)).toThrow('服装标记')
+    expect(() => reviewCostumeSelection(saved, [{ material_key: ' 0 ', asset_id: 101 }], alternate, change))
+      .toThrow('服装标记')
+    expect(() => select(101, '@[角色甲](0) ' + change)).toThrow('服装标记')
+    expect(() => select(102, '@[角色甲-居家西装-深色](0) ' + change)).toThrow('服装标记')
+    expect(select(102, change + change)).toEqual({})
+    expect(select(101, '@[角色甲](0) 说：“你换上角色甲-居家西装-浅色。”')).toEqual({})
+    expect(select(101, '@[角色甲-居家西装](0) ' + change.replace('(0)', '(other)'))).toEqual({})
+  })
+
+  it('does not let a different role or an unclassified selection bypass an explicit marker', () => {
+    for (const id of [380976, 101]) {
+      expect(() => reviewCostumeSelection(card, choices([id]), [rows[0]!], '@[角色甲·宴会版](0)')).toThrow('服装标记')
+    }
+    expect(() => reviewCostumeSelection(saved, choices([101]), alternate.map(row => ({ ...row, assetType: undefined })),
+      change)).toThrow('服装标记')
+    expect(() => reviewCostumeSelection(saved, choices([102]), [...alternate, { ...alternate[1], assetId: 103 }],
+      change)).toThrow('服装标记')
+  })
+
+  it('does not infer an available alternative from another project, non-character, inactive or malformed rows', () => {
+    const other = alternate[1]!
+    const ignored = [
+      { ...other, scriptId: 11 }, { ...other, assetType: 2 }, { ...other, assetType: 3 },
+      { ...other, isUsed: '0' }, { ...other, hsAssetStatus: 'Pending' },
+      { ...other, assetId: 0 }, { ...other, assetId: false }, { ...other, assetId: '1e2' },
+      { ...other, assetId: Number.MAX_SAFE_INTEGER + 1 }, { ...other, assetName: '全剧｜道具｜角色甲-居家西装-浅色' },
+    ]
+    expect(reviewCostumeSelection(saved, choices([101]), [alternate[0]!, ...ignored], change)).toEqual({})
+  })
+
   it('carries both previously bound parents across an episode boundary without depending on material keys or order', () => {
     const checked = reviewCostumeSelection(card, choices([380974, 380976]), rows, generic, previous)
     expect(checked).toEqual({})

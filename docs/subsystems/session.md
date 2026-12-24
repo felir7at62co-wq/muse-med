@@ -871,6 +871,10 @@ interface SessionLogUploadRequest {
 type SessionLogUploadExclusion = (request: SessionLogUploadRequest) => boolean
 ```
 
+## Coordinated video payment
+
+`CoordinatedVideoTarget` identifies the provider project, episode when known, and project directory of the proposed operation. `CheckCoordinatedVideoOwner` checks the dispatch owner's current restrictions against the dispatch source sequence. `CoordinatedVideoFence` reports an independent request, a managed production assignment, the identity of an active ordinary assignment, or a reason to block the request. Returning an assignment identity leaves the caller responsible for the original authorization, order, and pricing checks.
+
 <!-- BEGIN GENERATED cordis-surface (gen-cordis-catalog.ts) — do not edit between markers -->
 
 <a id="cordis-surface"></a>
@@ -1321,10 +1325,11 @@ async tasks(main: Agent): Promise<RoutingTaskList>
  * @param outcome - Explicit business result, not inferred from idle.
  * @param summary - Worker account supported by its native tool log, at most
  * `summaryChars` characters; for `needs-input`, the question for the user.
+ * @param candidate - Optional working pair for an assigned human review.
  * @param callId - Host-recorded tool invocation for a report from a generation watcher.
  * @returns task in finishing state; completion is published after quiescence.
  */
-report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string, callId?: ToolCallId): Promise<CoordinationTask>
+report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: WorkerReport['outcome'], summary: string, callId?: ToolCallId, candidate?: WorkerReport['candidate']): Promise<CoordinationTask>
 
 /**
  * Recognize the current explicitly unattended assignment or its actively leased original watcher.
@@ -1332,6 +1337,15 @@ report(worker: Agent, taskId: CoordinationTaskId, revision: number, outcome: Wor
  * @returns Whether this task still owns the original request and the current work.
  */
 isUnattendedProduction(agent: Agent): boolean
+
+/**
+ * Fence a fresh video payment to the current ordinary worker assignment and its owner's changes.
+ * @param agent - Current native execution subject.
+ * @param target - Provider-verified project and episode.
+ * @param checkOwner - The video tool's live restriction check for the durable owner and source sequence.
+ * @returns Independent input or the exact active assignment, with unsafe changes blocked.
+ */
+async videoPaymentFence( agent: Agent, target: CoordinatedVideoTarget, checkOwner: CheckCoordinatedVideoOwner, ): Promise<CoordinatedVideoFence>
 
 /**
  * Recognize the first model step of a leased production assignment before the Agent logs its claimed inputs.

@@ -55,6 +55,7 @@ import type {
   SubagentCapabilities,
   SubagentActivation,
   SubagentActivationSpec,
+  SubagentAssignmentInfo,
   SubagentInterruptAuthority,
   SubagentMemberNames,
   SubagentProvider,
@@ -126,7 +127,7 @@ export type { ChildComposition, DelegatedPolicyOverrides } from './child-agent.t
 export type { AgentMessageSource, SubagentSettledMessageSource } from './continuation-messages.ts'
 export type * from './control-types.ts'
 export type { SubagentDescendantListEntry } from './list-children.ts'
-export type { SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
+export type { SubagentAssignmentInfo, SubagentRunEndInfo, SubagentRunInfo } from './types.ts'
 export type { SubagentCatalogEntry, SubagentIdentityProjection, SubagentTimingProjection } from './projection-types.ts'
 
 declare module '@deepseek-ai/cordis' {
@@ -157,6 +158,12 @@ declare module '@deepseek-ai/cordis' {
      * @mode emit
      */
     'subagent/start'(this: Scoped<SubagentRuntime>, info: SubagentRunInfo): void
+    /**
+     * A new local child accepted its creator's initial prompt and joined the catalog.
+     * @param info - Inbox identity and original block count before delivery guidance.
+     * @mode emit
+     */
+    'subagent/assigned'(this: Scoped<SubagentRuntime>, info: SubagentAssignmentInfo): void
     /**
      * A published child settled. Scope-filtered dispatch uses the same subagent tree-root
      * carrier as `subagent/start`, so the lifecycle pair reaches the

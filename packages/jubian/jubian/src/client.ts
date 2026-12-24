@@ -284,6 +284,17 @@ export class JubianClient {
   }
 
   /**
+   * Check whether two clients currently resolve the same credential for the same endpoint.
+   * @param other - Client whose endpoint and resolved credential are compared.
+   * @returns Whether both clients share the endpoint and credential.
+   */
+  async sharesCredentialWith(other: JubianClient): Promise<boolean> {
+    if (this.baseUrl !== other.baseUrl) return false
+    const [current, compared] = await Promise.all([this.resolveToken(), other.resolveToken()])
+    return current === compared
+  }
+
+  /**
    * Read the credential for an authenticated Muse gateway request that verifies access against the official Jubian API.
    * @returns The normalized secret for the exact official base URL, or undefined for any other URL.
    * @throws {JubianError} An unavailable or invalid credential for the official API.
@@ -337,7 +348,12 @@ export class JubianClient {
         body: parsed === undefined ? describeUnparsed(text, bytes) : redactForDump(parsed) })
     }
     const responseEvidence = { httpStatus: response.status, applicationCode: reading.code, responseSha256: response_sha256 }
-    if (reading.problem !== null) throw new JubianError('CONTRACT_CHANGED', reading.problem, responseEvidence)
+    if (reading.problem !== null) {
+      const route = admitted.path.split('?')[0]?.replace(/\/\d+$/u, '/:id')
+      const known = route && /^\/aigc\/(?:storyboard(?:\/(?:list|:id))?|(?:material|script|episode)\/list|asset\/:id)$/u.test(route)
+      const source = parsed === undefined ? `Jubian HTTP ${response.status} ${admitted.method}${known ? ' ' + route : ''}: ` : ''
+      throw new JubianError('CONTRACT_CHANGED', source + reading.problem, responseEvidence)
+    }
     if (reading.code !== null) {
       const failure = failureForEnvelopeCode(reading.code)
       if (failure !== null) {

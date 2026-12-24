@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import type { Browser, Page, Response } from 'playwright'
 import { chromium } from 'playwright'
-import { strFromU8, unzipSync } from 'fflate'
+import { unzipSync } from 'fflate'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, onTestFailed, onTestFinished } from 'vitest'
 import { ToolCallId, createToolResultMessage } from '@deepseek-ai/dsh-llm'
 import type SessionToolResults from '@deepseek-ai/dsh-client-ui-trajectory'
@@ -22,7 +22,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden, fixtureUserPrompts,
   launchWebScaffold, recordFixture, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { expandOwningTurnProcess, newEnglishPage, saveFailureShot } from './support.ts'
+import { expandOwningTurnProcess, newEnglishPage, saveFailureShot, readTimedSessionExport } from './support.ts'
 import { expectWrappedTerminalCommand } from './terminal-command-browser.ts'
 
 const SNAPSHOT_DIR = fileURLToPath(new URL('../../../snapshots/web/navigation-panes', import.meta.url))
@@ -41,7 +41,6 @@ const LIVE_RESULT_EXPECTED = join(CODE_CARD_DIR, 'live-result.expected.md')
 const RUNNING_RESULT_EXPECTED = join(CODE_CARD_DIR, 'live-result-running.expected.md')
 const MODE = webSnapshotMode()
 const SEED_ID = 'navigation-panes-web-e2e'
-const EXPORTED_LOG_FILE = `session.v${SESSION_FORMAT_VERSION}.jsonl`
 
 // Turn 1 leads with a distinctive word: the session-title fallback takes the
 // first words of the first message, so the sidebar-search scenario has a
@@ -406,8 +405,7 @@ describe('web e2e: navigation & panes over a rich seeded session', () => {
     // The real host streamed the ZIP; its root entry is the persisted log
     // text verbatim (the assembled seam: real route, real persistence read).
     const files = unzipSync(await readFile(await download.path()))
-    expect(Object.keys(files)).toEqual([EXPORTED_LOG_FILE])
-    const content = strFromU8(files[EXPORTED_LOG_FILE] as Uint8Array)
+    const content = readTimedSessionExport(files, SESSION_FORMAT_VERSION)
     expect(JSON.parse(content.split('\n')[0] ?? '')).toMatchObject({
       type: 'session', version: SESSION_FORMAT_VERSION,
     })
@@ -443,10 +441,9 @@ describe('web e2e: navigation & panes over a rich seeded session', () => {
       const slashDownload = await slashDownloadPromise
       expect(slashDownload.suggestedFilename()).toBe(download.suggestedFilename())
       const slashFiles = unzipSync(await readFile(await slashDownload.path()))
-      expect(Object.keys(slashFiles)).toEqual([EXPORTED_LOG_FILE])
-      const slashContent = strFromU8(slashFiles[EXPORTED_LOG_FILE] as Uint8Array)
+      const slashContent = readTimedSessionExport(slashFiles, SESSION_FORMAT_VERSION)
       expect(JSON.parse(slashContent.split('\n')[0] ?? '')).toMatchObject({
-        type: 'session', version: SESSION_FORMAT_VERSION,
+        type: 'session', version: SESSION_FORMAT_VERSION, id: SEED_ID,
       })
       const slashEvents = parseSessionLog(slashContent)
       const exportRun = slashEvents.findLast(event => event.type === 'command/run' && event.data.name === 'export')

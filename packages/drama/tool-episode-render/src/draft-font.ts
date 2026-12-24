@@ -12,10 +12,12 @@ const proofSchema = z.object({
   resource_id: z.null(), review_path: z.string(), review_sha256: digest,
 })
 const sourceSchema = z.object({ subtitle_font: proofSchema, files: z.array(file), materials: z.array(file) })
-const contentSchema = z.object({ materials: z.object({ texts: z.array(z.object({ id: z.string(), content: z.string() })) }),
+const contentSchema = z.object({ fps: z.unknown().optional(),
+  materials: z.object({ texts: z.array(z.object({ id: z.string(), content: z.string() })) }),
   tracks: z.array(z.object({ type: z.string(), name: z.string().optional(),
-    segments: z.array(z.object({ material_id: z.string() })) })) })
-const textSchema = z.object({ styles: z.array(z.object({ font: z.object({ id: z.literal(''), path: z.string() }) })).min(1) })
+    segments: z.array(z.object({ material_id: z.string(), target_timerange: z.unknown().optional() })) })) })
+const textSchema = z.object({ text: z.unknown().optional(),
+  styles: z.array(z.object({ font: z.object({ id: z.literal(''), path: z.string() }) })).min(1) })
 const manifestSchema = z.object({ version: z.literal(1), files: z.array(z.object({
   path: z.string(), bytes: z.number().int().nonnegative(), sha256: digest,
 })) })
@@ -41,6 +43,8 @@ export async function verifyDraftSubtitleFont(input: {
   readonly source: unknown
   /** Stage-owned original native JSON; later user edits do not replace the initial font evidence. */
   readonly contentPath?: string
+  readonly onNativeMismatch?: () => never
+  readonly inspectSubtitle?: (text: unknown, target: unknown, fps: unknown) => void
   readonly read: (path: string) => Promise<Buffer>
 }): Promise<readonly { readonly path: string; readonly sha256: string }[]> {
   const parsed = sourceSchema.safeParse(input.source), names = families.get(input.expectedFamily)
@@ -51,9 +55,9 @@ export async function verifyDraftSubtitleFont(input: {
     || !equalPath(proof.license_path, resolve(input.draft, 'Resources/fonts', licenseName))
     || !equalPath(proof.review_path, resolve(input.draft, 'muse-review.json'))) fail()
   const checked: { path: string; sha256: string }[] = []
-  const read = async (path: string, expected?: string) => {
+  const read = async (path: string, expected?: string, mismatch = fail) => {
     const bytes = await input.read(path), sha256 = createHash('sha256').update(bytes).digest('hex')
-    if (expected !== undefined && expected !== sha256) fail()
+    if (expected !== undefined && expected !== sha256) mismatch()
     checked.push({ path, sha256 }); return bytes
   }
   const manifest = manifestSchema.parse(JSON.parse((await read(resolve(dirname(input.fontsDir), 'media-runtime.json'))).toString('utf8')))
@@ -73,7 +77,7 @@ export async function verifyDraftSubtitleFont(input: {
   const contentFile = source.files.find(row => row.path === 'draft_content.json')
   if (contentFile === undefined) fail()
   const native = input.contentPath ?? resolve(input.draft, contentFile.path)
-  const content = contentSchema.parse(JSON.parse((await read(native, contentFile.sha256)).toString('utf8')))
+  const content = contentSchema.parse(JSON.parse((await read(native, contentFile.sha256, input.onNativeMismatch)).toString('utf8')))
   const subtitles = content.tracks.filter(track => track.type === 'text' && track.name !== 'AI内容标识').flatMap(track => track.segments)
   if (subtitles.length !== input.subtitleCount || subtitles.length === 0) fail()
   for (const segment of subtitles) {
@@ -81,6 +85,7 @@ export async function verifyDraftSubtitleFont(input: {
     if (material === undefined || duplicates.length > 0) fail()
     const text = textSchema.parse(JSON.parse(material.content))
     if (text.styles.some(style => !equalPath(style.font.path, proof.path))) fail()
+    input.inspectSubtitle?.(text.text, segment.target_timerange, content.fps)
   }
   return checked
 }

@@ -25,7 +25,7 @@ import SubagentRuntime, {
   SubagentError,
   SUBAGENT_DESCRIPTOR_VERSION,
 } from '../src/index.ts'
-import type { SubagentRunEndInfo, SubagentRunInfo } from '../src/index.ts'
+import type { SubagentAssignmentInfo, SubagentRunEndInfo, SubagentRunInfo } from '../src/index.ts'
 import type { SubagentPromptRequestId } from '../src/control-types.ts'
 import * as activationResults from '../src/activation.ts'
 import { requireLocalActivation } from '../src/activation.ts'
@@ -449,6 +449,8 @@ describe('continuable activation capacity', () => {
     const { ctx, parent } = await setupWith(adapter, { maxActiveSubagents: 1 })
     parkParent(ctx, parent)
     try {
+      const assignments: SubagentAssignmentInfo[] = []
+      ctx.on('subagent/assigned', (info) => { assignments.push(info) })
       const old = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
       await waitNoActivation(ctx, old.childId)
       const busy = await ctx.subagents.startActivation({ ...startSpec(parent), delivery: 'parent' })
@@ -461,6 +463,9 @@ describe('continuable activation capacity', () => {
       await waitNoActivation(ctx, old.childId)
       const loaded = await loadStoredSession(ctx.sessionPersistence, old.childId)
       expect(userTexts(loaded.events)).toEqual(['child task', 'resume'])
+      expect(assignments).toMatchObject([old, busy].map(child => ({
+        id: child.childId, parentSessionId: parent.id, messageId: child.messageId, promptParts: 1,
+      })))
     } finally {
       release.resolve(undefined)
       await ctx.fiber.dispose()

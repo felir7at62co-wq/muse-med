@@ -2,6 +2,7 @@
 
 import { copyFile, cp, mkdir, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { basename, dirname, join, relative } from 'node:path'
+import { pcmWavDuration } from '@deepseek-ai/dsh-util-values'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { runDramaRender } from '../src/index.ts'
 import { captureEpisodeSourceReview } from '../src/episode-source-capture.ts'
@@ -359,6 +360,28 @@ async function render(
   })
 }
 
+async function musicProject(mode: 'music' | 'none', mismatched = false) {
+  const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
+  const plan = join(prepared.project, 'plan.json'), generation = join(prepared.project, 'generation.json')
+  const profile = join(prepared.project, 'mix.json')
+  const segment = { track: 'theme', source: 'music.wav', start_seconds: 0, end_seconds: 114.733332,
+    source_start_seconds: 0, track_id: 'sha256:' + '1'.repeat(64), source_sha256: '1'.repeat(64) }
+  await writePlaceholder(join(prepared.project, 'project_config.json'), JSON.stringify({
+    project_bible: { delivery: { audio: { require_music_decision: true } } },
+  }))
+  const decision = { episode: '02', body_duration_seconds: 114.733332, music_decision: mode,
+    decision_reason: 'scene', segments: mode === 'music' ? [segment] : [] }
+  await writePlaceholder(plan, JSON.stringify({ episodes: [decision] }))
+  if (mode === 'music') {
+    const sha256 = mismatched ? '0'.repeat(64) : await fileSha256(prepared.bgm)
+    await writePlaceholder(generation, JSON.stringify({ method: 'compose', episode: '02', plan, timeline: prepared.timeline,
+      body_duration_seconds: 114.733332, media: { sha256 }, segments: [segment] }))
+  } else {
+    await writePlaceholder(profile, JSON.stringify({ schema_version: 1, mode: 'no_bgm', analysis_window_ms: 100, music_gain: 0.3 }))
+  }
+  return { prepared, channel, plan, generation, profile, decision }
+}
+
 describe('endingTailSource', () => {
   it('uses the prepared shot until the output has a measured body clock', () => {
     expect(endingTailSource('prepared/shot.mp4', ['cache/first.mp4', 'cache/last.mp4'], false)).toBe('prepared/shot.mp4')
@@ -369,6 +392,104 @@ describe('endingTailSource', () => {
     expect(() => endingTailSource('prepared/shot.mp4', [], true)).toThrow(
       expect.objectContaining({ code: 'RENDER_FRAME_CLOCK' }),
     )
+  })
+})
+
+describe('subtitle burn receipts', () => {
+  async function verifyDisplay(prepared: Prepared, subtitleSrt = prepared.subtitle) {
+    const channel = renderChannel(prepared, { resume: true })
+    const report = await runDramaRender({ method: 'verify', project: prepared.project, episode: 2,
+      output: prepared.output, timeline: prepared.timeline, subtitleSrt }, { ...settings, channel: channel.channel })
+    expect(report.not_checked).toContain('speech_alignment')
+    expect(report.written).toEqual([])
+    return report
+  }
+
+  it.each([
+    { label: 'SRT serialization and sub-centisecond variation', start: '01.681', end: '03.581', text: '风\\N停了', difference: '' },
+    { label: '250 ms shift within the episode', start: '01.930', end: '03.830', text: '风\n停了', difference: '起止时码' },
+    { label: 'line break moved', start: '01.680', end: '03.580', text: '风停\n了', difference: '分行' },
+    { label: 'other line at another time', start: '01.680', end: '03.590', text: '风来了', difference: '起止时码及文字' },
+  ])('compares final ASS rows for $label without editing the inputs', async ({ start, end, text, difference }) => {
+    const prepared = await preparedProject()
+    await writeFile(prepared.subtitle, '1\n00:00:01,680 --> 00:00:03,580\n风\n停了\n')
+    await render(prepared, renderChannel(prepared))
+    const claim = join(prepared.project, 'claim.srt')
+    const srt = '\ufeff42\r\n00:00:' + start + ' --> 00:00:' + end + '\r\n' + text + '\r\n'
+    await writeFile(claim, srt)
+    const receipt = sourceRecordPathFor(prepared.output)
+    const before = await readFile(receipt, 'utf8')
+    expect(before).not.toContain('停了')
+    const movie = await fileSha256(prepared.output)
+    const report = await verifyDisplay(prepared, claim)
+    expect(report.checks.find(check => check.id === 'output_source_record')?.ok).toBe(true)
+    const proof = report.checks.find(check => check.id === 'subtitle_display_version')
+    expect(proof?.ok).toBe(!difference)
+    expect(report.ok).toBe(!difference)
+    expect(proof?.detail).toContain(difference || '一致')
+    if (difference) expect(proof?.fix).toContain('不重买')
+    expect(await fileSha256(prepared.output)).toBe(movie)
+    expect(await readFile(receipt, 'utf8')).toBe(before)
+    expect(await readFile(claim, 'utf8')).toBe(srt)
+  })
+
+  it('compares only the normalized external rows of a retained overlay', async () => {
+    const prepared = await preparedProject()
+    await writeFile(prepared.subtitle, srtDocument([
+      { start: '00:00:01,680', end: '00:00:03,580', text: '已有字幕' },
+      { start: '00:00:06,000', end: '00:00:07,200', text: '风，停了。' },
+    ]))
+    const subtitlePlan = join(prepared.project, 'retain.json')
+    await writePlaceholder(subtitlePlan, JSON.stringify({ schema_version: 1, decisions: [{ shot: 1,
+      source_sha256: await fileSha256(join(prepared.paths.videoDir, 'shot_001.mp4')), start_seconds: 1, end_seconds: 4,
+      text: '已有字幕', action: 'retain_embedded', reason: 'Preserve the original embedded caption' }] }))
+    const rendered = await render(prepared, renderChannel(prepared), false, undefined,
+      { subtitlePlan, settings: { ...settings, normalizeSubtitleText: true } })
+    const display = rendered.subtitle_overlay?.resolved_srt
+    if (!display) throw new Error('Expected resolved subtitle overlay')
+    expect(await readFile(display, 'utf8')).toBe('1\n00:00:06,000 --> 00:00:07,200\n风 停了\n')
+    expect((await verifyDisplay(prepared, display)).checks).toContainEqual(expect.objectContaining({
+      id: 'subtitle_display_version', ok: true,
+    }))
+    expect((await verifyDisplay(prepared)).failures.join(' ')).toContain('subtitle_display_version')
+  })
+
+  it.each(['missing ASS', 'changed ASS', 'damaged binding'])('reports an unconfirmed edition for %s', async (defect) => {
+    const prepared = await preparedProject()
+    const external = renderChannel(prepared)
+    const channel = { ...external, channel: { run: async (command: string, args: readonly string[]) => {
+      const outcome = await external.channel.run(command, args)
+      if (command === 'ffmpeg' && args.at(-1) === join(prepared.paths.cacheDir, 'subtitled.mp4')) {
+        const ass = join(prepared.paths.cacheDir, 'display.ass')
+        if (defect === 'missing ASS') await rm(ass)
+        if (defect === 'changed ASS') await writeFile(ass, 'newer display job')
+      }
+      return outcome
+    } } }
+    await render(prepared, channel)
+    const sidecar = sourceRecordPathFor(prepared.output)
+    const record = await readSourceRecord(sidecar)
+    if (defect === 'damaged binding') {
+      if (!record?.burned_subtitles) throw new Error('Expected burn evidence')
+      await writeSourceRecord(sidecar, { ...record, burned_subtitles: { ...record.burned_subtitles, timing_sha256: '0'.repeat(64) } })
+    } else expect(record?.burned_subtitles).toBeUndefined()
+    const report = await verifyDisplay(prepared)
+    expect(report.ok).toBe(true)
+    expect(report.checks.some(check => check.id === 'subtitle_display_version')).toBe(false)
+    expect(report.checks.find(check => check.id === 'output_source_record')?.detail).toContain('无法确认')
+  })
+
+  it('does not attach the burn receipt to a replacement during the final probe', async () => {
+    const prepared = await preparedProject()
+    const external = renderChannel(prepared)
+    const channel = { ...external, channel: { run: async (command: string, args: readonly string[]) => {
+      const outcome = await external.channel.run(command, args)
+      if (command === 'ffprobe' && args.at(-1) === prepared.output) await writeFile(prepared.output, 'replacement')
+      return outcome
+    } } }
+    await expect(render(prepared, channel)).rejects.toMatchObject({ code: 'RENDER_OUTPUT_CHANGED' })
+    expect(await readFile(prepared.output, 'utf8')).toBe('replacement')
+    await expect(readFile(sourceRecordPathFor(prepared.output))).rejects.toMatchObject({ code: 'ENOENT' })
   })
 })
 
@@ -423,6 +544,31 @@ describe('renderEpisode', () => {
     await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('binds prepared sources to an explicit full-episode resume without asserting source or speech review', async () => {
+    const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
+    const { clips } = JSON.parse(await readFile(prepared.timeline, 'utf8')) as { clips: { shot: number }[] }
+    const shots = await Promise.all(clips.map(async ({ shot }) => {
+      const video = join(prepared.paths.videoDir, shotFileName(shot))
+      return { shot, video, audio: video, sha256: await fileSha256(video) }
+    }))
+    const manifest = { shots, master_audio_sha256: await fileSha256(prepared.paths.masterAudio), timeline_clips: clips }
+    await writePlaceholder(prepared.paths.sources, JSON.stringify(manifest))
+    const options = { resume: true }
+    const first = await render(prepared, channel, false, undefined, options)
+    const record = await readSourceRecord(sourceRecordPathFor(first.output))
+    expect(record?.input_files).toContainEqual({ path: prepared.paths.sources, sha256: await fileSha256(prepared.paths.sources) })
+    expect(record?.delivery_inputs?.source_qa_sha256).toBeUndefined()
+    expect(record?.delivery_inputs?.subtitle_display).toBeUndefined()
+    expect(record?.delivery_inputs?.videos).toEqual(shots.map(({ shot, sha256 }) => ({ shot, sha256 })))
+    const checkpoint = channel.calls.length
+    expect((await render(prepared, channel, false, undefined, options)).output).toBe(first.output)
+    expect(channel.calls.slice(checkpoint).some(call => call.args.includes('-c:v'))).toBe(false)
+    await writeFile(prepared.paths.sources, JSON.stringify(manifest, null, 2))
+    const next = await render(prepared, channel, false, undefined, options)
+    expect(next.output).not.toBe(first.output)
+    expect(await readSourceRecord(sourceRecordPathFor(first.output))).toEqual(record)
+  })
+
   it('refuses partial-episode resume before probing or encoding any source', async () => {
     const prepared = await preparedProject(), channel = renderChannel(prepared)
     await expect(render(prepared, channel, false, undefined, { resume: true, lastShot: 1 }))
@@ -442,6 +588,197 @@ describe('renderEpisode', () => {
     const result = await render(prepared, channel)
     expect(result.encoded_shots).toEqual([1, 2])
     expect(result.ok).toBe(true)
+  })
+
+  it.each(['explicit', 'missing both', 'mismatched', 'missing no_bgm plan'] as const)(
+    'checks strict music evidence before processing a production candidate: %s', async (scenario) => {
+      const { prepared, channel, plan, generation, profile } = await musicProject(
+        scenario === 'missing no_bgm plan' ? 'none' : 'music', scenario === 'mismatched')
+      await writePlaceholder(prepared.output, 'earlier candidate')
+      const quiet = scenario === 'missing no_bgm plan'
+      const attempt = render(prepared, channel, false, quiet || scenario === 'missing both' ? undefined : plan, {
+        settings: { ...settings, resumeCandidates: true },
+        resume: true,
+        ...scenario === 'mismatched' ? { bgmGeneration: generation } : {},
+        ...quiet ? { mixProfile: profile } : {},
+      })
+      await expect(attempt).rejects.toThrow(scenario === 'mismatched' ? /实际采用的 BGM 字节/u
+        : quiet ? /bgm_plan/u : scenario === 'missing both' ? /bgm_plan.*bgm_generation/u : /bgm_generation.*stage_delivery/u)
+      expect(channel.calls).toEqual([])
+      expect(await readFile(prepared.output, 'utf8')).toBe('earlier candidate')
+      await expect(readFile(sourceRecordPathFor(prepared.output))).rejects.toHaveProperty('code', 'ENOENT')
+    })
+
+  it.each(['music', 'none'] as const)('reuses a complete production candidate and checks changed %s evidence', async (mode) => {
+    const { prepared, channel, plan, generation, profile, decision } = await musicProject(mode)
+    const request = { settings: { ...settings, resumeCandidates: true }, resume: true,
+      ...(mode === 'music' ? { bgmGeneration: generation } : { mixProfile: profile }) }
+    const first = await render(prepared, channel, false, plan, request)
+    const receipt = sourceRecordPathFor(first.output)
+    const original = await readFile(receipt)
+    expect(first.ok).toBe(true)
+    expect((await readSourceRecord(receipt))?.delivery_inputs?.music).toEqual(mode === 'music'
+      ? { mode, gain: settings.bgmVolume, plan_path: plan, bed_path: prepared.bgm, generation_path: generation }
+      : { mode, gain: 0, plan_path: plan })
+    const checkpoint = channel.calls.length
+    expect((await render(prepared, channel, false, plan, request)).output).toBe(first.output)
+    expect(channel.calls.slice(checkpoint).some(call => call.args.includes('-c:v'))).toBe(false)
+    await writeFile(plan, JSON.stringify({ episodes: [{ ...decision, decision_reason: ' ' }] }))
+    const changed = channel.calls.length
+    await expect(render(prepared, channel, false, plan, request)).rejects.toThrow(/decision_reason/u)
+    expect(channel.calls).toHaveLength(changed)
+    expect(await readFile(receipt)).toEqual(original)
+  })
+
+  it.each(['partial', 'opt-out', 'omitted resume'] as const)(
+    'leaves a strict project’s %s preview outside production preflight', async (kind) => {
+      const { prepared } = await musicProject('music')
+      const channel = renderChannel(prepared, { durationSeconds: kind === 'partial' ? 7.05 : 116.733332 })
+      const preview = await render(prepared, channel, false, undefined, {
+        settings: { ...settings, resumeCandidates: true },
+        ...kind === 'partial' ? { lastShot: 1 } : kind === 'opt-out' ? { resume: false } : {},
+      })
+      expect(preview.ok).toBe(true)
+      expect((await readSourceRecord(sourceRecordPathFor(preview.output)))?.delivery_inputs).toBeUndefined()
+    })
+
+  it('binds approved local reuse at the 2 MiB receipt limit and preserves that candidate one byte over', async () => {
+    const { prepared, channel, plan, generation, decision } = await musicProject('music')
+    const source = join(prepared.project, 'audio', 'theme.wav')
+    await writePlaceholder(source, 'local theme recording')
+    const license = { license: '本剧原创', source, commercial_use: true, scope: '本剧发行', attribution: '配乐组' }
+    const segment = { track: '主题曲', source, source_sha256: await fileSha256(source),
+      selection_origin: 'approved_reuse', reason: '延用本剧已确认的主题曲', license_info: license,
+      start_seconds: 0, end_seconds: decision.body_duration_seconds, source_start_seconds: 1 }
+    await writeFile(plan, JSON.stringify({ episodes: [{ ...decision, intended_use: 'commercial', segments: [segment] }] }))
+    const composition = JSON.stringify({ method: 'compose', episode: decision.episode, plan, timeline: prepared.timeline,
+      body_duration_seconds: decision.body_duration_seconds, media: { sha256: await fileSha256(prepared.bgm) }, segments: [segment] })
+    const exact = composition + ' '.repeat(2_097_152 - Buffer.byteLength(composition))
+    await writeFile(generation, exact)
+    const request = { settings: { ...settings, resumeCandidates: true }, resume: true, bgmGeneration: generation }
+    const result = await render(prepared, channel, false, plan, request)
+    expect(result.ok).toBe(true)
+    expect(result.bgm_plan.license_records).toMatchObject([{ license_info: { ...license, status: 'declared' }, warnings: [] }])
+    const receipt = sourceRecordPathFor(result.output)
+    const record = await readSourceRecord(receipt)
+    expect(record?.input_files).toContainEqual({ path: generation, sha256: await fileSha256(generation) })
+    const before = await readFile(receipt)
+    const calls = channel.calls.length
+    await writeFile(generation, exact + '\n')
+    await expect(render(prepared, channel, false, plan, request)).rejects.toMatchObject({
+      code: 'RENDER_MUSIC_RECEIPT_SIZE', message: '配乐合成收据不能超过 2 MiB。',
+    })
+    expect(channel.calls).toHaveLength(calls)
+    expect(await readFile(receipt)).toEqual(before)
+    expect(await fileSha256(result.output)).toBe(record?.output.sha256)
+  })
+
+  it.each(['music', 'none'] as const)('honors the %s decision when the local bed disappears', async (mode) => {
+    const { prepared, channel, plan, profile, generation } = await musicProject(mode)
+    await rm(prepared.bgm)
+    const attempt = render(prepared, channel, false, plan, {
+      settings: { ...settings, resumeCandidates: true }, resume: true, bgmGeneration: generation,
+      ...(mode === 'none' ? { mixProfile: profile } : {}),
+    })
+    if (mode === 'music') {
+      await expect(attempt).rejects.toMatchObject({ code: 'ENOENT', path: prepared.bgm })
+      expect(channel.calls).toEqual([])
+      await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(readFile(sourceRecordPathFor(prepared.output))).rejects.toMatchObject({ code: 'ENOENT' })
+      return
+    }
+    const result = await attempt
+    expect(result.ok).toBe(true)
+    const record = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(record?.delivery_inputs?.music).toEqual({ mode: 'none', gain: 0, plan_path: plan })
+    expect(record?.input_files).toContainEqual({ path: plan, sha256: await fileSha256(plan) })
+    for (const unused of [prepared.bgm, generation]) {
+      expect(record?.input_files?.map(file => file.path)).not.toContain(unused)
+      expect(channel.calls.some(call => call.args.includes(unused))).toBe(false)
+    }
+  })
+
+  it('rejects a muted music decision instead of treating it as explicit no_bgm', async () => {
+    const { prepared, channel, plan, generation } = await musicProject('music')
+    await expect(render(prepared, channel, false, plan, {
+      settings: { ...settings, resumeCandidates: true, bgmVolume: 0 }, resume: true, bgmGeneration: generation,
+    })).rejects.toThrow('决定加配乐时需要非零实际混音增益')
+    expect(channel.calls).toEqual([])
+    await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+    await expect(readFile(sourceRecordPathFor(prepared.output))).rejects.toMatchObject({ code: 'ENOENT' })
+  })
+
+  it.each(['music', 'none'] as const)('binds only the consumed PCM bed during a same-size swap in %s mode', async (mode) => {
+    const { prepared, channel, plan, generation, profile, decision } = await musicProject(mode)
+    const bed = join(prepared.project, 'audio', 'theme.wav')
+    const sampleRate = 8000
+    const samples = Math.round(decision.body_duration_seconds * sampleRate)
+    const tone = Buffer.alloc(44 + 2 * samples)
+    tone.write('RIFF', 0)
+    tone.writeUInt32LE(tone.length - 8, 4)
+    tone.write('WAVEfmt ', 8)
+    tone.writeUInt32LE(16, 16)
+    tone.writeUInt16LE(1, 20)
+    tone.writeUInt16LE(1, 22)
+    tone.writeUInt32LE(sampleRate, 24)
+    tone.writeUInt32LE(sampleRate * 2, 28)
+    tone.writeUInt16LE(2, 32)
+    tone.writeUInt16LE(16, 34)
+    tone.write('data', 36)
+    tone.writeUInt32LE(samples * 2, 40)
+    const silence = Buffer.from(tone)
+    for (let frame = 0; frame < samples; frame++) {
+      tone.writeInt16LE(Math.round(4000 * Math.sin(2 * Math.PI * 440 * frame / sampleRate)), 44 + 2 * frame)
+    }
+    expect(pcmWavDuration(tone)).toBe(samples / sampleRate)
+    expect(pcmWavDuration(silence)).toBe(pcmWavDuration(tone))
+    await writeFile(bed, tone)
+    const sha256 = await fileSha256(bed)
+    await writeFile(generation, JSON.stringify({ method: 'compose', episode: '02', plan, timeline: prepared.timeline,
+      body_duration_seconds: decision.body_duration_seconds, media: { sha256 }, segments: decision.segments }))
+    const request = { settings: { ...settings, resumeCandidates: true }, resume: true, bgm: bed, bgmGeneration: generation,
+      ...(mode === 'none' ? { mixProfile: profile } : {}) }
+    const changed = { ...channel, channel: { async run(command: string, args: readonly string[]) {
+      if (channel.calls.length === 0) await writeFile(bed, silence)
+      return await channel.channel.run(command, args)
+    } } }
+    const attempt = render(prepared, changed, false, plan, request)
+    if (mode === 'music') {
+      await expect(attempt).rejects.toThrow('续跑渲染期间输入已变化')
+      expect(channel.calls.some(call => call.args.includes('-c:v'))).toBe(false)
+      await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
+      await expect(readFile(sourceRecordPathFor(prepared.output))).rejects.toMatchObject({ code: 'ENOENT' })
+      expect(await fileSha256(bed)).not.toBe(sha256)
+      await writeFile(bed, tone)
+    }
+    const result = mode === 'music' ? await render(prepared, channel, false, plan, request) : await attempt
+    expect(result.ok).toBe(true)
+    const record = await readSourceRecord(sourceRecordPathFor(result.output))
+    expect(record?.delivery_inputs?.music).toEqual(mode === 'music'
+      ? { mode, gain: settings.bgmVolume, plan_path: plan, bed_path: bed, generation_path: generation }
+      : { mode, gain: 0, plan_path: plan })
+    expect(record?.input_files?.filter(file => file.path === bed)).toEqual(mode === 'music' ? [{ path: bed, sha256 }] : [])
+    expect(channel.calls.some(call => call.args.includes(bed))).toBe(mode === 'music')
+    if (mode === 'none') {
+      expect(await fileSha256(bed)).not.toBe(sha256)
+      expect(result.audio_mix).toMatchObject({ mode: 'no_bgm', original_audio: prepared.paths.masterAudio, music_audio: '' })
+      expect(result.render_preview?.audio).toMatchObject({ master_gain: settings.masterVolume, bgm_gain: 0 })
+    }
+  })
+
+  it('stops publication if composition evidence changes after candidate preflight', async () => {
+    const { prepared, channel, plan, generation } = await musicProject('music')
+    const media = channel.channel.run.bind(channel.channel)
+    const changed = { ...channel, channel: { async run(command: string, args: readonly string[]) {
+      if (channel.calls.length === 0) await writeFile(generation, '{}')
+      return await media(command, args)
+    } } }
+    await expect(render(prepared, changed, false, plan, {
+      settings: { ...settings, resumeCandidates: true }, resume: true, bgmGeneration: generation,
+    })).rejects.toThrow('续跑渲染期间输入已变化')
+    expect(channel.calls.some(call => call.args.includes('-c:v'))).toBe(false)
+    await expect(readFile(prepared.output)).rejects.toHaveProperty('code', 'ENOENT')
+    await expect(readFile(sourceRecordPathFor(prepared.output))).rejects.toHaveProperty('code', 'ENOENT')
   })
 
   it('retains a missing music-decision diagnostic while binding the actual fallback music gain', async () => {
@@ -681,6 +1018,67 @@ describe('renderEpisode', () => {
     await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
   })
 
+  it('rechecks the local cut clock if the master changes during source review', async () => {
+    const prepared = await reviewedProject()
+    const { project, paths } = prepared
+    const reviewPath = join(project, 'reviews', 'ep02-p01.json')
+    const review = JSON.parse(await readFile(reviewPath, 'utf8')) as {
+      video_path: string
+      video_sha256: string
+      source_qa: { selected: unknown }
+    }
+    const video = join(project, 'selected', 'trimmed.mp4')
+    await writePlaceholder(video, 'four-second local cut')
+    const selected = await sourceQaFixture(project, video, 'trimmed')
+    selected.ocr.duration_seconds = 4
+    selected.ocr.interval.end_seconds = 4
+    selected.ocr.coverage.scanned_ranges[0]!.end_seconds = 4
+    selected.ocr.frames = selected.ocr.frames.slice(0, 8)
+    selected.ocr.coverage.planned_frame_count = selected.ocr.frames.length
+    selected.ocr.coverage.processed_frame_count = selected.ocr.frames.length
+    selected.inspection.duration = 4
+    selected.inspection.scanned_until = 4
+    const sha256 = await fileSha256(video)
+    await writeFile(reviewPath, JSON.stringify({ ...review, video_path: video, audio_path: video,
+      video_sha256: sha256, audio_sha256: sha256,
+      local_clip_repair: { original_path: review.video_path, original_sha256: review.video_sha256,
+        start_ms: 1000, end_ms: 5000, duration_seconds: 4 },
+      source_qa: { version: 1, original: review.source_qa.selected, selected: await selected.save() } }))
+    const second = prepared.manifest.shots[1]!.video
+    const shots = [video, second].map((file, index) => ({ shot: index + 1, package: index + 1, video: file, audio: file }))
+    const shotsPath = join(project, 'shots.json'), subtitleSrt = join(project, 'cut.srt')
+    await writePlaceholder(shotsPath, JSON.stringify({ shots }))
+    await copyFile(prepared.subtitle, subtitleSrt)
+    await writeSubtitleClock(subtitleSrt, await readFile(subtitleSrt, 'utf8'), '02',
+      shots.map(source => ({ source, video: source.video, audio: source.audio, durationUs: source.shot === 1 ? 4_000_000 : 5_000_000 })))
+    const media = stubChannel([
+      probeHandler({ [video]: { durationSeconds: 4, video: {} }, [second]: { durationSeconds: 5, video: {} } }),
+      call => call.args.includes('pcm_s16le') ? { after: () => writeFile(paths.masterAudio, 'trimmed master') } : undefined,
+    ])
+    const layout = await runDramaRender({ method: 'prepare', project, episode: 2, shots: shotsPath, subtitleSrt },
+      { ...settings, channel: media.channel })
+    expect(layout.clips).toMatchObject([{ shot: 1, duration_us: 4_000_000 }, { shot: 2, start_us: 4_000_000 }])
+    const channel = renderChannel(prepared, { durationSeconds: 11, resume: true })
+    const clock = await fileSha256(subtitleClockPath(prepared.subtitle))
+    const request = { resume: true, sourceQaVerifier: prepared.verifier }
+    const first = await render(prepared, channel, false, undefined, request)
+    expect(first.ok).toBe(true)
+    const receipt = sourceRecordPathFor(first.output)
+    const before = await readFile(receipt)
+    const original = await fileSha256(first.output)
+    const checkpoint = channel.calls.length
+    const swap: SourceQaVerifier = async (binding) => {
+      await prepared.verifier(binding)
+      if (binding.localRepair) await writeFile(paths.masterAudio, 'original uncut master')
+    }
+    await expect(render(prepared, channel, false, undefined, { ...request, sourceQaVerifier: swap }))
+      .rejects.toThrow('EP02 整集原声与准备记录不一致')
+    expect(channel.calls).toHaveLength(checkpoint)
+    expect(await fileSha256(subtitleClockPath(prepared.subtitle))).toBe(clock)
+    expect(await fileSha256(first.output)).toBe(original)
+    expect(await readFile(receipt)).toEqual(before)
+  })
+
   it('binds all current source-review artifacts and independently reuses a strict candidate', async () => {
     const prepared = await reviewedProject(), channel = renderChannel(prepared, { resume: true })
     const result = await render(prepared, channel, false, undefined, { resume: true, sourceQaVerifier: prepared.verifier })
@@ -762,6 +1160,72 @@ describe('renderEpisode', () => {
       .rejects.toThrow('渲染期间源片复验文件已变化')
     await expect(readFile(prepared.output)).rejects.toMatchObject({ code: 'ENOENT' })
   })
+  it.each([false, true])('measures glyphs once per retry, not across retries, with normalization %s', async (normalizeSubtitleText) => {
+    const prepared = await preparedProject()
+    const channel = renderChannel(prepared, { resume: true, layout: true })
+    const options = { ...settings, normalizeSubtitleText, defaultSubtitleVisual: {
+      schema_version: 1, reference_width: 1080, reference_height: 1920, font_size_px: 40, outline_px: 2,
+      center_y_ratio: 0.75, max_width_ratio: 0.9, font_family: 'SimHei',
+    } } satisfies RenderSettings
+    const run = () => render(prepared, channel, false, undefined, { settings: options, resume: true })
+    const first = await run()
+    const record = sourceRecordPathFor(first.output)
+    const initial = await fileSha256(record)
+    const reports = new Set([first.subtitle_layout?.report_path])
+    for (const attempt of [1, 2]) {
+      const start = channel.calls.length
+      const replay = await run()
+      const calls = channel.calls.slice(start)
+      expect(replay).toMatchObject({ ok: true, output: first.output, encoded_shots: [], reused_shots: [] })
+      expect(calls.filter(call => call.args.some(arg => arg.includes('bbox=min_val=1')))).toHaveLength(1)
+      expect(calls.filter(call => call.args.includes('-xerror'))).toHaveLength(1)
+      expect(calls.some(call => call.args.includes('-c:v'))).toBe(false)
+      expect(replay.checks).toContainEqual(expect.objectContaining({ id: 'subtitle_display_font', ok: true }))
+      expect(replay.subtitle_layout?.report_path).toEqual(expect.any(String))
+      reports.add(replay.subtitle_layout?.report_path)
+      expect(reports.size).toBe(attempt + 1)
+      expect(await fileSha256(record)).toBe(initial)
+    }
+    const start = channel.calls.length
+    const verified = await runDramaRender({ method: 'verify', project: prepared.project, episode: 2,
+      timeline: prepared.timeline, subtitleSrt: prepared.subtitle, output: first.output }, { ...options, channel: channel.channel })
+    expect(verified.ok).toBe(true)
+    expect(channel.calls.slice(start).filter(call => call.args.some(arg => arg.includes('bbox=min_val=1')))).toHaveLength(1)
+    expect(reports.has(verified.subtitle_layout?.report_path)).toBe(false)
+  })
+
+  it.each(['text', 'timing', 'report'] as const)('rejects a mid-verification change to current layout %s', async (kind) => {
+    const prepared = await preparedProject()
+    const channel = renderChannel(prepared, { resume: true, layout: true })
+    const request = { resume: true, settings: { ...settings, defaultSubtitleVisual: {
+      schema_version: 1, reference_width: 1080, reference_height: 1920, font_size_px: 40, outline_px: 2,
+      center_y_ratio: 0.75, max_width_ratio: 0.9, font_family: 'SimHei',
+    } } } satisfies Partial<RenderInput>
+    const first = await render(prepared, channel, false, undefined, request)
+    const record = sourceRecordPathFor(first.output)
+    const initial = await fileSha256(record)
+    const prior = new Set(await readdir(prepared.paths.cacheDir))
+    const start = channel.calls.length
+    const changed: typeof channel = { ...channel, channel: { run: async (command, args) => {
+      if (command === 'ffprobe' && args.at(-1) === first.output) {
+        if (kind === 'report') {
+          const current = (await readdir(prepared.paths.cacheDir)).filter(name => name.startsWith('subtitle-layout-') && !prior.has(name))
+          expect(current).toHaveLength(1)
+          await writePlaceholder(join(prepared.paths.cacheDir, current[0]!, 'report.json'), 'changed')
+        } else {
+          await writePlaceholder(prepared.subtitle, srtDocument([{ start: kind === 'timing' ? '00:00:01,700' : '00:00:01,680',
+            end: '00:00:03,580', text: kind === 'text' ? '改词' : '台词' }]))
+        }
+      }
+      return await channel.channel.run(command, args)
+    } } }
+    await expect(render(prepared, changed, false, undefined, request)).rejects.toThrow('续跑渲染期间输入已变化')
+    const calls = channel.calls.slice(start)
+    expect(calls.filter(call => call.args.some(arg => arg.includes('bbox=min_val=1')))).toHaveLength(kind === 'report' ? 1 : 2)
+    expect(calls.some(call => call.args.includes('-c:v'))).toBe(false)
+    expect(await fileSha256(record)).toBe(initial)
+  })
+
   it('records measured product subtitle checks and preserves a prior candidate missing that proof', async () => {
     const p = await preparedProject()
     const timeline = JSON.parse(await readFile(p.timeline, 'utf8')) as { delivery: {

@@ -3,9 +3,9 @@ import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { Session } from '@deepseek-ai/dsh-session'
-import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JUBIAN_TOKEN_REF, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { nativeModelSignature, resolveVideoModel, stableJson, validateVideoDuration, videoDurationRange } from '@deepseek-ai/dsh-jubian-api'
-import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import { Remote, RemoteError, TypertRemoteService, type PeerScope } from '@deepseek-ai/dsh-typert-protocol'
 import type {} from '@deepseek-ai/dsh-system-prompt'
 import type {} from '@deepseek-ai/dsh-user-questions'
 import type { ProjectionHandle } from '@deepseek-ai/dsh-session-projection'
@@ -13,7 +13,8 @@ import { readFile } from 'node:fs/promises'
 import { modelMethod } from './model-settings.ts'
 import { resolveGenerateMethod } from './native.ts'
 import { requireArguments } from './write.ts'
-import { unattendedMode, videoSelectionSchema, type SessionVideoSelection, type VideoModelOption, type VideoModelDefault } from './video-session-types.ts'
+import { unattendedMode, videoSelectionSchema, videoSelectionStateSchema, type SessionVideoSelection,
+  type VideoModelOption, type VideoModelDefault, type VideoSelectionState } from './video-session-types.ts'
 export { unattendedMode } from './video-session-types.ts'
 
 /**
@@ -91,24 +92,54 @@ export function videoSelectionContext(selection: SessionVideoSelection | null): 
 /** Host owner shared by the composer, model-facing ask tool and paid executors. */
 export class JubianVideoSelection extends TypertRemoteService {
   static inject = ['agents', 'sessions', 'systemPrompt', 'sessionProjections']
-  private selection!: ProjectionHandle<SessionVideoSelection | null>
+  private selection!: ProjectionHandle<VideoSelectionState>
   private readonly initializing = new WeakMap<Agent, Promise<SessionVideoSelection | null>>()
+  private menus = new WeakMap<PeerScope, { options: readonly VideoModelOption[]; client: JubianClient }>()
+  private menuReferences = new WeakMap<Session, {
+    selection: SessionVideoSelection
+    client: JubianClient
+    context: string | undefined
+    firstSequence: number
+  }>()
   private readonly contextReviewers = new Set<{ reviewer: (agent: Agent, selection: SessionVideoSelection) => string }>()
   constructor(ctx: Context, private readonly options: {
     client: JubianClient
     ledger: JubianLedger
     enabled: boolean
     defaultModel?: Pick<VideoModelOption, 'modelId' | 'platformId' | 'resolution'>
+    readOrderContext?: () => Promise<string | undefined>
   }) {
     super(ctx, 'jubianVideoSelection')
   }
   protected async [Service.init](): Promise<void> {
     const ctx = this.ctx
     const options = this.options
-    this.selection = await ctx.sessionProjections.register<'jubianVideoSelection', SessionVideoSelection | null>({
-      key: 'jubianVideoSelection', stateSchema: videoSelectionSchema, init: () => null,
-      apply: (state, event) => event.type === 'jubian/video-selection' ? event.data.selection : state,
-      wire: { viewSchema: videoSelectionSchema, view: state => state }, stateVersion: 1,
+    this.selection = await ctx.sessionProjections.register<'jubianVideoSelection', VideoSelectionState>({
+      key: 'jubianVideoSelection', stateSchema: videoSelectionStateSchema, init: () => ({ selection: null }),
+      apply: (state, event) => {
+        if (event.type === 'working-directory/change' && state.menuSession) return { selection: state.selection }
+        if (event.type !== 'jubian/video-selection') return state
+        const { selection, menuSession } = event.data
+        const previous = state.selection
+        const same = previous?.revision === selection.revision && stableJson(previous) === stableJson(selection)
+        return { selection: same ? previous : selection, ...(menuSession ? { menuSession } : {}) }
+      },
+      onHistoryLoss: state => ({ selection: state.selection }),
+      wire: { viewSchema: videoSelectionSchema, view: state => state.selection }, stateVersion: 2,
+    })
+    ctx.on('credentials/reference-updated', (ref) => {
+      if (ref === JUBIAN_TOKEN_REF) {
+        this.menus = new WeakMap()
+        this.menuReferences = new WeakMap()
+      }
+    })
+    ctx.on('session/event', (session, event) => {
+      if (event.type === 'working-directory/change') {
+        this.menus = new WeakMap()
+        this.menuReferences.delete(session)
+      } else if (event.type === 'jubian/video-selection') {
+        this.menuReferences.delete(session)
+      }
     })
     ctx.effect(() => ctx.systemPrompt.context({ name: 'jubian:video-selection', order: 55,
       text: ({ agent }) => {
@@ -133,7 +164,7 @@ export class JubianVideoSelection extends TypertRemoteService {
    * @param session - Conversation prepared by the Session store.
    * @returns Latest recorded choice, or null before a selection.
    */
-  selectionFor(session: Session): SessionVideoSelection | null { return this.selection.stateOf(session) }
+  selectionFor(session: Session): SessionVideoSelection | null { return this.selection.stateOf(session).selection }
   /**
    * Initialize the configured default from the live catalogue once, preserving any human choice made during the read.
    * @param agent - Owning conversation.
@@ -177,7 +208,24 @@ export class JubianVideoSelection extends TypertRemoteService {
    */
   @Remote
   async catalogue(): Promise<VideoModelOption[]> {
-    return videoOptions((await this.options.client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data)
+    const call = this.menuCall('catalogue')
+    if (!call) return this.readCatalogue(this.options.client)
+    const menus = this.menus
+    const client = await this.options.client.snapshotCredential()
+    const options = await this.readCatalogue(client)
+    if (this.menuCall('catalogue') === call) menus.set(call.peer, { options, client })
+    return options
+  }
+  private async readCatalogue(client: JubianClient): Promise<VideoModelOption[]> {
+    return videoOptions((await client.request({ method: 'GET', path: '/model/charge/getSelectList?taskType=1' })).data)
+  }
+  private menuCall(method: 'catalogue' | 'select') {
+    const call = this.ctx.invocation
+    const principal: { readonly kind: string } | undefined = call?.peer.principal
+    if (!call || call.signal.aborted || call.peer.signal.aborted || principal?.kind !== 'owner'
+      || call.service !== 'jubianVideoSelection' || call.request.namespace !== call.service || call.request.method !== method) return
+    const connection: { browserPeer: PeerScope } | undefined = this.ctx.get('connection')
+    return connection?.browserPeer === call.peer ? call : undefined
   }
   /**
    * Read one conversation's durable choice.
@@ -205,21 +253,75 @@ export class JubianVideoSelection extends TypertRemoteService {
    * @param agent - Authenticated conversation identity.
    * @param key - Catalogue row and resolution key.
    * @param expectedRevision - Revision displayed to the user, zero before selection.
-   * @returns Committed choice; identical choices produce no event.
+   * @returns Committed choice. A verified menu confirmation can record the source of an identical choice.
    */
   @Remote
   async select(agent: Agent, key: string, expectedRevision: number): Promise<SessionVideoSelection> {
     if (!this.available()) throw new RemoteError('jubian-video/rejected', '本部署未启用会话视频模型选择', {})
-    const option = (await this.catalogue()).find(candidate => candidate.key === key)
+    const call = this.menuCall('select')
+    const menus = this.menus
+    const displayed = call && menus.get(call.peer)
+    const context = displayed && this.options.readOrderContext
+      ? await this.options.readOrderContext().then(value => ({ value }), () => undefined) : undefined
+    const isCurrentMenu = () => call !== undefined && this.menuCall('select') === call
+      && this.menus === menus && menus.get(call.peer) === displayed
+    const saved = this.selection.stateOf(agent.session)
+    const mayConfirm = displayed && saved.selection?.key === key && saved.menuSession !== agent.id
+    const client = mayConfirm ? await this.options.client.snapshotCredential() : this.options.client
+    const matches = (await this.readCatalogue(client)).filter(candidate => candidate.key === key)
+    const option = matches[0]
     if (!option) throw new RemoteError('jubian-video/rejected', '所选视频模型或分辨率已不可用，请刷新目录', {})
-    return this.commit(agent, option, expectedRevision)
+    const shown = displayed?.options.filter(candidate => candidate.key === key)
+    const explicit = call && isCurrentMenu() && call.request.args.agentId === agent.id && call.request.args.key === key
+      && call.request.args.expectedRevision === expectedRevision && agent.session.header.origin !== 'subagent'
+      && matches.length === 1 && shown?.length === 1 && stableJson(shown[0]) === stableJson(option)
+    const confirms = explicit && mayConfirm
+      && await displayed.client.sharesCredentialWith(client)
+      && await client.sharesCredentialWith(this.options.client)
+      && isCurrentMenu() && this.ctx.agents.get(agent.id) === agent
+    const chosen = this.commit(agent, option, expectedRevision, explicit && isCurrentMenu(), confirms)
+    if (explicit && displayed && context && isCurrentMenu() && this.ctx.agents.get(agent.id) === agent) {
+      const previous = this.menuReferences.get(agent.session)
+      const sameCredential = await displayed.client.sharesCredentialWith(this.options.client).catch(() => false)
+      const keepEarlier = previous && stableJson(previous.selection) === stableJson(chosen)
+        && previous.context === context.value
+        && await previous.client.sharesCredentialWith(displayed.client)
+      const current = await this.options.readOrderContext?.().then(value => ({ value }), () => undefined)
+      if (sameCredential && current && current.value === context.value && isCurrentMenu()
+        && this.ctx.agents.get(agent.id) === agent && stableJson(this.selectionFor(agent.session)) === stableJson(chosen)) {
+        this.menuReferences.set(agent.session, { selection: chosen, client: displayed.client, context: context.value,
+          firstSequence: keepEarlier && this.menuReferences.get(agent.session) === previous ? previous.firstSequence : agent.session.seq })
+      }
+    }
+    return chosen
   }
-  private commit(agent: Agent, option: VideoModelOption, expectedRevision: number): SessionVideoSelection {
-    const previous = this.selectionFor(agent.session)
+
+  /**
+   * Check whether a conversation turn can refer to the Session's current operator-selected video model.
+   * @param session - Session whose menu selection supplies the reference.
+   * @param sequence - Conversation turn sequence to compare with the recorded menu selection.
+   * @returns True when the selection was recorded by that turn and the current selection and order context still match.
+   */
+  async verifiedMenuReference(session: Session, sequence: number): Promise<boolean> {
+    const proof = this.menuReferences.get(session)
+    if (!proof || sequence < proof.firstSequence || stableJson(this.selectionFor(session)) !== stableJson(proof.selection)) return false
+    const sameCredential = await proof.client.sharesCredentialWith(this.options.client).catch(() => false)
+    const context = await this.options.readOrderContext?.().then(value => ({ value }), () => undefined)
+    return sameCredential && !!context && context.value === proof.context && this.menuReferences.get(session) === proof
+      && stableJson(this.selectionFor(session)) === stableJson(proof.selection)
+  }
+  private commit(agent: Agent, option: VideoModelOption, expectedRevision: number, explicit = false,
+    confirms = false): SessionVideoSelection {
+    const { selection: previous, menuSession } = this.selection.stateOf(agent.session)
     if ((previous?.revision ?? 0) !== expectedRevision) throw new RemoteError('jubian-video/rejected', '会话的视频模型已改变，请核对当前选择后重试', {})
-    if (previous?.key === option.key && stableJson({ ...previous, revision: 0 }) === stableJson({ ...option, revision: 0 })) return previous
+    if (previous?.key === option.key && stableJson({ ...previous, revision: 0 }) === stableJson({ ...option, revision: 0 })) {
+      if (confirms && menuSession !== agent.id) {
+        agent.session.append('jubian/video-selection', { selection: previous, menuSession: agent.id })
+      }
+      return previous
+    }
     const selection = { ...option, revision: expectedRevision + 1 }
-    agent.session.append('jubian/video-selection', { selection })
+    agent.session.append('jubian/video-selection', { selection, ...(explicit ? { menuSession: agent.id } : {}) })
     const context = [videoSelectionContext(selection)]
     let reviewFailed = false
     for (const entry of [...this.contextReviewers]) {
@@ -306,11 +408,12 @@ export class JubianVideoSelection extends TypertRemoteService {
     const selection = this.selectionFor(agent.session)
     if (!selection || saved.modelId !== selection.modelId || saved.platformId !== selection.platformId
       || saved.resolution !== selection.resolution || Number(saved.standardId) !== selection.standardId) {
-      if (unattendedMode(this.ctx)) {
+      if (!selection && unattendedMode(this.ctx)) {
         assertSavedVideoModel(saved, warnings)
         return
       }
-      throw new Error('SESSION_VIDEO_SELECTION_CHANGED: 会话模型已变化，请重新 prepare_video 核对配置和费用；旧预览未提交')
+      throw new Error('SESSION_VIDEO_SELECTION_CHANGED: 分镜或预览与当前会话模型、渠道或规格不一致。已有任务按原键查单，不重投。'
+        + '仅在原项目、制作范围仍有效且未暂停时，对齐本次已授权的分镜并回读，重新 prepare_video 核对配置和费用；不复用旧预览下新单。')
     }
     if (selection.maxDurationSeconds !== null && Number(saved.duration) > selection.maxDurationSeconds) {
       throw new Error('SESSION_VIDEO_DURATION_EXCEEDED: 汇总超限视频包，用 jubian_video_model duration_conflict 询问用户')

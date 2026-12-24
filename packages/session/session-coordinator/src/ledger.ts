@@ -12,12 +12,16 @@ const status = z.enum(['dispatching', 'reconciling', 'accepted', 'running', 'fin
 const report = z.object({
   outcome: z.enum(['completed', 'blocked', 'needs-input', 'failed']), summary: z.string(),
   files: z.array(z.object({ path: z.string(), description: z.string().optional() })),
+  candidate: z.strictObject({ video: z.string().min(1), draft: z.string().min(1) }).optional(),
   throughSeq: z.number().int().nonnegative(),
 })
 const assignment = z.object({
   revision: z.number().int().positive(), key: z.string().min(1), requestHash: z.string().regex(/^[a-f0-9]{64}$/u),
   instructions: z.string().min(1),
   reason: z.string().min(1), sourceSeq: z.number().int().nonnegative(), unattendedProduction: z.literal(true).optional(),
+  humanReview: z.strictObject({ project: z.number().int().positive(), episode: z.number().int().positive() }).optional(),
+  reviewBasis: z.strictObject({ sourceId: z.string().min(1).transform(value => brandString<MessageId>(value)),
+    projectDir: z.string().min(1), firstEpisode: z.number().int().positive(), lastEpisode: z.number().int().positive() }).optional(),
   production: scheduledSchema.optional(),
   reconciliation: z.object({ throughSeq: z.number().int().nonnegative(), humanSeq: z.number().int().nonnegative(),
     humanMessageId: z.string().transform(value => brandString<MessageId>(value)) }).optional(),
@@ -32,6 +36,11 @@ const assignment = z.object({
   redispatch: z.object({ after: status }).optional(),
   attention: z.object({ reason: z.string().min(1), at: z.number() }).optional(),
 }).superRefine((value, refinement) => {
+  const basis = value.reviewBasis
+  if (basis && (!value.humanReview || basis.firstEpisode >= basis.lastEpisode
+    || value.humanReview.episode < basis.firstEpisode || value.humanReview.episode > basis.lastEpisode)) {
+    refinement.addIssue({ code: 'custom', message: 'Personal-review assignment is outside its verified batch basis' })
+  }
   if (value.production && !value.unattendedProduction) refinement.addIssue({ code: 'custom', message: 'Missing unattended assignment' })
   const resumesOriginal = value.redispatch !== undefined && !value.createSession && value.messageId === value.briefId
   if (value.reconciliation === undefined && ((!resumesOriginal && value.forwardedIds.length === 0) || value.status === 'reconciling')) {

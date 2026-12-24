@@ -12,6 +12,7 @@ import { assertNever } from '@deepseek-ai/dsh-util-values'
 import type {} from './index.ts'
 import { routingTask } from './ledger.ts'
 import { stepSchema } from './production-step.ts'
+import { attachReviewDispatch } from './review-owner.ts'
 import type { CoordinationTaskId } from './types.ts'
 
 /** Preset contribution identity. */
@@ -110,19 +111,22 @@ export async function apply(ctx: Context): Promise<void> {
         instructions: { type: 'string', required: true, description: 'One short routing note; never restate or add requirements.' },
         reason: { type: 'string', required: true, description: 'One short reason for choosing this worker.' },
         session_id: { type: 'string' }, cwd: { type: 'string' }, task_id: { type: 'string' }, expected_revision: { type: 'integer' },
+        human_review_episode: { type: 'integer', description: '仅新批次明确由本人终审、连续多集独立制作时，每集一个新任务，填本任务集号。可直接排后续集，不等人工回复。先看再做、普通单集、复刻、旧批次不填。不是付费授权。' },
         ...process.env.MUSE_UNATTENDED_QUEUE === '1' ? { production: { type: 'object' as const, additionalProperties: true,
           description: '仅用户明确无人值守制作时填写。按独立工序派发：episode 集号、stage（prepare/voice/cloud/edit/music/subtitles/check/candidate）、'
             + 'unit 稳定分包名、after 前置任务 [{id,revision}]，无前置填 []。同一项目共用目录。只排受影响的工序，未变的任务复用原回执。' } } : {},
       }, output,
       async execute(args, exec) {
-        return JSON.stringify(routingTask(await service.dispatch(caller(exec.agent), {
+        const request = attachReviewDispatch({
           key: args.request_key, title: args.title, instructions: args.instructions, reason: args.reason,
+          ...args.human_review_episode === undefined ? {} : { humanReviewEpisode: args.human_review_episode },
           ...args.production === undefined ? {} : { production: stepSchema.parse(args.production) },
           ...(args.session_id === undefined ? {} : { sessionId: SessionId(args.session_id) }),
           ...(args.cwd === undefined ? {} : { cwd: args.cwd }),
           ...(args.task_id === undefined ? {} : { taskId: brandString<CoordinationTaskId>(args.task_id) }),
           ...(args.expected_revision === undefined ? {} : { expectedRevision: args.expected_revision }),
-        })))
+        }, exec)
+        return JSON.stringify(routingTask(await service.dispatch(caller(exec.agent), request)))
       },
     }))
     scope.tools.register(defineTool({

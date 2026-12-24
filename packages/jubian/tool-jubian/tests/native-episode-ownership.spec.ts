@@ -211,3 +211,29 @@ it('counts deferred episode conflicts toward the 100-task hydration limit before
   expect(f.writes()).toEqual([])
   expect(await f.ledger.records()).toEqual([])
 })
+
+it.each(['single', 'batch'] as const)('checks later children of a shared task before a new %s write', async (mode) => {
+  const sample = await fixture()
+  const other = { id: 100001, aigcVideoTaskId: 100000, scriptId: 2708, storyboardId: 999999 }
+  const target = { ...other, id: 100002, storyboardId: 916953, taskStatus: 'running' }
+  const parent = { ...oldTask, episodeId: 401, taskStatus: 'running' }
+  sample.state.tasks = [{ ...parent, subTaskList: [other] }]
+  sample.state.details['100000'] = parent
+  sample.state.children['100000'] = [other, target]
+  const result = sample.submit(mode)
+  if (mode === 'single') await expect(result).resolves.toMatchObject({ status: 'reconcile_conflict' })
+  else await expect(result).rejects.toThrow('已有生成记录')
+  expect(sample.writes()).toEqual([])
+  expect(await sample.ledger.records()).toEqual([])
+})
+
+it('preserves the current task when another card is the first inline child', async () => {
+  const sample = await fixture()
+  const other = { id: 100001, aigcVideoTaskId: 100000, scriptId: 2708, storyboardId: 999999 }
+  const target = { ...other, id: 100002, storyboardId: 916953, taskStatus: 'running' }
+  sample.state.tasks = [{ ...oldTask, episodeId: 401, subTaskList: [other, target] }]
+  sample.state.children['100000'] = [other, target]
+  await expect(sample.submit('single')).rejects.toThrow('已有生成记录')
+  expect(sample.writes()).toEqual([])
+  expect(await sample.ledger.records()).toEqual([])
+})

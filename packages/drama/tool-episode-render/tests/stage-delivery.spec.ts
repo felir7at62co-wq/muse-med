@@ -1183,6 +1183,67 @@ describe('stageEpisodeDelivery', () => {
     }
   })
 
+  it('stages a legacy same-version draft without claiming an unbound music decision', async () => {
+    const sample = await fixture(undefined, undefined, 'legacy')
+    await changeRender(sample, (record) => {
+      const inputs = record.delivery_inputs as Record<string, unknown>
+      inputs.music = { mode: 'music', gain: 0.2 }
+    })
+    const draftHash = await fileSha256(sample.draftSourcePath)
+    const draftSource = await readFile(sample.draftSourcePath)
+    const retimed = join(sample.project, 'retimed.srt')
+    await writePlaceholder(retimed, srtDocument([{ start: '00:00:01,100', end: '00:00:02,000', text: '台词' }]))
+    const subtitleHash = await fileSha256(retimed)
+    await writeFile(sample.draftSourcePath, JSON.stringify({ ...sample.source, subtitle_sha256: subtitleHash,
+      materials: sample.source.materials.map(file => file.path === sample.paths.subtitle ? { path: retimed, sha256: subtitleHash } : file),
+    }))
+    const mismatched = await readFile(sample.draftSourcePath)
+    await expect(stageEpisodeDelivery(sample.input, sample.draft)).rejects.toThrow('剪映草稿与成片使用的时间线、字幕或选片版本不符')
+    await expectNoDelivery(sample)
+    expect(await readFile(sample.draftSourcePath)).toEqual(mismatched)
+    expect(await fileSha256(sample.paths.subtitle)).toBe(sample.source.subtitle_sha256)
+    await writeFile(sample.draftSourcePath, draftSource)
+    const first = await stageEpisodeDelivery(sample.input, sample.draft)
+    expect(first.delivery_package).toEqual({ status: 'candidate', video: sample.video, draft: sample.draft,
+      sha256: sample.sha256, receipt: sample.receipt, reused: false })
+    const receipt = await readFile(sample.receipt, 'utf8')
+    const evidence = JSON.parse(receipt) as Record<string, unknown>
+    expect(evidence).toMatchObject({ status: 'candidate', episode: '26', draft_source_sha256: draftHash,
+      render_source_sha256: await fileSha256(sourceRecordPathFor(sample.paths.output)) })
+    expect(evidence).not.toHaveProperty('music_decision')
+    expect(await fileSha256(sample.video)).toBe(sample.sha256)
+    const repeat = await stageEpisodeDelivery(sample.input, sample.draft)
+    expect(repeat.delivery_package).toEqual({ ...first.delivery_package, reused: true })
+    expect(repeat.written).toEqual([])
+    expect(await readFile(sample.receipt, 'utf8')).toBe(receipt)
+    expect(await fileSha256(sample.draftSourcePath)).toBe(draftHash)
+  })
+
+  it.each(['another path with identical bytes', 'a different take at the same shot'] as const)(
+    'keeps the matching subtitle and draft unstaged when the render binds %s', async (mismatch) => {
+      const sample = await fixture()
+      const alternate = join(sample.project, 'other-take.mp4')
+      await writePlaceholder(alternate, mismatch === 'another path with identical bytes'
+        ? await readFile(sample.shot, 'utf8') : 'another take')
+      const sha256 = await fileSha256(alternate)
+      await changeRender(sample, (record) => {
+        if (mismatch === 'another path with identical bytes') {
+          const files = record.input_files as { path: string }[]
+          files.find(file => file.path === sample.shot)!.path = alternate
+        } else {
+          const inputs = record.delivery_inputs as Record<string, unknown>
+          inputs.videos = [{ shot: 1, sha256 }]
+        }
+      })
+      const inputs = [sourceRecordPathFor(sample.paths.output), sample.paths.subtitle, sample.draftSourcePath, sample.shot]
+      const digestInputs = () => Promise.all(inputs.map(file => fileSha256(file)))
+      const before = await digestInputs()
+      await expect(stageEpisodeDelivery(sample.input, sample.draft)).rejects.toThrow(
+        '工作成片未记录当前时间线、烧录字幕、整集原声或选片的文件摘要。')
+      await expectNoDelivery(sample)
+      expect(await digestInputs()).toEqual(before)
+    })
+
   it.each(['unreviewed separate', 'pending embedded', 'legacy picture review separate',
     'approved separate with embedded draft', 'approved separate with banned audio',
     'approved separate with old clock', 'approved separate'] as const)
@@ -1326,6 +1387,29 @@ describe('stageEpisodeDelivery', () => {
       }
       expect(await readFile(f.paths.subtitle)).toEqual(authored)
     })
+
+  it.each([
+    { kind: 'missing generation', error: /bgm_generation.*stage_delivery/u },
+    { kind: 'missing plan', error: /配乐计划 bgm_plan.*stage_delivery/u },
+    { kind: 'unbound subtitle', error: /未记录当前时间线.*subtitle_srt.*input_files/u },
+    { kind: 'both missing', error: /subtitle_srt.*bgm_generation.*stage_delivery/u },
+  ])('refuses a known binding gap before decoding or staging: $kind', async ({ kind, error }) => {
+    const sample = await fixture(undefined, undefined,
+      kind === 'unbound subtitle' ? 'catalog music' : kind === 'both missing' ? 'missing generation' : kind)
+    const input = { ...sample.input }
+    if (kind === 'unbound subtitle' || kind === 'both missing') {
+      input.subtitleSrt = join(sample.project, 'duplicate.srt')
+      await writePlaceholder(input.subtitleSrt, await readFile(sample.paths.subtitle, 'utf8'))
+    }
+    const media = vi.spyOn(input.toolkit.channel, 'run')
+    const record = sourceRecordPathFor(input.output)
+    const before = await readFile(record)
+    await expect(stageEpisodeDelivery(input, sample.draft)).rejects.toThrow(error)
+    expect(media).not.toHaveBeenCalled()
+    expect(await readFile(record)).toEqual(before)
+    expect(await fileSha256(input.output)).toBe(sample.sha256)
+    await expectNoDelivery(sample)
+  })
 
   it.each([
     { kind: 'same-source aligned' }, { kind: 'subtitle appears early', error: /字幕或发声待核/u },

@@ -393,3 +393,100 @@ it('blocks a foreign-project candidate before any storyboard plan is inspected',
   expect(result.shots).toEqual([])
   expect(mock.calls.some(call => call.path.includes('/storyboard/'))).toBe(false)
 })
+
+function isMaterialList(value: unknown): value is Record<string, unknown>[] {
+  return Array.isArray(value) && value.every((item: unknown) => typeof item === 'object' && item !== null && !Array.isArray(item))
+}
+
+function adoptedCard(id: number) {
+  const board = card(id)
+  const materials = board.storyboardMaterialList
+  const config = board.modelConfig
+  if (!isMaterialList(materials) || !config || typeof config !== 'object') throw new Error('Missing fixture references')
+  materials[0] = image(11, 'lead', '陆沉舟（职场装）', 'https://example.invalid/lu.png', 1)
+  const saved = structuredClone(materials)
+  board.modelConfig = { ...config, materialList: saved }
+  return { board, saved }
+}
+
+async function inspectGuidance(root: string, cards: Record<string, unknown>[], withPlan = true) {
+  const before = await tree(root), originals = structuredClone(cards)
+  const mock = reuseProvider({ cards })
+  const result = await reusePreview(mock.client, root, 'requirements.json', withPlan ? 'reuse.json' : undefined, limits)
+  expect(result).toMatchObject({ read_only: true, apply_allowed: false, paid_requests: 0, local_writes: 0, remote_writes: 0 })
+  expect(result.groups.every(group => group.approval_required)).toBe(true)
+  expect(result.shots.every(shot => !shot.apply_allowed)).toBe(true)
+  expect(result.next).toContain('apply_allowed=false')
+  expect(mock.calls.every(call => call.method === 'GET')).toBe(true)
+  expect(await tree(root)).toEqual(before)
+  expect(cards).toEqual(originals)
+  return result
+}
+
+it('keeps a current selection without another question or write, even on a repeated preview', async () => {
+  const root = await project([character], [mapping(901), mapping(902)])
+  const cards = [adoptedCard(901).board, adoptedCard(902).board]
+  const result = await inspectGuidance(root, cards)
+  expect(result.shots.map(shot => shot.status)).toEqual(['already_bound', 'already_bound'])
+  expect(result.next).toContain('不重复确认或写入')
+  expect(result.next).not.toMatch(/用户确认|select_assets|awaiting_confirmation|未映射/u)
+  expect(await inspectGuidance(root, cards)).toEqual(result)
+})
+
+it.each(['identity', 'version', 'order', 'count'] as const)(
+  'isolates a changed %s in a shared group instead of extending the first choice', async (change) => {
+    const root = await project([character], [mapping(901), mapping(902)])
+    const { board, saved } = adoptedCard(902)
+    const lead = saved[0]
+    if (!lead) throw new Error('Missing lead')
+    if (change === 'identity') lead.materialAssetId = 99
+    if (change === 'version') lead.assetId = 'asset-old'
+    if (change === 'order') lead.sortOrder = 3
+    if (change === 'count') saved.splice(0, 1)
+    const result = await inspectGuidance(root, [adoptedCard(901).board, board])
+    expect(result.groups).toHaveLength(1)
+    expect(result.shots.map(shot => shot.status)).toEqual(['already_bound', 'awaiting_confirmation'])
+    expect(result.next).toContain('不重复确认或写入')
+    expect(result.next).toContain('仅核对分镜 902')
+    expect(result.next).toContain('仅请本人决定未覆盖的差异')
+    expect(result.next).not.toContain('901')
+  },
+)
+
+it('does not transfer a decision to an unmapped requirement or a group-only preview', async () => {
+  const root = await project([character, { ...character, id: 'another' }])
+  const cards = [adoptedCard(901).board]
+  const partial = await inspectGuidance(root, cards)
+  expect(partial.groups).toHaveLength(1)
+  expect(partial.next).toContain('未映射')
+  const unplanned = await inspectGuidance(root, cards, false)
+  expect(unplanned.shots).toEqual([])
+  expect(unplanned.next).toContain('未映射')
+  expect(unplanned.next).not.toMatch(/already_bound|不重复确认或写入|select_assets/u)
+})
+
+it('does not turn a different costume into consent to change a matching card', async () => {
+  const root = await project([{ ...character, state_or_costume: '孕期；便服' }])
+  const cards = [adoptedCard(901).board]
+  const group = await inspectGuidance(root, cards, false)
+  expect(group.status).toBe('needs_review')
+  expect(group.next).toContain('先补证据')
+  const blocked = await inspectGuidance(root, cards)
+  expect(blocked.shots[0]?.reason_codes).toEqual(['RELATION_NOT_REUSE_READY'])
+  expect(blocked.next).toContain('停止')
+  expect(blocked.next).not.toMatch(/already_bound|select_assets|用户确认/u)
+})
+
+it.each([901, 902])('stops at the foreign card %i without assuming anything about later shots', async (foreign) => {
+  const root = await project([character], [mapping(901), mapping(902), mapping(903)])
+  const cards = [901, 902, 903].map(id => adoptedCard(id).board)
+  for (const board of cards) if (board.id === foreign) board.scriptId = 999
+  const result = await inspectGuidance(root, cards)
+  expect(result.status).toBe('blocked')
+  expect(result.shots.at(-1)).toMatchObject({ storyboard_id: foreign, reason_codes: ['STORYBOARD_PROJECT_MISMATCH'] })
+  expect(result.shots.some(shot => shot.storyboard_id === 903)).toBe(false)
+  expect(result.next).toContain('停止')
+  expect(result.next).toContain('未检查')
+  expect(result.next).not.toMatch(/用户确认|select_assets|仅核对分镜/u)
+  expect(result.next.includes('不重复确认或写入')).toBe(foreign === 902)
+})

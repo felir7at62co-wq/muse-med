@@ -179,6 +179,7 @@ export class MuseModels {
       prepareHeaders: (request, headers) => trace.headers(request,
         ctx.waterfall('llm-pi-ai/request-headers', request, headers, () => headers)),
       onProviderResponse: (request, response) => { trace.observeResponse(request, response) },
+      onStreamWait: trace.observeWait,
       profiles: () => this.profiles,
       resolveApiKey: async (_provider, profile) => {
         const session = await readMuseSession(options.sessionFile, options.baseUrl)

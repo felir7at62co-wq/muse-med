@@ -20,6 +20,13 @@ class DraftSubtitleTimingTests(unittest.TestCase):
         cls.draft = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(cls.draft)
 
+    def test_audio_names_keep_the_full_episode_number(self):
+        for name, expected in [('1.wav', '01'), ('99.wav', '99'), ('100.wav', '100'),
+                               ('111.wav', '111'), ('112.wav', '112'), ('EP123-audio', '123'),
+                               ('124.wav', '124'), ('129.wav', '129'), ('dialogue.wav', None)]:
+            with self.subTest(name=name):
+                self.assertEqual(self.draft.seq_from_name_smart(name), expected)
+
     def test_short_cues_keep_speech_times_and_the_gap_between_lines(self):
         with tempfile.TemporaryDirectory() as temporary:
             source, output = Path(temporary) / 'source.srt', Path(temporary) / 'normalized.srt'
@@ -29,6 +36,31 @@ class DraftSubtitleTimingTests(unittest.TestCase):
             self.assertEqual([(cue['start_us'], cue['end_us']) for cue in cues],
                              [(100_000, 300_000), (500_000, 700_000)])
             self.assertEqual([cue['text'] for cue in cues], ['甲', '乙'])
+
+    def test_decimal_seconds_round_trip_with_numeric_dialogue(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source, output = Path(temporary) / 'source.srt', Path(temporary) / 'normalized.srt'
+            source.write_text('1\n00:00:00.1 --> 00:00:00.123\n99.9%！\n\n'
+                              '2\n00:00:01,12 --> 00:00:01,9\n1,200.50元\n', encoding='utf-8-sig')
+            raw = source.read_bytes()
+            with patch.dict('os.environ', {'MUSE_FORCE_SUBTITLE_VISUAL': '0', 'MUSE_NORMALIZE_SUBTITLE_TEXT': '0'}):
+                cues = self.draft.normalize_srt(source, output)
+            self.assertEqual(cues, [
+                {'start_us': 100_000, 'end_us': 123_000, 'text': '99.9%'},
+                {'start_us': 1_120_000, 'end_us': 1_900_000, 'text': '1,200.50元'},
+            ])
+            self.assertEqual(self.draft.parse_srt_cues(output), cues)
+            self.assertEqual(source.read_bytes(), raw)
+
+    def test_rejects_a_backwards_cue_or_more_than_three_fraction_digits(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary) / 'source.srt'
+            for timing in ('00:00:01,9 --> 00:00:01,10', '00:00:01.09 --> 00:00:01.090',
+                           '00:00:00.100 --> 00:00:01.1234'):
+                with self.subTest(timing=timing):
+                    source.write_text(f'1\n{timing}\n甲\n', encoding='utf-8')
+                    with self.assertRaises(self.draft.DraftInputError):
+                        self.draft.parse_srt_cues(source)
 
     def test_long_cue_preserves_source_text_and_timing_without_inventing_splits(self):
         with tempfile.TemporaryDirectory() as temporary:

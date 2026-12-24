@@ -4,7 +4,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { Model, ModelSelectionGuard, AgentOptions, PreStepDecision } from './runtime-types.ts'
 import type { ModelSelection } from './types.ts'
-import { boundContextSummary, createUserMessage, type ContextFormed } from '@deepseek-ai/dsh-llm'
+import { boundContextSummary, createUserMessage, HarnessError, type ContextFormed } from '@deepseek-ai/dsh-llm'
 import { ReasoningEffortId } from '@deepseek-ai/dsh-llm/brand'
 import type { Session, EpochHeader } from '@deepseek-ai/dsh-session'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
@@ -69,7 +69,9 @@ const selectionSchema = z.object({
  * Session selection fold: recorded selections become
  * the pending choice, and each request header retires a matching one.
  */
-export const modelSelectionProjectionDefinition: Required<ProjectionDefinition<'modelSelection', ModelSelectionProjectionState>> = {
+export const modelSelectionProjectionDefinition: Required<Omit<
+  ProjectionDefinition<'modelSelection', ModelSelectionProjectionState>, 'onHistoryLoss'
+>> = {
   key: 'modelSelection',
   stateVersion: 3,
   stateSchema: z.object({ lastUsed: selectionSchema, pending: selectionSchema }),
@@ -119,7 +121,7 @@ export class AgentModel implements Model {
   select(selection: Readonly<ModelSelection>): void {
     this.held?.guard.assertCurrent()
     if (this.held !== undefined && !sameModelSelection(this.held.expected, selection)) {
-      throw new Error('guarded model selection cannot change')
+      throw new HarnessError('guarded model selection cannot change', 'AGENT_MODEL_SELECTION_GUARDED')
     }
     if (sameModelSelection(this.recordedSelection(), selection)) return
     this.session.append('model/selection', toSelection(selection.provider, selection.model, selection.reasoningEffort))

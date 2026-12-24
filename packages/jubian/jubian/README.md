@@ -1,5 +1,5 @@
 ---
-description: "Jubian HTTP transport, credential repair, six stable failure codes and the two-phase NDJSON write ledger that dsh-tool-jubian and dsh-jubian-api build on."
+description: "Jubian HTTP transport, credential repair, stable failure codes and the two-phase NDJSON write ledger that dsh-tool-jubian and dsh-jubian-api build on."
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`@deepseek-ai/dsh-jubian` sends fixed-origin Jubian requests using a credential resolver and returns response data, status, and a digest of the response bytes. It repairs common pasted-token artifacts and reports six stable failure codes without exposing provider text. Its two-phase NDJSON ledger records paid or state-changing calls; a repeated `idempotency_key` yields the prior record so the caller avoids resending.
+`@deepseek-ai/dsh-jubian` sends fixed-origin Jubian requests using a credential resolver and returns response data, status, and a digest of the response bytes. It repairs common pasted-token artifacts and reports stable failure codes without exposing provider text. Its two-phase NDJSON ledger records paid or state-changing calls; a repeated `idempotency_key` yields the prior record so the caller avoids resending.
 
 `pool_claim` records screenplay-pool submissions. The claim tool checks prior records for the same script before another key can submit; uncertain outcomes remain `unknown` until read-only reconciliation.
 
@@ -72,7 +72,7 @@ Two layouts are documented, and the client hides the difference from you. A sing
 
 `configuredJubianClient()` resolves the shared tool-plugin origin, timeout and workspace-secret policy before using this same credential precedence. Omitted origin and timeout retain the transport defaults; workspace-secret lookup defaults to enabled.
 
-### The six stable failure codes
+### Stable failure codes
 
 `JubianError` keeps its stable code and local message. HTTP failures append only the numeric status, such as `HTTP 502`; recognized timeout, abort, DNS, connection and TLS failures append allowlisted, locally authored detail. Provider messages, bodies, URLs, tokens and original causes are never attached. Unknown transport failures retain `Jubian request failed`; diagnostics do not trigger retries.
 
@@ -82,6 +82,7 @@ Two layouts are documented, and the client hides the difference from you. A sing
 | `PERMISSION_DENIED` | HTTP is 403, or the envelope `code` is 403 while HTTP is 2xx |
 | `RATE_LIMITED` | HTTP is 429, or the envelope `code` is 429 |
 | `CONTRACT_CHANGED` | The body is not JSON, is not valid UTF-8, is not an object, exceeds the byte cap, carries no integer `code`, or carries a code this package does not map; the detail describes the body's structure |
+| `JUBIAN_LEDGER_INTEGRITY` | A local daily journal or video reservation file could not be read, verified or safely published. This indicates neither an expired login nor an empty order history |
 | `VIDEO_TASK_EVIDENCE_INVALID` | Native video task ownership is invalid, contradictory or exceeds the bounded candidate scan; package-authored detail names the episode or scan rule. This is a local reconciliation failure, not a remote envelope rejection |
 | `NETWORK_ERROR` | The connection failed, the call timed out, a redirect was refused, or HTTP is any other non-2xx status |
 | `BUDGET_EXCEEDED` | A paid call is not covered by the deployment's authorization; the detail names what is missing |
@@ -147,6 +148,8 @@ if (!begun.replayed) {
 
 `begin()` writes the intent line and returns `replayed: true` with the existing record when that key was already recorded, in which case you send nothing at all. `settle()` appends the outcome after the response is read. One NDJSON file per day, `<root>/YYYY-MM-DD.ndjson`, holds both lines, so a text scan shows every attempt; an intent line with no settle line is exactly the unknown state a timeout produces.
 
+Under the root writer lock, the ledger validates the target, keeps its bytes intact and stages the complete next file alongside it. A complete last row without a newline gets a separator before the new row. The writer syncs the temporary file, reads it back and checks its bytes before renaming it over the target. An unpublished `.tmp` is not order evidence and is never promoted on restart. The daily and `video-reservations/` files commit separately; if only the daily intent commits, it remains unresolved and dispatch stops. This does not guarantee directory durability on power loss.
+
 -----
 
 Native video intents may retain optional `before_task_ids` and absolute `video_preview_path` recovery metadata. Readers reject malformed present fields instead of silently treating them as legacy absence. Older intents remain readable without either field; callers must not invent missing recovery evidence or authorize another paid request from its absence.
@@ -169,9 +172,10 @@ The package is five small modules over `fetch`: one boundary that owns the wire,
 | [`src/workspace.ts`](src/workspace.ts) | Shared store-first client construction and optional workspace token lookup |
 | [`src/diagnostic.ts`](src/diagnostic.ts) | The redacted structure description every rejected body and every dump record is written from |
 | [`src/debug-dump.ts`](src/debug-dump.ts) | The opt-in JSONL response dump behind `DSH_JUBIAN_DEBUG_DUMP` |
-| [`src/error.ts`](src/error.ts) | The six stable codes, the HTTP-status mapping and the envelope-code mapping |
+| [`src/error.ts`](src/error.ts) | Stable codes, the HTTP-status mapping and the envelope-code mapping |
 | [src/budget.ts](src/budget.ts) | The spend cap: the operator's authorization file, and the verdict for one paid call |
 | [src/ledger.ts](src/ledger.ts) | The two-phase NDJSON write ledger: intent lines, settle lines and replay folding |
+| [src/journal.ts](src/journal.ts) | Strict NDJSON reads, corruption locations and verified staged writes |
 | — | No runtime invariant companion is published; this transport owns no independently observable lifecycle stream, and its boundary rules are enforced by unit tests instead. |
 
 ### One attempt, a fixed origin and a byte bound
@@ -184,7 +188,7 @@ The body is parsed once and read as one of the layouts above. `failureForEnvelop
 
 ### Safe failure diagnostics
 
-The client matches exact transport codes or timeout/abort names on the thrown object and its immediate cause, without traversing deeper causes. The combined signal identifies caller cancellation or the client's deadline, including during body reads. HTTP 401 remains `AUTHENTICATION_REQUIRED`; HTTP 403 and an envelope `code` of 403 behind HTTP 2xx are `PERMISSION_DENIED`, without asserting that the login expired. A body this client will not accept is reported with `describePayload()` or `describeUnparsed()`: top-level type, own key names, array length, byte count and one bounded excerpt, with credential-named fields redacted and absolute URLs reduced to their origin, so a tool result can say what arrived without reproducing it. The [diagnostic decision](../../../.agents/notes/implemented/bug-fix/2026-09-23-jubian-safe-transport-diagnostics.md) records the redaction trade-off and verification limits, and the [layout decision](../../../.agents/notes/implemented/bug-fix/2026-09-28-jubian-unreadable-response-diagnostics.md) records why the tolerated layouts exist.
+The client matches exact transport codes or timeout/abort names on the thrown object and its immediate cause, without traversing deeper causes. The combined signal identifies caller cancellation or the client's deadline, including during body reads. HTTP 401 remains `AUTHENTICATION_REQUIRED`; HTTP 403 and an envelope `code` of 403 behind HTTP 2xx are `PERMISSION_DENIED`, without asserting that the login expired. `describePayload()` describes parsed values with structural details and a bounded, redacted excerpt. For undecodable or unparseable replies, `describeUnparsed()` reports only format, byte count, digest prefix and the first NUL byte offset if present, never raw text or hex excerpts. The [diagnostic decision](../../../.agents/notes/implemented/bug-fix/2026-09-23-jubian-safe-transport-diagnostics.md) records the redaction trade-off and verification limits, and the [layout decision](../../../.agents/notes/implemented/bug-fix/2026-09-28-jubian-unreadable-response-diagnostics.md) records why the tolerated layouts exist.
 
 <a id="dumping-responses-on-purpose"></a>
 ### Dumping responses on purpose
@@ -236,7 +240,7 @@ These constraints are current package behavior, not a task backlog.
 - **The debug dump is a file an operator has to remove** — it holds provider payloads with credentials redacted by key name, URL origin and opaque-run replacement; values that carry a credential under an unremarkable key name, and anything already redacted incorrectly upstream, are not detected, so the file stays local and is deleted after the diagnosis.
 - **A stored token is repaired, never verified** — `trimBearerToken()` removes one trailing separator and one quote pair, and the package never tests the value against the provider, so a revoked-but-well-formed token is discovered only by the first real call.
 - **Local writers share one lock** — claims, settlements and budget edits serialize through the ledger root’s writer lock across local Host processes. An interrupted intent stays unresolved and cannot send again. Older implementations that do not use this lock, separate hosts and network filesystems are outside this coordination.
-- **Nothing reconciles the ledger automatically** — an intent line without a settle line stays unresolved until a caller or an operator reads the NDJSON files, and no surface lists those open records.
+- **No speculative recovery** — `unresolved()` lists open and unknown writes. If a journal is damaged, stop writers sharing the root and preserve the daily files, reservations and receipts. Reconcile every affected operation against read-only provider records using its original key. Restore only a verified complete backup with no later writes missing, then check `unresolved()` and the original keys again. Otherwise keep writes blocked. Never strip bytes, empty a file or substitute an older copy or video reservations for the full ledger.
 
 A configured default project limit also applies to projects absent from an existing authorization file. Explicit lower project limits remain effective; a missing price remains unknown rather than zero.
 

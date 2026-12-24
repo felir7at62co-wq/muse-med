@@ -108,6 +108,12 @@ export interface SubagentRunInfo {
   readonly local: boolean
 }
 
+/** Receipt for a newly admitted local task, never a follow-up or a cold resume. */
+export interface SubagentAssignmentInfo extends SubagentRunInfo {
+  readonly messageId: MessageId
+  readonly promptParts: number
+}
+
 /**
  * Observe-only outcome detail for a settled subagent run, carried by
  * `subagent/end` and paired with one {@link SubagentRunInfo} by `runId`.

@@ -22,12 +22,16 @@ export async function apply(ctx: Context): Promise<void> {
         task_id: { type: 'string', required: true }, revision: { type: 'integer', required: true },
         outcome: { type: 'string', required: true, enum: ['completed', 'blocked', 'needs-input', 'failed'] },
         summary: { type: 'string', required: true },
+        candidate_video: { type: 'string', description: '仅人工终审任务：本集工作成片路径，与 candidate_draft 一起提交。' },
+        candidate_draft: { type: 'string', description: '同版草稿 draft_content.json 路径，未验收时不调用 present。' },
       },
       output: { schema: { type: 'string' }, render: (_args, text) => [{ type: 'text', text }] },
       async execute(args, exec) {
         if (exec.agent === undefined) throw new Error('Report requires the execution Session')
         return JSON.stringify(await scope.sessionCoordinator.report(
           exec.agent, brandString<CoordinationTaskId>(args.task_id), args.revision, args.outcome, args.summary, exec.callId,
+          args.candidate_video === undefined && args.candidate_draft === undefined ? undefined
+            : { video: args.candidate_video ?? '', draft: args.candidate_draft ?? '' },
         ))
       },
     }))

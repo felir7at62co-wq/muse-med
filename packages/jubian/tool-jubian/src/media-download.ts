@@ -46,6 +46,17 @@ function candidatePath(path: string, source: string, attempt: number): string {
   return `${path.slice(0, path.length - extension.length)}-resume-${source.slice(0, 12)}-${attempt}${extension}`
 }
 
+/**
+ * Derive the local receipt filename for an original source and requested destination.
+ * @param requested - Requested media output path.
+ * @param kind - Media kind of the download.
+ * @param sourceDigest - Digest of the original source identity.
+ * @returns The sidecar path tied to the destination, media kind and source digest.
+ */
+export function mediaDownloadReceiptPath(requested: string, kind: MediaKind, sourceDigest: string): string {
+  return `${requested}.jubian-${kind}-${sourceDigest.slice(0, 16)}.json`
+}
+
 async function readReceipt(path: string): Promise<DownloadReceipt | undefined> {
   let text: string
   try { text = await readFile(path, 'utf8') }
@@ -88,23 +99,27 @@ function result(receipt: DownloadReceipt, receiptPath: string, reused: boolean):
  * @param signal - Caller cancellation.
  * @param allowedOrigins - Explicit account gateway output origins for a MediaKit result.
  * @param erasureOrigin - Private original-source binding for a completed gateway erasure.
+ * @param verify - Rechecks caller-owned project, source or destination evidence before the write.
  * @returns Verified local media receipt and whether a previous file was reused.
  */
 export async function resumeMediaDownload(source: string, kind: MediaKind, requested: string,
   signal?: AbortSignal, allowedOrigins?: readonly string[],
-  erasureOrigin?: z.infer<typeof erasureOriginSchema>): Promise<Record<string, unknown>> {
+  erasureOrigin?: z.infer<typeof erasureOriginSchema>, verify?: () => Promise<void>): Promise<Record<string, unknown>> {
   signal?.throwIfAborted()
   const sourceDigest = createHash('sha256').update(source).digest('hex')
-  const receiptPath = `${requested}.jubian-${kind}-${sourceDigest.slice(0, 16)}.json`
+  const receiptPath = mediaDownloadReceiptPath(requested, kind, sourceDigest)
+  await verify?.()
   await mkdir(dirname(requested), { recursive: true })
   return await withFileLock(receiptPath, async () => {
     signal?.throwIfAborted()
+    await verify?.()
     const prior = await readReceipt(receiptPath)
     if (prior?.source_sha256 === sourceDigest && prior.kind === kind) {
       const target = downloadedMediaPath(requested, prior.media_type)
       for (let attempt = 0; attempt < candidateLimit; attempt++) {
         if (prior.path !== candidatePath(target, sourceDigest, attempt)) continue
         if (await validSavedMedia(prior, signal)) {
+          await verify?.()
           if (erasureOrigin === undefined) return result(prior, receiptPath, true)
           if (prior.subtitle_erasure !== undefined) {
             const existing = prior.subtitle_erasure
@@ -127,6 +142,7 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
     const target = downloadedMediaPath(requested, downloaded.media_type)
     for (let attempt = 0; attempt < candidateLimit; attempt++) {
       signal?.throwIfAborted()
+      await verify?.()
       const path = candidatePath(target, sourceDigest, attempt)
       try { await writeFile(path, downloaded.bytes, { flag: 'wx', ...(signal ? { signal } : {}) }) }
       catch (error) {
@@ -140,5 +156,5 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
       return result(receipt, receiptPath, false)
     }
     throw new Error(`找不到可用的下载候选路径：${target}`)
-  })
+  }, signal ? { signal } : undefined)
 }

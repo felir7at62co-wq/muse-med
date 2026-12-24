@@ -16,10 +16,19 @@ export type AssignmentStatus = 'dispatching' | 'reconciling' | 'accepted' | 'run
 /** A worker's explicit account; completion remains distinct from human acceptance. */
 export interface WorkerReport {
   readonly outcome: 'completed' | 'blocked' | 'needs-input' | 'failed'
+  readonly candidate?: { readonly video: string; readonly draft: string } | undefined
   readonly summary: string
   /** Paths declared by successful native present calls in this assignment. */
   readonly files: readonly { readonly path: string; readonly description?: string | undefined }[]
   readonly throughSeq: number
+}
+
+/** Scope admitted from the original owner message for a batch of personal-review candidates. */
+export interface ReviewBatchBasis {
+  readonly sourceId: MessageId
+  readonly projectDir: string
+  readonly firstEpisode: number
+  readonly lastEpisode: number
 }
 
 /** Immutable request and mutable receipt for one revision of a goal. */
@@ -34,6 +43,8 @@ export interface Assignment {
   readonly sourceSeq: number
   /** The verified current Main input explicitly asked to run this production without interactive questions. */
   readonly unattendedProduction?: true | undefined
+  readonly humanReview?: { readonly project: number; readonly episode: number } | undefined
+  readonly reviewBasis?: ReviewBatchBasis | undefined
   readonly production?: ScheduledStep | undefined
   /** Existing worker input and log position recorded at reconciliation; reconciliation never replays its business command. */
   readonly reconciliation?: {
@@ -153,6 +164,7 @@ export interface CoordinationReport {
 
 /** Agent-selected routing decision. Omitted target creates an ordinary worker. */
 export interface DispatchRequest {
+  readonly humanReviewEpisode?: number
   readonly production?: ProductionStep
   readonly key: string
   readonly title: string

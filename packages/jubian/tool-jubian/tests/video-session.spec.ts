@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import Sessions, { SessionId, SessionLogOffset, SessionSeq } from '@deepseek-ai/dsh-session'
 import Agents from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
-import Llm from '@deepseek-ai/dsh-llm'
+import Llm, { createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Subagents from '@deepseek-ai/dsh-subagent'
@@ -16,7 +16,18 @@ import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Tools from '@deepseek-ai/dsh-tools'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { mountWorkingDirectoryFixture } from '../../../subagent/subagent/tests/working-directory-fixture.ts'
-import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { JUBIAN_TOKEN_REF, JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { brandString } from '@deepseek-ai/dsh-brand'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
+import * as Connection from '@deepseek-ai/dsh-client-connection'
+import TypertGateway from '@deepseek-ai/dsh-api-gateway'
+import RemoteAccess from '@deepseek-ai/dsh-api-remote-access'
+import TypertRegistry from '@deepseek-ai/dsh-typert-registry'
+import { validateTypertManifest } from '@deepseek-ai/dsh-typert-loader'
+import { TYPERT } from '@deepseek-ai/dsh-tool-jubian/typert'
+import { provideBrowserCredentials } from '../../../api/gateway/tests/browser-credentials.ts'
+import type { CoordinationTaskId } from '../../../session/session-coordinator/src/types.ts'
+import { installCoordinatedVideoFence } from '../src/coordinated-video-control.ts'
 import * as ModelSettings from '../src/model-settings.ts'
 import { JubianVideoSelection, videoOptions, videoSelectionContext } from '../src/video-session.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
@@ -30,7 +41,12 @@ const cleanup: Array<() => Promise<void>> = []
 afterEach(async () => { for (const dispose of cleanup.splice(0).reverse()) await dispose() })
 
 async function fixture(defaultModel?: { modelId: string; platformId: string; resolution: string }, enabled = true,
-  modelCatalogue: readonly unknown[] = catalogue['1']!) {
+  modelCatalogue: readonly unknown[] = catalogue['1']!, menu?: {
+    credential: () => Promise<string>
+    readOrderContext: () => Promise<string | undefined>
+    beforeCatalogue?: () => Promise<void>
+    catalogueStatus?: () => number | undefined
+  }) {
   const root = await mkdtemp(join(tmpdir(), 'muse-video-choice-'))
   cleanup.push(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
@@ -47,19 +63,303 @@ async function fixture(defaultModel?: { modelId: string; platformId: string; res
   const inject = vi.spyOn(agent, 'inject')
   const requests: Array<{ path: string; method: string; body?: Record<string, unknown> }> = []
   let board: Record<string, unknown> | undefined
-  const client = new JubianClient({ credential: async () => 'fixture', baseUrl: 'https://video.invalid', fetch: async (url, init) => {
+  const client = new JubianClient({ credential: menu?.credential ?? (async () => 'fixture'), baseUrl: 'https://video.invalid', fetch: async (url, init) => {
     const path = new URL(url instanceof Request ? url.url : url.toString()).pathname
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
     requests.push({ path, method: init?.method ?? 'GET', ...(body ? { body } : {}) })
+    if (path.includes('getSelectList')) {
+      await menu?.beforeCatalogue?.()
+      const status = menu?.catalogueStatus?.()
+      if (status !== undefined) return new Response(null, { status })
+    }
     if (init?.method === 'PUT' && body) board = body
     return new Response(JSON.stringify({ code: 200, data: path.includes('getSelectList') ? modelCatalogue : path.includes('/list') ? { rows: [board], total: 1 } : board }), { status: 200 })
   } })
   const ledger = new JubianLedger({ root })
-  await ctx.plugin(JubianVideoSelection, { client, ledger, enabled, ...(defaultModel ? { defaultModel } : {}) })
+  await ctx.plugin(JubianVideoSelection, { client, ledger, enabled, ...(defaultModel ? { defaultModel } : {}),
+    ...(menu ? { readOrderContext: menu.readOrderContext } : {}) })
   const service = ctx.jubianVideoSelection
   return { ctx, agent, adapter, script, inject, service, requests, root, ledger, client,
     setBoard(value: Record<string, unknown>) { board = value } }
 }
+
+async function mountMenuGateway(ctx: Context) {
+  provideBrowserCredentials(ctx)
+  await ctx.plugin(Connection)
+  await ctx.plugin(TypertRegistry)
+  await ctx.plugin(RemoteAccess)
+  await ctx.plugin(TypertGateway)
+  ctx.typert.register(validateTypertManifest('@deepseek-ai/dsh-tool-jubian', TYPERT))
+}
+
+it('uses an actual browser menu selection only while its account, project and price context remain current', async () => {
+  let credential = 'fixture-owner'
+  let orderContext = 'project:11;quote:120'
+  let unavailable = false
+  let credentialUnavailable = false
+  const { ctx, agent, service, ledger, requests, root } = await fixture(undefined, true, catalogue['1'], {
+    async credential() {
+      if (credentialUnavailable) throw new Error('fixture account unavailable')
+      return credential
+    },
+    async readOrderContext() {
+      if (unavailable) throw new Error('fixture context unavailable')
+      return orderContext
+    },
+  })
+  await mountMenuGateway(ctx)
+  const invoke = (method: 'catalogue' | 'select', args: Record<string, unknown> = {}, peer = ctx.connection.browserPeer) =>
+    ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method, args, peer })
+  const [choice] = await service.catalogue()
+  if (!choice) throw new Error('Fixture catalogue is empty')
+  const saved = await service.select(agent, choice.key, 0)
+  const args = { agentId: agent.id, key: choice.key, expectedRevision: saved.revision }
+  const confirm = async () => {
+    await invoke('catalogue')
+    await expect(invoke('select', args)).resolves.toEqual(saved)
+  }
+  const observed = () => service.verifiedMenuReference(agent.session, agent.session.seq)
+  const sequenceBeforeMenu = agent.session.seq - 1
+  await expect(observed()).resolves.toBe(false)
+  const otherPeer = new Connection.Peer(ctx, { principal: { kind: 'owner' } })
+  try {
+    await invoke('catalogue', {}, otherPeer)
+    await expect(invoke('select', args, otherPeer)).resolves.toEqual(saved)
+    await expect(observed()).resolves.toBe(false)
+  } finally { await otherPeer.dispose() }
+
+  await confirm()
+  const firstConfirmation = agent.session.seq
+  expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection).toMatchObject({
+    val: { selection: saved, menuSession: agent.id },
+  })
+  await expect(service.verifiedMenuReference(agent.session, sequenceBeforeMenu)).resolves.toBe(false)
+  await expect(observed()).resolves.toBe(true)
+  await confirm()
+  expect(agent.session.seq).toBe(firstConfirmation)
+  agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '只核对当前模型设置。' }] }), { surfaceOp: 'append' })
+  const laterSequence = agent.session.seq
+  expect(laterSequence).toBeGreaterThan(firstConfirmation)
+  await confirm()
+  await expect(service.verifiedMenuReference(agent.session, firstConfirmation)).resolves.toBe(true)
+
+  orderContext = 'project:11;quote:121'
+  await expect(observed()).resolves.toBe(false)
+  await confirm()
+  await expect(observed()).resolves.toBe(true)
+  await expect(service.verifiedMenuReference(agent.session, firstConfirmation)).resolves.toBe(false)
+  unavailable = true
+  await expect(observed()).resolves.toBe(false)
+  unavailable = false
+  credentialUnavailable = true
+  await expect(observed()).resolves.toBe(false)
+  credentialUnavailable = false
+  credential = 'fixture-different-account'
+  await expect(observed()).resolves.toBe(false)
+  ctx.emit('credentials/reference-updated', credentialRef(JUBIAN_TOKEN_REF))
+  await expect(invoke('select', args)).resolves.toEqual(saved)
+  await expect(observed()).resolves.toBe(false)
+
+  await confirm()
+  await expect(observed()).resolves.toBe(true)
+  const moved = await mkdtemp(join(root, 'different-project-'))
+  agent.session.append('working-directory/change', { cwd: moved })
+  await expect(observed()).resolves.toBe(false)
+  expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection?.val).toEqual({ selection: saved })
+  expect(service.current(agent)).toEqual(saved)
+  expect(requests.map(request => request.method)).not.toContain('PUT')
+  expect(await ledger.records()).toEqual([])
+})
+
+it.each([
+  { method: 'catalogue', status: 503 },
+  { method: 'select', status: 401 },
+] as const)('does not renew a revoked menu proof when the fresh $method read fails with $status', async ({ method, status }) => {
+  let failure: number | undefined
+  let credential = 'fixture-original'
+  const { ctx, agent, service, ledger, requests } = await fixture(undefined, true, catalogue['1'], {
+    credential: async () => credential,
+    readOrderContext: async () => 'project:11;quote:120',
+    catalogueStatus: () => failure,
+  })
+  await mountMenuGateway(ctx)
+  const peer = ctx.connection.browserPeer
+  const getCatalogue = () => ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'catalogue', args: {}, peer })
+  const [choice] = await service.catalogue()
+  if (!choice) throw new Error('Fixture catalogue is empty')
+  const select = (expectedRevision: number) => ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'select',
+    args: { agentId: agent.id, key: choice.key, expectedRevision }, peer })
+  await getCatalogue()
+  const chosen = await select(0)
+  const original = agent.session.seq
+  await expect(service.verifiedMenuReference(agent.session, original)).resolves.toBe(true)
+
+  credential = 'fixture-after-revocation'
+  ctx.emit('credentials/reference-updated', credentialRef(JUBIAN_TOKEN_REF))
+  agent.session.append('user/message', createUserMessage({ source: { kind: 'user' },
+    content: [{ type: 'text', text: '只查询当前选择。' }] }), { surfaceOp: 'append' })
+  const next = agent.session.seq
+  if (method === 'select') await getCatalogue()
+  failure = status
+  await expect(method === 'select' ? select(1) : getCatalogue()).rejects.toThrow(`HTTP ${status}`)
+  expect(service.current(agent)).toEqual(chosen)
+  expect(agent.session.seq).toBe(next)
+  await expect(service.verifiedMenuReference(agent.session, original)).resolves.toBe(false)
+  await expect(service.verifiedMenuReference(agent.session, next)).resolves.toBe(false)
+
+  failure = undefined
+  await getCatalogue()
+  await expect(select(1)).resolves.toEqual(chosen)
+  await expect(service.verifiedMenuReference(agent.session, next)).resolves.toBe(true)
+  await expect(service.verifiedMenuReference(agent.session, original)).resolves.toBe(false)
+  expect(requests.every(request => request.method === 'GET')).toBe(true)
+  expect(await ledger.records()).toEqual([])
+})
+
+it.each(['initial context', 'later context', 'credential', 'changed quote'] as const)(
+  'keeps the explicit menu choice without supplying order evidence on %s loss', async (failure) => {
+    let contextReads = 0
+    let catalogueWasRead = false
+    let armed = false
+    const { ctx, service, agent, ledger, requests } = await fixture(undefined, true, catalogue['1'], {
+      async credential() {
+        if (armed && catalogueWasRead && failure === 'credential') throw new Error('fixture credential expired')
+        return 'fixture-owner'
+      },
+      async readOrderContext() {
+        contextReads++
+        if (contextReads === (failure === 'initial context' ? 1 : 2) && failure.endsWith('context')) {
+          throw new Error('fixture order context unavailable')
+        }
+        return failure === 'changed quote' && contextReads === 2 ? 'project:11;quote:121' : 'project:11;quote:120'
+      },
+      async beforeCatalogue() { if (armed) catalogueWasRead = true },
+    })
+    await mountMenuGateway(ctx)
+    const peer = ctx.connection.browserPeer
+    const [choice] = await service.catalogue()
+    if (!choice) throw new Error('Fixture catalogue is empty')
+    await ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'catalogue', args: {}, peer })
+    armed = true
+    const args = { agentId: agent.id, key: choice.key, expectedRevision: 0 }
+    const chosen = await ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'select', args, peer })
+    expect(chosen).toEqual({ ...choice, revision: 1 })
+    expect(service.current(agent)).toEqual(chosen)
+    expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection?.val)
+      .toEqual({ selection: chosen, menuSession: agent.id })
+    await expect(service.verifiedMenuReference(agent.session, agent.session.seq)).resolves.toBe(false)
+    expect(requests.every(request => request.method === 'GET')).toBe(true)
+    expect(await ledger.records()).toEqual([])
+  },
+)
+
+it('does not accept a catalogue delivered after its browser request is canceled as a menu receipt', async () => {
+  const started = Promise.withResolvers<undefined>()
+  const release = Promise.withResolvers<undefined>()
+  let delay = false
+  const { ctx, service, agent, ledger } = await fixture(undefined, true, catalogue['1'], {
+    credential: async () => 'fixture-owner',
+    readOrderContext: async () => 'project:11;quote:120',
+    async beforeCatalogue() {
+      if (!delay) return
+      started.resolve(undefined)
+      await release.promise
+    },
+  })
+  await mountMenuGateway(ctx)
+  const [choice] = await service.catalogue()
+  if (!choice) throw new Error('Fixture catalogue is empty')
+  const peer = ctx.connection.browserPeer
+  const abort = new AbortController()
+  const missingMenu = await service.select(agent, choice.key, 0)
+  delay = true
+  const pending = ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'catalogue', args: {}, peer, signal: abort.signal })
+  try {
+    await started.promise
+    abort.abort()
+  } finally {
+    delay = false
+    release.resolve(undefined)
+  }
+  await expect(pending).resolves.toContainEqual(choice)
+  await expect(ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'select',
+    args: { agentId: agent.id, key: choice.key, expectedRevision: 1 }, peer })).resolves.toEqual(missingMenu)
+  await expect(service.verifiedMenuReference(agent.session, agent.session.seq)).resolves.toBe(false)
+  expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection?.val).toEqual({ selection: missingMenu })
+  expect(await ledger.records()).toEqual([])
+})
+
+it('keeps the selected model but clears menuSession when the durable log ends before the checkpoint', async () => {
+  const { ctx, service, agent, ledger, root } = await fixture(undefined, true, catalogue['1'], {
+    credential: async () => 'fixture-owner',
+    readOrderContext: async () => 'project:11;quote:120',
+  })
+  await ctx.plugin({ inject: ['sessionProjections'], apply: installCoordinatedVideoFence })
+  await mountMenuGateway(ctx)
+  const peer = ctx.connection.browserPeer
+  const [choice, replacement] = await service.catalogue()
+  if (!choice || !replacement) throw new Error('Fixture needs two available models')
+  const select = async (key: string, expectedRevision: number) => {
+    await ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'catalogue', args: {}, peer })
+    return ctx.typertGateway.invoke({ namespace: 'jubianVideoSelection', method: 'select',
+      args: { agentId: agent.id, key, expectedRevision }, peer })
+  }
+  const saved = await select(choice.key, 0)
+  const retained = agent.session.snapshotEvents()
+  expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection?.val)
+    .toEqual({ selection: saved, menuSession: agent.id })
+  await select(replacement.key, 1)
+  const checkpoint = ctx.sessionProjections.checkpoint(agent.session)
+  const recovered = await ctx.agents.create({ sessionId: SessionId('recovered-video-choice'), seed: retained,
+    meta: { cwd: root }, agentOptions: { provider: 'mock', model: 'mock' } })
+  ctx.sessionProjections.hydrate(recovered.agent.session, checkpoint, retained, SessionLogOffset(0))
+  expect(service.current(recovered.agent)).toEqual(saved)
+  expect(ctx.sessionProjections.checkpoint(recovered.agent.session).jubianVideoSelection?.val).toEqual({ selection: saved })
+  await expect(service.verifiedMenuReference(recovered.agent.session, recovered.agent.session.seq)).resolves.toBe(false)
+  await expect(ctx.jubianCoordinatedVideoFence(recovered.agent, { scriptId: 11, episode: 2, projectDir: root },
+    new AbortController().signal)).resolves.toEqual({ kind: 'blocked', reason: '原派工协调服务暂不可核实。' })
+  expect(await ledger.records()).toEqual([])
+})
+
+it('does not turn an assignment relay into an independent order when its coordinator is unavailable', async () => {
+  const { ctx, agent, ledger, requests, root } = await fixture()
+  await ctx.plugin({ inject: ['sessionProjections'], apply: installCoordinatedVideoFence })
+  const target = { scriptId: 11, episode: 2, projectDir: root }
+  const fence = () => ctx.jubianCoordinatedVideoFence(agent, target, new AbortController().signal)
+  await expect(fence()).resolves.toEqual({ kind: 'direct' })
+  const relay = createUserMessage({
+    source: { kind: 'muse-coordination', form: 'relay', purpose: 'assignment',
+      sender: SessionId('main'), taskId: brandString<CoordinationTaskId>('fixture-assignment'), revision: 1 },
+    content: [{ type: 'text', text: '原派工，请按已核范围处理。' }],
+  })
+  agent.session.append('user/message', relay, { surfaceOp: 'append' })
+  agent.session.append('user/message', createUserMessage({ source: relay.source, content: relay.content }), { surfaceOp: 'append' })
+  await expect(fence()).resolves.toEqual({ kind: 'blocked', reason: '原派工协调服务暂不可核实。' })
+  expect(requests).toEqual([])
+  expect(await ledger.records()).toEqual([])
+})
+
+it('records menuSession at the same revision without republishing the selected model', async () => {
+  const { ctx, agent, service } = await fixture()
+  const choice = (await service.catalogue())[0]!
+  const changed = vi.fn()
+  const unsubscribe = ctx.sessionProjections.onChanged((session, key, value) => {
+    if (session === agent.session && key === 'jubianVideoSelection') changed(value)
+  })
+  try {
+    const selected = await service.select(agent, choice.key, 0)
+    const published = service.current(agent)
+    expect(changed).toHaveBeenCalledTimes(1)
+    changed.mockClear()
+    agent.session.append('jubian/video-selection', { selection: { ...selected }, menuSession: agent.id })
+    expect(service.current(agent)).toBe(published)
+    expect(ctx.sessionProjections.checkpoint(agent.session).jubianVideoSelection).toMatchObject({
+      ver: 2, val: { selection: selected, menuSession: agent.id },
+    })
+    expect(changed).not.toHaveBeenCalled()
+  } finally { unsubscribe() }
+})
 
 it('records the parent video choice before a fresh spawned child requests its model', async () => {
   const f = await fixture(defaults)
@@ -295,6 +595,36 @@ it('validates the saved provider model for an unattended worker without selectin
   await expect(f.service.reconcile(f.agent, { method: 'prepare_video', storyboard_id: 12, project_dir: f.root })).rejects.toThrow('缺少已保存')
 })
 
+it.each(['modelId', 'platformId', 'standardId', 'resolution'] as const)(
+  'does not charge a valid saved %s over an unattended choice', async (field) => {
+    const f = await fixture(defaults)
+    f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+    const options = await f.service.catalogue()
+    const initial = options[0]!
+    await f.service.select(f.agent, initial.key, 0)
+    const selected = await f.service.select(f.agent, options.find(option => option.key !== initial.key)!.key, 1)
+    const current = { ...selected, duration: 8, genType: 3, genNum: 1, modelGenerationTypeId: 7, videoStandardId: 91, ratio: '9:16' }
+    const stale = { ...current, [field]: field === 'standardId' ? 999 : 'other' }
+    expect(() => { f.service.assertCurrent(f.agent, stale) }).toThrow('SESSION_VIDEO_SELECTION_CHANGED')
+    expect(() => { f.service.assertCurrent(f.agent, current) }).not.toThrow()
+    expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+  })
+
+it('keeps the inherited choice local and checks the worker choice again before a new reservation', async () => {
+  const f = await fixture(defaults)
+  f.ctx.provide('sessionCoordinator', { mode: { unattended: true } })
+  const first = await f.service.select(f.agent, (await f.service.catalogue())[0]!.key, 0)
+  const { agent } = await f.ctx.agents.create({ sessionId: SessionId('video-worker'), agentOptions: { provider: 'mock', model: 'mock' },
+    meta: { cwd: f.root, origin: 'subagent', parentSession: f.agent.id } })
+  const saved = { ...first, duration: 8, genType: 3, genNum: 1, modelGenerationTypeId: 7, videoStandardId: 91, ratio: '9:16' }
+  expect(() => { f.service.assertCurrent(agent, saved) }).not.toThrow()
+  const other = (await f.service.catalogue()).find(option => option.key !== first.key)!
+  await f.service.select(agent, other.key, 1)
+  expect(() => { f.service.assertCurrent(agent, saved) }).toThrow('SESSION_VIDEO_SELECTION_CHANGED')
+  expect(() => { f.service.assertCurrent(f.agent, saved) }).not.toThrow()
+  expect(f.requests.every(request => request.method === 'GET')).toBe(true)
+})
+
 it('keeps the model without asking in an unattended run and replans a duration conflict', async () => {
   const f = await fixture()
   const option = (await f.service.catalogue()).find(option => option.modelId === 'doubao-seedance-2-0-260128')!
@@ -373,8 +703,9 @@ it('rejects missing generate preparation arguments and foreign keys before initi
   expect(f.service.selectionFor(f.agent.session)).toBeNull()
 })
 
-it('checks every batch preview and permits original batch keys after a conversation switch', async () => {
+it.each([false, true])('checks every batch preview and permits original batch keys after a conversation switch, unattended=%s', async (unattended) => {
   const f = await fixture()
+  f.ctx.provide('sessionCoordinator', { mode: { unattended } })
   const option = (await f.service.catalogue())[0]!
   await f.service.select(f.agent, option.key, 0)
   const path = join(f.root, 'batch-preview.json')

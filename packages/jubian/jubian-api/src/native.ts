@@ -516,12 +516,17 @@ export function storyboardMaterials(storyboard: Record<string, unknown>):
  * @throws {JubianError} `CONTRACT_CHANGED` with source-labelled, URL-redacted differences.
  */
 export function assertImageReferenceConsistency(storyboard: Record<string, unknown>, warnings?: Set<string>): void {
-  const config = parseConfig(storyboard.modelConfig)
-  if (config === null || config.materialList === undefined || config.materialList === null) return
+  checkedReferences(storyboard, parseConfig(storyboard.modelConfig), warnings)
+}
+
+function checkedReferences(storyboard: Record<string, unknown>, config: Record<string, unknown> | null,
+  warnings?: Set<string>): Record<string, unknown>[] {
+  if (config === null || config.materialList === undefined || config.materialList === null) return []
   const baseline = storyboardObject(config.materialList)
   if (!Array.isArray(baseline)) invalid('modelConfig.materialList is not a readable reference list')
-  const images = baseline.map(object).filter(material => material.materialType !== 'audio')
-  if (images.length === 0) return
+  const saved = baseline.map(object)
+  const images = saved.filter(material => material.materialType !== 'audio')
+  if (images.length === 0) return saved
   const current = storyboardMaterials(storyboard).materials.filter(material => material.materialType !== 'audio')
   const byKey = (materials: Record<string, unknown>[]): Map<string, Record<string, string | null>> => {
     const result = new Map<string, Record<string, string | null>>()
@@ -569,6 +574,54 @@ export function assertImageReferenceConsistency(storyboard: Record<string, unkno
   })
   if (differences.length) invalid(`IMAGE_REFERENCE_CONFLICT: ${JSON.stringify(differences)}; `
     + 'no source was chosen; use select_assets with the intended confirmed assets, then prepare again; paid_request_sent=false')
+  return saved
+}
+
+/**
+ * Identify the HappyWan option whose subject cards need verified saved selectors.
+ * @param config - Saved or requested card settings.
+ * @returns Whether the exact channel, model and resolution match.
+ */
+export function isHappyWan480p(config: { modelId?: unknown; platformId?: unknown; resolution?: unknown }): boolean {
+  return config.modelId === 'happywan' && config.platformId === 'JI_MENG'
+    && wireText(config.resolution)?.toLowerCase() === '480p'
+}
+
+/**
+ * Preserve display metadata omitted by one provider list, without synthesizing audio bindings.
+ * @param config - Saved model settings controlling which route needs metadata recovery.
+ * @param materials - Top-level saved rows with the actual file references.
+ * @param configMaterials - Saved model rows, or an empty list for a legacy card.
+ * @returns Rows with corroborated audio metadata; conflicting or unmatched model audio fails closed.
+ */
+export function withSavedAudioMetadata(config: Record<string, unknown>, materials: Record<string, unknown>[],
+  configMaterials?: Record<string, unknown>[]): Record<string, unknown>[] {
+  if (!isHappyWan480p(config)) return materials
+  const rows = configMaterials ?? storyboardMaterials({ storyboardMaterialList: config.materialList ?? [] }).materials
+  const audio = rows.filter(row => row.materialType === 'audio')
+  if (!audio.length) return materials
+  const conflict = (): never => {
+    throw new JubianError('CONTRACT_CHANGED',
+      'AUDIO_REFERENCE_CONFLICT: 核对两份已存声线的标记、文件和顺序，用 audio_preview 对账后再继续')
+  }
+  const byKey = new Map(audio.map(row => [row.materialKey, row]))
+  if (byKey.size !== audio.length) conflict()
+  const result = materials.map((row) => {
+    if (row.materialType !== 'audio') return row
+    const saved = byKey.get(row.materialKey)
+    if (!saved) return row
+    byKey.delete(row.materialKey)
+    if (row.materialUrl !== saved.materialUrl || wireText(row.sortOrder) !== wireText(saved.sortOrder)) conflict()
+    const merged = { ...row }
+    for (const field of ['audioDuration', 'materialName']) {
+      if (saved[field] === undefined || saved[field] === null) continue
+      if (row[field] !== undefined && row[field] !== null && row[field] !== saved[field]) conflict()
+      merged[field] = saved[field]
+    }
+    return merged
+  })
+  if (byKey.size) conflict()
+  return result
 }
 
 /** Read material rows by prompt key; physical provider order never selects an identity. */
@@ -595,6 +648,22 @@ function promptOrderedVideoMaterials(materials: Record<string, unknown>[], promp
   return references.map(key => byKey.get(key) as Record<string, unknown>)
 }
 
+function assertSavedAudioAssetIdentity(saved: Record<string, unknown>[], materials: Record<string, unknown>[]): void {
+  for (const row of materials) {
+    if (row.materialType !== 'audio') continue
+    const actual = Number(wireText(row.materialAssetId))
+    if (!Number.isSafeInteger(actual) || actual <= 0) continue
+    for (const model of saved) {
+      if (model.materialType !== 'audio' || model.materialKey !== row.materialKey) continue
+      const expected = Number(wireText(model.materialAssetId))
+      if (Number.isSafeInteger(expected) && expected > 0 && expected !== actual) {
+        throw new JubianError('CONTRACT_CHANGED',
+          'AUDIO_REFERENCE_CONFLICT: 同一音频标记的两份已存资产 ID 不一致；仅核对本镜对应角色及时期，用 audio_preview 修正并回读。')
+      }
+    }
+  }
+}
+
 /**
  * Read and check the keyed materials one live storyboard already carries.
  *
@@ -611,16 +680,17 @@ function promptOrderedVideoMaterials(materials: Record<string, unknown>[], promp
  */
 export function validatedVideoMaterials(storyboard: Record<string, unknown>, assets: Record<string, unknown>[], warnings?: Set<string>):
 { materials: Record<string, unknown>[]; prompt: string; config: Record<string, unknown> } {
-  assertImageReferenceConsistency(storyboard, warnings)
-  const { materials } = storyboardMaterials(storyboard)
   const config = parseConfig(storyboard.modelConfig)
-    ?? invalid('the storyboard has no saved modelConfig to prepare from')
+  const saved = checkedReferences(storyboard, config, warnings)
+  const { materials } = storyboardMaterials(storyboard)
+  if (config === null) invalid('the storyboard has no saved modelConfig to prepare from')
   if (typeof config.prompt !== 'string') {
     invalid('modelConfig.prompt is absent, so the ordered materials cannot be matched to it')
   }
   const prompt = config.prompt
   const scriptId = integer(storyboard.scriptId)
-  const orderedMaterials = promptOrderedVideoMaterials(materials, prompt)
+  assertSavedAudioAssetIdentity(saved, materials)
+  const orderedMaterials = promptOrderedVideoMaterials(withSavedAudioMetadata(config, materials, saved), prompt)
   const imageMaterials = orderedMaterials.filter(material => material.materialType === 'image')
   const assetsByParent = new Map<number, Record<string, unknown>>()
   for (const asset of assets) {

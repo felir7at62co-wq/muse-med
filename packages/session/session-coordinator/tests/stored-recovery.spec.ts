@@ -1,5 +1,5 @@
 /** Recovery and continuation from stored task records whose worker inputs are pending, spliced, consumed or inconsistent. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -38,7 +38,7 @@ function reportingFrom(from: number): Script {
   })
 }
 
-async function fixture(config: Config = {}, script: Script = reportingFrom(2)) {
+async function fixture(config: Config = {}, script: Script = reportingFrom(2), projectRoot = false) {
   const root = await mkdtemp(join(tmpdir(), 'dsh-coordination-recovery-'))
   const cleanup: { ctx?: Context } = {}
   onTestFinished(async () => {
@@ -47,7 +47,7 @@ async function fixture(config: Config = {}, script: Script = reportingFrom(2)) {
   })
   const test = await setup(root, script, undefined, config)
   cleanup.ctx = test.ctx
-  const main = await test.makeAgent('main', 'main-session')
+  const main = await test.makeAgent('main', 'main-session', projectRoot ? root : undefined)
   main.followup(humanInput('只改第二集，第三集不要动。'))
   await main.whenIdle()
   return { ...test, main, root, lifecycle: { fiber: test.fiber } }
@@ -124,6 +124,269 @@ async function workerEvents(test: Fixture, id: SessionId) {
 }
 
 describe('stored ordinary assignments', () => {
+  it('does not interrupt an in-flight native report for a progress question during concurrent dispatch', async () => {
+    const test = await fixture({}, reportingFrom(1))
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    test.ctx.on('tools/execute', async (exec, next) => {
+      if (exec.name === 'coordinator_report') {
+        entered.resolve(undefined)
+        await release.promise
+      }
+      return next()
+    }, { prepend: true })
+    const dispatch = () => test.service.dispatch(test.main, request)
+    const [first, duplicate] = await Promise.all([dispatch(), dispatch()])
+    const worker = test.ctx.agents.get(latest(first).sessionId)!
+    try {
+      expect(duplicate.id).toBe(first.id)
+      await entered.promise
+      worker.followup(humanInput('不打断，问一下现在做到哪一集了？'))
+    } finally { release.resolve(undefined) }
+    await worker.whenIdle()
+    await drained(test)
+    const result = current(test, first.id)
+    expect(result.attempts).toHaveLength(1)
+    expect(latest(result)).toMatchObject({ status: 'completed', report: { summary: '已核对已有结果' } })
+    const events = await workerEvents(test, worker.id)
+    expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(2)
+    expect(events.filter(event => event.type === 'tool/call' && event.data.name === 'coordinator_report')).toHaveLength(1)
+  })
+
+  it('keeps the original ordinary assignment reportable across progress questions and reload', async () => {
+    const test = await fixture()
+    const { task, worker } = await settledAssignment(test)
+    for (const text of ['进度怎么样？', '不打断，问一下现在做到哪一集了？']) {
+      worker.followup(humanInput(text))
+      await worker.whenIdle()
+      await drained(test)
+      expect(latest(current(test, task.id))).toEqual(latest(task))
+    }
+    await restart(test, [])
+    await drained(test)
+    const service = test.ctx.sessionCoordinator
+    expect(service.isUnattendedProduction(worker)).toBe(false)
+    await service.report(worker, task.id, 1, 'completed', '原任务已核对')
+    await restart(test, [])
+    await drained(test)
+    const result = current(test, task.id)
+    expect(result.attempts).toHaveLength(1)
+    expect(latest(result)).toMatchObject({ status: 'completed', sourceSeq: latest(task).sourceSeq,
+      messageId: latest(task).messageId, briefId: latest(task).briefId, sessionId: worker.id })
+    const events = await workerEvents(test, worker.id)
+    expect(events.filter(event => event.type === 'user/message' && event.data.id === latest(task).briefId)).toHaveLength(1)
+    expect(events.filter(event => event.type === 'user/message' && event.data.source.kind === 'user')).toHaveLength(3)
+  })
+
+  it.each(['history omitted the original relay', 'scheduled work changed the context'] as const)(
+    'does not credit a progress question when %s', async (condition) => {
+      const test = await fixture()
+      const { task, worker } = await settledAssignment(test)
+      const original = latest(task)
+      const progress = humanInput('目前做到哪一步了？')
+      const read = test.ctx.sessionQuery.readSession.bind(test.ctx.sessionQuery)
+      if (condition === 'history omitted the original relay') {
+        const incomplete = vi.spyOn(test.ctx.sessionQuery, 'readSession').mockImplementation(async (...args) => {
+          const snapshot = await read(...args)
+          return args[0] === worker.id && snapshot.events.some(event => event.type === 'user/message' && event.data.id === progress.id)
+            ? { ...snapshot, events: snapshot.events.filter(event => event.type !== 'user/message' || event.data.id !== original.briefId) }
+            : snapshot
+        })
+        onTestFinished(() => { incomplete.mockRestore() })
+      } else {
+        worker.followup(createUserMessage({ source: { kind: 'schedule' }, content: [{ type: 'text', text: '只核查排队任务。' }] }))
+        await worker.whenIdle()
+      }
+      worker.followup(progress)
+      await worker.whenIdle()
+      await drained(test)
+      const after = current(test, task.id)
+      const history = await read(worker.id)
+      const event = history.events.find(event => event.type === 'user/message' && event.data.id === progress.id)
+      if (!event) throw new Error('Progress query was not consumed')
+      expect(after.attempts).toHaveLength(1)
+      expect(latest(after)).toMatchObject({ status: 'needs-report', changedInputSeq: event.seq,
+        messageId: original.messageId, briefId: original.briefId, report: null })
+      expect(history.events.filter(event => event.type === 'user/message' && event.data.id === original.messageId)).toHaveLength(1)
+      expect(history.events.filter(event => event.type === 'user/message' && event.data.id === original.briefId)).toHaveLength(1)
+    },
+  )
+
+  it.each(['publish', 'pause'])('checks for late changes after a pending report and a progress question: %s', async (scenario) => {
+    const test = await fixture()
+    const { task, worker } = await settledAssignment(test)
+    const held = Promise.withResolvers<JobOutcome>()
+    const job = test.ctx.jobs.start({ owner: worker.id, kind: 'bash', label: 'local output',
+      run: () => ({ done: held.promise, cancel() { held.resolve({ status: 'killed' }) } }) })
+    const read = test.ctx.sessionQuery.readSession.bind(test.ctx.sessionQuery)
+    let pauseSeq: number | undefined
+    if (scenario === 'pause') vi.spyOn(test.ctx.sessionQuery, 'readSession').mockImplementation(async (...args) => {
+      const snapshot = await read(...args)
+      if (args[0] === test.main.id && pauseSeq === undefined && latest(current(test, task.id)).status === 'completed') {
+        pauseSeq = worker.session.append('user/message', humanInput('停下，先不要做了'), { surfaceOp: 'append' }).seq
+      }
+      return snapshot
+    })
+    try {
+      await test.service.report(worker, task.id, 1, 'completed', '原任务已核对')
+      worker.followup(humanInput('进度怎么样？'))
+      await worker.whenIdle()
+      await drained(test)
+      expect(latest(current(test, task.id)).status).toBe('finishing')
+    } finally {
+      held.resolve({ status: 'completed' })
+      await test.ctx.jobs.wait(job, 15000, worker.id)
+    }
+    await drained(test)
+    if (scenario === 'publish') expect(latest(current(test, task.id))).toMatchObject({ status: 'completed', report: { summary: '原任务已核对' } })
+    else {
+      expect(pauseSeq).toBeDefined()
+      expect(latest(current(test, task.id))).toMatchObject({ report: null, changedInputSeq: pauseSeq })
+      const notices = (await read(test.main.id)).events.filter(event => event.type === 'user/message' && event.data.source.kind === 'muse-coordination')
+      expect(JSON.stringify(notices)).not.toContain('原任务已核对')
+    }
+  })
+
+  it('honours a Main stop after a progress question and cannot restart from another question', async () => {
+    const test = await fixture()
+    const { task, worker } = await settledAssignment(test)
+    worker.followup(humanInput('进度如何？'))
+    await worker.whenIdle()
+    await test.service.stop(test.main.id, task.id, 1)
+    await waitTask(test, item => latest(item).status === 'stopped')
+    worker.followup(humanInput('进度如何？'))
+    await worker.whenIdle()
+    await restart(test, [])
+    await drained(test)
+    const same = await test.ctx.sessionCoordinator.dispatch(test.main, request)
+    expect(same.id).toBe(task.id)
+    expect(same.attempts).toHaveLength(1)
+    expect(latest(same).status).toBe('stopped')
+  })
+
+  it('does not let Main cancel later independent work after a progress question', async () => {
+    const test = await fixture()
+    const { task, worker } = await settledAssignment(test)
+    worker.followup(humanInput('进度怎么样？'))
+    await worker.whenIdle()
+    worker.followup(humanInput('另起一个独立任务，先停止旧任务'))
+    await worker.whenIdle()
+    await drained(test)
+    const held = holdJob(test, worker.id)
+    const result = await test.service.stop(test.main.id, task.id, 1)
+    expect(latest(result).status).toBe('interrupted')
+    expect(held.cancellations()).toBe(0)
+  })
+
+  it('does not extend unattended production authority from a direct worker progress question', async () => {
+    const test = await fixture()
+    test.main.followup(humanInput('请启动一次无人值守制作。'))
+    await test.main.whenIdle()
+    const { task, worker } = await settledAssignment(test)
+    expect(test.service.isUnattendedProduction(worker)).toBe(true)
+    const inquiry = humanInput('进度如何？')
+    worker.followup(inquiry)
+    await worker.whenIdle()
+    await drained(test)
+    expect(test.service.isUnattendedProduction(worker)).toBe(false)
+    expect(test.service.isUnattendedProductionStep(worker, [inquiry])).toBe(false)
+    await expect(test.service.report(worker, task.id, 1, 'completed', '核对原任务')).rejects.toThrow('Worker input changed')
+  })
+
+  it.each(['先暂停，等我确认', '进度怎么样？换一个项目', '先报价再继续', '交给同事，别再做了', '去新子会话做', '等我通知', '费用是多少？', '先别付费'])(
+    'does not let a progress question erase a worker instruction: %s', async (instruction) => {
+      const test = await fixture()
+      const { task, worker } = await settledAssignment(test)
+      worker.followup(humanInput(instruction))
+      await worker.whenIdle()
+      worker.followup(humanInput('进度怎么样？'))
+      await worker.whenIdle()
+      await drained(test)
+      await restart(test, [])
+      await drained(test)
+      expect(latest(current(test, task.id)).changedInputSeq).toBeDefined()
+      await expect(test.ctx.sessionCoordinator.report(worker, task.id, 1, 'completed', '原任务已核对'))
+        .rejects.toThrow('Worker input changed')
+      expect(current(test, task.id).attempts).toHaveLength(1)
+    },
+  )
+
+  it.each(['principal', 'extra part', 'directory', 'model', 'interrupted'])(
+    'rejects a progress question outside the original ordinary binding: %s', async (scenario) => {
+      const test = await fixture()
+      const { task, worker } = await settledAssignment(test)
+      const question = humanInput('不打断，问一下现在做到哪一集了？')
+      if (scenario === 'principal') worker.session.append('user/message', createUserMessage({
+        source: { kind: 'user', rpcId: brandString<SessionRequestId>('guest'), principal: { kind: 'owner' } },
+        content: question.content,
+      }), { surfaceOp: 'append' })
+      if (scenario === 'extra part') worker.followup(createUserMessage({
+        source: { kind: 'user' }, content: [...question.content, { type: 'text', text: '暂停' }],
+      }))
+      if (scenario === 'directory') worker.session.append('working-directory/change', { cwd: join(test.root, 'other') })
+      if (scenario === 'model') worker.session.append('model/selection', { provider: 'mock', model: 'other' })
+      if (scenario === 'interrupted') {
+        holdJob(test, worker.id)
+        await restart(test, [revise(task, { status: 'interrupted', issue: '手动中断' })])
+        await drained(test)
+        expect(latest(current(test, task.id)).status).toBe('interrupted')
+      }
+      await worker.whenIdle()
+      worker.followup(question)
+      await worker.whenIdle()
+      await drained(test)
+      const service = test.ctx.sessionCoordinator
+      await expect(service.report(worker, task.id, 1, 'completed', '原任务已核对')).rejects.toThrow('Worker input changed')
+      await expect(service.dispatch(worker, request)).rejects.toThrow('main-session')
+      expect(current(test, task.id).attempts).toHaveLength(1)
+    },
+  )
+
+  it.each(['progress', 'pause', 'offline'])('recovers an ordinary progress question without redispatch on a cold start: %s', async (scenario) => {
+    const test = await fixture()
+    const { task, worker } = await settledAssignment(test)
+    if (scenario === 'pause') {
+      worker.followup(humanInput('暂停，先别改'))
+      await worker.whenIdle()
+    }
+    worker.followup(humanInput('不打断，问一下现在做到哪一集了？'))
+    await worker.whenIdle()
+    await drained(test)
+    await test.main.whenIdle()
+    const record = current(test, task.id)
+    await test.ctx.sessions.flush(worker.session)
+    await test.ctx.sessions.flush(test.main.session)
+    await test.ctx.fiber.dispose()
+    const boot = await setup(test.root, reportingFrom(2))
+    try {
+      await boot.fiber.dispose()
+      const main = (await boot.ctx.agents.resume({ resumeSessionId: test.main.id })).agent
+      const resumed = scenario === 'offline' ? undefined : (await boot.ctx.agents.resume({ resumeSessionId: worker.id })).agent
+      boot.pool.media.get('muse_coordination')!.tables.set('tasks', new Map([[task.id, record]]))
+      await boot.ctx.plugin(Coordinator, {})
+      const service = boot.ctx.sessionCoordinator
+      await service.stop(main.id, brandString<CoordinationTaskId>('task-barrier'), 1).catch(() => undefined)
+      const tasks = service.list(main.id)
+      expect(tasks).toHaveLength(1)
+      expect(tasks[0]!.attempts).toHaveLength(1)
+      const result = latest(tasks[0]!)
+      if (scenario === 'progress') {
+        expect(result).toEqual(latest(task))
+        await service.report(resumed!, task.id, 1, 'completed', '核对原任务')
+      } else if (scenario === 'pause') {
+        expect(result.changedInputSeq).toBeDefined()
+        await expect(service.report(resumed!, task.id, 1, 'completed', '核对原任务')).rejects.toThrow('Worker input changed')
+      } else {
+        expect(result.status).toBe('interrupted')
+        expect(boot.ctx.agents.get(worker.id)).toBeUndefined()
+      }
+      const log = await boot.ctx.sessionQuery.readSession(worker.id)
+      expect(log.events.filter(event => event.type === 'user/message' && event.data.source.kind === 'muse-coordination')).toHaveLength(1)
+    } finally {
+      await boot.ctx.fiber.dispose()
+    }
+  })
+
   it('cancels a busy worker whose assignment input was never consumed', async () => {
     const test = await fixture()
     const { task, worker } = await settledAssignment(test)
@@ -551,4 +814,36 @@ describe('stored reconciliation intents', () => {
     expect(latest(recovered).issue).toContain('Worker human input changed; read its history again')
     expect((await workerEvents(test, worker.id)).some(event => event.type === 'user/message' && event.data.id === briefId)).toBe(false)
   })
+})
+
+it('blocks reuse of a completed review receipt missing its working pair after restart', async () => {
+  const test = await fixture({}, reportingFrom(2), true)
+  await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+  test.main.followup(humanInput('帮我做第2-7集，最终由我审片'))
+  await test.main.whenIdle()
+  const { task } = await settledAssignment(test, { humanReviewEpisode: 2 })
+  await restart(test, [revise(task, { status: 'completed', notifiedStatus: 'completed',
+    report: { outcome: 'completed', summary: '已完成', files: [], throughSeq: 0 } })])
+  const replay = await test.ctx.sessionCoordinator.dispatch(test.main, { ...request, humanReviewEpisode: 2 })
+  expect(latest(replay).status).toBe('blocked')
+  expect(latest(replay).issue).toContain('仅复核本集')
+  expect(replay.attempts).toHaveLength(1)
+})
+
+it('keeps a queued review paused across coordinator restart without replaying its worker', async () => {
+  const test = await fixture({}, reportingFrom(2), true)
+  await writeFile(join(test.root, 'project_config.json'), '{"jubian_script_id":42}')
+  test.main.followup(humanInput('帮我做第2-7集，最终由我审片'))
+  await test.main.whenIdle()
+  const { task } = await settledAssignment(test, { humanReviewEpisode: 2 })
+  const pending = revise(task, { status: 'dispatching', sessionId: SessionId('pending-episode'), report: null, notifiedStatus: null })
+  test.main.followup(humanInput('暂停制作'))
+  await test.main.whenIdle()
+  await restart(test, [pending])
+  const blocked = await waitTask(test, row => row.id === task.id && latest(row).status === 'blocked')
+  expect(latest(blocked).issue).toContain('暂停旧批次')
+  await restart(test, [blocked])
+  await drained(test)
+  expect(test.ctx.agents.get(latest(pending).sessionId)).toBeUndefined()
+  expect(current(test, task.id).attempts).toHaveLength(1)
 })

@@ -11,7 +11,7 @@ import type { MuseAccountService, MuseMediaPostprocessInput, MuseMediaPostproces
   MuseMediaPostprocessSubmission, MuseMediaPostprocessStatus } from '@deepseek-ai/dsh-muse-account'
 import { z } from 'zod'
 import { erasureOriginSchema, resumeMediaDownload } from './media-download.ts'
-import { bodyHash, recordedWriteBudget, writeUnderLedger } from './write.ts'
+import { bodyHash, recordedWriteBudget, writeUnderLedger, type WriteOptions } from './write.ts'
 
 /** Host-only MediaKit access. */
 export type MediaPostprocessClient = Pick<MuseAccountService,
@@ -120,13 +120,15 @@ function mediaKitResult(jobKey: MuseMediaPostprocessJobKey,
  * @param readJubianCredential - Host-only credential resolver for official provider requests.
  * @param beforeErasure - Bind a fresh gateway job to the original source before transport.
  * @param recoveryGateway - Read the original primary and obtain its fallback grant for an explicitly selected backup.
+ * @param checkUpscale - Optional live authorization and source check used during HD processing.
  * @returns The persisted primary result, or permission to enter the existing separately budgeted backup.
  */
 export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHistoryWritable'>, ledger: JubianLedger,
   key: string, stage: PostprocessStage, taskId: number,
   gateway: MediaPostprocessClient | undefined, readInput: () => Promise<MuseMediaPostprocessInput>,
   signal?: AbortSignal, readJubianCredential?: () => Promise<string | undefined>,
-  beforeErasure?: (job: MuseMediaPostprocessJobKey) => Promise<void>, recoveryGateway?: MediaPostprocessClient): Promise<Decision> {
+  beforeErasure?: (job: MuseMediaPostprocessJobKey) => Promise<void>, recoveryGateway?: MediaPostprocessClient,
+  checkUpscale?: WriteOptions['checkUpscale']): Promise<Decision> {
   const primaryKey = mediaPostprocessLedgerKey(key)
   if (await ledger.find(key)) return { route: 'jubian' }
   const prior = await ledger.find(primaryKey)
@@ -188,6 +190,7 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
           JSON.stringify(origin) + '\n', { mode: 0o600 })
         await beforeErasure?.(preview.jobKey)
       }
+      if (checkUpscale) await checkUpscale('dispatch')
       submitted = await gateway.submitMediaPostprocess(preview.defaultRouting === true
         ? { ...request, quoteAmount: preview.amount } : request, signal, jubianToken)
       return {
@@ -195,7 +198,7 @@ export async function routeMediaPostprocess(client: Pick<JubianClient, 'assertHi
         response_sha256: null, data: null,
       }
     }, () => ({ amount: preview.amount, unit: preview.unit, scriptId: input.scriptId }),
-    { scriptId: input.scriptId, verifyReplayBody: true, beforeReserve: () => { signal?.throwIfAborted() } })
+    { scriptId: input.scriptId, verifyReplayBody: true, checkUpscale, beforeReserve: () => { signal?.throwIfAborted() } })
   const reported = receipt.replayed ? await gateway.statusMediaPostprocess(preview.jobKey, signal) : submitted
   return mediaKitResult(preview.jobKey, reported, receipt.budget, receipt.replayed, gateway, signal)
 }

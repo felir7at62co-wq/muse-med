@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -142,7 +142,7 @@ it.each([true, false])('passes managed generation through the exact routing chec
   await video.execute({ method: 'task', task_id: 2 }, {})
   expect(assetMethod).toHaveBeenCalledOnce()
   expect(videoMethod).toHaveBeenCalledOnce()
-  const agent = { ctx: {}, session: { id: 'routing-session' } }
+  const agent = { ctx: {}, session: { id: 'routing-session', header: {} } }
   await expect(video.execute(managedInput, { agent })).rejects.toThrow('fixture managed identity inspected')
   expect(prepareGeneration).toHaveBeenCalledWith(agent.session, {
     authorizationId: 'routing-authorization', authorizationVersion: 1, scriptId: 1,
@@ -173,7 +173,7 @@ it('rejects managed references on a different method and absent authority before
     .rejects.toThrow('supported only by image_generate')
   await expect(video.execute({ ...managedInput, method: 'image_generate_batch', items: [] }, {}))
     .rejects.toThrow('supported only by image_generate')
-  await expect(video.execute(managedInput, { agent: { ctx: {}, session: { id: 'missing-authority' } } }))
+  await expect(video.execute(managedInput, { agent: { ctx: {}, session: { id: 'missing-authority', header: {} } } }))
     .rejects.toThrow('not configured in this Host')
   expect(videoMethod).not.toHaveBeenCalled()
 })
@@ -437,11 +437,31 @@ describe('tool-jubian registration', () => {
     const methods = storyboard?.parameters.properties as { method: { enum: string[]; description: string } }
     expect(methods.method.enum.includes('check_video_scope')).toBe(enabled)
     expect(methods.method.description.includes('check_video_scope')).toBe(enabled)
+    expect(storyboard?.description).toContain('同项目、已获授权且就绪的独立分镜优先用 submit_video_batch')
+    expect(storyboard?.description).toContain('单镜或试做不扩范围')
+    expect(storyboard?.description).not.toContain('唯一正常通道')
     expect(storyboard?.description.includes('check_video_scope')).toBe(enabled)
     expect(storyboard?.description.includes('video_submission_scope')).toBe(enabled)
     expect(storyboard?.description.includes('needs_confirmation')).toBe(enabled)
     expect(storyboard?.description.includes('勿要求固定口令')).toBe(enabled)
     expect(storyboard?.description.includes('不得用终端、脚本、浏览器或供应商 API 代交')).toBe(enabled)
+  })
+
+  it('explains the four-card batch envelope and stops before dispatch on missing fields', async () => {
+    const dispatch = vi.spyOn(Methods, 'storyboardMethod').mockRejectedValue(new Error('unexpected dispatch'))
+    onTestFinished(() => { dispatch.mockRestore() })
+    const { registered, root } = await mount()
+    const storyboard = registered.find(tool => tool.name === 'jubian_storyboard')!
+    const storyboards = Array.from({ length: 4 }, (_, index) => ({
+      idempotency_key: `part-${index}`, body_path: join(root, `part-${index}.json`),
+    }))
+    for (const [missing, fields] of [['script_id', { storyboards }], ['storyboards', { script_id: 2708 }]] as const) {
+      const result = storyboard.execute({ method: 'create_batch', ...fields }, {})
+      await expect(result).rejects.toMatchObject({ code: 'INVALID_ARGUMENT' })
+      await expect(result).rejects.toThrow(new RegExp(`requires ${missing}.*当前选定项目.*完整分集.*原卡.*原键.*路径.*暂停`))
+    }
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(storyboard.description).toContain('create_batch 顶层必填 script_id 和 storyboards')
   })
 
   it('keeps a video budget refusal actionable without routing to another submission', async () => {
@@ -550,8 +570,17 @@ describe('tool-jubian registration', () => {
       .toEqual(['method', 'project_dir', 'script_id'])
 
     const media = byName.get('jubian_media')!
-    expect((media.properties as Record<string, { enum?: string[] }>).media_kind!.enum).toEqual(['image', 'video'])
-    expect([...(media.required as string[])].sort()).toEqual(['media_kind', 'media_url', 'method', 'output_path'])
+    expect(media).toMatchObject({
+      required: ['method'],
+      properties: {
+        method: { enum: ['download', 'download_batch'] },
+        media_kind: { enum: ['image', 'video'] },
+        script_id: { type: 'number' },
+        project_dir: { type: 'string' },
+        downloads: { type: 'array',
+          items: { type: 'object', additionalProperties: false, required: ['storyboard_id', 'media_url', 'output_path'] } },
+      },
+    })
 
     const storyboard = byName.get('jubian_storyboard')!
     const subtitleBox = (storyboard.properties as Record<string, Record<string, unknown>>).subtitle_box!
@@ -576,6 +605,45 @@ describe('tool-jubian registration', () => {
     const videoParameters = byName.get('jubian_video')!.properties as Record<string, Record<string, unknown>>
     expect((videoParameters.asset_category as { enum?: string[] }).enum).toEqual(['角色', '场景', '道具'])
     expect(videoParameters.episode).toMatchObject({ type: 'string' })
+  })
+
+  it('keeps the original media fields required when only single download is registered', async () => {
+    const { registered } = await mount({ config: { historicalVideoSourceVerification: true } })
+    const media = registered.find(tool => tool.name === 'jubian_media')!.parameters
+    expect(media.properties).toMatchObject({ method: { enum: ['download'] } })
+    expect((media.properties as Record<string, { enum?: string[] }>).media_kind!.enum).toEqual(['image', 'video'])
+    expect([...(media.required as string[])].sort()).toEqual(['media_kind', 'media_url', 'method', 'output_path'])
+  })
+
+  it('rejects incomplete and unverified ordinary media requests before fetching or writing', async () => {
+    const { registered, root } = await mount()
+    const media = registered.find(tool => tool.name === 'jubian_media')!
+    const projectDir = await realpath(root)
+    const output = join(projectDir, 'invalid-media')
+    await mkdir(output)
+    await writeFile(join(projectDir, 'project_config.json'), JSON.stringify({ jubian_script_id: 1 }))
+    const fetch = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected media fetch'))
+    onTestFinished(() => { fetch.mockRestore() })
+    const mediaUrl = 'https://jubian-aigc.tos-cn-beijing.volces.com/offline/clip.mp4'
+    const outputPath = join(output, 'clip.mp4')
+    const exec = { agent: { session: { header: {} } }, signal: new AbortController().signal }
+    const single = { method: 'download', media_url: mediaUrl, media_kind: 'video', output_path: outputPath }
+    for (const field of ['media_url', 'media_kind', 'output_path'] as const) {
+      const incomplete = Object.fromEntries(Object.entries(single).filter(([key]) => key !== field))
+      await expect(media.execute(incomplete, exec))
+        .rejects.toThrow(`jubian_media download requires ${field}`)
+    }
+    const batch = { method: 'download_batch', script_id: 1, project_dir: projectDir,
+      downloads: [{ storyboard_id: 2, media_url: mediaUrl, output_path: outputPath }] }
+    await expect(media.execute({ ...batch, downloads: [] }, exec))
+      .rejects.toThrow('批量下载只支持当前普通会话中已核原卡的免费视频')
+    await expect(media.execute({ ...batch, downloads: [{ storyboard_id: 2, media_url: mediaUrl }] }, exec))
+      .rejects.toThrow('output_path')
+    await expect(media.execute({ ...single, ...batch }, exec))
+      .rejects.toThrow('批量下载只支持当前普通会话中已核原卡的免费视频')
+    await expect(media.execute(batch, exec)).rejects.toThrow('缺少当前会话原卡来源')
+    expect(fetch).not.toHaveBeenCalled()
+    expect(await readdir(output)).toEqual([])
   })
 
   it('routes the three organization writes and the index view without touching the network', async () => {
@@ -728,7 +796,7 @@ it('keeps reads and preparation outside paid-watch enrollment and refuses submis
   onTestFinished(() => { executor.mockRestore() })
   const { registered } = await mount({ config: { generationWatch: true } })
   const board = registered.find(tool => tool.name === 'jubian_storyboard')!
-  const signal = new AbortController().signal, agent = {}
+  const signal = new AbortController().signal, agent = { session: { header: {} } }
   await expect(board.execute({ method: 'get', storyboard_id: 1 }, { agent, signal })).resolves.toMatchObject({ status: 'prepared' })
   await expect(board.execute({ method: 'generate', storyboard_id: 1 }, { agent, signal })).resolves.toMatchObject({ status: 'prepared' })
   expect(executor).toHaveBeenCalledTimes(2)

@@ -5,7 +5,7 @@ import { JubianClient, JubianLedger, readProjectBudget, updateUpscaleBatchBudget
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MuseMediaPostprocessJobKey, MuseMediaPostprocessStatus, MuseMediaPostprocessSubmission } from '@deepseek-ai/dsh-muse-account'
 import { describe, expect, it, onTestFinished } from 'vitest'
-import type { MediaPostprocessClient } from '../src/mediakit.ts'
+import { mediaPostprocessLedgerKey, priorUpscaleGateway, type MediaPostprocessClient } from '../src/mediakit.ts'
 import { videoMethod } from '../src/methods.ts'
 import { readUpscaleCharges } from '../src/upscale-orders.ts'
 import { readUpscaleQuote } from '../src/upscale-price.ts'
@@ -136,6 +136,31 @@ function mediaKit(accepted: MuseMediaPostprocessSubmission, queried: MuseMediaPo
 }
 
 describe('approved MediaKit upscale pilot', () => {
+  it('checks the bound credential and stops an upscale withdrawn at dispatch', async () => {
+    const { client, ledger, paidCalls } = await fixture()
+    const gateway = mediaKit({ state: 'unknown' }, { state: 'unknown' })
+    const phases: string[] = []
+    const submit = videoMethod(client, ledger, ARGS, { postprocess: gateway.client,
+      checkUpscale: { result: undefined, verify: async (account, original, source, phase) => {
+        expect(original).toBe(client)
+        expect(account).not.toBe(client)
+        expect(source.media.scriptId).toBe(2708)
+        phases.push(phase)
+        if (phase === 'dispatch') throw new Error('withdrawn before dispatch')
+      } } })
+    await expect(submit).rejects.toThrow('withdrawn before dispatch')
+    expect(phases).toEqual(['quote', 'reserve', 'dispatch'])
+    expect(gateway.attempts().submissions).toBe(0)
+    expect(paidCalls()).toEqual([])
+    expect(await ledger.records()).toHaveLength(1)
+    expect(await ledger.find(mediaPostprocessLedgerKey(ARGS.idempotency_key))).toMatchObject({
+      method: 'video_upscale', outcome: 'unknown', script_id: 2708, quoted_amount: '1.00',
+    })
+    expect(await priorUpscaleGateway(ledger, 'different-key', 2708, ARGS.task_id)).toBe(pilotJobKey)
+    expect(await priorUpscaleGateway(ledger, 'different-key', 2708, ARGS.task_id + 1)).toBeUndefined()
+    expect(await ledger.find(ARGS.idempotency_key)).toBeUndefined()
+  })
+
   it('resolves missing episode identity from the source project and keeps the exact order on replay', async () => {
     const { client, ledger, paidCalls } = await fixture({ missingEpisode: true })
     await videoMethod(client, ledger, ARGS)

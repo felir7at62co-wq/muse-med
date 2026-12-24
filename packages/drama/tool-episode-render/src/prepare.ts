@@ -224,8 +224,8 @@ export async function resolveShots(
     const hasOwnAudio = firstStreamOfType(media, 'audio') !== undefined
     const audio = declaredAudio === video && !hasOwnAudio ? undefined : declaredAudio
     if (audio === undefined) {
-      throw new Error(`镜头 ${String(row.shot)} 的成片没有音轨：${video}。`
-        + '请在清单里为该镜显式指定 audio（例如该镜自己的 provider 视频），否则整集原声会缺这一段。')
+      throw new HarnessError(`镜头 ${String(row.shot)} 的成片没有音轨：${video}（镜内 0–${media.durationSeconds} 秒）。`
+        + '先核对该镜原片和对白计划；有同版原声时在清单里指定 audio。', 'RENDER_SOURCE_AUDIO_MISSING')
     }
     const pictureFrames = pictureClockFrames(media, picture, deliveryFps)
     if (pictureFrames !== undefined) frames += pictureFrames

@@ -505,7 +505,7 @@ interface ToolArgsMap {
     expected_revision?: string;
     /** Stable project-local identifier for update_upscale_batch. */
     batch_id?: string;
-    /** Original video task IDs covered by the separate upscale allowance. Show the operator the scope as 来源任务 [id1,id2] and the total CNY ceiling. */
+    /** Original video task IDs resolved from selected sources. Muse shows the verified episodes, packages, quote and ceiling when confirmation is needed. */
     source_task_ids?: number[];
   } & Record<string, JsonValue>;
   /** 剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。 */
@@ -621,16 +621,29 @@ interface ToolArgsMap {
     /** 写方法必填；读方法忽略。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。 */
     idempotency_key?: string;
   } & Record<string, JsonValue>;
-  /** 把剧变（Jubian）CDN 上的媒体下载到本地文件，返回本地路径、字节数与 sha256。不产生费用、不需要凭证（该 CDN 是公开的）。下载后请用你自己的看图工具（如 read_image）或抽帧工具读取该路径——本工具不会把图片或视频内容放进返回值。 */
+  /** 把剧变（Jubian）CDN 上的媒体下载到本地文件，返回本地路径、字节数与 sha256。不产生费用、不需要凭证（该 CDN 是公开的）。下载后请用你自己的看图工具（如 read_image）或抽帧工具读取该路径——本工具不会把图片或视频内容放进返回值。当前会话已用 sources 核对原卡，且各输出目录都已存在于同一已核原项目或 Host 当前会话所属工作区内时，可用 download_batch，一次最多八段，双路下载，按原顺序返回 results 与各自回执，失败项可单独续跑。serial_fallback 表示尚未下载，直接按 next 使用原 downloads 逐项调用单条 download，无需用户补填或改目录。 */
   jubian_media: {
-    /** download=从 media_url 下载到本地，按实际格式修正扩展名；读取返回的 path。 */
-    method: "download";
+    /** download=下载剧变 media_url（需 media_kind 和 output_path），按实际格式修正扩展名；读取返回的 path。download_batch=免费取回同项目已核原卡视频（需 script_id、project_dir、downloads）。 */
+    method: "download" | "download_batch";
     /** media 必填：剧变 CDN 上的媒体 URL（来自其他方法的返回值）。 */
-    media_url: string;
+    media_url?: string;
     /** media 必填：要下载的是图片还是视频。 */
-    media_kind: "image" | "video";
+    media_kind?: "image" | "video";
     /** media 必填：期望落盘的本地绝对路径。扩展名与实际格式不一致时会修正；后续使用返回的 path。 */
-    output_path: string;
+    output_path?: string;
+    /** download_batch：原 sources 查询的同一项目 ID。 */
+    script_id?: number;
+    /** download_batch：已有 project_config.json 的原项目目录，Host 将核验输出位置及归属。 */
+    project_dir?: string;
+    /** download_batch：本会话已核对的独立视频，每项保留原卡、URL 和本地绝对输出路径。 */
+    downloads?: {
+      /** 分镜 ID。 */
+      storyboard_id: number;
+      /** media 必填：剧变 CDN 上的媒体 URL（来自其他方法的返回值）。 */
+      media_url: string;
+      /** media 必填：期望落盘的本地绝对路径。扩展名与实际格式不一致时会修正；后续使用返回的 path。 */
+      output_path: string;
+    }[];
     /** 视频默认 true，其他媒体默认 false。为 true 时写入工具签发的本地下载回执（正式选源只认这份回执），同一 URL 的回执与字节通过核对后复用；旧文件缺证或已变化时另存候选，不覆盖。只在明确要覆盖时传 false。 */
     resume?: boolean;
   } & Record<string, JsonValue>;
@@ -734,9 +747,9 @@ interface ToolArgsMap {
     /** 简述用户原话中对本次目标范围和时间窗口的明确授权；不能把查询结果当成授权。 */
     authorization_basis: string;
   } & Record<string, JsonValue>;
-  /** 剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要求新增时，才 create/create_batch。单卡用 edit_preview，多卡用 edit_batch_preview 查看 before/after，再 edit_apply；保持分镜 ID，不因本地新建视频包、秒数或提示词变化重复建卡。写入前请按系统提示词中的固定自检清单自主核对本次修改。单卡与批量预览均返回此提醒，由 Agent 自主检查后保存。配置词表时，写卡预览与 prepare_video 的 prompt_risk_review 返回命中词、卡号和上下文，仅提示、不拦截。命中须对照剧本来源区分原台词与自行描述；修正后重新预览、保存并核对真实回读，生成前重新 prepare_video。支持修复 episode_id、duration 与提示词；修改素材标记后 needs_reselect，重新 select_assets 再准备视频。delete_preview 只读检查精确目标，delete_apply 不可恢复地删除已检查的卡；删除 Hook 要求核对项目、内容与生成记录是否在用户授权范围。list 按当前 script_id 分页查询分镜 ID 与分集归属，空列表正常，不需要模型设置、本地项目文件或用户手工样本。**submit_video 及 generate 的提交阶段会真实计费且不可撤销；erase_subtitle 按实时目录计价**。generate 是原生生成通道的兼容入口：新调用不带 preview_path 时按 prepare_video 免费准备，必须给 storyboard_id 与 project_dir；用户最新请求若为只预览或先看，到此展示结果，不沿用此前制作授权付费提交。本次请求包含已授权生成时，核对预览后再带 preview_path、预览 idempotencyKey 原值作为 idempotency_key，以及估价提交，等同 submit_video。旧 storyboard_generate key 只读返回原账本结果，不重新准备、不重投；unknown 不代表失败，不可换 key 重试。**主体视频的唯一正常通道是 select_assets(isGenerate=0) → prepare_video → submit_video**：每镜用到的已有角色、场景、道具、音频，均在相应画面、动作或声音描述处内联引用 `@[素材名称](material_key)` 并明确用途；后续镜头再次提及时继续引用，不以顶部素材清单代替，不引用未用素材，不为补引用新增资产，不修改原文对白。名称/key与实际查询和绑定一致。select_assets 的图片素材按正文 key 首次出现的顺序去重后选一次，重复内联引用不重复绑定。选定资产写进分镜，永远强制 isGenerate=0（免费），PUT 后回读身份/URL/名称/顺序；prepare_video 读取实时分镜、主体设定与模型目录；启用会话选择时先免费同步本次卡的模型/分辨率，保留比例、时长、提示词与素材，回读后准备预览；无会话选择的部署保留已存模型，缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。**禁止 direct POST /admin/aigc/video/task/create**（任务 335470 因此丢失主体身份）；storyboard PUT 创建的 335343 保留了全部七项身份。**erase_subtitle 必填 task_id、model_id 与画面尺寸**（script_id 从任务行读取）：源身份从父任务与子结果读，擦除矩形按提供方的默认比例从画面尺寸推导，不需要也不应该由调用方画框。model_id 没有默认值，省略会在发任何请求之前报 INVALID_ARGUMENT，不会静默替你挑一个模型。实时目录唯一匹配火山 ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67 / 0 元/条时，按 0.00 CNY 记账且不占项目额度，仍按原 key 防重；其他零价不推断为免费。只允许免费时须传 only_if_verified_free=true，省略估算字段；本次核价不通过就不提交。它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。 */
+  /** 剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；create_batch 顶层必填 script_id 和 storyboards。以本人当前选定项目为准，读全 jubian_catalog episodes 对齐集号与分集 ID，分页查全原卡，只建确认缺少或明确要求新增的卡。create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。用户已给定提示词并要求原样或只替换资产占位时，仅机械替换已核实的占位，保留其余文字、格式、时态、服装和台词；按原参考图映射绑定，不追加人物或用途描述，不因正文提到姓名扩绑未出演的人。已有卡数量不决定包数，多余空卡保留不用，不为填满空卡拆包；已有卡不足或用户明确要求新增时，才 create/create_batch。单卡用 edit_preview，多卡用 edit_batch_preview 查看 before/after，再 edit_apply；保持分镜 ID，不因本地新建视频包、秒数或提示词变化重复建卡。写入前请按系统提示词中的固定自检清单自主核对本次修改。单卡与批量预览均返回此提醒，由 Agent 自主检查后保存。配置词表时，写卡预览与 prepare_video 的 prompt_risk_review 返回命中词、卡号和上下文，仅提示、不拦截。命中须对照剧本来源区分原台词与自行描述；修正后重新预览、保存并核对真实回读，生成前重新 prepare_video。支持修复 episode_id、duration 与提示词；修改素材标记后 needs_reselect，重新 select_assets 再准备视频。delete_preview 只读检查精确目标，delete_apply 不可恢复地删除已检查的卡；删除 Hook 要求核对项目、内容与生成记录是否在用户授权范围。list 查当前项目分镜；已知远端分集 ID（非集号）优先用 episode_ids，全项目可分页。空列表正常，无需模型设置、本地文件或样本。**submit_video 及 generate 的提交阶段会真实计费且不可撤销；erase_subtitle 按实时目录计价**。generate 是原生生成通道的兼容入口：新调用不带 preview_path 时按 prepare_video 免费准备，必须给 storyboard_id 与 project_dir；用户最新请求若为只预览或先看，到此展示结果，不沿用此前制作授权付费提交。本次请求包含已授权生成时，核对预览后再带 preview_path、预览 idempotencyKey 原值作为 idempotency_key，以及估价提交，等同 submit_video。旧 storyboard_generate key 只读返回原账本结果，不重新准备、不重投；unknown 不代表失败，不可换 key 重试。**主体视频：select_assets(isGenerate=0) → prepare_video → 单张 submit_video 或整批 submit_video_batch**。每镜用到的已有角色、场景、道具、音频，均在相应画面、动作或声音描述处内联引用 `@[素材名称](material_key)` 并明确用途；后续镜头再次提及时继续引用，不以顶部素材清单代替，不引用未用素材，不为补引用新增资产，不修改原文对白。名称/key与实际查询和绑定一致。select_assets 按图片 key 首次引用顺序去重绑定，强制 isGenerate=0（免费）。status=applied 且 verification.matches=true 时，回执核验一致即确认本次保存，需全文或有变化再 get；异常仍须核对。prepare_video 读取实时分镜、主体设定与模型目录；启用会话选择时先免费同步本次卡的模型/分辨率，保留比例、时长、提示词与素材，回读后准备预览；无会话选择的部署保留已存模型，缺少数字 materialAssetId 时只从唯一匹配的正式主体素材读取父资产；映射不明则提示人工核对，绝不把 asset-... 用作数字父资产 ID。按精确模型 ID 解析当前目录；不支持、匹配不唯一或超过该模型时长上限时拒绝，不自动换模型，同步完成后的预览准备仅在 <project_dir>/video_tasks/ 原子写一份 *.storyboard-native.prepared.json，不创建任务、不收费；用户只要求看预览时，在原会话用 present 展示待审的原生预览，明确未生成；已准备文件或文本声称看过不等于已展示，更不是付费授权。submit_video 的 idempotency_key 必须等于该 preview 自带的 idempotencyKey（指纹），PUT 前做远端任务全量双快照对账，确认无冲突后最多执行一次 PUT /aigc/storyboard（isGenerate=1），随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，在项目默认预算内分配，不让用户手填单次估价。同项目、已获授权且就绪的独立分镜优先用 submit_video_batch，不逐镜等待或重复询问；单镜或试做不扩范围。整批预检预览与总预算，通过后有界并行。按 results 逐卡核对 put_sent、task_id，声线等待只影响依赖项。已接收或结果不明只按原键对账，不重投。**禁止 direct POST /admin/aigc/video/task/create**，以免丢失主体身份。**erase_subtitle 必填 task_id、model_id 与画面尺寸**（script_id 从任务行读取）：源身份从父任务与子结果读，擦除矩形按提供方的默认比例从画面尺寸推导，不需要也不应该由调用方画框。model_id 没有默认值，省略会在发任何请求之前报 INVALID_ARGUMENT，不会静默替你挑一个模型。实时目录唯一匹配火山 ark-erase-video-subtitle-pro / AI_MEDIA_KIT / 67 / 0 元/条时，按 0.00 CNY 记账且不占项目额度，仍按原 key 防重；其他零价不推断为免费。只允许免费时须传 only_if_verified_free=true，省略估算字段；本次核价不通过就不提交。它与转高清一样是异步的，提交后不要干等——先做别的，之后用 subtasks 回读判断。 */
   jubian_storyboard: {
-    /** list=按 script_id 分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；select_assets=写入选定资产（免费，强制 isGenerate=0）；prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；只有 status=applied 且 verified_readback=true 才可报告音频绑定完成，accepted 不代表完成。 */
+    /** list=按 episode_ids 或分页读已有分镜；get=读分镜（含 model_config 与素材键）；create=按 body 字段说明新建；create_batch=整批预检后并行免费创建分镜；save=仅将现卡存为不生成，不写新提示词；edit_preview/edit_batch_preview=原位修改单卡/多卡预览并提醒写入前检查；edit_apply=应用预览（免费）；generate=兼容入口，无预览仅准备、有预览按原 key 提交（计费）；select_assets=写入选定资产（免费，强制 isGenerate=0）；prepare_video=免费同步本会话模型后准备并落 preview；submit_video=按 preview 提交一次（计费、异步）；submit_video_batch=整包预检后并行提交多个独立分镜（逐项计费、异步）；reconcile_video=按project_dir和原idempotency_key只读恢复已有意图，缺证据保持unknown，绝不新建key或重发生成PUT；delete_preview=检查删除目标；delete_apply=按检查结果删除卡（不可恢复）；erase_subtitle=去字幕（按实时目录计价、异步）；audio_preview=预览原卡音频引用替换；audio_apply=应用并真实回读（免费，不新建、不生成）；只有 status=applied 且 verified_readback=true 才可报告音频绑定完成，accepted 不代表完成。 */
     method: "list" | "get" | "create" | "create_batch" | "save" | "edit_preview" | "edit_batch_preview" | "edit_apply" | "generate" | "select_assets" | "prepare_video" | "submit_video" | "submit_video_batch" | "reconcile_video" | "erase_subtitle" | "delete_preview" | "delete_apply" | "audio_preview" | "audio_apply";
     /** 分镜 ID。 */
     storyboard_id?: number;
@@ -746,6 +759,8 @@ interface ToolArgsMap {
     page_num?: number;
     /** 每页条数，默认 20，上限 1000。 */
     page_size?: number;
+    /** 仅 list：1 至 20 个本项目的真实分集 ID，不是显示集号；不混传分页。仅 complete=true 表示本次逐集清单核全。 */
+    episode_ids?: number[];
     /** task / subtasks 必填：视频任务 ID。 */
     task_id?: number;
     /** 剧变项目 ID（scriptId）。erase_subtitle 与 upscale 从任务行读取它，不必单独提供；其余方法按上面的必填说明传入。 */
@@ -770,7 +785,7 @@ interface ToolArgsMap {
     video_height?: number;
     /** erase_subtitle 可选：{zimuLeft,zimuTop,zimuWidth,zimuHeight}。省略时按画面尺寸推导提供方默认比例——通常不要传，工作台的预览坐标无法由调用方复现。 */
     subtitle_box?: Record<string, JsonValue>;
-    /** create_batch 必填：仅已有视频卡不足或用户明确要求新增时使用；先写好并检查全部包的提示词与 body，再一次传入整批。每项独立 key、body 或 body_path；默认最多 1000 项，并发 4 项提交，无需等待逐项完成。字段见 body。 */
+    /** create_batch 顶层必填 script_id 和 storyboards。仅已有视频卡不足或用户明确要求新增时使用。先检查全部提示词和 body，再整批传入。每项独立固定 idempotency_key，body 与 body_path 二选一。文件用核实的绝对路径。逐项核对 scriptId 与顶层一致、episodeId 对应目标集，其他字段见 body。默认最多 1000 项，并发 4 项提交，无需等待逐项完成。 */
     storyboards?: {
       /** 本项固定重放键；不得重复。 */
       idempotency_key: string;
@@ -785,7 +800,7 @@ interface ToolArgsMap {
     body_path?: string;
     /** generate 不带预览时可省略；提交须原样使用预览返回的 idempotencyKey（指纹），旧操作对账使用原 key。写方法必须提供 idempotency_key（批量方法在每个项目里提供）：同一请求的同一个 key 不会重复发送，重复调用会返回既有记录（replayed=true）；不同请求不能复用 key。超时或结果未知时不要换 key 重试——先用同一个 key 再调一次。 */
     idempotency_key?: string;
-    /** audio_preview 必填：完整新提示词，保留原图片素材标记及其顺序；音频标签不能为空，同一 key 的重复标签须一致，首次出现顺序与 audio_references 一致。 */
+    /** audio_preview 修改时提供完整提示词；只核对原卡声线时省略或照原样传入。保留原图片标记及顺序；音频标签不能为空，同一 key 的重复标签须一致，首次出现顺序与 audio_references 一致。 */
     prompt?: string;
     /** audio_preview 必填：最终完整、有序的音频引用列表；每项须有非空 fileName 或 materialName；[] 明确移除全部声音引用，保留原图片。 */
     audio_references?: {
@@ -804,11 +819,13 @@ interface ToolArgsMap {
       audio_asset_id?: number;
       /** 可选本地稳定角色 ID；提供后须与当前项目该角色声线的资产 ID、URL 精确一致，不发送给视频提供方。 */
       character_id?: string;
-      /** 同角色的明确人生时期 ID，如 child/adult；角色有分期声线时必须提供，不能回退或混用。须同时提供 character_id。 */
+      /** 同角色的明确时期，须同时提供 character_id。原卡已绑定且只核对原声时可省略：工具从两列现有引用和正式样本回读唯一时期，不会返回应用键。不能按名字猜，不让用户手填内部 ID。 */
       voice_period_id?: string;
     }[];
     /** audio_apply 必填：已检查的 audio_preview fingerprint；idempotency_key 必须相同。 */
     expected_fingerprint?: string;
+    /** 改卡预览默认完整；长提示词可选去重，见同卡 after.prompt。 */
+    compact_preview?: boolean;
     /** edit_preview 必填：仅修改提供的字段，其余原样保留；duration 是所选模型实际请求的整数秒。 */
     changes?: {
       /** 新的完整包提示词；已有素材按所在镜头内联引用，不以顶部素材清单代替；素材标记或首次出现顺序改变后须重新选源。 */
@@ -2410,6 +2427,23 @@ interface ToolOutputMap {
   drama_render: {
     /** 产生本结果的操作。 */
     method: "prepare" | "render" | "verify" | "subtitles" | "audio_preview" | "subtitle_overlay" | "speech_coverage" | "subtitle_layout" | "stage_delivery";
+    /** 本集准备版逐镜技术核对；优先项与低风险抽样分别统计。未核含排队项，抽帧不是听校、内容验收或付费依据。 */
+    source_sampling?: {
+      technical: number;
+      priority: number;
+      /** 是否核对了同版分包和原稿中的说话人。 */
+      speaker_map: boolean;
+      /** 首现、交替或音频引用变化的准备镜号。 */
+      speaker_shots: number[];
+      /** 同源字幕对齐或声文候选差异能定位到的准备镜号，不代表听验。 */
+      signal_shots: number[];
+      selected: number;
+      sampled: number;
+      inspected: number;
+      pending: number;
+      unchecked: number;
+      findings: number[];
+    };
     /** 单集归档候选及同集草稿。candidate 表示技术检查和来源核对通过，内容验收仍待确认。 */
     delivery_package?: {
       status: "candidate";
@@ -2431,6 +2465,16 @@ interface ToolOutputMap {
       preview_paths: string[];
       stderr_paths: string[];
     };
+    /** 字幕对齐复查提示，按本集秒数定位。非听审、声线认定或重做指令。 */
+    speech_observations?: ({
+      shot: number;
+      line?: number;
+      kind: "unplanned_words" | "extra_words" | "missing_words" | "word_difference" | "unverified";
+      timing: "word" | "line_window" | "shot_window";
+      start_seconds: number;
+      end_seconds: number;
+      next: string;
+    })[];
     speech_coverage?: {
       schema_version: 1;
       assessment: "asr_candidate_comparison";
@@ -2953,6 +2997,7 @@ interface ToolOutputMap {
       };
     };
     activation: "armed" | "disarmed";
+    next_work?: string;
     wait?: {
       reason: string;
       message: string;
@@ -3434,6 +3479,8 @@ interface ToolOutputMap {
   jubian_project: Record<string, JsonValue>;
   jubian_snatch: Record<string, JsonValue>;
   jubian_storyboard: {
+    /** 仅说明当前会话能否作为提交主体，不代表预算或订单已通过。returned_to_parent 仅已回传原预览指针，workspace_required 需回原工作区，均未发单。 */
+    can_submit_here?: boolean;
     /** 本次仅免费去字幕请求已核实零价，或原 key 已有已核实的零价凭据；完成状态须另行回读。 */
     verified_free?: true;
     existing_video_sources?: {

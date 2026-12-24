@@ -301,6 +301,26 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
                                               'text': '价格 3.14 好'}])
         self.assertEqual(aa.parse_subtitles(stage / 'subtitles-product.srt'), plan['subtitles'])
 
+    def test_render_text_policy_keeps_a_three_digit_episode_and_project_style(self):
+        self.request['episode'] = 111
+        timeline = json.loads(self.timeline.read_text(encoding='utf-8'))
+        timeline['delivery']['draft_style'] = {'subtitle': {'font_size_ui': 17, 'transform_y': 0.42}}
+        self.timeline.write_text(json.dumps(timeline), encoding='utf-8')
+        original = '1\n00:00:00.123 --> 00:00:00,789\n' + r'1,200.50元\N“优惠99.9%！”' + '\n'
+        self.srt.write_text(original, encoding='utf-8')
+        with patch.dict(aa.os.environ, {'MUSE_FORCE_SUBTITLE_VISUAL': '0', 'MUSE_NORMALIZE_SUBTITLE_TEXT': '0'}):
+            original_plan, _ = self.plan()
+        with patch.dict(aa.os.environ, {'MUSE_FORCE_SUBTITLE_VISUAL': '0', 'MUSE_NORMALIZE_SUBTITLE_TEXT': '1'}):
+            plan, stage = self.plan()
+        self.assertEqual(plan['name'], 'AA-EP111')
+        self.assertEqual(plan['draft_style'], original_plan['draft_style'])
+        self.assertEqual(plan['subtitles'], [
+            {'start_us': 123_000, 'end_us': 789_000, 'text': '1,200.50元 优惠99.9%'},
+        ])
+        self.assertEqual(aa.parse_subtitles(stage / 'subtitles-product.srt'), plan['subtitles'])
+        self.assertEqual((stage / 'subtitles.srt').read_bytes(), self.srt.read_bytes())
+        self.assertEqual(self.srt.read_text(encoding='utf-8'), original)
+
     def test_font_request_is_preserved_but_native_success_cannot_claim_font_support(self):
         document = json.loads(self.timeline.read_text())
         document['delivery']['draft_style'] = {'subtitle': {'font_family': 'Zhuque Fangsong'}}
@@ -940,12 +960,35 @@ Get-CliSha256 $env:MUSE_HASH_INPUT
         self.assertEqual(measured['duration_us'], 1_020_000)
         self.assertEqual(measured['video_duration_us'], 1_000_000)
 
+    def test_blank_subtitles_explain_same_source_recovery_before_staging(self):
+        for blank in ('', '\ufeff \r\n\t'):
+            with self.subTest(blank=blank), patch.object(aa, 'probe') as probe:
+                self.srt.write_bytes(blank.encode('utf-8'))
+                with self.assertRaises(ValueError) as failure:
+                    self.plan()
+                message = str(failure.exception)
+                for field in ('subtitle_srt', 'render_preview.subtitle.path', 'drama_render method=subtitles',
+                              'shots', 'lines', 'alignment', 'written', 'resolved_srt', 'decision_report'):
+                    self.assertIn(field, message)
+                self.assertIn('为空', message)
+                probe.assert_not_called()
+                self.assertFalse((self.project / 'editing/draft-materials').exists())
+                self.assertEqual(self.srt.read_bytes(), blank.encode('utf-8'))
+
     def test_srt_keeps_numeric_dialogue_and_does_not_interpolate_times(self):
         self.srt.write_text('1\n00:00:00,111 --> 00:00:00,555\n123\n\n'
                             '2\n00:00:00,600 --> 00:00:01,789\n答案是\n42\n', encoding='utf-8-sig')
         self.assertEqual(aa.parse_subtitles(self.srt), [
             {'start_us': 111000, 'end_us': 555000, 'text': '123'},
             {'start_us': 600000, 'end_us': 1789000, 'text': '答案是\n42'}])
+
+    def test_native_srt_rejects_short_fractions_and_nonpositive_cue_length(self):
+        for timing in ('00:00:00,1 --> 00:00:01,000', '00:00:01,100 --> 00:00:01.100',
+                       '00:00:01,200 --> 00:00:01,100'):
+            with self.subTest(timing=timing):
+                self.srt.write_text(f'1\n{timing}\n甲\n', encoding='utf-8')
+                with self.assertRaises(ValueError):
+                    aa.parse_subtitles(self.srt)
 
     def test_uri_decoding_preserves_unicode_spaces_and_drive_prefix(self):
         self.assertEqual(aa.native_source_path('local:///C:/dir%20one/%E5%8E%9F%E7%89%87.mp4'), Path('C:/dir one/原片.mp4'))

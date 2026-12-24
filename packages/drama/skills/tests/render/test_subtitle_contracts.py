@@ -241,7 +241,7 @@ class BothConsumersTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             srt, ass, output = (Path(directory) / name for name in ('in.srt', 'out.ass', 'out.srt'))
             srt.write_text(source, encoding='utf-8')
-            with patch.dict('os.environ', {'MUSE_FORCE_SUBTITLE_VISUAL': '1',
+            with patch.dict('os.environ', {'MUSE_FORCE_SUBTITLE_VISUAL': '0',
                                           'MUSE_NORMALIZE_SUBTITLE_TEXT': '1'}):
                 cues = draft.normalize_srt(srt, output)
                 render.write_ass(srt, ass, add_watermark=False)

@@ -18,12 +18,14 @@ describe('canonical prepared preview reads', () => {
     await mkdir(path)
     await expect(readPreparedJson(root, key, path, 'storyboard-edit')).rejects.toThrow('regular file')
   })
-  it.each(['missing', 'invalid JSON'])('reports an unreadable canonical preview: %s', async (reason) => {
+  it.each(['missing', 'invalid JSON', 'NUL'])('reports an unreadable canonical preview: %s', async (reason) => {
     const path = join(root, 'video_tasks', `${key}.storyboard-edit.prepared.json`)
     if (reason === 'invalid JSON') await writeFile(path, '{')
-    await expect(readPreparedJson(root, key, path, 'storyboard-edit')).rejects.toMatchObject({
-      code: 'CONTRACT_CHANGED', detail: 'Cannot read canonical prepared preview',
-    })
+    if (reason === 'NUL') await writeFile(path, '{"secret":"\0"}')
+    const error = await readPreparedJson(root, key, path, 'storyboard-edit').catch((failure: unknown) => failure)
+    expect(error).toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(String(error)).toContain('Cannot read canonical prepared preview: local storyboard-edit.prepared.json')
+    if (reason === 'NUL') expect(String(error)).toContain('NUL; byte_offset=11')
   })
 
   it('reads the canonical operation and refuses another path or key', async () => {

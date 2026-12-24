@@ -51,6 +51,105 @@ def put_json(path, data):
     put(path, json.dumps(data, ensure_ascii=False))
 
 
+class AnonymousVoicePreflightTests(unittest.TestCase):
+    def check_line(self, source, shot, cast="", mode="vo"):
+        from episode_coverage import speech_preflight
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            put(root / "episodes/01.txt", "第01集\n" + cast + "\n" + source)
+            put(root / "shots.md", f"【镜头1】\n发声类型：{mode}\n台词：{shot}")
+            return speech_preflight(root, "01", "shots.md")
+
+    def test_anonymous_voice_keeps_pending_without_binding_cast(self):
+        for cast in ("", "人物：小林", "人物：小林（画外）、小周（画外）", "人物：小林（画外）、小周"):
+            for line in ("VO：慢一点。", "画外音（轻声）：慢一点。", "VO（轻声）：慢一点。",
+                         "VO(轻声)：慢一点。", "画外音(轻声)：慢一点。", "画外音：慢一点。",
+                         "画外音（低沉冷淡）：慢一点。"):
+                result = self.check_line(line, line, cast)
+                self.assertEqual(result["status"], "pending")
+                self.assertEqual(result["changes"], [])
+                self.assertEqual(result["source_speech"], [])
+                self.assertTrue(any(entry["text"] == line for entry in result["pending"]))
+                self.assertFalse(result["coverage_acceptance"])
+
+    def test_anonymous_voice_cannot_cover_wrong_text_identity_or_type(self):
+        for shot, mode in (("小林：慢一点。", "vo"), ("VO：快一点。", "vo"),
+                           ("VO：慢一点。", "dialogue"), ("VO：慢一点。", "os")):
+            self.assertEqual(self.check_line("VO：慢一点。", shot, "人物：小林", mode)["status"], "failed")
+
+    def test_identity_and_nonperformance_notes_do_not_become_anonymous(self):
+        for note in ("小周", "陌生人", "电话里", "老年", "OS", "门外", "轻声、小周", "待核", "轻声"):
+            for label in ("VO", "画外音"):
+                line = f"{label}（{note}）：慢一点。"
+                result = self.check_line(line, line, "人物：小林、小周、轻声")
+                if label == "画外音" and note == "OS":
+                    self.assertEqual(result["status"], "pending")
+                    self.assertEqual(result["source_speech"][0]["kind"], "os")
+                else:
+                    self.assertEqual(result["status"], "failed", line)
+                self.assertFalse(any("未署名" in entry["reason"] for entry in result["pending"]))
+
+    def test_reordered_or_reassigned_voice_is_rejected(self):
+        source = "画外音：停。\nVO(轻声)：走。"
+        for first, second in (("VO(轻声)：走。", "画外音：停。"), ("画外音：停。", "小周：走。"),
+                              ("画外音：停。", "VO(轻声)：走快。")):
+            shots = first + "\n【镜头2】\n发声类型：vo\n台词：" + second
+            self.assertEqual(self.check_line(source, shots, "人物：小林、小周")["status"], "failed")
+        self.assertEqual(self.check_line("画外音：停。", "画外音：停。", mode="dialogue")["status"], "failed")
+
+    def test_named_phone_and_silent_cast_are_not_interchangeable(self):
+        cast = "人物：小林、小周"
+        self.assertEqual(self.check_line("小林 VO（电话里）：到了。", "小林（电话里）：到了。",
+                                         cast)["changes"], [])
+        self.assertEqual(self.check_line("小林 VO：到了。", "小周：到了。", cast)["status"], "failed")
+        self.assertEqual(self.check_line("小林 VO：到了。", "VO：到了。", cast)["status"], "failed")
+
+    def test_missing_voice_and_conflicting_cues_are_not_accepted(self):
+        result = self.check_line("VO：先等。\n小林 VO：到了。", "小林：到了。", "人物：小林")
+        self.assertEqual(result["status"], "failed")
+        self.assertEqual(result["changes"][0]["kind"], "delete")
+        line = "画外音（假扮小林）：到了。"
+        self.assertEqual(self.check_line(line, line)["status"], "failed")
+
+
+    def test_named_offscreen_keeps_explicit_source_identity(self):
+        cast = "人物：甲方、乙方"
+        source = "甲方 VO：明天见。"
+        self.assertEqual(self.check_line(source, "甲方（画外）：明天见。", cast)["status"], "passed")
+        for wrong_source in ("甲方 OS：明天见。", "甲方：明天见。", "乙方 VO：明天见。"):
+            self.assertEqual(self.check_line(wrong_source, "甲方（画外）：明天见。", cast)["status"], "failed")
+        for shot, mode in (("乙方（画外）：明天见。", "vo"), ("甲方（画外）：明天见。", "dialogue"),
+                           ("甲方（画外）：明天见。", "os"), ("甲方（画外）：后天见。", "vo")):
+            self.assertEqual(self.check_line(source, shot, cast, mode)["status"], "failed")
+
+    def test_unlisted_labels_are_compared_literally_and_never_resolved(self):
+        cast = "人物：林小北、乙方"
+        line = "小北（指向窗外）：看。"
+        result = self.check_line(line, line, cast, "dialogue")
+        self.assertEqual(result["status"], "pending")
+        self.assertFalse(result["source_speech"])
+        self.assertFalse(result["changes"])
+        for wrong in ("林小北：看。", "小北：看。", "小北（指向窗外）：停。", "乙方：看。"):
+            self.assertEqual(self.check_line(line, wrong, cast, "dialogue")["status"], "failed")
+        self.assertEqual(self.check_line(line, line, cast)["status"], "failed")
+
+    def test_mixed_delimiter_requires_review_and_matching_declared_identity(self):
+        source = "林远（侧身回答)：请进。"
+        for name, status in (("林远", "pending"), ("林近", "failed")):
+            result = self.check_line(source, name + "：请进。", "人物：林远、林近", "dialogue")
+            self.assertEqual(result["status"], status)
+
+    def test_unlisted_order_omission_and_ambiguity(self):
+        first, second = "阿东（回头）：到。", "阿西（点头）：好。"
+        source = first + "\n" + second
+        split = "\n【镜头2】\n发声类型：dialogue\n台词："
+        for shots, expected in ((first + split + second, "pending"), (first, "failed"),
+                                (second + split + first, "failed"), (first + split + first, "failed")):
+            self.assertEqual(self.check_line(source, shots, "人物：小林", "dialogue")["status"], expected)
+        ambiguous = "阿东、阿西（回头）：到。"
+        self.assertEqual(self.check_line(ambiguous, "阿东：到。", "人物：小林", "dialogue")["status"], "failed")
+
+
 class CoverageTests(unittest.TestCase):
     def test_panel_block_requires_adjacent_visual_context(self):
         source = "人物：小林、系统001\n【积分结算完成：8000积分已到账】\n\n【选项一：离开当前世界】\n▲光幕悬在半空。\n小林：我看见了。"
@@ -220,7 +319,8 @@ class CoverageTests(unittest.TestCase):
         self.assertEqual(run("accept", "03")["accept_status"], "passed")
         self.assertEqual(run("gate", "03")["status"], "passed")
         self.assertEqual((self.root / "episodes/03.txt").read_bytes(), original)
-        self.assertEqual(json.loads((self.root / "shots_and_matches/ep03-coverage-acceptance.json").read_text())["source_sha256"], sha(source))
+        receipt = self.root / "shots_and_matches/ep03-coverage-acceptance.json"
+        self.assertEqual(json.loads(receipt.read_text(encoding="utf-8"))["source_sha256"], sha(source))
 
     def test_skill_package_includes_coverage_gate(self):
         package = Path(__file__).resolve().parents[2] / "package.json"

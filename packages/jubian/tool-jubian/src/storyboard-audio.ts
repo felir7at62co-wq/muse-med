@@ -1,6 +1,8 @@
 /** Frozen, free audio-reference updates on existing storyboard cards with verified readback. */
-import { join } from 'node:path'
-import { open, readFile, unlink } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
+import { isAbsolute, join, relative, resolve, sep } from 'node:path'
+import { open, readFile, realpath, stat, unlink } from 'node:fs/promises'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import type { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { normalizedPrompt, referenceAudioUrls, stableJson, stableSha256, storyboardMaterials, validateAudioMaterial } from '@deepseek-ai/dsh-jubian-api'
@@ -10,7 +12,8 @@ import { bodyHash, need, requireKey, writeUnderLedger } from './write.ts'
 import { assertAudioNotHeld, sameAudioSource } from './audio-source.ts'
 import { getAudioAsset } from './audio-asset-read.ts'
 import { assertNoAudioDeletion } from './audio-operation-lock.ts'
-import { corroborateAudioMetadata } from './audio-readback.ts'
+import { corroborateAudioMetadata, referenceAudioWarnings } from './audio-readback.ts'
+import { hasPromptSpeech, speakingVoices } from './video-voice-continuity.ts'
 
 type Row = Record<string, unknown>
 const BOARD_FIELDS = ['id', 'scriptId', 'episodeId', 'episodeCount', 'scriptName', 'storyboardName', 'sortOrder'] as const
@@ -26,7 +29,7 @@ export interface StoryboardAudioArgs {
   script_id?: number
   /** Existing remote storyboard ID; no card is created. */
   storyboard_id?: number
-  /** Ordered audio rows; shared or adopted phased voices require explicit local identities. [] removes all audio. */
+  /** Ordered audio rows; already adopted voices may be inspected without a period. [] removes all audio. */
   audio_references?: Row[]
   /** Complete updated prompt retaining the original image markers and their order. */
   prompt?: string
@@ -112,13 +115,21 @@ function readbackSnapshot(board: Row, expected: Row): Row {
   return result
 }
 async function verifyBindings(client: JubianClient, scriptId: number, bindings: AudioBinding[],
-  warnings: Set<string>, previewAudio?: Row[]): Promise<void> {
+  warnings: Set<string>, preview?: { audio: Row[]; prompt: string }): Promise<void> {
   for (const binding of bindings) {
     const asset = await getAudioAsset(client, scriptId, binding.asset_id)
     if (asset === null || !sameAudioSource(asset.url, binding.url)) refuse('Audio asset is missing or its URL differs from the reviewed reference')
+    const material = preview?.audio.find(row => row.materialKey === binding.material_key)
+    if (preview && material && material.fileName === undefined) {
+      const label = markers(preview.prompt).find(marker => marker.key === binding.material_key)?.name
+      if (!label || label.trim() !== label || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(label)
+        || asset.liveness !== 'active' || asset.url !== binding.url || asset.name !== label || asset.character_id !== undefined) {
+        invalid('New audio references require a nonempty fileName or materialName')
+      }
+      material.fileName = label
+    }
     if (asset.url !== binding.url) {
       warnings.add('音频链接签名已更新，已核对同项目音频 ID、资源路径及内容参数。')
-      const material = previewAudio?.find(row => row.materialKey === binding.material_key)
       if (material && asset.url !== null) {
         binding.url = asset.url
         material.materialUrl = asset.url
@@ -206,7 +217,7 @@ async function verifyVoiceIdentities(root: string, scriptId: number, bindings: A
     }
   }
 }
-async function audioReferences(client: JubianClient, root: string, scriptId: number, input: Row[]): Promise<{
+async function audioReferences(client: JubianClient, root: string, scriptId: number, input: Row[], prompt?: string): Promise<{
   audio: Row[]
   bindings: AudioBinding[]
   warnings: Set<string>
@@ -217,9 +228,11 @@ async function audioReferences(client: JubianClient, root: string, scriptId: num
   const bindings: AudioBinding[] = []
   const audio = input.map((row) => {
     const { audio_asset_id: assetId, character_id: characterId, voice_period_id: periodId, ...material } = row
-    material.fileName = typeof material.fileName === 'string' && material.fileName.trim() ? material.fileName
-      : typeof material.materialName === 'string' && material.materialName.trim() ? material.materialName
-        : invalid('New audio references require a nonempty fileName or materialName')
+    if (assetId === undefined || material.fileName !== undefined || material.materialName !== undefined) {
+      material.fileName = typeof material.fileName === 'string' && material.fileName.trim() ? material.fileName
+        : typeof material.materialName === 'string' && material.materialName.trim() ? material.materialName
+          : invalid('New audio references require a nonempty fileName or materialName')
+    }
     if (characterId !== undefined || periodId !== undefined) {
       identityText(characterId, 'character_id')
       if (assetId === undefined) invalid('Character voice references require audio_asset_id')
@@ -235,7 +248,7 @@ async function audioReferences(client: JubianClient, root: string, scriptId: num
   for (const binding of bindings) {
     if (binding.character_id !== undefined) profiles.set(binding, await readVoiceProfile(root, scriptId, binding))
   }
-  await verifyBindings(client, scriptId, bindings, warnings, audio)
+  await verifyBindings(client, scriptId, bindings, warnings, prompt === undefined ? undefined : { audio, prompt })
   for (const [binding, profile] of profiles) {
     if (profile.reference_audio !== binding.url) warnings.add('角色时期的参考音频与当前 URL 仅签名不同，已核对同一资产。')
     binding.voice_profile_fingerprint = voiceFingerprint(profile, binding)
@@ -261,6 +274,152 @@ async function readBoard(client: JubianClient, scriptId: number, storyboardId: n
   if (positiveInteger(board.id) !== storyboardId || positiveInteger(board.scriptId) !== scriptId) refuse('Storyboard identity mismatch')
   return board
 }
+
+function voiceFactConflict(reason: string): never {
+  return refuse(`只读声线核对未通过：${reason}。未保存分镜；只核对当前卡的声线和实际使用时期，不需要手填内部 ID`)
+}
+
+async function projectEvidenceFile(root: string, file: string): Promise<string> {
+  const path = await realpath(resolve(root, file)).catch(() => voiceFactConflict('项目内的原样本记录或原文件已不存在'))
+  const local = relative(root, path)
+  if (!local || local === '..' || local.startsWith('..' + sep) || isAbsolute(local)) {
+    voiceFactConflict('原样本不在同一项目')
+  }
+  if (!(await stat(path).catch(() => voiceFactConflict('无法读取项目内的原样本文件'))).isFile()) {
+    voiceFactConflict('原样本来源不是项目内的普通文件')
+  }
+  return path
+}
+
+async function verifyApprovedSample(root: string, scriptId: number, characterId: string, profile: Row) {
+  const path = await projectEvidenceFile(root, 'audio/voice-references/manifest.json')
+  const read = () => readFile(path, 'utf8').catch(() => voiceFactConflict('无法读取项目的正式样本记录'))
+  const before = await read()
+  let raw: unknown
+  try { raw = JSON.parse(before.replace(/^\uFEFF/u, '')) }
+  catch { return voiceFactConflict('正式样本记录无效') }
+  const manifest = object(raw)
+  if (manifest.script_id !== undefined && manifest.script_id !== scriptId) voiceFactConflict('样本记录属于另一项目')
+  if (!Array.isArray(manifest.samples)) voiceFactConflict('正式样本清单不可核实')
+  const candidates = materials(manifest.samples).filter(row => row.asset_id === profile.reference_audio_asset_id
+    || sameAudioSource(row.url, profile.reference_audio))
+  const [sample, duplicate] = candidates
+  if (!sample || duplicate || sample.status !== 'approved'
+    || sample.script_id !== undefined && sample.script_id !== scriptId || sample.character_id !== characterId
+    || sample.voice_period_id !== profile.voice_period_id || sample.asset_id !== profile.reference_audio_asset_id
+    || sample.url !== profile.reference_audio || sample.duration_seconds !== profile.reference_audio_duration_seconds
+    || typeof sample.sha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(sample.sha256) || sample.sha256 !== profile.reference_audio_sha256) {
+    voiceFactConflict('原卡时期、正式采用样本或音频版本不一致，或仍有多个候选')
+  }
+  if (typeof sample.source_path !== 'string' || !sample.source_path.trim()
+    || typeof sample.source_sha256 !== 'string' || !/^[a-f0-9]{64}$/iu.test(sample.source_sha256)
+    || typeof sample.start_seconds !== 'number' || !Number.isFinite(sample.start_seconds) || sample.start_seconds < 0) {
+    voiceFactConflict('正式样本缺少原录音来源或裁切位置')
+  }
+  const sourcePath = sample.source_path
+  const digest = sample.source_sha256.toLowerCase()
+  const source = await projectEvidenceFile(root, sourcePath)
+  return async () => {
+    const hash = createHash('sha256')
+    try {
+      for await (const bytes of createReadStream(source) as AsyncIterable<Buffer>) hash.update(bytes)
+    } catch { return voiceFactConflict('无法核对原样本的来源文件') }
+    if (hash.digest('hex') !== digest) voiceFactConflict('原样本来源已变化')
+    if (await projectEvidenceFile(root, 'audio/voice-references/manifest.json') !== path || await read() !== before
+      || await projectEvidenceFile(root, sourcePath) !== source) voiceFactConflict('原样本记录在核对时有变更')
+  }
+}
+
+function exactVoiceProfile(characters: Row[], selected: Row, assetId: number, url: string): Row {
+  const candidates = characters.flatMap((character) => {
+    const phases = character.voice_profiles === undefined ? [] : materials(character.voice_profiles)
+    const profiles = phases.length || character.voice_profile === undefined
+      ? phases : [localObject(character.voice_profile, 'voice_profile')]
+    return profiles.filter(profile => profile.reference_audio_asset_id === assetId || sameAudioSource(profile.reference_audio, url))
+      .map(profile => ({ character, profile }))
+  })
+  const [candidate, duplicate] = candidates
+  if (!candidate || duplicate || candidate.character !== selected || candidate.profile.reference_audio_asset_id !== assetId
+    || candidate.profile.reference_audio !== url) voiceFactConflict('音频无法唯一对应到当前角色已采用的时期')
+  const period = identityText(candidate.profile.voice_period_id, 'voice_period_id')
+  if (materials(selected.voice_profiles).filter(profile => profile.voice_period_id === period).length !== 1) {
+    voiceFactConflict('角色配置中有多个相同的时期')
+  }
+  return candidate.profile
+}
+
+function assertSingleVoiceCue(board: Row, config: Row, prompt: string, characters: Row[], character: Row, period: string) {
+  const keys = new Set([`character:${String(character.character_id)}/${period}`])
+  const face = String(character.asset_id)
+  if (/^[1-9]\d*$/u.test(face)) keys.add(`asset:${face}/${period}`)
+  const cues = (value: string) => speakingVoices({
+    payload: { ...board, modelConfig: JSON.stringify({ ...config, prompt: value }) },
+  }, characters)
+  const speakers = cues(prompt)
+  if (speakers.length > 1 || speakers.some(speaker => speaker.status !== 'bound' || !keys.has(speaker.slot))
+    || prompt.split(/\r?\n/u).some(line => hasPromptSpeech(line) && !cues(line).length)) {
+    voiceFactConflict('本卡有多个说话人或未核实的对白角色；请确认该段对白由哪个角色、哪个时期发声')
+  }
+}
+
+async function existingVoiceFacts(client: JubianClient, root: string, scriptId: number, board: Row,
+  request: Row[], revisedPrompt?: string): Promise<Row | undefined> {
+  const [input, extra] = request
+  if (!input || extra || input.character_id === undefined || input.audio_asset_id === undefined
+    || input.voice_period_id !== undefined) return
+  const config = configOf(board)
+  const saved = storyboardMaterials(board).materials.filter(row => row.materialType === 'audio')
+  if (!saved.length) return
+  const characters = await projectCharacters(root, scriptId, false)
+  const [character, duplicate] = characters.filter(row => row.character_id === input.character_id)
+  if (!character || duplicate || !Array.isArray(character.voice_profiles) || !character.voice_profiles.length) return
+  const characterId = identityText(input.character_id, 'character_id')
+  const assetId = positiveInteger(input.audio_asset_id)
+  const url = String(input.materialUrl)
+  const liveUrl = URL.parse(url)
+  if (!liveUrl || liveUrl.protocol !== 'https:' || liveUrl.username || liveUrl.password || liveUrl.hash
+    || [...liveUrl.searchParams.keys()].some(key => /expires|signature|token|^x-amz-|^x-oss-/iu.test(key))) {
+    voiceFactConflict('音频地址不是可核实的固定来源，或使用了有时效的签名链接')
+  }
+  validateAudioMaterial(input)
+  assertAudioNotHeld(url)
+  const model = materials(config.materialList).filter(row => row.materialType === 'audio')
+  const [savedVoice] = saved
+  const [modelVoice] = model
+  if (saved.length !== 1 || model.length !== 1 || !savedVoice || !modelVoice
+    || [savedVoice, modelVoice].some(row => row.materialKey !== input.materialKey || row.materialUrl !== url
+      || row.materialAssetId !== assetId && row.materialAssetId !== String(assetId) || row.sortOrder !== input.sortOrder)) {
+    voiceFactConflict('当前卡的分镜引用和模型引用不是同一条已绑定音频')
+  }
+  if (typeof config.prompt !== 'string' || revisedPrompt !== undefined && revisedPrompt !== config.prompt) {
+    voiceFactConflict('本次对白或场次有改动，不能沿用原卡已有时期')
+  }
+  const profile = exactVoiceProfile(characters, character, assetId, url)
+  const period = identityText(profile.voice_period_id, 'voice_period_id')
+  const duration = profile.reference_audio_duration_seconds
+  if (typeof duration !== 'number' || !Number.isFinite(duration) || duration <= 0 || duration > 15
+    || savedVoice.audioDuration !== duration || modelVoice.audioDuration !== duration
+    || input.audioDuration !== undefined && input.audioDuration !== duration) voiceFactConflict('已采用音频的来源时长不一致')
+  assertSingleVoiceCue(board, config, config.prompt, characters, character, period)
+  const canonicalRoot = await realpath(root)
+  await assertNoAudioDeletion(canonicalRoot)
+  const recheckSample = await verifyApprovedSample(canonicalRoot, scriptId, characterId, profile)
+  const asset = await getAudioAsset(client, scriptId, assetId)
+  if (asset?.liveness !== 'active' || asset.url !== url || asset.character_id !== characterId
+    || asset.voice_period_id !== period) voiceFactConflict('平台音频不是当前项目中仍有效且时期一致的原资产')
+  const current = await readBoard(client, scriptId, positiveInteger(board.id))
+  await recheckSample()
+  if (stableSha256(snapshot(current)) !== stableSha256(snapshot(board))
+    || stableSha256(await projectCharacters(canonicalRoot, scriptId, true)) !== stableSha256(characters)) {
+    voiceFactConflict('核对期间原卡或项目角色配置有变更')
+  }
+  await assertNoAudioDeletion(canonicalRoot)
+  return { status: 'existing_voice_verified', read_only: true, paid_requests: 0, remote_writes: 0, local_writes: 0,
+    script_id: scriptId, storyboard_id: board.id,
+    voice_reference: { audio_asset_id: assetId, character_id: characterId, voice_period_id: period, material_key: input.materialKey },
+    next: '此卡的现有参考声线已核实，无需重新绑定。此结果不是试听确认，也不能应用或付费。' }
+}
+
 function payload(board: Row, audio: Row[], bindings: AudioBinding[], prompt: string): Row {
   referenceAudioUrls(audio)
   for (const row of audio) {
@@ -356,7 +515,9 @@ function parsePlan(value: unknown): AudioPlan {
   if (raw.fingerprint !== result.fingerprint || stableJson(raw) !== stableJson(result)) refuse('Audio preview fingerprint mismatch')
   return result
 }
-async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean, outcome: string): Promise<Row> {
+async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean, outcome: string,
+  warnings?: Set<string>): Promise<Row> {
+  const notices = warnings?.size ? { warnings: [...warnings] } : {}
   try {
     const live = await readBoard(client, plan.script_id, plan.storyboard_id)
     const saved = readbackSnapshot(live, plan.after_snapshot)
@@ -365,10 +526,11 @@ async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean
     const verified = mismatched.length === 0
     return { status: verified ? 'applied' : 'readback_mismatch', replayed, outcome,
       storyboard_id: plan.storyboard_id, verified_readback: verified, mismatched_fields: mismatched, paid_requests: 0,
+      ...(verified ? referenceAudioWarnings(object(saved.modelConfig), plan.audio_references, warnings) : notices),
       next: verified ? 'Saved audio references are verified; generated character voices still require listening review.'
         : 'Audio binding is not verified. Read the mismatched fields on the current card and reconcile with the original preview and key. Do not claim completion or resend with a new key.' }
   } catch (error) {
-    return { status: 'unknown', replayed, outcome, storyboard_id: plan.storyboard_id,
+    return { status: 'unknown', replayed, outcome, storyboard_id: plan.storyboard_id, ...notices,
       verified_readback: false, paid_requests: 0, error: error instanceof JubianError ? error.code : 'READBACK_FAILED',
       next: 'Audio binding is not verified. Reconcile with the original preview and key; do not claim completion or resend with a new key.' }
   }
@@ -400,6 +562,8 @@ async function readback(client: JubianClient, plan: AudioPlan, replayed: boolean
  * audio-library asset has changed. Unphased legacy and unrelated URL-only references remain supported
  * without a fabricated asset ID. A URL without an asset ID or local adopted profile does not
  * establish a remote shared identity.
+ * A preview may report the verified period of one unchanged adopted reference without writing
+ * a preview file or returning an apply key. This does not establish a spoken-audio review.
  * @param client - Current-card reads and the single free isGenerate=0 PUT transport.
  * @param ledger - Durable write claims preventing repeated saves under one reviewed key.
  * @param args - Bound card, final audio list and prompt for preview, or frozen preview fields for apply.
@@ -412,14 +576,19 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
   const binding = await validateProjectBinding(need(args.project_dir, 'project_dir'), scriptId)
   if (args.method === 'audio_preview') {
     const board = await readBoard(client, scriptId, storyboardId)
+    const request = need(args.audio_references, 'audio_references')
+    const voiceFacts = await existingVoiceFacts(client, binding.project_root, scriptId, board, request, args.prompt)
+    if (voiceFacts) return voiceFacts
+    if (args.prompt === undefined && request.length > 0) invalid('jubian_storyboard audio_preview requires prompt')
     const { audio, bindings, warnings } = await audioReferences(client, binding.project_root, scriptId,
-      structuredClone(need(args.audio_references, 'audio_references')))
+      structuredClone(request), args.prompt)
     const config = configOf(board)
     const prompt = args.prompt ?? (typeof config.prompt === 'string' ? config.prompt : invalid('Missing storyboard prompt'))
     const plan = planOf(board, audio, bindings, prompt)
     const path = join(binding.project_root, 'video_tasks', `${plan.fingerprint}.storyboard-audio.prepared.json`)
     await atomicWriteJson(path, plan)
-    return { ...plan, ...(warnings.size ? { warnings: [...warnings] } : {}), status: 'ready', before: storyboardMaterials(board).materials.filter(row => row.materialType === 'audio'),
+    return { ...plan, ...referenceAudioWarnings(config, audio, warnings), status: 'ready',
+      before: storyboardMaterials(board).materials.filter(row => row.materialType === 'audio'),
       after: audio, changed_fields: ['storyboardMaterialList.audio', 'modelConfig.materialList.audio', 'modelConfig.prompt'],
       preserved_fields: ['image_materials', 'model_selectors', 'duration', 'episode_binding', 'storyboard_identity'],
       preview_path: path, paid_requests: 0 }
@@ -466,7 +635,7 @@ export async function storyboardAudioMethod(client: JubianClient, ledger: Jubian
     } catch (error) {
       if (!send.started) throw error
     }
-    return { ...await readback(client, plan, replayed, outcome), ...(warnings.size ? { warnings: [...warnings] } : {}) }
+    return await readback(client, plan, replayed, outcome, warnings)
   } finally {
     try { await lock.close() } finally { await unlink(lockPath) }
   }

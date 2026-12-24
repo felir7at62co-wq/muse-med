@@ -1,5 +1,5 @@
 /** Native loop regressions for routing authority, receipts and worker isolation. */
-import { mkdtemp, rm, readFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -7,10 +7,11 @@ import { createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { executeModelToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import type { JobId, JobOutcome } from '@deepseek-ai/dsh-jobs'
-import { SessionId } from '@deepseek-ai/dsh-session'
+import { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
 import type { SubagentActivation, SubagentResult } from '@deepseek-ai/dsh-subagent'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { JubianVideoSelection } from '@deepseek-ai/dsh-tool-jubian'
+import { installCoordinatedVideoFence } from '../../../jubian/tool-jubian/src/coordinated-video-control.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { toolCallResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
 import Coordinator, { type Config } from '../src/index.ts'
@@ -140,6 +141,282 @@ describe('routing-only Main Session', () => {
     expect(test.service.list(test.main.id)).toHaveLength(0)
     worker.cancel({ kind: 'user' })
     await worker.whenIdle()
+  })
+
+  it('does not keep an ordinary video assignment alive across a stop during owner verification', async () => {
+    const test = await fixture()
+    const consumed = Promise.withResolvers<undefined>()
+    const keepRunning = Promise.withResolvers<undefined>()
+    test.ctx.on('agent/turn-stopping', async ({ agent }) => {
+      if (agent === test.main) return
+      consumed.resolve(undefined)
+      await keepRunning.promise
+    }, { prepend: true })
+    const task = await test.service.dispatch(test.main, request)
+    const attempt = latest(task)
+    const worker = test.ctx.agents.get(attempt.sessionId)
+    if (!worker) throw new Error('Dispatched worker is missing')
+    const checking = Promise.withResolvers<undefined>()
+    const verified = Promise.withResolvers<boolean>()
+    try {
+      await consumed.promise
+      const target = { scriptId: 11, episode: 2, projectDir: test.root }
+      const checkOwner = vi.fn(async () => {
+        checking.resolve(undefined)
+        return verified.promise
+      })
+      const original = test.service.videoPaymentFence(worker, target, checkOwner)
+      const reached = await Promise.race([
+        original.then(fence => fence.kind),
+        checking.promise.then(() => 'checking'),
+      ])
+      expect(reached).toBe('checking')
+      expect(checkOwner).toHaveBeenCalledWith(test.main.id, attempt.sourceSeq)
+      const stopping = test.service.stop(test.main.id, task.id, attempt.revision)
+      await waitStatus(test, 'stopping')
+      verified.resolve(true)
+      await expect(original).resolves.toEqual({
+        kind: 'blocked', reason: '原主会话的最新停改、分工或费用限制已影响本次制作，按其最新指令核对原单及任务，暂不新增付费。',
+      })
+      await expect(test.service.videoPaymentFence(worker, target, checkOwner)).resolves.toEqual({
+        kind: 'blocked', reason: '原派工已停止、变更或无法核实，不能发新视频订单。',
+      })
+      expect(checkOwner).toHaveBeenCalledTimes(1)
+      keepRunning.resolve(undefined)
+      await stopping
+      const settled = await waitStatus(test, 'stopped')
+      expect(latest(settled)).toMatchObject({ sourceSeq: attempt.sourceSeq, messageId: attempt.messageId, revision: attempt.revision })
+    } finally {
+      verified.resolve(false)
+      keepRunning.resolve(undefined)
+    }
+  })
+
+  it('uses a new native worker decision as its own source instead of reusing the prior assignment identity', async () => {
+    const test = await fixture()
+    const task = await test.service.dispatch(test.main, request)
+    await waitStatus(test, 'needs-report')
+    const worker = test.ctx.agents.get(latest(task).sessionId)
+    if (!worker) throw new Error('Dispatched worker is missing')
+    const target = { scriptId: 11, episode: 2, projectDir: test.root }
+    const checkOwner = vi.fn(async () => true)
+    await expect(test.service.videoPaymentFence(worker, target, checkOwner)).resolves.toMatchObject({ kind: 'blocked' })
+    const input = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '先读这批的实际费用。' }] })
+    worker.followup(input)
+    await worker.whenIdle()
+    await expect(test.service.videoPaymentFence(worker, target, checkOwner)).resolves.toEqual({ kind: 'direct', sourceId: input.id })
+    expect(checkOwner).not.toHaveBeenCalled()
+    expect(latest(test.service.list(test.main.id)[0]!)).toMatchObject({
+      revision: latest(task).revision, sourceSeq: latest(task).sourceSeq, messageId: latest(task).messageId,
+    })
+  })
+
+  it('keeps a scoped owner hold on claimed and committed input without freezing another episode', async () => {
+    const test = await fixture()
+    await test.ctx.plugin({ inject: ['sessionProjections'], apply: installCoordinatedVideoFence })
+    const held = Promise.withResolvers<undefined>()
+    const complete = Promise.withResolvers<undefined>()
+    const claimed = Promise.withResolvers<undefined>()
+    const commit = Promise.withResolvers<undefined>()
+    const input = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '第3集先暂停，其他集照常继续。' }] })
+    test.ctx.on('agent/turn-stopping', async ({ agent }) => {
+      if (agent === test.main) return
+      held.resolve(undefined)
+      await complete.promise
+    })
+    test.ctx.on('agent/pre-step', async ({ agent, messages }, next) => {
+      if (agent === test.main && messages.some(message => message.id === input.id)) {
+        claimed.resolve(undefined)
+        await commit.promise
+      }
+      return next()
+    }, { prepend: true })
+    try {
+      const task = await test.service.dispatch(test.main, request)
+      const attempt = latest(task)
+      const worker = test.ctx.agents.get(attempt.sessionId)
+      if (!worker) throw new Error('Dispatched worker is missing')
+      await held.promise
+      const fence = (episode: number | null) => test.ctx.jubianCoordinatedVideoFence(worker,
+        { scriptId: 11, episode, projectDir: test.root }, new AbortController().signal)
+      const assigned = { kind: 'assigned', identity: JSON.stringify([
+        task.owner, task.id, attempt.revision, attempt.briefId, attempt.messageId,
+      ]) }
+      const blocked = { kind: 'blocked', reason: '原主会话的最新停改、分工或费用限制已影响本次制作，按其最新指令核对原单及任务，暂不新增付费。' }
+      await expect(fence(null)).resolves.toEqual(assigned)
+      test.main.followup(input)
+      await claimed.promise
+      expect(test.main.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === input.id)).toBe(false)
+      await expect(fence(2)).resolves.toEqual(assigned)
+      for (const episode of [3, null]) {
+        await expect(fence(episode)).resolves.toEqual(blocked)
+      }
+      commit.resolve(undefined)
+      await test.main.whenIdle()
+      expect(test.main.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === input.id)).toBe(true)
+      await expect(fence(2)).resolves.toEqual(assigned)
+      await expect(fence(null)).resolves.toEqual(blocked)
+      expect(latest(test.service.list(test.main.id)[0]!)).toMatchObject({ revision: attempt.revision, sourceSeq: attempt.sourceSeq })
+    } finally {
+      commit.resolve(undefined)
+      complete.resolve(undefined)
+    }
+  })
+
+  it('rejects a reserved worker before it consumes the original assignment and forwards nothing to an independent worker', async () => {
+    const test = await fixture()
+    const entered = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    const worker = await test.makeAgent('not-yet-consumed')
+    const independent = await test.makeAgent('independent')
+    test.ctx.on('agent/pre-step', async ({ agent }, next) => {
+      if (agent === worker) {
+        entered.resolve(undefined)
+        await release.promise
+      }
+      return next()
+    }, { prepend: true })
+    const target = { scriptId: 11, episode: 2, projectDir: test.root }
+    const checkOwner = vi.fn(async () => true)
+    await expect(test.service.videoPaymentFence(independent, target, checkOwner)).resolves.toEqual({ kind: 'direct' })
+    const task = await test.service.dispatch(test.main, { ...request, sessionId: worker.id })
+    try {
+      await entered.promise
+      expect(worker.session.snapshotEvents().some(event => event.type === 'user/message' && event.data.id === latest(task).briefId)).toBe(false)
+      await expect(test.service.videoPaymentFence(worker, target, checkOwner)).resolves.toEqual({
+        kind: 'blocked', reason: '无法核实当前制作会话已消费的原派工。',
+      })
+      expect(checkOwner).not.toHaveBeenCalled()
+    } finally { release.resolve(undefined) }
+    await worker.whenIdle()
+    const replayed = worker.session.snapshotEvents().filter(event => event.type === 'user/message'
+      && [latest(task).briefId, latest(task).messageId].includes(event.data.id))
+    expect(replayed).toHaveLength(2)
+    expect(independent.session.snapshotEvents().filter(event => event.type === 'user/message')).toEqual([])
+  })
+
+  it('does not let a truncated restored conversation become an independent production source', async () => {
+    const test = await fixture()
+    await test.ctx.plugin({ inject: ['sessionProjections'], apply: installCoordinatedVideoFence })
+    const task = await test.service.dispatch(test.main, request)
+    await waitStatus(test, 'needs-report')
+    const worker = test.ctx.agents.get(latest(task).sessionId)
+    if (!worker) throw new Error('Dispatched worker is missing')
+    const original = worker.session.snapshotEvents()
+    const relay = original.findIndex(event => event.type === 'user/message' && event.data.id === latest(task).briefId)
+    if (relay < 0) throw new Error('Original relay not found')
+    const retained = original.slice(0, relay)
+    const checkpoint = test.ctx.sessionProjections.checkpoint(worker.session)
+    const recovered = await test.ctx.agents.create({ sessionId: SessionId('recovered-assignment'), seed: retained,
+      meta: { cwd: test.root }, agentOptions: { provider: 'mock', model: 'mock' } })
+    test.ctx.sessionProjections.hydrate(recovered.agent.session, checkpoint, retained, SessionLogOffset(0))
+    const target = { scriptId: 11, episode: 2, projectDir: test.root }
+    const fence = () => test.ctx.jubianCoordinatedVideoFence(recovered.agent, target, new AbortController().signal)
+    await expect(fence()).resolves.toEqual({ kind: 'blocked', reason: '当前原派工缺少可核实的制作授权来源。' })
+    recovered.agent.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂停制作，不要新下单。' }] }))
+    await recovered.agent.whenIdle()
+    await expect(fence()).resolves.toEqual({ kind: 'blocked', reason: '当前原派工缺少可核实的制作授权来源。' })
+    expect(test.service.list(test.main.id).map(item => item.id)).toEqual([task.id])
+
+    const foreignRoot = await mkdtemp(join(test.root, 'imported-history-'))
+    const foreign = await setup(foreignRoot, [])
+    try {
+      const copied = await foreign.ctx.agents.create({ sessionId: worker.id, seed: original,
+        meta: { cwd: foreignRoot }, agentOptions: { provider: 'mock', model: 'mock' } })
+      const checkOwner = vi.fn(async () => true)
+      await expect(foreign.service.videoPaymentFence(copied.agent, { ...target, projectDir: foreignRoot }, checkOwner)).resolves.toEqual({
+        kind: 'blocked', reason: '无法核实原派工及主会话身份。',
+      })
+      expect(checkOwner).not.toHaveBeenCalled()
+      expect(foreign.service.list(test.main.id)).toEqual([])
+    } finally { await foreign.ctx.fiber.dispose() }
+  })
+
+  it.each(['native', 'managed'] as const)('checks the video fence in a %s assignment without treating it as payment', async (mode) => {
+    const test = await fixture(undefined, { unattended: mode === 'managed' })
+    const owner = await test.makeAgent('review-main', 'main-session', test.root)
+    await writeFile(join(test.root, 'project_config.json'), JSON.stringify({ jubian_script_id: 11 }))
+    owner.followup(createUserMessage({ source: { kind: 'user' },
+      content: [{ type: 'text', text: '按剧本把第1到4集做成视频，成片我自己逐集审核。' }] }))
+    await owner.whenIdle()
+    const held = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    test.ctx.on('agent/turn-stopping', async ({ agent }) => {
+      if (agent === owner || agent === test.main) return
+      held.resolve(undefined)
+      await release.promise
+    })
+    const task = await test.service.dispatch(owner, { ...request, cwd: test.root, ...(mode === 'native' ? { humanReviewEpisode: 1 } : {}) })
+    const attempt = latest(task)
+    try {
+      await held.promise
+      const worker = test.ctx.agents.get(attempt.sessionId)
+      if (!worker) throw new Error('Dispatched worker is missing')
+      const target = { scriptId: 11, episode: 1, projectDir: test.root }
+      const checkOwner = vi.fn(async () => true)
+      if (mode === 'managed') {
+        await expect(test.service.videoPaymentFence(worker, target, checkOwner)).resolves.toEqual({ kind: 'managed' })
+        expect(checkOwner).not.toHaveBeenCalled()
+        return
+      }
+      const elsewhere = await mkdtemp(join(test.root, 'different-project-'))
+      for (const other of [{ ...target, scriptId: 12 }, { ...target, episode: 2 }, { ...target, projectDir: elsewhere }]) {
+        await expect(test.service.videoPaymentFence(worker, other, checkOwner)).resolves.toEqual({
+          kind: 'blocked', reason: '本制作会话只负责已分派的原项目及集号，其他集保留原预览与原任务。',
+        })
+      }
+      expect(checkOwner).not.toHaveBeenCalled()
+      await expect(test.service.videoPaymentFence(worker, target, checkOwner)).resolves.toEqual({
+        kind: 'assigned', identity: JSON.stringify([owner.id, task.id, attempt.revision, attempt.briefId, attempt.messageId]),
+      })
+      expect(checkOwner).toHaveBeenCalledExactlyOnceWith(owner.id, attempt.sourceSeq)
+    } finally { release.resolve(undefined) }
+  })
+
+  it('fails closed when the stored owner cannot be inspected and reuses the same identity after read recovery', async () => {
+    const test = await fixture()
+    await test.ctx.plugin({ inject: ['sessionProjections'], apply: installCoordinatedVideoFence })
+    const ownerHandle = await test.ctx.agents.create({ sessionId: SessionId('cold-owner'),
+      meta: { cwd: test.root, agentPreset: 'main-session' }, agentOptions: { provider: 'mock', model: 'mock' } })
+    const owner = ownerHandle.agent
+    owner.followup(createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '请生成第2集视频。' }] }))
+    await owner.whenIdle()
+    const held = Promise.withResolvers<undefined>()
+    const release = Promise.withResolvers<undefined>()
+    test.ctx.on('agent/turn-stopping', async ({ agent }) => {
+      if (agent.id === owner.id || agent === test.main) return
+      held.resolve(undefined)
+      await release.promise
+    })
+    const task = await test.service.dispatch(owner, { ...request, cwd: test.root })
+    try {
+      await held.promise
+      const attempt = latest(task)
+      const worker = test.ctx.agents.get(attempt.sessionId)
+      if (!worker) throw new Error('Dispatched worker is missing')
+      await test.ctx.sessions.flush(owner.session)
+      await ownerHandle.dispose()
+      const read = vi.spyOn(test.ctx.sessionQuery, 'inspectSession').mockRejectedValueOnce(new Error('fixture history read interrupted'))
+      try {
+        const fence = () => test.ctx.jubianCoordinatedVideoFence(worker, { scriptId: 11, episode: 2, projectDir: test.root },
+          new AbortController().signal)
+        await expect(fence()).resolves.toEqual({
+          kind: 'blocked', reason: '原主会话的最新停改、分工或费用限制已影响本次制作，按其最新指令核对原单及任务，暂不新增付费。',
+        })
+        await expect(fence()).resolves.toEqual({
+          kind: 'assigned', identity: JSON.stringify([owner.id, task.id, attempt.revision, attempt.briefId, attempt.messageId]),
+        })
+        expect(read).toHaveBeenCalledTimes(2)
+        expect(test.ctx.agents.get(owner.id)).toBeUndefined()
+        const restored = (await test.ctx.agents.resume({ resumeSessionId: owner.id })).agent
+        restored.followup(createUserMessage({ source: { kind: 'user' },
+          content: [{ type: 'text', text: '其他集照常继续。' }] }))
+        await restored.whenIdle()
+        await expect(fence()).resolves.toEqual({
+          kind: 'blocked', reason: '原主会话的最新停改、分工或费用限制已影响本次制作，按其最新指令核对原单及任务，暂不新增付费。',
+        })
+      } finally { read.mockRestore() }
+    } finally { release.resolve(undefined) }
   })
 
   it('publishes a structured worker report only after the worker finishes its native turn', async () => {

@@ -60,7 +60,7 @@ function episodeBudgetAmount(text: string, start: number, end: number): boolean 
   const after = next < 0 ? suffix : suffix.slice(0, next)
   const project = [...before.matchAll(/项目|工程|整剧|全剧|\bproject(?=\s|[#：:=]|\d)|\bseries\b/giu)].at(-1)?.index ?? -1
   const episode = [...before.matchAll(
-    /每(?:一)?集|本集|单集|下一集|第\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|\b(?:per|each|this|single)\s+episode\b|\bep(?:isode)?[ ._-]*\d+\b/giu,
+    /每(?:一)?集|[本这][集批]|单集|下一集|第\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|\b(?:per|each|this|single)\s+episode\b|\bep(?:isode)?[ ._-]*\d+\b/giu,
   )].at(-1)?.index ?? -1
   const rate = /^\s*(?:(?:是|为|就是|is)\s*)?(?:元|CNY|yuan)?\s*(?:[\/／]\s*(?:集|episode\b)|每(?:一)?集|一集|per\s+episode\b)/iu
   const allocation = /^\s*(?:元|CNY|yuan)?\s*(?:用于|给|供|for)\s*(?:第?\s*(?:\d+|[零〇一二三四五六七八九十百千两]+)\s*集|episode\s*\d+\b)/iu.exec(after)
@@ -92,6 +92,28 @@ function matchesBudgetScope(text: string, sourceIds?: readonly number[]): boolea
 }
 
 /**
+ * Identify a current human turn that can receive an upscale proposal.
+ * @param messages - Current Session messages, excluding tool replies as authority.
+ * @param scriptId - Project already bound to the Session.
+ * @param cents - Proposed ceiling, which must respect any explicit ceiling in the human message.
+ * @returns The human message ID; the native answer still supplies the exact permission.
+ */
+export function upscaleBudgetReviewInstruction(messages: readonly Message[], scriptId: number, cents: number): string | undefined {
+  const latest = messages.findLast(message => message.role === 'user' && message.source.kind === 'user'
+    && !('principal' in message.source))
+  if (!latest) return
+  const text = content(latest).normalize('NFKC')
+  if (!/高清|\bupscal\w*\b/iu.test(text) || ambiguousBudget(text)
+    || /暂停|先停|暂缓|等等|只(?:询|看|问|查)|仅(?:询|看|问|查)|\?|\b(?:stop|hold|wait|quote only)\b/iu.test(text)) return
+  if ([...text.matchAll(/(?:项目|script[_ ]?id|project)\s*[#：:=]?\s*(\d+)/giu)].some(match => Number(match[1]) !== scriptId)) return
+  const limits = [...approvedAmounts(text, false), ...[...text.matchAll(
+    /(?:最多|最高|不超过|\bat most\b)\s*(\d+(?:\.\d{1,2})?)\s*(?:元|CNY|yuan)/giu,
+  )].map(match => budgetCents(match.slice(1).join('')))]
+  if (limits.some(limit => cents > limit)) return
+  return latest.id
+}
+
+/**
  * Find exact user budget approval in the current maintained conversation messages.
  * Assistant prose and self-reported authorization never count; a later budget answer supersedes earlier amounts.
  * Episode amounts do not authorize a project ceiling; an exact-source upscale allowance is separate.
@@ -101,13 +123,19 @@ function matchesBudgetScope(text: string, sourceIds?: readonly number[]): boolea
  * @param cents - Amount to match against actual human text or a matching budget-question answer.
  * @param sessionProject - True only when the real Session cwd is exactly this bound project root.
  * @param sourceIds - Exact source jobs for a separately approved upscale allowance.
- * @returns Recorded user evidence; absence requires a human question before the write.
+ * @returns Recorded user evidence matching the exact scope and amount.
  */
 export function budgetApproval(messages: readonly Message[], sessionId: string, scriptId: number, cents: number,
   sessionProject = false, sourceIds?: readonly number[]): BudgetApproval {
   const questionId = sourceIds ? `jubian-upscale-budget-${scriptId}` : `jubian-budget-${scriptId}`
-  const refuse = (): never => { throw new JubianError('INVALID_ARGUMENT',
-    `No explicit user authorization for project ${scriptId} ${sourceIds ? 'upscale' : 'total'} budget ${(cents / 100).toFixed(2)} CNY. Use ask_user_question with id ${questionId}; reuse an existing explicit answer without asking again.`) }
+  const refuse = (): never => {
+    throw new JubianError('INVALID_ARGUMENT', sourceIds
+      ? '未取得这组选片的明确高清额度。先核对同项目原片和原单，由 Muse 展示可核实的分包、实时报价及额度供确认。无需用户抄写内部任务号。'
+      : 'No explicit user authorization to change the project total. No budget update was written. '
+        + 'Keeping the existing project total needs no update or confirmation. A per-episode or per-shot budget applies only to its stated scope. '
+        + 'Do not call ask_user_question again or repeat update to preserve the existing total. '
+        + 'Use jubian_budget read if you need to verify the current ceiling. Update only after explicit authorization for the new project total.')
+  }
   let currentProject: number | undefined = sessionProject ? scriptId : undefined
   const scopes = messages.map((message) => {
     if (message.role === 'user' && message.source.kind === 'user') {

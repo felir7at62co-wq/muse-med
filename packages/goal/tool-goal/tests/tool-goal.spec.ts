@@ -1,7 +1,7 @@
 import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
-import { afterAll, afterEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import AgentRegistry, { agentEvents } from '@deepseek-ai/dsh-agent'
@@ -29,6 +29,7 @@ import type { JobOutcome } from '@deepseek-ai/dsh-jobs'
 declare module '@deepseek-ai/dsh-llm' {
   interface MessageSourceMap {
     'test': { kind: 'test' } & ContextFormed
+    'goal-test-peer': { kind: 'user'; principal: { kind: 'fixture-peer' } }
   }
 }
 
@@ -139,9 +140,10 @@ async function execute(
   args: unknown,
   agent?: Agent,
   initiator: Agent | undefined = agent,
+  signal = testToolSignal,
 ): Promise<ToolExecutionResult> {
   const run = () => executeToolFixture(ctx, {
-    signal: testToolSignal,
+    signal,
     callId: ToolCallId(`call-${Math.random()}`),
     name,
     arguments: args,
@@ -169,6 +171,35 @@ function resultGoal(result: ToolExecutionResult): Record<string, unknown> {
 }
 
 describe('goal tool registration and presentation', () => {
+  it('declares ongoing work only on a populated goal read and preserves native replies', async () => {
+    const { ctx, root } = await harness()
+    const createSchema = ctx.tools.get('create_goal')?.output.schema
+    const updateSchema = ctx.tools.get('update_goal')?.output.schema
+    const readSchema = ctx.tools.get('get_goal')?.output.schema
+    expect(createSchema).toEqual(updateSchema)
+    expect(createSchema).not.toHaveProperty('oneOf.1.properties.next_work')
+    expect(readSchema).not.toHaveProperty('oneOf.0.properties.next_work')
+    expect(readSchema).toHaveProperty('oneOf.1.properties.next_work', { type: 'string' })
+
+    const nextWork = 'Read the next available item.'
+    ctx.provide('goalReadProgressNote', async () => nextWork)
+    openTurn(root, { kind: 'user' })
+    expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).toEqual({ goal: null })
+
+    const created = resultJson(await execute(ctx, 'create_goal', { objective: 'Finish the queued items.' }, root.agent))
+    expect(created).not.toHaveProperty('next_work')
+    expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).toEqual({ ...created, next_work: nextWork })
+
+    const goal = ctx.goals.get(root.agent)
+    if (goal === undefined) throw new Error('expected the newly created goal')
+    const paused = resultJson(await execute(ctx, 'update_goal', {
+      goal_id: goal.id, revision: goal.revision, action: 'pause',
+    }, root.agent))
+    expect(paused).toMatchObject({ goal: { phase: 'paused' }, activation: 'disarmed' })
+    expect(paused).not.toHaveProperty('next_work')
+    expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).toEqual(paused)
+  })
+
   it('registers three exclusive tools plus configured guidance and disposes all contributions', async () => {
     const { ctx, fiber } = await harness({ blockedAfterConsecutiveRounds: 5 })
     expect(['create_goal', 'get_goal', 'update_goal'].map(name => ctx.tools.get(name)?.name))
@@ -418,6 +449,255 @@ describe('goal tool execution authority', () => {
 })
 
 describe('goal tool state transitions', () => {
+  it.each(['eligible', 'paused', 'human-blocked', 'late-edit', 'other-goal', 'interrupted-read', 'disconnected'] as const)(
+    'offers one read-only handoff after an unchanged model-blocked goal resumes: %s', async (mode) => {
+      const { ctx, root } = await harness()
+      const firstTurn = openTurn(root, { kind: 'user' })
+      const created = ctx.goals.create(root.agent, { objective: 'Continue the original production.' })
+      closeTurn(root, firstTurn)
+      const edited = ctx.goals.edit(root.agent, created, { objective: 'Finish the original production.' })
+      const previousTurn = openTurn(root, mode === 'human-blocked' ? { kind: 'user' }
+        : { kind: 'goal', goalId: edited.id, revision: edited.revision, round: 1 })
+      let stopped = mode === 'paused' ? ctx.goals.pause(root.agent, edited)
+        : ctx.goals.block(root.agent, edited, { code: 'model-reported', message: 'One storyboard needs review.' })
+      closeTurn(root, previousTurn)
+      if (mode === 'late-edit') stopped = ctx.goals.edit(root.agent, stopped, { objective: 'Change the target.' })
+      if (mode === 'other-goal') {
+        ctx.goals.clear(root.agent, stopped)
+        const other = ctx.goals.create(root.agent, { objective: 'A different production.' })
+        stopped = ctx.goals.block(root.agent, other, { code: 'model-reported', message: 'Unrelated wait.' })
+      }
+
+      const resumed = ctx.goals.resume(root.agent, stopped)
+      const progress = 'Read the original orders without submitting.'
+      const attempts: string[] = []
+      const controller = new AbortController()
+      ctx.provide('goalReadProgressNote', async () => undefined)
+      ctx.provide('goalLocalReadHandoff', async (_agent, _owner, events, _signal, recovery) => {
+        expect(recovery).toBe('goal-resume')
+        expect(events.some(event => event.type === 'goal/change' && event.data.operation === 'block')).toBe(true)
+        attempts.push(progress)
+        if (mode === 'interrupted-read') ctx.goals.pause(root.agent, resumed)
+        if (mode === 'disconnected') controller.abort()
+        return { text: progress, actionable: true }
+      })
+      openTurn(root, { kind: 'goal', goalId: resumed.id, revision: resumed.revision, round: resumed.roundsStarted + 1 })
+      const response = await execute(ctx, 'get_goal', {}, root.agent, root.agent, controller.signal)
+      if (mode === 'eligible') expect(resultJson(response)).toHaveProperty('next_work', progress)
+      else if (mode === 'disconnected') {
+        expect(response.isError).toBe(true)
+        expect(response.value).toBeUndefined()
+      } else expect(resultJson(response)).not.toHaveProperty('next_work')
+      expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).not.toHaveProperty('next_work')
+      expect(attempts).toHaveLength(['eligible', 'interrupted-read', 'disconnected'].includes(mode) ? 1 : 0)
+    })
+
+  it.each(['actionable', 'advisory', 'read-failed', 'stopped', 'no-owner'] as const)(
+    'settles a proposed goal block after checking local work once: %s', async (mode) => {
+      const { ctx, root } = await harness({ blockedAfterConsecutiveRounds: 1 })
+      const ownerTurn = mode === 'no-owner' ? undefined : openTurn(root, { kind: 'user' }, 'Review the existing boards.')
+      const created = ctx.goals.create(root.agent, { objective: 'Review the existing boards.' })
+      if (ownerTurn !== undefined) closeTurn(root, ownerTurn)
+      let goal = created
+      if (mode === 'advisory') goal = ctx.goals.edit(root.agent, created, { objective: 'Check the original order first.' })
+      if (mode === 'actionable') goal = ctx.goals.resume(root.agent, ctx.goals.pause(root.agent, created))
+      openTurn(root, { kind: 'goal', goalId: goal.id, revision: goal.revision, round: 1 })
+      const originalOrder = 'Read accepted storyboard 24 and leave its original order untouched.'
+      const reads: string[] = []
+      ctx.provide('goalLocalReadHandoff', async (agent, owner, _events, _signal, recovery) => {
+        expect(agent).toBe(root.agent)
+        expect(recovery).toBeUndefined()
+        reads.push(owner)
+        if (mode === 'stopped') ctx.goals.pause(root.agent, goal)
+        if (mode === 'read-failed') throw new Error('Local inventory could not be read')
+        return { text: originalOrder, actionable: mode === 'actionable' || mode === 'stopped' }
+      })
+      const block = () => execute(ctx, 'update_goal', {
+        goal_id: goal.id, revision: goal.revision, action: 'blocked', blocked_reason: 'One board still needs a voice.',
+      }, root.agent)
+
+      const first = await block()
+      expect(resultGoal(first)).toMatchObject({
+        id: goal.id,
+        phase: mode === 'actionable' ? 'active' : mode === 'stopped' ? 'paused' : 'blocked',
+      })
+      const notice = JSON.stringify(first.additionalContexts ?? [])
+      if (mode === 'actionable') {
+        expect(notice).toContain('read_only_handoff')
+        expect(notice).toContain(originalOrder)
+        const second = await block()
+        expect(resultGoal(second)).toMatchObject({ phase: 'blocked' })
+        expect(JSON.stringify(second.additionalContexts)).not.toContain(originalOrder)
+      } else if (mode === 'advisory') {
+        expect(notice).toContain('read_only_note')
+        expect(notice).toContain(originalOrder)
+        expect(notice).not.toContain('read_only_handoff')
+      } else {
+        expect(notice).not.toContain(originalOrder)
+      }
+      expect(reads).toHaveLength(mode === 'no-owner' ? 0 : 1)
+    })
+
+  it.each(['driver-block', 'interrupted-history', 'new-owner-before-block', 'unreadable'] as const)(
+    'uses only eligible original evidence when reading a resumed goal: %s', async (mode) => {
+      const { ctx, root } = await harness()
+      const first = openTurn(root, { kind: 'user' })
+      const goal = ctx.goals.create(root.agent, { objective: 'Review the original order.' })
+      closeTurn(root, first)
+      if (mode === 'new-owner-before-block') {
+        const ownerTurn = openTurn(root, { kind: 'user' }, 'Read the same original order.')
+        closeTurn(root, ownerTurn)
+      }
+      const prior = openTurn(root, { kind: 'goal', goalId: goal.id, revision: goal.revision, round: 1 })
+      const stopped = ctx.goals.block(root.agent, goal, {
+        code: mode === 'driver-block' ? 'dependency-failed' : 'model-reported',
+        message: 'One item is still waiting.',
+      })
+      if (mode === 'interrupted-history') {
+        root.session.append('turn/end', { turn: prior, reason: { kind: 'interrupted' } })
+      } else closeTurn(root, prior)
+      const resumed = ctx.goals.resume(root.agent, stopped)
+      const progress = 'Read the accepted original order.'
+      const reads: string[] = []
+      ctx.provide('goalReadProgressNote', async () => {
+        if (mode === 'unreadable') throw new Error('Current evidence is unavailable')
+        return undefined
+      })
+      ctx.provide('goalLocalReadHandoff', async (_agent, owner, _events, _signal, recovery) => {
+        expect(recovery).toBe('goal-resume')
+        reads.push(owner)
+        if (mode === 'unreadable') throw new Error('Original evidence is unavailable')
+        return { text: progress, actionable: true }
+      })
+      openTurn(root, { kind: 'goal', goalId: resumed.id, revision: resumed.revision, round: resumed.roundsStarted + 1 })
+
+      const read = async () => resultJson(await execute(ctx, 'get_goal', {}, root.agent))
+      const response = await read()
+      if (mode === 'new-owner-before-block') expect(response).toHaveProperty('next_work', progress)
+      else expect(response).not.toHaveProperty('next_work')
+      expect(await read()).not.toHaveProperty('next_work')
+      expect(reads).toHaveLength(mode === 'new-owner-before-block' || mode === 'unreadable' ? 1 : 0)
+    })
+
+  it.each(['preserved', 'unproved', 'source-error', 'peer', 'paused', 'interrupted', 'other-goal', 'same-time'] as const)(
+    'MED-247 reads the original blocked turn after a verified supplementary message: %s', async (mode) => {
+      const { ctx, root } = await harness()
+      const initial = openTurn(root, { kind: 'user' }, 'Make the original selection.')
+      const original = root.session.snapshotEvents().find(event => event.type === 'user/message')
+      if (original?.type !== 'user/message') throw new Error('Missing owner source')
+      const created = ctx.goals.create(root.agent, { objective: 'Finish the original project.' })
+      closeTurn(root, initial)
+      const previous = openTurn(root, { kind: 'goal', goalId: created.id, revision: created.revision, round: 1 })
+      const stopped = mode === 'paused' ? ctx.goals.pause(root.agent, created)
+        : ctx.goals.block(root.agent, created, { code: 'model-reported', message: 'A local card needs evidence.' })
+      if (mode === 'interrupted') root.session.append('turn/end', { turn: previous, reason: { kind: 'interrupted' } })
+      else closeTurn(root, previous)
+      const supplementary = openTurn(root, mode === 'peer' ? { kind: 'user', principal: { kind: 'fixture-peer' } }
+        : { kind: 'user' }, 'Supplement the original workflow.')
+      closeTurn(root, supplementary)
+      let active
+      if (mode === 'other-goal') {
+        ctx.goals.clear(root.agent, stopped)
+        active = ctx.goals.create(root.agent, { objective: 'An unrelated goal.' })
+      } else active = ctx.goals.resume(root.agent, stopped)
+      const text = 'Read the verified original orders; do not submit.'
+      const read = vi.fn(async () => undefined)
+      const recover = vi.fn(async (_agent: Agent, owner: string, events: readonly import('@deepseek-ai/dsh-session').SessionEvent[]) => {
+        expect(owner).toBe(original.data.id)
+        expect(events.some(event => event.type === 'goal/change' && event.data.operation === 'block')).toBe(true)
+        return { actionable: true, text }
+      })
+      ctx.provide('goalReadProgressNote', read)
+      ctx.provide('goalLocalReadHandoff', recover)
+      ctx.provide('goalReadObservationSource', () => {
+        if (mode === 'source-error') throw new Error('Unavailable owner history')
+        return mode === 'unproved' ? undefined : original.data.id
+      })
+      openTurn(root, { kind: 'goal', goalId: active.id, revision: active.revision, round: active.roundsStarted + 1 })
+      const before = ctx.goals.get(root.agent)
+      const events = root.session.snapshotEvents()
+      const fixedTime = mode === 'same-time' ? vi.spyOn(root.session, 'snapshotEvents')
+        .mockReturnValue(events.map(event => ({ ...event, time: 1 }))) : undefined
+      try {
+        const result = resultJson(await execute(ctx, 'get_goal', {}, root.agent))
+        const allowed = mode === 'preserved' || mode === 'same-time'
+        if (allowed) expect(result).toHaveProperty('next_work', text)
+        else expect(result).not.toHaveProperty('next_work')
+        expect(recover).toHaveBeenCalledTimes(allowed ? 1 : 0)
+        expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).not.toHaveProperty('next_work')
+        expect(ctx.goals.get(root.agent)).toEqual(before)
+      } finally {
+        fixedTime?.mockRestore()
+      }
+      expect(root.session.snapshotEvents()).toEqual(events)
+    })
+
+  it('reads an automatic goal without suggesting work when there is no direct owner input', async () => {
+    const { ctx, root } = await harness()
+    const goal = ctx.goals.create(root.agent, { objective: 'Review the original order.' })
+    openTurn(root, { kind: 'goal', goalId: goal.id, revision: goal.revision, round: 1 })
+    const reads: unknown[] = []
+    ctx.provide('goalReadProgressNote', async (...input) => { reads.push(input); return undefined })
+    expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).toMatchObject({
+      activation: 'armed',
+      goal: { id: goal.id, phase: 'active' },
+    })
+    expect(resultJson(await execute(ctx, 'get_goal', {}, root.agent))).not.toHaveProperty('next_work')
+    expect(reads).toHaveLength(0)
+  })
+
+  it.each(['matching history', 'paused predecessor', 'unrelated predecessor'] as const)(
+    'returns work only with a compatible prior goal in its history read: %s', async (history) => {
+      const { ctx, root } = await harness({ blockedAfterConsecutiveRounds: 1 })
+      const ownerTurn = openTurn(root, { kind: 'user' }, 'Read the earlier work for this project.')
+      const initial = ctx.goals.create(root.agent, { objective: 'Check earlier work.' })
+      const paused = ctx.goals.pause(root.agent, initial)
+      const resumed = ctx.goals.resume(root.agent, paused)
+      const edited = ctx.goals.edit(root.agent, resumed, { objective: 'Check the same original work.' })
+      closeTurn(root, ownerTurn)
+
+      const blockedTurn = openTurn(root, { kind: 'goal', goalId: edited.id, revision: edited.revision, round: 1 })
+      const block = await execute(ctx, 'update_goal', {
+        goal_id: edited.id, revision: edited.revision, action: 'blocked', blocked_reason: 'Waiting on an original item.',
+      }, root.agent)
+      expect(resultGoal(block)).toMatchObject({ phase: 'blocked' })
+      closeTurn(root, blockedTurn)
+      const stopped = ctx.goals.get(root.agent)
+      if (!stopped) throw new Error('Expected the original blocked goal')
+      const current = ctx.goals.resume(root.agent, stopped)
+      openTurn(root, { kind: 'goal', goalId: current.id, revision: current.revision, round: current.roundsStarted + 1 })
+
+      const other = stubAgent('goal-history-other', undefined, ctx)
+      await ctx.agents.register(other.agent)
+      ctx.goals.create(other.agent, { objective: 'Check a different project.' })
+      const liveGoal = ctx.goals.get(root.agent)
+      const events = root.session.snapshotEvents()
+      const predecessor = events.find(event => event.type === 'goal/change' && event.data.operation === 'edit')
+      const oldPause = events.find(event => event.type === 'goal/change' && event.data.operation === 'pause')
+      const otherGoal = other.session.snapshotEvents().find(event => event.type === 'goal/change')
+      if (!predecessor || !oldPause || !otherGoal) throw new Error('Expected the fixture goal transitions')
+      const previous = history === 'paused predecessor' ? oldPause : history === 'unrelated predecessor' ? otherGoal : predecessor
+      const supplied = Object.freeze(events.map(event =>
+        event === predecessor ? Object.freeze({ ...previous, seq: predecessor.seq }) : event))
+
+      const text = 'Read the already recorded work.'
+      const readWork = vi.fn(async () => ({ actionable: true, text }))
+      ctx.provide('goalReadProgressNote', async () => undefined)
+      ctx.provide('goalLocalReadHandoff', readWork)
+      const snapshot = vi.spyOn(root.session, 'snapshotEvents').mockReturnValue(supplied)
+      try {
+        const response = resultJson(await execute(ctx, 'get_goal', {}, root.agent))
+        expect(response).toMatchObject({ goal: { id: current.id, revision: current.revision, phase: 'active' } })
+        if (history === 'matching history') expect(response).toHaveProperty('next_work', text)
+        else expect(response).not.toHaveProperty('next_work')
+        expect(readWork).toHaveBeenCalledTimes(history === 'matching history' ? 1 : 0)
+      } finally {
+        snapshot.mockRestore()
+      }
+      expect(root.session.snapshotEvents()).toEqual(events)
+      expect(ctx.goals.get(root.agent)).toEqual(liveGoal)
+    })
+
   it('waits for input or an accessible job and refuses another session job', async () => {
     const { ctx, root } = await harness()
     await ctx.plugin(LocalJobRegistry)

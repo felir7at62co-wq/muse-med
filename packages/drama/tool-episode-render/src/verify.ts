@@ -7,19 +7,20 @@
  * picture. `verify` reports every check instead of stopping at the first
  * failure, so one call is one complete repair list; nothing here writes to the
  * delivered file or the selected SRT. An active visual profile remeasures that exact claimed display SRT
- * and saves separate glyph evidence; this does not compare the video’s burned text with the SRT.
+ * and saves separate glyph evidence. A matching burn receipt compares dialogue rows and times, not speech or pixels.
  *
  * @module @deepseek-ai/dsh-tool-episode-render/verify
  */
 
 import { isAbsolute, relative, resolve } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { fileSha256 } from './cache.ts'
 import { episodePaths, pathExists, shotFileName } from './paths.ts'
 import { readVideoBans } from './video.ts'
 import { DEFAULT_DELIVERY, deliveryRenderSettings, MIN_BITRATE_BPS } from './delivery.ts'
 import { firstStreamOfType, frameRateOf, mediaFactsOf, probeMedia } from './ffmpeg.ts'
 import { buildReport, NO_TAIL_FRAME, type ReportInput } from './report.ts'
-import { sourceRecordPathFor, readSourceRecord } from './source-record.ts'
+import { compareBurnedSubtitles, sourceRecordPathFor, readSourceRecord } from './source-record.ts'
 import { readSubtitleCues } from './subtitles.ts'
 import { assertBodyOnlyAnimation, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { readTimeline } from './timeline.ts'
@@ -436,17 +437,19 @@ async function videoBanChecks(input: VerifyInput, shots: readonly number[]): Pro
  *
  * A render receipt binds its episode, output location, and reviewed file bytes.
  * @param input - The resolved verify call.
- * @returns The source record verdict for this delivery.
+ * @param cues - The same displayed cues checked for layout and bounds.
+ * @returns The output identity verdict and, when evidenced, the burn comparison.
  * @throws {Error} When the sidecar exists but cannot be read as a record.
  */
-async function sourceRecordCheck(input: VerifyInput): Promise<RenderCheck> {
+async function sourceRecordChecks(input: VerifyInput, cues: readonly SubtitleCue[]): Promise<RenderCheck[]> {
   const path = sourceRecordPathFor(input.output)
   const recorded = await readSourceRecord(path)
+  const unconfirmed = (check: RenderCheck) => [{ ...check, detail: check.detail + '；无法确认核验稿与烧录字幕同版。' }]
   if (recorded === undefined) {
-    return verdict('output_source_record', 'warning', false,
+    return unconfirmed(verdict('output_source_record', 'warning', false,
       `这份成片没有来源清单（${path} 不存在）`,
       '无法证明当前文件就是当初检查过的那个。请重跑 render（它会写出清单），'
-      + '再对此文件跑 verify；在那之前不要把这份成片的检查结论当作对当前文件生效。')
+      + '再对此文件跑 verify；在那之前不要把这份成片的检查结论当作对当前文件生效。'))
   }
   const current = await fileSha256(input.output)
   const recordedEpisode = typeof recorded.episode === 'string' && recorded.episode.length > 0 ? recorded.episode : undefined
@@ -459,18 +462,27 @@ async function sourceRecordCheck(input: VerifyInput): Promise<RenderCheck> {
     mismatches.push(`输出路径 ${recordedPath} 与当前 ${input.output} 不符`)
   }
   if (mismatches.length > 0) {
-    return verdict('output_source_record', 'failure', false, `来源清单的${mismatches.join('，')}`,
-      '请为当前集和当前输出路径核对原始渲染记录。续跑需要与当前集及输出一致的记录。')
+    return unconfirmed(verdict('output_source_record', 'failure', false, `来源清单的${mismatches.join('，')}`,
+      '请为当前集和当前输出路径核对原始渲染记录。续跑需要与当前集及输出一致的记录。'))
   }
   if (current === recorded.output.sha256 && (recordedEpisode === undefined || recordedPath === undefined)) {
-    return verdict('output_source_record', 'warning', false, '来源清单缺少有效集号或绝对输出路径。',
-      '可以继续查看技术检查结果。自动续跑复用需要为当前集和输出重新生成来源清单。')
+    return unconfirmed(verdict('output_source_record', 'warning', false, '来源清单缺少有效集号或绝对输出路径',
+      '可以继续查看技术检查结果。自动续跑复用需要为当前集和输出重新生成来源清单。'))
   }
-  return verdict('output_source_record', 'failure', current === recorded.output.sha256,
+  const output = verdict('output_source_record', 'failure', current === recorded.output.sha256,
     `清单记录 ${recorded.rendered_at} 渲染的 sha256=${recorded.output.sha256.slice(0, 16)}…，`
     + `当前文件 sha256=${current.slice(0, 16)}…`,
     '成片字节与来源清单不符：同一路径上的文件已经被换过，清单里那些检查与审核不再对应当前文件。'
     + '请对当前文件重新跑 render 与审核，不要用旧结论交付。')
+  const display = output.ok && compareBurnedSubtitles(recorded, cues)
+  if (!display) return unconfirmed(output)
+  const differences = []
+  if (!display.timing) differences.push('起止时码')
+  if (!display.lines) differences.push('文字、顺序或分行')
+  return [output, verdict('subtitle_display_version', 'failure', differences.length === 0,
+    (differences.length ? `核验稿与本次烧录字幕的${differences.join('及')}不一致` : '核验稿与本次烧录字幕的文字、分行及起止时码一致')
+    + '（按 ASS 百分秒核对，不代表语音或口型同步）。',
+    '先用本次 render 输出的最终显示 SRT 复验；如需改字幕，沿用同版镜头和原声，仅修本集字幕并另存重渲，不重买视频或高清。')]
 }
 
 /** Everything one `verify` call needs. */
@@ -491,13 +503,18 @@ export interface VerifyInput {
   readonly subtitleSrt: string
 }
 
+type CurrentLayout = {
+  readonly input: Parameters<typeof measureSubtitleLayout>[0]
+  readonly result: Awaited<ReturnType<typeof measureSubtitleLayout>>
+}
+
 /**
  * Check one delivered file against its timeline and its subtitle.
  * @param input - The resolved call.
  * @returns The canonical result; every failed check carries its own Chinese repair instruction.
  * @throws {Error} When the delivered file cannot be probed or a detection pass fails.
  */
-export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderReport> {
+export async function verifyEpisode(input: VerifyInput & { readonly currentLayout?: CurrentLayout }): Promise<DramaRenderReport> {
   const timeline = await readTimeline(input.timelinePath, input.settings.enforceSubtitleVisual)
   const policy = await resolveDeliveryPolicy(
     input.project, timeline.delivery, input.settings.defaultSubtitleVisual, input.settings.enforceSubtitleVisual,
@@ -509,11 +526,12 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
   const black = await detectBlackSegments(input.toolkit, input.output, media.durationSeconds)
   const silence = await detectSilenceSegments(input.toolkit, input.output, media.durationSeconds)
   const cues = await readSubtitleCues(input.subtitleSrt)
-  const layout = policy.delivery.subtitle_visual?.schema_version === 1
-    ? await measureSubtitleLayout({ toolkit: input.toolkit,
-      settings: deliveryRenderSettings(input.settings, policy.delivery), delivery: policy.delivery,
-      cues, directory: episodePaths(input.project, input.episode).cacheDir })
-    : undefined
+  const current = input.currentLayout
+  const layoutInput = { toolkit: input.toolkit, settings: deliveryRenderSettings(input.settings, policy.delivery),
+    delivery: policy.delivery, cues, directory: episodePaths(input.project, input.episode).cacheDir }
+  const layout = policy.delivery.subtitle_visual?.schema_version !== 1 ? undefined
+    : current?.input.toolkit === input.toolkit && isDeepStrictEqual(current.input, layoutInput)
+      ? current.result : await measureSubtitleLayout(layoutInput)
   const checks: RenderCheck[] = [
     ...(layout === undefined ? [] : subtitleVisualChecks(layout.report)),
     ...deliveryChecks(media, expectedDurationSeconds, policy.delivery),
@@ -535,7 +553,7 @@ export async function verifyEpisode(input: VerifyInput): Promise<DramaRenderRepo
       describeSegments(silence),
       `检出持续 ${String(SILENCE_WARNING_SECONDS)} 秒以上的静音，未达失败线但值得确认是否符合这集的节奏。`),
     ...subtitleChecks(cues, timeline.bodyEndSeconds, media.durationSeconds),
-    await sourceRecordCheck(input),
+    ...await sourceRecordChecks(input, cues),
   ]
   const sources = new Map<number, string>()
   const reportInput: ReportInput = {

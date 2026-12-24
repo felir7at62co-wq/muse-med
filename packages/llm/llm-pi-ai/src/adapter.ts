@@ -114,6 +114,7 @@ interface PiAiSnapshot {
 }
 
 type ProviderResponseFacts = Pick<LlmFailure, 'status' | 'providerRetryAfterMs' | 'requestId'>
+type StreamWaitPhase = 'connect_timeout' | 'response_wait' | 'first_chunk_idle' | 'stream_idle' | 'caller_cancelled'
 
 /** Safe structured facts emitted for one terminal provider failure. */
 export interface PiAiProviderFailureObservation extends ProviderResponseFacts {
@@ -186,6 +187,7 @@ export interface PiAiAdapterOptions {
    * exposed to this hook.
    */
   onProviderFailure?: (detail: PiAiProviderFailureObservation) => void
+  onStreamWait?: (phase: StreamWaitPhase, waitMs: number) => void
   /**
    * Observe one request that sent replayed assistant messages without their
    * signed Anthropic thinking because the request prefix changed or was never
@@ -617,20 +619,40 @@ export class PiAiAdapter extends LlmAdapter {
       if (!apiKey?.trim()) throw new LlmError('The configured audio review credential is unavailable.', 'MISSING_CREDENTIAL')
     }
     const requestContext = responseRequestContext(options, model.baseUrl)
-    let responseFacts: ProviderResponseFacts | undefined
-    const captureResponse: typeof globalThis.fetch = async (input, init) => {
-      const response = await globalThis.fetch(input, init)
-      try { this.config.onProviderResponse?.(requestContext, response) } catch { /* Observers cannot change inference. */ }
-      responseFacts = providerResponseFacts(response)
-      return model.api === 'openai-completions' ? completeCompletionsResponse(response) : response
-    }
-
     const consumer = new AbortController()
     const upstream = options.signal === undefined
       ? consumer.signal
       : AbortSignal.any([options.signal, consumer.signal])
     const streamIdleTimeoutMs = profile.streamIdleTimeoutMs
     using watchdog = idleWatchdog(upstream, streamIdleTimeoutMs, 'LLM_STREAM_IDLE_TIMEOUT')
+    const interrupted = model.api === 'openai-completions' ? Promise.withResolvers<never>() : undefined
+    let waitingSince: number | undefined
+    let idlePhase: StreamWaitPhase = 'first_chunk_idle'
+    const reportWait = (phase: StreamWaitPhase): void => {
+      if (waitingSince === undefined) return
+      const elapsed = Math.max(0, Math.round(performance.now() - waitingSince))
+      waitingSince = undefined
+      try { this.config.onStreamWait?.(phase, elapsed) } catch {}
+    }
+    let responseFacts: ProviderResponseFacts | undefined
+    const captureResponse: typeof globalThis.fetch = async (input, init) => {
+      if (interrupted) watchdog.signal.throwIfAborted()
+      idlePhase = 'response_wait'
+      const pending = globalThis.fetch(input, init)
+      let response: Response
+      try {
+        response = await (interrupted ? Promise.race([pending, interrupted.promise]) : pending)
+      } catch (error) {
+        if (interrupted && watchdog.signal.aborted) void pending.then(late => late.body?.cancel()).catch(() => {})
+        else if (this.config.onStreamWait && error instanceof Error && error.cause instanceof Error && 'code' in error.cause
+          && error.cause.code === 'UND_ERR_CONNECT_TIMEOUT') reportWait('connect_timeout')
+        throw error
+      }
+      idlePhase = 'first_chunk_idle'
+      try { this.config.onProviderResponse?.(requestContext, response) } catch { /* Observers cannot change inference. */ }
+      responseFacts = providerResponseFacts(response)
+      return model.api === 'openai-completions' ? completeCompletionsResponse(response) : response
+    }
 
     try {
       const containsImage = options.messages.some(message => contentHasImage(message.content))
@@ -693,15 +715,30 @@ export class PiAiAdapter extends LlmAdapter {
         () => responseFacts,
         digest,
       )[Symbol.asyncIterator]()
+      const firstDemand = async () => {
+        if (!interrupted) return watchdog.next(iterator)
+        const signal = watchdog.signal
+        const onAbort = (): void => { interrupted.reject(signal.reason) }
+        signal.addEventListener('abort', onAbort, { once: true })
+        try {
+          return await Promise.race([watchdog.next(iterator), interrupted.promise])
+        } finally {
+          signal.removeEventListener('abort', onAbort)
+        }
+      }
       let exhausted = false
       try {
         while (true) {
-          const result = await watchdog.next(iterator)
+          if (this.config.onStreamWait && !options.signal?.aborted) waitingSince = performance.now()
+          const result = idlePhase === 'stream_idle' ? await watchdog.next(iterator) : await firstDemand()
+          if (options.signal?.aborted) reportWait('caller_cancelled')
+          waitingSince = undefined
           if (result.done) {
             exhausted = true
             return
           }
           const chunk = result.value
+          idlePhase = 'stream_idle'
           if (chunk.type === 'finish' && chunk.reason.kind === 'error') {
             this.observeProviderFailure(options, chunk.reason.failure)
           }
@@ -718,6 +755,7 @@ export class PiAiAdapter extends LlmAdapter {
       }
     } catch (error: unknown) {
       if (timeoutOf(watchdog.signal, 'LLM_STREAM_IDLE_TIMEOUT') !== undefined) {
+        reportWait(idlePhase)
         const timeout = new LlmError(`pi-ai stream idle timeout after ${streamIdleTimeoutMs}ms`, 'TIMEOUT', {
           cause: error,
           ...responseFacts,
@@ -726,6 +764,7 @@ export class PiAiAdapter extends LlmAdapter {
         throw timeout
       }
       if (options.signal?.aborted) {
+        reportWait('caller_cancelled')
         throw new LlmError('pi-ai request aborted by caller', 'ABORTED', { cause: error })
       }
       throw error

@@ -41,6 +41,19 @@ function words(value: string): string {
   return value.replace(/[^\p{L}\p{N}]/gu, '')
 }
 
+function listeningEvidence(value: string) {
+  const legacy = /^(\d{1,6})\s+(\d{1,6})\s+(.+)$/u.exec(value)
+  if (legacy) return { fromMs: Number(legacy[1]), toMs: Number(legacy[2]), line: String(legacy[3]) }
+  const range = /^(?:从\s*)?(\d{1,3}(?:\.\d{1,3})?)\s*(?:秒\s*)?[-–—到至]\s*(\d{1,3}(?:\.\d{1,3})?)[ \t]*秒?[ \t]*(?:[，,]|\r?\n)\s*(.+)$/u
+  const [, from, to, line] = range.exec(value) ?? []
+  if (!from || !to || !line) return
+  const milliseconds = (time: string) => {
+    const [seconds, fraction = ''] = time.split('.')
+    return Number(seconds) * 1000 + Number(fraction.padEnd(3, '0'))
+  }
+  return { fromMs: milliseconds(from), toMs: milliseconds(to), line }
+}
+
 const registeredRole = z.object({
   character_id: identity,
   asset_id: z.union([id, identity]).nullish(),
@@ -86,14 +99,15 @@ async function reviewWindow(review: VoiceReview, args: z.infer<typeof request>, 
     options: [{ label: '拒绝' }, ...speakers.map(row => ({ label: row.name }))],
   }, {
     id: 'interval', header: '核实单人区间',
-    question: '请填写回片中该角色独占的清晰区间起止毫秒和样本里实际听到的完整台词，三项以空格分隔。区间可含静音，不得含其他人声。无法核实时填拒绝。',
+    question: '请先写回片中该角色独占的清晰时间段，用秒表示（如 0–2.15 秒）。用逗号或换行隔开，再写下你在样本里实际听到的完整台词。'
+      + '区间可含静音，不得含其他人声。无法核实时填拒绝。',
   }])
   const who = answers.find(row => row.id === 'speaker')
   const timing = answers.find(row => row.id === 'interval')
-  const range = /^(\d{1,6})\s+(\d{1,6})\s+(.+)$/u.exec(timing?.custom?.trim() ?? '')
+  const evidence = listeningEvidence(timing?.custom?.trim() ?? '')
   if (answers.length !== 2 || who?.selected.length !== 1 || who.selected[0] !== speaker.name || who.custom !== undefined
-    || timing?.selected.length !== 0 || !range || Number(range[1]) > start || Number(range[2]) < end) return unavailable()
-  const heard = words(String(range[3]))
+    || timing?.selected.length !== 0 || !evidence || evidence.fromMs > start || evidence.toMs < end) return unavailable()
+  const heard = words(evidence.line)
   const matches = new Set(cues.filter(cue => words(cue.line) === heard).map(cue => cue.slot))
   if (!heard || matches.size !== 1 || !matches.has(speaker.slot)) return unavailable()
 }

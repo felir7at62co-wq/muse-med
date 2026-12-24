@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { CharacterReferenceQaGenerationPreparation } from '../src/character-reference-qa-bridge.ts'
 import { videoMethod } from '../src/methods.ts'
 import type { MethodArgs } from '../src/methods.ts'
+import { requireArguments } from '../src/write.ts'
 
 const CATALOGUE = [{
   id: 66,
@@ -313,6 +314,36 @@ describe('managed character-reference image generation', () => {
       expect(managed.settleUnknown).not.toHaveBeenCalled()
     },
   )
+
+  it('accepts a managed image without a duplicate asset name at argument validation', async () => {
+    const events: string[] = []
+    const { calls, client } = stubClient(events)
+    const managed = preparation(events)
+    const { asset_name: _name, ...request } = baseArgs
+    requireArguments('jubian_video', request)
+    const result = await videoMethod(client, ledger, request,
+      { characterReferenceGeneration: managed.value, deferImageReadback: true })
+    expect(result).toMatchObject({ outcome: 'accepted', replayed: false })
+    expect(events).toEqual(['catalogue', 'before-reserve', 'provider-write', 'settle-accepted'])
+    expect(calls.find(call => call.method === 'POST')?.body).toMatchObject({
+      assetName: `${CHARACTER_NAME}-参考候选-qa-synth`,
+    })
+  })
+
+  it('keeps ordinary image names, prompts and Host evidence mandatory', async () => {
+    const { asset_name: _name, character_reference: _reference, ...ordinary } = baseArgs
+    expect(() => { requireArguments('jubian_video', ordinary) }).toThrow('requires asset_name')
+    expect(() => { requireArguments('jubian_video', { ...ordinary, character_reference: {
+      authorization_id: '', authorization_version: 1, character_id: '', catalog_asset_id: '',
+      image_sha256: '', managed_reference_id: '',
+    } }) }).toThrow('requires asset_name')
+    expect(() => { requireArguments('jubian_video', { ...baseArgs, prompt: undefined }) }).toThrow('requires prompt')
+    const { calls, client } = stubClient([])
+    await expect(videoMethod(client, ledger, { ...ordinary, character_reference: binding }))
+      .rejects.toThrow('Managed character-reference authorization is unavailable')
+    expect(calls).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
 
   it('uses the Host-verified character name even if the model omits or misnames it', async () => {
     for (const assetName of [undefined, 'Other Character']) {

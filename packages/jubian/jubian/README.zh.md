@@ -1,5 +1,5 @@
 ---
-description: "剧变 HTTP 传输、凭据修复、六个稳定错误码，以及 dsh-tool-jubian 与 dsh-jubian-api 所依赖的两阶段 NDJSON 写入账本。"
+description: "剧变 HTTP 传输、凭据修复、稳定错误码，以及 dsh-tool-jubian 与 dsh-jubian-api 所依赖的两阶段 NDJSON 写入账本。"
 kind: "package-reference"
 ---
 
@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-`@deepseek-ai/dsh-jubian` 用凭据解析器向固定来源发送剧变请求，并返回响应数据、状态与原始字节的摘要。它修复粘贴令牌时常见的残留字符，且以六个稳定错误码报告失败，不泄露提供方文本。两阶段 NDJSON 账本记录付费或改变状态的调用；重复的 `idempotency_key` 返回既有记录，供调用方避免再次发送。
+`@deepseek-ai/dsh-jubian` 用凭据解析器向固定来源发送剧变请求，并返回响应数据、状态与原始字节的摘要。它修复粘贴令牌时常见的残留字符，且以稳定错误码报告失败，不泄露提供方文本。两阶段 NDJSON 账本记录付费或改变状态的调用；重复的 `idempotency_key` 返回既有记录，供调用方避免再次发送。
 
 `pool_claim` 记录剧本池提交。认领工具会在另一个 key 提交前检查同一剧本的既有记录；结果不明确时保持 `unknown`，等待只读对账。
 
@@ -72,7 +72,7 @@ try {
 
 `configuredJubianClient()` 解析工具插件共用的来源地址、超时与工作间密钥策略，并沿用相同的凭据优先级。未指定的来源和超时保留传输默认值，工作间密钥查找默认启用。
 
-### 六个稳定错误码
+### 稳定错误码
 
 `JubianError` 保留稳定错误码与本地消息。HTTP 失败只追加数字状态，例如 `HTTP 502`；已识别的超时、中止、DNS、连接与 TLS 失败追加白名单内的本地撰写详情。提供方消息、响应体、URL、令牌与原始 cause 都不会被附加。未知传输失败仍为 `Jubian request failed`；诊断不会触发重试。
 
@@ -82,6 +82,7 @@ try {
 | `PERMISSION_DENIED` | HTTP 为 403，或 HTTP 为 2xx 而信封 `code` 为 403 |
 | `RATE_LIMITED` | HTTP 为 429，或信封 `code` 为 429 |
 | `CONTRACT_CHANGED` | 响应体不是 JSON、不是合法 UTF-8、不是对象、超出字节上限、不带整数 `code`，或带有本包不映射的错误码；详情描述响应体的结构 |
+| `JUBIAN_LEDGER_INTEGRITY` | 本地日账或视频预留文件无法读取、校验或安全写入。不是登录失效，也不代表没有订单 |
 | `VIDEO_TASK_EVIDENCE_INVALID` | 原生视频任务归属无效、矛盾或超过候选扫描上限；本地详情指出剧集字段或扫描规则。这是本地对账失败，不是远端信封拒绝 |
 | `NETWORK_ERROR` | 连接失败、调用超时、重定向被拒绝，或 HTTP 为任何其他非 2xx 状态 |
 | `BUDGET_EXCEEDED` | 一次计费调用不被本部署的授权覆盖；详情说明缺的是哪一项 |
@@ -147,6 +148,8 @@ if (!begun.replayed) {
 
 `begin()` 写入 intent 行；当该 key 已被记录时，它返回 `replayed: true` 与既有记录，此时你什么都不发。`settle()` 在响应读完后追加结果。每天一个 NDJSON 文件 `<root>/YYYY-MM-DD.ndjson` 同时保存这两行，因此一次文本扫描就能看到每一次尝试；有 intent 行而没有 settle 行，正是超时产生的那种未知状态。
 
+写入方持有账本根目录的写锁，校验目标账本后，逐字节保留原数据并在同目录暂存完整的新文件。只有最后一条记录完整但缺少换行时，才在新记录前补分隔符。临时文件经同步、回读比对后以重命名替换目标。未发布的 `.tmp` 不是订单证据，不自动采用。日账和 `video-reservations/` 分别提交；若只完成日账，原意图仍未决，不发送请求。此流程不保证断电时目录项持久化。
+
 -----
 
 原生视频意图可保存可选的 `before_task_ids` 与绝对 `video_preview_path` 恢复元数据。读取时拒绝无效的已提供字段，不会把它们静默当作旧记录缺失。没有这些字段的旧意图仍可读取；调用方不得补造恢复证据，也不得根据缺失授权另一笔付费请求。
@@ -169,9 +172,10 @@ if (!begun.replayed) {
 | [`src/workspace.ts`](src/workspace.ts) | 共享的凭据库优先客户端构造与可选工作间令牌查找 |
 | [`src/diagnostic.ts`](src/diagnostic.ts) | 每个被拒响应体与每条 dump 记录所依据的脱敏结构描述 |
 | [`src/debug-dump.ts`](src/debug-dump.ts) | `DSH_JUBIAN_DEBUG_DUMP` 背后那个可选的 JSONL 响应落盘 |
-| [`src/error.ts`](src/error.ts) | 六个稳定错误码、HTTP 状态映射与信封 code 映射 |
+| [`src/error.ts`](src/error.ts) | 稳定错误码、HTTP 状态映射与信封 code 映射 |
 | [src/budget.ts](src/budget.ts) | 花费上限：人的授权文件，以及一次计费调用的判定 |
 | [src/ledger.ts](src/ledger.ts) | 两阶段 NDJSON 写入账本：intent 行、settle 行与重放折叠 |
+| [src/journal.ts](src/journal.ts) | 严格读取 NDJSON、定位损坏行并核验暂存写入 |
 | — | 不发布运行时不变量配套入口；本传输不拥有可独立观察的生命周期流，其边界规则改由单元测试保障。 |
 
 ### 单次尝试、固定源与字节上限
@@ -184,7 +188,7 @@ if (!begun.replayed) {
 
 ### 安全的失败诊断
 
-客户端在抛出的对象及其直接 cause 上精确匹配传输错误码或超时／中止名称，不遍历更深的 cause。合并后的 signal 标识调用方取消或客户端截止时间，也覆盖响应体读取阶段。HTTP 401 仍为 `AUTHENTICATION_REQUIRED`；HTTP 403 或 HTTP 2xx 背后的信封 `code` 为 403 时为 `PERMISSION_DENIED`，不据此断言登录过期。本客户端无法接受的响应体改由 `describePayload()` 或 `describeUnparsed()` 报告：顶层类型、自身键名、数组长度、字节数与一段有界摘录，凭据类字段被脱敏、绝对 URL 被缩减为来源，因此工具结果可以说清收到的是什么，而不必把它复述出来。[诊断决策](../../../.agents/notes/implemented/bug-fix/2026-09-23-jubian-safe-transport-diagnostics.zh.md)记录脱敏的取舍与验证范围限制，[形态决策](../../../.agents/notes/implemented/bug-fix/2026-09-28-jubian-unreadable-response-diagnostics.zh.md)记录被容忍形态的由来。
+客户端在抛出的对象及其直接 cause 上精确匹配传输错误码或超时／中止名称，不遍历更深的 cause。合并后的 signal 标识调用方取消或客户端截止时间，也覆盖响应体读取阶段。HTTP 401 仍为 `AUTHENTICATION_REQUIRED`；HTTP 403 或 HTTP 2xx 背后的信封 `code` 为 403 时为 `PERMISSION_DENIED`，不据此断言登录过期。`describePayload()` 报告可解析载荷的结构和有界脱敏摘录。对无法解码或解析的响应，`describeUnparsed()` 只报告格式、字节数、摘要前缀和首个 NUL 的字节偏移（如有），不保留原文或十六进制片段。[诊断决策](../../../.agents/notes/implemented/bug-fix/2026-09-23-jubian-safe-transport-diagnostics.zh.md)记录脱敏的取舍与验证范围限制，[形态决策](../../../.agents/notes/implemented/bug-fix/2026-09-28-jubian-unreadable-response-diagnostics.zh.md)记录被容忍形态的由来。
 
 <a id="dumping-responses-on-purpose"></a>
 ### 按需把响应落盘
@@ -236,7 +240,7 @@ Host 确认图片请求在供应商发送前已停止后，可追加 `pre_dispat
 - **debug dump 是一个需要运维者自行删除的文件** — 它保存提供方载荷，凭据按字段名脱敏、URL 缩减为来源、不透明长串被替换；以不起眼字段名携带的凭据，以及上游已经错误脱敏的内容，都不会被识别，因此该文件只留在本地，并在诊断结束后删除。
 - **已存储的令牌只被修复，从不被校验** — `trimBearerToken()` 只去掉一个尾部分隔符与一对引号，本包从不用该值向提供方做校验，因此格式良好但已被吊销的令牌只能在第一次真实调用时被发现。
 - **本地写入共享同一个锁** — 认领、结算和预算修改通过账本根目录的写锁在本地 Host 进程间串行处理。中断的 intent 仍是未解决状态，不能再次发送。不使用该锁的旧版实现、其他主机与网络文件系统不在此协调范围内。
-- **没有任何东西自动对账账本** — 没有 settle 行的 intent 行会一直保持未决，直到调用方或运维人员读取 NDJSON 文件，而目前没有任何界面列出这些未决记录。
+- **对账不能靠猜测** — `unresolved()` 列出未结或结果未知的记录。账本损坏时先停用共享该根目录的写入方，保全日账、预留文件及回执。由维护人员按原键与平台只读记录核对所有受影响的操作；仅在能证明备份完整且未遗漏之后的写入时恢复。恢复后重新核查 `unresolved()` 和原键。无法证明时保持阻断，不删字节、不清空文件，也不以旧备份或视频预留代替完整账本。
 
 配置的默认项目额度同样适用于已有授权文件中未列出的项目。明确的较低项目额度继续有效；缺少价格仍表示费用未知，不按零计算。
 

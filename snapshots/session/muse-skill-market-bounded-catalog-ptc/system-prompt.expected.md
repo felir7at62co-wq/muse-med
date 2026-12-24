@@ -1241,6 +1241,23 @@ interface ToolOutputMap {
   drama_render: {
     /** 产生本结果的操作。 */
     method: "prepare" | "render" | "verify" | "subtitles" | "audio_preview" | "subtitle_overlay" | "speech_coverage" | "subtitle_layout" | "stage_delivery";
+    /** 本集准备版逐镜技术核对；优先项与低风险抽样分别统计。未核含排队项，抽帧不是听校、内容验收或付费依据。 */
+    source_sampling?: {
+      technical: number;
+      priority: number;
+      /** 是否核对了同版分包和原稿中的说话人。 */
+      speaker_map: boolean;
+      /** 首现、交替或音频引用变化的准备镜号。 */
+      speaker_shots: number[];
+      /** 同源字幕对齐或声文候选差异能定位到的准备镜号，不代表听验。 */
+      signal_shots: number[];
+      selected: number;
+      sampled: number;
+      inspected: number;
+      pending: number;
+      unchecked: number;
+      findings: number[];
+    };
     /** 单集归档候选及同集草稿。candidate 表示技术检查和来源核对通过，内容验收仍待确认。 */
     delivery_package?: {
       status: "candidate";
@@ -1262,6 +1279,16 @@ interface ToolOutputMap {
       preview_paths: string[];
       stderr_paths: string[];
     };
+    /** 字幕对齐复查提示，按本集秒数定位。非听审、声线认定或重做指令。 */
+    speech_observations?: ({
+      shot: number;
+      line?: number;
+      kind: "unplanned_words" | "extra_words" | "missing_words" | "word_difference" | "unverified";
+      timing: "word" | "line_window" | "shot_window";
+      start_seconds: number;
+      end_seconds: number;
+      next: string;
+    })[];
     speech_coverage?: {
       schema_version: 1;
       assessment: "asr_candidate_comparison";
@@ -1641,6 +1668,7 @@ interface ToolOutputMap {
       };
     };
     activation: "armed" | "disarmed";
+    next_work?: string;
     wait?: {
       reason: string;
       message: string;

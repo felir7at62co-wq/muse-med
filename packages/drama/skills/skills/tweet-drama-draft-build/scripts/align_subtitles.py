@@ -815,6 +815,8 @@ def main() -> None:
                       f"剧本「{item['script']}」，转写「{item['recognized']}」，保留台词与原时间，待核听。")
         if source_sha256 is not None and strategy in (ALL_ALIGNED, "no_lines") and shot not in missing:
             result["source_sha256"] = source_sha256
+        elif source_sha256 is not None and shot not in missing and correction_evidence is None and (extras or missing_script):
+            result["observation_source_sha256"] = source_sha256
         if correction_evidence is not None:
             result["correction_evidence"] = correction_evidence
         placed.append(result)

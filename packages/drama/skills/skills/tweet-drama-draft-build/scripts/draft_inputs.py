@@ -87,9 +87,15 @@ def verify_draft_episode_scope(project: Path, episode: int, draft_root: Path, vi
             raise ValueError(f'剪映草稿选片 {path} 的镜号与时间线的第 {expected_shot} 镜不一致。')
 
 
+def product_subtitle_text_enabled() -> bool:
+    """Match rendered text while retaining the legacy forced-visual deployment mode."""
+    return (os.environ.get('MUSE_NORMALIZE_SUBTITLE_TEXT') == '1'
+            or os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1')
+
+
 def product_subtitle_text(text: str) -> str:
-    """Use the renderer's punctuation policy only in the product delivery mode."""
-    if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+    """Apply the shared display policy when text normalization is enabled."""
+    if product_subtitle_text_enabled():
         return _text_policy.normalize_subtitle_display(text)
     return text
 
@@ -99,7 +105,7 @@ def product_subtitle_cues(cues: list[dict], source: str) -> tuple[list[dict], li
     prepared, warnings = [], []
     for cue in cues:
         text = product_subtitle_text(cue['text'])
-        if not text.strip() and os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+        if not text.strip() and product_subtitle_text_enabled():
             warnings.append(f"字幕 {source} {cue['start_us']}–{cue['end_us']} 微秒仅含标点或空白，"
                             "未加入草稿；请核听该时段是否有需要补充的发声。原字幕文件未修改。")
             continue

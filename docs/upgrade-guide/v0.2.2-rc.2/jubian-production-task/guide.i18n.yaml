@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/jubian-production-task/guide.md
+/:
+  en: a242c782497761de
+  zh: 4cd22d126964251b
+/jubian-production-tasks:
+  en: 25521309742d46de
+  zh: a3a006f8c31bdd47
+/jubian-production-tasks/change:
+  en: da28be0118cbc3a6
+  zh: 47bba3c27f5fa627
+/jubian-production-tasks/migration:
+  en: bdf78b3e8a53ee97
+  zh: 459f63460d39add9

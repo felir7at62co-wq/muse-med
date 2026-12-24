@@ -206,6 +206,30 @@ async function shotPreview(client: JubianClient, snapshot: MatchingSnapshot, req
   }
 }
 
+function reuseGuidance(status: Status, groups: ReuseGroup[], shots: ShotReusePreview[]): string {
+  const notes = ['只读预览，apply_allowed=false；结果和指纹不授予写入权限。以最新任务范围和停改为准。']
+  const current = shots.filter(shot => shot.status === 'already_bound').length
+  if (current) notes.push(`${current} 张 already_bound 已回读一致；范围和版本未变时保留原选择，不重复确认或写入。`)
+  if (status === 'blocked') {
+    notes.push('停止受影响项，按 issues 和 reason_codes 补证后重新预览；未检查的分镜不能视为已核实。')
+    return notes.join('')
+  }
+  const pending = shots.filter(shot => shot.status === 'awaiting_confirmation').map(shot => shot.storyboard_id)
+  if (pending.length) {
+    notes.push(`仅核对分镜 ${pending.join('、')}（awaiting_confirmation）的差异。按项目、分镜、素材版本和顺序核对已有授权，`
+      + '仅请本人决定未覆盖的差异。获授权后仍须经原 select_assets 实时校验和回读。')
+  }
+  const mapped = new Set(shots.flatMap(shot => shot.requirement_ids))
+  if (groups.some(group => group.kind !== 'voice' && group.status === 'reuse_ready'
+    && group.requirement_ids.some(id => !mapped.has(id)))) {
+    notes.push('未映射的图片需求仅为候选；有原卡时用 plan_path 回读，不能沿用其他分镜的选择。')
+  }
+  if (groups.some(group => group.status === 'needs_review')) notes.push('needs_review 先补证据再预览，仍有歧义时只问该项。')
+  if (groups.some(group => group.status === 'missing')) notes.push('missing 继续既有素材库检索，不据此付费生成。')
+  if (groups.some(group => group.kind === 'voice')) notes.push('声线仍走 audio_preview → audio_apply。')
+  return notes.join('')
+}
+
 /**
  * Centralize source-backed matching and optional whole-card binding suggestions using reads only.
  * @param client - GET-only provider transport; no apply executor is present.
@@ -247,7 +271,5 @@ export async function reusePreview(client: JubianClient, projectDir: string, req
   const status = issues.length || snapshot.preview.status === 'blocked' || shots.some(shot => shot.status === 'blocked') ? 'blocked' : snapshot.preview.status
   return { method: 'reuse_preview', status, ...(snapshot.preview.script_id === undefined ? {} : { script_id: snapshot.preview.script_id }),
     fingerprint, groups, shots, issues, read_only: true, local_writes: 0, remote_writes: 0, paid_requests: 0, apply_allowed: false,
-    next: '匹配预览 → 复用建议 → 用户确认 → 模型调用原有 jubian_storyboard.select_assets。'
-      + 'apply_allowed=false 只表示预览不授予写入权限；未授权不得绑定。用户授权后沿原工具实时校验和回读，不把计划指纹当审批。'
-      + 'missing 继续检索，needs_review 人工澄清，blocked 停止受影响项；声线沿 audio_preview → audio_apply。' }
+    next: reuseGuidance(status, groups, shots) }
 }

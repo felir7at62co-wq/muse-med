@@ -64,6 +64,7 @@ interface ProjectionDefinition<K extends string, S> {
    * @returns the initial state.
    */
   init(header: SessionHeader, inheritedEventCount: SessionLogOffset): NoInfer<S>
+  onHistoryLoss?(replayed: NoInfer<S>, initial: NoInfer<S>): NoInfer<S>
   /**
    * Pure transition: previous state + one committed event → next state. A
    * unit uninterested in an event MUST return the same state reference — an

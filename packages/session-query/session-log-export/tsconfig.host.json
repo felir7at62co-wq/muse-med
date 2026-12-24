@@ -9,6 +9,7 @@
     "src/archive.ts",
     "src/index.ts",
     "src/markdown.ts",
+    "src/phases.ts",
     "src/routes.ts"
   ],
   "references": [

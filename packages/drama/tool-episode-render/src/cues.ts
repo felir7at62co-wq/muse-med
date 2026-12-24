@@ -18,18 +18,20 @@
 import { mkdir, rm } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { z as schema } from 'zod'
 import { fileSha256 } from './cache.ts'
 import { parseShotManifest, readJsonDocument, resolveShots } from './prepare.ts'
 import type { ResolvedShot } from './prepare.ts'
 import { ALIGNED_STRATEGY, cueRateFindings, effectiveCharacterCount, parseAlignment, parseLinePlan,
   placeAlignedCues } from './speech.ts'
-import type { CueRateFinding, ShotPlacement } from './speech.ts'
+import type { AlignedShot, CueRateFinding, ShotPlacement } from './speech.ts'
+import { speechCoverageTextKey } from './speech-coverage.ts'
 import { formatSrtDocument, subtitleBlockPath, subtitleTextWarnings } from './subtitles.ts'
 import { deliveryPolicyFor, readProjectDelivery } from './delivery-policy.ts'
 import { appendClips } from './timeline.ts'
 import { writeSubtitleClock } from './subtitle-clock.ts'
 import { isLocalDialoguePatchOutput } from './source-qa.ts'
-import type { MediaToolkit, SubtitleCue, Timeline } from './types.ts'
+import type { MediaToolkit, SpeechObservation, SubtitleCue, Timeline } from './types.ts'
 
 /** Everything one cue build needs. */
 export interface CueBuildInput {
@@ -77,6 +79,58 @@ export interface BuiltCues {
   readonly failures: readonly CueDefect[]
   /** One Chinese line per non-blocking observation. */
   readonly warnings: readonly string[]
+  readonly speechObservations: SpeechObservation[]
+  readonly observedAudio: ReadonlyMap<number, string>
+}
+
+const token = schema.string().regex(/^[\p{L}\p{N}]+$/u)
+const measured = schema.object({ start: schema.number().nonnegative(), end: schema.number().positive() })
+const speechDetails = schema.object({
+  extra: schema.array(measured.extend({ text: token })).default([]),
+  missing: schema.array(schema.object({ line: schema.int().positive(), text: token })).default([]),
+  differences: schema.array(measured.extend({ line: schema.int().positive(), script: token, recognized: token })).default([]),
+})
+
+function observeSpeech(shot: number, lines: readonly string[] | undefined, aligned: AlignedShot | undefined,
+  bound: boolean, offset: number, duration: number): SpeechObservation[] {
+  const window = (start: number, end: number) => ({ shot, start_seconds: Number((offset + start).toFixed(6)),
+    end_seconds: Number((offset + end).toFixed(6)) })
+  const unknown: SpeechObservation[] = [{ ...window(0, duration), kind: 'unverified', timing: 'shot_window',
+    next: '先核对本镜台词计划、所选原声与同版字词记录，证据不足不能判定静音或错音。' }]
+  if (!bound || !aligned || !lines || lines.length !== aligned.cues.length
+    || lines.some((text, index) => !text.trim() || text !== aligned.cues[index]?.text)) return unknown
+  const parsed = speechDetails.safeParse(aligned.observation ?? {})
+  if (!parsed.success) return unknown
+  const { extra, missing, differences } = parsed.data
+  const strategy = extra.length ? 'unmapped_speech' : missing.length ? 'missing_script_speech'
+    : lines.length ? ALIGNED_STRATEGY : 'no_lines'
+  if (strategy !== aligned.strategy) return unknown
+  const valid = (start: number, end: number) => start >= 0 && start < end && end <= duration
+  const scriptCue = (line: number, text: string) => {
+    const cue = aligned.cues[line - 1]
+    return cue && valid(cue.startSeconds, cue.endSeconds)
+      && speechCoverageTextKey(cue.text).includes(speechCoverageTextKey(text)) ? cue : undefined
+  }
+  const results: SpeechObservation[] = []
+  for (const item of extra) {
+    if (!valid(item.start, item.end)) return unknown
+    results.push({ ...window(item.start, item.end), kind: lines.length ? 'extra_words' : 'unplanned_words',
+      timing: 'word', next: '复听本镜这段未映射字词，区分对白、旁白、电话和背景声，不据此认人或重买。' })
+  }
+  for (const item of missing) {
+    const cue = scriptCue(item.line, item.text)
+    if (!cue) return unknown
+    results.push({ ...window(cue.startSeconds, cue.endSeconds), kind: 'missing_words', line: item.line,
+      timing: 'line_window', next: '转写可能漏词，按本句窗口对照原声与剧本复听；不是漏词的精确时码。' })
+  }
+  for (const item of differences) {
+    const cue = scriptCue(item.line, item.script)
+    if (!cue || !valid(item.start, item.end) || item.start >= cue.endSeconds || item.end <= cue.startSeconds
+      || item.script === item.recognized) return unknown
+    results.push({ ...window(item.start, item.end), kind: 'word_difference', line: item.line,
+      timing: 'word', next: '复听本镜这处转写与剧本的差异，先区分识别误差和实际读音。' })
+  }
+  return results
 }
 
 /**
@@ -92,7 +146,7 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
   const review = `${input.subtitleSrt}.review.txt`
   await mkdir(dirname(input.subtitleSrt), { recursive: true })
   await writeFileAtomic(review, '本次自动对齐尚未完成；旧字幕可能不适用于当前视频。\n', { mode: 0o600, dirMode: 0o700 })
-  const delivery = await readProjectDelivery(input.project)
+  const delivery = await readProjectDelivery(input.project, undefined, false, undefined, 'subtitle-timing')
   const rows = parseShotManifest(await readJsonDocument(input.shotsPath, '成片清单'), input.shotsPath)
   const plan = parseLinePlan(await readJsonDocument(input.linesPath, '台词计划'), input.linesPath)
   const aligned = new Map(parseAlignment(await readJsonDocument(input.alignmentPath, '对齐文档'),
@@ -103,6 +157,8 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
 
   const placements: ShotPlacement[] = []
   const failures: CueDefect[] = []
+  const speechObservations: SpeechObservation[] = []
+  const observedAudio = new Map<number, string>()
   const warnings: string[] = [...deliveryPolicyFor(delivery).warnings]
   const alignedAudio = new Map<number, string | undefined>()
   let cursorUs = 0
@@ -114,10 +170,21 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
     const recognized = aligned.get(shot.source.shot)
     const recognizedCues = recognized?.cues ?? []
     const sourceSha256 = recognized?.sourceSha256
-    if (input.requireSourceHashes || isLocalDialoguePatchOutput(input.project, shot.audio)) {
+    const deferred = input.requireSourceHashes || isLocalDialoguePatchOutput(input.project, shot.audio)
+    const observationSource = recognized?.observation?.source
+    const actual = deferred ? undefined : sourceSha256 !== undefined ? await fileSha256(shot.audio)
+      : typeof observationSource === 'string' ? await fileSha256(shot.audio).catch(() => undefined) : undefined
+    if (!input.requireSourceHashes) {
+      const bound = actual !== undefined && (observationSource === undefined ? actual === sourceSha256
+        : actual === observationSource && sourceSha256 === undefined)
+      const findings = observeSpeech(shot.source.shot, planned.get(shot.source.shot), recognized, bound, startSeconds, durationSeconds)
+      speechObservations.push(...findings)
+      if (bound && findings.some(item => item.kind !== 'unverified')) observedAudio.set(shot.source.shot, actual)
+    }
+    if (deferred) {
       alignedAudio.set(shot.source.shot, sourceSha256)
     } else if (sourceSha256 !== undefined) {
-      if (sourceSha256 !== await fileSha256(shot.audio)) {
+      if (sourceSha256 !== actual) {
         failures.push({ id: 'subtitle_line_coverage',
           detail: `镜头 ${String(shot.source.shot)} 的对齐来源与当前所选声音不一致。`,
           fix: '请对本镜实际使用的原声取得同源字词时间后再重跑，不沿用另一版的时码。' })
@@ -138,7 +205,7 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
         failures.push({
           id: 'subtitle_line_coverage',
           detail: `镜头 ${String(shot.source.shot)} 没有声明台词，但对齐文档识别到未映射发声。`,
-          fix: '人工核对该镜声音与剧本；若有台词，补齐计划并对同版成片重新对齐。',
+          fix: '先核对本镜同源字词记录并复听原声；确有台词时再补齐计划并对齐。',
         })
         continue
       }
@@ -179,8 +246,7 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
         detail: `镜头 ${String(shot.source.shot)} 的对齐来源未验证：`
           + `${recognized.strategy === undefined ? '文档没有标 strategy' : `标着 ${recognized.strategy}`}，`
           + '不是 align_subtitles.py 写出的整镜锚定结果。',
-        fix: '用 align_subtitles.py 对该镜重跑识别，并把整份对齐文档换成它写出的那一份；'
-          + '保留可核对的时间与疑点；asr_aligned 提供实测锚点，由 Muse 决定是否重跑。',
+        fix: '先核对本镜已有同源转写与剧本；保留疑点，必要时用 align_subtitles.py 重新对齐取得 asr_aligned 实测锚点。',
       })
       continue
     }
@@ -268,5 +334,7 @@ export async function buildEpisodeCues(input: CueBuildInput): Promise<BuiltCues>
     written,
     failures,
     warnings,
+    speechObservations,
+    observedAudio,
   }
 }

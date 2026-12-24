@@ -28,7 +28,7 @@ sys.path.insert(0, str(SCRIPT_ROOT))
 CORE_SCRIPTS = SCRIPT_ROOT.parents[1] / 'tweet-drama-core' / 'scripts'
 sys.path.insert(0, str(CORE_SCRIPTS))
 from video_bans import check_videos, find_project
-from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_subtitle_cues,
+from draft_inputs import (audio_gains, body_clock, draft_style, bgm_import, product_subtitle_cues, product_subtitle_text_enabled,
                           subtitle_font_recovery, subtitle_font_request, verify_draft_episode_scope, write_product_subtitles)
 from generate_draft_request import attach_episode_source_receipt, read_subtitle_overlay_report, verify_draft_subtitle_clock
 from draft_stage_guard import BuildLease, DraftStageGuard
@@ -146,8 +146,15 @@ def parse_subtitles(path: Path, *, allow_empty: bool = False) -> list[dict]:
     pattern = re.compile(r'^(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*'
                          r'(\d+):(\d{2}):(\d{2})[,.](\d{3})\s*$')
     raw = path.read_text(encoding='utf-8-sig')
-    if not raw.strip() and allow_empty:
-        return []
+    if not raw.strip():
+        if allow_empty:
+            return []
+        raise ValueError('所选 SRT 为空。不要删掉 subtitle_srt 或编造占位字幕。'
+                         '有烧字决定时核对同版原字幕、resolved_srt 与 decision_report。'
+                         '否则检查本次 prepare 的 render_preview.subtitle.path 所指文件，只复用与选片和切点一致的有效字幕。'
+                         '若也为空，已有本项目本集同版 shots、lines 和 align_subtitles.py 按视频原声生成的同源 alignment 时，'
+                         '用 drama_render method=subtitles 指定新的 subtitle_srt 路径，核对 written 中的 SRT 正文、时码和 .clock.json。'
+                         '缺对齐或未写出有效字幕时不要重试草稿。')
 
     def clock(parts):
         hours, minutes, seconds, millis = map(int, parts)
@@ -343,7 +350,8 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
     if any(cue['start_us'] < 0 or cue['end_us'] > clock['body_end_us'] for cue in cues):
         raise ValueError('Subtitle times must remain inside the selected episode body')
     subtitle_warnings = []
-    if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+    normalize_text = product_subtitle_text_enabled()
+    if normalize_text:
         cues, subtitle_warnings = product_subtitle_cues(cues, str(subtitle_path))
     parent = project / 'editing/draft-materials'
     parent.mkdir(parents=True, exist_ok=True)
@@ -365,7 +373,7 @@ def prepare_plan(request: dict, drafts_dir: str, *, lifetime: ExitStack | None =
 
     retain(timeline_path, 'timeline.json')
     retain(subtitle_path, 'subtitles.srt')
-    if os.environ.get('MUSE_FORCE_SUBTITLE_VISUAL') == '1':
+    if normalize_text:
         write_product_subtitles(stage / 'subtitles-product.srt', cues)
     if overlay is not None:
         retain(Path(overlay['source_path']), 'subtitle-overlay-report.json')

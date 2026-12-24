@@ -336,7 +336,9 @@ async function voiceMatch(client: JubianClient, files: ProjectFiles, scriptId: n
   if (!names(character).some(name => normalized(name) === normalized(req.name))) return base(req, 'needs_review', named, 'IDENTITY_NAME_CONFLICT')
   const profiles = configuredVoiceProfiles(character)
   if (req.voice_period_id === undefined && profiles.some(profile => profile.voice_period_id !== undefined)) {
-    return base(req, 'needs_review', named, 'VOICE_PERIOD_REQUIRED')
+    return base(req, 'needs_review', named, 'VOICE_PERIOD_REQUIRED', [
+      '此清单没有当前分镜的绑定证据。已有原卡声线时，先按原引用调用 audio_preview 只读核对；不要按名称或候选数量猜测，也不用请用户手填时期 ID。',
+    ])
   }
   const configured = profiles.find(profile => profile.voice_period_id === req.voice_period_id)
   if (configured === undefined) return base(req, 'needs_review', named, 'VOICE_PERIOD_NOT_CONFIGURED')

@@ -1,5 +1,5 @@
 /** Publication recovery keeps exact card versions and original keys across partial provider responses. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -189,4 +189,64 @@ it('hashes a readable legacy card with an absent episode field without inventing
   // Transport JSON omits absent fields; the parser still reports the same actual card.
   await expect(productionCard(f.client, 11)).resolves.toMatchObject({ card: { storyboard_id: 11 } })
   read.mockRestore()
+})
+
+it('MED-578 keeps ordinary card readback compatible and cancels an opted-in review before transport', async () => {
+  const { client, ledger, input, state } = await fixture()
+  const requests = vi.spyOn(client, 'request')
+  const ordinary = await productionCard(client, state.card.id)
+  expect(Object.keys(ordinary).sort()).toEqual(['card', 'sha256'])
+  expect(requests.mock.calls.map(([request]) => [request.method, request.path])).toEqual([['GET', '/aigc/storyboard/11']])
+
+  const controller = new AbortController()
+  controller.abort(new Error('cancelled before review'))
+  await expect(productionCard(client, state.card.id, {
+    ledger, signal: controller.signal, project_dir: input.project_dir, script_id: input.script_id, episode_id: input.episode_id,
+    snapshot_sha256: ordinary.sha256, source_sha256: 'a'.repeat(64), shot: 1, character_id: 'su-wan',
+    voice_period_id: 'adult', replacement: undefined,
+  })).rejects.toBe(controller.signal.reason)
+  expect(requests).toHaveBeenCalledTimes(1)
+  expect(commands.run).not.toHaveBeenCalled()
+  expect(await ledger.records()).toEqual([])
+})
+
+it.each([
+  { fault: 'non-ready status', reply: { status: 'needs_review', preview_path: 'preview.json', fingerprint: 'frozen-key' } },
+  { fault: 'missing preview path', reply: { status: 'ready', fingerprint: 'frozen-key' } },
+  { fault: 'missing fingerprint', reply: { status: 'ready', preview_path: 'preview.json' } },
+])('MED-565c rejects an injected audio-preview contract fault: $fault', async ({ reply }) => {
+  const { input, client, ledger, state } = await fixture()
+  const voice = { materialType: 'audio', materialAssetId: 401, materialKey: 'voice_401',
+    materialUrl: 'https://cdn.example.test/voice.wav', fileName: '苏晚', sortOrder: 1, audioDuration: 2 }
+  const wanted = { asset_id: 402, url: 'https://cdn.example.test/current-voice.wav', duration_seconds: 2 }
+  await writeFile(join(input.project_dir, 'project_config.json'), JSON.stringify({
+    jubian_script_id: input.script_id, project_bible: { characters: [{
+      name: '苏晚', character_id: 'su-wan', voice_profiles: [
+        { voice_period_id: 'child', reference_audio_asset_id: 401, reference_audio: voice.materialUrl },
+        { voice_period_id: 'adult', reference_audio_asset_id: wanted.asset_id, reference_audio: wanted.url },
+      ],
+    }] },
+  }))
+  const prompt = '【镜头1】\n发声类型：dialogue\n台词：苏晚：“宴席今晚开始。”\n声音参考：@[苏晚](voice_401)'
+  state.card.storyboardMaterialList = [voice]
+  state.card.modelConfig = JSON.stringify({ ...input.model, prompt, materialList: [voice] })
+  const original = await productionCard(client, state.card.id)
+  const requests = vi.spyOn(client, 'request')
+  commands.run.mockResolvedValueOnce(reply)
+
+  const { voicePeriodReview: result } = await productionCard(client, original.card.storyboard_id, {
+    ledger, signal: new AbortController().signal, project_dir: input.project_dir, script_id: input.script_id, episode_id: input.episode_id,
+    snapshot_sha256: original.sha256, source_sha256: 'a'.repeat(64),
+    shot: 1, character_id: 'su-wan', voice_period_id: 'adult', replacement: wanted,
+  })
+
+  expect(result).toMatchObject({ status: 'voice_period_rebind_required', voice_period_review: {
+    bound_period_id: 'child', expected_period_id: 'adult', recovery: { status: 'refresh_required' },
+  } })
+  expect(result).not.toHaveProperty('voice_period_review.recovery.arguments')
+  expect(commands.run.mock.calls.map(call => call[2].method)).toEqual(['audio_preview'])
+  expect(requests.mock.calls.every(([request]) => request.method === 'GET')).toBe(true)
+  expect(requests.mock.calls.filter(([request]) => request.path === '/aigc/storyboard/11')).toHaveLength(2)
+  expect(await productionCard(client, state.card.id)).toEqual(original)
+  expect(await ledger.records()).toEqual([])
 })

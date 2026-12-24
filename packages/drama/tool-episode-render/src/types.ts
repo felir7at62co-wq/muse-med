@@ -522,6 +522,17 @@ export interface SubtitleLayoutSummary {
   readonly stderr_paths: string[]
 }
 
+/** A shot and dialogue window that needs verification against the observed speech. */
+export interface SpeechObservation {
+  readonly shot: number
+  readonly kind: 'unplanned_words' | 'extra_words' | 'missing_words' | 'word_difference' | 'unverified'
+  readonly timing: 'word' | 'line_window' | 'shot_window'
+  readonly start_seconds: number
+  readonly end_seconds: number
+  readonly line?: number
+  readonly next: string
+}
+
 /**
  * The canonical value every `drama_render` method returns.
  *
@@ -544,6 +555,7 @@ export interface DramaRenderReport {
   readonly subtitle_layout?: SubtitleLayoutSummary
   /** Word-timed ASR comparison candidates; never a listening or silence verdict. */
   readonly speech_coverage?: SpeechCoverageReport
+  readonly speech_observations?: SpeechObservation[]
   /** Explicit subtitle-overlay decisions; omitted for legacy calls. */
   readonly subtitle_overlay?: SubtitleOverlayReport
   /** Measured timing for an explicitly selected effect fit. */
@@ -680,6 +692,7 @@ export interface RenderSettings {
   readonly unattendedReview?: boolean
   /** Host verified the active production request and allows the otherwise strict candidate to wait for human listening. */
   readonly deferListening?: boolean
+  readonly resumeCandidates?: boolean
 }
 
 /** One audio mix: the three gains and the two boundaries the graph cuts at. */

@@ -35,6 +35,7 @@ import { buildEpisodeCues } from './cues.ts'
 import type { BuiltCues } from './cues.ts'
 import { episodeNumberOf, episodePaths } from './paths.ts'
 import { parseShotManifest, prepareEpisode, readJsonDocument, verifyPreparedSubtitleClock } from './prepare.ts'
+import { sourceChecks } from './quality-route.ts'
 import { buildRenderPreview, renderPreviewWarnings } from './preview.ts'
 import { buildReport, NO_MEDIA, NO_TAIL_FRAME, type ReportInput } from './report.ts'
 import { renderEpisode, type RenderInput } from './render.ts'
@@ -122,6 +123,10 @@ const DEFAULT_WATERMARK_FONT_FAMILY = 'Microsoft YaHei'
  * ending and watermark treatment are selected by the explicit visual medium.
  */
 export interface Config {
+  /**
+   * Low-risk prepared shots selected for local decode checks, in percent.
+   */
+  sourceSamplePercent?: number
   /** Expose the audio review tool where deployment explicitly provisions it. */
   enableContentListeningReview?: boolean
   /** Expose local dialogue repair when the deployment provisions local pronunciation checks. */
@@ -158,6 +163,7 @@ export interface Config {
 
 /** Validated deployment config, including gain ranges and ASS-safe font families. */
 export const Config: z<Config> = z.object({
+  sourceSamplePercent: z.number().min(0).max(100).step(1).default(15),
   enableContentListeningReview: z.boolean().default(false),
   enableLocalDialoguePatch: z.boolean().default(false),
   enableLocalClipRepair: z.boolean().default(false),
@@ -260,7 +266,7 @@ interface PrepareCall extends CallBase {
   /** Optional existing source-bound recognition receipts for measuring and splitting long cues. */
   readonly transcriptsPath?: string
   /** Inputs for one source-bound rebuild if the original generated subtitle has a stale clock. */
-  readonly subtitleRepair?: { readonly linesPath: string; readonly alignmentPath: string }
+  readonly subtitleRepair?: { readonly linesPath: string | undefined; readonly alignmentPath: string | undefined }
   /** Optional BGM bed selected for the later render preview. */
   readonly bgm?: string
   /** Optional plan selected for the later render preview. */
@@ -429,8 +435,8 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
   }
   if (args.method === 'prepare') {
     const repair = args.lines === undefined && args.alignment === undefined ? undefined : {
-      linesPath: resolve(project, required(args.lines, 'prepare', 'lines', '自动修复须同时提供台词计划和同源对齐。')),
-      alignmentPath: resolve(project, required(args.alignment, 'prepare', 'alignment', '自动修复须同时提供台词计划和同源对齐。')),
+      linesPath: args.lines === undefined ? undefined : resolve(project, args.lines),
+      alignmentPath: args.alignment === undefined ? undefined : resolve(project, args.alignment),
     }
     return {
       method: 'prepare',
@@ -534,10 +540,16 @@ export function resolveCall(args: DramaRenderArguments): ResolvedCall {
     : { ...verification, method }
 }
 
+interface PreparedQuality {
+  episode?: Awaited<ReturnType<typeof prepareEpisode>>
+  speech?: SpeechCoverageReport
+  subtitles?: BuiltCues
+}
+
 /** The result of a `prepare` call that wrote nothing but its own layout. */
 async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typeof prepareEpisode>>,
   settings: RenderSettings, overlay?: Awaited<ReturnType<typeof resolveSubtitleOverlay>>,
-  verifyOfflineWords?: OfflineWordReceiptVerifier): Promise<DramaRenderReport> {
+  verifyOfflineWords?: OfflineWordReceiptVerifier, quality?: PreparedQuality): Promise<DramaRenderReport> {
   const sources = new Map(prepared.shots.map(shot => [shot.source.shot, shot.video]))
   const policy = deliveryPolicyFor(prepared.timeline.delivery)
   let subtitle = overlay?.report.resolved_srt ?? episodePaths(call.project, call.episode).subtitle
@@ -554,6 +566,7 @@ async function prepareReport(call: PrepareCall, prepared: Awaited<ReturnType<typ
           subtitleSrt: episodePaths(call.project, call.episode).subtitle, transcriptsPath: call.transcriptsPath,
           ...(verifyOfflineWords === undefined ? {} : { verifyOfflineWords }) })
         const toolkit = createMediaToolkit({ ffmpeg: settings.ffmpeg, ffprobe: settings.ffprobe, channel: settings.channel })
+        if (quality) quality.speech = coverage
         const widths = new Map<string, boolean | null>()
         const fit = await fitSubtitleCues(cues, coverage, async (text) => {
           if (widths.has(text)) return widths.get(text) ?? null
@@ -674,7 +687,8 @@ function subtitlesReport(call: SubtitlesCall, built: BuiltCues): DramaRenderRepo
     warnings: built.warnings,
     logPath: '',
   }
-  return buildReport(reportInput)
+  const report = buildReport(reportInput)
+  return built.speechObservations.length ? { ...report, speech_observations: built.speechObservations } : report
 }
 
 async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolkit, settings: RenderSettings,
@@ -689,11 +703,13 @@ async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolki
   } catch (error) {
     if (!(error instanceof StaleSubtitleClockError) || call.subtitleRepair === undefined) throw error
   }
+  const linesPath = required(call.subtitleRepair.linesPath, 'prepare', 'lines', '自动修复须同时提供台词计划和同源对齐。')
+  const alignmentPath = required(call.subtitleRepair.alignmentPath, 'prepare', 'alignment', '自动修复须同时提供台词计划和同源对齐。')
   const editing = dirname(episodePaths(call.project, call.episode).subtitle)
   await mkdir(editing, { recursive: true })
   const directory = await mkdtemp(join(editing, call.episode + '-subtitle-repair-'))
   const candidate = join(directory, 'rebuilt.srt')
-  const built = await buildEpisodeCues({ ...input, ...call.subtitleRepair, subtitleSrt: candidate, requireSourceHashes: true })
+  const built = await buildEpisodeCues({ ...input, linesPath, alignmentPath, subtitleSrt: candidate, requireSourceHashes: true })
   if (!built.written.includes(candidate)) {
     throw new Error('字幕自动修复未通过对齐复验。请查看 ' + candidate + '.review.txt，保留旧字幕和原成片。')
   }
@@ -724,6 +740,7 @@ async function prepareWithSubtitleRepair(call: PrepareCall, toolkit: MediaToolki
  * @param contentReviewVerifier - Optional Host-only observation and listening-answer validation for delivery.
  * @param verifyOfflineWords - Validate local word timing against the originating Session's native result.
  * @param sourceSubtitleScan - Host-only local OCR access for unattended candidates and blocked staging.
+ * @param quality - Prepared speech coverage and subtitle review inputs reused by the render.
  * @returns The canonical result; `ok` is false when a delivery check failed.
  * @throws {Error} When an argument is missing, an input is unusable, or a media command fails.
  */
@@ -737,6 +754,7 @@ export async function runDramaRender(
   contentReviewVerifier?: ContentReviewVerifier,
   verifyOfflineWords?: OfflineWordReceiptVerifier,
   sourceSubtitleScan?: RenderInput['sourceSubtitleScan'],
+  quality?: PreparedQuality,
 ): Promise<DramaRenderReport> {
   const call = resolveCall(args)
   const toolkit = createMediaToolkit({ ffmpeg: settings.ffmpeg, ffprobe: settings.ffprobe, channel: settings.channel })
@@ -797,10 +815,12 @@ export async function runDramaRender(
       subtitleSrt: episodePaths(call.project, call.episode).subtitle, planPath: call.subtitlePlan,
       ...(settings.normalizeSubtitleText ? { normalizeDisplay: true } : {}),
     })
-    return await prepareReport(call, prepared, settings, overlay, verifyOfflineWords)
+    const report = await prepareReport(call, prepared, settings, overlay, verifyOfflineWords, quality)
+    if (quality) quality.episode = prepared
+    return report
   }
   if (call.method === 'subtitles') {
-    return subtitlesReport(call, await buildEpisodeCues({
+    const built = await buildEpisodeCues({
       toolkit,
       project: call.project,
       episode: call.episode,
@@ -808,7 +828,9 @@ export async function runDramaRender(
       linesPath: call.linesPath,
       alignmentPath: call.alignmentPath,
       subtitleSrt: call.subtitleSrt,
-    }))
+    })
+    if (quality) quality.subtitles = built
+    return subtitlesReport(call, built)
   }
   if (call.method === 'render') {
     return await renderEpisode({
@@ -884,6 +906,18 @@ const RESULT_SCHEMA = {
       enum: ['prepare', 'render', 'verify', 'subtitles', 'audio_preview', 'subtitle_overlay', 'speech_coverage', 'subtitle_layout', 'stage_delivery'],
       description: '产生本结果的操作。',
     },
+    source_sampling: { type: 'object', additionalProperties: false,
+      description: '本集准备版逐镜技术核对；优先项与低风险抽样分别统计。未核含排队项，抽帧不是听校、内容验收或付费依据。',
+      properties: {
+        technical: { type: 'integer', required: true }, priority: { type: 'integer', required: true },
+        speaker_map: { type: 'boolean', required: true, description: '是否核对了同版分包和原稿中的说话人。' },
+        speaker_shots: { type: 'array', items: { type: 'integer' }, required: true, description: '首现、交替或音频引用变化的准备镜号。' },
+        signal_shots: { type: 'array', items: { type: 'integer' }, required: true, description: '同源字幕对齐或声文候选差异能定位到的准备镜号，不代表听验。' },
+        selected: { type: 'integer', required: true }, sampled: { type: 'integer', required: true },
+        inspected: { type: 'integer', required: true }, pending: { type: 'integer', required: true },
+        unchecked: { type: 'integer', required: true },
+        findings: { type: 'array', items: { type: 'integer' }, required: true },
+      } },
     delivery_package: { type: 'object', additionalProperties: false,
       description: '单集归档候选及同集草稿。candidate 表示技术检查和来源核对通过，内容验收仍待确认。',
       properties: {
@@ -906,6 +940,14 @@ const RESULT_SCHEMA = {
         preview_paths: { type: 'array', required: true, items: { type: 'string' } },
         stderr_paths: { type: 'array', required: true, items: { type: 'string' } },
       } },
+    speech_observations: { type: 'array', description: '字幕对齐复查提示，按本集秒数定位。非听审、声线认定或重做指令。',
+      items: { type: 'object', additionalProperties: false, properties: {
+        shot: { type: 'integer', required: true }, line: { type: 'integer' },
+        kind: { type: 'string', required: true, enum: ['unplanned_words', 'extra_words', 'missing_words', 'word_difference', 'unverified'] },
+        timing: { type: 'string', required: true, enum: ['word', 'line_window', 'shot_window'] },
+        start_seconds: { type: 'number', required: true }, end_seconds: { type: 'number', required: true },
+        next: { type: 'string', required: true },
+      } } },
     speech_coverage: { type: 'object', additionalProperties: false, properties: {
       schema_version: { type: 'integer', required: true, enum: [1] },
       assessment: { type: 'string', required: true, enum: ['asr_candidate_comparison'] },
@@ -1176,6 +1218,7 @@ function toolSpeechCoverage(report: SpeechCoverageReport) {
  */
 export function apply(ctx: Context, config: Config = {}): void {
   const settings = resolveSettings(config)
+  const sample = sourceChecks(ctx, settings, config.sourceSamplePercent ?? 15)
   let sourceQaScope: {
     readonly verify: VideoSourceQaVerifier
     readonly verifyDialogue?: LocalDialogueSourceVerifier
@@ -1343,7 +1386,14 @@ export function apply(ctx: Context, config: Config = {}): void {
     },
     output: {
       schema: RESULT_SCHEMA,
-      render: (_args, value): ContentBlock[] => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
+      render: (_args, value): ContentBlock[] => {
+        let report = value
+        if (value.method === 'render' || value.method === 'verify') {
+          const { method, episode, ok, output, log_path, summary, failures, not_checked, warnings, ...evidence } = value
+          report = { method, episode, ok, output, log_path, summary, failures, not_checked, ...evidence, warnings }
+        }
+        return [{ type: 'text', text: JSON.stringify(report, null, 2) }]
+      },
     },
     execute: async ({ subtitle_srt, subtitle_plan, last_shot, ending_audio, ending_effect, bgm_plan,
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
@@ -1352,8 +1402,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       const unattended = unattendedReviewMode(ctx)
       const unattendedProduction = (args.method === 'render' || args.method === 'stage_delivery') && isTaskUnattended(ctx, exec.agent)
       const sourceSubtitleScan = unattendedProduction ? createSourceSubtitleScanner(ctx, exec, sourceQaScope?.ledger) : undefined
-      const renderSettings = unattended ? { ...settings, unattendedReview: true }
-        : args.method === 'stage_delivery' && unattendedProduction ? { ...settings, deferListening: true } : settings
+      const renderSettings = {
+        ...settings,
+        ...unattended ? { unattendedReview: true }
+          : args.method === 'stage_delivery' && unattendedProduction ? { deferListening: true } : {},
+        ...args.method === 'render' && unattendedProduction && args.resume === true ? { resumeCandidates: true } : {},
+      }
       const withProof = async (detail: string, verify: (scope: ProofScope, signal: AbortSignal) => void | Promise<void>) => {
         const state = (status: 'waiting' | 'resumed' | 'cancelled') => {
           ctx.logger.info('EP%s %s: %s (%s)', args.episode, detail, status, exec.callId)
@@ -1379,6 +1433,7 @@ export function apply(ctx: Context, config: Config = {}): void {
           }
         }
       }
+      const quality: PreparedQuality = {}
       const { speech_coverage: coverage, ...report } = await runDramaRender({
         ...args,
         ...(subtitle_srt === undefined ? {} : { subtitleSrt: subtitle_srt }),
@@ -1409,8 +1464,12 @@ export function apply(ctx: Context, config: Config = {}): void {
       undefined, undefined, undefined,
       binding => withProof('CONTENT_REVIEW_HOST: 缺少实际观察记录服务', (scope, signal) => scope.contentReview(session, signal)(binding)),
       receipt => withProof('当前会话无法复验本地转写记录', async (scope, signal) => { await scope.offlineWords(session, signal)(receipt) }),
-      sourceSubtitleScan)
-      return coverage === undefined ? report : { ...report, speech_coverage: toolSpeechCoverage(coverage) }
+      sourceSubtitleScan, quality)
+      const sampling = (quality.episode || quality.subtitles || coverage || report.method === 'render' || report.method === 'verify')
+        && (unattended || isTaskUnattended(ctx, exec.agent))
+        ? await sample(report, quality.episode, coverage ?? quality.speech, quality.subtitles).catch(() => undefined) : undefined
+      return { ...report, ...(sampling && { source_sampling: sampling }),
+        ...(coverage === undefined ? {} : { speech_coverage: toolSpeechCoverage(coverage) }) }
     },
   }))
 }

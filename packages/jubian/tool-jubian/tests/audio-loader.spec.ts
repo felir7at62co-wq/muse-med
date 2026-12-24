@@ -79,7 +79,7 @@ it('prepares the original mixed-audio card and rejects invalid audio before any 
         duration_seconds: null, duration_basis: 'unavailable', duration_verified: false }] })
     expect(calls).toEqual(['GET /prod-api/aigc/storyboard/1745324', 'GET /prod-api/aigc/asset/142',
       'GET /prod-api/aigc/material/list', 'GET /prod-api/model/charge/getSelectList',
-      'GET /prod-api/aigc/storyboard/1745324', 'GET /prod-api/aigc/storyboard/byStoryboard/1745324'])
+      'GET /prod-api/aigc/storyboard/byStoryboard/1745324'])
     cardHistoryAvailable = false
     calls.length = 0
     const unavailable = await executeModelToolFixture(ctx, { callId: ToolCallId('history-unavailable'), name: 'jubian_storyboard',
@@ -89,7 +89,7 @@ it('prepares the original mixed-audio card and rejects invalid audio before any 
     expect(unavailable.value).toMatchObject({ existing_video_sources: { status: 'unknown', complete: false } })
     expect(calls).toEqual(['GET /prod-api/aigc/storyboard/1745324', 'GET /prod-api/aigc/asset/142',
       'GET /prod-api/aigc/material/list', 'GET /prod-api/model/charge/getSelectList',
-      'GET /prod-api/aigc/storyboard/1745324', 'GET /prod-api/aigc/storyboard/byStoryboard/1745324',
+      'GET /prod-api/aigc/storyboard/byStoryboard/1745324',
       'GET /prod-api/admin/aigc/video/task/list'])
     audio.sortOrder = 2
     calls.length = 0

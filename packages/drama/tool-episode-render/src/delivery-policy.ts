@@ -218,11 +218,13 @@ export function parseTimelineDelivery(
  * @param defaultVisual - Deployment visual used when no project style is specified, or always when enforced.
  * @param enforceSubtitleVisual - Ignore project subtitle styles without changing their persisted configuration.
  * @param outputGeometry - Actual selected timeline geometry when this differs from the project geometry.
+ * @param purpose - Whether to resolve full delivery settings or subtitle-timing settings.
  * @returns Validated settings from project_config.json.project_bible, or legacy defaults.
  */
 export async function readProjectDelivery(
   project: string, defaultVisual?: DeliverySubtitleVisual, enforceSubtitleVisual = false,
   outputGeometry?: Pick<TimelineDelivery, 'width' | 'height'>,
+  purpose: 'delivery' | 'subtitle-timing' = 'delivery',
 ): Promise<TimelineDelivery> {
   if (enforceSubtitleVisual && defaultVisual === undefined) {
     throw new Error('产品字幕视觉配置缺失。')
@@ -265,7 +267,7 @@ export async function readProjectDelivery(
     ...(Object.hasOwn(geometry, 'audio') ? { audio: geometry.audio } : {}),
     ...(Object.hasOwn(geometry, 'draft_style') ? { draft_style: geometry.draft_style } : {}),
     ...(Object.hasOwn(bible, 'visual_medium') ? { visual_medium: bible.visual_medium } : {}),
-  }, `${path}.project_bible.delivery`, enforced, enforced)
+  }, `${path}.project_bible.delivery`, enforced, enforced || purpose === 'subtitle-timing')
   return enforced && visual !== undefined ? { ...delivery, subtitle_visual: visual } : delivery
 }
 

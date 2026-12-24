@@ -1,10 +1,21 @@
 /** Project-relative paths to the original, frozen video previews used by paid submissions. */
+import { realpathSync } from 'node:fs'
 import { lstat, readFile, realpath } from 'node:fs/promises'
 import { dirname, format, isAbsolute, join, normalize, parse, relative, resolve, sep, win32 } from 'node:path'
 import { validateNativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import type { MethodArgs } from './methods.ts'
 
 type OwnedPreviewLocation = { workspacePath: string; workingDirectory: string }
+
+/** Compare the actual directories used by the operator and a validated preview.
+ * @param left - First project directory.
+ * @param right - Second project directory.
+ * @returns Whether both names resolve to the same existing directory path.
+ */
+export function sameVideoProjectDirectory(left: string, right: string): boolean {
+  try { return relative(realpathSync.native(left), realpathSync.native(right)) === '' }
+  catch { return false }
+}
 
 /**
  * Resolve only a project-relative filename produced by native video preparation.

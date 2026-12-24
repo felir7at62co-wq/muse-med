@@ -44,7 +44,8 @@ beforeEach(async () => {
     const body = typeof init?.body === 'string' ? JSON.parse(init.body) as Record<string, unknown> : undefined
     calls.push({ method, path, ...(body ? { body } : {}) })
     const answer = (data: unknown) => new Response(JSON.stringify({ code: 200, data }))
-    if (path.startsWith('/model/charge/')) return answer(catalogue)
+    if (path.startsWith('/model/charge/')) return answer([...catalogue, { modelId: 'happywan', platformId: 'JI_MENG', id: 17,
+      genTypes: [{ type: 3, id: 53 }], videoStandards: [{ ratio: '9:16', resolution: '480p', id: 78 }] }])
     if (path.startsWith('/aigc/episode/list?')) return answer(episodes === undefined ? { rows: [
       { id: 11, scriptId: 2708, episodeCount: 1 }, { id: 12, scriptId: 2708, episodeCount: 2 },
     ], total: 2 } : episodes(Number(new URL(path, 'https://test.invalid').searchParams.get('pageNum'))))
@@ -70,6 +71,21 @@ const apply = (plan: Record<string, unknown>, extra = {}) => storyboardMethod(cl
 })
 const writes = () => calls.filter(call => call.method !== 'GET')
 
+it('checks both existing binding lists before switching an edited card to HappyWan', async () => {
+  const changes = { modelId: 'happywan', platformId: 'JI_MENG', resolution: '480p', genType: 3 }
+  const image = { assetId: 'official-a', materialAssetId: 77, materialType: 'image', materialKey: 'lead',
+    materialUrl: 'https://example.test/a.jpg', fileName: 'A', sortOrder: 1 }
+  const board = boards[0]!
+  board.storyboardMaterialList = [image]
+  await expect(preview(changes)).rejects.toThrow('select_assets')
+  board.modelConfig = JSON.stringify({ ...config, materialList: [image] })
+  const plan = await preview(changes)
+  expect(await apply(plan)).toMatchObject({ status: 'applied' })
+  const sent = writes()[0]?.body
+  expect(sent).toMatchObject({ isGenerate: 0, storyboardMaterialList: [image] })
+  expect(JSON.parse(String(sent?.modelConfig))).toMatchObject({ ...changes, modelGenerationTypeId: 53,
+    videoStandardId: 78, materialList: [image] })
+})
 it('reports prompt findings for an unnamed legacy card without inventing a card name', async () => {
   delete boards[0]!.storyboardName
   const plan = await storyboardEditMethod(client, ledger, {
@@ -405,10 +421,35 @@ it.each(['content', 'member-order', 'ledger-io'] as const)('stops before PUT whe
       await appendFile(join(root, 'ledger', files.find(file => file.endsWith('.ndjson'))!), 'invalid ledger JSON\n')
     }
   }
-  expect(await apply(plan)).toMatchObject({ status: 'partial', items: [{ status: 'stale', verified_readback: false,
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'partial', items: [{ status: 'stale', verified_readback: false,
     ...(change === 'content' ? {} : { error: change === 'member-order' ? 'CONTRACT_CHANGED' : 'REQUEST_OR_READBACK_FAILED' }),
+    ...(change === 'ledger-io' ? { ledger_error: { code: 'JUBIAN_LEDGER_INTEGRITY', write_started: false } } : {}),
   }] })
+  if (change === 'ledger-io') expect(JSON.stringify(result)).toContain('line=2')
   expect(writes()).toEqual([])
+})
+
+it('does not treat an interrupted receipt as a failed PUT or resend after restoring the complete intent', async () => {
+  const plan = await preview({ name: 'edited' })
+  let journal = ''
+  let backup = ''
+  onPut = async () => {
+    journal = (await ledger.files())[0]!
+    backup = await readFile(journal, 'utf8')
+    await appendFile(journal, Buffer.alloc(14))
+  }
+  const settle = vi.spyOn(ledger, 'settle')
+  const result = await apply(plan)
+  expect(result).toMatchObject({ status: 'partial', items: [{ status: 'unknown',
+    ledger_error: { code: 'JUBIAN_LEDGER_INTEGRITY', write_started: true } }] })
+  expect(JSON.stringify(result)).toMatch(/stage=settle.*NUL.*line=3/)
+  expect(settle).toHaveBeenCalledTimes(1)
+  expect(await readFile(journal)).toEqual(Buffer.concat([Buffer.from(backup), Buffer.alloc(14)]))
+  await expect(apply(plan)).rejects.toThrow('NUL')
+  await writeFile(journal, backup)
+  expect(await apply(plan)).toMatchObject({ status: 'replayed', items: [{ status: 'applied', verified_readback: true }] })
+  expect(writes()).toHaveLength(1)
 })
 
 it('keeps an accepted write unknown when its replacement provider fails during readback', async () => {
@@ -491,6 +532,23 @@ describe('storyboard editing in place', () => {
     await expect(apply(plan)).rejects.toThrow(/Stale/)
     expect(writes()).toEqual([])
   })
+
+  it.each(['first', 'second'])('accepts the explicitly chosen %s preview and keeps the other without writing it after a save',
+    async (choice) => {
+      const marker = await preview({ prompt: '@[角色甲-居家西装-深色](lead)停在门口' })
+      const dialogue = await preview({ prompt: '@[阿舟](lead)说：“请换上浅色居家西装。”' })
+      expect(marker.status).toBe('needs_reselect')
+      expect(dialogue.status).toBe('ready')
+      const approved = choice === 'first' ? marker : dialogue
+      const stale = choice === 'first' ? dialogue : marker
+      expect(await apply(approved)).toMatchObject({
+        status: choice === 'first' ? 'needs_reselect' : 'applied', paid_requests: 0,
+      })
+      await expect(apply(stale)).rejects.toThrow(/Stale/)
+      expect(JSON.parse(await readFile(String(stale.preview_path), 'utf8'))).toMatchObject({ fingerprint: stale.fingerprint })
+      expect(await apply(approved)).toMatchObject({ status: 'replayed', items: [{ verified_readback: true }] })
+      expect(writes()).toHaveLength(1)
+    })
 
   it('never sends a claimed edit again after unknown transport result', async () => {
     const plan = await preview({ name: 'edited' })

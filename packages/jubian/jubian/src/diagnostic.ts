@@ -16,6 +16,7 @@
  * Neither writes its own, because two summaries would drift and one of them
  * would then be the reason an operator could not tell what arrived.
  */
+import { createHash } from 'node:crypto'
 import { DEBUG_DUMP_ENV } from './debug-dump.ts'
 
 /** One JSON value's top-level type, as a diagnostic names it. */
@@ -43,9 +44,6 @@ const ELEMENT_CAP = 6
 
 /** Nested levels reproduced before a value collapses to its type. */
 const DEPTH_CAP = 3
-
-/** Bytes of an undecodable body shown as hex. */
-const HEX_BYTES = 16
 
 /** The top-level type of one parsed JSON value. */
 function jsonType(value: unknown): JsonType {
@@ -154,22 +152,19 @@ export function describePayload(value: unknown): string {
   return `top-level ${type}, excerpt ${excerpt(value)}`
 }
 
-/** First bytes of a body that never decoded, so the failure is still recognizable. */
-function hex(body: Uint8Array): string {
-  return [...body.slice(0, HEX_BYTES)].map(byte => byte.toString(16).padStart(2, '0')).join(' ')
-}
-
 /**
  * Describe one body that never became a JSON value.
  * @param text - The strictly decoded body, or null when it was not valid UTF-8.
  * @param body - The exact bytes received.
- * @returns One line naming the decode or parse failure, the byte length and a bounded excerpt.
+ * @returns Decode or parse failure, byte length, digest prefix and first raw NUL offset if present.
  */
 export function describeUnparsed(text: string | null, body: Uint8Array): string {
-  if (text === null) {
-    return `body is not strict UTF-8: ${body.byteLength} bytes, first ${HEX_BYTES} bytes hex ${hex(body)}`
-  }
-  return `body is not JSON: ${body.byteLength} bytes, excerpt ${excerpt(text)}`
+  const nul = body.indexOf(0)
+  const kind = text === null ? 'strict UTF-8' : 'JSON'
+  const format = text !== null && /^\s*<(?:!doctype\s+html|html|head|body)\b/iu.test(text) ? '; HTML' : ''
+  const offset = nul === -1 ? '' : `; NUL; byte_offset=${nul}`
+  const digest = createHash('sha256').update(body).digest('hex').slice(0, 16)
+  return `body is not ${kind}: ${body.byteLength} bytes${format}${offset}; sha256_prefix=${digest}`
 }
 
 /**
@@ -232,8 +227,9 @@ export function describeRejection(value: unknown): string {
  * Describe one response body that never became a JSON value.
  * @param text - The strictly decoded body, or null when it was not valid UTF-8.
  * @param body - The exact bytes received.
- * @returns The decode or parse failure, the byte length, a bounded excerpt and the capture switch.
+ * @returns A content-free summary and safe handling for a response that cannot confirm a write.
  */
 export function describeBodyRejection(text: string | null, body: Uint8Array): string {
-  return `${describeUnparsed(text, body)}. ${CAPTURE_HINT}`
+  return `${describeUnparsed(text, body)}. ${DEBUG_DUMP_ENV} records only this summary for an unreadable body.`
+    + ' For writes, reconcile the original key before continuing; do not resend.'
 }

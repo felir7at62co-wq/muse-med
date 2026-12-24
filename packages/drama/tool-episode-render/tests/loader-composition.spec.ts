@@ -435,6 +435,49 @@ it.skipIf(!hasFfmpeg)('uses current native pronunciation receipts to produce a b
   }
 }, 45_000)
 
+it('preflights only a live production owner and leaves a manual render available through the Loader', async () => {
+  const root = await tempProject(), ctx = new Context()
+  const channel = stubChannel([
+    renderedPictureProbe(),
+    call => call.command === 'ffprobe'
+      ? { stdout: probeJson({ durationSeconds: 3, video: { width: 480, height: 854, fps: 24 }, audio: {} }) } : undefined,
+    decodeHandler(), placeholderHandler(),
+  ])
+  const factory = vi.spyOn(Media, 'createMediaToolkit').mockReturnValue(
+    Media.createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: channel.channel }))
+  try {
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(SandboxPolicy, { mode: 'workspace-write', workspaceRoot: root })
+    const driver = await mountAgentLoopTestHarness(ctx)
+    const owner = await driver.create(SessionId('render-candidate-owner'), {}, { cwd: root })
+    const manual = await driver.create(SessionId('render-preview-owner'), {}, { cwd: root })
+    ctx.provide('sessionCoordinator', { isUnattendedProduction: (agent: typeof owner) => agent === owner } as never)
+    await writePreviewInputs(root)
+    await writeFile(join(root, 'project_config.json'), JSON.stringify({ project_bible: { visual_medium: 'animation_3d',
+      delivery: { width: 480, height: 854, fps: 24, audio: { require_music_decision: true } } } }))
+    await loadRenderer(ctx, root)
+    const tool = ctx.tools.get('drama_render')
+    if (tool === undefined) throw new Error('missing Loader renderer')
+    await invoke(tool, { method: 'prepare', project: root, episode: 1, shots: 'shots.json', subtitle_srt: 'source.srt' })
+    const args = { method: 'render', project: root, episode: 1, timeline: 'editing/01-timeline.json', subtitle_srt: 'editing/01.srt',
+      last_shot: 1, bgm: 'approved-bgm.wav', output: join(root, 'exports', '01.mp4') }
+    const before = channel.calls.length
+    const exec = { ...runContext(), agent: owner }
+    await expect(tool.execute({ ...args, resume: true }, exec)).rejects.toMatchObject({ code: 'RENDER_MUSIC_INPUTS_REQUIRED' })
+    await expect(tool.execute({ ...args, resume: true }, { ...exec, signal: AbortSignal.abort(new Error('operator stopped')) }))
+      .rejects.toThrow('operator stopped')
+    expect(channel.calls).toHaveLength(before)
+    await expect(readFile(args.output)).rejects.toHaveProperty('code', 'ENOENT')
+    await expect(tool.execute(args, exec)).resolves.toMatchObject({ ok: true })
+    await expect(tool.execute(args, { ...runContext(), agent: manual })).resolves.toMatchObject({ ok: true })
+    expect(channel.calls.slice(before).some(call => call.args.includes('-c:v'))).toBe(true)
+  } finally {
+    factory.mockRestore()
+    await ctx.fiber.dispose()
+    await cleanup(root)
+  }
+})
+
 it('keeps legacy bound-project working renders available but refuses unreviewed staging through the Loader', async () => {
   const root = await tempProject(), ctx = new Context()
   const output = join(root, 'exports', '01.mp4'), draft = join(root, '02_剪映草稿', 'legacy-draft')

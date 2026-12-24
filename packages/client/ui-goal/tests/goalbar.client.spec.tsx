@@ -202,6 +202,22 @@ describe('GoalBar', () => {
     expect(actions.onResume).toHaveBeenCalledTimes(1)
   })
 
+  it.each(['paused', 'active'] as const)('keeps the exhausted %s goal stopped without running a new action', (phase) => {
+    const actions = makeActions()
+    render(<GoalBar goal={makeGoal({ phase })} roundsStarted={4} activation="disarmed" {...actions} t={t} />)
+    expect(screen.getByRole('status').textContent).toContain('4/4')
+    expect(screen.getByRole<HTMLButtonElement>('button', { name: '恢复目标' }).disabled).toBe(true)
+    expect(actions.onResume).not.toHaveBeenCalled()
+  })
+
+  it('keeps the pause action for the last armed round', async () => {
+    const actions = makeActions()
+    render(<GoalBar goal={makeGoal()} roundsStarted={4} activation="armed" {...actions} t={t} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '暂停目标' })) })
+    expect(actions.onPause).toHaveBeenCalledTimes(1)
+  })
+
   it('portals an action tooltip out of the strip, where the input card cannot cover it', () => {
     vi.useFakeTimers()
     try {

@@ -5,6 +5,8 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import z from '@deepseek-ai/schemastery'
 import { GoalId } from '@deepseek-ai/dsh-goal'
 import type { GoalRef, GoalView } from '@deepseek-ai/dsh-goal'
@@ -48,6 +50,18 @@ interface ResolvedConfig {
 
 type UpdateAction = 'edit' | 'pause' | 'resume' | 'complete' | 'blocked' | 'wait'
 
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    goalReadObservationSource: (agent: Agent, events: readonly SessionEvent[]) => string | undefined
+    goalReadProgressNote: (
+      agent: Agent, ownerInput: string, after: readonly SessionEvent[], signal: AbortSignal,
+    ) => Promise<string | undefined>
+    goalLocalReadHandoff: (
+      agent: Agent, ownerInput: string, after: readonly SessionEvent[], signal: AbortSignal, recovery?: 'goal-resume',
+    ) => Promise<{ text: string; actionable: boolean } | undefined>
+  }
+}
+
 const UPDATE_ACTIONS: UpdateAction[] = ['edit', 'pause', 'resume', 'complete', 'blocked', 'wait']
 
 const CREATE_DESCRIPTION =
@@ -71,6 +85,7 @@ type GoalToolValue =
       blockedReason?: { code: string; message: string }
     }
     activation: GoalView['activation']
+    next_work?: string
     wait?: { reason: string; message: string; wakeAt?: number; jobId?: string }
   }
 
@@ -199,14 +214,55 @@ const GOAL_OUTPUT = {
   render: (_args: unknown, value: GoalToolValue) => [{ type: 'text' as const, text: JSON.stringify(value) }],
 }
 
+const [missingGoal, presentGoal] = GOAL_VALUE_SCHEMA.oneOf
+const { wait, ...goalProperties } = presentGoal.properties
+const GOAL_READ_OUTPUT = {
+  ...GOAL_OUTPUT,
+  schema: {
+    oneOf: [
+      missingGoal,
+      { ...presentGoal, properties: { ...goalProperties, next_work: { type: 'string' }, wait } },
+    ],
+  } as const,
+}
+
 /** Generic, args-only pending presentation shared by the goal tools. */
 function present(title: string, kind: 'read' | 'other', rawInput?: unknown): GenericCallView {
   return { card: 'generic', title, kind, ...rawInput === undefined ? {} : { rawInput } }
 }
 
+function resumedReadStart(events: readonly SessionEvent[], resume: number, owner: number, ref: GoalRef,
+  retainedOwner: boolean): number | undefined {
+  const history = events.slice(owner + 1, resume)
+  const stopped = history.findLast(event => event.type === 'goal/change')
+  const boundary = (event: SessionEvent) => event.type === 'turn/start' || event.type === 'turn/end'
+  const closed = retainedOwner && stopped
+    ? history.find(event => event.seq > stopped.seq && boundary(event)) : history.findLast(boundary)
+  if (closed?.type !== 'turn/end' || stopped?.type !== 'goal/change' || closed.seq <= stopped.seq
+    || (closed.data.reason.kind !== 'completed' && closed.data.reason.kind !== 'blocked')
+    || stopped.data.operation !== 'block') return
+  const { goal: blockedGoal, roundsStarted } = stopped.data
+  if (blockedGoal.id !== ref.id || blockedGoal.revision + 1 !== ref.revision
+    || blockedGoal.blockedReason?.code !== 'model-reported') return
+
+  const before = history.slice(0, stopped.seq - owner - 1)
+  const roundStart = before.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+  if (roundStart?.type !== 'turn/start' || roundStart.data.turn !== closed.data.turn
+    || !events.slice(roundStart.seq + 1, stopped.seq).some(event => event.type === 'user/message'
+      && event.data.source.kind === 'goal' && event.data.source.goalId === ref.id
+      && event.data.source.revision === blockedGoal.revision - 1 && event.data.source.round === roundsStarted)) return
+
+  const fence = before.findLast(event => event.type === 'goal/change')
+  if (fence?.type === 'goal/change' && ((fence.data.operation !== 'create' && fence.data.operation !== 'resume'
+    && fence.data.operation !== 'edit') || fence.data.goal.id !== ref.id)) return
+  return (fence?.seq ?? owner) + 1
+}
+
 /** Register the three Codex-shaped goal tools and their shared policy section. */
 export function apply(ctx: Context, config: Config): void {
   const resolved = resolveConfig(config)
+  const triedHandoff = new WeakMap<Agent, GoalRef['id']>()
+  const triedResumeRead = new WeakMap<Agent, number>()
   ctx.systemPrompt.section({
     name: 'tool:goal',
     order: ctx.systemPrompt.getSectionOrder('TOOL_GOAL'),
@@ -217,10 +273,49 @@ export function apply(ctx: Context, config: Config): void {
     name: 'get_goal',
     description: GET_DESCRIPTION,
     parameters: {},
-    output: GOAL_OUTPUT,
-    execute(_args, exec) {
-      const execution = goalToolExecution(ctx, exec)
-      return Promise.resolve(goalValue(ctx.goals.get(execution.agent)))
+    output: GOAL_READ_OUTPUT,
+    async execute(_args, exec) {
+      const { agent, events, openTurnStartSeq } = goalToolExecution(ctx, exec)
+      const goal = ctx.goals.get(agent)
+      const read = ctx.get('goalReadProgressNote')
+      if (!read || goal?.phase !== 'active' || goal.activation !== 'armed' || goal.wait !== undefined) return goalValue(goal)
+      const activation = events.findLast(event => event.type === 'goal/change'
+        && (event.data.operation === 'create' || event.data.operation === 'resume') && event.data.goal.id === goal.id)
+      const latestOwner = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+      const result = goalValue(goal)
+      if (!activation || latestOwner?.type !== 'user/message' || 'principal' in latestOwner.data.source) return result
+      let source: string | undefined
+      try { source = ctx.get('goalReadObservationSource')?.(agent, events) } catch { source = undefined }
+      const retained = source && source !== latestOwner.data.id
+        ? events.find(event => event.type === 'user/message' && event.data.id === source
+          && event.data.source.kind === 'user' && !('principal' in event.data.source)) : undefined
+      const owner = retained?.type === 'user/message' && retained.seq < latestOwner.seq
+        && !events.slice(retained.seq + 1).some(event => event.type === 'goal/change'
+          && (event.data.operation === 'clear' || event.data.goal.id !== goal.id
+            || event.data.operation === 'pause' || event.data.operation === 'complete'))
+        ? retained : latestOwner
+      const after = events.slice(Math.max(activation.seq, owner.seq) + 1)
+      const through = agent.session.seq
+      let next = await read(agent, owner.data.id, after, exec.signal).catch(() => undefined)
+      const recover = ctx.get('goalLocalReadHandoff')
+      if (!next && recover && agent.session.header.origin !== 'subagent' && activation.type === 'goal/change'
+        && activation.data.operation === 'resume' && activation.data.goal.revision === goal.revision
+        && owner.seq < activation.seq && triedResumeRead.get(agent) !== activation.seq
+        && !exec.signal.aborted && agent.session.seq === through && ctx.agents.get(agent.id) === agent
+        && events.slice(openTurnStartSeq + 1).some(event => event.type === 'user/message' && event.data.source.kind === 'goal'
+          && event.data.source.goalId === goal.id && event.data.source.revision === goal.revision
+          && event.data.source.round === goal.roundsStarted)) {
+        triedResumeRead.set(agent, activation.seq)
+        const start = resumedReadStart(events, activation.seq, owner.seq, goal, owner !== latestOwner)
+        if (start !== undefined) {
+          const receipt = await recover(agent, owner.data.id, events.slice(start), exec.signal, 'goal-resume').catch(() => undefined)
+          if (receipt?.actionable && agent.session.seq === through && ctx.agents.get(agent.id) === agent) next = receipt.text
+        }
+      }
+      const latest = ctx.goals.get(agent)
+      if (latest?.id !== goal.id || latest.revision !== goal.revision || latest.phase !== 'active'
+        || latest.activation !== 'armed' || latest.wait !== undefined) return goalValue(latest)
+      return next && !exec.signal.aborted && result.goal ? { ...result, next_work: next } : result
     },
     presentCall: () => present('Read current goal', 'read'),
   }))
@@ -277,7 +372,7 @@ export function apply(ctx: Context, config: Config): void {
       job_id: { type: 'string', description: 'With action wait: optional owned job to watch for new output or settlement.' },
     },
     output: GOAL_OUTPUT,
-    execute(args, exec) {
+    async execute(args, exec) {
       const execution = goalToolExecution(ctx, exec)
       const ref = goalRef(args.goal_id, args.revision)
       if (args.action !== 'wait' && (hasText(args.wait_reason) || hasText(args.job_id)
@@ -345,6 +440,38 @@ export function apply(ctx: Context, config: Config): void {
           'GOAL_TOOL_BLOCK_THRESHOLD',
         )
       }
+      let readOnlyNote: string | undefined
+      if (args.action === 'blocked' && authority.kind === 'goal-round') {
+        const { agent, events } = execution
+        const current = authority.goal
+        const read = ctx.get('goalLocalReadHandoff')
+        if (read && current.id === ref.id && current.revision === ref.revision && current.phase === 'active'
+          && current.activation === 'armed' && current.wait === undefined && current.roundsStarted < current.maxGoalRounds
+          && triedHandoff.get(agent) !== current.id) {
+          const fence = events.findLast(event => event.type === 'goal/change'
+            && (event.data.operation === 'create' || event.data.operation === 'resume' || event.data.operation === 'edit')
+            && event.data.goal.id === current.id)
+          const owner = events.findLast(event => event.type === 'user/message' && event.data.source.kind === 'user')
+          if (fence && owner?.type === 'user/message' && !('principal' in owner.data.source)) {
+            const through = agent.session.seq
+            triedHandoff.set(agent, current.id)
+            const after = events.slice(Math.max(fence.seq, owner.seq) + 1)
+            const receipt = await read(agent, owner.data.id, after, exec.signal).catch(() => undefined)
+            const latest = ctx.goals.get(agent)
+            if (exec.signal.aborted || ctx.agents.get(agent.id) !== agent || agent.session.seq !== through
+              || latest?.id !== ref.id || latest.revision !== ref.revision || latest.phase !== 'active'
+              || latest.activation !== 'armed' || latest.wait !== undefined) return goalValue(latest)
+            if (receipt?.actionable) {
+              exec.deferContext(createUserMessage({
+                content: [{ type: 'text', text: JSON.stringify({ read_only_handoff: receipt.text }) }],
+                source: { kind: 'tool-goal', form: 'notice', summary: boundContextSummary('Read-only work evidence') },
+              }))
+              return goalValue(latest)
+            }
+            readOnlyNote = receipt?.text
+          }
+        }
+      }
       const goal = args.action === 'complete'
         ? ctx.goals.complete(execution.agent, ref)
         : ctx.goals.block(execution.agent, ref, {
@@ -352,10 +479,11 @@ export function apply(ctx: Context, config: Config): void {
           message: args.blocked_reason as string,
         })
       if (authority.kind === 'goal-round') {
+        const content = args.action === 'complete'
+          ? renderWrapupContext(goal.objective)
+          : renderWrapupContext(goal.objective, args.blocked_reason as string)
         exec.deferContext(createUserMessage({
-          content: args.action === 'complete'
-            ? renderWrapupContext(goal.objective)
-            : renderWrapupContext(goal.objective, args.blocked_reason as string),
+          content: readOnlyNote ? [...content, { type: 'text', text: JSON.stringify({ read_only_note: readOnlyNote }) }] : content,
           source: {
             kind: 'tool-goal',
             form: 'notice',

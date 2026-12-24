@@ -11,20 +11,21 @@
  */
 import { Context, Service } from '@deepseek-ai/cordis'
 import { describe, expect, it, onTestFinished, vi } from 'vitest'
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach } from 'vitest'
 import { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { UiConversation } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { GoalActivation, GoalId, GoalProjection, GoalView } from '@deepseek-ai/dsh-goal/client'
 import { LocaleRuntime } from '@deepseek-ai/dsh-client-locale/client'
-import { makeTranslate, RemoteError, TestSessions } from '@deepseek-ai/dsh-client-test-runtime'
+import { allowAllAccess, bindSnapshotSelector, makeTranslate, RemoteError, sessionSnapshot, TestSessions } from '@deepseek-ai/dsh-client-test-runtime'
 import type { SessionFixture } from '@deepseek-ai/dsh-client-test-runtime'
+import type { SessionProjectionMap } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemoteFailure } from '@deepseek-ai/dsh-api-remotes/client'
 import { zh as commonZh } from '@deepseek-ai/dsh-client-locale/src/locales/zh.ts'
 import type { GoalActivationSnapshot, GoalBarActions, GoalBarInjected } from '../src/client/slots.ts'
 import { apply, inject } from '../src/client/index.ts'
-import { GoalDock } from '../src/client/GoalBar.tsx'
+import { GoalDock, type GoalDockProps } from '../src/client/GoalBar.tsx'
 import { zh } from '../src/client/locales.ts'
 import { apply as nodeApply } from '../src/index.ts'
 
@@ -337,6 +338,65 @@ describe('ui-goal browser plugin', () => {
 })
 
 describe('GoalDock adapter', () => {
+  it('explains the exhausted round cap and resumes only after the user chooses to', async () => {
+    const projection = makeProjection()
+    let current: GoalProjection = { ...projection, roundsStarted: 150, goal: {
+      ...projection.goal, phase: 'blocked', maxGoalRounds: 150,
+      blockedReason: { code: 'round-limit', message: 'Goal round limit reached.' },
+    } }
+    const complete = { ok: true, value: undefined } as const
+    const actions = {
+      onEdit: vi.fn(async () => complete), onPause: vi.fn(async () => complete),
+      onResume: vi.fn(async () => complete), onClear: vi.fn(async () => complete),
+    }
+    type ProjectionKey = Extract<keyof SessionProjectionMap, string>
+    type ProjectionValue<Key extends ProjectionKey> = SessionProjectionMap[Key] | undefined
+    function useProjection<Key extends ProjectionKey>(key: Key): ProjectionValue<Key>
+    function useProjection<Key extends ProjectionKey, Value>(key: Key, select: (value: ProjectionValue<Key>) => Value): Value
+    function useProjection<Key extends ProjectionKey, Value>(key: Key, select?: (value: ProjectionValue<Key>) => Value) {
+      const projections: Partial<SessionProjectionMap> = { goal: current }
+      const value = projections[key]
+      return select === undefined ? value : select(value)
+    }
+    const unused = (): never => { throw new Error('GoalDock accessed an unrelated slot input') }
+    const activation: GoalActivationSnapshot = {}
+    const unusedHooks = {
+      useSession: unused, useSessions: unused, useSessionStatus: unused, useSessionRetainInfo: unused,
+      useConversation: unused, useInput: unused, useWorkspaces: unused, usePanelInfo: unused, useResource: unused,
+      useContextMenu: unused, useChat: unused, useTrajectory: unused,
+    }
+    const props: GoalDockProps = {
+      ...allowAllAccess, ...unusedHooks, sessionId: sid('s1'), session: sessionSnapshot(sid('s1')),
+      input: { draft: '', draftRev: 0, attachmentIds: [], phase: 'plain', occurrences: [], queue: [] },
+      inputActions: {
+        insertQuote: unused, captureInsertion: unused, insertText: unused, setDraft: unused,
+        persistDraft: unused, addAttachments: unused, removeAttachment: unused, pruneAttachments: unused, submit: unused,
+      },
+      useProjection, useGoalActivation: bindSnapshotSelector({ getSnapshot: () => activation, subscribe: () => () => {} }),
+      t: makeTranslate(zh, commonZh), ...actions,
+    }
+    const view = render(<GoalDock {...props} />)
+    expect(screen.getByRole('status').textContent).toContain('150/150')
+    expect(screen.getByRole('status').textContent).toContain('仅调整')
+    const resume = () => screen.getByRole<HTMLButtonElement>('button', { name: '恢复目标' })
+    expect(resume().disabled).toBe(true)
+    expect(resume().getAttribute('aria-describedby')).toBe(screen.getByRole('status').id)
+    fireEvent.click(resume())
+    expect(actions.onResume).not.toHaveBeenCalled()
+    expect(actions.onEdit).not.toHaveBeenCalled()
+    expect(actions.onPause).not.toHaveBeenCalled()
+    expect(actions.onClear).not.toHaveBeenCalled()
+
+    current = { ...current, goal: { ...current.goal, revision: current.goal.revision + 1, maxGoalRounds: 151 } }
+    view.rerender(<GoalDock {...props} />)
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.getByText('受阻的目标')).toBeTruthy()
+    expect(resume().disabled).toBe(false)
+    expect(actions.onResume).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(resume()) })
+    expect(actions.onResume).toHaveBeenCalledTimes(1)
+  })
+
   it('renders the projected waiting goal and nothing for absent/null', () => {
     const projection = { ...makeProjection(), wait: { sequence: 7, reason: 'input' as const, message: 'Waiting for input' } }
     const useProjection = vi.fn(() => projection)

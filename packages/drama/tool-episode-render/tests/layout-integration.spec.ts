@@ -9,6 +9,7 @@ import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
 import Include from '@deepseek-ai/cordis-plugin-include'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Tools, { validateJsonSchemaValue, type ToolDefinition } from '@deepseek-ai/dsh-tools'
 import * as Render from '../src/index.ts'
 import * as Media from '../src/ffmpeg.ts'
@@ -104,6 +105,43 @@ function externalStub(output: string, layoutCode = 0, layoutStderr?: string) {
     placeholderHandler(),
   ])
 }
+
+it.each([
+  { method: 'render', width: 400 }, { method: 'render', width: 100 },
+  { method: 'verify', width: 400 }, { method: 'verify', width: 100 },
+])('keeps the long receipt for $method at width $width readable before layout evidence', async ({ method, width }) => {
+  const input = await fixture(visual)
+  const external = externalStub(input.output, 0, 'fontselect: (Arial, 400, 0) -> ArialMT, 0, ArialMT\n'
+    + `[Parsed_bbox] x1:200 x2:${String(199 + width)} y1:50 y2:79 w:${String(width)} h:30`)
+  const factory = vi.spyOn(Media, 'createMediaToolkit').mockReturnValue({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: external.channel })
+  onTestFinished(() => { factory.mockRestore() })
+  const stamp = (millis: number) => `00:00:00,${String(millis).padStart(3, '0')}`
+  const cues = Array.from({ length: 32 }, (_, index) =>
+    `${String(index + 1)}\n${stamp(index * 30)} --> ${stamp(index * 30 + 25)}\n对白${String(index + 1)}\n`)
+  await writeFile(join(input.root, 'editing', '01.srt'), cues.join('\n'))
+  if (method === 'verify') {
+    await mkdir(join(input.root, 'exports'))
+    await writeFile(input.output, 'existing candidate')
+  }
+  const result = await executeToolFixture(input.ctx, { ...runContext(), name: 'drama_render',
+    arguments: { method, project: input.root, episode: 1, timeline: 'editing/01-timeline.json',
+      subtitle_srt: 'editing/01.srt', output: input.output, ...method === 'render' ? { last_shot: 1, bgm: 'bed.wav' } : {} } })
+  const [block] = result.content
+  if (result.isError || block?.type !== 'text') throw new Error('Missing render report')
+  const report = JSON.parse(block.text) as DramaRenderReport
+  expect(report).toEqual(result.value)
+  expect(report.subtitle_layout?.distinct_texts).toBe(cues.length)
+  expect(report.ok).toBe(width === 100)
+  expect(report.output).toBe(method === 'render' && !report.ok ? '' : input.output)
+  expect(block.text.length).toBeGreaterThan(8192)
+  const head = block.text.slice(0, 4096)
+  expect(head).toContain(`"ok": ${String(report.ok)}`)
+  expect(head).toContain(`"output": ${JSON.stringify(report.output)}`)
+  expect(head).toContain(`"log_path": ${JSON.stringify(report.log_path)}`)
+  expect(head).toContain('"not_checked":')
+  if (report.ok) expect(head).toContain('"failures": []')
+  else expect(head).toContain(JSON.stringify(report.failures[0]))
+})
 
 it('runs standalone layout through Loader, returns a closed compact schema and preserves previous previews', async () => {
   const input = await fixture(visual), external = externalStub(input.output)

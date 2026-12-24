@@ -24,7 +24,7 @@ it.each(['max-tokens', 'tool-calls'] as const)('preserves %s recovery and contin
   expect(await collect(safeMuseModelStream(source))).toEqual(chunks)
 })
 
-it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'INVALID_REQUEST'])(
+it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TIMEOUT', 'QUOTA', 'INVALID_REQUEST', 'MALFORMED_RESPONSE'])(
   'preserves the %s category used by compaction and retry without retaining diagnostics', async (code) => {
     async function* source(): AsyncGenerator<StreamChunk> {
       yield { type: 'finish', reason: { kind: 'error', failure: {
@@ -36,6 +36,19 @@ it.each(['CONTEXT_WINDOW_EXCEEDED', 'EMPTY_RESPONSE', 'TRANSPORT', 'SERVER', 'TI
     expect(JSON.stringify(chunks)).not.toContain('Secret')
   },
 )
+
+it('keeps malformed model responses distinct without exposing rejected tool arguments', async () => {
+  async function* source(): AsyncGenerator<StreamChunk> {
+    throw new LlmError('synthetic rejected tool arguments', 'MALFORMED_RESPONSE')
+  }
+  await expect(collect(safeMuseModelStream(source))).rejects.toMatchObject({
+    code: 'MALFORMED_RESPONSE',
+    message: 'Muse could not parse the model response. Check previous tool results before continuing.',
+  })
+  const policy = resolveRetryPolicy(undefined, 'fixture')
+  if (policy.mode !== 'normal') throw new Error('Expected bounded provider retry policy')
+  expect(policy.retryableCodes).not.toContain('MALFORMED_RESPONSE')
+})
 
 it.each(['error', 'aborted'] as const)('removes supplier diagnostic text and request identifiers from %s finishes', async (kind) => {
   async function* source(): AsyncGenerator<StreamChunk> {
@@ -64,9 +77,26 @@ it('replaces thrown typed errors without keeping their cause', async () => {
   const upstream = new LlmError('Secret', 'TIMEOUT', { status: 504, providerRetryAfterMs: 2000, cause: new Error('Secret') })
   const pending = collect(safeMuseModelStream(() => { throw upstream }))
   await expect(pending).rejects.toMatchObject({ code: 'TIMEOUT', failure: {
-    message: 'Upstream model request timed out. Please retry later.', status: 504, providerRetryAfterMs: 2000,
+    message: 'Model request timed out. Check the status of any existing video tasks before continuing.',
+    status: 504, providerRetryAfterMs: 2000,
   } })
   await expect(pending).rejects.not.toHaveProperty('cause')
+})
+
+it('reports a model timeout with no source without disclosing diagnostic details', async () => {
+  const usage: StreamChunk = { type: 'usage', usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+  async function* source(): AsyncGenerator<StreamChunk> {
+    yield usage
+    yield { type: 'finish', reason: { kind: 'error', failure: {
+      code: 'TIMEOUT', message: 'Connection timed out at https://fixture.invalid/private',
+      requestId: ProviderRequestId('private-diagnostic-id'),
+    } } }
+  }
+  expect(await collect(safeMuseModelStream(source))).toEqual([usage, { type: 'finish', reason: {
+    kind: 'error', failure: { code: 'TIMEOUT',
+      message: 'Model request timed out. Check the status of any existing video tasks before continuing.',
+    },
+  } }])
 })
 
 it('reclassifies an early relay refusal and preserves authentication failures after output', async () => {

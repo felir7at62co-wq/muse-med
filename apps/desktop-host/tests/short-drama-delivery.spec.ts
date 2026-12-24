@@ -1,9 +1,9 @@
 /** Formal episode deliveries cannot bypass the current render/draft artifact binding. */
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join, relative } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import Loader from '@deepseek-ai/cordis-plugin-loader'
@@ -39,6 +39,7 @@ const sha = (bytes: string | Buffer) => createHash('sha256').update(bytes).diges
 const verifiedContent: ContentReviewVerifier = async () => {}
 const fileFailure = vi.hoisted(() => ({ path: undefined as string | undefined,
   resolveFailure: undefined as { path: string; reason: unknown } | undefined,
+  redirectedRealpath: undefined as { path: string; target: string } | undefined,
   rewriteBeforeRead: undefined as string | undefined, invalidStream: undefined as string | undefined,
   stringStream: undefined as string | undefined, readPaths: [] as string[] }))
 vi.mock('node:fs/promises', async () => {
@@ -48,6 +49,7 @@ vi.mock('node:fs/promises', async () => {
     return await actual.lstat(...args)
   }, realpath: async (...args: Parameters<typeof actual.realpath>) => {
     if (fileFailure.resolveFailure?.path === args[0]) throw fileFailure.resolveFailure.reason
+    if (fileFailure.redirectedRealpath?.path === args[0]) return fileFailure.redirectedRealpath.target
     return await actual.realpath(...args)
   }, readFile: async (...args: Parameters<typeof actual.readFile>) => {
     if (args[0] === fileFailure.rewriteBeforeRead) {
@@ -70,6 +72,7 @@ vi.mock('node:fs', async () => {
 let serial = 0
 afterEach(async () => {
   fileFailure.resolveFailure = undefined
+  fileFailure.redirectedRealpath = undefined
   fileFailure.readPaths.length = 0
   vi.unstubAllEnvs()
   for (const cleanup of cleanups.splice(0).reverse()) await cleanup()
@@ -81,6 +84,7 @@ interface FixtureSource {
     videos: Array<{ shot: number; sha256: string }>
     source_qa_sha256?: string
     subtitle_visual_verification?: {
+      report_path: string
       report_sha256: string
       delivery: { width: number; height: number; fps: number }
       visual: Record<string, number | string>
@@ -103,8 +107,10 @@ const subtitleStyle = (font_family: string) => ({ schema_version: 1, reference_w
 
 async function fixture(videoCount = 1, episodeParent = '视频',
   fonts: { project?: string; timeline?: string; render?: string; draft?: string } = {},
+  canvas = { width: 480, height: 854, fps: 24 },
+  parent = tmpdir(),
 ) {
-  const root = await mkdtemp(join(tmpdir(), 'muse-short-drama-delivery-'))
+  const root = await mkdtemp(join(parent, 'muse-short-drama-delivery-'))
   cleanups.push(() => rm(root, { recursive: true, force: true }))
   const project = join(root, 'short-drama'), episode = join(project, episodeParent, '第41集')
   const video = join(episode, '01_可交付视频', '第41集.mp4'), working = join(project, 'exports', '41.mp4')
@@ -119,7 +125,7 @@ async function fixture(videoCount = 1, episodeParent = '视频',
   const sourceVideos = Array.from({ length: videoCount }, (_, index) => join(project, 'video', '41', `shot_${String(index + 1).padStart(3, '0')}.mp4`))
   await Promise.all(sourceVideos.map((file, index) => writeFile(file, index === 0 ? 'current-source' : `current-source-${index + 1}`)))
   await writeFile(master, 'current-voice')
-  await json(timeline, { delivery: { width: 480, height: 854, fps: 24,
+  await json(timeline, { delivery: { ...canvas,
     ...(fonts.timeline === undefined ? {} : { subtitle_visual: subtitleStyle(fonts.timeline) }) },
   clips: sourceVideos.map((_, index) => ({ shot: index + 1, start_us: index * 2000000 / videoCount,
     duration_us: 2000000 / videoCount })) })
@@ -129,7 +135,7 @@ async function fixture(videoCount = 1, episodeParent = '视频',
   const selected = sourceVideos.map((_, index) => ({ shot: index + 1, sha256: inputs[index + 3]!.sha256 }))
   const layout = join(project, 'editing', '41-layout.json'), font = fonts.render ?? baseFont
   const face = font === alternateFont ? 'NotoSansCJKsc-Regular' : 'ZhuqueFangsong-Regular'
-  const layoutSha = await json(layout, { schema_version: 1, status: 'measured', requested_font: font, delivery_size: { width: 480, height: 854 }, entries: [
+  const layoutSha = await json(layout, { schema_version: 1, status: 'measured', requested_font: font, delivery_size: { width: canvas.width, height: canvas.height }, entries: [
     { status: 'measured', fits_available_width: true, selected_fonts: [face],
       fontselect_trace: [`fontselect: (${font}, 400, 0) -> /fonts/${face}, 0, ${face}`] }] })
   const sourceQa = sha('fixture-source-qa-summary')
@@ -138,21 +144,29 @@ async function fixture(videoCount = 1, episodeParent = '视频',
     delivery_inputs: { timeline_sha256: inputs[0]!.sha256, subtitle_sha256: inputs[1]!.sha256,
       master_audio_sha256: inputs[2]!.sha256, videos: selected, source_qa_sha256: sourceQa,
       subtitle_visual_verification: { version: 1, subtitle_sha256: inputs[1]!.sha256, report_path: layout, report_sha256: layoutSha,
-        delivery: { width: 480, height: 854, fps: 24 }, visual: subtitleStyle(font),
+        delivery: canvas, visual: subtitleStyle(font),
         requested_font: font, checks: ['subtitle_display_text', 'subtitle_display_width', 'subtitle_display_font'].map(id => ({ id, ok: true })) } },
-    input_files: [...inputs, { path: layout, sha256: layoutSha }], inputs: [...inputs.map(row => row.sha256), layoutSha, sourceQa] })
+    input_files: [...inputs, { path: layout, sha256: layoutSha }], inputs: [...selected.map(row => row.sha256), sourceQa] })
   const native = ['draft_content.json', 'draft_meta_info.json']
   for (const name of native) await json(join(draft, name), { tracks: [], marker: name })
   const draftFont = await draftFontFixture(root, draft, fonts.draft ?? font)
+  draftFont.content.materials.texts[0]!.content = JSON.stringify({ ...draftFont.subtitle, text: '现在回去' })
+  Object.assign(draftFont.content.tracks[1]!.segments[0]!, { target_timerange: { start: 0, duration: 1_000_000 } })
+  await draftFont.saveContent()
   vi.stubEnv('MUSE_FONTS_DIR', draftFont.input.fontsDir)
   const fontSnapshot = join(draft, 'muse-original-draft-content.json')
   await writeFile(fontSnapshot, await readFile(draftFont.contentPath))
   const draftSource = join(draft, 'muse-episode-source.json')
+  const mix = join(draft, 'rendered_mix.wav')
+  await writeFile(mix, 'rendered-audio')
+  const mixFile = { path: mix, sha256: sha(await readFile(mix)) }
   const draftSha = await json(draftSource, { version: 1, episode: '41', audio_mode: 'independent',
     timeline_sha256: inputs[0]!.sha256, subtitle_sha256: inputs[1]!.sha256, master_audio_sha256: inputs[2]!.sha256,
-    videos: selected, subtitle_font: draftFont.source.subtitle_font,
+    videos: selected, subtitle_font: draftFont.source.subtitle_font, track_verification: 'independent-v1',
     files: [...await Promise.all(native.map(async path => ({ path, sha256: sha(await readFile(join(draft, path))) }))),
-      draftFont.source.files[0]], materials: [...inputs, ...draftFont.source.materials] })
+      draftFont.source.files[0]], materials: [...inputs, ...draftFont.source.materials, mixFile],
+    rendered_mix: { ...mixFile, source_mp4_sha256: sha('candidate-video'), schema_version: 1,
+      pcm_sha256: sha('samples'), sample_count: 96000, duration_us: 2000000, sample_rate: 48000, channels: 2 } })
   const receipt = join(episode, '成片与草稿回执.json')
   const review = await contentReviewFixture({ project, episode: '41', output: working, duration: 2,
     sources: sourceVideos.map((path, index) => ({ shot: index + 1, path, duration: 2 / videoCount })) })
@@ -175,6 +189,264 @@ async function fixture(videoCount = 1, episodeParent = '视频',
   return { root, project, episode, video, working, draft, timeline, subtitle, master, sourceVideo,
     receipt, sourcePath, draftSource, layout, json, review, font: draftFont, fontSnapshot }
 }
+
+it('checks editable dialogue against display SRT even with consistent local hashes', async () => {
+  const files = await fixture(1, '视频', { project: alternateFont, render: alternateFont }, { width: 1080, height: 1920, fps: 30 })
+  const host = await formalHost(files)
+  const entry = { episode: 41, video: files.working, draft: join(files.draft, 'draft_content.json') }
+  const verify = () => host.ctx.serial('deliverables/verify-human-candidate', entry, files.project, 5933, signal)
+  const source = await readFixture<FixtureSource>(files.sourcePath)
+  const draft = await readFixture<FixtureDraft & { files: Array<{ path: string; sha256: string }> }>(files.draftSource)
+  const original = '1\n00:00:00,010 --> 00:00:01,010\n比例3.5%\n'
+  await writeFile(files.subtitle, original)
+  const subtitleHash = sha(original)
+  source.input_files.find(row => row.path === files.subtitle)!.sha256 = subtitleHash
+  draft.materials.find(row => row.path === files.subtitle)!.sha256 = subtitleHash
+  const visual = source.delivery_inputs.subtitle_visual_verification
+  await files.json(files.sourcePath, { ...source, delivery_inputs: { ...source.delivery_inputs, subtitle_sha256: subtitleHash,
+    subtitle_visual_verification: { ...visual, subtitle_sha256: subtitleHash } } })
+  const save = async (text: string, start = 0, duration = 1_000_000) => {
+    files.font.content.materials.texts[0]!.content = JSON.stringify({ ...files.font.subtitle, text })
+    Object.assign(files.font.content.tracks[1]!.segments[0]!, { target_timerange: { start, duration } })
+    await files.font.saveContent()
+    draft.files.find(file => file.path === 'draft_content.json')!.sha256 = sha(await readFile(entry.draft))
+    await files.json(files.draftSource, { ...draft, subtitle_sha256: subtitleHash })
+  }
+  await save('比例3.5%')
+  expect(await verify()).toBe(true)
+  await save('比例3 5%')
+  await expect.soft(verify()).rejects.toThrow('字幕正文')
+  await save('比例3.5%', 500_000)
+  await expect.soft(verify()).rejects.toThrow('字幕时间')
+  await save('比例3.5%', 0, 400_000)
+  await expect.soft(verify()).rejects.toThrow('字幕时间')
+  await save('比例3.5%', 0, 0)
+  await expect(verify()).rejects.toThrow('字幕时间缺失')
+  Object.assign(files.font.content, { fps: 60 })
+  await save('比例3.5%', 30_000)
+  await expect(verify()).rejects.toThrow('超过一帧')
+  await save('比例3.5%', 16_667)
+  expect(await verify()).toBe(true)
+  expect(host.sent).toEqual([])
+})
+
+it('binds the unchanged source, normalized display and draft SRT independently', async () => {
+  const files = await fixture(1, '视频', { project: alternateFont, render: alternateFont }, { width: 1080, height: 1920, fps: 30 })
+  const host = await formalHost(files)
+  const entry = { episode: 41, video: files.working, draft: join(files.draft, 'draft_content.json') }
+  const verify = () => host.ctx.serial('deliverables/verify-human-candidate', entry, files.project, 5933, signal)
+  const source = await readFixture<FixtureSource>(files.sourcePath)
+  const draft = await readFixture<FixtureDraft>(files.draftSource)
+  const display = join(files.project, 'exports', '.render_cache', '41', 'subtitle-display-local', '41.srt')
+  const retained = join(files.draft, '41.srt')
+  const rendered = await readFile(files.subtitle, 'utf8')
+  const original = rendered.replace('现在回去', '现在回去！')
+  await mkdir(dirname(display), { recursive: true })
+  await writeFile(display, rendered)
+  await writeFile(retained, rendered)
+  await writeFile(files.subtitle, original)
+  const raw = { path: files.subtitle, sha256: sha(original) }
+  const cached = { path: display, sha256: sha(rendered) }
+  const other = source.input_files.filter(file => file.path !== files.subtitle)
+  const save = (inputs: FixtureSource['input_files'], mode = 'external') => files.json(files.sourcePath,
+    { ...source, input_files: [...other, ...inputs], delivery_inputs: { ...source.delivery_inputs, subtitle_display: mode } })
+  const materials = draft.materials.map(file => file.path === files.subtitle ? { ...file, path: retained } : file)
+  await files.json(files.draftSource, { ...draft, materials })
+  await save([raw, cached])
+  expect(await verify()).toBe(true)
+  await writeFile(files.subtitle, original.replace('！', '。'))
+  await expect(verify()).rejects.toThrow('原字幕或显示字幕已变化')
+  const changed = original.replace('回去', '回来')
+  await writeFile(files.subtitle, changed)
+  await save([{ ...raw, sha256: sha(changed) }, cached])
+  await expect(verify()).rejects.toThrow('规范化后与显示 SRT 不符')
+  await writeFile(files.subtitle, original)
+  await save([cached])
+  await expect(verify()).rejects.toThrow('原字幕摘要绑定')
+  await save([raw])
+  await expect(verify()).rejects.toThrow('实际显示字幕回执')
+  await save([raw, { ...cached, path: display.replace('41.srt', '42.srt') }])
+  await expect(verify()).rejects.toThrow('实际显示字幕回执')
+  await save([raw, cached], 'overlay')
+  await expect(verify()).rejects.toThrow('覆盖字幕')
+  await save([raw, cached])
+  await writeFile(display, changed)
+  await expect(verify()).rejects.toThrow('原字幕或显示字幕已变化')
+  await writeFile(display, rendered)
+  await writeFile(retained, changed)
+  await expect(verify()).rejects.toThrow('草稿保留的显示字幕已变化')
+  await rename(display, display + '.stale')
+  await expect(verify()).rejects.toThrow('字幕文件缺失')
+  expect(host.sent).toEqual([])
+})
+
+async function expectCandidateIssue(check: Promise<unknown>, message: RegExp) {
+  await expect(check).rejects.toMatchObject({ name: 'CandidateEvidenceError' })
+  await expect(check).rejects.toThrow(message)
+}
+
+it('accepts both spellings of the assigned project while refusing paths outside it', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'muse-short-drama-alias-'))
+  cleanups.push(() => rm(root, { recursive: true, force: true }))
+  const directory = join(root, 'physical')
+  const alias = join(root, 'declared')
+  const linkKind = process.platform === 'win32' ? 'junction' : 'dir'
+  await mkdir(directory)
+  await symlink(directory, alias, linkKind)
+  const files = await fixture(1, '视频', {}, { width: 1080, height: 1920, fps: 30 }, alias)
+  const host = await formalHost(files)
+  const entry = { episode: 41, video: files.working, draft: join(files.draft, 'draft_content.json') }
+  const verify = (candidate = entry) => host.ctx.serial('deliverables/verify-human-candidate', candidate, files.project, 5933, signal)
+  expect(await realpath(files.project)).not.toBe(files.project)
+  await expect(verify()).resolves.toBe(true)
+
+  const source = await readFixture<FixtureSource>(files.sourcePath)
+  const subtitle = source.input_files.find(row => row.path === files.subtitle)!
+  subtitle.path = await realpath(subtitle.path)
+  source.delivery_inputs.subtitle_visual_verification!.report_path = await realpath(files.layout)
+  await files.json(files.sourcePath, source)
+  await expect(verify({ ...entry, video: await realpath(entry.video), draft: await realpath(entry.draft) })).resolves.toBe(true)
+  await expect(verify({ ...entry, video: files.video })).resolves.toBeUndefined()
+
+  const draft = await readFixture<FixtureDraft & { subtitle_font: { review_path: string } }>(files.draftSource)
+  const reviewPath = draft.subtitle_font.review_path
+  draft.subtitle_font.review_path = join(files.project, 'other-draft', 'muse-review.json')
+  await files.json(files.draftSource, draft)
+  await expect(verify()).rejects.toThrow('字体文件、许可证')
+  draft.subtitle_font.review_path = reviewPath
+  await files.json(files.draftSource, draft)
+
+  fileFailure.redirectedRealpath = { path: entry.video, target: await realpath(files.video) }
+  await expect(verify()).rejects.toThrow('候选文件不在当前项目内')
+  fileFailure.redirectedRealpath = undefined
+
+  const sibling = files.project + '-outside'
+  await mkdir(sibling)
+  const foreign = join(sibling, '41.mp4')
+  await writeFile(foreign, await readFile(files.working))
+  const escape = join(files.project, 'redirected')
+  await symlink(sibling, escape, linkKind)
+  for (const video of [foreign, join(escape, '41.mp4')]) {
+    await expect(verify({ ...entry, video })).rejects.toThrow('候选文件不在当前项目内')
+  }
+  expect(host.sent).toEqual([])
+})
+
+it('matches consumed shots to prepared sources without treating a working pair as formal source QA', async () => {
+  const files = await fixture(2, '视频', {}, { width: 1080, height: 1920, fps: 30 })
+  const host = await formalHost(files)
+  const entry = { episode: 41, video: files.working, draft: join(files.draft, 'draft_content.json') }
+  const verify = () => host.ctx.serial('deliverables/verify-human-candidate', entry, files.project, 5933, signal)
+  const source = await readFixture<FixtureSource>(files.sourcePath)
+  const selected = source.delivery_inputs.videos
+  delete source.delivery_inputs.source_qa_sha256
+  source.inputs = selected.map(item => item.sha256)
+  await files.json(files.sourcePath, source)
+  await expectCandidateIssue(verify(), /缺同版选源清单.*完整回执.*项目.*重复 prepare.*无效/u)
+  const manifest = join(files.project, 'editing', '41-sources.json')
+  const evidence = { shots: selected, master_audio_sha256: sha(await readFile(files.master)),
+    timeline_clips: (await readFixture<{ clips: unknown[] }>(files.timeline)).clips }
+  const record = { path: manifest, sha256: await files.json(manifest, evidence) }
+  source.input_files.push(record)
+  await files.json(files.sourcePath, source)
+  expect(await verify()).toBe(true)
+  record.sha256 = await files.json(manifest, { ...evidence, shots: [...selected].reverse() })
+  await files.json(files.sourcePath, source)
+  await expect(verify()).rejects.toThrow('选源清单、镜头')
+  record.sha256 = await files.json(manifest, evidence)
+  source.inputs.pop()
+  await files.json(files.sourcePath, source)
+  await expect(verify()).rejects.toThrow('实际使用的镜头')
+  source.inputs = selected.map(item => item.sha256)
+  const original = source.input_files
+  source.input_files = original.filter(file => file.path !== files.master)
+  await files.json(files.sourcePath, source)
+  await expect(verify()).rejects.toThrow('input_files')
+  source.input_files = original
+  await files.json(files.sourcePath, source)
+  const draft = await readFixture<FixtureDraft>(files.draftSource)
+  await files.json(files.draftSource, { ...draft, track_verification: undefined })
+  await expect(verify()).rejects.toThrow('独立音轨')
+  await files.json(files.draftSource, { ...draft, rendered_mix: undefined })
+  expect(await verify()).toBe(true)
+  const clock = { status: 'verified_cfr', evidence: 'verified_segment_frames_and_output_pts', fps: 30,
+    body_end_frame: 60, body_end_us: 2000000, total_frames: 60, clips: [0, 1].map(index => ({
+      shot: index + 1, start_frame: index * 30, end_frame: (index + 1) * 30, start_us: index * 1000000, duration_us: 1000000 })) }
+  await files.json(files.draftSource, { ...draft, picture_clock: clock })
+  await expect(verify()).rejects.toThrow('画面时钟')
+  await files.json(files.sourcePath, { ...source, delivery_inputs: { ...source.delivery_inputs, picture_clock: clock } })
+  expect(await verify()).toBe(true)
+  await files.json(files.draftSource, { ...draft, picture_clock: { ...clock, total_frames: 90 } })
+  await expect(verify()).rejects.toThrow('画面时钟')
+  await files.json(files.draftSource, { ...draft, rendered_mix: undefined })
+  await expect(verify()).rejects.toThrow('画面时钟')
+  await files.json(files.sourcePath, source)
+  await files.json(files.draftSource, { ...draft, rendered_mix: { source_mp4_sha256: sha('old'), path: files.master,
+    sha256: evidence.master_audio_sha256 } })
+  await expect(verify()).rejects.toThrow('混音未绑定')
+  await files.json(files.draftSource, { ...draft, material_scope: 'episode' })
+  expect(await verify()).toBeUndefined()
+  await files.json(files.draftSource, draft)
+  await files.json(join(files.project, 'project_config.json'), { jubian_script_id: 5933,
+    project_bible: { delivery: { require_source_review: true } } })
+  await expect(verify()).rejects.toThrow('项目要求选源复核')
+  expect(host.sent).toEqual([])
+})
+
+it.each([
+  { width: 1080, height: 1920, font: undefined },
+  { width: 1440, height: 2560, font: undefined },
+  { width: 1080, height: 1920, font: alternateFont },
+])('checks the actual working pair before freeing a human-review slot at $width with $font and never presents it', async ({ width, height, font }) => {
+  const files = await fixture(1, '视频', font ? { project: font, timeline: font, render: font, draft: font } : {}, { width, height, fps: 60 })
+  const host = await formalHost(files)
+  const entry = { episode: 41, video: files.working, draft: join(files.draft, 'draft_content.json') }
+  const verify = (project = 5933) => host.ctx.serial('deliverables/verify-human-candidate', entry, files.project, project, signal)
+  expect(await verify(5934)).toBeUndefined()
+  expect(await verify()).toBe(true)
+  const current = await readFile(files.subtitle)
+  await writeFile(files.subtitle, 'revised captions')
+  await expect(verify()).rejects.toThrow('原字幕或显示字幕已变化')
+  await writeFile(files.subtitle, current)
+  const draftBytes = await readFile(entry.draft)
+  const edited = draftBytes.toString('utf8').replace('现在回去', '现在回来')
+  expect(edited).not.toBe(draftBytes.toString('utf8'))
+  await writeFile(entry.draft, edited)
+  await expectCandidateIssue(verify(), /草稿.*留档后.*保留.*同版.*不重新生成.*高清/u)
+  expect(await readFile(entry.draft, 'utf8')).toBe(edited)
+  await writeFile(entry.draft, draftBytes)
+  expect(await verify()).toBe(true)
+  await rename(files.font.fontPath, files.font.fontPath + '.bak')
+  await expectCandidateIssue(verify(), /字体文件缺失/u)
+  await rename(files.font.fontPath + '.bak', files.font.fontPath)
+  expect(await verify()).toBe(true)
+  const source = await readFixture<FixtureSource>(files.sourcePath)
+  const skills = join(files.root, 'prior', 'node_modules', '@deepseek-ai', 'dsh-drama-skills', 'skills')
+  const endings = ['ending_audio.mp3', 'ending_effect.mp4']
+  for (const name of endings) {
+    const path = join('tweet-drama-background-render', 'assets', name)
+    const bundled = join(dirname(fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-drama-skills/package.json'))), 'skills', path)
+    source.input_files.push({ path: join(skills, path), sha256: sha(await readFile(bundled)) })
+  }
+  await files.json(files.sourcePath, source)
+  expect(await verify()).toBe(true)
+  const effect = source.input_files.at(-1)!
+  const original = { ...effect }
+  for (const override of [{ sha256: sha('replacement') }, { path: join(files.root, 'ending_effect.mp4') }]) {
+    Object.assign(effect, original, override)
+    await files.json(files.sourcePath, source)
+    await expect(verify()).rejects.toThrow('当前项目')
+  }
+  Object.assign(effect, original)
+  await files.json(files.sourcePath, source)
+  await writeFile(files.master, 'changed-voice')
+  expect(await verify()).toBeUndefined()
+  await writeFile(files.master, 'current-voice')
+  expect(await verify()).toBe(true)
+  await writeFile(files.sourceVideo, 'changed-take')
+  expect(await verify()).toBeUndefined()
+  expect(host.sent).toEqual([])
+})
 
 it('keeps a matching same-episode artifact chain at candidate status', async () => {
   const f = await fixture()
@@ -1070,6 +1342,28 @@ it('keeps a production assignment open after a rejected video even if its report
   const presented = await h.execute('present', f.video)
   expect(presented.isError, JSON.stringify(presented.error)).toBe(false)
   await expect(report()).resolves.toBeUndefined()
+})
+
+it('validates the batch mandate only for final handover, not a coordinator-assigned subtitles step', async () => {
+  const files = await fixture(), host = await formalHost(files, true, { unattended: true })
+  const session = host.owner.session
+  const original = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text',
+    text: '无人值守制作第71至129集，保存每集成片和同版可编辑剪映草稿。' }] })
+  const start = session.append('user/message', original, { surfaceOp: 'append' }).seq
+  const assigned = { originalMessages: async () => [original], session, signal }
+  const check = (intermediate = false) => host.ctx.serial('deliverables/validate-completion', session.snapshotEvents(),
+    start, files.project, { ...assigned, ...intermediate ? { intermediateStage: true as const } : {} })
+  await expect(check()).rejects.toThrow(/第 71 集.*第 129 集/u)
+  await expect(check(true)).resolves.toBeUndefined()
+  const callId = ToolCallId('invalid-handover')
+  session.append('tool/call', { turn: 1, step: 1, callId, name: 'present',
+    arguments: JSON.stringify({ files: [{ path: files.working }] }) })
+  const rejection = await host.execute('present', files.working)
+  expect(JSON.stringify(rejection.content)).toContain('short_drama_delivery_unstaged')
+  session.append('tool/result', { turn: 1, step: 1, message: createToolResultMessage({
+    callId, content: rejection.content, isError: true,
+  }) }, { surfaceOp: 'append' })
+  await expect(check(true)).rejects.toThrow('41.mp4')
 })
 
 it('retains a candidate-only repair of episodes 5–7 and reports each missing draft pair', async () => {

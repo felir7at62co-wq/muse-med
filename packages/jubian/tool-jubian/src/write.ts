@@ -128,8 +128,10 @@ export function acceptedWriteResponse(transport: { http_status: number | null
 
 /** What one write call states about itself beyond its body. */
 export interface WriteOptions {
+  readonly checkUpscale?: ((phase: 'quote' | 'reserve' | 'dispatch') => Promise<void>) | undefined
   /** Caller check after budget validation and before a fresh reservation. */
-  readonly beforeReserve?: (intent: JubianLedgerBegin) => Promise<void | Pick<JubianLedgerBegin, 'voiceSampleSlots' | 'videoEpisodeId'>> | void
+  readonly beforeReserve?: (intent: JubianLedgerBegin, budget: BudgetDecision) =>
+    Promise<void | Pick<JubianLedgerBegin, 'voiceSampleSlots' | 'videoEpisodeId'>> | void
   /** Project the charge belongs to; the budget gate refuses a paid call without it. */
   readonly scriptId?: number | undefined
   /** Frozen preview and pre-dispatch task IDs attached only to a new native intent. */
@@ -274,7 +276,26 @@ export function requireArguments(tool: string, args: { method?: string } & Recor
     throw new JubianError('INVALID_ARGUMENT', 'jubian_storyboard create requires body or body_path')
   }
   for (const name of REQUIRED_ARGUMENTS[`${tool}.${method}`] ?? []) {
-    if (args[name] === undefined) throw new JubianError('INVALID_ARGUMENT', `${tool} ${method} requires ${name}`)
+    if (args[name] === undefined) {
+      if (tool === 'jubian_video' && method === 'image_generate' && name === 'asset_name') {
+        const reference = args.character_reference
+        if (reference && typeof reference === 'object' && 'managed_reference_id' in reference
+          && typeof reference.managed_reference_id === 'string' && reference.managed_reference_id.trim()) continue
+      }
+      if (tool === 'jubian_storyboard' && method === 'audio_preview' && name === 'prompt') {
+        const rows = args.audio_references
+        const voice: unknown = Array.isArray(rows) && rows.length === 1 ? rows[0] : undefined
+        if (voice && typeof voice === 'object' && 'character_id' in voice && 'audio_asset_id' in voice
+          && typeof voice.character_id === 'string' && voice.character_id.trim()
+          && typeof voice.audio_asset_id === 'number' && Number.isSafeInteger(voice.audio_asset_id) && voice.audio_asset_id > 0
+          && !('voice_period_id' in voice && voice.voice_period_id !== undefined)) continue
+      }
+      const guidance = tool === 'jubian_storyboard' && method === 'create_batch'
+        ? '。本次未建卡。顶层需 script_id 和 storyboards。只读核对本人当前选定项目、完整分集列表、各目标集全部原卡与原键回执。'
+          + '仅为确认缺少的卡沿用原键补齐已核实的缺参，不重建已有卡，不跨项目复制。项目、集号与分集 ID、文件路径或原结果有冲突或不明时暂停该项，不猜填。'
+        : ''
+      throw new JubianError('INVALID_ARGUMENT', `${tool} ${method} requires ${name}${guidance}`)
+    }
   }
 }
 
@@ -285,6 +306,20 @@ export function requireArguments(tool: string, args: { method?: string } & Recor
  */
 export function bodyHash(body: Record<string, unknown> | undefined): string {
   return `sha256:${createHash('sha256').update(JSON.stringify(body ?? null)).digest('hex')}`
+}
+
+/**
+ * Keep the existing partial-result error and identify local journal failures separately.
+ * @param error - Failed write or readback.
+ * @param started - Whether the card's write callback was entered, not evidence of acceptance.
+ * @returns Safe per-card error fields, never a raw transport or filesystem exception.
+ */
+export function storyboardWriteFailure(error: unknown, started: boolean): Record<string, unknown> {
+  if (error instanceof JubianError && error.code === 'JUBIAN_LEDGER_INTEGRITY') {
+    return { error: 'REQUEST_OR_READBACK_FAILED',
+      ledger_error: { code: error.code, detail: error.detail, write_started: started } }
+  }
+  return { error: error instanceof JubianError ? error.code : 'REQUEST_OR_READBACK_FAILED' }
 }
 
 /**
@@ -357,6 +392,7 @@ export async function writeUnderLedger(
   // quote below observes what that read returned.
   const payload = await body()
   const quoted = quote?.()
+  if (options?.checkUpscale) await options.checkUpscale('quote')
   // A body may learn the project from the provider; its quote takes precedence.
   // Check the current cap and persist the reservation under one ledger claim.
   const scriptId = quoted?.scriptId ?? options?.scriptId
@@ -386,7 +422,9 @@ export async function writeUnderLedger(
         || (intent.quoteStandardId ?? null) !== existing.quote_standard_id)) {
       throw new JubianError('CONTRACT_CHANGED', 'Recovered image request differs from the recorded intent')
     }
-    return { ...intent, ...await options?.beforeReserve?.(intent) }
+    const additions = await options?.beforeReserve?.(intent, budget)
+    if (options?.checkUpscale) await options.checkUpscale('reserve')
+    return { ...intent, ...additions }
   }
   if (existing?.outcome === 'not_sent') {
     const recovery = options?.preDispatchRecovery as NonNullable<WriteOptions['preDispatchRecovery']>
@@ -411,15 +449,9 @@ export async function writeUnderLedger(
   // A fresh beginChecked result has completed its authorization callback; replay skips it.
   const approved = budget as Awaited<ReturnType<typeof checkBudget>>
   const budgetSummary = checkedWriteBudget(method, approved)
+  let response: Awaited<ReturnType<typeof send>>
   try {
-    const response = await send(payload)
-    const code = response.transport.application_code
-    const http = response.transport.http_status
-    const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
-    await ledger.settle(key, { httpStatus: http, applicationCode: code,
-      responseSha256: response.response_sha256, outcome })
-    return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
-      budget: budgetSummary }
+    response = await send(payload)
   } catch (error) {
     // The provider may have applied the change; only readback can resolve this.
     // Preserve any response status and digest the client observed before it rejected
@@ -432,4 +464,9 @@ export async function writeUnderLedger(
       outcome: 'unknown' })
     throw error
   }
+  const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
+  await ledger.settle(key, { httpStatus: response.transport.http_status, applicationCode: response.transport.application_code,
+    responseSha256: response.response_sha256, outcome })
+  return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
+    budget: budgetSummary }
 }

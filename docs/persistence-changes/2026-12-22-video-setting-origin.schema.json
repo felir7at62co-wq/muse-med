@@ -1,0 +1,20 @@
+{
+  "formatVersion": 2,
+  "roots": [
+    {"key":"event:jubian/video-selection","kind":"event","event":"jubian/video-selection","surface":false,"digest":"a9198a484260bfdc7648e12064931455d3adde7a221455e1f3642bfcc16f9946"}
+  ],
+  "types": [],
+  "nodes": {
+    "0657d3ca5ac4e7bf": {"kind":"primitive","type":"number"},
+    "34ffea2b49d0fb38": {"kind":"object","properties":[{"name":"genTypes","type":"5d03ba38734809bc","optional":false},{"name":"key","type":"4cd48f3e5108bd6e","optional":false},{"name":"maxDurationSeconds","type":"3bd652ebfa8726b3","optional":false},{"name":"modelId","type":"4cd48f3e5108bd6e","optional":false},{"name":"modelName","type":"4cd48f3e5108bd6e","optional":false},{"name":"platformId","type":"4cd48f3e5108bd6e","optional":false},{"name":"ratios","type":"93c33d9687613293","optional":false},{"name":"resolution","type":"4cd48f3e5108bd6e","optional":false},{"name":"revision","type":"0657d3ca5ac4e7bf","optional":false},{"name":"standardId","type":"0657d3ca5ac4e7bf","optional":false}],"indices":[]},
+    "3bd652ebfa8726b3": {"kind":"union","types":["0657d3ca5ac4e7bf","938f7c7357bc403e"]},
+    "4cd48f3e5108bd6e": {"kind":"primitive","type":"string"},
+    "5d03ba38734809bc": {"kind":"array","element":"0657d3ca5ac4e7bf"},
+    "6c2ff8cf66db0de9": {"kind":"object","properties":[{"name":"menuSession","type":"4cd48f3e5108bd6e","optional":true},{"name":"selection","type":"34ffea2b49d0fb38","optional":false}],"indices":[]},
+    "6d1ee1ef84890b8b": {"kind":"literal","value":"jubian/video-selection"},
+    "938f7c7357bc403e": {"kind":"primitive","type":"null"},
+    "93c33d9687613293": {"kind":"array","element":"4cd48f3e5108bd6e"},
+    "a9198a484260bfdc": {"kind":"object","properties":[{"name":"data","type":"6c2ff8cf66db0de9","optional":false},{"name":"ignorable","type":"dacf3d5f3e4ff619","optional":true},{"name":"seq","type":"0657d3ca5ac4e7bf","optional":false},{"name":"time","type":"0657d3ca5ac4e7bf","optional":false},{"name":"type","type":"6d1ee1ef84890b8b","optional":false}],"indices":[]},
+    "dacf3d5f3e4ff619": {"kind":"literal","value":true}
+  }
+}

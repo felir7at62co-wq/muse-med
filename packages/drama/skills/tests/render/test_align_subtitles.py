@@ -504,6 +504,11 @@ class OfflineSilentShotTests(unittest.TestCase):
         result = self.run_silent_shot(timeline('你怎么能推人', 0.0, 0.1))
         self.assertEqual(result['shots'][0]['strategy'], 'unmapped_speech')
 
+    def test_unplanned_words_bind_the_observation_but_not_the_subtitle_clock(self):
+        shot = self.run_silent_shot(timeline('交给你', 0.5, 0.2))['shots'][0]
+        self.assertEqual(shot['observation_source_sha256'], hashlib.sha256(b'offline-test').hexdigest())
+        self.assertNotIn('source_sha256', shot)
+
     def test_offline_short_speech_in_empty_plan_warns_without_blocking(self):
         for text in ('哼', '做饭', '是我呀'):
             with self.subTest(text=text):

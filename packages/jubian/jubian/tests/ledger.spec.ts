@@ -1,6 +1,7 @@
-import { appendFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import fs, { appendFile, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { JubianLedger } from '../src/ledger.ts'
 import type { JubianLedgerBegin } from '../src/ledger.ts'
@@ -10,6 +11,190 @@ beforeEach(async () => { root = await mkdtemp(join(tmpdir(), 'jubian-ledger-')) 
 afterEach(async () => { await rm(root, { recursive: true, force: true }) })
 
 describe('JubianLedger', () => {
+  const intent = { idempotencyKey: 'original', method: 'storyboard_save', requestSha256: 'sha256:test' } as const
+  const accepted = { httpStatus: 200, applicationCode: 0, responseSha256: 'sha256:response', outcome: 'accepted' } as const
+
+  it.each(['daily', 'video-reservations'])('locates a NUL in %s without exposing a row, key or user path', async (source) => {
+    const ledger = new JubianLedger({ root })
+    const dir = source === 'daily' ? root : join(root, source)
+    await mkdir(dir, { recursive: true })
+    const file = '2026-12-01.ndjson'
+    const prefix = '\r\n{"phase":"metadata","idempotency_key":"私密🔑"}\r\n{"secret":"隐藏'
+    const bytes = Buffer.from(prefix + '\0more-private"}\n')
+    await writeFile(join(dir, file), bytes)
+    const digest = createHash('sha256').update(bytes).digest('hex').slice(0, 16)
+    const error = await ledger.unresolved().catch((failure: unknown) => failure)
+    expect(error).toMatchObject({ code: 'JUBIAN_LEDGER_INTEGRITY' })
+    expect(String(error)).toContain(source + '/' + file)
+    expect(String(error)).toContain('line=3')
+    expect(String(error)).toContain(`byte_offset=${Buffer.byteLength(prefix)}`)
+    expect(String(error)).toContain(`bytes=${bytes.length}`)
+    expect(String(error)).toContain(digest)
+    expect(String(error)).not.toMatch(/私密|隐藏|secret|more-private|\0/)
+    expect(String(error)).not.toContain(root)
+    const prepare = vi.fn(async () => intent)
+    await expect(ledger.beginChecked(intent.idempotencyKey, prepare)).rejects.toThrow('NUL')
+    await expect(ledger.beginManyChecked([intent.idempotencyKey], async () => [await prepare()])).rejects.toThrow('NUL')
+    expect(prepare).not.toHaveBeenCalled()
+    expect(await readFile(join(dir, file))).toEqual(bytes)
+  })
+
+  it.each([
+    ['empty', ''], ['blank', ' \r\n\t'], ['truncated', '{"phase":"begin","idempotency_key":"secret'],
+    ['wrong type', '[]\n'], ['null', 'null\n'], ['missing identity', '{}\n'],
+    ['incomplete intent', '{"phase":"begin","idempotency_key":"secret"}\n'],
+    ['unknown event', '{"phase":"bogus","idempotency_key":"secret"}\n'],
+    ['invalid UTF-8', Buffer.concat([Buffer.from('{"phase":"metadata","idempotency_key":"'), Buffer.from([0xff]), Buffer.from('"}\n')])],
+  ] as const)('blocks an unreadable history (%s) instead of admitting a fresh key', async (_, data) => {
+    const ledger = new JubianLedger({ root })
+    const file = join(root, 'secret-name.ndjson')
+    await writeFile(file, data)
+    await expect(ledger.find('new')).rejects.toMatchObject({ code: 'JUBIAN_LEDGER_INTEGRITY' })
+    await expect(ledger.begin(intent)).rejects.toThrow(/保留原文件/)
+    await expect(ledger.records()).rejects.not.toThrow(/secret/)
+    expect(await readFile(file)).toEqual(Buffer.from(data))
+  })
+
+  it('keeps a complete final row without LF and separates the next write without rewriting earlier bytes', async () => {
+    const ledger = new JubianLedger({ root })
+    const first = await ledger.begin(intent)
+    const file = (await ledger.files())[0]!
+    const bytes = await readFile(file)
+    await writeFile(file, bytes.subarray(0, -1))
+    await ledger.settle(intent.idempotencyKey, accepted)
+    expect((await readFile(file)).subarray(0, bytes.length)).toEqual(bytes)
+    expect(await new JubianLedger({ root }).find(intent.idempotencyKey)).toMatchObject({
+      record_id: first.record.record_id, outcome: 'accepted',
+    })
+  })
+
+  it('refuses settlement over damaged data and resumes only from the verified original journal', async () => {
+    const ledger = new JubianLedger({ root })
+    await ledger.begin(intent)
+    const path = (await ledger.files())[0]!
+    const original = await readFile(path)
+    const broken = Buffer.concat([original, Buffer.from('{"phase":"set')])
+    await writeFile(path, broken)
+    await expect(ledger.settle(intent.idempotencyKey, accepted)).rejects.toThrow(/settle.*line=2/)
+    expect(await readFile(path)).toEqual(broken)
+    await writeFile(path, original)
+    const restarted = new JubianLedger({ root })
+    expect(await restarted.begin(intent)).toMatchObject({ replayed: true, record: { outcome: null } })
+    expect(await restarted.unresolved()).toHaveLength(1)
+    await restarted.settle(intent.idempotencyKey, accepted)
+    expect(await ledger.unresolved()).toEqual([])
+  })
+
+  it('does not publish interrupted staging data or lose concurrent events in either journal', async () => {
+    const ledger = new JubianLedger({ root })
+    const other = new JubianLedger({ root })
+    await ledger.begin(intent)
+    const file = (await ledger.files())[0]!
+    const leftover = file + '.abandoned.tmp'
+    await writeFile(leftover, Buffer.alloc(40))
+    const keys = Array.from({ length: 8 }, (_, index) => `video-${index}`)
+    await Promise.all(keys.map(async (key, index) => {
+      const writer = index % 2 ? ledger : other
+      await writer.begin({ ...intent, idempotencyKey: key, method: 'storyboard_native_submit' })
+      await writer.settle(key, accepted)
+    }))
+    expect((await ledger.records()).filter(row => row.outcome === 'accepted')).toHaveLength(keys.length)
+    expect(await ledger.unresolved()).toMatchObject([{ idempotency_key: 'original' }])
+    const reserved = join(root, 'video-reservations')
+    expect(await readdir(reserved)).toEqual([basename(file)])
+    expect((await readFile(join(reserved, basename(file)), 'utf8')).trim().split('\n')).toHaveLength(keys.length)
+    expect(await readFile(leftover)).toEqual(Buffer.alloc(40))
+  })
+
+  it('leaves the previous file readable when publishing a staged append fails', async () => {
+    const ledger = new JubianLedger({ root })
+    await ledger.begin(intent)
+    const file = (await ledger.files())[0]!
+    const before = await readFile(file)
+    const rename = vi.spyOn(fs, 'rename').mockImplementationOnce(async (staged) => {
+      expect((await readFile(staged)).subarray(0, before.length)).toEqual(before)
+      expect(await readFile(file)).toEqual(before)
+      throw Object.assign(new Error('private path'), { code: 'EBUSY' })
+    })
+    try {
+      const failure = await ledger.settle(intent.idempotencyKey, accepted).catch((error: unknown) => error)
+      expect(failure).toMatchObject({ code: 'JUBIAN_LEDGER_INTEGRITY' })
+      expect(String(failure)).toContain('COMMIT_FAILED:EBUSY')
+      expect(String(failure)).not.toContain('private path')
+    } finally { rename.mockRestore() }
+    expect(await readdir(root)).toEqual([basename(file)])
+    expect(await readFile(file)).toEqual(before)
+    expect(await new JubianLedger({ root }).begin(intent)).toMatchObject({ replayed: true, record: { outcome: null } })
+  })
+
+  it('does not publish an intent, batch or settlement that a subsequent lookup could not read', async () => {
+    const ledger = new JubianLedger({ root })
+    const invalid = { ...intent, idempotencyKey: 'bad', requestSha256: ' ' }
+    await expect(ledger.begin(invalid)).rejects.toThrow('INVALID_NEW_RECORD')
+    await expect(ledger.beginManyChecked(['original', 'bad'], async () => [intent, invalid]))
+      .rejects.toThrow('INVALID_NEW_RECORD')
+    expect(await ledger.files()).toEqual([])
+    await ledger.begin(intent)
+    const file = (await ledger.files())[0]!
+    const before = await readFile(file)
+    await expect(ledger.settle(' ', accepted)).rejects.toThrow('INVALID_NEW_RECORD')
+    expect(await readFile(file)).toEqual(before)
+    expect(await ledger.unresolved()).toMatchObject([{ idempotency_key: 'original' }])
+  })
+
+  it('does not expose a directory path or report no orders after a failed enumeration', async () => {
+    const ledger = new JubianLedger({ root })
+    await writeFile(join(root, 'video-reservations'), 'not a directory')
+    const failure = await ledger.unresolved().catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'JUBIAN_LEDGER_INTEGRITY' })
+    expect(String(failure)).toMatch(/source=video-reservations;.*LIST_FAILED:ENOTDIR/)
+    expect(String(failure)).not.toContain(root)
+  })
+
+  it('distinguishes an unreadable existing journal from missing history or an unavailable staging location', async () => {
+    const ledger = new JubianLedger({ root })
+    const denied = vi.spyOn(fs, 'readFile').mockRejectedValueOnce(Object.assign(new Error(root), { code: 'EACCES' }))
+    try { await expect(ledger.begin(intent)).rejects.toThrow('READ_FAILED:EACCES') }
+    finally { denied.mockRestore() }
+    const staging = vi.spyOn(fs, 'open').mockRejectedValueOnce(new Error(root))
+    try { await expect(ledger.begin(intent)).rejects.toThrow('STAGE_FAILED') }
+    finally { staging.mockRestore() }
+    expect(await ledger.files()).toEqual([])
+    await mkdir(join(root, '2026-12-11.ndjson'))
+    await expect(ledger.records()).rejects.toThrow('READ_FAILED')
+  })
+
+  it.each(['STAGE_MISMATCH', 'JOURNAL_CHANGED'])('does not publish an unverified append after %s', async (reason) => {
+    const ledger = new JubianLedger({ root })
+    await ledger.begin(intent)
+    const file = (await ledger.files())[0]!
+    const before = await readFile(file)
+    const changed = Buffer.from('{"phase":"metadata","idempotency_key":"other"}\n')
+    const read = vi.spyOn(fs, 'readFile').mockResolvedValueOnce(before).mockImplementationOnce(async (path) => {
+      if (reason === 'STAGE_MISMATCH') return Buffer.alloc(4)
+      await appendFile(file, changed)
+      return readFile(path)
+    })
+    const cleanup = vi.spyOn(fs, 'rm').mockRejectedValueOnce(new Error(root))
+    try { await expect(ledger.settle(intent.idempotencyKey, accepted)).rejects.toThrow(reason) }
+    finally { read.mockRestore(); cleanup.mockRestore() }
+    expect(await readFile(file)).toEqual(reason === 'JOURNAL_CHANGED' ? Buffer.concat([before, changed]) : before)
+    expect(await ledger.find(intent.idempotencyKey)).toMatchObject({ outcome: null })
+  })
+
+  it('preserves the video and upscale identities across both files', async () => {
+    const ledger = new JubianLedger({ root })
+    await ledger.begin({ ...intent, method: 'storyboard_native_submit', videoEpisodeId: 9,
+      videoStoryboardId: 11, voiceSampleSlots: ['actor'] })
+    await ledger.begin({ ...intent, idempotencyKey: 'hd', method: 'video_upscale',
+      upscaleSourceTaskId: 11, upscaleBatchId: 'batch' })
+    expect(await ledger.find('hd')).toMatchObject({ upscale_source_task_id: 11, upscale_batch_id: 'batch' })
+    await rm((await ledger.files())[0]!)
+    expect(await ledger.begin(intent)).toMatchObject({ replayed: true, record: {
+      video_episode_id: 9, video_storyboard_id: 11, voice_sample_slots: ['actor'], retained_video_reservation: true,
+    } })
+  })
+
   it('stops on a zero-filled journal without discarding original evidence', async () => {
     const ledger = new JubianLedger({ root })
     const path = join(root, '2026-09-01.ndjson')
@@ -48,7 +233,10 @@ describe('JubianLedger', () => {
   it('propagates an unreadable ledger directory instead of reporting no records', async () => {
     const file = join(root, 'not-a-directory')
     await writeFile(file, 'owned')
-    await expect(new JubianLedger({ root: file }).files()).rejects.toMatchObject({ code: 'ENOTDIR' })
+    const failure = await new JubianLedger({ root: file }).files().catch((error: unknown) => error)
+    expect(failure).toMatchObject({ code: 'JUBIAN_LEDGER_INTEGRITY' })
+    expect(String(failure)).toMatch(/source=daily;.*LIST_FAILED:ENOTDIR/)
+    expect(String(failure)).not.toContain(file)
   })
 
   it('reads older intents with absent optional quote metadata and ignores settlement-only records', async () => {
@@ -85,7 +273,7 @@ describe('JubianLedger', () => {
     for (const [method, id] of [['storyboard_save', 1], ['storyboard_native_submit', '1'],
       ['storyboard_native_submit', 1.5], ['storyboard_native_submit', 0]]) {
       await writeFile(join(root, '2026-09-01.ndjson'), JSON.stringify({ phase: 'begin', record_id: 'invalid',
-        idempotency_key: 'invalid', method, video_storyboard_id: id }) + '\n')
+        idempotency_key: 'invalid', method, at: '2026-09-01T00:00:00Z', request_sha256: 'sha256:invalid', video_storyboard_id: id }) + '\n')
       await expect(new JubianLedger({ root }).records()).rejects.toThrow('invalid native video storyboard ID')
     }
   })
