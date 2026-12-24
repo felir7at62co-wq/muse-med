@@ -812,6 +812,13 @@
             "type": "boolean",
             "description": "仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。"
           },
+          "context_policy": {
+            "type": "string",
+            "description": "新建或fresh_scan时可选explicit：保存疑点并继续观察，仅context_request明确需要时补邻帧。省略保留原自动补帧行为；已有记录保持原模式。",
+            "enum": [
+              "explicit"
+            ]
+          },
           "method": {
             "type": "string",
             "description": "默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。",
@@ -926,7 +933,24 @@
                 },
                 "uncertainty": {
                   "type": "string",
-                  "description": "需要补看前后画面才能澄清的具体疑点；没有时可省略。填写具体疑点会安排前后补帧。"
+                  "description": "具体未决疑点；没有时可省略。默认安排前后补帧；explicit模式仅context_request明确需要时补帧，不补帧不代表疑点解决。"
+                },
+                "context_request": {
+                  "type": "object",
+                  "description": "本帧是否需要相邻画面及原因；不补帧不代表疑点已解决。explicit模式下省略只保存疑点，不自动补帧。",
+                  "additionalProperties": false,
+                  "properties": {
+                    "needed": {
+                      "type": "boolean"
+                    },
+                    "reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "needed",
+                    "reason"
+                  ]
                 },
                 "character_checks": {
                   "type": "array",

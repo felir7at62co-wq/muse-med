@@ -29,15 +29,19 @@ export const characterChecksSchema = z.array(z.object({
   'A character match or mismatch requires the compared reference asset ID'))
   .min(1).refine(checks => new Set(checks.map(check => check.character)).size === checks.length,
     'Each character may be checked only once per observation')
+/** The observer's explicit adjacent-image decision; it never resolves the recorded concern. */
+export const contextRequestSchema = z.object({ needed: z.boolean(), reason: z.string().trim().min(1).max(1000) })
 /** Persisted frame, encoded image reference and optional grounded observation. */
 export const reviewFrameSchema = z.object({ id: z.string(), time: z.number(), reasons: z.array(z.string()),
   decode: z.object({ start_seconds: z.number().nonnegative(), frame_index: z.number().int().nonnegative() }).optional(),
   refused_request_seq: z.number().int().nonnegative().optional(),
   image: imageSchema.optional(), decoded_time: z.number().optional(), exposed: z.boolean().default(false),
   observation: z.object({ visible: z.string().min(8), change: z.string().min(2), uncertainty: z.string(),
+    context_request: contextRequestSchema.optional(),
     character_checks: characterChecksSchema.optional() }).optional() })
 const reviewSchema = z.object({ id: z.string().transform(VideoReviewId), episode: z.string(), path: z.string(), source_version: z.string(),
   duration: z.number(), scanned_until: z.number(), scan_complete: z.boolean(), frames: z.array(reviewFrameSchema),
+  context_policy: z.literal('explicit').optional(),
   follow_up: followUpSchema.optional(),
   event_groups: z.array(reviewEventSchema).optional(),
   transcript_reference: z.object({ path: z.string(), version: z.string(), sha256: z.string() }).optional() })

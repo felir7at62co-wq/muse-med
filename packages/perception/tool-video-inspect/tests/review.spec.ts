@@ -20,6 +20,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deepseek-ai/dsh-agent-loop-testkit'
 import { afterEach, expect, it, vi } from 'vitest'
 import * as Video from '../src/index.ts'
+import * as ReviewScan from '../src/review-scan.ts'
 import { createVideoSourceQaVerifier } from '../src/source-qa-evidence.ts'
 import * as ImageOffload from '@deepseek-ai/dsh-compaction-image-offload'
 import { LlmError, IMAGE_OFFLOAD_REQUIRED_CODE, projectOffloadedImages } from '@deepseek-ai/dsh-llm'
@@ -2017,6 +2018,134 @@ it('detects cumulative changes during an actual pan even when cut detection is i
   await h.run(h.call('scan'), undefined)
   expect(h.results().filter(result => result.isError)).toEqual([])
   expect(h.review().frames.filter(frame => frame.reasons.includes('appearance_or_continuity') && frame.time > 0.5).length).toBeGreaterThan(2)
+}, 30_000)
+
+it.each([false, true])('keeps explicit context observations moving without requesting adjacent frames (automatic next=%s)', async (automaticNext) => {
+  const h = await fixture({ loader: true, companion: true, config: { reviewObserveNextBatch: automaticNext } })
+  await h.run(h.call('scan', { context_policy: 'explicit' }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  const count = h.review().frames.length, pending = pendingReview(h.review())
+  const notes = h.review().frames.filter(frame => frame.exposed).map((frame, index) => ({ frame_id: frame.id,
+    visible: '画面中为完整的合成红色背景，没有可确认的人物和道具。', change: '背景颜色没有可见变化。',
+    uncertainty: index === 0 ? '单帧不能确定画外声音来自谁。' : '单帧不能确定拍摄镜头焦距。',
+    ...index === 0 ? {} : { context_request: { needed: false, reason: '相邻静帧不能核实声源或镜头参数。' } } }))
+  await h.run(h.call('observe', { observations: notes }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(h.review()).toMatchObject({ context_policy: 'explicit' })
+  expect(h.review().frames).toHaveLength(count)
+  expect(pendingReview(h.review())).toBe(pending - notes.length)
+  for (const { frame_id, ...observation } of notes) {
+    expect(h.review().frames.find(frame => frame.id === frame_id)?.observation).toMatchObject(observation)
+  }
+  expect(JSON.stringify(h.results().at(-1)?.content)).toContain('未申请邻帧不自动补帧')
+  const restored = Session.create(h.agent.session.id, h.agent.session.snapshotEvents(), h.agent.session.header)
+  expect(reviewsOf(h.readReviews, restored)[h.input]).toEqual(h.review())
+  await h.run(h.call('next'), h.record, undefined)
+  expect(h.review().frames).toHaveLength(count)
+  expect(h.review().frames.find(frame => frame.id === notes[0]?.frame_id)?.observation?.uncertainty).toBe(notes[0]?.uncertainty)
+}, 30_000)
+
+it('adds explicit context only for a requested concrete concern and retains the unresolved note', async () => {
+  const h = await fixture({ loader: true, config: { reviewBatchFrames: 8 } })
+  await h.run(h.call('scan', { context_policy: 'explicit', timestamps_seconds: [0.5] }), undefined)
+  const frame = h.review().frames.find(frame => Math.abs(frame.time - 0.5) < 0.001 && frame.exposed)
+  if (frame === undefined) throw Error('Missing actually viewed interior frame')
+  const count = h.review().frames.length, uncertainty = '边缘处的红色物体是否在相邻帧中发生变化。'
+  const context_request = { needed: true, reason: '核对前后画面中相同边缘的物体形状。' }
+  await h.run(h.call('observe', { observations: [{ frame_id: frame.id,
+    visible: '画面中呈现完整红色背景，没有可确认的人物。', change: '红色背景边缘需要对照。', uncertainty, context_request }] }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(h.review().frames).toHaveLength(count + 2)
+  expect(h.review().frames.find(row => row.id === frame.id)?.observation).toMatchObject({ uncertainty, context_request })
+  expect(h.review().frames.filter(row => row.reasons.includes(`context_for:${frame.id}`))).toHaveLength(2)
+  const saved = h.review()
+  await h.run(h.call('observe', { observations: [{ frame_id: frame.id,
+    visible: '画面中呈现完整红色背景，没有可确认的人物。', change: '红色背景边缘仍未核实。', uncertainty,
+    context_request: { needed: false, reason: '现有补帧尚待观察，不再重复申请。' } }] }), undefined)
+  expect(h.review().frames).toHaveLength(saved.frames.length)
+  expect(h.review().frames.find(row => row.id === frame.id)?.observation?.uncertainty).toBe(uncertainty)
+  expect(h.review().frames.filter(row => row.reasons.includes('uncertainty_context'))).toEqual(saved.frames.filter(row => row.reasons.includes('uncertainty_context')))
+}, 30_000)
+
+it('does not silently switch an existing automatic review to explicit context', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), undefined)
+  const original = h.review()
+  await h.run(h.call('scan', { context_policy: 'explicit' }), undefined)
+  expect(JSON.stringify(h.results().at(-1)?.content)).toContain('VIDEO_REVIEW_CONTEXT_POLICY')
+  expect(h.review()).toEqual(original)
+  await h.run(h.call('scan', { context_policy: 'explicit', fresh_scan: true }), undefined)
+  expect(h.review()).toMatchObject({ context_policy: 'explicit' })
+  expect(h.review().id).not.toBe(original.id)
+}, 30_000)
+
+it('retains explicit context after an interrupted scan resumes without repeating the opt-in', async () => {
+  const h = await fixture({ loader: true })
+  vi.spyOn(ReviewScan, 'scanReviewFrames').mockRejectedValueOnce(Error('Interrupted fixture scan'))
+  await h.run(h.call('scan', { context_policy: 'explicit' }), undefined)
+  expect(h.review()).toMatchObject({ scan_complete: false, context_policy: 'explicit' })
+  await h.run(h.call('scan'), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(h.review()).toMatchObject({ scan_complete: true, context_policy: 'explicit' })
+}, 30_000)
+
+it.each(['next', 'observe'])('rejects context policy changes outside scan: %s', async (method) => {
+  const h = await fixture()
+  await h.run(h.call(method, { context_policy: 'explicit' }), undefined)
+  expect(JSON.stringify(h.results().at(-1)?.content)).toContain('VIDEO_REVIEW_CONTEXT_POLICY')
+  expect(reviewsOf(h.readReviews, h.agent.session)).toEqual({})
+})
+
+it.each([{ needed: true, reason: '' }, { needed: 'yes', reason: '核对前后手势。' }])(
+  'rejects an invalid explicit context request without recording or adding frames: %j', async (context_request) => {
+    const h = await fixture()
+    await h.run(h.call('scan', { context_policy: 'explicit' }), undefined)
+    const before = h.review(), frame = before.frames.find(frame => frame.exposed)
+    if (frame === undefined) throw Error('Missing viewed fixture frame')
+    await h.run(h.call('observe', { observations: [{ frame_id: frame.id, visible: '画面为红色背景，没有可见人物。',
+      change: '背景未见变化。', uncertainty: '需核对邻帧手势。', context_request }] }), undefined)
+    expect(h.results().at(-1)?.isError).toBe(true)
+    expect(h.review()).toEqual(before)
+  })
+
+it('honors an explicit no-context decision without opting an automatic review into a different mode', async () => {
+  const h = await fixture()
+  await h.run(h.call('scan'), undefined)
+  const count = h.review().frames.length, frame = h.review().frames.find(frame => frame.exposed)
+  if (frame === undefined) throw Error('Missing viewed fixture frame')
+  const uncertainty = '画外声源无法从当前画面核实。'
+  await h.run(h.call('observe', { observations: [{ frame_id: frame.id, visible: '画面为纯红色背景，没有可见人物。',
+    change: '背景没有变化。', uncertainty, context_request: { needed: false, reason: '邻帧不能回答声学身份。' } }] }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  expect(h.review().frames).toHaveLength(count)
+  expect(h.review()).not.toHaveProperty('context_policy')
+  expect(h.review().frames.find(row => row.id === frame.id)?.observation?.uncertainty).toBe(uncertainty)
+})
+
+it('keeps 53 nonvisual concerns in explicit context without expanding the review', async () => {
+  const h = await fixture({ loader: true, companion: true, config: { reviewBatchFrames: 8, reviewObserveNextBatch: true } })
+  await h.run(h.call('scan', { context_policy: 'explicit', timestamps_seconds: Array.from({ length: 53 }, (_, index) => (index + 0.5) / 20) }), undefined)
+  expect(h.results().at(-1)?.isError).toBe(false)
+  const count = h.review().frames.length, notes = new Map<string, string>()
+  while (pendingReview(h.review()) > 0) {
+    const observations = h.review().frames.filter(frame => frame.exposed && frame.observation === undefined).map((frame) => {
+      const index = notes.size, uncertainty = index < 53
+        ? `${['静帧不能核实画外声音来源。', '单帧不能确认人物是否正在说话。', '画面不能确定镜头焦距参数。'][index % 3]}样本${String(index + 1)}。` : ''
+      notes.set(frame.id, uncertainty)
+      return { frame_id: frame.id, visible: '画面呈现纯色合成背景，没有可辨认的人物和道具。', change: '根据实际画面对照背景颜色。', uncertainty,
+        ...index % 2 === 0 ? {} : { context_request: { needed: false, reason: '相邻静帧不能回答此声学或拍摄参数限制。' } } }
+    })
+    expect(observations.length).toBeGreaterThan(0)
+    await h.run(h.call('observe', { observations }), undefined)
+    expect(h.results().at(-1)?.isError).toBe(false)
+    expect(h.review().frames).toHaveLength(count)
+  }
+  expect(h.review().frames.filter(frame => frame.observation?.uncertainty)).toHaveLength(53)
+  for (const frame of h.review().frames) expect(frame.observation?.uncertainty).toBe(notes.get(frame.id))
+  const block = h.results().at(-1)?.content.find(block => block.type === 'text')
+  if (block?.type !== 'text') throw Error('Missing completed observation result')
+  const output = z.object({ complete: z.boolean(), pending: z.number(), unresolved_observations: z.number() }).parse(JSON.parse(block.text))
+  expect(output).toMatchObject({ complete: true, pending: 0, unresolved_observations: 53 })
 }, 30_000)
 
 it('adds bounded adjacent observations when a viewed frame remains uncertain', async () => {

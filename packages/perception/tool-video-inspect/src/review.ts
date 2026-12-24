@@ -11,7 +11,7 @@ import { probeVideo, runMedia } from './media.ts'
 import { scanReviewFrames } from './review-scan.ts'
 import { installFrameImageState, installRefusedFrameProjection, offloadFrameImages } from './frame-images.ts'
 import { installReviewState, reviewsOf, saveReview, reviewImage, pendingReview, hasReviewUncertainty, reviewEvidenceJson,
-  characterChecksSchema, reviewFrameSchema, VideoReviewId, type VideoReview } from './review-state.ts'
+  characterChecksSchema, contextRequestSchema, reviewFrameSchema, VideoReviewId, type VideoReview } from './review-state.ts'
 import type { Config } from './index.ts'
 import { compareReviewDraft } from './review-compare.ts'
 import { bindReviewEvents, reviewEventCurrent, reviewEventEvidence, reviewEventNoteSchema } from './review-events.ts'
@@ -22,6 +22,7 @@ import { installSourceQaState, sourceQaOwnsReview, sourceQaStateOf, type SourceQ
 
 const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen']).default('scan'),
   file_path: z.string().min(1).optional(), review_id: z.string().min(1).optional(), fresh_scan: z.boolean().optional(),
+  context_policy: z.literal('explicit').optional(),
   include_source_records: z.boolean().optional(),
   reason: z.string().trim().min(1).max(1000).optional(), episode: z.string().min(1).max(100).optional(),
   draft_path: z.string().min(1).optional(), transcript_path: z.string().min(1).optional(),
@@ -31,6 +32,7 @@ const parameters = z.object({ method: z.enum(['scan', 'next', 'revisit', 'observ
   timestamps_seconds: z.array(z.number().nonnegative()).min(1).max(256).optional(),
   observations: z.array(z.object({ frame_id: z.string(), visible: z.string().trim().min(8).max(2000),
     change: z.string().trim().min(2).max(1000), uncertainty: z.string().trim().max(1000).default(''),
+    context_request: contextRequestSchema.optional(),
     character_checks: characterChecksSchema.optional() })).optional() })
 
 function refusedIntervals(frames: VideoReview['frames']) {
@@ -57,6 +59,9 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
   const selected = (pending.length ? pending : review.frames)
     .filter(frame => !batch || frame.image !== undefined && frame.refused_request_seq === undefined).slice(0, limit)
   return { review_id: review.id, episode: review.episode, path: review.path, source_version: review.source_version,
+    ...review.context_policy === undefined ? {} : { context_policy: review.context_policy,
+      unresolved_observations: review.frames.filter(frame => frame.observation !== undefined
+        && hasReviewUncertainty(frame.observation.uncertainty)).length },
     follow_up: review.follow_up ?? { status: 'active' as const },
     scan_complete: review.scan_complete, scanned_until: review.scanned_until, duration: review.duration,
     total: review.frames.length, recorded: review.frames.length - pending.length, pending: pending.length,
@@ -81,7 +86,11 @@ function taskResult(review: VideoReview, limit: number, batch = false) {
       + 'frames仅列本批；其余仍保留在完整清单，不能据此声称全片已看完。'
       + '画面变化候选不是人物身份或动作结论；独立画面交代、人物进出、位置变化、道具操作和无对白反应按实际先后写入▲，括注只交代这句台词的表演，不重复同一动作或按帧数凑行。'
       + '可用events将连续帧归为动作事件；transcript_path保留原ASR分段并列出连续发言候选。'
-      + '正文保存后可用compare和draft_path核对动作、对白和承接；可选提示，不新增交付条件。',
+      + '正文保存后可用compare和draft_path核对动作、对白和承接；可选提示，不新增交付条件。'
+      + (review.context_policy === 'explicit'
+        ? '本轮为显式补帧：未申请邻帧不自动补帧，疑点照实保留，可继续next。仅当相邻画面能核实具体视觉疑点时填写context_request:{needed:true,reason:具体核对问题}；'
+          + '声音来源、无法核实的镜头参数等限制写在visible/change；如已记录为uncertainty，不会因不补帧而自动解决，正式选源仍需核实。'
+        : ''),
   }
 }
 type ReviewResult = ReturnType<typeof taskResult> & {
@@ -329,6 +338,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
       reason: { type: 'string', description: 'close或reopen的可选原因；不改变未查看、未记录帧。' },
       episode: { type: 'string', description: '首次scan时标记集号；省略则使用实际视频路径。' },
       fresh_scan: { type: 'boolean', description: '仅在scan时使用；显式新建审看并重新扫描，旧观察留在会话历史中，新帧须重新查看和记录。' },
+      context_policy: { type: 'string', enum: ['explicit'], description: '新建或fresh_scan时可选explicit：保存疑点并继续观察，仅context_request明确需要时补邻帧。省略保留原自动补帧行为；已有记录保持原模式。' },
       method: { type: 'string', enum: ['scan', 'next', 'revisit', 'observe', 'events', 'status', 'metadata', 'timeline', 'compare', 'close', 'reopen'], description: '默认scan；next查看下一批，revisit重显已记录原图，observe逐图记录，events保存动作事件表；status读取进度，timeline并列时间线，compare对照当前稿，metadata只读元数据。close结束当前来源后续跟进，不补记图片；reopen校验来源后恢复，不重新扫描。' },
       timeline_start_seconds: { type: 'number', description: 'timeline可选的来源开始秒数；仅选择核对材料，不改变全片扫描和观察进度。' },
       timeline_end_seconds: { type: 'number', description: 'timeline可选的来源结束秒数；局部材料不代表整集已核对。省略则到本集结尾。' },
@@ -346,7 +356,9 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         items: { type: 'object', additionalProperties: false, properties: {
           frame_id: { type: 'string', required: true }, visible: { type: 'string', required: true, description: '具体可见人物、位置、动作、神态或道具；至少8个字符。' },
           change: { type: 'string', required: true, description: '与邻近画面的变化；无变化也需据实说明。' },
-          uncertainty: { type: 'string', description: '需要补看前后画面才能澄清的具体疑点；没有时可省略。填写具体疑点会安排前后补帧。' },
+          uncertainty: { type: 'string', description: '具体未决疑点；没有时可省略。默认安排前后补帧；explicit模式仅context_request明确需要时补帧，不补帧不代表疑点解决。' },
+          context_request: { type: 'object', description: '本帧是否需要相邻画面及原因；不补帧不代表疑点已解决。explicit模式下省略只保存疑点，不自动补帧。', additionalProperties: false,
+            properties: { needed: { type: 'boolean', required: true }, reason: { type: 'string', required: true } } },
           character_checks: { type: 'array', description: '短剧源片角色核对。实际并排看正式参考和本帧，记录角色、正式参考资产ID、结果和可见理由。证据不足填needs_review，缺参考时可省略其ID。同一帧角色用同一标识；复看后更新该角色，其余旧记录保留。mismatch与needs_review会停住该源片的正式选源。', items: {
             type: 'object', additionalProperties: false, properties: {
               character: { type: 'string', required: true },
@@ -372,6 +384,7 @@ export async function applyCompleteReview(ctx: Context, config: Config,
     async execute(raw, exec): Promise<string> {
       const args = parameters.strict().parse(raw)
       if (args.fresh_scan === true && args.method !== 'scan') throw Error('VIDEO_REVIEW_FRESH_SCAN: fresh_scan仅用于scan。')
+      if (args.context_policy !== undefined && args.method !== 'scan') throw Error('VIDEO_REVIEW_CONTEXT_POLICY: 补帧模式仅在新建scan时选择。')
       if (args.timestamps_seconds !== undefined && args.method !== 'scan') throw Error('VIDEO_REVIEW_TIMESTAMPS: 补看时间仅用于scan。')
       if (args.include_source_records === true && (args.method !== 'status' || args.review_id === undefined)) {
         throw Error('VIDEO_SOURCE_RECORDS: 请与status和review_id合用。')
@@ -583,6 +596,10 @@ export async function applyCompleteReview(ctx: Context, config: Config,
         await ctx.fs.readByteRange(target, { offset: 0, length: 1 }, signal)
         const path = snapshot?.path ?? target.displayPath, source = ctx.fs.processPath(target)
         let review = reviewsOf(readReviews, session)[path]
+        if (args.context_policy !== undefined && review !== undefined && review.source_version === info.version
+          && args.fresh_scan !== true && review.context_policy !== args.context_policy) {
+          throw Error('VIDEO_REVIEW_CONTEXT_POLICY: 已有审看保留原补帧模式；新模式请使用fresh_scan。')
+        }
         if (args.method === 'metadata' || args.method === 'scan' && (args.fresh_scan === true || review === undefined || review.source_version !== info.version || !review.scan_complete)) {
           const metadata = await probeVideo(ctx, config.ffprobePath, source, policy, signal,
             { timeoutMs: config.commandTimeoutMs, graceMs: config.graceMs }, 'video')
@@ -591,8 +608,11 @@ export async function applyCompleteReview(ctx: Context, config: Config,
           if (args.method === 'metadata') return describe({ id: VideoReviewId(''), path, episode: args.episode ?? path, source_version: info.version,
             duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [] })
           await imageRoute(ctx, { ...exec, signal })
+          const contextPolicy = args.context_policy
+            ?? (args.fresh_scan !== true && review?.source_version === info.version ? review.context_policy : undefined)
           review = { id: VideoReviewId(randomUUID()), path, episode: args.episode ?? path, source_version: info.version,
-            duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [] }
+            duration: metadata.duration_seconds, scanned_until: 0, scan_complete: false, frames: [],
+            ...contextPolicy === undefined ? {} : { context_policy: contextPolicy } }
           saveReview(readReviews, session, review)
           const base = review
           const ffmpeg = await ctx.subprocess.resolveExecutable(config.ffmpegPath, undefined, signal)
@@ -701,11 +721,14 @@ export async function applyCompleteReview(ctx: Context, config: Config,
             for (const check of note.character_checks ?? []) characterChecks.set(check.character, check)
             return { ...frame, observation: {
               visible: note.visible, change: note.change, uncertainty: note.uncertainty,
+              ...note.context_request === undefined ? {} : { context_request: note.context_request },
               ...(characterChecks.size === 0 ? {} : { character_checks: [...characterChecks.values()] }),
             } }
           }) }
+          const automaticContext = review.context_policy !== 'explicit'
           const contextual = review.frames.filter(frame => notes.has(frame.id) && frame.observation !== undefined
             && hasReviewUncertainty(frame.observation.uncertainty)
+            && (frame.observation.context_request?.needed ?? automaticContext)
             && !frame.reasons.includes('uncertainty_context'))
           const closing = review.frames.reduce((end, frame) => Math.max(end, frame.time), 0)
           const frames = [...review.frames]
