@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { rename } from 'node:fs/promises'
+import { realpath, rename, symlink } from 'node:fs/promises'
 import { afterEach, expect, it } from 'vitest'
 import { assertNoKnownBurnedDialogue, verifySelectedSourceReviews } from '../src/approved-sources.ts'
 import { fileSha256 } from '../src/cache.ts'
@@ -10,21 +10,21 @@ import { sourceQaFixture, verifiedSourceQaFixture } from './source-qa-fixture.ts
 const projects: string[] = []
 afterEach(async () => { await Promise.all(projects.splice(0).map(cleanup)) })
 
-async function fixture() {
+async function fixture(episode = '24') {
   const project = await tempProject()
   projects.push(project)
-  const paths = episodePaths(project, '24')
-  const video = join(project, 'picture.mp4'), reviewPath = join(project, 'reviews', 'ep24-p01.json')
-  const packagePath = join(project, 'episode_packages', '24', 'package.json')
+  const paths = episodePaths(project, episode)
+  const video = join(project, 'video_hd', `EP${episode}-P1.mp4`), reviewPath = join(project, 'reviews', `ep${episode}-p01.json`)
+  const packagePath = join(project, 'episode_packages', episode, 'package.json')
   const frame = join(project, 'frame.png'), download = join(project, 'download.json')
   await writePlaceholder(video, 'selected picture and sound')
   await writePlaceholder(frame, 'one actual review artifact')
-  await writePlaceholder(packagePath, JSON.stringify({ episode: '24', video_tasks: [{ shots: [1] }] }))
+  await writePlaceholder(packagePath, JSON.stringify({ episode, video_tasks: [{ shots: [1] }] }))
   const selected = await sourceQaFixture(project, video)
   const videoSha256 = await fileSha256(video)
   await writePlaceholder(download, JSON.stringify({ version: 1, kind: 'video', media_type: 'video/mp4', path: video,
     sha256: `sha256:${videoSha256}`, source_sha256: 'a'.repeat(64) }))
-  const review: Record<string, unknown> = { episode: '24', package: 1, status: 'approved', subtitle_cleanup: 'not_required',
+  const review: Record<string, unknown> = { episode, package: 1, status: 'approved', subtitle_cleanup: 'not_required',
     package_sha256: await fileSha256(packagePath), video_path: video, video_sha256: videoSha256,
     original_download_receipt_path: download, review_frames: [frame],
     content_review: { identity: 'pass', wardrobe: 'pass', scene: 'pass', prop: 'pass', action_and_dialogue: 'pass',
@@ -34,6 +34,48 @@ async function fixture() {
   await save()
   return { project, paths, video, reviewPath, packagePath, review, frame, save, row: { shot: 1, package: 1, video, audio: video } }
 }
+
+it('reports the missing EP10 P1 official receipt without replacing the already selected media', async () => {
+  const f = await fixture('10')
+  const receiptPath = join('video_hd', 'EP10-P1.mp4.jubian-video-70601e422b2cedf7.json')
+  f.review.original_download_receipt_path = receiptPath
+  await f.save()
+  const verify = verifySelectedSourceReviews(f.paths, [f.row], true, true, verifiedSourceQaFixture)
+
+  await expect(verify).rejects.toMatchObject({ code: 'SOURCE_DOWNLOAD_RECEIPT_MISSING', cause: { code: 'ENOENT' } })
+  await expect(verify).rejects.toThrow(`EP10 镜头 1 P1 缺少所选画面的正式下载回执：${receiptPath}`)
+  await expect(verify).rejects.toThrow(/原制作会话.*原任务.*现有选片.*付费/u)
+  expect(await fileSha256(f.video)).toBe(f.review.video_sha256)
+})
+
+it.each(['outside path', 'outside junction', 'dangling receipt link', 'missing parent'] as const)(
+  'keeps the original error when the missing receipt cannot be authenticated: %s', async (kind) => {
+    const f = await fixture()
+    const outside = await tempProject()
+    projects.push(outside)
+    const missing = join(outside, 'missing.json')
+    let receipt = missing
+    if (kind === 'outside junction') {
+      const alias = join(f.project, 'outside')
+      await symlink(outside, alias, 'junction')
+      receipt = join(alias, 'missing.json')
+    } else if (kind === 'dangling receipt link') {
+      receipt = join(f.project, 'dangling.json')
+      await symlink(missing, receipt, 'file')
+    } else if (kind === 'missing parent') receipt = join(f.project, 'absent', 'missing.json')
+    f.review.original_download_receipt_path = receipt
+    await f.save()
+
+    const verify = verifySelectedSourceReviews(f.paths, [f.row], true, true, verifiedSourceQaFixture)
+    await expect(verify).rejects.toHaveProperty('code', 'ENOENT')
+    if (kind === 'missing parent') {
+      const error = await realpath(receipt).catch((failure: unknown) => failure)
+      if (!(error instanceof Error)) throw new Error('Expected the recorded receipt path to be absent')
+      const native = error as NodeJS.ErrnoException
+      await expect(verify).rejects.toMatchObject({ code: native.code, path: native.path })
+    }
+  },
+)
 
 it.each(['non-object record', 'wrong episode', 'wrong package', 'old package digest', 'unknown cleanup', 'changed video'] as const)
 ('rejects a stale or malformed saved approval: %s', async (kind) => {
