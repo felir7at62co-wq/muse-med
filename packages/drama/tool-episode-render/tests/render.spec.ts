@@ -477,20 +477,33 @@ describe('renderEpisode', () => {
     expect(channel.calls.slice(checkpoint).some(call => call.args.includes('-c:v'))).toBe(false)
   })
 
-  it('keeps generated subtitle source-clock evidence with a normalized resume display', async () => {
-    const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
-    const clips = [5_050_000, 109_683_332].map((durationUs, index) => {
-      const shot = index + 1, video = join(prepared.paths.videoDir, shotFileName(shot))
-      return { source: { shot, video, audio: video }, video, audio: video, durationUs }
+  it.each([{ changed: false, text: '台词' }, { changed: true, text: '台词。' }])(
+    'retains the SRT clock with normalized Windows subtitles (text changed: $changed)', async ({ changed, text }) => {
+      const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
+      const clips = [5_050_000, 109_683_332].map((durationUs, index) => {
+        const shot = index + 1, video = join(prepared.paths.videoDir, shotFileName(shot))
+        return { source: { shot, video, audio: video }, video, audio: video, durationUs }
+      })
+      await writePlaceholder(prepared.paths.sources, JSON.stringify({ shots: clips.map(clip => clip.source) }))
+      const original = srtDocument([{ start: '00:00:01,680', end: '00:00:03,580', text }]).replaceAll('\n', '\r\n')
+      await writePlaceholder(prepared.subtitle, original)
+      await writeSubtitleClock(prepared.subtitle, original, '02', clips)
+      const result = await render(prepared, channel, false, undefined,
+        { resume: true, settings: { ...settings, normalizeSubtitleText: true } })
+      const display = result.render_preview?.subtitle.path ?? ''
+      const record = await readSourceRecord(sourceRecordPathFor(result.output))
+      expect(result.written.filter(path => path.endsWith('.clock.json'))).toHaveLength(changed ? 1 : 0)
+      expect(record?.delivery_inputs?.subtitle_sha256).toBe(await fileSha256(display))
+      expect(record?.input_files).toContainEqual({ path: display, sha256: await fileSha256(display) })
+      if (changed) {
+        expect(display).not.toBe(prepared.subtitle)
+        expect(await readFile(display, 'utf8')).toContain('台词\n')
+      } else {
+        expect(display).toBe(prepared.subtitle)
+        expect(await readFile(subtitleClockPath(display), 'utf8')).toContain(await fileSha256(display))
+      }
+      expect(await readFile(prepared.subtitle, 'utf8')).toBe(original)
     })
-    await writePlaceholder(prepared.paths.sources, JSON.stringify({ shots: clips.map(clip => clip.source) }))
-    await writeSubtitleClock(prepared.subtitle, await readFile(prepared.subtitle, 'utf8'), '02', clips)
-    const result = await render(prepared, channel, false, undefined,
-      { resume: true, settings: { ...settings, normalizeSubtitleText: true } })
-    expect(result.written.filter(path => path.endsWith('.clock.json'))).toHaveLength(1)
-    const record = await readSourceRecord(sourceRecordPathFor(result.output))
-    expect(record?.delivery_inputs?.subtitle_sha256).toBe(await fileSha256(result.render_preview!.subtitle.path))
-  })
 
   it.each(['owned', 'missing', 'replacement'] as const)('rolls back only owned links when the published output is %s', async (rollback) => {
     const prepared = await preparedProject(), channel = renderChannel(prepared, { resume: true })
