@@ -59,6 +59,9 @@ describe.each(['muse', 'native'] as const)('web e2e: startup auto-selection (%s)
     }
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
+    // A slow Workspace opening can span several verses. Pin only the Muse greeting
+    // for the layout assertions, leaving the native hover animation enabled.
+    if (brand === 'muse') await page.emulateMedia({ reducedMotion: 'reduce' })
     tripwire = watchConsole(page)
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })

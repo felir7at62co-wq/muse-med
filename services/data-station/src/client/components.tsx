@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, Database, ExternalLink, ImageOff, LoaderCircle, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Database, ExternalLink, ImageOff, LoaderCircle, X } from 'lucide-react';
 import { PLATFORM_LABELS, PLATFORM_SHORT_LABELS, type DataOrigin, type Metric, type Platform, type Work } from '../shared/types';
 import { applicationUrl } from './url';
 
@@ -99,8 +99,4 @@ export function WorkLink({ work, onOpen }: { work: Work; onOpen: (id: string) =>
 export function SourceLink({ href, children }: { href: string; children?: ReactNode }) {
   if (!/^https?:\/\//i.test(href)) return <span className="muted">来源链接待补充</span>;
   return <a className="source-link" href={href} target="_blank" rel="noreferrer">{children || '查看原平台'}<ExternalLink size={13} /></a>;
-}
-
-export function MoreLink({ children, onClick }: { children: ReactNode; onClick: () => void }) {
-  return <button className="text-button" onClick={onClick}>{children}<ChevronRight size={14} /></button>;
 }

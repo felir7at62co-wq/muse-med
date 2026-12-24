@@ -12,7 +12,7 @@
  */
 import {randomBytes} from 'node:crypto';
 import {jsonCaller,cookieHeader,SourceError} from './sources.mjs';
-import {abilitiesFor,shown,failureOf,STATUS,FEEDBACK_STATUSES,REPLY_MAX,MONEY_UNIT} from './muse-abilities.mjs';
+import {abilitiesFor,shown,failureOf,STATUS,FEEDBACK_STATUSES,REPLY_MAX,MONEY_UNIT,VIA_HEADER} from './muse-abilities.mjs';
 
 /** How long a prepared change waits for its confirmation, and how many one account may hold. */
 const TTL_MS=600_000,HELD_PER_ACCOUNT=40;
@@ -63,7 +63,7 @@ export function createMuseFeedback({origin,cookieName,via='muse',fetch:request=g
    if(typeof status!=='string'||!FEEDBACK_STATUSES.includes(status)||typeof reply!=='string'||reply.length>REPLY_MAX
      ||!Number.isSafeInteger(revision)||revision<1)throw fail('invalid');
    const body=await call('PATCH','/api/muse.feedback/'+value,{cookie:cookieHeader(cookieName,cookie),
-    body:{status,reply,revision},headers:{origin:publicOrigin,'x-muse-via':via}});
+    body:{status,reply,revision},headers:{origin:publicOrigin,[VIA_HEADER]:via}});
    if(!body||body.id!==value)throw new SourceError('bad_response',200);
    return body;
   },
@@ -79,7 +79,7 @@ export function createMuseFeedback({origin,cookieName,via='muse',fetch:request=g
    check(value);
    if(typeof archived!=='boolean'||!Number.isSafeInteger(revision)||revision<1)throw fail('invalid');
    const body=await call('POST','/api/muse.feedback/'+value+'/archive',{cookie:cookieHeader(cookieName,cookie),
-    body:{revision,archived},headers:{origin:publicOrigin,'x-muse-via':via}});
+    body:{revision,archived},headers:{origin:publicOrigin,[VIA_HEADER]:via}});
    if(!body||body.id!==value)throw new SourceError('bad_response',200);
    return body;
   },

@@ -18,11 +18,6 @@ const rowSchema = z.object({
   creationStatus: z.union([z.string(), z.number()]).nullish(),
   thumbUri: z.string().nullish(), thumbUrl: z.string().nullish(),
 });
-const rankStateSchema = z.object({ rank: z.object({
-  serverRendered: z.literal(true), book_list: z.array(rowSchema).min(1).max(100),
-  defaultPage: z.literal(1), total_num: z.number().int().positive().safe(),
-  rankCategoryTypeList: z.object({ male: z.array(categorySchema), female: z.array(categorySchema) }),
-}) });
 const detailStateSchema = z.object({ page: z.object({
   hasFetch: z.literal(true), bookId: idSchema, bookName: z.string().min(1).max(500),
   author: z.string().max(500), abstract: z.string().max(30_000),
@@ -140,20 +135,6 @@ export function parseFanqieApiRanking(value: unknown, target: FanqieTarget, cate
   });
   if (new Set(rows.map(row => row.bookId)).size !== rows.length) throw new Error('官网榜单作品身份重复');
   return { rows, category, total: data.total_num, sourceUpdatedAt };
-}
-
-/** Validate the official first-window category and its contiguous rank positions. */
-export function parseFanqieRanking(html: string, target: FanqieTarget): FanqieWindow {
-  const { rank } = rankStateSchema.parse(readInitialState(html));
-  const category = rank.rankCategoryTypeList[target.channel].find(item => item.id === target.categoryId);
-  if (!category) throw new Error('官网分类与请求频道不匹配');
-  const rows = rank.book_list.map((row, index) => {
-    if (row.currentPos !== index + 1 || String(row.curent_category_id) !== target.categoryId) throw new Error('官网榜单分类或排名与请求不匹配');
-    return { bookId: row.bookId, rank: row.currentPos, readers: sourceCount(row.read_count) };
-  });
-  if (new Set(rows.map(row => row.bookId)).size !== rows.length || rows.length > rank.total_num) throw new Error('官网榜单作品身份或总数异常');
-  const updated = html.match(/统计时间截止至(?:<!--[\s\S]*?-->)*([^<]{1,80})</u)?.[1]?.trim() ?? null;
-  return { rows, category: category.name, total: rank.total_num, sourceUpdatedAt: updated ? `统计时间截止至${updated}` : null };
 }
 
 export interface FanqieDetail { title: string; author: string | null; description: string; tags: string[]; wordCount: number | null; status: string | null; coverUrl: string | null; }
