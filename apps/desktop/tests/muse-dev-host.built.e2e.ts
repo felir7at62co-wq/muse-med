@@ -6,7 +6,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
-import { composeEntries, loadOverlayPatches, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { composeEntries, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { archiveDesktopUi, desktopProductPatches } from '../../desktop-host/src/index.ts'
 import { prepareDevelopmentProject } from '../scripts/development-project.ts'
 import { DesktopHostProcess } from '../src/host-process.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
@@ -56,10 +57,11 @@ it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale'] as const)(
           pnpmVersion: version(join(repository, 'apps/desktop/node_modules/pnpm/package.json')),
           nodeVersion: process.versions.node, hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION },
       })
-      const profile = loadProfileDirectory('muse-med', project, join(project, 'package.json'))
-      expect(profile.skippedBundles).toEqual([])
-      const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches,
-        loadOverlayPatches('muse-med', join(repository, 'apps/desktop-host/config/desktop.cordis.patch.yml'))])
+      const source = loadProfileDirectory('muse-med', project, join(project, 'package.json'))
+      expect(source.skippedBundles).toEqual([])
+      // The shared bundle retains a disabled viewer for other profiles. Apply the same filters as Desktop before inspecting it.
+      const { profile, patches } = archiveDesktopUi(source, [], {})
+      const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches, desktopProductPatches(), patches])
       for (const id of ['bot', 'deep-view', 'dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
         expect(rows.find(row => row.id === id), id).toBeUndefined()
       }
