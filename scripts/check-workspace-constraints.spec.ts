@@ -621,25 +621,6 @@ describe('package payload constraints', () => {
     expect(checkWorkspaceManifest({ dir: 'apps/other-tool', manifest })).not.toEqual([])
   })
 
-  it('keeps the standalone Skill website private without an npm payload in its exact application directory', () => {
-    const dir = 'apps/market-web'
-    const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']
-    expect(checkWorkspaceManifest({ dir, manifest })).toEqual([])
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, private: false } }))
-      .toContainEqual(expect.stringContaining('Skill website must set "private": true'))
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, publishConfig: { access: 'public' } } }))
-      .toContainEqual(expect.stringContaining('Skill website must omit publishConfig'))
-    const missingFiles = { ...manifest }; delete missingFiles.files
-    for (const candidate of [missingFiles, ...[['dist'], ['src/**']].map(files => ({ ...manifest, files }))]) {
-      expect(checkWorkspaceManifest({ dir, manifest: candidate }))
-        .toContainEqual(expect.stringContaining('package.json files must be []'))
-    }
-    expect(checkWorkspaceManifest({ dir: 'apps/other-market', manifest }))
-      .toContainEqual(expect.stringContaining('release member must not set "private": true'))
-    expect(checkWorkspaceManifest({ dir, manifest: { ...manifest, name: '@deepseek-ai/dsh-other-market' } }))
-      .toContainEqual(expect.stringContaining('app package has no publication files policy'))
-  })
-
   it('keeps the standalone download page private without an npm payload in its exact application directory', () => {
     const dir = 'apps/muse-download-web'
     const manifest = JSON.parse(readFileSync(new URL(`../${dir}/package.json`, import.meta.url), 'utf8')) as WorkspaceManifest['manifest']

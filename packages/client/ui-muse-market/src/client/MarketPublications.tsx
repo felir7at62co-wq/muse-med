@@ -7,9 +7,12 @@ import { MarketResourceCard, type MarketResourceAction } from './MarketResource.
 
 type ReviewAction = Parameters<MarketActions['review']>[2]
 
-/** Render only review actions allowed by the current server identity and publication status. */
+/** Render only review actions allowed by the current server identity and publication status.
+ * @param props - Publications, current access, localized copy and actions supplied by the panel.
+ * @returns Publication cards and the confirmation dialog for a selected review action.
+ */
 export function MarketPublications({
-  accessRevision, isCurrentAccess, items, identity, actions, busy, onReplace, onDetails, onInstall, reportOutcome, t, downloadLabel,
+  accessRevision, isCurrentAccess, items, identity, actions, busy, onReplace, onDetails, onInstall, reportOutcome, t,
 }: {
   readonly accessRevision: number
   readonly isCurrentAccess: (revision: number) => boolean
@@ -22,7 +25,6 @@ export function MarketPublications({
   readonly onInstall: (item: MarketPublication) => void
   readonly reportOutcome: MarketInjected['reportOutcome']
   readonly t: MarketTranslate
-  readonly downloadLabel?: string
 }): ReactNode {
   const [selection, setSelection] = useState<{ item: MarketPublication; action: ReviewAction }>()
   const [note, setNote] = useState('')
@@ -54,7 +56,7 @@ export function MarketPublications({
     if (owned && item.status === 'published') choices.push('withdraw')
     const cardActions: MarketResourceAction[] = [
       { id: 'details', label: t('details'), variant: 'outline', onSelect: () => { onDetails(item) } },
-      { id: 'download', label: downloadLabel ?? t('install'), disabled: busy || pending, onSelect: () => { onInstall(item) } },
+      { id: 'download', label: t('install'), disabled: busy || pending, onSelect: () => { onInstall(item) } },
       ...choices.map(action => ({ id: action, label: t(`review.${action}`), disabled: busy || pending,
         onSelect: () => { setSelection({ item, action }); setNote('') } })),
     ]

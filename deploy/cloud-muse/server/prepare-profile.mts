@@ -1,4 +1,4 @@
-// Lay out the NEXT cloud Muse profile exactly as Desktop lays out its runtime project; starts no application.
+// Prepare the NEXT independent Cloud Bot profile without starting an application.
 // Env: RELEASE (release dir), ARCHIVES (plugin archive dir), PROJECT_DIR (must end in /profiles/muse-cloud-next).
 // prepareDevelopmentProject removes PROJECT_DIR first, so the live profile name is refused here.
 import { readFileSync } from 'node:fs'
@@ -17,6 +17,7 @@ const version = (JSON.parse(readFileSync(join(release, 'apps/cli/package.json'),
 const { prepareDevelopmentProject } = await import(join(release, 'apps/desktop/scripts/development-project.ts'))
 const { DESKTOP_HOST_PROTOCOL_VERSION } = await import(join(release, 'apps/desktop/src/host-protocol.ts'))
 prepareDevelopmentProject({
+  composition: 'cloud-bot',
   repositoryRoot: release,
   communityArtifactsDir: archives,
   projectDir,

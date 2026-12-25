@@ -1058,15 +1058,9 @@ importers:
       '@deepseek-ai/dsh-client-ui-muse-data':
         specifier: workspace:*
         version: link:../../packages/client/ui-muse-data
-      '@deepseek-ai/dsh-client-ui-muse-market':
-        specifier: workspace:*
-        version: link:../../packages/client/ui-muse-market
       '@deepseek-ai/dsh-client-ui-session-coordinator':
         specifier: workspace:*
         version: link:../../packages/client/ui-session-coordinator
-      '@deepseek-ai/dsh-client-ui-session-video':
-        specifier: workspace:*
-        version: link:../../packages/client/ui-session-video
       '@deepseek-ai/dsh-cmdline':
         specifier: workspace:*
         version: link:../../packages/boot/cmdline
@@ -1124,9 +1118,6 @@ importers:
       '@deepseek-ai/dsh-muse-market':
         specifier: workspace:*
         version: link:../../packages/host/muse-market
-      '@deepseek-ai/dsh-muse-video-ui':
-        specifier: workspace:*
-        version: link:../../packages/bundle/muse-video-ui
       '@deepseek-ai/dsh-perception-bgm':
         specifier: workspace:*
         version: link:../../packages/perception/perception-bgm
@@ -1335,40 +1326,6 @@ importers:
       '@deepseek-ai/dsh-working-directory':
         specifier: workspace:*
         version: link:../../packages/session/working-directory
-
-  apps/market-web:
-    dependencies:
-      '@deepseek-ai/dsh-client-ui-muse-market':
-        specifier: workspace:*
-        version: link:../../packages/client/ui-muse-market
-      '@deepseek-ai/dsh-client-ui-primitives':
-        specifier: workspace:*
-        version: link:../../packages/client/ui-primitives
-      '@deepseek-ai/dsh-client-ui-theme':
-        specifier: workspace:*
-        version: link:../../packages/client/ui-theme
-      '@deepseek-ai/dsh-error':
-        specifier: workspace:*
-        version: link:../../packages/util/error
-      '@deepseek-ai/dsh-muse-market':
-        specifier: workspace:*
-        version: link:../../packages/host/muse-market
-      react:
-        specifier: ^18.2.0
-        version: 18.3.1
-      react-dom:
-        specifier: ^18.2.0
-        version: 18.3.1(react@18.3.1)
-    devDependencies:
-      playwright:
-        specifier: ^1.49.0
-        version: 1.61.1
-      vite:
-        specifier: 8.2.2
-        version: 8.2.2(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0)
-      vite-tsconfig-paths:
-        specifier: ^6.1.1
-        version: 6.1.1(supports-color@9.4.0)(typescript@6.0.3)(vite@8.2.2(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.13)(yaml@2.9.0))
 
   apps/muse-download-web:
     dependencies:
@@ -15660,9 +15617,6 @@ importers:
 
   packages/jubian/tool-jubian:
     dependencies:
-      '@deepseek-ai/dsh-atomic-write':
-        specifier: workspace:*
-        version: link:../../util/atomic-write
       '@deepseek-ai/dsh-brand':
         specifier: workspace:*
         version: link:../../util/brand
@@ -15697,6 +15651,9 @@ importers:
       '@deepseek-ai/dsh-api-session-controller':
         specifier: workspace:*
         version: link:../../api/session-controller
+      '@deepseek-ai/dsh-atomic-write':
+        specifier: workspace:*
+        version: link:../../util/atomic-write
       '@deepseek-ai/dsh-client-connection':
         specifier: workspace:*
         version: link:../../client/connection

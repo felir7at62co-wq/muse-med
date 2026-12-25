@@ -264,14 +264,14 @@ export function layout({active,viewer,nav,title,body,css='',logo='/console/asset
 
 /**
  * A full-page message such as sign-in required or forbidden.
- * @param {{title:string,text:string,href?:string,label?:string,back?:string|null}} message Message parts; `back` is a
+ * @param {{title:string,text:string,href?:string,label?:string,back?:string|null,home?:{href:string,label:string}} message Message parts; `back` is a
  *  same-origin console address to return to, drawn as 上一页 only when the page knows one.
  * @returns {string} Complete HTML document.
  */
-export function messagePage({title,text,href,label,back=null}){
+export function messagePage({title,text,href,label,back=null,home={href:'/console/graph',label:'回公司图'}}){
  const lost=title==='没有权限'||title==='找不到页面';
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><title>${escape(title)}</title><style>${STYLE}</style></head>
-<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${title==='没有权限'?`<p class="note" style="font-size:13px">找管理员开通：把这一页的地址发给管理员，请对方调整你的账号权限</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}${lost?`<div style="display:flex;gap:8px;flex-wrap:wrap">${back?`<a class="btn" href="${escape(back)}">上一页</a>`:''}<a class="btn" href="/console/graph">回公司图</a></div>`:''}</div></body></html>`;
+<body><div class="card msg"><h1>${escape(title)}</h1>${text?`<p class="note" style="font-size:13px">${escape(text)}</p>`:''}${title==='没有权限'?`<p class="note" style="font-size:13px">找管理员开通：把这一页的地址发给管理员，请对方调整你的账号权限</p>`:''}${href?`<p style="margin:0"><a class="btn" href="${escape(href)}">${escape(label)}</a></p>`:''}${lost?`<div style="display:flex;gap:8px;flex-wrap:wrap">${back?`<a class="btn" href="${escape(back)}">上一页</a>`:''}<a class="btn" href="${escape(home.href)}">${escape(home.label)}</a></div>`:''}</div></body></html>`;
 }
 
 /**
@@ -362,7 +362,7 @@ function recordObservationLines(row){
  *  cell says — with the reason, never ¥0, when the ledger was not read.
  * @returns {string} Page body.
  */
-export function recordsBody({base,totals,spend=null,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,disabledOf=()=>false,bar,exportedAt,priceVersion,query}){
+export function recordsBody({base,hideArchived=false,totals,spend=null,filters,filter=null,options,rows,next,paging=null,nameOf,placeOf,disabledOf=()=>false,bar,exportedAt,priceVersion,query}){
  // Live regions: the totals, the rows (new ones come in on top, the shown rows still running are re-read) and the copy time.
  // An older page (`before`) keeps its rows as they are.
  const topic=(filters.kind??'language')==='language'?'requests':'generations';
@@ -417,7 +417,7 @@ ${pill(state,label)}</div>`;
  }
  const filtered=!!(filters.status||filters.provider||filters.model||filter?.active);
  const empty=filtered?`<span class="note">当前筛选下没有生成记录，<a class="t" href="${escape(base+'/records?'+query({before:null,status:'',provider:'',model:'',dept:null,group:null,person:null,department:null,page:null}))}">清除筛选</a>看全部</span>`
-  :`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
+  :hideArchived?'<span class="note">还没有生成记录</span>':`<span class="note">还没有生成记录，<a class="t" href="${escape(base+'/projects')}">去项目</a>生成一次后这里会出现</span>`;
  return `<style>.records-stats .sv{color:var(--ink);transition:none}.records-stats .sv.bad{color:var(--danger)}</style>${jobs?RECORD_JOB_STYLE:''}<div class="head"><h1>生成记录</h1>${seg(KIND_TABS.map(item=>({label:item.label,on:item.id===kind,href:link({kind:item.id,status:'',provider:'',model:''})})),'种类')}<span class="sp"></span>
 <a class="btn" href="${escape(base+'/service-status')}">服务状态</a><a class="btn" href="${escape(base+'/records.csv?'+query({before:null}))}">${icon(ICONS.download)}导出</a></div>
 <div class="stats records-stats${jobs?'':' s5'}" data-live-part="stats" data-live="${topic}" data-live-every="10">${head}</div>

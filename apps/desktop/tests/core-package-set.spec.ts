@@ -125,4 +125,17 @@ describe('desktop core package set', () => {
       )
     }).toThrow(/outside the local package set/u)
   })
+
+  it('rejects reused package sets and indirect lockfile resolutions that restore archived interfaces', () => {
+    const { root, dsh, base, host } = packageSetProject()
+    const packageSet = verifyDesktopCorePackageSet(root, '1.2.3')
+    const archived = record('ds-bot', 'ds-bot.tgz', Buffer.from('bot'))
+    writeFileSync(join(root, DESKTOP_PACKAGES_DIR, archived.file), 'bot')
+    writeFileSync(join(root, DESKTOP_PACKAGE_SET_FILE), JSON.stringify({ schemaVersion: 1, packages: [dsh, base, host, archived] }))
+    expect(() => verifyDesktopCorePackageSet(root, '1.2.3')).toThrow('archived UI ds-bot')
+    for (const key of ["'@nagi-ovo/dsh-visualize@1.0.0'", 'deep-view@file:plugins/old.tgz', '"muse-cut@1.0.0"']) {
+      expect(() => { verifyDesktopCoreLockfile(`packages:\n  ${key}: {}\n`, packageSet) }).toThrow('lockfile resolved archived UI')
+    }
+    expect(() => { verifyDesktopCoreLockfile('packages:\n  deep-view-custom@1.0.0: {}\n', packageSet) }).not.toThrow()
+  })
 })

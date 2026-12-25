@@ -11,7 +11,7 @@ English | [中文](README.zh.md)
 
 Prepare and retain complete local Skill publications, select releases for future Sessions, and keep executed Sessions on their recorded versions. Storage and activation are separate: importing does not select a default. The private Desktop composition mounts both components; other named `dsh` profiles can mount either storage alone or both.
 
-The optional `./cloud` service exchanges publications with a configured Muse Account gateway. Upload, submission, review, installation and activation remain explicit, separate operations. It requires local storage alone. Desktop mounts it with the configured account origin; custom profiles opt in explicitly. [The independent market UI](../../client/ui-muse-market/README.md) owns browsing and creator presentation.
+Custom profiles can select the optional `./cloud` service with local storage and a compatible catalog gateway. Upload, submission, review, installation and activation remain separate actions. Desktop excludes this service and the [optional market interface](../../client/ui-muse-market/README.md). The account gateway returns 404 on archived market paths.
 
 ## Table of Contents
 
@@ -85,7 +85,9 @@ When an original `/api/market/v1/me` response contains only `publishers` and `ad
 
 `installPublication(id, expectedSha256)` verifies the selected catalog digest, complete ZIP byte count and manifest before using the base service's disabled import. It neither changes defaults nor activates a release. Browser consumers use the public `./cloud-values` parsers, shared with the Host; the independent `lib/cloud-values.browser.js` bundle has no Node, Cordis or credential dependency. Cloud failures use `muse-market/cloud-failed` with bounded `code` and HTTP `status`; original local storage failures retain `muse-market/operation-failed`. Unloading joins owned requests and refuses later calls.
 
-The separate `./cloud-host` provider serves a private loopback store under a dedicated named `dsh` profile, with an administrator-owned `policyFile`, fixed archive and JSON bounds, and a gateway-only secret. [Gateway deployment](../../../services/muse-accounts/README.md) owns account admission and proxy configuration. Back up its complete store, including SQLite and immutable blobs, independently of Desktop storage; unknown schema versions refuse. Neither this private endpoint nor a stored draft grants publication approval or Skill execution permission.
+The separate `./cloud-host` provider serves a private loopback store under a dedicated named `dsh` profile, with an administrator-owned `policyFile`, fixed archive and JSON bounds, and a gateway-only secret. Independent operators supply their own profile and gateway. The [account service](../../../services/muse-accounts/README.md) retains a protocol adapter for offline tests only. Back up its complete store, including SQLite and immutable blobs, independently of Desktop storage; unknown schema versions refuse. Neither this private endpoint nor a stored draft grants publication approval or Skill execution permission.
+
+For a catalog that serves only the current API, set `legacyCatalogEnabled` to `false` on the cloud service. Valid original catalog searches then return an empty list, and original installs fail with `legacy-catalog-disabled` before making an HTTP request. Custom catalogs keep their previous behavior when this option is omitted.
 
 `legacyCatalog(query)` reads original Skill distributions from `/market/catalog.json` without reading or sending account credentials. `installLegacy(id, expectedSha256)` rereads that catalog, checks the selected original digest and byte count, and downloads only a same-origin ZIP below `/market/downloads/`. Original catalog ids remain distinct from moderated publication ids and local archive hashes. Changed metadata, unsafe paths, redirects and archive limit violations refuse installation.
 

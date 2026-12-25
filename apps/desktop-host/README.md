@@ -13,7 +13,7 @@ The Host supplies file URLs for its packaged plugin overrides so the Loader can 
 
 ## Desktop sessions and retained data
 
-Desktop opens the native conversation workspace. The desktop profile disables DS Bot and its custom cards. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
+Desktop opens the native conversation workspace. Desktop excludes DS Bot and its cards from the package. The Host disables their legacy overrides in memory. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
 
@@ -284,7 +284,7 @@ While the native tool is mounted, its standing system guidance also reaches cont
 <a id="edit-card"></a>
 ## Export a saved cut
 
-The desktop profile sets `cardEnabled` to `false` for the [cut tools](src/muse-cut.ts). It keeps the saved edits in `exports/cut/epNN/cut.json` available to the conversation. Desktop omits `muse_cut_card` and all `/api/muse-cut/*` editor routes. Native tools use project files directly. Hosts that omit this option still register the editor and its routes.
+The desktop profile sets `cardEnabled` to `false` for the [cut tools](src/muse-cut.ts). It keeps the saved edits in `exports/cut/epNN/cut.json` available to the conversation. Desktop omits `muse_cut_card` and all `/api/muse-cut/*` editor routes. Native tools use project files directly. The Desktop Host package omits the editor assets. An independent Host can supply `shot-card.js` and `shot-card.css` through `cardDirectory` or `MUSE_CUT_CARD_DIR`. Without explicit configuration or a complete local bundle, it registers only the native cut tools. Explicitly enabling an incomplete editor reports the missing asset.
 
 For an MP4, ask Muse to export the saved cut for a specific episode. `muse_cut_export` reads the project and episode number and returns the output path, measured duration and any warnings. If no cut is saved, the tool reports that fact and points to the original episode path `exports/NN.mp4`. Verify the file before presenting it.
 

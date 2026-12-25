@@ -1,6 +1,6 @@
 // Builds the edit card into dist/edit-card.js and dist/edit-card.css. Run with Node 24:
 //   node build.mjs [--node-modules <folder with react and react-dom>] [--esbuild <path to the esbuild package>] [--out <folder>]
-// The product ships the result from apps/desktop-host/muse-cut-card; the default folder is ./dist, which git ignores.
+// Standalone editors use --out or the ignored ./dist directory. Desktop excludes the card bundles.
 // The imports of the modules in third_party/openchatcut-card/stubs are pointed at their stand-ins, and Vite-style `?raw`
 // imports are read as text.
 import { createRequire } from 'node:module'

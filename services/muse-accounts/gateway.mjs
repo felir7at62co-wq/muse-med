@@ -822,7 +822,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  * @param options Gateway and model relay servers that have not accepted a connection yet, provider services, owned stores, and `times` (`drainMs`, `deadlineMs`) from resolveShutdownTimes, by default its defaults.
  * @returns An idempotent close operation rejecting only after cleanup completes.
  */
-export function installGatewayShutdown({creditStore,accountServer,asr,market,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times=resolveShutdownTimes({}),exit=code=>process.exit(code),stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
+export function installGatewayShutdown({creditStore,accountServer,asr,modelRelay,modelKeyPool,flashRouting,modelUsage,usageLedger,sessionArchives,studioRuntime,productionFees,nativeJubianAdmission,genRelay,connectorStore,shellCreates,jubianDb,jubianSync,videoProjects,times=resolveShutdownTimes({}),exit=code=>process.exit(code),stopSweep=()=>{},signals=process,onError=()=>console.error('MUSE gateway shutdown failed')}){
 
  const tracked=[accountServer,...modelRelay?[modelRelay]:[]].map(trackServer);let completion,deadline;
  function close(){
@@ -836,7 +836,6 @@ export function installGatewayShutdown({creditStore,accountServer,asr,market,mod
    try{await accountServer.closeFeishuOrganization?.();}catch(error){failure??=error;}
    try{await accountServer.closeWebSearch?.();}catch(error){failure??=error;}
    try{await asr?.close();}catch(error){failure??=error;}
-   try{await market?.close();}catch(error){failure??=error;}
    let nativeDrained=false;
    const closed=await Promise.allSettled([Promise.resolve().then(()=>studioRuntime?.close()),Promise.resolve().then(async()=>{await accountServer.closeNativeJubian?.();nativeDrained=true;}),drained]);
    const stored=await Promise.allSettled([usageLedger?.flush(),sessionArchives?.flush(),flashRouting?.flush()]);

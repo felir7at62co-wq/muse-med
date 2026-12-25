@@ -20,6 +20,8 @@ Dev stays apart from production: its own users (`muse-dev-gateway`, `muse-dev-co
 
 `setup` writes `MUSE_ENVIRONMENT=development` from the [gateway template](config/gateway.env) to `/etc/muse-dev/gateway.env`. For signed-in members, `/api/muse.account` reports `development` in the `environment` field. Activating a release leaves this file unchanged.
 
+The [console template](config/console.env) sets `MUSE_ENVIRONMENT=development` separately in `/etc/muse-dev/console.env`. The [console](../../services/muse-console/README.md) opens the script library and hides the five archived navigation entries. If the variable is absent, older installations qualify only when both `MUSE_CONSOLE_COOKIE_NAME=__Host-muse-dev` and `MUSE_CONSOLE_STATE_DB=/var/lib/muse-dev/console/state/state.sqlite` match. Explicit values take precedence. Release activation preserves the existing file.
+
 ## Access
 
 The dev site is `https://<dev host>`. A door check stands in front of it: a door password (basic auth, the default) or an address allowlist. The door password stays at nginx and never reaches the gateway. Desktop apps that sign in with a bearer token cannot pass the password door. The browser asks for the door user (for example `team`) and its password first; the dev account is entered on the sign-in page after that. `./dev.sh door-mode open` removes the door so only the gateway's sign-in remains, and `./dev.sh door-mode basic` puts it back; door users and their password files stay. Without the door, anyone who reaches the site can try dev account passwords, and a signed-in account spends real 剧变 money from its dev credit.

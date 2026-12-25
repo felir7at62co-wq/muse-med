@@ -82,6 +82,8 @@ const SAFE_HOST_DEPENDENCY_EXPORTS = {
 
 /** Runtime exports that require every consumer to resolve the provider's shared peer instance. */
 const PEER_REQUIRED_HOST_EXPORTS = {
+  // Checkpoint repair uses the Host's rename and Windows retry behavior under the same writer lock.
+  '@deepseek-ai/dsh-atomic-write': ['renameAtomicTemp'],
   '@deepseek-ai/cosmokit': ['isVolatile'],
   '@deepseek-ai/dsh-credentials': ['credentialRef'],
   '@deepseek-ai/dsh-jubian': [
@@ -111,7 +113,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'readScriptList', 'readStoryboard', 'readStoryboardPage', 'readSubtaskPage', 'readSubtitleTaskId',
     'readTaskList', 'readTaskPage', 'readUpscaleTaskId', 'readVoiceSlot', 'referenceAudioUrls', 'referenceMaterialItem',
     'requestedImageStyle', 'resolveImageModel', 'resolveMaterialChannelIds', 'resolvePostProcessModel',
-    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'seedanceVideoVersion', 'signTosObjectPut',
+    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'signTosObjectPut',
     'stableJson', 'stableSha256', 'storyboardMaterials', 'subjectIdentitySignature', 'submissionSemantics',
     'taskIdOf', 'taskSemanticFields', 'taskStatusOf',
     'terminalOutcome', 'trustedSubjectId', 'validateAudioMaterial', 'validateImageRequestInput', 'validateNativeVideoPreview',

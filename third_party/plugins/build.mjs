@@ -26,9 +26,16 @@ const repository = resolve(sourceRoot, '../..')
 const toolchain = join(sourceRoot, 'toolchain')
 const pins = JSON.parse(readFileSync(join(sourceRoot, 'sources.json'), 'utf8'))
 const tools = JSON.parse(readFileSync(join(toolchain, 'package.json'), 'utf8'))
-const { values } = parseArgs({ options: { out: { type: 'string' }, only: { type: 'string' } } })
+const { values } = parseArgs({ options: {
+  out: { type: 'string' },
+  only: { type: 'string', multiple: true },
+  target: { type: 'string', multiple: true },
+} })
 if (!values.out) throw new Error('community plugins: --out is required')
-const selectedSources = selectCommunitySources(pins, values.only)
+if (values.only?.length > 1 || values.target?.length > 1) {
+  throw new Error('community plugins: specify --only or --target at most once')
+}
+const selectedSources = selectCommunitySources(pins, values.only?.[0], values.target?.[0])
 if (!process.env.npm_execpath) throw new Error('community plugins: invoke through pnpm --dir third_party/plugins/toolchain run build')
 const pnpm = resolvePnpmEntrypoint(join(repository, 'node_modules/pnpm/package.json'))
 const output = resolve(values.out)

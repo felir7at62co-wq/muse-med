@@ -35,3 +35,7 @@ const failures: readonly (readonly [unknown, ReturnType<typeof marketFailureOutc
 it.each(failures)('reports only the localized outcome for refusal %#', (error, expected) => {
   expect(marketFailureOutcome(error)).toBe(expected)
 })
+
+it.each(['invalid-archive', 'invalid-skill', 'skill-only', 'file-mismatch'])('localizes raw archive format refusal %s', (code) => {
+  expect(marketFailureOutcome(Object.assign(new Error('Upstream detail'), { code }))).toBe('invalidPackage')
+})

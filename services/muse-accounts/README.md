@@ -86,7 +86,7 @@ At startup the gateway skips a record whose `record.json` is missing or invalid,
 
 The Muse account gateway ignores the historical `MUSE_MARKET_CONFIG` setting. Even when a caller supplies the old proxy, `/market`, `/market/*`, `/api/market` and `/api/market/*` return HTTP 404. This applies at the root and under `/desktop/<device-uuid>`, including authenticated upgrade requests. The gateway forwards no market browsing, downloads, uploads, publisher invitations or moderation requests. Installed local skills and company skills read through the console retain their own paths.
 
-The archived `bots-and-skills` and `skills` pages used a separate loopback catalog for private drafts and publication review. The [historical proxy](market.mjs) remains available for offline protocol checks. Separately deployed catalogs and static sites have their own access policies.
+The archived `bots-and-skills` and `skills` pages used a separate loopback catalog for private drafts and publication review. Only offline protocol tests load the [archived adapter](test-fixtures/archived-market.mjs). The old pages and the standalone catalog profile have moved out of the account service. Separately deployed catalogs and static sites have their own access policies.
 
 Library composition may pass an empty `httpServer` to `createAccountServer`. It may already listen on loopback port zero so the caller can use its actual origin. The factory rejects existing request or upgrade handlers, attaches its own handlers to that same server and owns their close cleanup. Omitting it creates a new server as usual.
 

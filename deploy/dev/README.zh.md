@@ -20,6 +20,8 @@
 
 `setup` 把[网关模板](config/gateway.env)里的 `MUSE_ENVIRONMENT=development` 写入 `/etc/muse-dev/gateway.env`。成员登录后，`/api/muse.account` 返回的 `environment` 字段为 `development`。切换版本会保留这个文件的原有内容。
 
+[管理台模板](config/console.env)单独在 `/etc/muse-dev/console.env` 设置 `MUSE_ENVIRONMENT=development`。[管理台](../../services/muse-console/README.zh.md)默认打开剧本库并隐藏五个归档入口。旧站没有该变量时，仅当 `MUSE_CONSOLE_COOKIE_NAME=__Host-muse-dev` 和 `MUSE_CONSOLE_STATE_DB=/var/lib/muse-dev/console/state/state.sqlite` 同时精确匹配才按开发站处理。显式配置优先，切换版本会保留原配置文件。
+
 ## 怎么进
 
 开发站是 `https://<开发域名>`。门口有一道检查：门口密码（basic auth，默认）或者只放行列出的地址。门口密码只在 nginx 那里核对，不会传到网关。用 bearer token 登录的桌面端过不了门口密码。浏览器先弹框要门口用户（比如 `team`）和它的密码，进门以后才在登录页填开发版账号。`./dev.sh door-mode open` 去掉门口，只剩网关自己的登录；`./dev.sh door-mode basic` 恢复门口；门口用户和密码文件都留着。没有门口时，能打开网站的人都能试开发版账号的密码，登进去的账号会用开发额度花剧变的真钱。

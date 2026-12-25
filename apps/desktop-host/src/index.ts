@@ -67,11 +67,17 @@ interface DesktopComposition {
   readonly disableArchivedClients: (loader: Loader | undefined) => Promise<void>
 }
 
-const ARCHIVED_DESKTOP_UI = [
-  'ds-bot', 'deep-view', '@deepseek-ai/dsh-client-ui-session-video',
-  '@nagi-ovo/dsh-visualize', '@nagi-ovo/dsh-visualize/bridge',
-  '@deepseek-ai/dsh-client-ui-muse-market', '@deepseek-ai/dsh-muse-market/cloud',
-] as const
+// Only former product IDs can receive a compatibility row for an old override.
+// The same ID may now belong to an unrelated plugin installed by the user.
+const ARCHIVED_DESKTOP_UI = {
+  bot: 'ds-bot',
+  'deep-view': 'deep-view',
+  'ui-session-video': '@deepseek-ai/dsh-client-ui-session-video',
+  'dsh-visualize': '@nagi-ovo/dsh-visualize',
+  'dsh-visualize-bridge': '@nagi-ovo/dsh-visualize/bridge',
+  'ui-muse-market': '@deepseek-ai/dsh-client-ui-muse-market',
+  'muse-market-cloud': '@deepseek-ai/dsh-muse-market/cloud',
+} as const
 
 /**
  * Retire the separate Bot, card, review and Skill market interfaces for the native Desktop session shell.
@@ -82,8 +88,18 @@ const ARCHIVED_DESKTOP_UI = [
  */
 export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules: Readonly<Record<string, string>>): DesktopComposition {
   const profile = structuredClone(source)
+  // This bundle is shared with independent hosts that still have the optional
+  // video viewer. Drop only its shipped row, never a user's own insertion.
+  for (const layer of profile.layers) {
+    if (layer.packageName !== '@deepseek-ai/dsh-desktop-host') continue
+    for (const patch of layer.patches) {
+      if (patch.insert) patch.insert = patch.insert.filter(row => row.id !== 'ui-session-video'
+        || row.name !== ARCHIVED_DESKTOP_UI['ui-session-video'])
+    }
+  }
   const layers = [...profile.layers.map(layer => layer.patches), profile.patches]
-  const retired = new Set<string>(ARCHIVED_DESKTOP_UI)
+  const retired = new Set<string>(Object.values(ARCHIVED_DESKTOP_UI))
+  const absent = new Map<string, string>(Object.entries(ARCHIVED_DESKTOP_UI))
   const groups = new Set<string>()
   const patches: PatchOptions[] = []
   type UiRow = { name: string; id?: string; group?: boolean | null; config?: unknown; disabled?: boolean | null }
@@ -91,6 +107,7 @@ export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules:
     for (const value of rows) {
       if (!value || typeof value !== 'object' || !('name' in value) || typeof value.name !== 'string') continue
       const row = value as UiRow
+      if (effective && row.id) absent.delete(row.id)
       if (retired.has(row.name)) {
         // The Loader always starts a row marked as a group, even when disabled.
         if (effective && row.id) patches.push({ id: row.id, name: row.name, disabled: true, group: false })
@@ -116,6 +133,21 @@ export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules:
       else if (patch.id && groups.has(patch.id) && Array.isArray(patch.config)) visit(patch.config, false)
     }
   }
+  // Old overlays can still target rows whose packages no longer ship. Provide
+  // only the missing targets in memory and keep the final disable last, after
+  // home overrides. A fresh profile gets no placeholders.
+  const missing = []
+  for (const patch of [...profile.patches, ...home]) {
+    if (!patch.id || patch.insert) continue
+    const name = absent.get(patch.id)
+    if (!name || (patch.name && patch.name !== name)) continue
+    absent.delete(patch.id)
+    missing.push({ id: patch.id, name, disabled: true, group: false })
+  }
+  if (missing.length) {
+    profile.patches.unshift({ insert: missing })
+    patches.push(...missing)
+  }
   // The root Include also resolves late and anonymous home entries through
   // this map. They must never import an archived module during recomposition.
   const moduleOverrides = { ...modules }
@@ -131,6 +163,16 @@ export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules:
     }
   }
   return { profile, patches, moduleOverrides, disableArchivedClients }
+}
+
+/**
+ * Read the shared product overlay without applying cloud-only card IDs to Desktop.
+ * Desktop already retires those plugins by module name, even under custom IDs.
+ * @returns Desktop patches in their original order.
+ */
+export function desktopProductPatches(): PatchOptions[] {
+  return loadOverlayPatches('muse-med', DESKTOP_PATCH)
+    .filter(patch => patch.id !== 'dsh-visualize' && patch.id !== 'dsh-visualize-bridge')
 }
 
 async function desktopComposition(
@@ -153,7 +195,7 @@ async function desktopComposition(
   const layers = [
     ...profile.layers.map(layer => layer.patches),
     profile.patches,
-    loadOverlayPatches('muse-med', DESKTOP_PATCH),
+    desktopProductPatches(),
   ]
   const inheritedEntries = composeEntries(layers.slice(0, -1))
   layers.push(archived)

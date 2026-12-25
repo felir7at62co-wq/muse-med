@@ -269,6 +269,11 @@ class Settings(unittest.TestCase):
         flags = re.findall(r'^[ \t]*(MUSE_ENVIRONMENT|MUSE_DEV_ONLY_ADMIN)[ \t]*=(.*)$', rendered, re.MULTILINE)
         self.assertEqual(flags, [('MUSE_ENVIRONMENT', 'development')])
 
+    def test_console_declares_development_for_the_navigation(self):
+        template = (DEV / 'config' / 'console.env').read_text(encoding='utf-8')
+        rendered = dev.render(template, 'dev.example.cn')
+        self.assertEqual(re.findall(r'^MUSE_ENVIRONMENT=(.*)$', rendered, re.MULTILINE), ['development'])
+
     def test_settings_point_only_at_dev_paths_and_loopback(self):
         for name in ('gateway.env', 'console.env'):
             values = dict(l.split('=', 1) for l in (DEV / 'config' / name).read_text().splitlines() if l and not l.startswith('#'))

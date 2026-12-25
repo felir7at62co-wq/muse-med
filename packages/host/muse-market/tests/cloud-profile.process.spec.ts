@@ -2,7 +2,7 @@
 import { expect, it } from 'vitest'
 import { spawn } from 'node:child_process'
 import { watch } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -11,7 +11,6 @@ import { LOADER_SMOKE_TEST_TIMEOUT_MS, resolveExampleLaunch, resolveExampleMode 
 import { limits } from './fixtures.ts'
 
 const repository = fileURLToPath(new URL('../../../../', import.meta.url))
-const production = join(repository, 'services/muse-accounts/market-profile')
 const secret = 'profile-private-market-secret-'.repeat(2)
 
 const readinessPlugin = `import { writeFileSync, renameSync } from 'node:fs'
@@ -47,7 +46,9 @@ it.runIf(process.platform !== 'win32')('boots the two-row cloud profile on an as
   try {
     const mode = resolveExampleMode()
     await mkdir(join(profile, 'node_modules', '@deepseek-ai'), { recursive: true })
-    for (const name of ['package.json', 'cordis.patch.yml']) await copyFile(join(production, name), join(profile, name))
+    await writeFile(join(profile, 'package.json'), JSON.stringify({
+      name: 'market-test', private: true, type: 'module', dsh: { profile: { bundles: [] } },
+    }))
     for (const [name, path] of [['dsh-host-webserver', 'webserver'], ['dsh-muse-market', 'muse-market']]) {
       await symlink(join(repository, 'packages/host', path!), join(profile, 'node_modules', '@deepseek-ai', name!), 'junction')
     }
@@ -57,25 +58,21 @@ it.runIf(process.platform !== 'win32')('boots the two-row cloud profile on an as
       maxReleases: 100, maxActiveUploads: 2, jsonRequestBytes: 16384, jsonResponseBytes: 1048576, catalogLimit: 100 }), { mode: 0o600 })
     const plugin = join(root, 'readiness.mjs')
     await writeFile(plugin, readinessPlugin)
-    if (mode === 'src') {
-      let patch = await readFile(join(profile, 'cordis.patch.yml'), 'utf8')
-      for (const [specifier, source] of [
-        ['@deepseek-ai/dsh-host-webserver', 'packages/host/webserver/src/index.ts'],
-        ['@deepseek-ai/dsh-muse-market/cloud-host', 'packages/host/muse-market/src/cloud-host.ts'],
-      ]) {
-        const token = `'${specifier}'`
-        expect(patch.split(token)).toHaveLength(2)
-        patch = patch.replace(token, JSON.stringify(pathToFileURL(join(repository, source!)).href))
-      }
-      await writeFile(join(profile, 'cordis.patch.yml'), patch)
-    }
+    const moduleName = (specifier: string, source: string) => mode === 'src'
+      ? pathToFileURL(join(repository, 'packages/host', source)).href : specifier
+    await writeFile(join(profile, 'cordis.patch.yml'), stringify([{ insert: [
+      { id: 'market-http', name: moduleName('@deepseek-ai/dsh-host-webserver', 'webserver/src/index.ts'),
+        config: { host: '127.0.0.1', port: 0 } },
+      { id: 'market-catalog', name: moduleName('@deepseek-ai/dsh-muse-market/cloud-host', 'muse-market/src/cloud-host.ts'),
+        config: { policyFile } },
+    ] }]))
     await writeFile(overlay, stringify([
       { insert: [{ id: 'market-readiness', name: pathToFileURL(plugin).href, config: { file: ready } }] },
     ]))
     const launch = resolveExampleLaunch({ srcBin: join(repository, 'apps/cli/src/bin.ts'), mode,
       configArgs: ['--profile', 'market-test', '--patch', overlay], tsconfigPath: join(repository, 'tsconfig.json'),
       sourceImport: 'tsx/esm', env: { DSH_HOME: home, DSH_AGENTS_HOME: join(root, 'agents'),
-        MUSE_MARKET_POLICY: policyFile, MUSE_MARKET_PORT: '0', DSH_TELEMETRY_DISABLED: '1' } })
+        DSH_TELEMETRY_DISABLED: '1' } })
     child = spawn(launch.command, launch.args, { cwd: root, env: { ...process.env, ...launch.env }, stdio: 'pipe' })
     let stdout = '', stderr = ''
     child.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString() })

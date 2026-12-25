@@ -1,10 +1,17 @@
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES, DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES, DESKTOP_DRAMA_SKILLS_PACKAGE, DESKTOP_DRAMA_SKILL_RUNTIME_FILES, DESKTOP_SOURCE_PLUGINS, DESKTOP_HOST_RUNTIME_FILES, DESKTOP_PACKAGES_DIR } from '../src/core-package-set.ts'
+import {
+  DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES,
+  DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES, DESKTOP_DRAMA_SKILLS_PACKAGE,
+  DESKTOP_DRAMA_SKILL_RUNTIME_FILES, DESKTOP_SOURCE_PLUGINS, DESKTOP_HOST_RUNTIME_FILES,
+  DESKTOP_PACKAGES_DIR, verifyDesktopCorePackageSet,
+} from '../src/core-package-set.ts'
 import { fileURLToPath } from 'node:url'
 import { create as createTar } from 'tar'
+import { load } from 'js-yaml'
+import { desktopPackageSteps } from '../scripts/package-steps.ts'
 import {
   assertDesktopDramaSkillPackageFiles,
   assertDesktopCodexPackageFiles,
@@ -93,7 +100,7 @@ describe('desktop package-set selection', () => {
   })
 
   it('refuses registry fallback when a source-owned plugin tarball is missing', () => {
-    for (const name of ['dshmarket', 'dsh-ffmpeg', 'dsh-plugin-subscriptions', '@wenbin_wb/dsh-bridge', '@xmanrui/dsh-im', 'dsh-skill-mcp-panel', 'deep-view', '@nagi-ovo/dsh-visualize', 'muse-hongguo-search', 'muse-hongguo-download', 'muse-douyin-download', 'muse-qimao-data', 'muse-source-research', 'muse-skill-evolution']) {
+    for (const name of DESKTOP_SOURCE_PLUGINS) {
       const available = new Map([
         ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh')],
         ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host', { dependencies: { [name]: '1.0.0' } })],
@@ -139,15 +146,71 @@ describe('desktop package-set selection', () => {
     }
   })
 
-  it('ships the Bot and leaves the older Bot package outside the default product package closure', () => {
-    const names = ['@deepseek-ai/dsh', '@deepseek-ai/dsh-desktop-host', ...DESKTOP_SOURCE_PLUGINS, 'muse-bot']
-    const available = new Map(names.map(name => [name, packed(name)]))
-    const selected = selectDesktopPackageClosure(available, { platform: 'darwin', arch: 'arm64' }, DESKTOP_SOURCE_PLUGINS).map(entry => entry.manifest.name)
-    expect(selected).toContain('dsh-plugin-subscriptions')
-    expect(selected).toContain('ds-bot')
-    expect(selected).not.toContain('muse-bot')
-    available.delete('muse-bot')
-    expect(selectDesktopPackageClosure(available, { platform: 'darwin', arch: 'arm64' }, DESKTOP_SOURCE_PLUGINS).map(entry => entry.manifest.name)).toEqual(selected)
+  it('selects native playback, production and export from the current workspace and Desktop source inventory', () => {
+    const root = fileURLToPath(new URL('../../../', import.meta.url))
+    const sources = join(root, 'third_party/plugins')
+    const workspace = load(readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8')) as { packages: string[] }
+    const available = new Map<string, PackedDesktopPackage>()
+    const readPackage = (path: string) => {
+      const manifest = JSON.parse(readFileSync(path, 'utf8')) as { name: string; version: string }
+      available.set(manifest.name, packed(manifest.name, manifest))
+      return manifest
+    }
+    for (const path of globSync(workspace.packages.map(pattern => `${pattern}/package.json`), { cwd: root })) {
+      readPackage(join(root, path))
+    }
+    const sourcesByName = new Map<string, string>()
+    for (const file of ['sources.json', 'owned-downloads.json']) {
+      const pins = JSON.parse(readFileSync(join(sources, file), 'utf8')) as Record<string, { desktop?: boolean }>
+      for (const [directory, pin] of Object.entries(pins)) {
+        const { name, version } = readPackage(join(sources, directory, 'package.json'))
+        if (pin.desktop !== false) sourcesByName.set(name, `${name.replace('@', '').replace('/', '-')}-${version}.tgz`)
+      }
+    }
+    expect([...sourcesByName.keys()].sort()).toEqual([...DESKTOP_SOURCE_PLUGINS].sort())
+    const step = desktopPackageSteps(root, 'win-x64', true).find(candidate => candidate.id === 'S6')
+    expect(step?.artifacts.map(artifact => artifact.glob.split('/').at(-1)).sort()).toEqual([...sourcesByName.values()].sort())
+    for (const platform of ['darwin', 'win32'] as const) {
+      const names = selectDesktopPackageClosure(available, { platform, arch: 'x64' }, DESKTOP_SOURCE_PLUGINS)
+        .map(pkg => pkg.manifest.name)
+      expect(names).toEqual(expect.arrayContaining([
+        '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-video', '@deepseek-ai/dsh-tool-present',
+        '@deepseek-ai/dsh-muse-market', '@deepseek-ai/dsh-session-coordinator',
+        '@deepseek-ai/dsh-client-ui-deliverables', '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
+        '@deepseek-ai/dsh-tool-jubian', '@deepseek-ai/dsh-tool-episode-render', '@deepseek-ai/dsh-tool-episode-subtitles',
+        '@deepseek-ai/dsh-drama-skills', 'dsh-ffmpeg', 'dsh-plugin-subscriptions',
+      ]))
+      for (const name of DESKTOP_ARCHIVED_UI_PACKAGES) expect(names).not.toContain(name)
+    }
+  })
+
+  it.each([
+    ['dependencies', 'ds-bot', true],
+    ['dependencies', 'deep-view', false],
+    ['peerDependencies', '@nagi-ovo/dsh-visualize', false],
+    ['optionalDependencies', '@deepseek-ai/dsh-client-ui-session-video', true],
+  ] as const)('rejects archived %s entry %s before registry resolution (packed=%s)', (section, archived, present) => {
+    const available = new Map([
+      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh')],
+      ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host', { dependencies: { nested: '1.0.0' } })],
+      ['nested', packed('nested', { [section]: { [archived]: '1.0.0' } })],
+    ])
+    if (present) available.set(archived, packed(archived))
+    expect(() => selectDesktopPackageClosure(available, { platform: 'win32', arch: 'x64' }))
+      .toThrow(`nested references archived UI ${archived}`)
+  })
+
+  it('rejects archived roots and npm aliases without matching unrelated plugins', () => {
+    const available = new Map([
+      ['@deepseek-ai/dsh', packed('@deepseek-ai/dsh')],
+      ['@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host')],
+      ['archive', packed('archive', { dependencies: { panel: 'npm:@nagi-ovo/dsh-visualize@0.1.7' } })],
+      ['custom', packed('custom', { dependencies: { panel: 'npm:@nagi-ovo/dsh-visualize-other@1.0.0' } })],
+    ])
+    const target = { platform: 'win32', arch: 'x64' } as const
+    expect(() => selectDesktopPackageClosure(available, target, ['muse-cut'])).toThrow('Desktop references archived UI muse-cut')
+    expect(() => selectDesktopPackageClosure(available, target, ['archive'])).toThrow('archive references archived UI @nagi-ovo/dsh-visualize')
+    expect(selectDesktopPackageClosure(available, target, ['custom']).map(pkg => pkg.manifest.name)).toContain('custom')
   })
 
   it.each([null, [], { '@deepseek-ai/dsh-subagent-codex': 'optional' }])('rejects malformed optional-peer metadata: %j', (metadata) => {
@@ -191,6 +254,8 @@ describe('desktop package-set selection', () => {
       'package/lib/cli.js',
       'package/lib/approved-episode-render.js',
       'package/lib/episode-render-worker.js',
+      'package/lib/office.js',
+      'package/lib/jianying-draft.js',
       'package/lib/workspace-owned-storage.js',
       'package/lib/retired-bot.js',
       'package/lib/delegation-policy.js',
@@ -231,12 +296,14 @@ describe('desktop package-set selection', () => {
     const disabled = ['editing', 'transcript-to-novel', 'transcript-to-script', 'media-link-import']
       .map(name => `package/skills/${name}/SKILL.md.disabled`)
     expect(() => { assertDesktopHostPackageFiles([...files, ...disabled]) }).not.toThrow()
+    expect(() => { assertDesktopHostPackageFiles([...files, 'package/muse-cut-card/index.js']) }).toThrow('muse-cut-card')
   })
 
-  it('requires both shot-writing skills from the drama resource package', () => {
+  it('requires both shot-writing skills and the cut draft exporter from the drama resource package', () => {
     const files = [
       'package/skills/shot-script-creator-16-9-3d/SKILL.md',
       'package/skills/shot-script-creator-9-16/SKILL.md',
+      'package/skills/tweet-drama-draft-build/scripts/generate_cut_draft.py',
     ]
     expect(() => { assertDesktopDramaSkillPackageFiles(files) }).not.toThrow()
     for (const required of files) {
@@ -310,7 +377,9 @@ it('copies no macOS tarball into the Windows package set', () => {
   mkdirSync(inputs)
   const inputsByName = targetManifests()
   inputsByName.set('@deepseek-ai/dsh-desktop-host', packed('@deepseek-ai/dsh-desktop-host', { dependencies: { [DESKTOP_DRAMA_SKILLS_PACKAGE]: '1.0.0' } }))
-  for (const name of [...DESKTOP_SOURCE_PLUGINS, DESKTOP_DRAMA_SKILLS_PACKAGE]) inputsByName.set(name, packed(name))
+  for (const name of [...DESKTOP_SOURCE_PLUGINS, DESKTOP_DRAMA_SKILLS_PACKAGE, ...DESKTOP_ARCHIVED_UI_PACKAGES]) {
+    inputsByName.set(name, packed(name))
+  }
   for (const [name, entry] of inputsByName) {
     const stem = name.replaceAll('@', '').replaceAll('/', '-')
     const folder = join(root, stem, 'package')
@@ -329,6 +398,9 @@ it('copies no macOS tarball into the Windows package set', () => {
   }
   const output = join(root, 'output')
   prepareDesktopPackageSet([inputs], output, { platform: 'win32', arch: 'x64' })
+  const prepared = verifyDesktopCorePackageSet(output, '1.0.0').packages.map(pkg => pkg.name)
+  expect(prepared).toEqual(expect.arrayContaining([...DESKTOP_SOURCE_PLUGINS, DESKTOP_DRAMA_SKILLS_PACKAGE]))
+  for (const name of DESKTOP_ARCHIVED_UI_PACKAGES) expect(prepared).not.toContain(name)
   expect(readdirSync(join(output, DESKTOP_PACKAGES_DIR))).not.toContain('deepseek-ai-dsh-experimental-cua-macos.tgz')
   prepareDesktopPackageSet([inputs], output, { platform: 'darwin', arch: 'arm64' })
   expect(readFileSync(join(output, DESKTOP_PACKAGES_DIR, 'deepseek-ai-dsh-experimental-cua-macos.tgz')))

@@ -59,16 +59,19 @@ it('omits development artifacts while preserving executable modules, assets and 
   try {
     const runtime = runtimeFixture(source)
     const modules = join(source, 'node_modules')
+    const payload = (path: string): string => path.endsWith('/package.json')
+      ? JSON.stringify({ name: path.slice(0, -'/package.json'.length), version: '1.0.0' })
+      : `payload:${path}`
     for (const path of [...removed, ...retained]) {
       mkdirSync(join(modules, path, '..'), { recursive: true })
-      writeFileSync(join(modules, path), `payload:${path}`)
+      writeFileSync(join(modules, path), payload(path))
     }
     cpSync(modules, join(output, 'node_modules'), {
       recursive: true, dereference: true,
       filter: path => desktopRuntimeFileExclusion(relative(modules, path), windows, 'win32-x64') === undefined,
     })
     for (const path of removed) expect(existsSync(join(output, 'node_modules', path)), path).toBe(false)
-    for (const path of retained) expect(readFileSync(join(output, 'node_modules', path), 'utf8'), path).toBe(`payload:${path}`)
+    for (const path of retained) expect(readFileSync(join(output, 'node_modules', path), 'utf8'), path).toBe(payload(path))
     const sealed = writeDesktopRuntime(output, runtime.release, runtime.sharedPackages.map(entry => entry.name))
     expect(await verifyDesktopRuntime(output, runtime.release.version)).toEqual(sealed)
     expect(readFileSync(join(modules, removed[0]!), 'utf8')).toBe(`payload:${removed[0]}`)

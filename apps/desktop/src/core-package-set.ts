@@ -22,8 +22,11 @@ export const DESKTOP_FEISHU_PACKAGE = '@xmanrui/dsh-im'
 /** Reviewed subscription providers and their local account settings. */
 export const DESKTOP_CODEX_PACKAGE = 'dsh-plugin-subscriptions'
 
-/** Reviewed native team workspace supplied by the Muse application. */
-export const DESKTOP_MUSE_BOT_PACKAGE = 'ds-bot'
+/** Independently retained interfaces excluded from new Desktop runtimes. */
+export const DESKTOP_ARCHIVED_UI_PACKAGES: readonly string[] = [
+  'muse-bot', 'ds-bot', 'deep-view', '@nagi-ovo/dsh-visualize', 'muse-cut',
+  '@deepseek-ai/dsh-muse-video-ui', '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-client-ui-muse-market',
+]
 
 /** Package-relative Desktop Host files required before a profile can boot. */
 export const DESKTOP_HOST_RUNTIME_FILES = [
@@ -32,6 +35,8 @@ export const DESKTOP_HOST_RUNTIME_FILES = [
   'lib/workspace-owned-storage.js',
   'lib/approved-episode-render.js',
   'lib/episode-render-worker.js',
+  'lib/office.js',
+  'lib/jianying-draft.js',
   'lib/retired-bot.js',
   'lib/delegation-policy.js',
   'config/desktop.cordis.patch.yml',
@@ -63,10 +68,11 @@ export const DESKTOP_HOST_RUNTIME_FILES = [
   'skills/media-link-import/scripts/import_media.py',
 ] as const
 
-/** Shot-writing skills required from their independently packed resource package. */
+/** Shot-writing and editable draft resources required from the drama package. */
 export const DESKTOP_DRAMA_SKILL_RUNTIME_FILES = [
   'skills/shot-script-creator-16-9-3d/SKILL.md',
   'skills/shot-script-creator-9-16/SKILL.md',
+  'skills/tweet-drama-draft-build/scripts/generate_cut_draft.py',
 ] as const
 
 /** Muse entry, native IM client and Session routing files required from the Feishu tarball. */
@@ -91,8 +97,8 @@ export const DESKTOP_CODEX_RUNTIME_FILES = [
 
 /** Source-built community plugins and Muse tools, with no registry substitution. */
 export const DESKTOP_SOURCE_PLUGINS = [
-  'dshmarket', 'dsh-ffmpeg', DESKTOP_CODEX_PACKAGE, DESKTOP_MUSE_BOT_PACKAGE,
-  '@wenbin_wb/dsh-bridge', DESKTOP_FEISHU_PACKAGE, 'dsh-skill-mcp-panel', 'deep-view', '@nagi-ovo/dsh-visualize',
+  'dshmarket', 'dsh-ffmpeg', DESKTOP_CODEX_PACKAGE,
+  '@wenbin_wb/dsh-bridge', DESKTOP_FEISHU_PACKAGE, 'dsh-skill-mcp-panel',
   'muse-hongguo-search',
   'muse-hongguo-download', 'muse-douyin-download', 'muse-reverse-tools', 'muse-fanqie-download', 'muse-qimao-data', 'muse-source-research', 'muse-skill-evolution', 'muse-lvpaopao',
 ] as const
@@ -211,6 +217,8 @@ export function verifyDesktopCorePackageSet(
   expectedReleaseVersion: string,
 ): DesktopCorePackageSet {
   const packageSet = readDesktopCorePackageSet(projectDir, expectedReleaseVersion)
+  const archived = packageSet.packages.find(record => DESKTOP_ARCHIVED_UI_PACKAGES.includes(record.name))
+  if (archived) throw new Error(`desktop package set: archived UI ${archived.name} in prepared packages`)
   const packageDir = join(projectDir, DESKTOP_PACKAGES_DIR)
   const expectedFiles = packageSet.packages.map(entry => entry.file).sort()
   let actualFiles: string[]
@@ -249,6 +257,11 @@ export function verifyDesktopCoreLockfile(
   lockfile: string,
   packageSet: DesktopCorePackageSet,
 ): void {
+  for (const name of DESKTOP_ARCHIVED_UI_PACKAGES) {
+    if (new RegExp(`^  ['"]?${escapeRegExp(name)}@`, 'mu').test(lockfile)) {
+      throw new Error(`desktop package set: lockfile resolved archived UI ${name}`)
+    }
+  }
   for (const record of packageSet.packages) {
     const registryResolution = new RegExp(
       `^  ['"]?${escapeRegExp(record.name)}@${escapeRegExp(record.version)}(?:\\([^\\r\\n]*\\))?['"]?:`,

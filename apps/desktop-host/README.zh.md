@@ -13,7 +13,7 @@ Host 为内置插件覆盖项提供文件 URL，使 Loader 可以从 Windows 和
 
 ## 桌面会话与保留数据
 
-桌面版直接打开原生会话工作区。桌面配置停用 DS Bot 和自定义卡片，原有 Bot 文件和会话历史保留在原处。恢复和配置备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+桌面版直接打开原生会话工作区。桌面安装包不再包含 DS Bot 和自定义卡片。宿主只在内存中停用相关的旧覆盖项，原有 Bot 文件和会话历史保留在原处。恢复和配置备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
 
 工作区存储保留独占内核所有者和单独的后继目录。迁移已有旧存储字节时，必须在来源捕获和发布前确认其他 Desktop Host 已退出。没有来源文档的新 profile 可在独立 Host 运行时初始化；实际 JSON 后端必须在发布前再次确认同一路径仍无来源。来源出现、路径变化或读取失败都会拒绝初始化。独立实例仍不支持共享同一个 home。
 
@@ -284,7 +284,7 @@ Windows 保存位置如果与剪映专业版明确配置的 `currentCustomDraftP
 <a id="edit-card"></a>
 ## 导出已保存的剪辑
 
-桌面配置将[剪辑工具](src/muse-cut.ts)的 `cardEnabled` 设为 `false`。会话仍可使用 `exports/cut/epNN/cut.json` 中保存的剪辑。桌面端不注册 `muse_cut_card` 和 `/api/muse-cut/*` 下的所有编辑器接口。原生工具直接使用项目文件。未设置该选项的宿主仍注册编辑器及其接口。
+桌面配置将[剪辑工具](src/muse-cut.ts)的 `cardEnabled` 设为 `false`。会话仍可使用 `exports/cut/epNN/cut.json` 中保存的剪辑。桌面端不注册 `muse_cut_card` 和 `/api/muse-cut/*` 下的所有编辑器接口。原生工具直接使用项目文件。桌面宿主包不含编辑器资源。独立宿主可通过 `cardDirectory` 或 `MUSE_CUT_CARD_DIR` 提供 `shot-card.js` 和 `shot-card.css`。未显式配置且本地资源不全时，只注册原生剪辑工具。显式启用但资源不全时会报告缺失的文件。
 
 需要 MP4 时，在会话中说清要导出哪一集已保存的剪辑。`muse_cut_export` 根据项目和集号导出，返回文件路径、实测时长和相关提示。该集没有保存过剪辑时，工具会说明原因，并给出原成片路径 `exports/NN.mp4`。交付前先确认文件存在。
 

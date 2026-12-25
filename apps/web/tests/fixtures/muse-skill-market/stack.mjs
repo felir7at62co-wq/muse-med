@@ -1,38 +1,17 @@
-/** Actual private accounts, catalog and Host services for Skill-market browser interactions. */
+/** Optional Skill client with a private catalog and a loopback-only publication API. */
 import assert from 'node:assert/strict'
-import { createServer } from 'node:http'
 import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
-import { createAccountServer } from '../../../../../services/muse-accounts/gateway.mjs'
 import { createMarketProxy } from '../../../../../services/muse-accounts/market-proxy.mjs'
-import { openStore } from '../../../../../services/muse-accounts/store.mjs'
+import { startAccounts } from './accounts.mjs'
 
 export const name = 'muse-skill-market-browser-stack'
 export const inject = ['skills', 'agents', 'sessionProjections', 'sessionQuery']
 const repository = new URL('../../../../../', import.meta.url)
 const limits = { archiveBytes: 1048576, expandedBytes: 2097152, fileCount: 32, recordBytes: 1048576 }
-const password = 'browser-market-local-password'
 
-async function listen(server) {
-  await new Promise((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', resolve)
-  })
-  const address = server.address()
-  assert.ok(address && typeof address !== 'string')
-  // Chromium accepts the production Secure account cookie on its trusted localhost origin.
-  return `http://localhost:${address.port}`
-}
-async function close(server) {
-  if (server === undefined) return
-  server.closeAllConnections()
-  await new Promise((resolve, reject) => server.close(error => {
-    if (error && error.code !== 'ERR_SERVER_NOT_RUNNING') reject(error)
-    else resolve()
-  }))
-}
 function archive(packageModule, skillName, title, body, version = '1.0.0') {
   const manifest = { formatVersion: 1, kind: 'skill', name: skillName, title, version,
     description: 'Keep source scene order and dialogue.', license: 'MIT', category: 'writing',
@@ -46,14 +25,18 @@ function archive(packageModule, skillName, title, body, version = '1.0.0') {
   return { manifest, bytes, sha256: packageModule.marketDigest(bytes), body }
 }
 
-/** Mount actual product plugins and seed publications only through authenticated HTTP writes. */
+/**
+ * Mount Host plugins and seed private publications through the isolated test API.
+ * @param {Context} ctx Fixture context that owns all services and the temporary directory.
+ * @returns {Promise<void>} Resolves after the client can read the seeded publication.
+ */
 export async function apply(ctx) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-skill-market-browser-')))
   const catalogContext = new Context()
-  let gateway, carrier, proxy
+  let accounts, proxy
   ctx.effect(() => async () => {
     const failures = []
-    await close(gateway ?? carrier).catch(error => failures.push(error))
+    await accounts?.close().catch(error => failures.push(error))
     await proxy?.close().catch(error => failures.push(error))
     await catalogContext.fiber.dispose().catch(error => failures.push(error))
     await rm(root, { recursive: true, force: true }).catch(error => failures.push(error))
@@ -94,25 +77,8 @@ export async function apply(ctx) {
   proxy = await createMarketProxy({ upstream: catalogContext.webServer.getOrigin(), secretFile,
     archiveBytes: limits.archiveBytes, jsonRequestBytes: 16384, jsonResponseBytes: 1048576,
     requestTimeoutMs: 30000, requestRatePerMinute: 10000 })
-  const store = await openStore(join(root, 'accounts.json'))
-  const roles = {
-    creator: await store.create('market_creator', password),
-    admin: await store.create('market_admin', password, { admin: true }),
-    reader: await store.create('market_reader', password),
-  }
-  carrier = createServer()
-  const origin = await listen(carrier)
-  let tenantStarts = 0
-  gateway = createAccountServer({ httpServer: carrier, publicOrigin: origin, store, market: proxy, workspaceMode: 'desktop',
-    cookieName: '__Host-muse', devOnlyAdmin: false, environment: 'development', maintenanceFile: join(root, 'maintenance.json'),
-    runtime: { ensure: async () => { tenantStarts++; throw new Error('Skill-market browsing must not start a tenant') } } })
-  const logouts = []
-  const observeLogout = (request, response) => {
-    if (request.method !== 'POST' || request.url?.split('?')[0] !== '/logout') return
-    response.once('finish', () => { logouts.push({ method: request.method, path: '/logout', status: response.statusCode }) })
-  }
-  gateway.on('request', observeLogout)
-  ctx.effect(() => () => { gateway.off('request', observeLogout) })
+  accounts = await startAccounts(root, proxy)
+  const { origin, roles, password, tenantStarts, legacyRequests } = accounts
   const sessionFile = join(root, 'account', 'session.json')
   async function login(role) {
     const response = await fetch(origin + '/login', { method: 'POST', redirect: 'manual', headers: { origin },
@@ -141,19 +107,17 @@ export async function apply(ctx) {
   const submitted = await request(`/releases/${draft.id}/review`, creatorCookie, json({ revision: draft.revision, action: 'submit', note: '' }))
   const pending = await submitted.json()
   const approved = await request(`/releases/${draft.id}/review`, adminCookie,
-    json({ revision: pending.revision, action: 'approve', note: 'Reviewed through the actual gateway.' }))
+    json({ revision: pending.revision, action: 'approve', note: 'Reviewed in the isolated catalog.' }))
   const publication = await approved.json()
   assert.equal(publication.status, 'published'); assert.equal(publication.revision, 3)
   await session.writeMuseSession(sessionFile, { baseUrl: origin, cookie: creatorCookie, username: roles.creator.username })
   await ctx.plugin(market.default, { root: join(root, 'local'), ...limits }).await()
   await ctx.plugin(activation.default).await()
-  await ctx.plugin(cloud.default, { baseUrl: origin, sessionFile, requestTimeoutMs: 30000,
+  await ctx.plugin(cloud.default, { baseUrl: origin, legacyCatalogEnabled: false, sessionFile, requestTimeoutMs: 30000,
     jsonRequestBytes: 16384, jsonResponseBytes: 1048576, catalogLimit: 100 }).await()
   ctx.provide('marketBrowserStack', {
-    root, origin, roles, password, publisherId, publication, localArchive, localArchiveV2, cloudArchive,
-    authorName, authorBody, authorFiles,
-    logoutReceipts: () => logouts.map(value => ({ ...value })),
-    tenantStarts: () => tenantStarts,
+    publisherId, publication, localArchive, localArchiveV2, cloudArchive,
+    authorName, authorFiles, tenantStarts, legacyRequests,
     async login(role) {
       const cookie = await login(role)
       await session.writeMuseSession(sessionFile, { baseUrl: origin, cookie, username: roles[role].username })

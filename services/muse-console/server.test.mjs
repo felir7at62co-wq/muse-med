@@ -52,7 +52,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null,production=null}={}){
+async function serve({hideArchivedEntries=false,feishuSchedule=null,defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null,production=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -90,7 +90,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',signIn,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,defaultCategory,
+ const config={basePath:'/console',loginPath:'/account',signIn,hideArchivedEntries,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,defaultCategory,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
   ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
  const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous',reason:value?'session_rejected':'no_cookie'};}};
@@ -113,7 +113,7 @@ async function serve({defaultCategory=null,scriptsDepartments=null,connectors=nu
   create:async(cookie,entry,context)=>{if(entry.requestId==='console-'+'9'.repeat(24))throw new SourceError('rate_limited',429);if(entry.requestId==='console-'+'8'.repeat(24))throw Object.assign(new SourceError('rate_limited',429),{reason:'今天已提交 20 条意见，请明天再试'});const item={id:String(created.length+1).padStart(32,'e'),ownerId:accounts[cookie],username:cookie,status:'new',revision:1,createdAt:new Date(now).toISOString(),attachments:[],history:[],...entry};created.push({cookie,entry,context,item});return item;},
   attachmentPath:(id,index)=>`/api/muse.feedback/${id}/attachments/${index}`};
  // `knowledgeTtl` reads the knowledge pages again that often (0: every request), so a test can add pages while it runs.
- const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},...production?{production}:{},
+ const server=createServer(createConsole({config,prices,gateway,records:()=>records,state,org,secret,unitStates,feishuSchedule,...download?{download}:{},...live?{live}:{},...audit?{audit}:{},...production?{production}:{},
   ...knowledgeTtl!==null&&config.knowledgeSources?{knowledgePages:createKnowledgePages({sources:config.knowledgeSources,ttlMs:knowledgeTtl})}:{},sources:{feedback,...market?{market}:{},...connectors?{connectors}:{},...computers?{computers}:{},...agentConnections?{agentConnections}:{},...media?{media}:{},...characters?{characters}:{},...data?{data}:{},...videoProjects?{videoProjects}:{},...delivery?{delivery}:{},...images?{images}:{},...videoModels?{videoModels}:{}}}));
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const origin='http://127.0.0.1:'+server.address().port;
@@ -228,6 +228,134 @@ const drawerOf=html=>{
   groups:rest.slice(1).map(chunk=>({id:/data-group="([^"]+)"/.exec(chunk)?.[1],
    items:[...chunk.matchAll(/<a href="([^"]+)"[^>]*>[^]*?<\/svg>([^<]+)<\/a>/g)].map(match=>match[2])}))};
 };
+
+test('development navigation opens the library without a data station and keeps signed-in bookmarks',async()=>{
+ let online=false;
+ const data={rankOptions:async viewer=>{if(!online)throw new SourceError('unavailable',503);if(viewer.session==='d')throw new SourceError('forbidden',403);return RANK_OPTIONS;},
+  collected:async()=>({items:[],total:0,page:1,limit:50}),hits:async()=>({items:[],total:0})};
+ const app=await serve({hideArchivedEntries:true,data});
+ try{
+  assert.equal((await app.get('c','/console/data')).status,503);
+  for(const who of ['own','adm','lead','c','d']){
+   const root=await app.get(who,'/console');
+   assert.equal(root.status,302);assert.equal(root.headers.get('location'),'/console/scripts');
+   const library=await app.get(who,root.headers.get('location'));assert.equal(library.status,200);
+   const html=await library.text();
+   assert.deepEqual(sidebarGroups(html)[0].items.map(([label])=>label),['数据榜','储备栏','剧本库','意见箱','生成记录']);
+   assert.equal(drawerOf(html).quick[0],'剧本库');
+   assert.doesNotMatch(html,/href="\/console\/(?:graph|tasks|projects?|assets|workbench)[?#"]/);
+  }
+  online=true;
+  const board=await app.get('c','/console/data');assert.equal(board.status,200);
+  assert.match(await board.text(),/href="\/console\/data" aria-current="page"/);
+  for(const path of ['/graph','/tasks','/projects','/assets','/workbench?p=saved']){
+   assert.equal((await app.get(null,'/console'+path)).status,401,path);
+   const direct=await app.get('c','/console'+path);assert.equal(direct.status,200,path);
+   const nav=/<nav\b[^]*?<\/nav>/.exec(await direct.text())?.[0];
+   assert.ok(nav,path);assert.doesNotMatch(nav,/公司图|任务表|项目|资产库|视频生成/,path);
+  }
+  for(const [path,code] of [['/data',403],['/admin',403],['/missing',404]]){
+   const page=await app.get('d','/console'+path,{headers:{referer:PUBLIC+'/console/tasks?open=4'}});
+   assert.equal(page.status,code);
+   const html=await page.text();
+   assert.doesNotMatch(html,/回公司图|上一页/);
+   assert.match(html,/href="\/console\/scripts">回剧本库/);
+  }
+  assert.equal((await app.get('d','/console/scripts')).status,200);
+  assert.equal((await app.get('c','/console/assets/nav.js')).status,200);
+  assert.equal((await app.post('c','/console/knowledge/rule-platform',{action:'save'})).status,403);
+  assert.equal((await app.post('c','/console/scripts/1/claim',{},{token:null})).status,403);
+ }finally{await app.close();}
+ const regular=await serve({signIn:'password'});
+ try{
+  assert.equal((await regular.get('c','/console')).headers.get('location'),'/console/graph');
+  const page=await (await regular.get('c','/console/scripts')).text();
+  for(const label of ['公司图','任务表','项目','资产库'])assert.ok(sidebarGroups(page)[0].items.some(([name])=>name===label));
+ }finally{await regular.close();}
+});
+
+test('development script claims, releases and Feishu scheduling survive without links to the local task table',async()=>{
+ const task={id:'recA',revision:1,project:'夜航',jingliuProjectId:'muse:夜航',display:[{value:'夜航'}]};
+ const store={feishu:{name:'排期',url:'https://fixture.test/schedule',columns:[{name:'剧名',type:1,mapped:true}],has:()=>true},list:()=>[task],get:()=>task};
+ let unavailable=false;
+ const feishuSchedule={snapshot:async()=>{if(unavailable)throw Object.assign(Error('offline'),{status:502});return store;}};
+ const app=await serve({hideArchivedEntries:true,feishuSchedule});
+ try{
+  assert.equal((await app.get('c','/console/')).headers.get('location'),'/console/scripts');
+  addVersion(app.state,{scriptKey:'folder:夜航',meta:{title:'夜航',status:'checking',kind:'original'},episodes:[{order:1,title:'',content:'夜航正文'}],submittedAt:1,source:'folder'});
+  const script='/console/scripts/1',fields={return:'/console/scripts'};
+  const claimed=await app.post('c',script+'/claim',fields);
+  assert.equal(claimed.headers.get('location'),'/console/scripts?did=select.1#s1');
+  const row=app.state.prepare('SELECT id FROM tasks WHERE script_id=1 AND deleted_at IS NULL').get();assert.ok(row);
+  for(const path of ['/console/scripts',script,'/console/scripts?part=rows','/console/knowledge/drama-1']){
+   const page=await app.get('c',path);assert.equal(page.status,200,path);
+   const html=await page.text();
+   assert.doesNotMatch(html,/\/console\/tasks[?"#]/);
+   if(!path.includes('knowledge'))assert.match(html,/任务 #1/);
+  }
+  const local=await (await app.get('c','/console/tasks?open=1')).text();
+  assert.match(local,/放回剧本库/);assert.doesNotMatch(local,/创建项目|建项目|打开项目|href="\/console\/project/);
+  assert.equal((await app.post('d',script+'/release',{})).status,403);
+  assert.equal((await app.post('d',script+'/release',fields)).headers.get('location'),'/console/scripts?e=forbidden.1#s1');
+  assert.equal(getTask(app.state,row.id).deletedAt,null);
+  assert.equal((await app.post('c',script+'/release',fields)).headers.get('location'),'/console/scripts?did=release.1#s1');
+  assert.ok(getTask(app.state,row.id).deletedAt);
+  assert.match(await (await app.get('c',script)).text(),/data-claim="none"/);
+  const schedule='/console/tasks/feishu?edit=recA';
+  assert.equal((await app.get('c',schedule)).status,403);
+  const manager=await app.get('own',schedule);assert.equal(manager.status,200);
+  const edit=await manager.text();
+  assert.match(edit,/name="projectUrl"[^>]*value="\/console\/project\?p=/);
+  assert.match(edit,/action="\/console\/tasks\/feishu"/);assert.match(edit,/保存任务/);
+  assert.doesNotMatch(edit,/本地任务表|打开关联项目/);
+  task.jingliuProjectId='jubian:42';
+  const linked=await app.get('own',schedule);assert.equal(linked.status,200);
+  const jubian=await linked.text();
+  assert.match(jubian,/name="projectUrl"[^>]*value="\/console\/jubian\/project\?id=42"/);
+  assert.match(jubian,/href="\/console\/jubian\/project\?id=42">打开关联项目<\/a>/);
+  assert.doesNotMatch(jubian,/本地任务表/);
+  unavailable=true;
+  const down=await app.get('own',schedule);assert.equal(down.status,502);assert.doesNotMatch(await down.text(),/打开管理台任务/);
+ }finally{await app.close();}
+});
+
+test('development project history keeps playback, assets and delivery without recommending the video workbench',async()=>{
+ const name='月光',ref='go_000000000000000000000001_0',film='go_000000000000000000000002_0';
+ const jobs=[{id:'asset',account:'u3',project:name,purpose:'asset',outputs:[{ref,kind:'image'}],ago:3000},
+  {id:'video',account:'u3',project:name,kind:'video',episode:1,outputs:[{ref:film,kind:'video',sec:10}],ago:2000},
+  {id:'failed',account:'u3',project:name,kind:'video',episode:2,status:'failed',ago:1000}];
+ const media={sign:async(cookie,refs,size)=>new Map(refs.map(key=>[key,{url:'https://fixture.test/'+key+'?'+size}]))};
+ const project={name,owner:'u3',id:'pj_0000000000000001',episodes:[{id:'ep_0000000000000001',number:1,shots:1}]};
+ const videoProjects={projects:async who=>who==='c'?[project]:[],project:async()=>project,me:async()=>null,
+  episode:async()=>({number:1,shots:[{id:'sh_0000000000000001',assets:[{asset:'林秋'}]}]})};
+ const app=await serve({hideArchivedEntries:true,jobs,media,videoProjects});
+ try{
+  putAssetCard(app.state,{account:'u3',now:Date.now(),body:{project:name,items:[
+   {id:'ch-lin',category:'character',name:'林秋',picked:1,versions:[{n:1,state:'done',ref}]}]}});
+  const page=async path=>{
+   const result=await app.get('c','/console/'+path);
+   assert.equal(result.status,200,path);
+   const html=await result.text();assert.doesNotMatch(html,/href="\/console\/workbench[?"]|回项目|>工作台</,path);
+   return html;
+  };
+  const p='?p='+encodeURIComponent(name);
+  const overview=await page('project'+p+'&view=overview');
+  assert.match(overview,/播放第1集成片/);assert.ok(overview.includes(film+'?full'));
+  assert.match(overview,/第2集/);assert.match(overview,/href="\/console\/delivery\?p=/);
+  for(const path of ['project'+p,'assets'+p,'assets'+p+'&part=cards']){
+   const assets=await page(path);assert.match(assets,/林秋/);assert.match(assets,/第 1 集 1 镜/);
+   assert.doesNotMatch(assets,/加入资产库/);
+  }
+  assert.match(await page('delivery'+p),/交付/);
+  assert.match(await page('asset-card'+p),/林秋/);
+  assert.match(await page('records?kind=video'),/生成记录/);
+  const usage=await page('usage/person');
+  assert.match(usage,/月光/);assert.doesNotMatch(usage,/href="\/console\/project\?/);
+  const graph=await (await app.get('c','/console/graph/data')).json();
+  assert.ok(graph.nodes.some(node=>node.kind==='project'&&node.label===name&&!node.href));
+  assert.equal((await app.get('d','/console/project'+p+'&view=overview')).status,404);
+ }finally{await app.close();}
+});
 
 test('公司图 opens first for everyone, draws the company, and shows money only to those who may see it',async()=>{
  const app=await serve();
@@ -1049,6 +1177,19 @@ test('the data station is only read through the site itself or loopback, since r
   const env={MUSE_CONSOLE_PORT:'19460',MUSE_CONSOLE_GATEWAY_ORIGIN:'http://127.0.0.1:19389',MUSE_CONSOLE_PUBLIC_ORIGIN:'https://muse.test',MUSE_CONSOLE_EXPORT_DB:'/x/e',MUSE_CONSOLE_STATE_DB:'/x/s',
    MUSE_CONSOLE_ORGANIZATION_FILE:'/x/o',MUSE_CONSOLE_PRICES_FILE:'/x/p',MUSE_CONSOLE_SERVICES_FILE:join(dir,'services.json'),MUSE_CONSOLE_ROLES_FILE:join(dir,'roles.json')};
   assert.equal(loadConfig(env).dataOrigin,null);
+  for(const environment of [undefined,'','production','staging','development']){
+   assert.equal(loadConfig({...env,MUSE_ENVIRONMENT:environment}).hideArchivedEntries,environment==='development');
+  }
+  const legacy={...env,MUSE_CONSOLE_COOKIE_NAME:'__Host-muse-dev',MUSE_CONSOLE_STATE_DB:'/var/lib/muse-dev/console/state/state.sqlite'};
+  assert.equal(loadConfig(legacy).hideArchivedEntries,true);
+  for(const environment of ['','  ','production','staging','development']){
+   assert.equal(loadConfig({...legacy,MUSE_ENVIRONMENT:environment}).hideArchivedEntries,environment==='development');
+  }
+  for(const other of [{MUSE_CONSOLE_COOKIE_NAME:undefined},{MUSE_CONSOLE_COOKIE_NAME:'__Host-muse-dev2'},
+   {MUSE_CONSOLE_STATE_DB:env.MUSE_CONSOLE_STATE_DB},{MUSE_CONSOLE_STATE_DB:legacy.MUSE_CONSOLE_STATE_DB+'.bak'},
+   {MUSE_CONSOLE_COOKIE_NAME:legacy.MUSE_CONSOLE_COOKIE_NAME+' '},{MUSE_CONSOLE_STATE_DB:legacy.MUSE_CONSOLE_STATE_DB+' '}]){
+   assert.equal(loadConfig({...legacy,...other}).hideArchivedEntries,false);
+  }
   assert.equal(loadConfig(env).downloadRoot,null,'no download page unless a release carries one');
   assert.deepEqual(loadConfig(env).graphExtras,[]);
   assert.deepEqual(loadConfig({...env,MUSE_CONSOLE_GRAPH_EXTRA:' bots, skills,bots '}).graphExtras,['bots']);

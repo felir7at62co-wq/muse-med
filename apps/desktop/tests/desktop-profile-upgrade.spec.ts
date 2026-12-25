@@ -1,3 +1,4 @@
+/** Migration of Desktop bundle selections and retained plugin settings. */
 import { mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -39,27 +40,42 @@ it.each(['missing', 'already-installed'] as const)('activates independent Skill 
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
 
-it.each(['missing', 'installed', 'reversed'] as const)('mounts card bundles once from a %s older profile and retains explicit disables', (layout) => {
+it.each(['shipped', 'customized', 'dependency-only'] as const)('removes archived UI selections from a %s profile, preserving user packages and settings', (layout) => {
   const root = mkdtempSync(join(tmpdir(), 'muse-card-profile-upgrade-')); roots.push(root)
-  const cards = ['deep-view', '@nagi-ovo/dsh-visualize']
-  const before = DESKTOP_PROFILE_BUNDLES.filter(bundle => !cards.includes(bundle))
-  const installed = layout === 'missing' ? [] : layout === 'reversed' ? [...cards].reverse() : cards
-  const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0',
-    dependencies: { custom: 'file:../custom', 'deep-view': '0.1.2', '@nagi-ovo/dsh-visualize': '0.1.7' },
-    dsh: { profile: { bundles: [...before, 'custom', ...installed, 'other'] } } }
+  const previous = ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot']
+  const extra = ['muse-cut', '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-muse-video-ui', '@deepseek-ai/dsh-client-ui-muse-market']
+  const custom = ['ds-bot-tools', '@nagi-ovo/dsh-visualize-extra', 'deep-viewer', 'dsh-visualize']
+  const services = ['@deepseek-ai/dsh-muse-market', '@deepseek-ai/dsh-session-video']
+  const selected = layout === 'shipped' ? [...previous, ...custom] : layout === 'dependency-only' ? custom
+    : [custom[0]!, ...previous.toReversed(), ...extra, ...custom.slice(1)]
+  const manifest = { name: 'dsh-profile-desktop', private: true,
+    dependencies: Object.fromEntries([...custom, ...previous, ...extra, ...services].map(name => [name, `file:../${name}`])),
+    dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES, ...selected], preference: 'kept' }, custom: true } }
   const original = JSON.stringify(manifest)
-  const patch = '- id: deep-view\n  disabled: true\n- id: dsh-visualize\n  config:\n    htmlMode: true\n'
+  const patch = `# saved profile
+- id: deep-view
+  disabled: true
+- id: dsh-visualize
+  config: { htmlMode: true }
+- id: dsh-visualize-bridge
+  name: '@nagi-ovo/dsh-visualize/bridge'
+  disabled: false
+- id: bot
+  disabled: false
+- id: ui-session-video
+  config: { pixelsPerSecond: 32 }
+`
   writeFileSync(join(root, 'package.json'), original)
   writeFileSync(join(root, 'cordis.patch.yml'), patch)
   migrateDesktopProductProfile(root)
   const parsed = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as typeof manifest
-  expect(parsed.dsh.profile.bundles).toEqual([...DESKTOP_PROFILE_BUNDLES, 'custom', 'other'])
-  for (const name of cards) expect(parsed.dsh.profile.bundles.filter(bundle => bundle === name)).toHaveLength(1)
-  expect(parsed.dependencies).toEqual(manifest.dependencies)
+  expect(parsed).toEqual({
+    ...manifest, dsh: { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles: [...DESKTOP_PROFILE_BUNDLES, ...custom] } },
+  })
   expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toBe(patch)
   const backups = readdirSync(root).filter(file => file.endsWith('.bak'))
-  expect(backups).toHaveLength(1)
-  expect(readFileSync(join(root, backups[0] ?? ''), 'utf8')).toBe(original)
+  expect(backups).toHaveLength(layout === 'dependency-only' ? 0 : 1)
+  expect(readFileSync(join(root, backups[0] ?? 'package.json'), 'utf8')).toBe(original)
   migrateDesktopProductProfile(root)
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
@@ -88,16 +104,28 @@ it.each(['muse-bot'])('retires %s while retaining full state, source package spe
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
 
-it('gives the Bot bundle back to a profile that lost it when Bot was retired', () => {
+it('keeps a hand-written desktop manifest minimal and leaves a disabled Bot entry untouched', () => {
   const root = mkdtempSync(join(tmpdir(), 'muse-profile-upgrade-')); roots.push(root)
-  const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true, version: '0.0.0', dependencies: { custom: 'file:../custom' },
-    dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES.filter(bundle => bundle !== 'ds-bot'), 'custom'] } } }
+  const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true,
+    dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES, 'ds-bot'] } } }
   const patch = '- insert:\n    - id: muse-bot\n      name: ds-bot\n      disabled: true\n'
   writeFileSync(join(root, 'package.json'), JSON.stringify(manifest)); writeFileSync(join(root, 'cordis.patch.yml'), patch)
   migrateDesktopProductProfile(root)
   const parsed = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as typeof manifest
-  expect(parsed.dsh.profile.bundles).toEqual([...DESKTOP_PROFILE_BUNDLES, 'custom'])
+  expect(parsed).toEqual({ ...manifest, dsh: { profile: { bundles: DESKTOP_PROFILE_BUNDLES } } })
   expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+})
+
+it('refuses a non-Desktop manifest before changing private plugins or patches', () => {
+  const root = mkdtempSync(join(tmpdir(), 'muse-other-profile-')); roots.push(root)
+  const original = JSON.stringify({ name: 'dsh-profile-web', private: true, dsh: { profile: { bundles: ['deep-view', 'ds-bot'] } } })
+  const patch = '- id: muse-bot\n  disabled: false\n'
+  writeFileSync(join(root, 'package.json'), original)
+  writeFileSync(join(root, 'cordis.patch.yml'), patch)
+  expect(() => { migrateDesktopProductProfile(root) }).toThrow('invalid desktop profile manifest')
+  expect(readFileSync(join(root, 'package.json'), 'utf8')).toBe(original)
+  expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+  expect(readdirSync(root).sort()).toEqual(['cordis.patch.yml', 'package.json'])
 })
 
 it('rejects reactivation of the older Bot package through the shared Host manager without importing archived code', () => {

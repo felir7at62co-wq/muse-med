@@ -78,7 +78,7 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">当前没有可读取的
 
 /**
  * The page body.
- * @param {object} data `{base, name, tab, projectVisible, stage, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, jobs, error, nameOf, now}`:
+ * @param {object} data `{base, hideArchived, name, tab, projectVisible, stage, csrf, viewer, project, episode, clips, assets, thumbs, me, confirm, why, receipt, confirmAgain, jobs, error, nameOf, now}`:
  *  console path prefix, drama title, view (`video|jobs`), whether the current gateway or scoped local records authorize the project name,
  *  the drama's step (`stageOfRow`, or null), the viewer's form token
  *  and account, the video project (null when the drama has none), the shown episode with its shots, its clips with their
@@ -89,11 +89,11 @@ const noProject=(base,name,videos=0)=>`<p class="wnote">当前没有可读取的
  * @returns {string} Body HTML.
  */
 export function workbenchBody(data){
- const {base,name,tab,stage,me,row=null,edit=null}=data;
+ const {base,hideArchived=false,name,tab,stage,me,row=null,edit=null}=data;
  const visible=data.projectVisible===true,manual=!!data.manual;
  const title=manual?'核对原单 · Muse 管理台':visible?(row?.label??name)+' · 视频生成 · Muse 管理台':'视频生成 · Muse 管理台';
  const head=visible?manual?`<div class="head"><h1>生成任务</h1><span class="sp"></span><a class="btn" href="${escape(workbenchHref(base,'',{projectId:data.project.id}))}">返回任务列表</a></div>`:
-  projectHead({base,name,tab:'video',stage,me,row,edit}):`<div class="head"><h1>视频生成</h1><span class="sp"></span><a class="btn" href="${escape(base+'/projects')}">回项目</a></div>`;
+  projectHead({base,hideArchived,name,tab:'video',stage,me,row,edit}):`<div class="head"><h1>视频生成</h1><span class="sp"></span><a class="btn" href="${escape(hideArchived?base:base+'/projects')}">${hideArchived?'回管理台':'回项目'}</a></div>`;
  const tabs=visible&&!manual?seg([{label:'视频',on:tab==='video',href:workbenchHref(base,name,{ep:data.episode?.number})},
   {label:'生成任务',on:tab==='jobs',href:workbenchHref(base,name,{w:'jobs'})}],'视频生成'):'';
  const main=!visible||data.error?`<p class="wnote" role="alert">${escape(data.error??'当前没有可读取的视频项目')}</p>`:!data.project?noProject(base,name,data.overviewVideos):manual?manualResult(data):tab==='jobs'?jobsTab(data):videoTab(data);

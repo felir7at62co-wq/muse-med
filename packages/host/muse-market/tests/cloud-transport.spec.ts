@@ -14,7 +14,9 @@ import MuseMarketCloud from '../src/cloud.ts'
 import type { MuseMarketCloudConfig } from '../src/cloud.ts'
 import type { MarketReleaseId } from '../src/types.ts'
 import { createMarketPackage, marketDigest, readMarketPackage } from '../src/package.ts'
-import { parseMarketLegacyResourceId } from '../src/legacy.ts'
+import { parseMarketLegacyCatalog, parseMarketLegacyResourceId, type MarketLegacyResourceId } from '../src/legacy.ts'
+import { MarketLegacyInstallations } from '../src/legacy-installations.ts'
+import { createLegacySkillPackage } from '../src/legacy-skill.ts'
 import { parseMarketPublication, parseMarketPublicationId, parseMarketPublisherId, parseMarketUploadRequestId } from '../src/cloud-protocol.ts'
 import { MarketError } from '../src/format.ts'
 import { MuseMarketLocal } from '../src/local.ts'
@@ -528,9 +530,49 @@ it.each(['malformed', 'directory'] as const)('keeps public original resources vi
   expect(await f.cloud.legacyCatalog('Original')).toEqual(catalog)
 })
 
-it('rejects invalid original-resource selectors before any public request', async () => {
-  const f = await fixture()
+it('disables original requests while preserving published results, installations and activation defaults', async () => {
+  const f = await fixture({ legacyCatalogEnabled: false })
+  const storage = f.ctx.museMarket.publicationStorage(), local = new MuseMarketLocal(storage)
+  const original = originalSkillArchive(), entries = [originalCatalogEntry(original)]
+  const resource = parseMarketLegacyCatalog({ schemaVersion: 1, entries }, '', limits, 100)[0]!
+  const installation = await local.install(createLegacySkillPackage(resource, original, limits))
+  const links = new MarketLegacyInstallations(storage)
+  await links.remember(resource, installation.release.id)
+  await local.initializeActivation()
+  const defaults = await local.setDefault({ skillName: resource.name, expected: null, target: installation.release.id })
+
+  expect(await f.cloud.legacyCatalog('')).toEqual([])
+  expect(await f.cloud.legacyCatalog('Original')).toEqual([])
+  await expect(f.cloud.installLegacy(resource.id, resource.sha256)).rejects.toMatchObject({
+    code: 'muse-market/cloud-failed', details: { code: 'legacy-catalog-disabled', status: 410 },
+  })
+  expect(f.requests).toEqual([])
+  expect(await f.cloud.catalog('', false)).toEqual([publication])
+  expect(f.requests.map(request => request.path)).toEqual(['/api/market/v1/catalog?q=&mine=false'])
+  expect(await f.ctx.museMarket.installed()).toEqual([installation])
+  expect(await links.resolve([resource])).toEqual([{ ...resource, installationId: installation.release.id }])
+  expect(await local.defaults()).toEqual(defaults)
+})
+
+it.each(['omitted', 'true'] as const)('reports original catalog HTTP failures with legacyCatalogEnabled=%s', async (mode) => {
+  const f = await fixture(mode === 'omitted' ? {} : { legacyCatalogEnabled: true })
+  const entry = originalCatalogEntry(originalSkillArchive())
+  for (const [status, code] of [[404, 'not-found'], [503, 'cloud-unavailable']] as const) {
+    f.route((_req, res) => { json(res, {}, status) })
+    await expect(f.cloud.legacyCatalog('')).rejects.toMatchObject({ details: { code, status } })
+    await expect(f.cloud.installLegacy(parseMarketLegacyResourceId(entry.id), entry.sha256))
+      .rejects.toMatchObject({ details: { code, status } })
+  }
+  expect(f.requests).toHaveLength(4)
+  expect(f.requests.every(request => request.path === '/market/catalog.json')).toBe(true)
+  expect(await f.ctx.museMarket.installed()).toEqual([])
+})
+
+it.each([true, false])('rejects invalid original selectors before HTTP with legacyCatalogEnabled=%s', async (legacyCatalogEnabled) => {
+  const f = await fixture({ legacyCatalogEnabled })
   await expect(f.cloud.legacyCatalog('x'.repeat(201))).rejects.toMatchObject({ details: { code: 'invalid-query', status: 400 } })
+  await expect(f.cloud.installLegacy(brandString<MarketLegacyResourceId>('invalid'), 'a'.repeat(64)))
+    .rejects.toMatchObject({ details: { code: 'invalid-legacy-resource', status: 400 } })
   await expect(f.cloud.installLegacy(parseMarketLegacyResourceId('muse/skills/fixture-skill'), 'bad'))
     .rejects.toMatchObject({ details: { code: 'invalid-digest', status: 400 } })
   expect(f.requests).toEqual([])

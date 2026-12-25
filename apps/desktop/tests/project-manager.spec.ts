@@ -1,3 +1,4 @@
+/** Desktop profile initialization, upgrades, recovery and locking. */
 import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import * as fs from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -5,8 +6,10 @@ import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { resolveDesktopPaths } from '../src/paths.ts'
 import { DesktopProjectManager } from '../src/project-manager.ts'
-import { readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
-import { runtimeFixture } from './runtime-fixture.ts'
+import { DESKTOP_PROFILE_BUNDLES } from '../src/desktop-profile-upgrade.ts'
+import { DESKTOP_ARCHIVED_UI_PACKAGES } from '../src/core-package-set.ts'
+import { boot, loadProfileDirectory, readProfilePlugins } from '@deepseek-ai/dsh-app-boot'
+import { runtimeFixture, writePackage } from './runtime-fixture.ts'
 
 const roots: string[] = []
 vi.mock('node:fs', async original => ({ ...await original<typeof import('node:fs')>() }))
@@ -208,6 +211,79 @@ describe('desktop external plugin profile', () => {
     await expect(manager.applyRelease()).resolves.toBeUndefined()
     expect(plugins(manager)).toEqual([])
     expect(JSON.parse(readFileSync(join(manager.paths.profile, 'package.json'), 'utf8'))).toMatchObject({ dependencies: {} })
+  })
+
+  it('loads fresh and upgraded profiles without archived packages and starts a user plugin with a reused row id', async () => {
+    const { manager } = setup()
+    const profile = manager.paths.profile, modules = join(manager.runtime.dsh, 'node_modules')
+    const load = () => loadProfileDirectory('muse-med', profile, join(modules, '@deepseek-ai/dsh/package.json'))
+    const bundle = { dsh: { bundle: { patch: './bundle.yml' } } }
+    for (const name of DESKTOP_PROFILE_BUNDLES) {
+      expect(DESKTOP_ARCHIVED_UI_PACKAGES).not.toContain(name)
+      writeFileSync(join(writePackage(modules, name, bundle), 'bundle.yml'), '[]\n')
+    }
+    await manager.applyRelease()
+    expect(load().skippedBundles).toEqual([])
+    expect(load().layers.map(layer => layer.packageName)).toEqual(DESKTOP_PROFILE_BUNDLES)
+
+    seedPlugin(manager)
+    const plugin = writePackage(join(profile, 'node_modules'), 'plugin', bundle,
+      'export function apply(ctx, config) { ctx.provide("desktopFixture", config) }\n')
+    writeFileSync(join(plugin, 'bundle.yml'), '- insert: [{ id: bot, name: plugin }]\n')
+    const patch = '- id: bot\n  config: { preference: retained }\n'
+    writeFileSync(join(profile, 'cordis.patch.yml'), patch)
+    const manifest = join(profile, 'package.json')
+    const current = readFileSync(manifest, 'utf8')
+    const previous = ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot']
+    const old = JSON.parse(current) as { dsh: { profile: { bundles: string[] } } }
+    old.dsh.profile.bundles.splice(DESKTOP_PROFILE_BUNDLES.length, 0, ...previous)
+    writeFileSync(manifest, JSON.stringify(old))
+    expect(load().skippedBundles.map(item => item.packageName)).toEqual(previous)
+
+    await manager.applyRelease()
+    const upgraded = load()
+    expect(upgraded.skippedBundles).toEqual([])
+    expect(upgraded.layers.map(layer => layer.packageName)).toEqual([...DESKTOP_PROFILE_BUNDLES, 'plugin'])
+    expect(JSON.parse(readFileSync(manifest, 'utf8'))).toEqual(JSON.parse(current))
+    const base = join(profile, 'cordis.yml')
+    writeFileSync(base, '[]\n')
+    const ctx = await boot('muse-med', base, [...upgraded.layers.flatMap(layer => layer.patches), ...upgraded.patches])
+    try { expect(ctx.get('desktopFixture')).toEqual({ preference: 'retained' }) }
+    finally { await ctx.fiber.dispose() }
+
+    await manager.applyRelease()
+    expect(readFileSync(join(profile, 'cordis.patch.yml'), 'utf8')).toBe(patch)
+    expect(readdirSync(profile).filter(file => file.endsWith('.bak'))).toHaveLength(1)
+    await manager.disableAllPlugins()
+    expect(load().layers.map(layer => layer.packageName)).toEqual(DESKTOP_PROFILE_BUNDLES)
+    expect(load().skippedBundles).toEqual([])
+    expect(plugins(manager)).toEqual([{ name: 'plugin', version: '1.0.0', enabled: false }])
+  })
+
+  it('keeps a user-installed card package on disk and inactive beside a selected independent plugin', async () => {
+    const { manager } = setup()
+    const profile = manager.paths.profile
+    await manager.applyRelease()
+    seedPlugin(manager)
+    const card = writePackage(join(profile, 'node_modules'), 'deep-view', { dsh: { bundle: { patch: './bundle.yml' } } })
+    const content = '- insert: [{ id: deep-view, name: deep-view }]\n'
+    writeFileSync(join(card, 'bundle.yml'), content)
+    const path = join(profile, 'package.json')
+    const manifest = JSON.parse(readFileSync(path, 'utf8')) as { dependencies: Record<string, string>; dsh: { profile: { bundles: string[] } } }
+    manifest.dependencies['deep-view'] = 'file:../cards.tgz'
+    manifest.dsh.profile.bundles.push('deep-view')
+    writeFileSync(path, JSON.stringify(manifest))
+    const session = Buffer.from('fixture conversation bytes')
+    writeFileSync(join(profile, 'session.v4.jsonl.zstd'), session)
+    await manager.applyRelease()
+    await manager.applyRelease()
+    expect(plugins(manager)).toEqual([
+      { name: 'plugin', version: '1.0.0', enabled: true },
+      { name: 'deep-view', version: '1.0.0', enabled: false },
+    ])
+    expect(readFileSync(join(card, 'bundle.yml'), 'utf8')).toBe(content)
+    expect(readFileSync(join(profile, 'session.v4.jsonl.zstd'))).toEqual(session)
+    expect(readFileSync(path, 'utf8')).toContain('file:../cards.tgz')
   })
 
   it.skipIf(process.platform !== 'win32')('reuses the profile when the launch path changes only Windows letter casing', async () => {

@@ -1,7 +1,7 @@
 // Builds the shot card into dist/shot-card.js and dist/shot-card.css. Run with Node 24:
 //   node build.mjs [--esbuild <path to the esbuild package>] [--out <folder>]
-// The product ships the result from apps/desktop-host/muse-cut-card (`--out ../../../apps/desktop-host/muse-cut-card`); the default
-// folder is ./dist, which git ignores. The card is Muse's own code: no third-party module goes into it.
+// Standalone editors use --out or the ignored ./dist directory. Desktop excludes the card bundles.
+// The card uses only Muse code.
 import { createRequire } from 'node:module'
 import { copyFileSync, mkdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'

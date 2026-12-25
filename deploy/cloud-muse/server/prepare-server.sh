@@ -109,7 +109,7 @@ fi
 if ! done_stage build-plugins; then
   [ ! -e "$ARCHIVES" ] || [ -z "$(ls -A "$ARCHIVES")" ] || die "$ARCHIVES is not empty"
   mkdir -p "$ARCHIVES"; cd "$RELEASE"
-  say "community plugins"; "${NICE[@]}" "${BUILD_ENV[@]}" pnpm --dir third_party/plugins/toolchain run build --out "$ARCHIVES" > "$OPS/logs/plugins.log" 2>&1 || { tail -30 "$OPS/logs/plugins.log"; die "plugin build failed"; }
+  say "community plugins"; "${NICE[@]}" "${BUILD_ENV[@]}" pnpm --dir third_party/plugins/toolchain run build --target cloud-bot --out "$ARCHIVES" > "$OPS/logs/plugins.log" 2>&1 || { tail -30 "$OPS/logs/plugins.log"; die "plugin build failed"; }
   say "download tools";    "${NICE[@]}" "${BUILD_ENV[@]}" node third_party/plugins/build-downloads.mjs --out "$ARCHIVES" > "$OPS/logs/downloads.log" 2>&1 || { tail -30 "$OPS/logs/downloads.log"; die "download tool build failed"; }
   ls -la "$ARCHIVES"
   mark build-plugins

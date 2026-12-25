@@ -1,4 +1,4 @@
-/** Shared resource cards, details and publication filters for Desktop and the website. */
+/** Resource cards, details and publication filters for the optional Skill market panel. */
 import type { Dispatch, ReactNode, SetStateAction } from 'react'
 import { Button, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MarketPublication, MarketTranslate } from './market-actions.ts'
@@ -9,11 +9,10 @@ import css from './MarketSection.module.css'
 import mascotUrl from './assets/muse-purple-spider.png'
 
 /** Render the shared discovery viewport and market header.
- * @param props - Carrier, card pagination, localized header content and page body.
+ * @param props - Card pagination, localized header content and page body.
  * @returns The market scroll viewport with consistent branding and automatic pagination.
  */
-export function MarketLayout({ carrier, total, setShownCount, t, navigation, actions, children }: {
-  readonly carrier: 'desktop' | 'web'
+export function MarketLayout({ total, setShownCount, t, navigation, actions, children }: {
   readonly total: number
   readonly setShownCount: Dispatch<SetStateAction<number>>
   readonly t: MarketTranslate
@@ -21,7 +20,7 @@ export function MarketLayout({ carrier, total, setShownCount, t, navigation, act
   readonly actions: ReactNode
   readonly children: ReactNode
 }): ReactNode {
-  return <div className={css.page} data-muse-skill-market data-market-carrier={carrier === 'web' ? 'web' : undefined}
+  return <div className={css.page} data-muse-skill-market
     onScroll={({ currentTarget }) => {
       const { scrollHeight, scrollTop, clientHeight } = currentTarget
       setShownCount(count => nextMarketListingCount({ scrollHeight, scrollTop, clientHeight }, count, total))
@@ -62,9 +61,9 @@ function ResourceActions({ actions }: { readonly actions: readonly MarketResourc
     variant={action.variant ?? 'ghost'} disabled={action.disabled ?? false} onClick={action.onSelect}>{action.label}</Button>)}</div>
 }
 
-/** Render one role card with carrier-owned actions.
+/** Render one role card with actions supplied by its panel.
  * @param props - Shared metadata, source identity, publisher and localized action labels.
- * @returns A resource card with the same portrait and framing in both clients.
+ * @returns A resource card with the selected portrait and its framing.
  */
 export function MarketResourceCard({ metadata, publisher, source, status, note, command, actions, t }: {
   readonly metadata: MarketSkillArtworkMetadata & { readonly version: string }
@@ -89,7 +88,7 @@ export function MarketResourceCard({ metadata, publisher, source, status, note, 
   </article>
 }
 
-/** Render publication facts and explicit carrier-specific actions in the shared dialog.
+/** Render publication facts and the selected resource’s actions in the shared dialog.
  * @param props - Selected metadata, close/navigation callbacks and localized labels.
  * @returns A closed dialog or the selected resource without inferring installation state.
  */
@@ -127,7 +126,7 @@ export function MarketResourceDetails({ detail, actions, onClose, onFindSkill, t
 /** Selected publication lifecycle status, or every visible status. */
 export type MarketPublicationFilterValue = MarketPublication['status'] | ''
 
-/** Render the same publication-status filters for every market carrier.
+/** Render publication status filters.
  * @param props - Current status, explicit selection callback and localized labels.
  * @returns A single-choice group without fetching or changing publications.
  */

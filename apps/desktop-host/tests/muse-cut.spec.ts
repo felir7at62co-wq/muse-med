@@ -1,4 +1,5 @@
 /** The edit card's routes and tools, with the connection and the sessions replaced by small stand-ins. */
+import fs from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -122,6 +123,69 @@ it('keeps native cut tools without registering any editor route when disabled', 
   const { tools, routes } = await mounted({ cardEnabled: false }, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
   expect(routes.size).toBe(0)
+})
+
+it('keeps only native cut tools when standalone Office has no bundled editor and rejects a forced editor', async (context) => {
+  vi.stubEnv('MUSE_CUT_CARD_DIR', undefined)
+  context.onTestFinished(() => { vi.unstubAllEnvs() })
+  // Simulate the published package without moving the standalone assets in this checkout.
+  const script = join(import.meta.dirname, '..', 'muse-cut-card', 'shot-card.js')
+  const stat = fs.statSync
+  const missing = Object.assign(new Error('missing card bundle'), { code: 'ENOENT' })
+  const probe = vi.spyOn(fs, 'statSync').mockImplementation((path, options) => {
+    if (path === script) throw missing
+    return stat(path, options)
+  })
+  context.onTestFinished(() => { probe.mockRestore() })
+  const { tools, routes, dispose } = await mounted(MuseCut.Config({}), undefined)
+  context.onTestFinished(dispose)
+  expect(probe).toHaveBeenCalledWith(script)
+  expect([...tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
+  expect(routes.size).toBe(0)
+  const forced = mounted({ cardEnabled: true }, undefined)
+  await expect(forced).rejects.toMatchObject({ name: 'HarnessError', code: 'MUSE_CUT_CARD_UNAVAILABLE', cause: missing })
+  await expect(forced).rejects.toThrow('shot-card.js')
+})
+
+it('loads a standalone pair from the environment or a higher priority directory without requiring legacy files', async (context) => {
+  const { root, card } = await workspace()
+  context.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  context.onTestFinished(() => { vi.unstubAllEnvs() })
+  await rm(join(card, 'edit-card.js'))
+  vi.stubEnv('MUSE_CUT_CARD_DIR', card)
+  const fromEnv = await mounted({}, undefined)
+  context.onTestFinished(fromEnv.dispose)
+  expect(fromEnv.tools.has('muse_cut_card')).toBe(true)
+  const asset = fromEnv.routes.get('/api/muse-cut/asset') as Handler
+  expect(await (await asset(get('/api/muse-cut/asset?name=shot-card.css'))).text()).toBe('.card{}')
+  vi.stubEnv('MUSE_CUT_CARD_DIR', join(root, 'missing'))
+  const override = await mounted({ cardDirectory: card, cardEnabled: true }, undefined)
+  context.onTestFinished(override.dispose)
+  expect(override.tools.has('muse_cut_card')).toBe(true)
+  expect(override.routes.has('/api/muse-cut/asset')).toBe(true)
+})
+
+it('rejects an incomplete configured editor unless explicitly disabled', async (context) => {
+  const { root, card } = await workspace()
+  context.onTestFinished(() => rm(root, { recursive: true, force: true }))
+  context.onTestFinished(() => { vi.unstubAllEnvs() })
+  const style = join(card, 'shot-card.css')
+  await rm(style)
+  const expectMissingStyle = async (load: ReturnType<typeof mounted>) => {
+    await expect(load).rejects.toMatchObject({ name: 'HarnessError', code: 'MUSE_CUT_CARD_UNAVAILABLE' })
+    await expect(load).rejects.toThrow('shot-card.css')
+  }
+  await expectMissingStyle(mounted({ cardDirectory: card }, undefined))
+  await writeFile(style, '')
+  await expectMissingStyle(mounted({ cardDirectory: card, cardEnabled: true }, undefined))
+  await rm(style)
+  await mkdir(style)
+  vi.stubEnv('MUSE_CUT_CARD_DIR', card)
+  await expectMissingStyle(mounted({}, undefined))
+  const disabled = await mounted({ cardEnabled: false }, undefined)
+  context.onTestFinished(disabled.dispose)
+  expect([...disabled.tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
+  expect(disabled.routes.size).toBe(0)
 })
 
 it.each([{}, { cardEnabled: true }])('registers the editor, native tools and routes with %j', async (config) => {

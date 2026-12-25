@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/jubian-atomic-write/guide.md
+/:
+  en: 96d83a57e9196836
+  zh: c187fd903552ad0b
+/jubian-checkpoint-recovery-uses-the-host-file-helper:
+  en: ce8a0b5e1040bdbe
+  zh: 67e76839bc077029
+/jubian-checkpoint-recovery-uses-the-host-file-helper/change:
+  en: cb444b59798e9ac8
+  zh: 8147ecc1a5bd71b1
+/jubian-checkpoint-recovery-uses-the-host-file-helper/migration:
+  en: 9f63e17c32b6104b
+  zh: ca869e47eee8ec7b

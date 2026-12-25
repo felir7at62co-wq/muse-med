@@ -1,6 +1,6 @@
-/** MCP resource ownership in the shipped Desktop composition. */
+/** Shared MCP resource ownership and independent Bot profile composition. */
 
-import { mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync, cpSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, realpathSync, rmSync, readFileSync, writeFileSync, cpSync } from 'node:fs'
 import { c } from 'tar'
 import { prepareDevelopmentProject } from '../scripts/development-project.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
@@ -9,13 +9,17 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, it } from 'vitest'
 import { composeEntries, loadOverlayPatches, loadProfileDirectory } from '@deepseek-ai/dsh-app-boot'
+import { archiveDesktopUi, desktopProductPatches } from '../../desktop-host/src/index.ts'
+import { DESKTOP_PROFILE_BUNDLES } from '../src/desktop-profile-upgrade.ts'
 import { createPluginProfile } from '../src/project-manager.ts'
 
-it('retains shared resources and one drama budget namespace after the Desktop host overlay', () => {
+it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one drama budget namespace for %s', (composition) => {
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-profile-mcp-'))
   try {
+    const cloud = composition === 'cloud-bot'
+    const botBundles = ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot']
     const profileDir = join(home, 'profiles', 'desktop')
-    createPluginProfile(profileDir)
+    if (!cloud) createPluginProfile(profileDir)
     const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url))
     const sourceRoot = join(repositoryRoot, 'third_party', 'plugins')
     const pins = JSON.parse(readFileSync(join(sourceRoot, 'sources.json'), 'utf8')) as Record<string, { version: string; desktop?: boolean }>
@@ -23,16 +27,18 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     const artifacts = join(home, 'artifacts')
     mkdirSync(artifacts)
     for (const [directory, pin] of Object.entries({ ...pins, ...JSON.parse(readFileSync(join(sourceRoot, 'owned-downloads.json'), 'utf8')) as Record<string, { version: string; desktop?: boolean }> })) {
-      if (pin.desktop === false) continue
+      if (pin.desktop === false && !(cloud && ['deep-view', 'dsh-visualize', 'ds-bot'].includes(directory))) continue
       const source = join(sourceRoot, directory)
-      const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')) as { name: string; version: string; main: string; dependencies?: unknown; engines?: Record<string, string>; dsh?: { bundle?: { patch: string } } }
+      const manifest = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')) as { name: string; version: string; main: string; dependencies?: Record<string, string>; engines?: Record<string, string>; dsh?: { bundle?: { patch: string } } }
       const fixture = join(home, directory)
       const pkg = join(fixture, 'package')
       mkdirSync(join(pkg, 'lib'), { recursive: true })
       // The plugin build admits the reviewed Host release, including through a pinned `engines.dsh` range.
-      writeFileSync(join(pkg, 'package.json'), JSON.stringify({ ...manifest, main: 'lib/index.js', dependencies: {}, peerDependencies: { '@deepseek-ai/dsh': version },
+      const dependencies = directory === 'ds-bot' ? { 'deep-view': manifest.dependencies?.['deep-view'] } : {}
+      writeFileSync(join(pkg, 'package.json'), JSON.stringify({ ...manifest, main: 'lib/index.js', dependencies, peerDependencies: { '@deepseek-ai/dsh': version },
         ...manifest.engines?.dsh === undefined ? {} : { engines: { ...manifest.engines, dsh: version } } }))
       writeFileSync(join(pkg, 'lib/index.js'), '')
+      if (directory === 'ds-bot') writeFileSync(join(pkg, 'client.js'), 'export {}')
       writeFileSync(join(pkg, 'SOURCE.json'), JSON.stringify({ hostVersion: version }))
       const patch = manifest.dsh?.bundle?.patch
       if (patch) {
@@ -48,9 +54,9 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
     writeFileSync(join(host, 'lib/index.js'), '')
     const defaults = loadOverlayPatches('muse-med', join(repositoryRoot, 'apps/desktop-host/config/defaults.cordis.patch.yml'))
     writeFileSync(join(host, 'cordis.patch.yml'), JSON.stringify(defaults.filter(patch => patch.id === 'permission'
-      || patch.insert?.some(row => row.id === 'drama-settings'))))
+      || patch.insert?.some(row => row.id === 'drama-settings' || row.id === 'ui-session-video'))))
     const project = prepareDevelopmentProject({
-      repositoryRoot, communityArtifactsDir: artifacts, projectDir: join(home, 'project'),
+      composition, repositoryRoot, communityArtifactsDir: artifacts, projectDir: join(home, 'project'),
       cliDir: join(repositoryRoot, 'apps/cli'), hostDir: host,
       dependencyDir: join(repositoryRoot, 'node_modules/.pnpm/node_modules'),
       release: { schemaVersion: 1, version, hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION, nodeVersion: process.versions.node, pnpmVersion: '11.7.0' },
@@ -59,24 +65,51 @@ it('retains shared resources and one drama budget namespace after the Desktop ho
       target: 'mac-x64',
     })
     const installAnchor = join(project, 'package.json')
-    const profile = loadProfileDirectory('muse-med', profileDir, installAnchor)
-    // The running Host applies its own overlay above the bundle and user layers
-    // (the product row set below lives there), so composing the profile without
-    // it tests a tree no Desktop launch ever mounts.
+    if (cloud) {
+      // A copied owner layer must still precede the cloud product overlay.
+      writeFileSync(join(project, 'cordis.patch.yml'), JSON.stringify([
+        { id: 'dsh-visualize', disabled: false }, { id: 'dsh-visualize-bridge', disabled: false },
+      ]))
+    }
+    const source = loadProfileDirectory('muse-med', cloud ? project : profileDir, installAnchor)
+    const { profile, patches } = cloud ? { profile: source, patches: [] } : archiveDesktopUi(source, [], {})
     const overlay = fileURLToPath(new URL('../../desktop-host/config/desktop.cordis.patch.yml', import.meta.url))
     expect(profile.skippedBundles).toEqual([])
-    expect(profile.layers.map(layer => layer.packageName)).toEqual(expect.arrayContaining(['deep-view', '@nagi-ovo/dsh-visualize']))
+    expect(profile.layers.map(layer => layer.packageName)).toEqual([...DESKTOP_PROFILE_BUNDLES, ...(cloud ? botBundles : [])])
+    const modules = join(project, 'node_modules')
+    if (cloud) {
+      // The carry-live step replaces real directories, never links into a release or toolchain.
+      for (const name of botBundles) expect(lstatSync(join(modules, name)).isDirectory(), name).toBe(true)
+      expect(lstatSync(join(modules, 'ds-bot/client.js')).isFile()).toBe(true)
+      expect(realpathSync(join(modules, 'ds-bot/node_modules/deep-view'))).toBe(realpathSync(join(modules, 'deep-view')))
+      expect(existsSync(join(modules, '@deepseek-ai/dsh-client-ui-session-video/package.json'))).toBe(true)
+    } else {
+      for (const name of [...botBundles, '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-client-ui-muse-market']) {
+        expect(existsSync(join(modules, name)), name).toBe(false)
+      }
+    }
     const warnings: string[] = []
     const rows = composeEntries([
       ...profile.layers.map(layer => layer.patches),
       profile.patches,
-      loadOverlayPatches('muse-med', overlay),
+      cloud ? loadOverlayPatches('muse-med', overlay) : desktopProductPatches(),
+      patches,
     ], message => warnings.push(message))
 
-    expect(rows.filter(row => row.id === 'deep-view')).toEqual([{ id: 'deep-view', name: 'deep-view' }])
-    // The generative-card tool stays installed but is archived: neither of its rows is mounted.
-    expect(rows.filter(row => row.id === 'dsh-visualize')).toEqual([{ id: 'dsh-visualize', name: '@nagi-ovo/dsh-visualize', disabled: true }])
-    expect(rows.find(row => row.id === 'dsh-visualize-bridge')).toMatchObject({ disabled: true })
+    if (cloud) {
+      expect(rows.filter(row => row.id === 'bot')).toEqual([expect.objectContaining({ name: 'ds-bot' })])
+      expect(rows.find(row => row.id === 'bot')?.disabled).not.toBe(true)
+      expect(rows.find(row => row.id === 'deep-view')).toMatchObject({ name: 'deep-view' })
+      expect(rows.find(row => row.id === 'dsh-visualize')).toMatchObject({ name: '@nagi-ovo/dsh-visualize', disabled: true })
+      expect(rows.find(row => row.id === 'dsh-visualize-bridge')).toMatchObject({ name: '@nagi-ovo/dsh-visualize/bridge', disabled: true })
+      expect(rows.find(row => row.id === 'ui-session-video')).toMatchObject({ disabled: true, config: { pixelsPerSecond: 48 } })
+    } else {
+      for (const id of ['bot', 'deep-view', 'dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
+        expect(rows.find(row => row.id === id), id).toBeUndefined()
+      }
+    }
+    expect(rows.find(row => row.id === 'ui-settings-general')).toMatchObject({ disabled: false })
+    expect(rows.find(row => row.id === 'session-video')).toMatchObject({ name: '@deepseek-ai/dsh-session-video' })
     for (const id of ['agent-notes', 'ui-settings-agent-notes']) {
       expect(rows.find(row => row.id === id), id).toMatchObject({ disabled: true })
     }

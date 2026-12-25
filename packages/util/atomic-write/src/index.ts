@@ -28,10 +28,12 @@ function isTransientWindowsRenameError(error: unknown): boolean {
 }
 
 /**
- * Replace a target with a staged sibling after bounded retries for transient Windows interference.
- * @param temp - The staged file, owned by the caller until the rename succeeds.
+ * Atomically rename an existing entry, retrying transient Windows interference for a bounded interval.
+ * The caller owns staging, locking and flushing. A failed attempt never triggers source cleanup here.
+ * @param temp - The source path, owned by the caller until the rename succeeds.
  * @param filename - The destination on the same filesystem.
- * @param beforeAttempt - Optional path validation to repeat immediately before each attempt.
+ * @param beforeAttempt - If supplied, validate before each attempt. Rejection stops all further attempts.
+ * @throws The validation error or the final filesystem error if the rename cannot complete.
  */
 export async function renameAtomicTemp(temp: string, filename: string, beforeAttempt?: () => Promise<void>): Promise<void> {
   let delay = WINDOWS_RENAME_RETRY_INITIAL_MS

@@ -110,7 +110,7 @@ function flowLine({carded,flow,base,name}){
 
 /**
  * The tab below the drama's head.
- * @param {{base:string,name:string,shelf:object[],view:ReturnType<typeof assetView>,uses:Map<string,{episode:number,shot:string,index:number}[]>|null,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>,
+ * @param {{base:string,hideArchived?:boolean,name:string,shelf:object[],view:ReturnType<typeof assetView>,uses:Map<string,{episode:number,shot:string,index:number}[]>|null,thumbs:Map<string,{url:string}>,fulls:Map<string,{url:string}>,
  * pick?:{csrf:string,back:string,inLibrary:Set<string>}|null,notice?:{text:string,bad:boolean}|null,flow?:{episodes:number|null,read:{done:number,of:number}|null}|null,list?:boolean,
  * gen?:{choices:{ref:string,name:string}[]}|null}} data The assets and what the address shows, the shots
  * using each (null when unknown), signed pictures; with `pick`, a version can be put into the asset library, and `notice`
@@ -118,7 +118,7 @@ function flowLine({carded,flow,base,name}){
  * and `gen` provides the reference pictures to choose from beside the open asset's settings.
  * @returns {string} HTML; its region `cards` re-reads itself when an asset card changes.
  */
-export function projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,pick=null,notice=null,flow=null,list:rows=false,gen=null}){
+export function projectAssetsPage({base,hideArchived=false,name,shelf,view,uses,thumbs,fulls,pick=null,notice=null,flow=null,list:rows=false,gen=null}){
  const {kind,list,item,version,opened}=view;
  const count=id=>shelf.filter(entry=>entry.kind===id).length;
  const mode=rows?{l:'1'}:{};
@@ -137,7 +137,7 @@ export function projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,pick=n
 <div class="pa-tool">${flowLine({carded,flow,base,name})}</div>
 ${notice?.text?`<p class="note" role="status"${notice.bad?' style="color:var(--danger)"':''}>${escape(notice.text)}</p>`:''}
 <div class="pa-grid">
-${item?panel({base,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}):'<section class="pa-panel" data-key="panel"><h2>资产生成</h2><p class="note">选择一张资产卡开始</p></section>'}
+${item?panel({base,hideArchived,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}):'<section class="pa-panel" data-key="panel"><h2>资产生成</h2><p class="note">选择一张资产卡开始</p></section>'}
 <div class="pa-divider" data-key="asset-divider" data-live-keep><input type="range" min="0" max="1" value="0" aria-label="调整项目资产栏宽度" aria-controls="pa-gallery"></div>
 <section class="pa-shelf" id="pa-gallery" data-key="gallery" aria-labelledby="pa-gallery-title">
 <h2 id="pa-gallery-title">项目资产</h2><div class="pa-shelf-controls">${kinds}${swap}</div>
@@ -145,7 +145,7 @@ ${list.length?(rows?`<div class="pa-rows">${lines}</div>`:`<div class="pa-cards"
 </div></div></div>`;
 }
 
-function panel({base,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}){
+function panel({base,hideArchived,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}){
  const word=SHELF_KINDS.find(([id])=>id===item.kind)?.[1]??'';
  const full=version?.ref?fulls.get(version.ref):null,big=version?.ref?full??thumbs.get(version.ref):null;
  const face=picture(big,emptyWord(version?.state==='done'?'none':version?.state??'none'));
@@ -153,7 +153,10 @@ function panel({base,name,kind,item,version,uses,thumbs,fulls,pick,gen,mode}){
  const why=version?.state==='failed'?`<p class="pa-why">× ${escape(version.reason??'没有说原因')}</p>`:'';
  const line=version&&version.state==='done'?`<div class="pa-line">${Number.isFinite(version.fen)?`<span>${fen(version.fen)}</span>`:''}${libraryForm(base,name,item,version,pick)}<span class="sp"></span>${version.n===item.picked?'<span class="pa-chip">在用</span>':''}</div>`:'';
  const used=uses?.get(item.name)??[];
- const places=used.length?`<div class="pa-label">用在</div><div class="pa-uses">${used.map(use=>`<a href="${escape(base+'/workbench?'+new URLSearchParams({p:name,ep:String(use.episode)})+'#'+use.shot)}">第 ${number(use.episode)} 集 ${number(use.index)} 镜</a>`).join('')}</div>`:'';
+ const places=used.length?`<div class="pa-label">用在</div><div class="pa-uses">${used.map(use=>{
+  const label=`第 ${number(use.episode)} 集 ${number(use.index)} 镜`;
+  return hideArchived?`<span>${label}</span>`:`<a href="${escape(base+'/workbench?'+new URLSearchParams({p:name,ep:String(use.episode)})+'#'+use.shot)}">${label}</a>`;
+ }).join('')}</div>`:'';
  return `<section class="pa-panel" data-key="panel" aria-labelledby="pa-studio-title"><h2 id="pa-studio-title">资产生成</h2><div class="pa-title"><b>${escape(item.name)}</b><span>${word}</span></div>
 ${full?`<a class="pa-big" href="${escape(full.url)}" target="_blank" rel="noopener noreferrer" aria-label="打开${escape(item.name)}原图">${face}</a>`:`<div class="pa-big">${face}</div>`}${versions}${why}${line}${places}${genForm({item,thumbs,gen})}</section>`;
 }
@@ -256,7 +259,7 @@ export const PROJECT_ASSETS_CSS=`.seg small{margin-left:5px;font-size:inherit;op
 .pa-pf{display:flex;justify-content:flex-end;margin-top:10px}
 .pa-go{display:flex;justify-content:flex-end;margin-top:auto}
 .pa-label{margin-top:4px;font-size:12px;color:var(--ink2)}
-.pa-uses{display:flex;flex-wrap:wrap;gap:6px}.pa-uses a{font-size:12px;line-height:22px;padding:0 10px;border-radius:999px;background:var(--hover);color:inherit;text-decoration:none}.pa-uses a:hover{background:var(--active)}
+.pa-uses{display:flex;flex-wrap:wrap;gap:6px}.pa-uses a,.pa-uses span{font-size:12px;line-height:22px;padding:0 10px;border-radius:999px;background:var(--hover);color:inherit;text-decoration:none}.pa-uses a:hover{background:var(--active)}
 @media (prefers-reduced-motion:reduce){.pa-fs.cur>i{animation:none}}
 @media (max-width:1100px){.pa-flow{flex-wrap:wrap;row-gap:6px}}
 @container (max-width:399px){

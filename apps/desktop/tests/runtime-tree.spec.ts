@@ -44,6 +44,57 @@ it('verifies a runtime after relocation without depending on build paths', async
   cpSync(join(root, 'dsh'), join(root, 'moved'), { recursive: true })
   expect(await verifyDesktopRuntime(join(root, 'moved'), '1.0.0')).toEqual(before)
 })
+it.each([
+  'node_modules/ds-bot/lib/client.js',
+  'node_modules/example/node_modules/@deepseek-ai/dsh-client-ui-session-video/lib/index.js',
+  'node_modules/@deepseek-ai/dsh-desktop-host/muse-cut-card/editor.js',
+])('rejects an intact reused runtime containing %s at package verification', async (path) => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  mkdirSync(join(dsh, path, '..'), { recursive: true })
+  writeFileSync(join(dsh, path), 'retained from a previous build')
+  writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name))
+  await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(`archived UI in ${path}`)
+})
+it.each([
+  ['node_modules/p/node_modules/view-alias', 'deep-view'],
+  ['node_modules/@example/wrapper/node_modules/@scope/chart', '@nagi-ovo/dsh-visualize'],
+  ['node_modules/@example/editor', 'muse-cut'],
+])('checks the package identity of unlisted runtime alias %s', async (directory, name) => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const path = `${directory}/package.json`
+  mkdirSync(join(dsh, directory), { recursive: true })
+  writeFileSync(join(dsh, path), JSON.stringify({ name, version: '1.0.0' }))
+  writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name))
+  await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(`archived UI in ${path}`)
+})
+it('accepts unrelated packages and ignores package examples outside installed package roots', async () => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const directory = join(dsh, 'node_modules/p/node_modules/@example/view-alias')
+  mkdirSync(join(directory, 'examples'), { recursive: true })
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: 'deep-view-next', version: '1.0.0' }))
+  writeFileSync(join(directory, 'examples/package.json'), JSON.stringify({ name: 'deep-view' }))
+  const sealed = writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name))
+  expect(await verifyDesktopRuntime(dsh, '1.0.0')).toEqual(sealed)
+})
+it('does not silently accept a malformed nested package manifest', async () => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const path = 'node_modules/outer/node_modules/view-alias/package.json'
+  mkdirSync(join(dsh, path, '..'), { recursive: true })
+  writeFileSync(join(dsh, path), 'invalid')
+  writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name))
+  await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(`invalid package manifest in ${path}`)
+})
+it.each(['missing', 'mismatched'])('still rejects a %s shared package manifest during inventory', async (state) => {
+  const dsh = join(fixture(), 'dsh')
+  const manifest = join(dsh, 'node_modules/@deepseek-ai/dsh-base/package.json')
+  if (state === 'missing') rmSync(manifest)
+  else writeFileSync(manifest, JSON.stringify({ name: '@deepseek-ai/dsh-base', version: '2.0.0' }))
+  await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(/shared package .*@deepseek-ai\/dsh-base/u)
+})
 it.each(['changed', 'same-size', 'extra', 'missing'])('checks %s runtime bytes only during build verification', async (operation) => {
   const dsh = join(fixture(), 'dsh')
   const before = readDesktopRuntime(dsh)

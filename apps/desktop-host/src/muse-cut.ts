@@ -12,6 +12,7 @@
  *
  * @module
  */
+import fs from 'node:fs'
 import { mkdir, readFile, realpath, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, extname, join, resolve } from 'node:path'
@@ -21,6 +22,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller'
 import type { ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
 import { draftDirectory } from '@deepseek-ai/dsh-drama-settings/draft-directory'
 import { dshCachePath } from '@deepseek-ai/dsh-home-paths'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-sandbox-policy'
 import type {} from '@deepseek-ai/dsh-session-persistence'
 import { SessionId } from '@deepseek-ai/dsh-session'
@@ -58,10 +60,13 @@ export interface Config {
   readonly watermarkFontFamily?: string
   /**
    * Folder holding the card bundles, `shot-card.js` and `shot-card.css` (and the earlier `edit-card.*`); `MUSE_CUT_CARD_DIR`, then
-   * `muse-cut-card` in the Desktop Host package.
+   * a separately built `muse-cut-card` directory next to `lib`. Desktop excludes these files and disables the card.
    */
   readonly cardDirectory?: string
-  /** Set to false to omit the editor tool and all its HTTP routes. Native export and version tools remain registered. */
+  /**
+   * Set to false to omit the editor tool and all its HTTP routes while retaining native export and version tools.
+   * By default the editor loads only when both shot-card files are available. True or an explicit directory requires both files.
+   */
   readonly cardEnabled?: boolean
   /**
    * Folder of the host where ffmpeg writes before a file is moved into the project; `muse-cut` in the harness cache folder when not
@@ -150,6 +155,29 @@ const ASSETS: Readonly<Record<string, string>> = {
   'edit-card.js': 'text/javascript; charset=utf-8', 'edit-card.css': 'text/css; charset=utf-8',
 }
 const NO_STORE = { 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' }
+
+/** Check the two files the chat loads before registering any effects. Legacy edit-card files are optional. */
+function shouldRegisterEditor(config: Config, directory: string): boolean {
+  if (config.cardEnabled === false) return false
+  const required = config.cardEnabled === true || config.cardDirectory !== undefined || process.env['MUSE_CUT_CARD_DIR'] !== undefined
+  for (const asset of ['shot-card.js', 'shot-card.css']) {
+    let cause: unknown
+    try {
+      const path = join(directory, asset)
+      const file = directory === '' ? undefined : fs.statSync(path)
+      if (file?.isFile() && file.size > 0) {
+        fs.accessSync(path, fs.constants.R_OK)
+        continue
+      }
+    } catch (error) {
+      cause = error
+    }
+    if (!required) return false
+    throw new HarnessError(`The Muse cut editor requires a readable, non-empty ${asset}. Set cardDirectory to the built card folder or disable cardEnabled.`,
+      'MUSE_CUT_CARD_UNAVAILABLE', { cause })
+  }
+  return true
+}
 
 /**
  * Whether an ffmpeg can burn subtitles: it needs the `ass` filter, which comes with libass.
@@ -408,10 +436,11 @@ export function draftResultOf(result: Awaited<ReturnType<typeof jianyingDraft.ge
  * Register the native cut tools and optional editor in a scope.
  * @param scope - Where the contributions go, and how the workspace of a session is found.
  * @param config - Media tools, fonts, the host's folder for ffmpeg, the time limits and the folder of the built card.
+ * @throws {HarnessError} If an explicitly requested editor is incomplete. No tools or routes are registered in that case.
  */
 export function registerCard(scope: CardScope, config: Config): void {
   const settings = resolveSettings(config)
-  const cardEnabled = config.cardEnabled !== false
+  const cardEnabled = shouldRegisterEditor(config, settings.cardDirectory)
   const library = new SoundLibrary(settings.catalogs)
   // Everything that runs ffmpeg stops when the plugin goes away, and the disposer waits until every process has exited.
   const stopped = new AbortController()

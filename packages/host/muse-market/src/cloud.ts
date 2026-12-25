@@ -38,6 +38,8 @@ export interface MuseMarketCloudConfig {
   readonly jsonResponseBytes: number
   /** Maximum entries accepted from either catalog without silently truncating a server reply. */
   readonly catalogLimit: number
+  /** Defaults to true. When false, original catalog searches return no results and installs fail locally. */
+  readonly legacyCatalogEnabled?: boolean
 }
 
 type CloudJsonPath = '/market/catalog.json' | '/api/muse.account' | '/api/market/v1/me' | '/api/market/v1/uploads'
@@ -190,6 +192,7 @@ export default class MuseMarketCloud extends TypertRemoteService {
     jsonRequestBytes: Schema.natural().min(1024).max(1024 * 1024).default(16_384),
     jsonResponseBytes: Schema.natural().min(1024).max(16 * 1024 * 1024).default(1024 * 1024),
     catalogLimit: Schema.natural().min(1).max(100).default(100),
+    legacyCatalogEnabled: Schema.boolean().default(true),
   })
   private readonly transport: AccountTransport
   private readonly limits: MarketLimits
@@ -246,6 +249,7 @@ export default class MuseMarketCloud extends TypertRemoteService {
   async legacyCatalog(query: string): Promise<MarketLegacyResource[]> {
     return await this.run(() => this.transport.anonymous(async (request) => {
       if (query.length > 200) throw new MarketCloudError('invalid-query', 400)
+      if (this.config.legacyCatalogEnabled === false) return []
       const resources = parseMarketLegacyCatalog(await request.json('/market/catalog.json'), query, this.limits, this.config.catalogLimit)
       try { return await this.legacyInstallations.resolve(resources) }
       catch (_error) {
@@ -268,6 +272,7 @@ export default class MuseMarketCloud extends TypertRemoteService {
     return await this.run(() => this.transport.anonymous(async (request) => {
       const selected = parseMarketLegacyResourceId(id)
       if (!/^[a-f0-9]{64}$/u.test(expectedSha256)) throw new MarketCloudError('invalid-digest', 400)
+      if (this.config.legacyCatalogEnabled === false) throw new MarketCloudError('legacy-catalog-disabled', 410)
       const catalog = parseMarketLegacyCatalog(await request.json('/market/catalog.json'), '', this.limits, this.config.catalogLimit)
       const resource = catalog.find(item => item.id === selected)
       if (resource === undefined) throw new MarketCloudError('not-found', 404)

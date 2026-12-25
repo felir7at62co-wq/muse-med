@@ -28,13 +28,15 @@ python3 verify.py
 
 `python3 storage.py` 将上游归档上限设为 20 GiB、单文件上限设为 512 MiB。脚本记录原值和回读值，不打印管理员凭据。脚本不启用转写。
 
-私有健康和鉴权检查通过后，审查当前站点文件的 SHA-256，只启用本服务的 include：
+私有健康和鉴权检查通过后，审查站点文件及其 SHA-256。站点文件须有且仅有一个专用的 HTTPS `server` 块，直接声明 `server_name muse.aigc-pipeline.cn`，只监听启用 SSL 的 443 端口。HTTP 跳转放在独立的块中。脚本在 `server_name` 后插入媒体 include，已有的媒体 include 保留在原位。
+
+站点文件中的媒体配置使用固定路径 `/etc/nginx/muse-media.locations.conf`。可省略 `--include`，显式指定时须使用同一绝对路径。脚本核对 Nginx 引用的文件并将其记入回执。若媒体文件路径不符、媒体 include 重复或位于目标块之外，脚本会在写入前停止。
 
 ```sh
 python3 nginx.py activate --expected-site-sha256 REVIEWED_SITE_SHA256
 ```
 
-脚本核对审查过的哈希，执行 `nginx -t` 校验候选，只重载 Nginx。候选无效时恢复原站点文件，不重载。`nginx.py withdraw` 只移除本服务的 include，保留站点的其他修改；它同样要求重新审查当前站点哈希。这两项操作都不重启账号服务或 DTK。
+脚本核对审查过的哈希，执行 `nginx -t`，通过后只重载 Nginx。若校验返回错误，脚本会恢复原站点文件，除非校验期间另有人修改了站点。发现并发修改时，重试前先复查。`nginx.py withdraw` 同样要求重新审查当前站点哈希，只移除媒体 include 指令。这两项操作都不重启账号服务或 DTK。
 
 ## 验证与回滚
 

@@ -57,16 +57,16 @@ server.listen(0,'127.0.0.1',()=>process.send({kind:'listening',port:server.addre
 
 test('shutdown failure still closes sockets and listeners and reports one owned completion',async()=>{
  const server=http.createServer((_req,res)=>res.end('fixture'));server.stopAdmission=()=>{};
- await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const signals=new EventEmitter();let calls=0,marketClosed=0,poolClosed=0,sweepStopped=0;
- const controller=installGatewayShutdown({accountServer:server,signals,asr:{close:async()=>{calls++;throw Error('private internal failure');}},market:{close:async()=>marketClosed++},modelKeyPool:{close:()=>poolClosed++},stopSweep:()=>sweepStopped++});
- const first=controller.close(),second=controller.close();assert.equal(first,second);await assert.rejects(first,/internal failure/);assert.equal(server.listening,false);assert.equal(calls,1);assert.equal(marketClosed,1);assert.equal(poolClosed,1);assert.equal(sweepStopped,1);assert.equal(signals.listenerCount('SIGTERM'),0);assert.equal(signals.listenerCount('SIGINT'),0);
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const signals=new EventEmitter();let calls=0,usageClosed=0,poolClosed=0,sweepStopped=0;
+ const controller=installGatewayShutdown({accountServer:server,signals,asr:{close:async()=>{calls++;throw Error('private internal failure');}},modelUsage:{close:async()=>usageClosed++},modelKeyPool:{close:()=>poolClosed++},stopSweep:()=>sweepStopped++});
+ const first=controller.close(),second=controller.close();assert.equal(first,second);await assert.rejects(first,/internal failure/);assert.equal(server.listening,false);assert.equal(calls,1);assert.equal(usageClosed,1);assert.equal(poolClosed,1);assert.equal(sweepStopped,1);assert.equal(signals.listenerCount('SIGTERM'),0);assert.equal(signals.listenerCount('SIGINT'),0);
 });
 
 test('a signal arms the deadline, which exits with status 1 while cleanup hangs',async()=>{
  const server=http.createServer();server.stopAdmission=()=>{};
  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
  const signals=new EventEmitter(),release=Promise.withResolvers(),exited=Promise.withResolvers(),keepAlive=setTimeout(()=>{},5000);let errors=0;
- const controller=installGatewayShutdown({accountServer:server,signals,times:{drainMs:0,deadlineMs:100},exit:code=>exited.resolve(code),onError:()=>errors++,market:{close:()=>release.promise}});
+ const controller=installGatewayShutdown({accountServer:server,signals,times:{drainMs:0,deadlineMs:100},exit:code=>exited.resolve(code),onError:()=>errors++,asr:{close:()=>release.promise}});
  try{
   signals.emit('SIGTERM');signals.emit('SIGINT');assert.equal(server.listening,false);
   assert.equal(await exited.promise,1);assert.equal(errors,0);

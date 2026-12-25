@@ -25,7 +25,7 @@ Browse publications, manage complete local Skill packages, prepare one source Sk
 <a id="use-this-package"></a>
 ## Use this package
 
-Mount this package in a named `dsh` profile with the local publication and activation services. Desktop supplies these rows and the optional cloud client. Sidebar navigation opens a global panel; Settings links to the same panel. All actions use generated local, activation and cloud Remotes. The interface provides Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese copy.
+This optional panel requires a custom Web profile with the local publication, activation and cloud Remote namespaces. [Muse Desktop](../../../docs/upgrade-guide/v0.2.2-rc.2/muse-skill-market-archive/guide.md) keeps installed packages and their activation records but disables the market UI and cloud publisher. In a Muse Web profile that explicitly enables the panel, open it through Settings. The global sidebar omits this entry. The interface provides Chinese, English, Japanese, Spanish, French, German, Russian and Portuguese copy.
 
 Selecting a ZIP imports it as a disabled local release. Preparing one source retains its complete resources and metadata. Installing a cloud version verifies its selected digest before importing. A separate confirmation selects a default with the previously observed archive SHA; a conflict refetches the current default and requires a new choice. Defaults apply to new chats and blank chats before their first task. Executed chats retain their recorded version; legacy executed chats do not acquire a market binding. Removing a retained release refuses without removing its row.
 
@@ -44,12 +44,6 @@ Discovery, local releases, publication details and creation previews share the s
 The market uses a dedicated header, three-column character cards and a separate creator view with source-Skill and ZIP modes. Source or metadata edits invalidate a prepared selection so upload cannot use an earlier preview. The first-visit guide explains discovery, import and explicit activation; closing it retains only the existing `dsh.muse-market.guide.v1` dismissal marker, and the header can reopen it.
 
 Creation opens a separate main panel with direct source-Skill and ZIP modes, while the creator center lists publications independently of local-source availability. ZIP preparation retains its original package and binds an unassigned character into a separate upload package. The prepared metadata and character remain identical in preview, export and upload. A successful upload returns to publication management. Character cards support pointer, keyboard and touch introductions, with an included fallback image for failed artwork loads.
-
-The [standalone browser entry](src/client/browser.tsx) shares resource cards, details, characters and publication filters with Desktop. Its explicit browser operations support public catalogs, ZIP preview, confirmed upload, moderation and verified file downloads. The browser never reports local installation or enables a default. Upload previews use the actual prepared archive, and retries keep its original bytes, account, team and request key. Private downloads retain the selected account and permission revision; either changing discards their result. Public downloads remain independent of internal navigation and account changes. Import and activation remain Desktop actions.
-
-The browser upload panel remains mounted across internal market navigation, retaining an in-flight or uncertain upload's archive and request key. Background completion does not change the selected page. A verified account change hides the previous account's preview and suppresses its completion callback; returning to the original account permits retry with the original key.
-
-Browser identity failures preserve their cause: network failures offer local retry, while a rejected login offers sign-in. Local ZIP preview remains available without a login. Inactive upload controls and notices are hidden from the accessibility tree during discovery.
 
 <a id="understand-the-implementation"></a>
 ## Understand the implementation

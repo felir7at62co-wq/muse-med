@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/muse-skill-market-archive/guide.md
 /:
-  en: 90f049c175917e3e
-  zh: bd70e6230486a85f
-/muse-desktop-skill-market-archived:
-  en: 1d90f35b7428b688
-  zh: e4bf961d63ac093b
-/muse-desktop-skill-market-archived/change:
-  en: 589b7ff0171e1b37
-  zh: 8f3a76ba237c2aa6
-/muse-desktop-skill-market-archived/migration:
-  en: b28e54893be2419c
-  zh: 83461afcdf79f138
+  en: e70c4bbfad08309e
+  zh: 74e4ef9742bb1c69
+/muse-skill-market-archive:
+  en: 2de6ef9e0aebc2c6
+  zh: ac3373e94a951520
+/muse-skill-market-archive/change:
+  en: 4a5d97d2dfc79230
+  zh: 92d587d0c25d2e26
+/muse-skill-market-archive/migration:
+  en: aa37447ea8f0087a
+  zh: 18d8e152fd76ed46

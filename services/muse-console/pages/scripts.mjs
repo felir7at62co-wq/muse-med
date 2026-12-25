@@ -306,14 +306,14 @@ const claimChip=(claim,hold)=>{
 const taskChips=(base,hold)=>{
  if(!hold?.tasks?.length)return '';
  const seen=hold.tasks.filter(task=>task.id!==null);
- return seen.length?seen.map(task=>`<a class="tk" href="${escape(tasksHref(base,task.id))}">任务 #${task.id}</a>`).join(''):`<span class="tk">${chip('blue','已进任务')}</span>`;
+ return seen.length?seen.map(task=>hold.hideArchived?`<span class="tk">任务 #${task.id}</span>`:`<a class="tk" href="${escape(tasksHref(base,task.id))}">任务 #${task.id}</a>`).join(''):`<span class="tk">${chip('blue','已进任务')}</span>`;
 };
 // 下一步 (owner 12-03): what the drama needs next and the task row to go to, read by `guideReader` (taskdata.mjs) and
 // absent when nothing says it. 进任务 is a button of its own.
 const nextStep=hold=>hold?.nextStep&&hold.nextStep.key!=='task'?hold.nextStep:null;
-function nextPill(base,step){
- const inner=`<span class="k">下一步</span>${escape(step.label)}${step.task!==null?`<span class="t">任务 #${step.task}</span>`:''}${icon(ARROW)}`;
- return step.task!==null?`<a class="nx" href="${escape(tasksHref(base,step.task))}">${inner}</a>`:`<span class="nx">${inner}</span>`;
+function nextPill(base,step,hideArchived){
+ const inner=`<span class="k">下一步</span>${escape(step.label)}${step.task!==null?`<span class="t">任务 #${step.task}</span>`:''}${hideArchived?'':icon(ARROW)}`;
+ return !hideArchived&&step.task!==null?`<a class="nx" href="${escape(tasksHref(base,step.task))}">${inner}</a>`:`<span class="nx">${inner}</span>`;
 }
 /** Why an action on a row did not go through, from the error code and the row as it is now. */
 export function rowError(code,{claim,hold,base}){
@@ -321,7 +321,7 @@ export function rowError(code,{claim,hold,base}){
  switch(code){
   case 'held_by_other_group':return claim?`${claim.groupName??claim.name}刚选了（${claim.name}${claim.at?' · '+time(claim.at):''}）。`:'别的组刚选了。';
   case 'no_group':return '你不在任何组里，不能代表组选。请管理员先把你放进组。';
-  case 'task_started':return {html:`${started.map(task=>task.id!==null?`<a href="${escape(base+'/tasks?view=table#t'+task.id)}">任务 #${task.id}</a>`:'它的任务').join('、')||'它的任务'} 已开工，先在任务表撤掉再放回。`};
+  case 'task_started':return {html:`${started.map(task=>task.id===null?'它的任务':hold.hideArchived?`任务 #${task.id}`:`<a href="${escape(tasksHref(base,task.id))}">任务 #${task.id}</a>`).join('、')||'它的任务'} 已开工，先在任务表撤掉再放回。`};
   case 'forbidden':return '只有选的人、这个组的组长和管理员能放回。';
   case 'not_found':return '这部剧已经没人做了。';
   case 'archived':return '这部剧已经归档。要做，先请组长、管理员或主人恢复。';
@@ -370,7 +370,7 @@ export function scriptRow(row,{base,heat=new Map(),who,claim,hold=null,may={sele
  const id=row.id,hidden=csrf?`<input type="hidden" name="csrf" value="${escape(csrf)}">`:'';
  const step=claim?.ours?nextStep(hold):null;
  const lead=!claim?(!row.archived&&may.select?actForm({base,id,action:'claim',act:'select',label:'我来做',cls:'go',csrf:hidden,back}):'')
-  :step?nextPill(base,step):taskChips(base,hold);
+  :step?nextPill(base,step,hold.hideArchived):taskChips(base,hold);
  // A drama its group holds without a task row: 进任务 is the next step, a button in the step's place.
  const again=claim&&may.holdTask&&!hold?.tasks?.length?actForm({base,id,action:'hold-task',act:'hold-task',csrf:hidden,back,...claim.ours?{label:'<span class="k">下一步</span>进任务',button:'nx scr-act'}:{label:'进任务'}}):'';
  const put=claim&&may.release&&!hold?.started?`<a class="btn ghost sm scr-act put" href="#rel-${id}" data-open="rel-${id}">放回</a>`:'';
@@ -493,7 +493,7 @@ export function scriptBody({base,scriptSrc=base+'/assets/library.js',script,rese
  // to (a button for the holding group, a link for everyone else), then 进任务 / 放回 / 改给 in place; 放回 says which rows
  // it withdraws before it does.
  const said=error?rowError(error,{claim,hold,base}):null,step=claim?nextStep(hold):null;
- const stepLine=step?`<div class="nextline"><span class="k">下一步</span><b>${escape(step.label)}</b>${step.task!==null?(claim.ours?`<a class="btn go scr-act" href="${escape(tasksHref(base,step.task))}">去任务 #${step.task}${icon(ARROW)}</a>`:`<a class="tk" href="${escape(tasksHref(base,step.task))}">任务 #${step.task}</a>`):''}</div>`:'';
+ const stepLine=step?`<div class="nextline"><span class="k">下一步</span><b>${escape(step.label)}</b>${step.task!==null?hold.hideArchived?`<span class="tk">任务 #${step.task}</span>`:(claim.ours?`<a class="btn go scr-act" href="${escape(tasksHref(base,step.task))}">去任务 #${step.task}${icon(ARROW)}</a>`:`<a class="tk" href="${escape(tasksHref(base,step.task))}">任务 #${step.task}</a>`):''}</div>`:'';
  const claimCard=`<div class="card claim" id="s${script.id}"${did?` data-did="${escape(did)}"`:''}><div class="claimline st"><b>做这份</b>${claim?`${claimChip(claim,hold)}${claim.ours?chip('green','我们组'):''}`:`<span class="fr" data-claim="none">${FREE}</span>`}</div>
 ${stepLine}${mayClaim?`<form class="claimgo" method="post" action="${escape(here+'/claim')}" data-act="select">${hidden}<input type="hidden" name="return" value="${escape(here)}"><button class="btn go scr-act" type="submit" title="选中就进本组任务表">我来做</button></form>`:''}
 <div class="claimline">${claim&&!step?taskChips(base,hold):''}${claim&&mayHoldTask&&!hold?.tasks?.length?`<form method="post" action="${escape(here+'/hold-task')}" data-act="hold-task">${hidden}<input type="hidden" name="return" value="${escape(here)}"><button class="btn ghost sm scr-act" type="submit">进任务</button></form>`:''}

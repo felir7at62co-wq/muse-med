@@ -154,7 +154,7 @@ function services(path){
 /**
  * Read the console configuration from environment variables.
  * @param {Record<string,string|undefined>} env Process environment.
- * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path and sign-in method, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off.
+ * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path and sign-in method, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off. Only the development site hides archived navigation.
  */
 export function loadConfig(env=process.env){
  // The script library is open to everyone signed in (owner 11-29); a department list left in an env file is not read.
@@ -170,6 +170,10 @@ export function loadConfig(env=process.env){
  return Object.freeze({
   port:port(env,'MUSE_CONSOLE_PORT'),
   basePath,
+  // deploy/dev keeps older console.env files on upgrade. Only their exact cookie and state path together identify that site.
+  hideArchivedEntries:env.MUSE_ENVIRONMENT===undefined
+   ?env.MUSE_CONSOLE_COOKIE_NAME==='__Host-muse-dev'&&env.MUSE_CONSOLE_STATE_DB==='/var/lib/muse-dev/console/state/state.sqlite'
+   :env.MUSE_ENVIRONMENT?.trim()==='development',
   cookieName,
   loginPath,
   // How people sign in on this site, named on the 401 page: feishu on the main site, password where only site accounts exist (the dev site).

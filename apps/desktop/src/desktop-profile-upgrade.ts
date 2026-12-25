@@ -2,14 +2,14 @@
 import { copyFileSync, existsSync, fsyncSync, openSync, closeSync, readFileSync, writeFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
-import { DESKTOP_FEISHU_PACKAGE, DESKTOP_CODEX_PACKAGE, DESKTOP_MUSE_BOT_PACKAGE } from './core-package-set.ts'
-import { disableRetiredBotProfilePatch, disableRetiredSubscriptionProfilePatch, isRetiredBotBundle } from './retired-bot-profile.ts'
+import { DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_FEISHU_PACKAGE, DESKTOP_CODEX_PACKAGE } from './core-package-set.ts'
+import { disableRetiredBotProfilePatch, disableRetiredSubscriptionProfilePatch } from './retired-bot-profile.ts'
 
 interface DesktopProjectManifest {
   readonly name: string
   readonly private: true
-  readonly version: string
-  readonly dependencies: Record<string, string>
+  readonly version?: string
+  readonly dependencies?: Record<string, string>
   readonly dsh: {
     readonly profile: {
       readonly bundles: string[]
@@ -17,15 +17,14 @@ interface DesktopProjectManifest {
   }
 }
 
-/** Product bundles for fresh profiles and native recovery; the Bot bundle comes last, so its patch sees every product row. */
+/** Product bundles for new profiles, upgrades and native recovery. */
 export const DESKTOP_PROFILE_BUNDLES = [
   '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app',
   'dsh-ffmpeg', '@wenbin_wb/dsh-bridge',
   '@deepseek-ai/dsh-feishu-settings', 'dsh-skill-mcp-panel', '@deepseek-ai/dsh-desktop-host', 'muse-hongguo-search',
   DESKTOP_FEISHU_PACKAGE,
   DESKTOP_CODEX_PACKAGE,
-  'muse-skill-evolution', 'deep-view', '@nagi-ovo/dsh-visualize',
-  DESKTOP_MUSE_BOT_PACKAGE,
+  'muse-skill-evolution',
 ] as const
 const BUILT_IN_BUNDLE_LIST: readonly string[] = DESKTOP_PROFILE_BUNDLES
 const RETIRED_FEISHU_PACKAGE = '@dsh-feishu/dsh-feishu'
@@ -66,7 +65,7 @@ function projectManifest(projectDir: string): DesktopProjectManifest {
     }
     dependencies[name] = version
   }
-  return { ...value, name: value.name, private: true, version: typeof value.version === 'string' ? value.version : '0.0.0', dependencies,
+  return { ...value, name: value.name, private: true, ...(value.dependencies === undefined ? {} : { dependencies }),
     dsh: { ...dsh, profile: { ...profile, bundles: profile.bundles } } }
 }
 
@@ -77,8 +76,7 @@ function pendingBuiltInBundles(stored: readonly string[]): readonly string[] | u
   const missingAt = DESKTOP_PROFILE_BUNDLES.findIndex((bundle, index) => normalized[index] !== bundle)
   if (missingAt === -1) return undefined
   const tail = normalized.slice(missingAt)
-  const promoted = new Set<string>([DESKTOP_FEISHU_PACKAGE, DESKTOP_CODEX_PACKAGE, 'muse-skill-evolution', 'deep-view', '@nagi-ovo/dsh-visualize',
-    DESKTOP_MUSE_BOT_PACKAGE])
+  const promoted = new Set<string>([DESKTOP_FEISHU_PACKAGE, DESKTOP_CODEX_PACKAGE, 'muse-skill-evolution'])
   if ([...promoted].some(bundle => tail.filter(candidate => candidate === bundle).length > 1)) {
     throw new Error('desktop project: profile bundle list contains a duplicate package')
   }
@@ -99,18 +97,15 @@ function backupProfileManifest(projectDir: string): void {
 
 function profilePluginNames(projectDir: string): readonly string[] {
   const manifest = projectManifest(projectDir)
-  const retired = manifest.dsh.profile.bundles.includes('@moyu-good/dsh-lark-bridge')
-  const retiredPonytail = manifest.dsh.profile.bundles.includes('@mengyuly/dsh-ponytail')
-  const retiredFeishu = manifest.dsh.profile.bundles.includes(RETIRED_FEISHU_PACKAGE)
-  const retiredBot = manifest.dsh.profile.bundles.some(isRetiredBotBundle)
-  const retiredCodex = manifest.dsh.profile.bundles.includes(RETIRED_CODEX_PACKAGE)
-    || Object.hasOwn(manifest.dependencies, RETIRED_CODEX_PACKAGE)
-  if (new Set(manifest.dsh.profile.bundles).size !== manifest.dsh.profile.bundles.length) {
+  const stored = manifest.dsh.profile.bundles
+  const retiredBridge = stored.includes('@moyu-good/dsh-lark-bridge')
+  const retiredSubscription = manifest.dependencies !== undefined && Object.hasOwn(manifest.dependencies, RETIRED_CODEX_PACKAGE)
+  if (new Set(stored).size !== stored.length) {
     throw new Error('desktop project: profile bundle list contains a duplicate package')
   }
-  const normalized = manifest.dsh.profile.bundles
+  const normalized = stored
     .filter(bundle => bundle !== '@mengyuly/dsh-ponytail' && bundle !== RETIRED_FEISHU_PACKAGE
-      && bundle !== RETIRED_CODEX_PACKAGE && !isRetiredBotBundle(bundle))
+      && bundle !== RETIRED_CODEX_PACKAGE && !DESKTOP_ARCHIVED_UI_PACKAGES.includes(bundle))
     .map(bundle => bundle === '@moyu-good/dsh-lark-bridge' ? '@wenbin_wb/dsh-bridge' : bundle)
   const pending = pendingBuiltInBundles(normalized)
   const bundles = pending === undefined ? normalized : [...DESKTOP_PROFILE_BUNDLES, ...pending]
@@ -121,9 +116,9 @@ function profilePluginNames(projectDir: string): readonly string[] {
   for (const plugin of plugins) assertPackageName(plugin)
   disableRetiredBotProfilePatch(projectDir)
   disableRetiredSubscriptionProfilePatch(projectDir)
-  if (pending !== undefined || retired || retiredPonytail || retiredFeishu || retiredBot || retiredCodex) {
+  if (pending !== undefined || normalized.length !== stored.length || retiredBridge || retiredSubscription) {
     backupProfileManifest(projectDir)
-    if (retired) {
+    if (retiredBridge) {
       const patchPath = join(projectDir, 'cordis.patch.yml')
       const oldPatch = existsSync(patchPath) ? readFileSync(patchPath, 'utf8') : ''
       if (existsSync(patchPath)) copyFileSync(patchPath, `${patchPath}.${String(Date.now())}.bak`)
@@ -131,7 +126,9 @@ function profilePluginNames(projectDir: string): readonly string[] {
     }
     writeJson(join(projectDir, 'package.json'), {
       ...manifest,
-      dependencies: Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== RETIRED_CODEX_PACKAGE)),
+      ...(retiredSubscription ? {
+        dependencies: Object.fromEntries(Object.entries(manifest.dependencies).filter(([name]) => name !== RETIRED_CODEX_PACKAGE)),
+      } : {}),
       dsh: { ...manifest.dsh, profile: { ...manifest.dsh.profile, bundles } },
     } satisfies DesktopProjectManifest)
   }
@@ -139,7 +136,8 @@ function profilePluginNames(projectDir: string): readonly string[] {
 }
 
 /**
- * Normalize recognized product bundles, removing the retired subscription dependency while retaining unrelated plugins and data files.
+ * Deselect archived Desktop interfaces while keeping their installed packages, other plugins and data files.
+ * The legacy subscription upgrade also removes its superseded dependency.
  * @param projectDir Initialized reserved Desktop profile; caller owns shutdown and the profile lock.
  * @returns Nothing; changed manifests and Bot patches receive private exact-content backups first.
  */

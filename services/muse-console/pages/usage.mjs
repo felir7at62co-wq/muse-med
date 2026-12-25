@@ -208,13 +208,14 @@ ${lines.length?`<div class="card" id="usage-tree"><div class="tw"><div class="ro
 /**
  * One person's usage (我的用量 for the person themself) from the money ledger: the wallet figures, the money by service,
  * model and Bot as bars, money and chat tokens per day, and the dramas the generation money went to.
- * @param {{base:string,person:{id:string,name:string,department?:string},range:string,ranges:object[],span:{from:number,to:number},data:object,projects?:object[],recordsHref:string,backHref:string|null,quotaHref?:string|null,projectHref?:(name:string)=>string}} input Person, range and the ledger figures; `quotaHref` opens the person on 额度管理 (null for a viewer who does not manage 额度).
+ * @param {{base:string,person:{id:string,name:string,department?:string},range:string,ranges:object[],span:{from:number,to:number},data:object,projects?:object[],recordsHref:string,backHref:string|null,quotaHref?:string|null,projectHref?:((name:string)=>string)|null}} input Person, range and the ledger figures; `quotaHref` opens the person on 额度管理 (null for a viewer who does not manage 额度).
  * @returns {string} Page body.
  */
 export function personBody({base,person,range,ranges,data,projects=[],recordsHref,backHref,quotaHref=null,projectHref=name=>base+'/project?p='+encodeURIComponent(name)}){
  const link=changes=>base+'/usage/person?'+new URLSearchParams({id:person.id,range,...data.retired?{state:'disabled'}:{},...changes});
  const top=projects[0]?.totalFen||1;
- const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?`<a class="t" href="${escape(projectHref(item.project))}">${escape(item.project)}</a>`:'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
+ const drama=name=>projectHref?`<a class="t" href="${escape(projectHref(name))}">${escape(name)}</a>`:escape(name);
+ const projectLines=projects.map(item=>`<div class="line"><span class="rbody"><span class="rline"><b>${item.project?drama(item.project):'<span class="note" style="font-weight:500">没归项目</span>'}</b><span>${[item.videoFen?'视频 '+ledgerFen(item.videoFen):'',item.imageFen?'图片 '+ledgerFen(item.imageFen):''].filter(Boolean).join(' · ')}</span></span><span class="sb"><i style="background:var(--k-video);width:${(100*item.videoFen/top).toFixed(1)}%"></i><i style="background:var(--k-image);width:${(100*item.imageFen/top).toFixed(1)}%"></i></span></span><span class="rnum"><b>${(item.unpriced?'至少 ':'')+ledgerFen(item.totalFen)}</b></span></div>`);
  const focus=data.focus;
  const figures=()=>data.services.length||data.models.length?`${breakdownCards(data)}${personCharts(data.daily??[])}`:`<div class="card">${noData}</div>`;
  return `${backHref?`<a class="note" href="${escape(backHref)}">← 用量监控</a>`:''}

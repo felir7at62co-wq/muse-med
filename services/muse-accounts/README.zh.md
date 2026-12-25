@@ -86,7 +86,7 @@ kind: "package-reference"
 
 历史配置 `MUSE_MARKET_CONFIG` 不再由 Muse 账号网关读取。即使组合服务传入旧代理，`/market`、`/market/*`、`/api/market` 和 `/api/market/*` 仍返回 HTTP 404。根路径和 `/desktop/<设备 UUID>` 下的这些请求均受限制，也包括已登录的协议升级请求。网关不向市场转发浏览、下载、上传、邀请发布者或审核请求。已安装的本地技能和通过管理台读取的公司技能使用各自原有路径。
 
-旧版 `bots-and-skills` 和 `skills` 曾通过单独的回环目录处理私有草稿和发布审核。保留的[历史代理](market.mjs)可用于离线协议核对。其他独立部署的目录服务和静态站点拥有各自的访问策略。
+旧版 `bots-and-skills` 和 `skills` 曾通过单独的回环目录处理私有草稿和发布审核。仅离线协议测试加载[历史适配器](test-fixtures/archived-market.mjs)。旧页面和独立目录服务配置已移出账号服务。其他独立部署的目录服务和静态站点拥有各自的访问策略。
 
 组合服务的调用者可向 `createAccountServer` 传入空的 `httpServer`。它可先监听回环端口零，让调用者取得实际源地址。工厂拒绝已有 request 或 upgrade 处理器的服务器，将自己的处理器挂到同一实例，并负责关闭清理。省略时仍创建新服务器。
 

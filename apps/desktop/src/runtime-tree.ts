@@ -5,7 +5,7 @@ import { lstatSync, readdirSync, readFile, readFileSync, writeFileSync } from 'n
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { valid } from 'semver'
-import { DESKTOP_HOST_PACKAGE } from './core-package-set.ts'
+import { DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_HOST_PACKAGE } from './core-package-set.ts'
 import { parseDesktopRelease, type DesktopRelease } from './release.ts'
 
 /** Descriptor at the root of the immutable Desktop resource tree. */
@@ -89,7 +89,9 @@ export function inventoryDesktopRuntime(root: string): DesktopRuntimeFile[] {
     .sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
 }
 
-async function inventoryRuntimeConcurrently(root: string): Promise<DesktopRuntimeFile[]> {
+async function inventoryRuntimeConcurrently(
+  root: string, inspect?: (name: string, body: Buffer) => void,
+): Promise<DesktopRuntimeFile[]> {
   const entries = runtimeFiles(root)
   const files: DesktopRuntimeFile[] = []
   const remaining = entries.values()
@@ -100,7 +102,9 @@ async function inventoryRuntimeConcurrently(root: string): Promise<DesktopRuntim
       if (next.done) return
       const { path, name } = next.value
       try {
-        files.push(runtimeFile(path, name, await readRuntimeFile(path)))
+        const body = await readRuntimeFile(path)
+        inspect?.(name, body)
+        files.push(runtimeFile(path, name, body))
       } catch (error) {
         failed = true
         throw error
@@ -222,13 +226,32 @@ export async function verifyDesktopRuntime(
   }
   const release = parseDesktopRelease(descriptor.release)
   if (release.version !== expectedVersion) throw new Error(`desktop runtime: bundled ${release.version} is not the expected ${expectedVersion}`)
-  for (const entry of descriptor.sharedPackages) {
-    const manifest: unknown = JSON.parse(readFileSync(join(runtimePath(root, entry.path), 'package.json'), 'utf8'))
+  const pending = new Map(descriptor.sharedPackages.map(entry => [`${entry.path}/package.json`, entry]))
+  const excluded = [...DESKTOP_ARCHIVED_UI_PACKAGES, `${DESKTOP_HOST_PACKAGE}/muse-cut-card`]
+    .map(name => `/node_modules/${name}/`)
+  // A nested npm alias can hide its identity in the directory name. Inspect the
+  // same bytes we hash, including installed packages not shared with plugins.
+  const actual = await inventoryRuntimeConcurrently(root, (path, body) => {
+    if (excluded.some(prefix => `/${path}`.includes(prefix))) throw new Error(`desktop runtime: archived UI in ${path}`)
+    if (!/(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(path)) return
+    let manifest: unknown
+    try {
+      manifest = JSON.parse(body.toString('utf8').replace(/^\uFEFF/u, ''))
+    } catch (cause) {
+      throw new Error(`desktop runtime: invalid package manifest in ${path}`, { cause })
+    }
+    if (record(manifest) && typeof manifest.name === 'string' && DESKTOP_ARCHIVED_UI_PACKAGES.includes(manifest.name)) {
+      throw new Error(`desktop runtime: archived UI in ${path}`)
+    }
+    const entry = pending.get(path)
+    if (!entry) return
     if (!record(manifest) || manifest.name !== entry.name || manifest.version !== entry.version) {
       throw new Error(`desktop runtime: shared package metadata mismatch for ${entry.name}`)
     }
-  }
-  const actual = await inventoryRuntimeConcurrently(root)
+    pending.delete(path)
+  })
+  const missing = pending.values().next().value
+  if (missing) throw new Error(`desktop runtime: missing shared package manifest for ${missing.name}`)
   // Windows has no portable Unix executable permission bits.
   const comparable = (items: readonly DesktopRuntimeFile[]): unknown => process.platform === 'win32'
     ? items.map(({ executable: _executable, ...item }) => item) : items

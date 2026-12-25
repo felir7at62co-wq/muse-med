@@ -1,37 +1,5 @@
 /** Locale-owned Skill market copy. */
 export const marketZh = {
-  'browserAccount':
-    '我的账号',
-  'browserSignIn':
-    '登录 Muse',
-  'browserSignInHint':
-    '登录后可查看团队发布和上传 Skill',
-  'browserDownload':
-    '下载发布包',
-  'browserDownloaded':
-    '已开始下载，请在 Muse 中导入后启用',
-  'browserDownloadHint':
-    '网页下载发布包；在 Muse 的 Skill 市场导入，再选择新会话使用的版本',
-  'browserUploadDescription':
-    '选择已有的 Skill ZIP，先检查预览，再上传为私有草稿；制作新 Skill 请在 Muse 中完成',
-  'browserChooseArchive':
-    '选择 Skill ZIP',
-  'browserPreparedArchive':
-    '预览来自即将上传的实际发布包，形象会随版本保存',
-  'browserArchivePending':
-    '选择一个 Skill ZIP，预览名称、用途和自动匹配的形象',
-  'browserUploadRetained':
-    '上传结果尚未确认，重试会沿用原账号、文件和请求编号',
-  'browserArchiveTooLarge':
-    'ZIP 为空或超过当前上传大小限制',
-  'guideWebInstall':
-    '下载 Skill 发布包',
-  'guideWebInstallBody':
-    '选择需要的版本并下载 ZIP。原有技能会转换成可直接导入 Muse 的发布包。浏览器下载不会自动安装或启用技能。',
-  'guideWebUse':
-    '在 Muse 中导入并使用',
-  'guideWebUseBody':
-    '打开 Muse 的 Skill 市场，在“已安装”页导入 ZIP，再选择新会话使用的默认版本。启用对应技能后，例如输入 /transcript-to-novel 调用它。',
   'installedSearch': '搜索已安装的技能',
   'administrator': '管理员',
   'publicationFilter': '筛选发布状态',
@@ -163,9 +131,6 @@ export const marketZh = {
   'failed': '操作未完成，请刷新当前状态后重试',
   'openMarket': '打开 Skill 市场',
   'mainAreaDescription': '浏览、安装和管理 Skill 发布包',
-  'webUploadHint': '选择 ZIP 发布包并上传；服务器校验通过后会显示私有草稿',
-  'selectedFile': '已选择的发布包',
-  'webUpload': '上传并校验私有草稿',
   'invalidPackage': '发布包校验未通过，请重新导出或选择完整的 ZIP。',
   'defaultConflict': '默认版本已变化，请刷新后重新选择。',
   'releaseInUse': '此版本仍被默认值或会话使用，请保留它。',
@@ -193,40 +158,6 @@ export type MarketLocaleKey = keyof typeof marketZh
 
 /** English Skill market interface copy. */
 export const marketEn: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'My account',
-  'browserSignIn':
-    'Sign in to Muse',
-  'browserSignInHint':
-    'Sign in to view team publications and upload Skills',
-  'browserDownload':
-    'Download package',
-  'browserDownloaded':
-    'Download started. Import the package in Muse, then enable it.',
-  'browserDownloadHint':
-    'Download a package here, import it in the Muse Skill market, then select its version for new chats',
-  'browserUploadDescription':
-    'Choose an existing Skill ZIP, review its preview and upload a private draft. Create new Skills in Muse.',
-  'browserChooseArchive':
-    'Choose Skill ZIP',
-  'browserPreparedArchive':
-    'This preview uses the actual upload package. Its character is saved with the version.',
-  'browserArchivePending':
-    'Choose a Skill ZIP to preview its name, purpose and automatically matched character',
-  'browserUploadRetained':
-    'The upload is unconfirmed. Retrying keeps the original account, file and request key.',
-  'browserArchiveTooLarge':
-    'The ZIP is empty or exceeds the upload limit',
-  'guideWebInstall':
-    'Download a Skill package',
-  'guideWebInstallBody':
-    'Download the version you need as a ZIP. Original Skills are converted into packages that Muse can ' +
-    'import directly. A browser download does not install or enable a Skill.',
-  'guideWebUse':
-    'Import and use it in Muse',
-  'guideWebUseBody':
-    'Open the Muse Skill market and import the ZIP on the Installed page. Select its default version for ' +
-    'new chats. After enabling the corresponding Skill, enter /transcript-to-novel, for example, to call it.',
   'installedSearch': 'Search installed Skills',
   'administrator': 'Administrator',
   'publicationFilter': 'Filter publication status',
@@ -367,9 +298,6 @@ export const marketEn: Record<MarketLocaleKey, string> = {
   'failed': 'The operation did not finish. Refresh its current state before retrying.',
   'openMarket': 'Open Skill market',
   'mainAreaDescription': 'Browse, install and manage Skill packages',
-  'webUploadHint': 'Choose a ZIP package and upload it. The server will validate it and return a private draft.',
-  'selectedFile': 'Selected package',
-  'webUpload': 'Upload and validate private draft',
   'invalidPackage': 'Package validation failed. Export again or select the complete ZIP.',
   'defaultConflict': 'The default changed. Refresh and choose again.',
   'releaseInUse': 'This release is still used by defaults or chats. Keep it installed.',
@@ -394,39 +322,6 @@ export const marketEn: Record<MarketLocaleKey, string> = {
 
 /** Ja Skill market interface copy. */
 export const marketJa: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'マイアカウント',
-  'browserSignIn':
-    'Muse にログイン',
-  'browserSignInHint':
-    'ログインしてチームの公開物を確認し、Skill をアップロードできます',
-  'browserDownload':
-    'パッケージをダウンロード',
-  'browserDownloaded':
-    'ダウンロードを開始しました。Muse にインポートしてから有効にしてください',
-  'browserDownloadHint':
-    'ここでパッケージをダウンロードし、Muse の Skill マーケットでインポートして、新しいチャットで使うバージョンを選びます',
-  'browserUploadDescription':
-    '既存の Skill ZIP を選び、プレビューを確認して非公開の下書きをアップロードします。新しい Skill は Muse で作成してください',
-  'browserChooseArchive':
-    'Skill ZIP を選ぶ',
-  'browserPreparedArchive':
-    '実際にアップロードするパッケージのプレビューです。キャラクターはバージョンとともに保存されます',
-  'browserArchivePending':
-    'Skill ZIP を選ぶと名前、用途、自動で選ばれたキャラクターを確認できます',
-  'browserUploadRetained':
-    'アップロード結果は未確認です。再試行では元のアカウント、ファイル、リクエスト番号を使います',
-  'browserArchiveTooLarge':
-    'ZIP が空か、アップロード上限を超えています',
-  'guideWebInstall':
-    'Skill パッケージをダウンロード',
-  'guideWebInstallBody':
-    '必要なバージョンの ZIP をダウンロードします。元の Skill は Muse に直接インポートできるパッケージに変換されます。ダウンロードだけではインストールや有効化は行われません',
-  'guideWebUse':
-    'Muse にインポートして使う',
-  'guideWebUseBody':
-    'Muse の Skill マーケットを開き、「インストール済み」で ZIP をインポートして新しいチャットの既定バージョンを選びます。対応する Skill を有効にした後、例えば ' +
-    '/transcript-to-novel で呼び出します',
   'installedSearch': 'インストール済みの Skill を検索',
   'administrator': '管理者',
   'publicationFilter': '公開状態で絞り込む',
@@ -559,9 +454,6 @@ export const marketJa: Record<MarketLocaleKey, string> = {
   'failed': '操作を完了できませんでした。再試行前に現在の状態を更新してください。',
   'openMarket': 'Skill マーケットを開く',
   'mainAreaDescription': 'Skill パッケージの検索、インストール、管理',
-  'webUploadHint': 'ZIP パッケージを選択してアップロードします。サーバーが検証し、プライベート草稿を返します。',
-  'selectedFile': '選択したパッケージ',
-  'webUpload': 'プライベート草稿をアップロードして検証',
   'invalidPackage': 'パッケージを検証できません。再度エクスポートするか完全な ZIP を選択してください。',
   'defaultConflict': '既定のバージョンが変更されました。更新して再選択してください。',
   'releaseInUse': 'このバージョンは既定またはチャットで使用中です。保持してください。',
@@ -586,42 +478,6 @@ export const marketJa: Record<MarketLocaleKey, string> = {
 
 /** Es Skill market interface copy. */
 export const marketEs: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'Mi cuenta',
-  'browserSignIn':
-    'Iniciar sesión en Muse',
-  'browserSignInHint':
-    'Inicia sesión para ver publicaciones del equipo y subir Skills',
-  'browserDownload':
-    'Descargar paquete',
-  'browserDownloaded':
-    'Descarga iniciada. Importa el paquete en Muse y actívalo.',
-  'browserDownloadHint':
-    'Descarga un paquete aquí, impórtalo en el mercado de Skills de Muse y elige su versión para chats nuevos',
-  'browserUploadDescription':
-    'Elige un Skill ZIP existente, revisa su vista previa y sube un borrador privado. Crea Skills nuevos en ' +
-    'Muse.',
-  'browserChooseArchive':
-    'Elegir Skill ZIP',
-  'browserPreparedArchive':
-    'La vista previa corresponde al paquete que se subirá. El personaje se guarda con la versión.',
-  'browserArchivePending':
-    'Elige un Skill ZIP para ver su nombre, finalidad y personaje asignado automáticamente',
-  'browserUploadRetained':
-    'La subida no está confirmada. Al reintentar se conservan la cuenta, el archivo y la clave originales.',
-  'browserArchiveTooLarge':
-    'El ZIP está vacío o supera el límite de subida',
-  'guideWebInstall':
-    'Descarga un paquete de Skill',
-  'guideWebInstallBody':
-    'Descarga la versión que necesites en ZIP. Los Skills originales se convierten en paquetes que Muse ' +
-    'puede importar directamente. La descarga no instala ni activa un Skill.',
-  'guideWebUse':
-    'Impórtalo y úsalo en Muse',
-  'guideWebUseBody':
-    'Abre el mercado de Skills de Muse e importa el ZIP en Instalados. Elige la versión predeterminada para ' +
-    'chats nuevos. Tras activar el Skill correspondiente, escribe, por ejemplo, /transcript-to-novel para ' +
-    'invocarlo.',
   'installedSearch': 'Buscar Skills instalados',
   'administrator': 'Administrador',
   'publicationFilter': 'Filtrar por estado de publicación',
@@ -763,9 +619,6 @@ export const marketEs: Record<MarketLocaleKey, string> = {
   'failed': 'La operación no terminó. Actualiza su estado antes de reintentar.',
   'openMarket': 'Abrir mercado de Skills',
   'mainAreaDescription': 'Explorar, instalar y gestionar paquetes de Skills',
-  'webUploadHint': 'Elige un paquete ZIP y súbelo. El servidor lo validará y devolverá un borrador privado.',
-  'selectedFile': 'Paquete seleccionado',
-  'webUpload': 'Subir y validar borrador privado',
   'invalidPackage': 'Falló la validación. Exporta de nuevo o selecciona el ZIP completo.',
   'defaultConflict': 'El valor predeterminado cambió. Actualiza y elige de nuevo.',
   'releaseInUse': 'La versión sigue en uso por chats o valores predeterminados. Consérvala.',
@@ -790,43 +643,6 @@ export const marketEs: Record<MarketLocaleKey, string> = {
 
 /** Fr Skill market interface copy. */
 export const marketFr: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'Mon compte',
-  'browserSignIn':
-    'Se connecter à Muse',
-  'browserSignInHint':
-    'Connectez-vous pour voir les publications de l’équipe et importer des Skills',
-  'browserDownload':
-    'Télécharger le paquet',
-  'browserDownloaded':
-    'Téléchargement lancé. Importez le paquet dans Muse, puis activez-le.',
-  'browserDownloadHint':
-    'Téléchargez un paquet ici, importez-le dans le marché des Skills Muse, puis choisissez sa version pour ' +
-    'les nouvelles conversations',
-  'browserUploadDescription':
-    'Choisissez un Skill ZIP existant, vérifiez son aperçu et envoyez un brouillon privé. Créez les ' +
-    'nouveaux Skills dans Muse.',
-  'browserChooseArchive':
-    'Choisir un Skill ZIP',
-  'browserPreparedArchive':
-    'Cet aperçu correspond au paquet à envoyer. Son personnage est enregistré avec la version.',
-  'browserArchivePending':
-    'Choisissez un Skill ZIP pour voir son nom, son usage et le personnage associé automatiquement',
-  'browserUploadRetained':
-    'L’envoi n’est pas confirmé. Réessayer conserve le compte, le fichier et la clé d’origine.',
-  'browserArchiveTooLarge':
-    'Le ZIP est vide ou dépasse la limite d’envoi',
-  'guideWebInstall':
-    'Téléchargez un paquet de Skill',
-  'guideWebInstallBody':
-    'Téléchargez la version souhaitée en ZIP. Les Skills d’origine sont convertis en paquets directement ' +
-    'importables dans Muse. Le téléchargement n’installe ni n’active un Skill.',
-  'guideWebUse':
-    'Importez-le et utilisez-le dans Muse',
-  'guideWebUseBody':
-    'Ouvrez le marché des Skills Muse et importez le ZIP dans Installés. Choisissez sa version par défaut ' +
-    'pour les nouvelles conversations. Après activation du Skill correspondant, saisissez par exemple ' +
-    '/transcript-to-novel pour l’appeler.',
   'installedSearch': 'Rechercher les Skills installés',
   'administrator': 'Administrateur',
   'publicationFilter': 'Filtrer par état de publication',
@@ -972,9 +788,6 @@ export const marketFr: Record<MarketLocaleKey, string> = {
   'failed': 'L’opération n’a pas abouti. Actualisez son état avant de réessayer.',
   'openMarket': 'Ouvrir le marché des Skills',
   'mainAreaDescription': 'Parcourir, installer et gérer les paquets de Skills',
-  'webUploadHint': 'Choisissez un paquet ZIP et envoyez-le. Le serveur le validera et renverra un brouillon privé.',
-  'selectedFile': 'Paquet sélectionné',
-  'webUpload': 'Envoyer et valider le brouillon privé',
   'invalidPackage': 'La validation a échoué. Exportez à nouveau ou sélectionnez le ZIP complet.',
   'defaultConflict': 'La version par défaut a changé. Actualisez puis choisissez à nouveau.',
   'releaseInUse': 'Cette version est encore utilisée par des discussions ou par défaut. Conservez-la.',
@@ -999,43 +812,6 @@ export const marketFr: Record<MarketLocaleKey, string> = {
 
 /** De Skill market interface copy. */
 export const marketDe: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'Mein Konto',
-  'browserSignIn':
-    'Bei Muse anmelden',
-  'browserSignInHint':
-    'Melde dich an, um Teamveröffentlichungen anzusehen und Skills hochzuladen',
-  'browserDownload':
-    'Paket herunterladen',
-  'browserDownloaded':
-    'Download gestartet. Importiere das Paket in Muse und aktiviere es.',
-  'browserDownloadHint':
-    'Lade hier ein Paket herunter, importiere es im Muse-Skill-Marktplatz und wähle seine Version für neue ' +
-    'Chats',
-  'browserUploadDescription':
-    'Wähle eine vorhandene Skill-ZIP, prüfe die Vorschau und lade einen privaten Entwurf hoch. Neue Skills ' +
-    'erstellst du in Muse.',
-  'browserChooseArchive':
-    'Skill-ZIP auswählen',
-  'browserPreparedArchive':
-    'Die Vorschau zeigt das tatsächliche Upload-Paket. Die Figur wird mit der Version gespeichert.',
-  'browserArchivePending':
-    'Wähle eine Skill-ZIP, um Name, Einsatzzweck und automatisch zugeordnete Figur zu sehen',
-  'browserUploadRetained':
-    'Der Upload ist unbestätigt. Beim Wiederholen bleiben Konto, Datei und Anfragekennung unverändert.',
-  'browserArchiveTooLarge':
-    'Die ZIP-Datei ist leer oder überschreitet das Upload-Limit',
-  'guideWebInstall':
-    'Ein Skill-Paket herunterladen',
-  'guideWebInstallBody':
-    'Lade die gewünschte Version als ZIP herunter. Ursprüngliche Skills werden in direkt importierbare ' +
-    'Muse-Pakete umgewandelt. Ein Download installiert oder aktiviert keinen Skill.',
-  'guideWebUse':
-    'In Muse importieren und verwenden',
-  'guideWebUseBody':
-    'Öffne den Muse-Skill-Marktplatz und importiere die ZIP unter Installiert. Wähle die Standardversion ' +
-    'für neue Chats. Nach dem Aktivieren des entsprechenden Skills rufst du ihn zum Beispiel mit ' +
-    '/transcript-to-novel auf.',
   'installedSearch': 'Installierte Skills suchen',
   'administrator': 'Administrator',
   'publicationFilter': 'Nach Veröffentlichungsstatus filtern',
@@ -1182,9 +958,6 @@ export const marketDe: Record<MarketLocaleKey, string> = {
   'failed': 'Der Vorgang wurde nicht abgeschlossen. Aktualisiere den Status vor einem erneuten Versuch.',
   'openMarket': 'Skill-Markt öffnen',
   'mainAreaDescription': 'Skill-Pakete durchsuchen, installieren und verwalten',
-  'webUploadHint': 'Wähle ein ZIP-Paket und lade es hoch. Der Server prüft es und gibt einen privaten Entwurf zurück.',
-  'selectedFile': 'Ausgewähltes Paket',
-  'webUpload': 'Privaten Entwurf hochladen und prüfen',
   'invalidPackage': 'Paketprüfung fehlgeschlagen. Exportiere erneut oder wähle die vollständige ZIP-Datei.',
   'defaultConflict': 'Der Standard wurde geändert. Aktualisiere und wähle erneut.',
   'releaseInUse': 'Diese Version wird noch von Chats oder Standardwerten verwendet. Behalte sie installiert.',
@@ -1210,42 +983,6 @@ export const marketDe: Record<MarketLocaleKey, string> = {
 
 /** Ru Skill market interface copy. */
 export const marketRu: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'Мой аккаунт',
-  'browserSignIn':
-    'Войти в Muse',
-  'browserSignInHint':
-    'Войдите, чтобы просматривать публикации команды и загружать Skills',
-  'browserDownload':
-    'Скачать пакет',
-  'browserDownloaded':
-    'Загрузка началась. Импортируйте пакет в Muse и включите его.',
-  'browserDownloadHint':
-    'Скачайте пакет здесь, импортируйте его в маркете Skills Muse и выберите версию для новых чатов',
-  'browserUploadDescription':
-    'Выберите готовый Skill ZIP, проверьте предпросмотр и загрузите частный черновик. Создавайте новые ' +
-    'Skills в Muse.',
-  'browserChooseArchive':
-    'Выбрать Skill ZIP',
-  'browserPreparedArchive':
-    'Предпросмотр показывает пакет, который будет загружен. Персонаж сохраняется вместе с версией.',
-  'browserArchivePending':
-    'Выберите Skill ZIP, чтобы увидеть название, назначение и автоматически подобранного персонажа',
-  'browserUploadRetained':
-    'Результат загрузки не подтверждён. Повторная попытка сохранит исходные аккаунт, файл и ключ запроса.',
-  'browserArchiveTooLarge':
-    'ZIP пуст или превышает допустимый размер загрузки',
-  'guideWebInstall':
-    'Скачайте пакет Skill',
-  'guideWebInstallBody':
-    'Скачайте нужную версию в ZIP. Исходные Skills преобразуются в пакеты для прямого импорта в Muse. ' +
-    'Загрузка в браузере не устанавливает и не включает Skill.',
-  'guideWebUse':
-    'Импортируйте и используйте в Muse',
-  'guideWebUseBody':
-    'Откройте маркет Skills Muse и импортируйте ZIP на странице «Установленные». Выберите версию по ' +
-    'умолчанию для новых чатов. После включения соответствующего Skill введите, например, ' +
-    '/transcript-to-novel для его вызова.',
   'installedSearch': 'Поиск установленных Skills',
   'administrator': 'Администратор',
   'publicationFilter': 'Фильтр по статусу публикации',
@@ -1389,9 +1126,6 @@ export const marketRu: Record<MarketLocaleKey, string> = {
   'failed': 'Операция не завершена. Перед повтором обновите её состояние.',
   'openMarket': 'Открыть каталог Skills',
   'mainAreaDescription': 'Просмотр, установка и управление пакетами Skills',
-  'webUploadHint': 'Выберите ZIP-пакет и загрузите его. Сервер проверит его и вернёт личный черновик.',
-  'selectedFile': 'Выбранный пакет',
-  'webUpload': 'Загрузить и проверить личный черновик',
   'invalidPackage': 'Пакет не прошёл проверку. Экспортируйте его снова или выберите полный ZIP.',
   'defaultConflict': 'Версия по умолчанию изменилась. Обновите и выберите заново.',
   'releaseInUse': 'Версия ещё используется чатами или настройками по умолчанию. Не удаляйте её.',
@@ -1416,42 +1150,6 @@ export const marketRu: Record<MarketLocaleKey, string> = {
 
 /** Pt Skill market interface copy. */
 export const marketPt: Record<MarketLocaleKey, string> = {
-  'browserAccount':
-    'A minha conta',
-  'browserSignIn':
-    'Iniciar sessão no Muse',
-  'browserSignInHint':
-    'Inicie sessão para ver publicações da equipa e enviar Skills',
-  'browserDownload':
-    'Transferir pacote',
-  'browserDownloaded':
-    'Transferência iniciada. Importe o pacote no Muse e ative-o.',
-  'browserDownloadHint':
-    'Transfira um pacote aqui, importe-o no mercado de Skills do Muse e escolha a versão para novas conversas',
-  'browserUploadDescription':
-    'Escolha um Skill ZIP existente, verifique a pré-visualização e envie um rascunho privado. Crie novos ' +
-    'Skills no Muse.',
-  'browserChooseArchive':
-    'Escolher Skill ZIP',
-  'browserPreparedArchive':
-    'A pré-visualização corresponde ao pacote que será enviado. A personagem é guardada com a versão.',
-  'browserArchivePending':
-    'Escolha um Skill ZIP para ver o nome, a finalidade e a personagem associada automaticamente',
-  'browserUploadRetained':
-    'O envio não está confirmado. Ao repetir, mantêm-se a conta, o ficheiro e a chave originais.',
-  'browserArchiveTooLarge':
-    'O ZIP está vazio ou excede o limite de envio',
-  'guideWebInstall':
-    'Transfira um pacote de Skill',
-  'guideWebInstallBody':
-    'Transfira a versão necessária em ZIP. Os Skills originais são convertidos em pacotes diretamente ' +
-    'importáveis no Muse. A transferência não instala nem ativa um Skill.',
-  'guideWebUse':
-    'Importe e utilize no Muse',
-  'guideWebUseBody':
-    'Abra o mercado de Skills do Muse e importe o ZIP na página Instalados. Escolha a versão predefinida ' +
-    'para novas conversas. Após ativar o Skill correspondente, introduza, por exemplo, /transcript-to-novel ' +
-    'para o invocar.',
   'installedSearch': 'Pesquisar Skills instalados',
   'administrator': 'Administrador',
   'publicationFilter': 'Filtrar por estado de publicação',
@@ -1592,9 +1290,6 @@ export const marketPt: Record<MarketLocaleKey, string> = {
   'failed': 'A operação não terminou. Atualize o estado antes de tentar novamente.',
   'openMarket': 'Abrir mercado de Skills',
   'mainAreaDescription': 'Explorar, instalar e gerir pacotes de Skills',
-  'webUploadHint': 'Escolha um pacote ZIP e envie-o. O servidor irá validá-lo e devolver um rascunho privado.',
-  'selectedFile': 'Pacote selecionado',
-  'webUpload': 'Enviar e validar rascunho privado',
   'invalidPackage': 'A validação falhou. Exporte novamente ou selecione o ZIP completo.',
   'defaultConflict': 'A predefinição mudou. Atualize e escolha novamente.',
   'releaseInUse': 'A versão ainda é usada por conversas ou predefinições. Mantenha-a instalada.',

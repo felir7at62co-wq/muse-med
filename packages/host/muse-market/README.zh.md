@@ -11,7 +11,7 @@ kind: "package-reference"
 
 准备并保留完整的本地 Skill 发行包，为未来 Session 选择版本，并让已执行的 Session 保持其已记录版本。存储与激活相互独立：导入不会选择默认版本。私有 Desktop 组合挂载这两个组件；其他具名 `dsh` profile 可仅挂载存储，也可同时挂载两者。
 
-可选的 `./cloud` 服务与配置的 Muse Account 网关交换发行包。上传、提交、审核、安装与激活均为独立的显式操作。该服务仅依赖本地存储。Desktop 使用配置中的账号 origin 挂载它；自定义 profile 显式选择是否启用。[独立市场界面](../../client/ui-muse-market/README.zh.md)负责浏览与创作者展示。
+自定义 profile 可搭配本地存储和兼容的目录网关选择 `./cloud` 服务。上传、提交、审核、安装与激活各自独立。桌面版不挂载此服务和[可选市场界面](../../client/ui-muse-market/README.zh.md)。账号网关对已归档的市场路径返回 404。
 
 ## 目录
 
@@ -85,7 +85,9 @@ kind: "package-reference"
 
 `installPublication(id, expectedSha256)` 核对所选目录摘要、完整 ZIP 字节数和清单后，调用基础服务进行停用状态的导入，不会改变默认值或激活版本。浏览器消费者使用与 Host 共用的公共 `./cloud-values` 解析器；独立的 `lib/cloud-values.browser.js` 构建不依赖 Node、Cordis 或凭据。云端失败通过 `muse-market/cloud-failed` 返回有界的 `code` 和 HTTP `status`；原本的本地存储失败保持 `muse-market/operation-failed`。卸载会等待所属请求结束，并拒绝后续调用。
 
-独立的 `./cloud-host` provider 在专用具名 `dsh` profile 下提供私有回环存储，使用管理员拥有的 `policyFile`、明确的归档与 JSON 限制，以及仅供网关使用的 secret。[网关部署](../../../services/muse-accounts/README.zh.md)负责账号准入与代理配置。请独立于 Desktop 存储备份整个云端存储，包括 SQLite 与不可变 blob；未知 schema 版本会被拒绝。私有端点与已保存草稿均不代表发行审核通过，也不授予 Skill 执行权限。
+独立的 `./cloud-host` provider 在专用具名 `dsh` profile 下提供私有回环存储，使用管理员拥有的 `policyFile`、明确的归档与 JSON 限制，以及仅供网关使用的 secret。独立部署方自行提供 profile 和网关。[账号服务](../../../services/muse-accounts/README.zh.md)保留的协议适配器仅供离线测试。请独立于 Desktop 存储备份整个云端存储，包括 SQLite 与不可变 blob；未知 schema 版本会被拒绝。私有端点与已保存草稿均不代表发行审核通过，也不授予 Skill 执行权限。
+
+仅提供现行 API 的目录服务应将云端插件的 `legacyCatalogEnabled` 设为 `false`。此时合法的旧目录查询返回空列表，旧版安装请求在发出 HTTP 请求前即以 `legacy-catalog-disabled` 拒绝。自定义目录省略该选项时沿用原行为。
 
 `legacyCatalog(query)` 从 `/market/catalog.json` 读取原有 Skill 发行目录，不读取或发送账号凭据。`installLegacy(id, expectedSha256)` 重新读取该目录，核对所选原包的摘要与字节数，并且只从同源 `/market/downloads/` 下下载 ZIP。原目录 id、审核发行 id 和本地归档哈希互不混用。元数据变化、不安全路径、重定向或归档超限都会拒绝安装。
 

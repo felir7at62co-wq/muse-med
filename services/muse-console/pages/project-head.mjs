@@ -29,7 +29,7 @@ export const stageBar=stage=>`<span class="pjs" role="img" aria-label="${escape(
 
 /**
  * The head of a drama's pages.
- * @param {{base:string,name:string,tab?:'assets'|'video'|'delivery'|null,stage?:{at:number,done:boolean,word:string}|null,me?:{left_fen:number,total_fen:number}|null,
+ * @param {{base:string,hideArchived?:boolean,name:string,tab?:'assets'|'video'|'delivery'|null,stage?:{at:number,done:boolean,word:string}|null,me?:{left_fen:number,total_fen:number}|null,
  *  row?:{name:string,label:string,version:number,mayEdit:boolean}|null,
  *  edit?:{made:ReturnType<typeof import('../video-models.mjs').madeOf>|null,spend?:{word:string,records:string,fen:number,unpriced:number,people:{account:string,name:string,images:number,videos:number,fen:number|null,unpriced:number}[]}|null,
  *  csrf?:string,models?:object[]|null,back?:string,script?:string,notice?:string}|null}} data
@@ -40,15 +40,16 @@ export const stageBar=stage=>`<span class="pjs" role="img" aria-label="${escape(
  * unread), this page's address, the page script and what a refused change said.
  * @returns {string} HTML, with its styles.
  */
-export function projectHead({base,name,tab=null,stage=null,me=null,row=null,edit=null}){
+export function projectHead({base,hideArchived=false,name,tab=null,stage=null,me=null,row=null,edit=null}){
  const money=me&&Number.isFinite(me.left_fen)&&Number.isFinite(me.total_fen)?`<span class="pjm">额度剩 <b>${fen(me.left_fen)}</b><span><i style="width:${me.total_fen>0?Math.max(0,Math.min(100,Math.round(100*me.left_fen/me.total_fen))):0}%"></i></span></span>`:'';
  const may=!!row?.mayEdit&&!!edit?.csrf,made=edit?.made??null,label=row?.label??name;
  const title=may?`<h1 class="pjrn" data-pj-rename="${escape(row.name)}" data-pj-version="${row.version}" data-pj-csrf="${escape(edit.csrf)}" data-pj-action="${escape(base+'/projects/edit')}" title="双击改剧名">${escape(label)}</h1>`:`<h1>${escape(label)}</h1>`;
  const madeLine=row&&made?(may?`<button class="pjw" type="button" popovertarget="pj-set">${escape(madeWith(made))}</button>`:`<span class="pjw">${escape(madeWith(made))}</span>`):'';
  const spend=edit?.spend?.people.length?edit.spend:null;
  const spendLine=spend?`<button class="pjw" type="button" popovertarget="pj-spend">${escape(spend.word)} ${spend.unpriced?'至少 ':''}${fen(spend.fen)}</button>`:'';
- return `<style>${PROJECT_HEAD_CSS}</style><div class="head pjh"><a class="pjback" href="${escape(base+'/projects')}" aria-label="回项目">${icon('<path d="M10 3.5 5.5 8l4.5 4.5"></path>')}</a><div class="pjt">${title}<span class="pjl">${stage?stageBar(stage):''}${madeLine}${spendLine}</span></div>
-${seg(TABS.map(([id,label])=>({label,on:id===tab,href:projectTabHref(base,name,id)})),'项目')}<span class="sp"></span>${money}</div>
+ const tabs=hideArchived?TABS.filter(([id])=>id!=='video'):TABS;
+ return `<style>${PROJECT_HEAD_CSS}</style><div class="head pjh"><a class="pjback" href="${escape(hideArchived?base:base+'/projects')}" aria-label="${hideArchived?'回管理台':'回项目'}">${icon('<path d="M10 3.5 5.5 8l4.5 4.5"></path>')}</a><div class="pjt">${title}<span class="pjl">${stage?stageBar(stage):''}${madeLine}${spendLine}</span></div>
+${seg(tabs.map(([id,label])=>({label,on:id===tab,href:projectTabHref(base,name,id)})),'项目')}<span class="sp"></span>${money}</div>
 ${edit?.notice?`<p class="note pjsay" role="status" style="color:var(--danger)">${escape(edit.notice)}</p>`:'<p class="note pjsay" role="status" hidden></p>'}
 ${spend?spendList(spend):''}${may&&made?projectSetForm({base,csrf:edit.csrf,name:row.name,made,models:edit.models,back:edit.back}):''}${may?`<script src="${escape(edit.script)}" defer></script>`:''}`;
 }

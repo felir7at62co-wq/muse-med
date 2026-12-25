@@ -195,11 +195,11 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 ### 运行时与插件激活
 
-[社区源码构建器](../../third_party/plugins/README.zh.md)提供必需的本地 tarball 根包。缺少输入会停止打包准备，不回退到 registry 二进制。内置 profile bundle 包括 FFmpeg 工具、技能/MCP 面板、`@wenbin_wb/dsh-bridge`、`@xmanrui/dsh-im` 和红果数据工具。新建和升级后的 profile 各列出一次 Deep View 和 Visualize。Desktop Host 在运行时停用这两个卡片插件，并保留用户显式禁用的设置。启动时在 profile 清单中替换旧飞书 bundle，保留其依赖记录、凭证设置、会话日志、聊天映射及无关插件的顺序。每次重写前都会单独备份。Host 负责[旧配置项名称迁移](../desktop-host/README.zh.md)。插件市场不挂载。启动时先备份 profile 清单，再从内置列表移除已退役的 Ponytail bundle。个人组合条目按[升级步骤](../../docs/upgrade-guide/v0.2.1-alpha.1/desktop-ponytail-removal/guide.zh.md)处理。
+[社区源码构建器](../../third_party/plugins/README.zh.md)提供必需的本地 tarball 根包。缺少输入会停止打包准备，不回退到 registry 二进制。内置 profile bundle 包括 FFmpeg 工具、技能/MCP 面板、`@wenbin_wb/dsh-bridge`、`@xmanrui/dsh-im` 和红果数据工具。桌面安装包不再包含 DS Bot、Deep View、Visualize、可选视频工作区和技能市场界面。升级时从内置列表移除这些选项，保留其他自装插件。启动时在 profile 清单中替换旧飞书 bundle，保留其依赖记录、凭证设置、会话日志、聊天映射及无关插件的顺序。每次重写前都会单独备份。Host 负责[旧配置项名称迁移](../desktop-host/README.zh.md)。启动时先备份 profile 清单，再从内置列表移除已退役的 Ponytail bundle。个人组合条目按[升级步骤](../../docs/upgrade-guide/v0.2.1-alpha.1/desktop-ponytail-removal/guide.zh.md)处理。
 
 保留的 CI 包记录绑定同一来源树中 `muse-product.json` 的 Muse 产品版本与独立的 DSH Core 版本。发布验证这两个原始版本；缺少已验证 Core 身份的旧记录会被拒绝，须从已验证来源恢复证据或重新构建。
 
-Desktop 的打包清单和内置 profile 都包含 `ds-bot`。Desktop Host 启动时停用它，打开原生会话工作区。迁移 profile 时会从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。每个文件在改写前都会逐字节备份为独立的私有副本，Bot 依赖、数据和会话文件保持原样。备份位置及沿用原主目录的恢复方式见[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+桌面版打开原生会话工作区。独立云端 Bot 使用[云端构建配置](../../docs/upgrade-guide/v0.2.2-rc.2/muse-desktop-packages/guide.zh.md)。迁移 profile 时会从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。每个文件在改写前都会逐字节备份为独立的私有副本，Bot 依赖、数据和会话文件保持原样。备份位置及沿用原主目录的恢复方式见[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
 
 共享 [Web 插件管理器](../../packages/client/ui-plugin-manager/README.zh.md)负责包操作和清单。Muse 产品隐藏插件管理导航，不再挂载独立原生插件窗口或第二套包写入器。
 

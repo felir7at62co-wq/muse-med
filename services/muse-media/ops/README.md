@@ -28,13 +28,15 @@ Build only reviewed gateway source. `python3 bundle.py --archive PATH` writes a 
 
 `python3 storage.py` sets the upstream archive limit to 20 GiB and the per-file limit to 512 MiB. It records previous and observed values without printing administrator credentials. The script does not enable transcription.
 
-After private readiness and authentication checks pass, review the current site-file SHA-256 and activate only the owned include:
+After private readiness and authentication checks pass, review the site file and its SHA-256. It must contain one dedicated `server` block with `server_name muse.aigc-pipeline.cn` and explicit SSL listeners on port 443. Keep HTTP redirects in a separate block. The script adds the media include after `server_name` or keeps an existing one in place.
+
+Use the fixed path `/etc/nginx/muse-media.locations.conf` in the site file. Omit `--include` or supply that same absolute path. The script checks and records the file that Nginx references. A different path for the media file, a duplicate include or one outside the target block stops the operation before any writes.
 
 ```sh
 python3 nginx.py activate --expected-site-sha256 REVIEWED_SITE_SHA256
 ```
 
-The script checks the reviewed hash, validates the candidate with `nginx -t`, and reloads only Nginx. A failed candidate restores the previous site without reloading. `nginx.py withdraw` removes only the owned include and preserves unrelated site changes; it also requires a freshly reviewed site hash. Neither operation restarts the account service or DTK.
+The script checks the reviewed hash and runs `nginx -t` before reloading only Nginx. If validation returns an error, it restores the previous site unless the site changed during validation. Review concurrent changes before retrying. `nginx.py withdraw` also requires a freshly reviewed site hash and removes only the media include directive. Neither operation restarts the account service or DTK.
 
 ## Verification and rollback
 

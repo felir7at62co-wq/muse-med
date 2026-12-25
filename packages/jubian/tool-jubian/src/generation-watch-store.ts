@@ -157,7 +157,7 @@ async function readStoredRecord<T>(path: string, parse: (value: unknown) => T): 
   }
 }
 
-/** One stored file the repair moved aside, unchanged, under a new name in the same directory. */
+/** A damaged index copied or an unusable checkpoint renamed in the same directory. */
 export interface GenerationWatchSetAside {
   /** Original file name. */
   readonly from: string
@@ -552,8 +552,6 @@ export class GenerationWatchStore {
   private async repairIndex(current: StoredRecord<OwnershipIndex>,
     legacy: StoredRecord<z.infer<typeof ownershipSchema>>): Promise<OwnershipIndex> {
     const stamp = `${new Date().toISOString().replace(/[-:.]/gu, '')}-${randomBytes(3).toString('hex')}`
-    // Nothing moves until the rebuilt index validates. A damaged index is copied rather than moved, so a crash
-    // before the rebuilt index replaces it leaves it in place to start this repair again.
     const setAside: GenerationWatchSetAside[] = []
     const aside = (from: string, reason: string, extra: Partial<GenerationWatchSetAside> = {}): void => {
       setAside.push({ from, file: `${from}.damaged-${stamp}`, reason, ...extra })
@@ -606,8 +604,10 @@ export class GenerationWatchStore {
     for (const item of setAside) {
       const from = join(this.root, item.from), to = join(this.root, item.file)
       if (item.from === INDEX_FILE || item.from === LEGACY_INDEX_FILE) {
+        // Keep the damaged index at its original path until replacement so an interrupted repair restarts.
         await writeFileAtomic(to, await readFile(from), DURABLE_PRIVATE)
       } else {
+        // Rename the directory entry itself under the writer lock, including any link or non-file checkpoint.
         await renameAtomicTemp(from, to)
       }
     }

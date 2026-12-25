@@ -27,7 +27,7 @@ export type MarketDefaultSnapshot = Awaited<ReturnType<MarketActions['defaults']
 /** Typed translation callback for this market namespace. */
 export type MarketTranslate = PropsLocale<'settings.museMarket'>['t']
 /** Locale keys for settled operation outcomes and recovery guidance. */
-export type MarketOutcomeKey = 'done' | 'installedDone' | 'defaultDone' | 'draftDone' | 'reviewDone' | 'reviewUnconfirmed' | 'failed' | 'invalidPackage' | 'defaultConflict' | 'releaseInUse' | 'signInRequired' | 'permissionDenied' | 'cloudUnavailable' | 'browserDownloaded' | 'browserArchiveTooLarge'
+export type MarketOutcomeKey = 'done' | 'installedDone' | 'defaultDone' | 'draftDone' | 'reviewDone' | 'reviewUnconfirmed' | 'failed' | 'invalidPackage' | 'defaultConflict' | 'releaseInUse' | 'signInRequired' | 'permissionDenied' | 'cloudUnavailable'
 /** Registration-owned callbacks and observable access facts consumed through framework hooks. */
 export interface MarketInjected {
   readonly hooks: { readonly access: HostObservable<MarketAccess> }

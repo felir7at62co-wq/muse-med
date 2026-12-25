@@ -157,7 +157,7 @@ export function MarketPage({
   const filteredInstalled = installed.filter(item => [item.release.manifest.name, item.release.manifest.title, item.release.manifest.description, item.release.manifest.version, ...item.release.manifest.skills.map(skill => skill.name)].join(' ').toLowerCase().includes(installedQuery.trim().toLowerCase()))
   const loading = tab === 'installed' ? phase === 'loading'
     : publishedPhase === 'loading' || tab === 'discover' && legacyPhase === 'loading'
-  return <MarketLayout carrier="desktop" total={visible.length} setShownCount={setShownCount} t={t}
+  return <MarketLayout total={visible.length} setShownCount={setShownCount} t={t}
     navigation={<nav className={css.navigation} role="tablist" aria-label={t('nav')}>
       {(['discover', 'installed', 'publish'] as const).map(value => <Button key={value} role="tab" aria-selected={tab === value}
         className={css.navButton} disabled={busy} variant="ghost" onClick={() => { switchTab(value) }}>{t(value)}</Button>)}

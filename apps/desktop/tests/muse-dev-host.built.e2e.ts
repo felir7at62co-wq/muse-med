@@ -18,7 +18,7 @@ const electronPackage = createRequire(join(repository, 'apps/desktop/package.jso
 const accountModules = new URL('../../../services/muse-accounts/', import.meta.url)
 const version = (file: string): string => (JSON.parse(readFileSync(file, 'utf8')) as { version: string }).version
 
-it.skipIf(!existsSync(join(artifacts, 'ds-bot-0.4.2.tgz'))).each(['fresh', 'stale'] as const)(
+it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale'] as const)(
   'boots the built Dev Host, authorizes a synthetic device, and restores it (%s)', async (homeState) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'muse-dev-desktop-host-')))
     let server: Server | undefined
@@ -60,7 +60,10 @@ it.skipIf(!existsSync(join(artifacts, 'ds-bot-0.4.2.tgz'))).each(['fresh', 'stal
       expect(profile.skippedBundles).toEqual([])
       const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches,
         loadOverlayPatches('muse-med', join(repository, 'apps/desktop-host/config/desktop.cordis.patch.yml'))])
-      expect(rows.find(row => row.id === 'bot')).toMatchObject({ name: 'ds-bot', config: { agentPreset: 'short-drama-v2', mainName: 'Muse' } })
+      for (const id of ['bot', 'deep-view', 'dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
+        expect(rows.find(row => row.id === id), id).toBeUndefined()
+      }
+      expect(rows.find(row => row.id === 'session-video')).toMatchObject({ name: '@deepseek-ai/dsh-session-video' })
       expect(rows.find(row => row.id === 'agent-preset-registry')).toMatchObject({ config: { default: 'short-drama-v2' } })
       const home = join(root, 'home')
       mkdirSync(home)

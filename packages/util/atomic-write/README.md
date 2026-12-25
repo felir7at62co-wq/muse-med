@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-Use `dsh-atomic-write` to replace a file without exposing partial content or following a symlinked temporary path. Its writer lock serializes read-modify-write cycles across processes so concurrent writers cannot overwrite one another with stale state. Each replacement uses caller-selected permission bits on a fresh inode, which safely narrows an existing file's permissions. This zero-dependency library accepts strings and binary byte arrays; it does not provide a `cordis.yml` plugin. Crash durability is opt-in per write: `durable: true` flushes the new content before the rename and the directory after it.
+Use `dsh-atomic-write` to publish complete text or binary content, or rename an existing entry atomically. `writeFileAtomic` creates a fresh inode with caller-selected permissions, so it can narrow permissions without following a symlinked temporary path. Pass `durable: true` to flush the new content before the rename and the directory afterwards where supported. The writer lock serializes read-modify-write cycles across processes so concurrent writers cannot overwrite one another with stale state. This zero-dependency library exposes no `cordis.yml` plugin.
 
 ## Table of Contents
 
@@ -36,7 +36,9 @@ declare const text: string
 await writeFileAtomic('/home/u/.dsh/cordis.patch.yml', text, { mode: 0o600 })
 ```
 
-Parent directories are created as needed, and readers observe either the old or the new complete content. On Windows, transient replacement interference reported as `EACCES`, `EBUSY`, or `EPERM` is retried for a bounded interval; any remaining failure removes the temporary file and leaves the target untouched.
+`writeFileAtomic` creates parent directories as needed. Readers see the old or the new complete content. On Windows, the rename retries transient `EACCES`, `EBUSY`, or `EPERM` errors for a bounded interval. If the rename fails, `writeFileAtomic` removes its temporary file and leaves the target untouched. A directory flush error can surface after the replacement has committed.
+
+Use `renameAtomicTemp(source, destination, beforeAttempt)` to move an existing entry on the same filesystem with the same Windows retries. The optional `beforeAttempt` check runs before each attempt. If it rejects, the rename stops immediately. The caller handles locking, flushing and cleanup. On failure the helper leaves the source in place, so a repair can retain an unreadable checkpoint intact.
 
 ### Coordinating writers
 
@@ -76,7 +78,7 @@ The package is built on one separation: the atomic commit owns the swap, and the
 
 | File | Role |
 |---|---|
-| [`src/index.ts`](src/index.ts) | `writeFileAtomic` and `withFileLock`, the package's whole surface |
+| [`src/index.ts`](src/index.ts) | `writeFileAtomic` stages and replaces files, `renameAtomicTemp` commits a rename, and `withFileLock` serializes writers |
 
 ### Write path
 

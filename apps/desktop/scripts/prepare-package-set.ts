@@ -16,6 +16,7 @@ import { basename, join, resolve } from 'node:path'
 import { parseArgs } from 'node:util'
 import * as yaml from 'js-yaml'
 import {
+  DESKTOP_ARCHIVED_UI_PACKAGES,
   DESKTOP_DRAMA_SKILLS_PACKAGE,
   DESKTOP_DRAMA_SKILL_RUNTIME_FILES,
   DESKTOP_CODEX_PACKAGE,
@@ -58,13 +59,13 @@ function supportsTarget(manifest: Readonly<Record<string, unknown>>, field: 'os'
     || values.every(value => value.startsWith('!'))
 }
 
-function dependencyNames(manifest: Readonly<Record<string, unknown>>, section: string): string[] {
+function dependencies(manifest: Readonly<Record<string, unknown>>, section: string): [string, unknown][] {
   const value = manifest[section]
   if (value === undefined) return []
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new Error(`desktop package set: ${String(manifest.name)} has invalid ${section}`)
   }
-  return Object.keys(value).sort()
+  return Object.keys(value).sort().map(name => [name, Reflect.get(value, name)])
 }
 
 function isOptionalPeer(manifest: Readonly<Record<string, unknown>>, name: string): boolean {
@@ -99,27 +100,37 @@ export function selectDesktopPackageClosure(
   const workspaceNames = new Set(globSync(workspace.packages.map(pattern => `${pattern}/package.json`), { cwd: REPOSITORY_ROOT })
     .map(path => (JSON.parse(readFileSync(join(REPOSITORY_ROOT, path), 'utf8')) as { name: string }).name))
   const selected = new Map<string, PackedDesktopPackage>()
+  const checkPackage = (name: string, owner: string, spec?: unknown): void => {
+    const archived = DESKTOP_ARCHIVED_UI_PACKAGES.find(pkg => name === pkg
+      || typeof spec === 'string' && (spec === `npm:${pkg}` || spec.startsWith(`npm:${pkg}@`)))
+    if (archived) {
+      throw new Error(`desktop package set: ${owner} references archived UI ${archived}`)
+    }
+  }
   const visit = (name: string): void => {
     if (selected.has(name)) return
     const packed = available.get(name)
     if (packed === undefined) throw new Error(`desktop package set: packed inputs omit required package ${name}`)
     selected.set(name, packed)
     for (const section of REQUIRED_DEPENDENCY_SECTIONS) {
-      for (const dependency of dependencyNames(packed.manifest, section)) {
+      for (const [dependency, spec] of dependencies(packed.manifest, section)) {
         if (section === 'peerDependencies' && isOptionalPeer(packed.manifest, dependency)) continue
+        checkPackage(dependency, name, spec)
         if (available.has(dependency)) visit(dependency)
         else if (workspaceNames.has(dependency)) {
           throw new Error(`desktop package set: ${name} requires unpacked package ${dependency}`)
         }
       }
     }
-    for (const dependency of dependencyNames(packed.manifest, OPTIONAL_DEPENDENCY_SECTION)) {
+    for (const [dependency, spec] of dependencies(packed.manifest, OPTIONAL_DEPENDENCY_SECTION)) {
+      checkPackage(dependency, name, spec)
       const optional = available.get(dependency)
       if (optional && supportsTarget(optional.manifest, 'os', target.platform)
         && supportsTarget(optional.manifest, 'cpu', target.arch)) visit(dependency)
     }
   }
   for (const name of [...ROOT_PACKAGES, ...additionalRoots]) {
+    checkPackage(name, 'Desktop')
     if (!available.has(name)) throw new Error(`desktop package set: packed inputs omit ${name}`)
     visit(name)
   }
@@ -149,11 +160,14 @@ function packedPackages(inputs: readonly string[]): Map<string, PackedDesktopPac
  * @returns Nothing.
  */
 export function assertDesktopHostPackageFiles(files: readonly string[]): void {
+  if (files.some(file => file.startsWith('package/muse-cut-card/'))) {
+    throw new Error('desktop package set: private Host includes archived editor muse-cut-card')
+  }
   assertPackageFiles(DESKTOP_HOST_PACKAGE, DESKTOP_HOST_RUNTIME_FILES, files)
 }
 
 /**
- * Require the shot-writing skills from the selected drama resource tarball.
+ * Require shot-writing skills and the editable cut exporter from the drama resource tarball.
  * @param files - Tarball paths rooted at `package/`.
  * @returns Nothing.
  */

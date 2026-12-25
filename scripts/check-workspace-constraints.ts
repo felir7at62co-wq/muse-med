@@ -65,23 +65,20 @@ const publishedRepositoryUrl = 'git+https://github.com/deepseek-ai/deepseek-harn
 const experimentalPackageDirectory = /^packages\/experimental\/[^/]+$/
 /** Private reference tool run from the repository; it publishes no files. */
 const pluginMarketGeneratorDirectory = 'apps/plugin-market-generator'
-/** Private static website deployed to the Muse gateway rather than npm. */
-const marketWebApplicationDirectory = 'apps/market-web'
 /** Public installer page served by the Muse console; it publishes no files. */
 const downloadWebApplicationDirectory = 'apps/muse-download-web'
 /**
  * Ordinary directories whose packages this repository publishes: one release member each. The reference plugin
- * market generator and deployed Skill website are private applications.
+ * market generator and the installer download site are private applications.
  */
 const standardReleaseMemberDirectory = new RegExp(
-  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host)?$|${pluginMarketGeneratorDirectory.slice('apps/'.length)}$|${marketWebApplicationDirectory.slice('apps/'.length)}$|${downloadWebApplicationDirectory.slice('apps/'.length)}$)[^/]+|vendor/[^/]+)$`,
+  `^(?:packages/(?!experimental/)[^/]+/[^/]+|apps/(?!desktop(?:-host)?$|${pluginMarketGeneratorDirectory.slice('apps/'.length)}$|${downloadWebApplicationDirectory.slice('apps/'.length)}$)[^/]+|vendor/[^/]+)$`,
   'u',
 )
 /** Installable application assembled by electron-builder rather than published to npm. */
 const desktopApplicationDirectory = 'apps/desktop'
 const localArtifactDirs = new Set(['node_modules'])
 const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
-  '@deepseek-ai/dsh-market-web': [],
   '@deepseek-ai/dsh-muse-download-web': [],
   // Only `prepack` stages `docs`; every other reader of this directory sees
   // whatever the checkout holds.
@@ -93,7 +90,7 @@ const appPackageFiles: Readonly<Record<string, readonly string[]>> = {
     'lib/craft.js', 'lib/machine-context.js', 'lib/file-history.js', 'lib/bot-trash.js', 'lib/bot-trash-cli.js', 'bot-trash', 'lib/journal-log.js',
     'lib/manuscript-revisions.js', 'lib/manuscript-continuity-preset.js', 'lib/manuscript-source-review.js',
     'lib/jianying-draft.js', 'lib/feishu-migration.js',
-    'lib/source-recovery.js', 'lib/office.js', 'lib/retired-bot.js', 'lib/product-drama-settings.js', 'licenses', 'muse-cut-card', 'lib/computer-use.js',
+    'lib/source-recovery.js', 'lib/office.js', 'lib/retired-bot.js', 'lib/product-drama-settings.js', 'licenses', 'lib/computer-use.js',
     'lib/computer-input-worker.js', 'lib/delegation-policy.js',
     'lib/approved-episode-render.js', 'lib/episode-render-worker.js',
     'lib/workspace-owned-storage.js', 'lib/workspace-owner-lease.js',
@@ -594,9 +591,6 @@ export function checkWorkspaceManifest({ dir, manifest }: WorkspaceManifest): st
   } else if (dir === 'packages/drama/tool-episode-subtitles' && manifest.name === '@deepseek-ai/dsh-tool-episode-subtitles') {
     if (manifest.private !== true) errors.push(`${label}: Desktop subtitle tool must set "private": true`)
     if (manifest.publishConfig !== undefined) errors.push(`${label}: Desktop subtitle tool must omit publishConfig`)
-  } else if (dir === marketWebApplicationDirectory && manifest.name === '@deepseek-ai/dsh-market-web') {
-    if (manifest.private !== true) errors.push(`${label}: Skill website must set "private": true`)
-    if (manifest.publishConfig !== undefined) errors.push(`${label}: Skill website must omit publishConfig`)
   } else if (dir === downloadWebApplicationDirectory && manifest.name === '@deepseek-ai/dsh-muse-download-web') {
     if (manifest.private !== true) errors.push(`${label}: download page must set "private": true`)
     if (manifest.publishConfig !== undefined) errors.push(`${label}: download page must omit publishConfig`)

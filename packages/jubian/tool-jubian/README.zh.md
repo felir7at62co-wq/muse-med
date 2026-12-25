@@ -334,7 +334,7 @@ inherited process environment (read-only, highest)
 
 被拒绝的所有权认领会列出冲突的具体原始 key、记录的所属 Session 与 run，以及无法读取的观察记录文件（相对路径）；同时指明 `jubian_storyboard reconcile_video` 这一只读对账入口。被阻止的提交不报错，而是返回 `put_sent: false`、`status: "reconcile_required"`、`conflicting_keys`、简短的 `owner_session` 与 `owner_run` 以及 `reconcile_with`；此类拒绝不会发出任何付费请求。
 
-写到一半中断或崩溃留下的空的、全零的或无法解析的归属索引不再拒绝所有认领。下一次认领会把它原样改名留存（`ownership.v2.json.damaged-<时间>`），按可读的检查点从旧到新重建索引，并在旁边写下 `repair-<时间>.json`。同一 Session 与预览下再次出现的 key 交给较晚的 run，较早的 run 记为未发送的 run。损坏的检查点同样改名留存；其 key 已被更早的 run 以另一 Session 或预览占用的 run 也一样。下一次提交结果带有 `generation_watch_repair`：说明留存了什么，并列出被留存 run 的供应商任务 ID。它还请用户先对账这些 key，再重新生成。重建后的检查点的每个 key 仍被占用，因此修复绝不会为它放行第二次付费请求。一直没有释放的写锁或恢复锁会报出锁的路径、锁记录显示的情况及改名移开的步骤，而不是只报超时。
+写到一半中断或崩溃留下的空的、全零的或无法解析的归属索引不再拒绝所有认领。下一次认领把损坏索引原样复制到 `ownership.v2.json.damaged-<时间>`，原件一直保留到重建索引替换它。恢复时按从旧到新的顺序读取检查点，在旁边写入 `repair-<时间>.json`。同一 Session 与预览下再次出现的 key 交给较晚的 run，较早的 run 记为未发送的 run。宿主通过对等依赖 `@deepseek-ai/dsh-atomic-write` 提供 `renameAtomicTemp`。恢复时持有写锁，在原目录将损坏的检查点及冲突的运行记录改名留存，并保留 Windows 重试。冲突指更早的一次运行已为另一会话或预览占用该 key。下一次提交结果带有 `generation_watch_repair`：说明留存了什么，并列出被留存 run 的供应商任务 ID。它还请用户先对账这些 key，再重新生成。重建后的检查点的每个 key 仍被占用，因此修复绝不会为它放行第二次付费请求。一直没有释放的写锁或恢复锁会报出锁的路径、锁记录显示的情况及改名移开的步骤，而不是只报超时。
 
 提交返回已受理的**本次操作**任务 ID 后，调用 `jubian_watch({ task_id, stage })`；不要用源视频任务 ID 代替。`task_id` 必须是正安全整数，`stage` 为 `generate`、`upscale` 或 `erase_subtitle`。接纳后立即返回 `{ job_id, task_id, stage, status: "running" }`。缺少 `jobs` 只会使本工具失败；接纳任务还要求有已挂载的任务控制器。观察器只读同一任务及其分页子结果，不写账本，也不重投收费请求。
 

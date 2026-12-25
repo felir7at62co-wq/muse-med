@@ -15,7 +15,7 @@ import {loadConfig} from './config.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
-import {layout,messagePage,recordsBody,escape,pageOf,pageAt} from './html.mjs';
+import {layout,messagePage as renderMessage,recordsBody,escape,pageOf,pageAt} from './html.mjs';
 import {whoFor} from './who.mjs';
 import {directory,spanOf} from './views.mjs';
 import {filterOf,filterBar,FILTER_CSS} from './filters.mjs';
@@ -259,7 +259,7 @@ export function contextOf(viewer,deps){
    if(!row.claim)return {claim:null,hold:null,may:{select,release:false,holdTask:false},release:[],exam:examOf(row.id)};
    const claim={...claimShown(ctx,row.claim),disabled:stopped.has(row.claim.account)};
    const live=tasksOf(row.id).map(task=>({task,started:startedOf(task)}));
-   const hold={tasks:live.map(item=>({id:rights.sees(item.task)?item.task.id:null,started:item.started})),started:live.some(item=>item.started),...guideOf(live.map(item=>item.task),rights.sees)};
+   const hold={hideArchived:ctx.config.hideArchivedEntries,tasks:live.map(item=>({id:rights.sees(item.task)?item.task.id:null,started:item.started})),started:live.some(item=>item.started),...guideOf(live.map(item=>item.task),rights.sees)};
    const may={select:false,release:mayReleaseHold(ctx,row.claim),holdTask:!!row.claim.group&&(manages(ctx.scope)||!!place.members.get(row.claim.group)?.has(ctx.me.id))};
    const release=may.release?live.map(({task})=>({id:task.id,title:task.title,groupName:task.group?place.groups.get(task.group)??null:null,editor:task.editor,gens:task.gens,asset:task.asset,start:task.start,due:task.due,weekName:task.week?weekName(task.week):null})):[];
    return {claim,hold,may,release,exam:examOf(row.id)};
@@ -280,6 +280,12 @@ export function contextOf(viewer,deps){
   return UPLOAD_REFUSALS[error.message]??'没有传成，再试一次。';
  }
 
+// Match only page addresses. Feishu scheduling, asset files and clip playback have their own paths.
+const ARCHIVED_PAGES=new Set(['/graph','/tasks','/projects','/project','/assets','/workbench']);
+function archivedPage(base,href){
+ return href?.startsWith(base+'/')&&ARCHIVED_PAGES.has(href.slice(base.length).split(/[?#]/,1)[0]);
+}
+
 /**
  * The navigation one viewer is offered: three untitled groups for the sidebar, and the entries the phone drawer opens on.
  * @param {object} ctx Request context.
@@ -291,7 +297,6 @@ function navOf(ctx){
  // The order and the three groups are the owner's (12-04): one column with every entry, no titles, no folding.
  // Console pages live under the base path; a bare `/usage` would leave the console for the gateway, which asks for a computer.
  const work=[
-  // 公司图 first, and the page the console opens on (owner 12-02).
   item('graph','/graph','公司图'),
   // 储备栏 sits under 数据榜 (owner 12-09): its dramas are picked from that board.
   ...ctx.sources.data?[item('data','/data','数据榜'),item('reserve','/reserve','储备栏')]:[],
@@ -303,7 +308,7 @@ function navOf(ctx){
   item('assets','/assets','资产库'),
   ...ctx.sources.feedback?[item('feedback','/feedback','意见箱')]:[],
   item('records','/records','生成记录'),
- ];
+ ].filter(entry=>!ctx.config.hideArchivedEntries||!archivedPage(base,entry.href));
  const people=[item('usage',member?'/usage/person':'/usage',member?'我的用量':'用量监控'),...admin?[item('accounts','/admin','用户管理')]:[],
   ...member?[]:[item('quota','/quota','额度管理')],item('releases','/releases','放行记录')];
  // 我的电脑 lists this account's signed-in computers: the only way into operating one remotely. The installer download
@@ -316,7 +321,6 @@ function navOf(ctx){
  const all=[...work,...people,...manage];
  return {
   groups:[{id:'work',items:work},{id:'people',items:people},{id:'manage',items:manage}],
-  // 常看 (owner 12-02): the entries opened most on a phone, in that order; one a role lacks leaves four, never a stand-in.
   pinned:['graph','scripts','projects','quota','feedback'].map(id=>all.find(entry=>entry.id===id)).filter(Boolean),
  };
 }
@@ -332,7 +336,10 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const timing=timeGateway(gateway,{now,log:pageLog});
  gateway=timing.gateway;
  const deps={config,prices,gateway,records,state,org,secret,sources,library,production,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
- const base=config.basePath;
+ const base=config.basePath,hideArchived=config.hideArchivedEntries===true;
+ // The dev site can have a data origin without a running station. Start on a local page.
+ const home=!hideArchived?{href:base+'/graph',label:'回公司图'}:state?{href:base+'/scripts',label:'回剧本库'}:{href:base+'/records',label:'回生成记录'};
+ const messagePage=fields=>renderMessage({...fields,home});
  const navScript=base+'/assets/nav.js?v='+NAV_VERSION;
  const assetLibraryScript=base+'/assets/asset-library.js?v='+ASSET_LIBRARY_VERSION;
  const readCharacterLibrary=createCharacterLibraryReader(sources.characters);
@@ -345,13 +352,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  const send=(res,code,body,type='text/html; charset=utf-8',extra={})=>{res.writeHead(code,{...HEADERS,'content-type':type,...extra});res.end(body);};
  const redirect=(res,location)=>{res.writeHead(303,{...HEADERS,location});res.end();};
  // The same-origin console address the browser came from, so an error page can offer a working 上一页 without inline script
- // (the response policy carries `script-src 'self'`). Anything else leaves the page with 回公司图 alone.
+ // (the response policy carries `script-src 'self'`).
  const backOf=req=>{
   const ref=req.headers.referer;
   if(!ref)return null;
   try{
    const url=new URL(ref);
    if(url.origin!==config.publicOrigin||!url.pathname.startsWith(base+'/'))return null;
+   if(hideArchived&&archivedPage(base,url.pathname))return null;
    return url.pathname+url.search;
   }catch{return null;}
  };
@@ -362,7 +370,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  };
  const page=(res,ctx,{active,title,body,code=200,headers})=>send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body:liveBody(body,ctx),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),undefined,headers);
 
- const knowledge=createKnowledgeRoutes({base,page});
+ const knowledge=createKnowledgeRoutes({base,page,showLink:href=>!hideArchived||!archivedPage(base,href)});
 
  async function freshFeishuManager(req,ctx){
   const viewer=await gateway.viewer(req.headers.cookie,{fresh:true});
@@ -412,13 +420,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }
    if(edit!==undefined&&!store.get(edit))throw status('在当前飞书视图中找不到此任务。',404);
    if(params.get('new')==='1')draft=feishuDraft(ctx,params,'scriptId','version');
-   page(res,ctx,{active:'tasks',title:'飞书任务表',body:renderFeishuTaskPage({base,store,params,csrf,draft,projectHrefForKey:key=>feishuProjectHref(base,key)})});
+   page(res,ctx,{active:'tasks',title:'飞书任务表',body:renderFeishuTaskPage({base,hideArchived,store,params,csrf,draft,projectHrefForKey:key=>feishuProjectHref(base,key)})});
   }catch(error){
    if(res.destroyed)return;
    if(![400,404,409,502,504].includes(error?.status))throw error;
    const message=store?error.message:'暂时无法读取飞书排期，请稍后刷新。';
-   const body=store?renderFeishuTaskPage({base,store,params,csrf,draft,form,error:message,projectHrefForKey:key=>feishuProjectHref(base,key)}):
-    '<div class="head"><h1>飞书任务表</h1></div><p role="alert">'+escape(message)+'</p><a href="'+escape(base+'/tasks')+'">打开管理台任务</a>';
+   const body=store?renderFeishuTaskPage({base,hideArchived,store,params,csrf,draft,form,error:message,projectHrefForKey:key=>feishuProjectHref(base,key)}):
+    '<div class="head"><h1>飞书任务表</h1></div><p role="alert">'+escape(message)+'</p>'+(hideArchived?'':'<a href="'+escape(base+'/tasks')+'">打开管理台任务</a>');
    page(res,ctx,{active:'tasks',title:'飞书任务表',body,code:error.status});
   }
  }
@@ -592,10 +600,11 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function graphView(ctx,as){
   const view=viewScope(ctx.scope,as);
   if('status' in view)return view;
-  const own=await graphFor(ctx);
-  if(!view.narrowed)return {...own,as:ctx.scope.role};
-  const narrowed=await graphFor({...ctx,scope:view.scope});
-  return {...narrowed,graph:withinGraph(narrowed.graph,own.graph),as:view.scope.role};
+  const own=await graphFor(ctx),shown=view.narrowed?await graphFor({...ctx,scope:view.scope}):own;
+  const graph=view.narrowed?withinGraph(shown.graph,own.graph):own.graph;
+  // Only the browser's drawing omits the archived links. Muse reads the original graph.
+  const visible=hideArchived?{...graph,nodes:graph.nodes.map(node=>archivedPage(base,node.href)?{...node,href:null}:node)}:graph;
+  return {...shown,graph:visible,as:view.scope.role};
  }
  const viewerKey=session=>createHash('sha256').update(session).digest('hex');
  async function feedbackItems(ctx){
@@ -692,7 +701,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const task=fromList??(key?named.get(key):undefined);
    if(!task)return null;
    const who=task.editor?ctx.names.nameOf(task.editor):task.group?place.groups.get(task.group)??null:null;
-   return {task:rights.sees(task)?task.id:null,who:who??ctx.names.nameOf(fromList?taken.by:task.createdBy)};
+   return {task:!hideArchived&&rights.sees(task)?task.id:null,who:who??ctx.names.nameOf(fromList?taken.by:task.createdBy)};
   };
  }
  const beijingDate=iso=>new Date(Date.parse(iso)+8*3_600_000).toISOString().slice(0,10);
@@ -1088,7 +1097,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   }:null;
   const row=original===null?projectRowOf(ctx,name):null,edit=partial||original!==null?null:await headEdit(ctx,row,'video',params);
   const projectVisible=!data.error&&!!(data.project||row||cards.length);
-  const body=()=>workbenchBody({...data,base,projectVisible,stage:row?stageOfRow(row):null,row,edit,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
+  const body=()=>workbenchBody({...data,base,hideArchived,projectVisible,stage:row?stageOfRow(row):null,row,edit,csrf:formToken(secret,ctx.viewer.session),why:partial&&receiptId?null:note?.text,receipt,confirmAgain:note?.confirmAgain,nameOf:ctx.names.nameOf,now:ctx.now});
   if(partial){ownParts(res,ctx,url,body,{'content-security-policy':MEDIA_CSP});return;}
   send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:projectVisible?(row?.label??name)+' · 视频生成':'视频生成',body:liveBody(body(),ctx)+(tab==='video'?`<script defer src="${escape(base)}/assets/workbench.js?v=${WORKBENCH_VERSION}"></script>`:''),css:CSS,logo:base+'/assets/muse-logo.png',script:base+'/assets/live.js?v='+LIVE_VERSION,navScript}),
    undefined,{'content-security-policy':MEDIA_CSP});
@@ -1276,13 +1285,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   const scripts=state.prepare('SELECT id,title FROM scripts ORDER BY updated_at DESC LIMIT 300').all().map(row=>({id:row.id,title:row.title}));
   const log=st.rail==='log'||st.rail==='tags'&&!rights.tags?visibleLog(ctx,{rights,rf:st.rf,peek:st.peek}):{entries:[],tasksById:new Map()};
   if(st.rail==='tags'&&!rights.tags)st.rail='log';
-  return {base,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
+  return {base,hideArchived,csrf:formToken(secret,ctx.viewer.session),state:st,rows,tags,groups:place.groups,members:place.members,nameOf:ctx.names.nameOf,disabledOf:ctx.names.isDisabled,today:todayOf(ctx.now),
    can:{create:rights.create,tags:rights.tags,allGroups:rights.allGroups,scripts:true},me:ctx.me.id,mine:place.mine,log,tagCounts,scripts,scriptsById:new Map(scripts.map(item=>[item.id,item])),
    costWord:costWord(ctx),notice,form,undo:goneNotice(ctx,rights,params.get('gone'))};
  }
  async function tasksPage(res,ctx,params,{form=null,notice=null,code=200}={}){
-  const [data,models]=await Promise.all([taskPageData(ctx,params,{form,notice}),videoModelsFor(ctx)]);
-  const body=tasksBody({...data,newProject:`<style>${PROJECT_FORM_CSS}</style>${projectNewForm({base,csrf:data.csrf,models})}<script src="${base}/assets/project.js?v=${PROJECT_SCRIPT_VERSION}" defer></script>`});
+  const [data,models]=await Promise.all([taskPageData(ctx,params,{form,notice}),hideArchived?null:videoModelsFor(ctx)]);
+  const body=tasksBody({...data,newProject:hideArchived?'':`<style>${PROJECT_FORM_CSS}</style>${projectNewForm({base,csrf:data.csrf,models})}<script src="${base}/assets/project.js?v=${PROJECT_SCRIPT_VERSION}" defer></script>`});
   const taskTableScript=base+'/assets/task-table.js?v='+TASK_TABLE_VERSION;
   send(res,code,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'tasks',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:'任务表',body,css:CSS,logo:base+'/assets/muse-logo.png',navScript,script:taskTableScript}));
  }
@@ -1861,8 +1870,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    assetUses({source:sources.videoProjects??null,cookie:ctx.viewer.session,viewer:ctx.me.id,name}),partial?null:ownMoney(ctx),headEdit(ctx,row,'assets',params)]);
   const script=scriptOfProject(state,name);
   const flow={episodes:script?.episodes_total??script?.episodes??row?.episodesPlanned??null,read:readProgress(cards,ctx.me.id)};
-  const body=()=>projectHead({base,name,tab:'assets',stage:row?stageOfRow(row):null,me,row,edit})+projectAssetsPage({base,name,shelf,view,uses,thumbs,fulls,
-   pick:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
+  const body=()=>projectHead({base,hideArchived,name,tab:'assets',stage:row?stageOfRow(row):null,me,row,edit})+projectAssetsPage({base,hideArchived,name,shelf,view,uses,thumbs,fulls,
+   pick:hideArchived?null:{csrf:formToken(secret,ctx.viewer.session),back:projectTabHref(base,name,'assets'),inLibrary:knownPointers(state)},notice:assetNotice(params.get('did')??'',params.get('e')??''),
    flow,list:params.get('l')==='1',gen:named?{choices}:null})+below;
   if(partial){ownParts(res,ctx,url,body);return;}
   picturePage(res,ctx,{active:'projects',title:(row?.label??name)+' · 资产',body:body()+`<script defer src="${escape(base)}/assets/project-assets.js?v=${PROJECT_ASSETS_VERSION}"></script>`,live:true});
@@ -1894,7 +1903,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    canWrite:project?project.owner===ctx.me.id||(Array.isArray(project.members)&&project.members.includes(ctx.me.id)):true});
   const refs=view.items.flatMap(item=>(view.live?item.offers:item.known).map(offer=>offer.ref)).filter(Boolean);
   const [thumbs,fulls]=await Promise.all([workbenchSign(ctx,refs,'thumb'),workbenchSign(ctx,refs,'full')]);
-  const body=projectHead({base,name,tab:'delivery',stage:stageOfRow(row),me,row,edit})+projectDeliveryPage({base,name,chosen:params.get('d')??'',view,thumbs,fulls,script,
+  const body=projectHead({base,hideArchived,name,tab:'delivery',stage:stageOfRow(row),me,row,edit})+projectDeliveryPage({base,name,chosen:params.get('d')??'',view,thumbs,fulls,script,
    pack:view.live&&project&&view.ready?packagePath(project.id):null,csrf:formToken(secret,ctx.viewer.session),notice:noteOf(ctx,params.get('n'))?.text??(error?'交付暂时读不到，过一会儿再刷新':null),unconnected:!view.live&&!error});
   send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active:'projects',viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title:(row?.label??name)+' · 交付',body,css:CSS,
    logo:base+'/assets/muse-logo.png',navScript,script:base+'/assets/delivery.js?v='+DELIVERY_VERSION}),undefined,{'content-security-policy':DELIVERY_CSP});
@@ -2188,7 +2197,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const csrf=formToken(secret,viewer.session);
    // No page waits for the connectors: its banner shows what was last read about them, and they are asked again behind it.
    void alerts.warm(viewer);
-   if(path==='/'){res.writeHead(302,{...HEADERS,location:base+'/graph'});res.end();return;}
+   if(path==='/'){res.writeHead(302,{...HEADERS,location:home.href});res.end();return;}
    if(path==='/spend'){res.writeHead(302,{...HEADERS,location:base+(ctx.scope.role==='member'?'/usage/person':'/usage')});res.end();return;}
    if(path==='/graph'){
     // One graph per viewer and role for five minutes: it reads the board lists and, for those who may, the ledger.
@@ -2207,7 +2216,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const id=params.get('id')||ctx.me.id;
     if(!canSee(ctx.scope,id))throw status('not_allowed',403);
     const figures=await ledgerUsageData(ctx,params,{account:id}),person={id,name:ctx.names.nameOf(id),department:ctx.names.departmentOf(id),disabled:ctx.names.isDisabled(id)};
-    page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),quotaHref:ctx.scope.role==='member'?null:base+'/quota?who='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage?'+new URLSearchParams({range:figures.range,...figures.data.retired?{state:'disabled'}:{}})})});return;
+    page(res,ctx,{active:'usage',title:person.name,body:personBody({base,...figures,person,projectHref:hideArchived?null:undefined,projects:personProjects(ctx,id,figures.span),recordsHref:base+'/records?range='+encodeURIComponent(figures.range)+'&person='+encodeURIComponent(id),quotaHref:ctx.scope.role==='member'?null:base+'/quota?who='+encodeURIComponent(id),backHref:ctx.scope.role==='member'?null:base+'/usage?'+new URLSearchParams({range:figures.range,...figures.data.retired?{state:'disabled'}:{}})})});return;
    }
    // 生成记录 opens by person (owner 12-11); `kind` opens the request and job tables, and `part` is one of their live regions.
    if(path==='/records'&&!params.has('kind')&&!params.has('part')){await recordsByPerson(res,ctx,params);return;}
@@ -2223,7 +2232,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      const data=recordsData(ctx,params,{limit:100,parts,page:parts||params.get('before')?null:pageOf(params)}),filters=data.filters,filter=data.filter;
      const query=changes=>{const out=new URLSearchParams();const merged={...filters,...filter.query(),before:filters.before?filters.before.startedAt+'.'+filters.before.id:null,...changes};
       for(const key of ['kind','range','dept','group','person','department','provider','model','status','before','page'])if(merged[key])out.set(key,merged[key]);return out.toString();};
-     return recordsBody({base,totals:data.totals,spend,filters,filter,
+     return recordsBody({base,hideArchived,totals:data.totals,spend,filters,filter,
       options:{providers:data.seen.providers,models:data.seen.models},rows:data.rows,next:data.next,paging:data.paging,nameOf:ctx.names.nameOf,placeOf:filter.placeOf,disabledOf:ctx.names.isDisabled,
       bar:({before,extras})=>filterBar(filter,{action:base+'/records',href:changes=>base+'/records?'+query({before:null,...changes}),keep:[['kind',filters.kind],['status',filters.status]],before,extras}),
       exportedAt:data.exportedAt,priceVersion:data.priceVersion,query});
@@ -2292,7 +2301,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     const pictures=group?project.images[group].map(item=>item.ref):[],strips=(showAll?project.episodes:project.episodes.slice(0,12)).flatMap(entry=>entry.refs);
     const recordRefs=project.records.flatMap(row=>row.refs??[]);
     const [thumbs,fulls]=await Promise.all([signed(ctx,[...pictures,...strips],'thumb'),signed(ctx,[...pictures,...strips,...recordRefs],'full')]);
-    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})+feishu});return;
+    picturePage(res,ctx,{active:'projects',title:project.name,body:projectBody({base,hideArchived,project,kind,thumbs,fulls,costWord:costWord(ctx),nameOf:ctx.names.nameOf,departmentOf:ctx.names.departmentOf,showAll,labels:assetLabels(assetCardsOf(state,{project:project.name,scope:ctx.scope}))})+feishu});return;
    }
    if(path==='/assets'&&params.get('tab')==='refs'&&sources.characters){
     const collection=Object.hasOwn(CHARACTER_PREFIXES,params.get('c')??'')?params.get('c'):'ancient',size=24,from=/^\d{1,6}$/.test(params.get('from')??'')?Number(params.get('from')):0;

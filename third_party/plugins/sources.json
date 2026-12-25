@@ -130,12 +130,14 @@
     "license": "MIT"
   },
   "ds-bot": {
+    "desktop": false,
     "repository": "https://github.com/Fei-Craft/DS-Bot",
     "version": "0.4.2",
     "commit": "4a31316bb5c45aa7408c7157d09fd5ad26f7ee50",
     "license": "Apache-2.0"
   },
   "deep-view": {
+    "desktop": false,
     "repository": "https://github.com/felir7at62co-wq/deep-view",
     "upstreamRepository": "https://github.com/Fei2411/deep-view",
     "version": "0.1.2",
@@ -208,6 +210,7 @@
     }
   },
   "dsh-visualize": {
+    "desktop": false,
     "repository": "https://github.com/felir7at62co-wq/dsh-visualize",
     "upstreamRepository": "https://github.com/Nagi-ovo/dsh-visualize",
     "version": "0.1.7",

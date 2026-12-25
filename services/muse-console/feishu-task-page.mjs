@@ -168,10 +168,10 @@ function gridBody(feishu,all,path){
 }
 
 /** Render the current Feishu view and the optional task editor inside the V2 shell.
- * @param {object} page Console base path, schedule snapshot, query, form token, optional draft, form and error, and project link renderer.
+ * @param {object} page Console base path, schedule snapshot, query, form token, optional draft, form and error, project link renderer and `hideArchived` to omit local navigation while retaining saved project addresses.
  * @returns {string} HTML body with the browser refresh module when the editor is closed.
  */
-export function renderFeishuTaskPage({base,store,params,csrf,draft,form,error,projectHrefForKey=()=>''}){
+export function renderFeishuTaskPage({base,hideArchived=false,store,params,csrf,draft,form,error,projectHrefForKey=()=>''}){
  const path=`${base}/tasks/feishu`;
  const feishu=store.feishu;
  const edit=form?.get('id')||params.get('edit');
@@ -190,13 +190,14 @@ export function renderFeishuTaskPage({base,store,params,csrf,draft,form,error,pr
   }
   const projectHref=task.jingliuProjectId?projectHrefForKey(task.jingliuProjectId):'';
   const projectUrl=retainInput&&form.has('projectUrl')?form.get('projectUrl'):projectHref;
-  editor=editorBody({base,path,task,feishu,csrf,projectUrl,projectHref});
+  const hideLocalProject=hideArchived&&projectHref?.startsWith(base+'/project?');
+  editor=editorBody({base,path,task,feishu,csrf,projectUrl,projectHref:hideLocalProject?'':projectHref});
  }
  const message=error?.message??error??(edit&&!current?'当前飞书视图中没有这条任务':'');
  return `<style>${STYLE}</style>
  <header class="task-grid-heading"><h1>飞书任务表</h1>
   <div class="task-grid-actions">
-   <a class="btn" href="${escape(base+'/tasks')}">本地任务表</a>
+   ${hideArchived?'':`<a class="btn" href="${escape(base+'/tasks')}">本地任务表</a>`}
    <a class="btn" href="${escape(path)}">刷新</a>
    <a class="btn" href="${escape(feishu.url)}" target="_blank" rel="noopener noreferrer">打开飞书视图<span aria-hidden="true">↗</span></a>
    <a class="btn task-primary" href="${escape(path+'?new=1#task-editor')}"><span aria-hidden="true">＋</span>新建任务</a>

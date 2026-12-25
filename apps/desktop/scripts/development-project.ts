@@ -1,4 +1,4 @@
-/** Prepare the disposable npm-project view used by an unpackaged Electron shell. */
+/** Prepare a disposable npm project for an unpackaged Desktop or an independent Cloud Bot. */
 
 import {
   chmodSync,
@@ -11,13 +11,17 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  statSync,
   symlinkSync,
   unlinkSync,
   writeFileSync,
+  type Dirent,
 } from 'node:fs'
 import { dirname, join, resolve, relative, isAbsolute } from 'node:path'
 import { extract } from 'tar'
 import { satisfies } from 'semver'
+import { CLOUD_BOT_SOURCES, selectCommunitySources } from '../../../third_party/plugins/source-selection.mjs'
+import { DESKTOP_ARCHIVED_UI_PACKAGES } from '../src/core-package-set.ts'
 import { createDevelopmentProjectMetadata } from '../src/project-manager.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { DESKTOP_RUNTIME_FILE, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
@@ -66,6 +70,8 @@ export function copyDevelopmentUserPatch(projectDir: string, sourceFile: string 
 
 /** Inputs whose locations differ between the launcher and isolated tests. */
 export interface DevelopmentProjectOptions {
+  /** Independent cloud and personal profiles opt into the Bot bundles. Desktop is the default. */
+  readonly composition?: 'desktop' | 'cloud-bot'
   /** Checkout owning the pinned community source and frozen toolchain. */
   readonly repositoryRoot: string
   /** Tarballs emitted by the existing source builder for development. */
@@ -112,24 +118,33 @@ function linkDirectory(source: string, destination: string): void {
   symlinkSync(realpathSync(source), destination, process.platform === 'win32' ? 'junction' : 'dir')
 }
 
-function mirrorDependencyLinks(sourceRoot: string, destinationRoot: string): string[] {
+/** Hoists can outlive removed workspaces. Declared workspace and plugin dependencies are checked separately. */
+function availableHoist(entry: Dirent): boolean {
+  if (!entry.isSymbolicLink()) return entry.isDirectory()
+  const target = join(entry.parentPath, entry.name)
+  if (entry.name.startsWith('@')) return statSync(target, { throwIfNoEntry: false })?.isDirectory() === true
+  // Removing a workspace can leave only an ignored node_modules directory at the link target.
+  return statSync(join(target, 'package.json'), { throwIfNoEntry: false })?.isFile() === true
+}
+
+function mirrorDependencyLinks(sourceRoot: string, destinationRoot: string, excluded: readonly string[]): string[] {
   const names: string[] = []
   for (const entry of readdirSync(sourceRoot, { withFileTypes: true })) {
-    if (entry.name === '.bin') continue
+    if (entry.name === '.bin' || !availableHoist(entry)) continue
     const source = join(sourceRoot, entry.name)
-    if (entry.name.startsWith('@') && (entry.isDirectory() || entry.isSymbolicLink())) {
+    if (entry.name.startsWith('@')) {
       mkdirSync(join(destinationRoot, entry.name), { recursive: true })
       for (const scoped of readdirSync(source, { withFileTypes: true })) {
-        if (!scoped.isDirectory() && !scoped.isSymbolicLink()) continue
+        const name = `${entry.name}/${scoped.name}`
+        if (!availableHoist(scoped) || excluded.includes(name)) continue
         linkDirectory(join(source, scoped.name), join(destinationRoot, entry.name, scoped.name))
-        names.push(`${entry.name}/${scoped.name}`)
+        names.push(name)
       }
       continue
     }
-    if (entry.isDirectory() || entry.isSymbolicLink()) {
-      linkDirectory(source, join(destinationRoot, entry.name))
-      names.push(entry.name)
-    }
+    if (excluded.includes(entry.name)) continue
+    linkDirectory(source, join(destinationRoot, entry.name))
+    names.push(entry.name)
   }
   return names
 }
@@ -146,7 +161,7 @@ function mirrorWorkspaceDependencies(roots: readonly string[], destinationRoot: 
     for (const [name, specifier] of Object.entries(manifest.dependencies ?? {})) {
       if (!specifier.startsWith('workspace:')) continue
       const dependency = join(source, 'node_modules', ...name.split('/'))
-      if (!existsSync(dependency)) {
+      if (!existsSync(join(dependency, 'package.json'))) {
         throw new Error(`desktop development: ${name} is missing from ${source}; run pnpm install`)
       }
       const destination = join(destinationRoot, ...name.split('/'))
@@ -193,6 +208,9 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
     ...JSON.parse(readFileSync(join(sourceRoot, 'sources.json'), 'utf8')) as Record<string, { version: string; desktop?: boolean }>,
     ...JSON.parse(readFileSync(join(sourceRoot, 'owned-downloads.json'), 'utf8')) as Record<string, { version: string; desktop?: boolean }>,
   }
+  const composition = options.composition ?? 'desktop'
+  const sources = selectCommunitySources(pins, undefined, composition)
+  const additionalBundles: string[] = []
   mkdirSync(dirname(options.projectDir), { recursive: true })
   const staging = mkdtempSync(join(dirname(options.projectDir), '.community-'))
   const destinationModules = join(options.projectDir, 'node_modules')
@@ -204,16 +222,19 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
     dependencies: Array<[string, string]>
   }> = []
   try {
-    for (const [source, pin] of Object.entries(pins)) {
-      if (pin.desktop === false) continue
-      if (!/^[a-z0-9-]+$/u.test(source)) throw new Error('desktop development: invalid community source name')
+    for (const source of sources) {
+      const pin = pins[source]
+      if (!pin || !/^[a-z0-9-]+$/u.test(source)) throw new Error('desktop development: invalid community source name')
       const expected = readManifest(join(sourceRoot, source, 'package.json'))
       const name = expected.name
       if (name === undefined || !/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(name) || expected.version !== pin.version) {
         throw new Error('desktop development: invalid pinned community manifest')
       }
       const archive = join(options.communityArtifactsDir, `${name.replace('@', '').replace('/', '-')}-${pin.version}.tgz`)
-      if (!existsSync(archive)) throw new Error(`desktop development: community artifact missing: ${archive}; run pnpm run dev:desktop without --skip-build`)
+      if (!existsSync(archive)) {
+        const recovery = composition === 'cloud-bot' ? 'rebuild the cloud-bot plugin archives' : 'run pnpm run dev:desktop without --skip-build'
+        throw new Error(`desktop development: community artifact missing: ${archive}; ${recovery}`)
+      }
       const directory = join(staging, source)
       mkdirSync(directory)
       extract({ file: archive, cwd: directory, sync: true, strip: 1, strict: true, filter(path, entry) {
@@ -235,6 +256,13 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
         if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(dependency)) throw new Error('desktop development: invalid community dependency')
       }
       if (packages.some(pkg => pkg.name === name)) throw new Error(`desktop development: duplicate community package ${name}`)
+      if (composition === 'cloud-bot' && CLOUD_BOT_SOURCES.some(candidate => candidate === source)) {
+        // Cloud release checks and carry-live need this exact unpacked client before replacing any project.
+        if (source === 'ds-bot' && (name !== 'ds-bot' || !statSync(join(directory, 'client.js'), { throwIfNoEntry: false })?.isFile())) {
+          throw new Error('cloud-bot: missing ds-bot/client.js in the pinned Bot archive')
+        }
+        additionalBundles.push(name)
+      }
       packages.push({ directory, name, version: pin.version, dependencySpecs, dependencies: [] })
     }
     const community = new Map(packages.map(pkg => [pkg.name, pkg]))
@@ -268,11 +296,11 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
 
   try {
     removeOwnedPath(options.projectDir)
-    createDevelopmentProjectMetadata(options.projectDir, options.release)
+    createDevelopmentProjectMetadata(options.projectDir, options.release, additionalBundles)
     chmodSync(options.projectDir, 0o700)
     mkdirSync(destinationModules, { recursive: true })
     const names = [
-      ...mirrorDependencyLinks(options.dependencyDir, destinationModules),
+      ...mirrorDependencyLinks(options.dependencyDir, destinationModules, composition === 'desktop' ? DESKTOP_ARCHIVED_UI_PACKAGES : []),
       ...mirrorWorkspaceDependencies([options.cliDir, options.hostDir], destinationModules),
     ]
     const dshLink = join(destinationModules, '@deepseek-ai', 'dsh')

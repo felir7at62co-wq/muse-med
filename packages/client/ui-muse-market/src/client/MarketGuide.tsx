@@ -30,11 +30,13 @@ export function rememberMarketGuide(): void {
   }
 }
 
-/** Present the three Skill-market lessons in the shared keyboard-accessible dialog. */
-export function MarketGuide({ t, onClose, web = false }: {
+/** Present the three Skill market lessons in the shared keyboard-accessible dialog.
+ * @param props - Localized copy and the dismissal callback.
+ * @returns The current lesson and controls for navigation and dismissal.
+ */
+export function MarketGuide({ t, onClose }: {
   readonly t: MarketTranslate
   readonly onClose: () => void
-  readonly web?: boolean
 }): ReactNode {
   const [step, setStep] = useState<0 | 1 | 2>(0)
   const lesson = lessons[step]
@@ -50,8 +52,8 @@ export function MarketGuide({ t, onClose, web = false }: {
     </div>}>
     <div className={css.lesson} aria-live="polite" aria-atomic="true">
       <div className={css.progress}>{t('guideProgress', { step: String(step + 1), total: String(lessons.length) })}</div>
-      <h3>{t(web && step === 1 ? 'guideWebInstall' : web && step === 2 ? 'guideWebUse' : lesson.titleKey)}</h3>
-      <p>{t(web && step === 1 ? 'guideWebInstallBody' : web && step === 2 ? 'guideWebUseBody' : lesson.bodyKey)}</p>
+      <h3>{t(lesson.titleKey)}</h3>
+      <p>{t(lesson.bodyKey)}</p>
     </div>
   </Modal>
 }

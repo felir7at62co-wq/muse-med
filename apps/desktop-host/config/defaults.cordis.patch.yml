@@ -67,7 +67,7 @@
     requireMention: true
     denyTools: [exit_plan_mode]
 
-# Optional conversation presentation remains below the editable profile layer.
+# Independent profiles keep this optional presentation. Desktop omits it before applying user overrides.
 - insert:
     - id: ui-session-video
       name: '@deepseek-ai/dsh-client-ui-session-video'

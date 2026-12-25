@@ -9,7 +9,7 @@ kind: "package-library"
 
 ## 概述
 
-使用 `dsh-atomic-write` 替换文件时，不会暴露部分内容，也不会跟随临时路径上的符号链接。它的写锁会跨进程串行化读-修改-写入循环，因此并发写入方不会用陈旧状态相互覆盖。每次替换都会在全新 inode 上使用调用方选择的权限位，从而安全地收窄现有文件的权限。这个零依赖库接受字符串和二进制字节数组；它不提供 `cordis.yml` 插件。崩溃持久性按次选择：`durable: true` 在改名前把新内容刷到磁盘，改名后再刷所在目录。
+使用 `dsh-atomic-write` 可以一次写入完整的文本或二进制内容，也可以为已有目录项原子改名。`writeFileAtomic` 按调用方指定的权限创建新 inode，能安全地收窄权限，且不会跟随临时路径上的符号链接。传入 `durable: true` 后，写入方会在改名前把新内容刷到磁盘，在平台支持时于改名后再刷所在目录。写锁会让多个进程依次完成读取、修改和写入，避免并发写入方用陈旧状态相互覆盖。这个零依赖库不提供 `cordis.yml` 插件。
 
 ## 目录
 
@@ -36,7 +36,9 @@ declare const text: string
 await writeFileAtomic('/home/u/.dsh/cordis.patch.yml', text, { mode: 0o600 })
 ```
 
-父目录会按需创建，读取方只会观察到旧内容或完整的新内容。在 Windows 上，报告为 `EACCES`、`EBUSY` 或 `EPERM` 的瞬时替换干扰会在有界时间内重试；任何剩余失败都会移除临时文件，并保持目标文件不变。
+`writeFileAtomic` 会按需创建父目录。读取方只会看到旧内容或完整的新内容。在 Windows 上，改名遇到 `EACCES`、`EBUSY` 或 `EPERM` 这三种临时错误时会在有限时间内重试。若改名最终失败，`writeFileAtomic` 会移除临时文件，目标文件保持不变。目录刷盘报错时，文件可能已经替换成功。
+
+在同一文件系统内移动已有目录项时，使用 `renameAtomicTemp(source, destination, beforeAttempt)`，它沿用相同的 Windows 重试规则。可选的 `beforeAttempt` 检查在每次尝试前执行。检查失败会立即停止改名。调用方负责加锁、刷盘和清理。改名失败时，函数将原件留在原位，便于修复时完整保留无法读取的检查点。
 
 ### 协调写入方
 
@@ -76,7 +78,7 @@ Windows 在无法观察到锁时会对 `EPERM` 重试一次，因为持锁方可
 
 | 文件 | 职责 |
 |---|---|
-| [`src/index.ts`](src/index.ts) | `writeFileAtomic` 与 `withFileLock`，即本包的全部接口 |
+| [`src/index.ts`](src/index.ts) | `writeFileAtomic` 暂存内容并替换文件，`renameAtomicTemp` 提交改名，`withFileLock` 让写入方依次执行 |
 
 ### 写入路径
 

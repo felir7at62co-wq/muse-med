@@ -7,8 +7,8 @@ const fail=(message,status)=>Object.assign(Error(message),{status});
 const NUMBER=/^[1-9][0-9]{0,8}$/;
 const idOf=value=>NUMBER.test(value??'')?Number(value):undefined;
 
-/** Handle console knowledge URLs after sign-in. @param {object} options Page renderer and base path. @returns {Function} Route with a handled boolean. */
-export function createKnowledgeRoutes({base,page}){
+/** Handle console knowledge URLs after sign-in. @param {object} options Page renderer, base path and optional visibility filter for source links. @returns {Function} Route with a handled boolean. */
+export function createKnowledgeRoutes({base,page,showLink=()=>true}){
  return async (req,res,ctx,path,params)=>{
   if(req.method==='POST'||params.get('edit')==='1')refuseKnowledgeChange();
   if(path==='/knowledge'){
@@ -25,7 +25,7 @@ export function createKnowledgeRoutes({base,page}){
   if(params.has('source')&&!document.sourceHref)throw fail('没有可打开的规则原文。',404);
   recordKnowledgeRead(ctx,{page:document.id,via:'web',version:document.doc?document.doc.sha256:String(document.revision),outcome:'ok'});
   const reads=manages(ctx.scope)?knowledgeReads(ctx.state,document.id):null;
-  const article={base,page:document,reads,nameOf:ctx.names.nameOf};
+  const article={base,page:{...document,links:document.links.filter(link=>showLink(link.href))},reads,nameOf:ctx.names.nameOf};
   let body;
   if(document.kind==='doc'){
    const linked=docLinks(ctx,{source:document.doc.source,path:document.doc.path,body:document.body});

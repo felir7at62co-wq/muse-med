@@ -1,4 +1,4 @@
-/** Bounded account-gateway transport to the private loopback market catalog. */
+/** Bounded loopback transport for historical catalog replays. */
 import http from 'node:http';
 import {Transform} from 'node:stream';
 import {readFile,lstat} from 'node:fs/promises';
@@ -16,14 +16,11 @@ function positive(value,maximum){return Number.isSafeInteger(value)&&value>0&&va
 function length(value){return typeof value==='string'&&/^\d+$/u.test(value)&&Number.isSafeInteger(Number(value))?Number(value):undefined;}
 function closed(stream){return stream.closed?Promise.resolve():new Promise(resolve=>stream.once('close',resolve));}
 
-/** Optional policy fields and the values that keep the original four-field production policy unchanged.
- * `web` selects the market page: `bots-and-skills` (Bot and Skill catalog with team invitations) or `skills`
- * (Skill publication page that needs the cloud Skill publication API and the built browser protocol module).
- */
+/** Defaults for archived four-field policies. Legacy `web` values are validated but serve no pages. */
 export const marketPolicyDefaults=Object.freeze({jsonRequestBytes:16384,jsonResponseBytes:64*1024*1024,requestRatePerMinute:120,web:'bots-and-skills'});
 
 /** Create a transport whose complete request, response and lifetime limits are explicit.
- * @param {object} config Loopback endpoint, private secret file, archive budget and timeout; optional JSON budgets, gateway rate and web page.
+ * @param {object} config Loopback endpoint, private secret file, archive budget and timeout; optional JSON budgets, gateway rate and legacy page identifier.
  * @returns {Promise<object>} Resolved policy, request handler and idempotent quiescent close operation.
  */
 export async function createMarketProxy(config){

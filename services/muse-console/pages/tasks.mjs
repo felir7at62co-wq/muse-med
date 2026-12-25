@@ -222,7 +222,7 @@ const projectHref=(row,{base})=>base+'/project?p='+encodeURIComponent(row.facts.
 // 项目 (owner 12-11): 打开 when the viewer opens it, 建项目 when none is made yet; a project another department keeps shows
 // neither. 建项目 opens the new-drama form (pages/project-new.mjs) with the row's 剧名 filled in, to be changed there.
 const newProjectButton=(row,label,cls)=>`<button class="${cls}" type="button" popovertarget="pj-new" data-pj-name="${escape(row.facts.projectName)}" data-pj-task="${row.task.id}">${label}</button>`;
-const projectCell=(row,ctx)=>row.facts.projectOpen?`<a class="tl" href="${escape(projectHref(row,ctx))}">${icon(GLYPH.arrow)}<span>打开</span></a>`
+const projectCell=(row,ctx)=>ctx.hideArchived?'':row.facts.projectOpen?`<a class="tl" href="${escape(projectHref(row,ctx))}">${icon(GLYPH.arrow)}<span>打开</span></a>`
  :row.facts.projectMade?'':newProjectButton(row,icon(GLYPH.plus)+'建项目','tb');
 const scriptLink=(script,{base,state})=>`<a class="tl" href="${escape(base+'/scripts/'+script.id)}" title="${escape(script.title)}">${icon(GLYPH.doc)}<span>${highlightTaskText(script.title,state.q)}</span></a>`;
 function cellHtml(col,row,ctx){
@@ -243,7 +243,7 @@ function cellHtml(col,row,ctx){
   case 'start':value=task.start??'';content=value?day(value):'';break;
   case 'due':value=task.due??'';content=value?(ctx.dueOf(row).kind==='overdue'?`<span class="late">${day(value)}</span>`:day(value)):'';break;
   case 'group':value=task.group??'';content=value?escape(ctx.groups.get(value)??nameOf(value)+'组'):'';break;
-  case 'assets':content=facts.assets&&facts.projectSeen?`<a class="tl" href="${escape(base+'/assets?p='+encodeURIComponent(facts.projectName))}">${number(facts.assets)} 张</a>`:'';break;
+  case 'assets':content=facts.assets&&facts.projectSeen?ctx.hideArchived?number(facts.assets)+' 张':`<a class="tl" href="${escape(base+'/assets?p='+encodeURIComponent(facts.projectName))}">${number(facts.assets)} 张</a>`:'';break;
   case 'cost':content=facts.fen===null||facts.fen===undefined?'':money(facts.fen);break;
  }
  const editable=row.canAssign&&col.edit&&(col.key!=='group'||ctx.can.allGroups);
@@ -369,7 +369,7 @@ ${can.scripts?`<div class="ar"><span>剧本</span><div class="ins"><select name=
 <div class="ar"><span>小说版权</span>${tagPicks('rights',form.rights,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>分表</span>${tagPicks('sheet',form.sheet,{tags,canTags:can.tags})}</div>
 <div class="ar"><span>交付</span><div class="picks"><label class="np"><input type="checkbox" name="delivered" value="1"${form.delivered?' checked':''}>交付了</label></div></div>
-<div class="pf">${row.facts.projectOpen?`<a class="btn sm" href="${escape(projectHref(row,ctx))}">打开项目</a>`:row.facts.projectMade?'<span></span>':newProjectButton(row,'创建项目','btn sm')}<button class="btn dark" type="submit">保存</button></div></form>
+<div class="pf">${ctx.hideArchived?'<span></span>':row.facts.projectOpen?`<a class="btn sm" href="${escape(projectHref(row,ctx))}">打开项目</a>`:row.facts.projectMade?'<span></span>':newProjectButton(row,'创建项目','btn sm')}<button class="btn dark" type="submit">保存</button></div></form>
 <div class="pf">${row.canDelete?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/delete')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<button class="btn ghost sm danger" type="submit">${icon(GLYPH.trash)}${goneWord(task)}</button></form>`:''}
 ${task.script?`<form method="post" action="${escape(base+'/tasks/'+task.id+'/again')}">${hidden('csrf',csrf)}${hidden('back',link({open:null}))}<select name="style" aria-label="新的风格">${tags.sets.style.filter(tag=>tag.id!==task.style).map(tag=>`<option value="${tag.id}">${escape(tag.name)}</option>`).join('')}</select><button class="btn sm add" type="submit">${icon(GLYPH.plus)}同一份剧本再做一个风格</button></form>`:''}</div>
 </dialog>`;

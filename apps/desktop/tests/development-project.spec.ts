@@ -43,6 +43,53 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
 })
 
+describe('independent Bot profiles', () => {
+  it('uses the same Bot composition for archive selection and both profile entry points', () => {
+    const deploy = new URL('../../../deploy/', import.meta.url)
+    const preparation = readFileSync(new URL('cloud-muse/server/prepare-server.sh', deploy), 'utf8')
+    expect(preparation).toContain('pnpm --dir third_party/plugins/toolchain run build --target cloud-bot --out "$ARCHIVES"')
+    for (const path of ['cloud-muse/server/prepare-profile.mts', 'person-muse/server/person-profile.mts']) {
+      const source = readFileSync(new URL(path, deploy), 'utf8')
+      expect(source, path).toMatch(/prepareDevelopmentProject\(\{[^}]*composition:\s*'cloud-bot'/u)
+    }
+  })
+
+  it.each(['archive', 'client'])('rejects a missing Bot %s before replacing an existing project', (missing) => {
+    const root = temporaryRoot()
+    const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
+    const source = join(repositoryRoot, 'third_party/plugins')
+    const cliDir = join(root, 'cli'), hostDir = join(root, 'host'), dependencyDir = join(root, 'hoisted')
+    const projectDir = join(root, 'project')
+    for (const path of [cliDir, join(hostDir, 'lib'), join(dependencyDir, 'ds-bot'), projectDir]) mkdirSync(path, { recursive: true })
+    writeFileSync(join(cliDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3' }))
+    writeFileSync(join(hostDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.2.3' }))
+    writeFileSync(join(hostDir, 'lib/index.js'), '')
+    writeFileSync(join(dependencyDir, 'ds-bot/client.js'), 'stale hoist')
+    writeFileSync(join(projectDir, 'marker'), 'existing')
+    const sources = { 'deep-view': 'deep-view', 'dsh-visualize': '@nagi-ovo/dsh-visualize', 'ds-bot': 'ds-bot' }
+    writeFileSync(join(source, 'sources.json'), JSON.stringify(Object.fromEntries(
+      Object.keys(sources).map(directory => [directory, { version: '1.0.0', desktop: false }]),
+    )))
+    for (const [directory, name] of Object.entries(sources)) {
+      const manifest = JSON.stringify({ name, version: '1.0.0', main: 'index.js' })
+      mkdirSync(join(source, directory))
+      writeFileSync(join(source, directory, 'package.json'), manifest)
+      if (directory === 'ds-bot' && missing === 'archive') continue
+      const cwd = join(root, directory)
+      mkdirSync(join(cwd, 'package'), { recursive: true })
+      writeFileSync(join(cwd, 'package/package.json'), manifest)
+      writeFileSync(join(cwd, 'package/index.js'), '')
+      writeFileSync(join(cwd, 'package/SOURCE.json'), JSON.stringify({ hostVersion: '1.2.3' }))
+      c({ sync: true, gzip: true, cwd, file: join(communityArtifactsDir, `${name.replace('@', '').replace('/', '-')}-1.0.0.tgz`) }, ['package'])
+    }
+    expect(() => prepareDevelopmentProject({ repositoryRoot, communityArtifactsDir, projectDir, cliDir, hostDir, dependencyDir,
+      composition: 'cloud-bot', release: release(), target: 'mac-x64' }))
+      .toThrow(missing === 'archive' ? 'ds-bot-1.0.0.tgz' : 'ds-bot/client.js')
+    expect(readFileSync(join(projectDir, 'marker'), 'utf8')).toBe('existing')
+    expect(readFileSync(join(dependencyDir, 'ds-bot/client.js'), 'utf8')).toBe('stale hoist')
+  })
+})
+
 describe('desktop development project', () => {
   it.each([
     ['^5.1.0', 'links a forward community dependency to the verified batch instead of the toolchain'],
@@ -120,6 +167,8 @@ describe('desktop development project', () => {
     mkdirSync(join(host, 'lib'), { recursive: true })
     mkdirSync(dependency)
     mkdirSync(hoisted)
+    const archived = ['ds-bot', 'deep-view', '@nagi-ovo/dsh-visualize', '@deepseek-ai/dsh-client-ui-session-video']
+    for (const name of archived) mkdirSync(join(hoisted, name), { recursive: true })
     writeFileSync(join(cli, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3', dependencies: { unhoisted: 'workspace:^' } }))
     writeFileSync(join(host, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.2.3' }))
     writeFileSync(join(host, 'lib/index.js'), '')
@@ -128,9 +177,50 @@ describe('desktop development project', () => {
     const project = prepareDevelopmentProject({ ...communityFixture(root),
       projectDir: join(root, 'runtime'), cliDir: cli, hostDir: host, dependencyDir: hoisted, release: release(), target: 'mac-arm64' })
     expect(realpathSync(join(project, 'node_modules/unhoisted'))).toBe(realpathSync(dependency))
+    for (const name of archived) expect(existsSync(join(project, 'node_modules', name))).toBe(false)
     const descriptor = JSON.parse(readFileSync(join(project, 'desktop-runtime.json'), 'utf8')) as { platform: string; arch: string; sharedPackages: unknown[] }
     expect(descriptor).toMatchObject({ platform: 'darwin', arch: 'arm64' })
     expect(descriptor.sharedPackages).toContainEqual({ name: 'unhoisted', version: '1.2.3', path: 'node_modules/unhoisted' })
+  })
+
+  it.each([
+    { required: false, residue: false }, { required: false, residue: true },
+    { required: true, residue: false }, { required: true, residue: true },
+  ])('ignores retired hoists while checking declared workspaces ($required, residue=$residue)', ({ required, residue }) => {
+    const root = temporaryRoot()
+    const cliDir = join(root, 'cli'), hostDir = join(root, 'host'), dependencyDir = join(root, 'hoisted')
+    const projectDir = join(root, 'project'), removed = join(root, 'removed'), available = join(root, 'available')
+    const type = process.platform === 'win32' ? 'junction' : 'dir'
+    const name = '@deepseek-ai/dsh-market-web'
+    for (const directory of [cliDir, join(hostDir, 'lib'), join(hostDir, 'node_modules/@deepseek-ai'),
+      join(dependencyDir, '@deepseek-ai'), removed, available]) mkdirSync(directory, { recursive: true })
+    writeFileSync(join(cliDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3' }))
+    writeFileSync(join(hostDir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.2.3',
+      dependencies: required ? { [name]: 'workspace:*' } : {} }))
+    writeFileSync(join(hostDir, 'lib/index.js'), '')
+    writeFileSync(join(available, 'package.json'), JSON.stringify({ name: 'custom', version: '1.2.3' }))
+    symlinkSync(available, join(dependencyDir, 'custom'), type)
+    symlinkSync(removed, join(dependencyDir, name), type)
+    symlinkSync(removed, join(dependencyDir, 'old'), type)
+    symlinkSync(removed, join(hostDir, 'node_modules', name), type)
+    rmSync(removed, { recursive: true })
+    if (residue) mkdirSync(join(removed, 'node_modules'), { recursive: true })
+    const options = { ...communityFixture(root), cliDir, hostDir, dependencyDir, projectDir,
+      release: release(), target: 'mac-arm64' } as const
+    if (required) {
+      expect(() => prepareDevelopmentProject(options)).toThrow(`${name} is missing from`)
+      return
+    }
+    prepareDevelopmentProject(options)
+    const descriptor = JSON.parse(readFileSync(join(projectDir, 'desktop-runtime.json'), 'utf8')) as { sharedPackages: { name: string }[] }
+    const names = descriptor.sharedPackages.map(pkg => pkg.name)
+    expect(names).not.toContain(name)
+    expect(names).not.toContain('old')
+    expect(existsSync(join(projectDir, 'node_modules', name))).toBe(false)
+    expect(existsSync(join(projectDir, 'node_modules/old'))).toBe(false)
+    expect(existsSync(join(removed, 'node_modules'))).toBe(residue)
+    expect(names).toContain('custom')
+    expect(realpathSync(join(projectDir, 'node_modules/custom'))).toBe(realpathSync(available))
   })
 
   it('links a community dependency that only the checkout root installs, as pnpm does not hoist a direct dependency', () => {

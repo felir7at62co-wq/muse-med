@@ -1,3 +1,4 @@
+/** Check community packages built for Desktop, Cloud Bot and individual sources. */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -68,7 +69,7 @@ const codexRuntimePath = join(import.meta.dirname, 'dsh-codex-subscription/src/s
 const pinnedCodexRuntime = readFileSync(codexRuntimePath, 'utf8')
 const originals = new Map(Object.keys(pins).map(directory => {
   const manifest = JSON.parse(readFileSync(join(import.meta.dirname, directory, 'package.json'), 'utf8'))
-  return [manifest.name, manifest]
+  return [directory, manifest]
 }))
 
 function assertAccountRemotePayload(entries, manifest) {
@@ -82,11 +83,20 @@ function assertAccountRemotePayload(entries, manifest) {
   assert.equal(manifest.devDependencies, undefined)
 }
 
-test('rejects an unknown source', () => {
-  const result = spawnSync(process.execPath, [join(import.meta.dirname, 'build.mjs'), '--only', '../unlisted', '--out', 'unused'], { encoding: 'utf8' })
-  assert.equal(result.status, 1)
-  assert.match(result.stderr, /unknown source/)
-})
+for (const [label, args, message] of [
+  ['an unknown source', ['--only', '../unlisted'], /unknown source/u],
+  ['an unknown target', ['--target', 'cloud'], /unknown target/u],
+  ['a source combined with a profile', ['--only', 'ds-bot', '--target', 'cloud-bot'], /cannot be combined/u],
+  ['conflicting targets', ['--target', 'desktop', '--target', 'cloud-bot'], /at most once/u],
+  ['multiple sources', ['--only', 'deep-view', '--only', 'ds-bot'], /at most once/u],
+]) {
+  test(`rejects ${label} before installing the toolchain`, () => {
+    const result = spawnSync(process.execPath, [join(import.meta.dirname, 'build.mjs'), ...args, '--out', 'unused'],
+      { encoding: 'utf8', env: { ...process.env, npm_execpath: '' } })
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, message)
+  })
+}
 
 test('builds the current subscriptions artifact through native Node preloads', () => {
   const output = mkdtempSync(join(tmpdir(), 'muse-subscriptions-preload-'))
@@ -103,6 +113,93 @@ test('builds the current subscriptions artifact through native Node preloads', (
   }
 })
 
+// Scoped packages such as @nagi-ovo/dsh-visualize have different source, tarball and manifest names.
+function assertPackedSources(output, sources) {
+  const tarballs = readdirSync(output).filter(file => file.endsWith('.tgz')).sort()
+  const remaining = new Map(sources.map(directory => [originals.get(directory).name, directory]))
+  const optionalPackages = Object.keys(pins).filter(name => pins[name].desktop === false).map(name => originals.get(name).name)
+  assert.equal(tarballs.length, sources.length)
+  for (const tarball of tarballs) {
+    const list = spawnSync('tar', ['-tzf', join(output, tarball)], { encoding: 'utf8' })
+    assert.equal(list.status, 0)
+    assert.match(list.stdout, /package\/LICENSE/)
+    assert.match(list.stdout, /package\/SOURCE.json/)
+    const packedManifest = spawnSync('tar', ['-xOzf', join(output, tarball), 'package/package.json'], { encoding: 'utf8' })
+    assert.equal(packedManifest.status, 0)
+    const manifest = JSON.parse(packedManifest.stdout)
+    assert.ok(list.stdout.split(/\r?\n/).includes(`package/${manifest.main.replace(/^\.\//u, '')}`))
+    const directory = remaining.get(manifest.name)
+    assert.ok(directory, `unexpected or duplicate community package: ${manifest.name}`)
+    remaining.delete(manifest.name)
+    const original = originals.get(directory)
+    assert.equal(manifest.version, pins[directory].version)
+    assert.deepEqual(manifest.scripts, {})
+    if (manifest.name === 'muse-hongguo-search') {
+      assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-tools'], reviewedHostVersion)
+      assert.match(list.stdout, /package\/src\/index.js/)
+      assert.doesNotMatch(list.stdout, /node_modules|\.env|\.git\//)
+    }
+    if (manifest.name === 'dsh-skill-mcp-panel') {
+      assert.equal(manifest.bin, undefined)
+      assert.match(list.stdout, /package\/lib\/client.js/)
+      const entry = spawnSync('tar', ['-xOzf', join(output, tarball), 'package/lib/index.js'], { encoding: 'utf8' })
+      assert.equal(entry.status, 0)
+      assert.doesNotMatch(entry.stdout, /ensureGlobalShim|global-shim/)
+    }
+    if (manifest.name === '@wenbin_wb/dsh-bridge') assertAccountRemotePayload(list.stdout, manifest)
+    for (const [dependency, range] of Object.entries(original.peerDependencies ?? {})) {
+      if (dependency === '@deepseek-ai/dsh-invariants' || (manifest.name === 'ds-bot' && dependency === '@deepseek-ai/dsh-web')) {
+        assert.equal(manifest.peerDependencies[dependency], undefined)
+        continue
+      }
+      const version = reviewedHostPackageVersion(dependency)
+      const expected = dependency === '@earendil-works/pi-ai' ? '1.3.0'
+        : version && !range.split(' || ').includes(version) ? `${range} || ${version}` : range
+      assert.equal(manifest.peerDependencies[dependency], expected)
+    }
+    for (const section of ['dependencies', 'peerDependencies', 'devDependencies', 'optionalDependencies']) {
+      assert.equal(manifest[section]?.['@deepseek-ai/dsh-invariants'], undefined)
+      if (pins[directory].desktop !== false && section !== 'devDependencies') {
+        for (const name of optionalPackages) {
+          assert.equal(manifest[section]?.[name], undefined, `${manifest.name} pulls in ${name} through ${section}`)
+        }
+      }
+    }
+    const sourceMetadata = spawnSync('tar', ['-xOzf', join(output, tarball), 'package/SOURCE.json'], { encoding: 'utf8' })
+    assert.equal(sourceMetadata.status, 0)
+    const metadata = JSON.parse(sourceMetadata.stdout)
+    assert.deepEqual(metadata.upstream, pins[directory])
+    assert.deepEqual(metadata.hostRuntimeCompatibility, hostRuntimeCompatibility)
+    if (manifest.name === 'dsh-skill-mcp-panel') {
+      assert.deepEqual(metadata.compatibilityOverlay, {
+        builtInConnections: 1, globalCliShim: false, sharedAgentSkills: false,
+        preserveSavedSkills: true, pluginUpdateChecks: false, pluginUpdateNotices: false,
+      })
+    }
+    const entries = value => typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(entries) : []
+    for (const entry of entries(manifest.exports).filter(entry => !entry.includes('*'))) {
+      assert.ok(list.stdout.split(/\r?\n/).includes(`package/${entry.replace(/^\.\//, '')}`), `${tarball} omits ${entry}`)
+    }
+    if (manifest.name === 'dsh-codex-subscription') {
+      assert.match(list.stdout, /package\/lib\/client.js/)
+      assert.match(list.stdout, /package\/lib\/sketch-psd-worker.js/)
+      assert.match(list.stdout, /package\/THIRD_PARTY_NOTICES.md/)
+      assert.equal(readFileSync(codexRuntimePath, 'utf8'), pinnedCodexRuntime)
+      assert.match(pinnedCodexRuntime, /SUBAGENT_RUNTIME_VERSION = '0\.1\.5-rc\.3'/)
+      const runtime = spawnSync('tar', ['-xOzf', join(output, tarball), 'package/lib/index.js'], { encoding: 'utf8' })
+      assert.equal(runtime.status, 0)
+      assert.ok(runtime.stdout.includes(reviewedHostVersion))
+      assert.doesNotMatch(runtime.stdout, /0\.1\.5-rc\.3/)
+      assert.match(runtime.stdout, /codexFilesystemPath/)
+      assert.deepEqual(metadata.compatibilityOverlay, {
+        subagentRuntimeVersion: reviewedHostVersion, piAiVersion: '1.3.0', piAiCatalogFixtures: true, codexCliVersion: '0.153.4', codexAsarUnpack: true, authenticatedModelList: true, opaqueModelMenus: true, viewportAnchoredModelMenus: true,
+      })
+    }
+  }
+  assert.deepEqual([...remaining.keys()], [])
+  return tarballs
+}
+
 test('builds every desktop plugin with its declared runtime entries and notices', () => {
   const [first, second] = sameDepthOutputs('muse-all-plugins')
   try {
@@ -110,86 +207,33 @@ test('builds every desktop plugin with its declared runtime entries and notices'
     assert.equal(result.status, 0)
     const repeated = spawnSync(process.execPath, [join(root, 'third_party/plugins/build.mjs'), '--out', second], { cwd: root, stdio: 'inherit' })
     assert.equal(repeated.status, 0)
-    const tarballs = readdirSync(first).filter(file => file.endsWith('.tgz'))
-    assert.equal(tarballs.length, selectCommunitySources(pins).length)
-    assert.ok(tarballs.some(name => name.startsWith('ds-bot-')), 'default output includes the Bot')
-    assert.ok(tarballs.some(file => file.startsWith('dsh-plugin-subscriptions-')))
-    assert.ok(tarballs.every(file => !file.startsWith('dsh-codex-subscription-')), 'default output excludes retired Codex source')
+    const tarballs = assertPackedSources(first, selectCommunitySources(pins))
+    assert.deepEqual(readdirSync(second).filter(file => file.endsWith('.tgz')).sort(), tarballs)
     for (const tarball of tarballs) assertSameBytes(readFileSync(join(second, tarball)), readFileSync(join(first, tarball)), `${tarball} must reproduce from clean source`)
-    for (const tarball of tarballs) {
-      const list = spawnSync('tar', ['-tzf', join(first, tarball)], { encoding: 'utf8' })
-      assert.equal(list.status, 0)
-      assert.match(list.stdout, /package\/LICENSE/)
-      assert.match(list.stdout, /package\/SOURCE.json/)
-      const packedManifest = spawnSync('tar', ['-xOzf', join(first, tarball), 'package/package.json'], { encoding: 'utf8' })
-      assert.equal(packedManifest.status, 0)
-      const manifest = JSON.parse(packedManifest.stdout)
-      assert.ok(list.stdout.split(/\r?\n/).includes(`package/${manifest.main.replace(/^\.\//u, '')}`))
-      const original = originals.get(manifest.name)
-      assert.ok(original)
-      assert.deepEqual(manifest.scripts, {})
-      if (manifest.name === 'muse-hongguo-search') {
-        assert.equal(manifest.peerDependencies['@deepseek-ai/dsh-tools'], reviewedHostVersion)
-        assert.match(list.stdout, /package\/src\/index.js/)
-        assert.doesNotMatch(list.stdout, /node_modules|\.env|\.git\//)
-      }
-      if (manifest.name === 'dsh-skill-mcp-panel') {
-        assert.equal(manifest.bin, undefined)
-        assert.match(list.stdout, /package\/lib\/client.js/)
-        const entry = spawnSync('tar', ['-xOzf', join(first, tarball), 'package/lib/index.js'], { encoding: 'utf8' })
-        assert.equal(entry.status, 0)
-        assert.doesNotMatch(entry.stdout, /ensureGlobalShim|global-shim/)
-      }
-      if (manifest.name === '@wenbin_wb/dsh-bridge') assertAccountRemotePayload(list.stdout, manifest)
-      for (const [dependency, range] of Object.entries(original.peerDependencies ?? {})) {
-        if (dependency === '@deepseek-ai/dsh-invariants' || (manifest.name === 'ds-bot' && dependency === '@deepseek-ai/dsh-web')) {
-          assert.equal(manifest.peerDependencies[dependency], undefined)
-          continue
-        }
-        const version = reviewedHostPackageVersion(dependency)
-        const expected = dependency === '@earendil-works/pi-ai' ? '1.3.0'
-          : version && !range.split(' || ').includes(version) ? `${range} || ${version}` : range
-        assert.equal(manifest.peerDependencies[dependency], expected)
-      }
-      for (const section of ['dependencies', 'peerDependencies', 'devDependencies', 'optionalDependencies']) {
-        assert.equal(manifest[section]?.['@deepseek-ai/dsh-invariants'], undefined)
-      }
-      const sourceMetadata = spawnSync('tar', ['-xOzf', join(first, tarball), 'package/SOURCE.json'], { encoding: 'utf8' })
-      assert.equal(sourceMetadata.status, 0)
-      assert.deepEqual(JSON.parse(sourceMetadata.stdout).hostRuntimeCompatibility, hostRuntimeCompatibility)
-      if (manifest.name === 'dsh-skill-mcp-panel') {
-        assert.deepEqual(JSON.parse(sourceMetadata.stdout).compatibilityOverlay, {
-          builtInConnections: 1, globalCliShim: false, sharedAgentSkills: false,
-          preserveSavedSkills: true, pluginUpdateChecks: false, pluginUpdateNotices: false,
-        })
-      }
-      const entries = value => typeof value === 'string' ? [value] : value && typeof value === 'object' ? Object.values(value).flatMap(entries) : []
-      for (const entry of entries(manifest.exports).filter(entry => !entry.includes('*'))) {
-        assert.ok(list.stdout.split(/\r?\n/).includes(`package/${entry.replace(/^\.\//, '')}`), `${tarball} omits ${entry}`)
-      }
-      if (tarball.startsWith('dsh-codex-subscription')) {
-        assert.match(list.stdout, /package\/lib\/client.js/)
-        assert.match(list.stdout, /package\/lib\/sketch-psd-worker.js/)
-        assert.match(list.stdout, /package\/THIRD_PARTY_NOTICES.md/)
-        assert.equal(readFileSync(codexRuntimePath, 'utf8'), pinnedCodexRuntime)
-        assert.match(pinnedCodexRuntime, /SUBAGENT_RUNTIME_VERSION = '0\.1\.5-rc\.3'/)
-        const runtime = spawnSync('tar', ['-xOzf', join(first, tarball), 'package/lib/index.js'], { encoding: 'utf8' })
-        assert.equal(runtime.status, 0)
-        assert.ok(runtime.stdout.includes(reviewedHostVersion))
-        assert.doesNotMatch(runtime.stdout, /0\.1\.5-rc\.3/)
-        assert.match(runtime.stdout, /codexFilesystemPath/)
-        const metadata = spawnSync('tar', ['-xOzf', join(first, tarball), 'package/SOURCE.json'], { encoding: 'utf8' })
-        assert.equal(metadata.status, 0)
-        assert.deepEqual(JSON.parse(metadata.stdout).compatibilityOverlay, {
-          subagentRuntimeVersion: reviewedHostVersion, piAiVersion: '1.3.0', piAiCatalogFixtures: true, codexCliVersion: '0.153.4', codexAsarUnpack: true, authenticatedModelList: true, opaqueModelMenus: true, viewportAnchoredModelMenus: true,
-        })
-      }
-    }
   } finally {
     rmSync(first, { recursive: true, force: true })
     rmSync(second, { recursive: true, force: true })
   }
 })
+
+for (const [option, value, sources] of [
+  ['--target', 'cloud-bot', [...selectCommunitySources(pins), 'deep-view', 'dsh-visualize', 'ds-bot']],
+  ['--only', 'deep-view', ['deep-view']],
+  ['--only', 'dsh-visualize', ['dsh-visualize']],
+]) {
+  test(`builds the exact source set for ${option} ${value} in one invocation`, () => {
+    const output = mkdtempSync(join(tmpdir(), `muse-${value}-build-`))
+    try {
+      const result = spawnSync(process.execPath,
+        [join(import.meta.dirname, 'build.mjs'), option, value, '--out', output],
+        { cwd: root, stdio: 'inherit' })
+      assert.equal(result.status, 0)
+      assertPackedSources(output, sources)
+    } finally {
+      rmSync(output, { recursive: true, force: true })
+    }
+  })
+}
 
 test('builds only account remote transport without the retired Feishu payload', () => {
   const output = mkdtempSync(join(tmpdir(), 'muse-account-remote-build-'))
@@ -244,7 +288,8 @@ test('builds opaque Codex picker surfaces without inheriting workspace module lo
       { cwd: root, stdio: 'inherit', env: { ...process.env, NODE_PATH: join(root, 'node_modules') } })
     assert.equal(result.signal, null, 'Codex staging build finishes without a signal')
     assert.equal(result.status, 0, 'Codex staging build succeeds')
-    const tarball = join(output, readdirSync(output).find(file => file.endsWith('.tgz')))
+    const [file] = assertPackedSources(output, ['dsh-codex-subscription'])
+    const tarball = join(output, file)
     const client = spawnSync('tar', ['-xOzf', tarball, 'package/lib/client.js'], { encoding: 'utf8' })
     assert.equal(client.signal, null)
     assert.equal(client.status, 0)
@@ -255,11 +300,6 @@ test('builds opaque Codex picker surfaces without inheriting workspace module lo
       assert.match(rule, /background:var\(--dsw-alias-bg-base\);/)
       assert.doesNotMatch(rule, /--dsw-specific-menu|backdrop-filter/)
     }
-    const metadata = spawnSync('tar', ['-xOzf', tarball, 'package/SOURCE.json'], { encoding: 'utf8' })
-    assert.equal(metadata.signal, null)
-    assert.equal(metadata.status, 0)
-    assert.equal(JSON.parse(metadata.stdout).compatibilityOverlay.opaqueModelMenus, true)
-    assert.equal(JSON.parse(metadata.stdout).compatibilityOverlay.viewportAnchoredModelMenus, true)
     assert.match(client.stdout, /\.codexModelSelectSubmenu\{position:static;/)
     assert.doesNotMatch(client.stdout, /useAnchoredPosition\(/)
     assert.match(client.stdout, /positionAnchor: anchorName/)

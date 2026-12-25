@@ -248,10 +248,11 @@ it('keeps the Windows OCR bridge outside ASAR for direct PowerShell execution', 
   expect(config.asarUnpack).toContain('**/@deepseek-ai/dsh-tool-video-inspect/scripts/**')
 })
 
-it('unpacks the Bot scripts that run as their own processes', async () => {
+it('keeps draft scripts available on disk without unpacking archived Bot helpers', async () => {
   const input = await fixture(false)
   const config = unsignedWindowsConfig('com.example.session-product', input.source)
-  expect(config.asarUnpack).toEqual(expect.arrayContaining(['**/ds-bot/office.js', '**/ds-bot/link.js']))
+  expect(config.asarUnpack).toContain('**/@deepseek-ai/dsh-drama-skills/**')
+  expect(config.asarUnpack).not.toContainEqual(expect.stringContaining('/ds-bot/'))
 })
 
 it.each([false, true])('unpacks platform ripgrep executables with external source=%s', async (external) => {

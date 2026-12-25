@@ -41,7 +41,7 @@ export const PRODUCT_PACKAGE_POLICY: Readonly<Record<string, ProductPackagePolic
   'packages/drama/tool-drama-tos-upload': { category: 'optional', reason: 'Requires deployment TOS credential references; selected by the cloud transcription composition, not the Desktop default.' },
   'packages/client/ui-muse-market': {
     category: 'optional',
-    reason: 'The standalone apps/market-web application uses these Skill market components. Muse Desktop leaves the market unmounted.',
+    reason: 'Explicitly selected Web profiles can manage local Skill releases. Muse Desktop keeps only Skill storage and activation.',
   },
   'packages/client/ui-session-coordinator': { category: 'optional', reason: 'Main Session navigation client; unmounted since DS Bot became the product shell and the Router was archived; kept until its removal or move to experimental is decided.' },
   'packages/session/session-coordinator': { category: 'optional', reason: 'Routing-only Main Session service; unmounted since DS Bot became the product shell and the Router was archived; kept until its removal or move to experimental is decided.' },

@@ -6,9 +6,8 @@ import {mkdtemp,writeFile,rm,symlink,chmod} from 'node:fs/promises';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createMarketProxy,marketPolicyDefaults} from './market-proxy.mjs';
-import {loadMarket,catalogStyle} from './market.mjs';
-import {createAccountServer,installGatewayShutdown} from './gateway.mjs';
-import {archivedMarketServer} from './test-fixtures/archived-market.mjs';
+import {createAccountServer} from './gateway.mjs';
+import {archivedMarketServer,loadArchivedMarket} from './test-fixtures/archived-market.mjs';
 import {openStore} from './store.mjs';
 
 const listen=server=>new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve('http://127.0.0.1:'+server.address().port)));
@@ -47,7 +46,7 @@ test('a configured market cannot reactivate Muse read, upload, invitation or mod
  await store.bindDesktop(account.id,{id:device,name:'Fixture',platform:'unknown',lastSeenAt:1});
  const file=join(f.root,'market.json');
  await writeFile(file,JSON.stringify(f.policy),{mode:0o600});
- const market=await loadMarket({MUSE_MARKET_CONFIG:file});
+ const market=await loadArchivedMarket({MUSE_MARKET_CONFIG:file});
  t.after(()=>market.close());
  for(const workspaceMode of ['cloud','desktop']){
   const origin='https://muse.test';
@@ -62,6 +61,7 @@ test('a configured market cannot reactivate Muse read, upload, invitation or mod
   const cookie=login.headers.get('set-cookie').split(';')[0];
   for(const mount of ['',prefix])for(const [method,suffix] of [
    ['GET','/market'],['GET','/market/manage'],['GET','/market/catalog.json'],['HEAD','/market/client.js'],
+   ['GET','/market/style.css'],['GET','/market/catalog.css'],['GET','/market/config.json'],['GET','/market/protocol.js'],
    ['GET','/api/market'],['GET','/market/'],['GET','/api/market/'],
    ['GET','/api/market/v1/me'],['GET','/api/market/v1/catalog?mine=true'],['GET','/api/market/v1/releases/old/download'],
    ['POST','/api/market/v1/uploads'],['POST','/api/market/v1/publishers'],['POST','/api/market/v1/releases/old/review'],
@@ -91,15 +91,15 @@ test('a configured market cannot reactivate Muse read, upload, invitation or mod
 });
 
 test('market policy is explicit, administrator-owned and disabled without configuration',async t=>{
- const f=await fixture(t);assert.equal(await loadMarket({}),undefined);
+ const f=await fixture(t);assert.equal(await loadArchivedMarket({}),undefined);
  const file=join(f.root,'policy.json');await writeFile(file,JSON.stringify(f.policy),{mode:0o600});
- const loaded=await loadMarket({MUSE_MARKET_CONFIG:file});await loaded.close();
+ const loaded=await loadArchivedMarket({MUSE_MARKET_CONFIG:file});await loaded.close();
  const original=join(f.root,'original-policy.json'),{upstream,secretFile,archiveBytes,requestTimeoutMs}=f.policy;
  await writeFile(original,JSON.stringify({upstream,secretFile,archiveBytes,requestTimeoutMs}));await chmod(original,0o644);
- const compatible=await loadMarket({MUSE_MARKET_CONFIG:original});
+ const compatible=await loadArchivedMarket({MUSE_MARKET_CONFIG:original});
  assert.deepEqual(compatible.policy,{upstream,secretFile,archiveBytes,requestTimeoutMs,...marketPolicyDefaults});await compatible.close();
  assert.deepEqual(marketPolicyDefaults,{jsonRequestBytes:16384,jsonResponseBytes:64*1024*1024,requestRatePerMinute:120,web:'bots-and-skills'});
- await chmod(original,0o664);await assert.rejects(loadMarket({MUSE_MARKET_CONFIG:original}),/administrator-owned/);
+ await chmod(original,0o664);await assert.rejects(loadArchivedMarket({MUSE_MARKET_CONFIG:original}),/administrator-owned/);
  for(const bad of [{...f.policy,upstream:'https://127.0.0.1/'},{...f.policy,upstream:'http://example.com/'},
   {...f.policy,jsonResponseBytes:0},{...f.policy,jsonRequestBytes:undefined},{...f.policy,other:true},{...f.policy,web:'bots'},
   {upstream,secretFile,archiveBytes}]){
@@ -107,7 +107,7 @@ test('market policy is explicit, administrator-owned and disabled without config
  }
  const link=join(f.root,'secret-link');await symlink(f.secretFile,link);
  await assert.rejects(createMarketProxy({...f.policy,secretFile:link}),/secret must be private/);
- await assert.rejects(loadMarket({MUSE_MARKET_CONFIG:'relative-policy.json'}),/absolute/);
+ await assert.rejects(loadArchivedMarket({MUSE_MARKET_CONFIG:'relative-policy.json'}),/absolute/);
 });
 
 test('proxy strips browser credentials and forwards only gateway-owned actor fields',async t=>{
@@ -155,7 +155,6 @@ test('archived market uses current login, CSRF, administrator and enabled target
   runtime:{ensure:async()=>{tenantStarts++;throw Error('No tenant needed');}}});f.servers.push(gateway);const base=await listen(gateway);
  const login=async username=>{const response=await request(base,'/login',{method:'POST',headers:{origin},body:new URLSearchParams({username,password:'pw'})});await response.arrayBuffer();return response.headers.get('set-cookie').split(';')[0];};
  const adminCookie=await login('admin'),authorCookie=await login('author');
- assert.equal((await request(base,'/market')).status,200);
  assert.deepEqual(await(await request(base,'/api/market/v1/catalog')).json(),{actor:null});
  assert.equal((await request(base,'/api/market/v1/me')).status,401);
  assert.equal((await request(base,'/api/market/v1/catalog?mine=true')).status,401);
@@ -164,11 +163,22 @@ test('archived market uses current login, CSRF, administrator and enabled target
  const body=JSON.stringify({title:'Studio',accountId:author.id}),count=f.seen.length;
  const post=(cookie,requestOrigin=origin,payload=body)=>request(base,'/api/market/v1/publishers',{method:'POST',
   headers:{cookie,origin:requestOrigin,'content-type':'application/json'},body:payload});
+ const switched=await request(base,'/api/market/v1/uploads',{method:'POST',body:'fixture',
+  headers:{cookie:authorCookie,origin,'x-muse-market-account':admin.id}});
+ assert.equal(switched.status,409);assert.deepEqual(await switched.json(),{error:'account-changed'});
+ assert.equal(f.seen.length,count);
  assert.equal((await post(adminCookie,'https://evil.test')).status,403);
  assert.equal((await post(authorCookie)).status,403);assert.equal(f.seen.length,count);
+ const malformed=await post(adminCookie,origin,'{');
+ assert.equal(malformed.status,400);assert.deepEqual(await malformed.json(),{error:'invalid-request'});
  assert.equal((await post(adminCookie,origin,JSON.stringify({title:'Studio',accountId:'f'.repeat(16)}))).status,400);
+ assert.equal(f.seen.length,count);
  assert.equal((await post(adminCookie)).status,200);
  assert.deepEqual(f.seen.at(-1).actor,{id:admin.id,username:'admin',admin:true});assert.equal(f.seen.at(-1).body.toString(),body);
+ const same=await request(base,'/api/market/v1/uploads',{method:'POST',body:'fixture',
+  headers:{cookie:authorCookie,origin,'x-muse-market-account':author.id}});
+ assert.equal(same.status,200);assert.equal((await same.json()).actor.id,author.id);
+ assert.equal(f.seen.at(-1).headers['x-muse-market-account'],undefined);
  await store.setDisabled(author.id,true);
  assert.equal((await post(adminCookie)).status,400);
  assert.equal((await request(base,'/api/market/v1/me',{headers:{cookie:authorCookie}})).status,401);
@@ -183,6 +193,24 @@ test('configured market rate and shutdown admission apply before upstream work',
  for(let index=0;index<2;index++)assert.equal((await request(base,'/api/market/v1/catalog')).status,200);
  assert.equal((await request(base,'/api/market/v1/catalog')).status,429);assert.equal(f.seen.length,2);
  gateway.stopAdmission();assert.equal((await request(base,'/api/market/v1/catalog')).status,503);assert.equal(f.seen.length,2);
+});
+
+test('the replay owner cancels an admitted catalog request and releases its upstream socket',{timeout:30000},async t=>{
+ const entered=Promise.withResolvers(),closed=Promise.withResolvers();
+ const f=await fixture(t,{policy:{requestTimeoutMs:30000},handler:(req,res)=>{
+  req.resume();res.once('close',()=>closed.resolve());entered.resolve();
+ }});
+ const store=await openStore(join(f.root,'accounts.json'));
+ const gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:'https://muse.test'});
+ f.servers.push(gateway);const base=await listen(gateway);
+ const pending=request(base,'/api/market/v1/catalog');
+ await Promise.race([entered.promise,pending.then(()=>assert.fail('Catalog request finished before admission'))]);
+ gateway.stopAdmission();
+ const closing=f.market.close();assert.equal(f.market.close(),closing);
+ await closing;
+ const response=await pending;assert.equal(response.status,503);
+ assert.deepEqual(await response.json(),{error:'market-unavailable'});
+ await closed.promise;
 });
 
 test('publisher invitation buffering obeys the same request deadline and JSON byte budget',async t=>{
@@ -249,34 +277,10 @@ test('timeout and close release owned upstream connections and reject later work
  assert.equal((await request(base,'/api/market/v1/catalog')).status,503);
 });
 
-test('gateway shutdown stops listening first and awaits the optional market close operation',async()=>{
- const server=http.createServer((_req,res)=>res.end());server.stopAdmission=()=>{};await listen(server);
- const signals=new (await import('node:events')).EventEmitter(),release=Promise.withResolvers(),entered=Promise.withResolvers();let calls=0,settled=false;
- const controller=installGatewayShutdown({accountServer:server,signals,market:{close:async()=>{calls++;entered.resolve();await release.promise;}}});
- const pending=controller.close();void pending.finally(()=>{settled=true;});
- try{await entered.promise;assert.equal(calls,1);assert.equal(server.listening,false);await new Promise(resolve=>setImmediate(resolve));assert.equal(settled,false);}
- finally{release.resolve();await pending;}
- assert.equal(server.listening,false);assert.equal(signals.listenerCount('SIGTERM'),0);
-});
-
-test('the default Bot and Skill catalog page keeps its assets and omits the Skill page protocol',async t=>{
- const f=await fixture(t),store=await openStore(join(f.root,'accounts.json'));
- const gateway=archivedMarketServer({store,market:f.market,workspaceMode:'desktop',publicOrigin:'https://muse.test',
-  runtime:{ensure:async()=>{throw Error('Market must not start a tenant');}}});f.servers.push(gateway);const base=await listen(gateway);
- const page=await request(base,'/market'),html=await page.text();assert.equal(page.status,200);assert.match(html,/Bot 与 Skills 市场/);
- assert.match(html,/<script type="module" src="\/market\/client\.js"><\/script>/u);assert.match(html,/<link rel="stylesheet" href="\/market\/catalog\.css">/u);
- for(const id of ['catalog','search','upload','invitation','detail'])assert.ok(html.includes('id="'+id+'"'));
- assert.match(page.headers.get('content-security-policy'),/script-src 'self'/);
- for(const path of ['/market/client.js','/market/style.css']){const response=await request(base,path);assert.equal(response.status,200);await response.arrayBuffer();}
- const style=await request(base,'/market/catalog.css');assert.equal(style.status,200);assert.ok(style.headers.get('content-type').startsWith('text/css'));assert.equal(await style.text(),catalogStyle);
- for(const path of ['/market/config.json','/market/protocol.js','/market/missing'])assert.equal((await request(base,path)).status,404);
- assert.equal(f.seen.length,0);
-});
-
 test('the original four-field policy keeps the JSON request bound and market rate production used',async t=>{
  const f=await fixture(t),file=join(f.root,'original.json'),{upstream,secretFile,archiveBytes,requestTimeoutMs}=f.policy;
  await writeFile(file,JSON.stringify({upstream,secretFile,archiveBytes,requestTimeoutMs}),{mode:0o600});
- const market=await loadMarket({MUSE_MARKET_CONFIG:file});t.after(()=>market.close());
+ const market=await loadArchivedMarket({MUSE_MARKET_CONFIG:file});t.after(()=>market.close());
  const direct=http.createServer((req,res)=>{void market.handle(req,res,null);});f.servers.push(direct);const directUrl=await listen(direct);
  const exact=await request(directUrl,'/api/market/v1/review',{method:'POST',headers:{'content-type':'application/json'},body:Buffer.alloc(16384)});
  assert.equal(exact.status,200);await exact.arrayBuffer();assert.equal(f.seen.at(-1).body.byteLength,16384);

@@ -1,11 +1,15 @@
 /** A damaged ownership index is set aside and rebuilt from the original checkpoints instead of blocking every claim. */
-import { mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises'
+import * as files from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { withFileLock } from '@deepseek-ai/dsh-atomic-write'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { expect, it, onTestFinished, vi } from 'vitest'
 import { GenerationWatchLockStuck, GenerationWatchOwnershipConflict, GenerationWatchStore, unsentSuccessorId,
   type GenerationWatchRepair, type GenerationWatchRun } from '../src/generation-watch-store.ts'
+
+vi.mock('node:fs/promises', async original => ({ ...await original<typeof import('node:fs/promises')>() }))
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'generation-index-repair-'))
@@ -110,6 +114,69 @@ it('sets aside a damaged checkpoint and a run it cannot place, and asks for a pr
   expect(notice).toContain('免得重复扣费')
 })
 
+it('keeps the writer lock while retrying a Windows checkpoint rename and admits one dispatch owner', async () => {
+  const f = await fixture()
+  const second = new GenerationWatchStore(f.root)
+  const run = f.run('a', 'producer', ['b'], 1)
+  const damaged = `${'c'.repeat(64)}.json`, checkpoint = join(f.root, damaged)
+  const bytes = Buffer.from([0xff, 0, 0x80])
+  await writeFile(checkpoint, bytes)
+  await writeFile(join(f.root, 'ownership.v2.json'), '{')
+  const rename = files.rename, attempts: string[] = []
+  const failures = ['EACCES', 'EBUSY', 'EPERM']
+  vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+  vi.spyOn(files, 'rename').mockImplementation(async (from, to) => {
+    if (from === checkpoint) {
+      attempts.push(String(to))
+      await expect(withFileLock(join(f.root, 'ownership.v1.json'), async () => {}, { waitMs: 0 }))
+        .rejects.toThrow('timed out waiting for the writer lock')
+      expect(await readFile(checkpoint)).toEqual(bytes)
+      const code = failures.shift()
+      if (code !== undefined) throw Object.assign(new Error('checkpoint busy'), { code })
+    }
+    await rename(from, to)
+  })
+  const claims = await Promise.allSettled([f.store.claimAndCreate(run), second.claimAndCreate(run)])
+  expect(claims).toEqual(expect.arrayContaining([
+    { status: 'fulfilled', value: true }, { status: 'fulfilled', value: false },
+  ]))
+  const report = await reportOf(f.root), saved = report.setAside.find(item => item.from === damaged)!
+  expect(attempts).toEqual(Array.from({ length: 4 }, () => join(f.root, saved.file)))
+  expect(await readFile(join(f.root, saved.file))).toEqual(bytes)
+  await expect(stat(checkpoint)).rejects.toMatchObject({ code: 'ENOENT' })
+  expect((await names(f.root)).filter(name => name.startsWith('repair-'))).toEqual([report.report])
+  expect([...f.store.takeRepairNotices(), ...second.takeRepairNotices()]).toHaveLength(1)
+  expect(await second.load(run.id)).toEqual(run)
+})
+
+it('leaves a non-file checkpoint and the damaged index in place after a failed rename, then moves the entry intact', async () => {
+  const f = await fixture()
+  const run = f.run('a', 'producer', ['b'], 1)
+  const damaged = `${'c'.repeat(64)}.json`, checkpoint = join(f.root, damaged)
+  const index = join(f.root, 'ownership.v2.json')
+  await mkdir(checkpoint)
+  await writeFile(join(checkpoint, 'evidence'), 'retained')
+  await writeFile(index, '{')
+  const rename = files.rename, failure = Object.assign(new Error('rename failed'), { code: 'EIO' })
+  const fault = vi.spyOn(files, 'rename').mockImplementation(async (from, to) => {
+    if (from === checkpoint) throw failure
+    await rename(from, to)
+  })
+  await expect(f.store.claimAndCreate(run)).rejects.toBe(failure)
+  expect(await readFile(index, 'utf8')).toBe('{')
+  expect(await readFile(join(checkpoint, 'evidence'), 'utf8')).toBe('retained')
+  expect((await names(f.root)).filter(name => name.startsWith('repair-') || name.endsWith('.lock'))).toEqual([])
+  expect(f.store.takeRepairNotices()).toEqual([])
+  expect(await f.store.load(run.id)).toBeUndefined()
+  fault.mockRestore()
+  const restarted = new GenerationWatchStore(f.root)
+  expect(await restarted.claimAndCreate(run)).toBe(true)
+  const saved = (await reportOf(f.root)).setAside.find(item => item.from === damaged)!
+  expect(saved.reason).toBe('不是普通文件')
+  expect(await readFile(join(f.root, saved.file, 'evidence'), 'utf8')).toBe('retained')
+  await expect(stat(checkpoint)).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
 it('leaves the damaged index in place when the repair stops before saving, and repairs it on the next claim', async () => {
   const f = await fixture()
   const original = f.run('a', 'producer', ['b'], 1)
@@ -136,7 +203,7 @@ it('still propagates a failed read that is not damage', async () => {
   const f = await fixture()
   await f.store.create(f.run('a', 'producer', ['b'], 1))
   await rm(join(f.root, 'ownership.v2.json'))
-  await (await import('node:fs/promises')).mkdir(join(f.root, 'ownership.v2.json'))
+  await mkdir(join(f.root, 'ownership.v2.json'))
   await expect(f.store.claimOwnership(f.run('a', 'producer', ['b'], 1))).rejects.toMatchObject({ code: 'EISDIR' })
   expect(f.store.takeRepairNotices()).toEqual([])
 })

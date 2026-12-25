@@ -1,12 +1,13 @@
-/** Actual Skill publication, activation and optional client lifecycle through browser interactions. */
-import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises'
+/** Optional client activation, persisted Skill versions and the retired account-site routes. */
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
-import { chromium, type Browser, type BrowserContext, type Locator, type Page } from 'playwright'
+import { chromium, type Browser, type Locator, type Page } from 'playwright'
 import { expect, it, onTestFinished } from 'vitest'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentHandle, AgentSetup } from '@deepseek-ai/dsh-agent'
 import { createUserMessage, LlmAdapter, type LlmResolvedModelInfo, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import type {} from '@deepseek-ai/dsh-agent-preset-registry'
 import type {} from '@deepseek-ai/dsh-muse-market'
@@ -14,10 +15,9 @@ import type {} from '@deepseek-ai/dsh-muse-market/activation'
 import type {} from '@deepseek-ai/dsh-muse-market/cloud'
 import type { MarketManifest } from '@deepseek-ai/dsh-muse-market'
 import type { MarketPublication } from '@deepseek-ai/dsh-muse-market/cloud'
-import { parseMarketPublicationId } from '@deepseek-ai/dsh-muse-market/cloud'
 import { marketDigest, readMarketPackage } from '@deepseek-ai/dsh-muse-market/package'
 import { compareOrRefreshGolden, launchWebScaffold, watchConsole, webSnapshotMode, type WebScaffold } from './scaffold.ts'
-import { REPO_ROOT, revealNavigationDrawer, connectFreshWorkspaceZh, writeComposerDraft } from './support.ts'
+import { REPO_ROOT, openSettings, connectFreshWorkspaceZh, writeComposerDraft } from './support.ts'
 
 const fixtureDirectory = fileURLToPath(new URL('./fixtures/muse-skill-market/', import.meta.url))
 const marketPackage = join(REPO_ROOT, 'packages/host/muse-market')
@@ -30,21 +30,18 @@ interface Archive {
   readonly sha256: string
   readonly body: string
 }
-interface MarketBrowserStack {
-  readonly root: string
-  readonly origin: string
-  readonly roles: Readonly<Record<Role, { readonly id: string; readonly username: string }>>
-  readonly password: string
+interface AccountCounters {
+  tenantStarts(): number
+  legacyRequests(): { readonly catalog: number; readonly downloads: number }
+}
+interface MarketBrowserStack extends AccountCounters {
   readonly publisherId: string
   readonly publication: MarketPublication
   readonly localArchive: Archive
   readonly localArchiveV2: Archive
   readonly cloudArchive: Archive
   readonly authorName: string
-  readonly authorBody: string
   readonly authorFiles: Readonly<Record<string, Buffer>>
-  logoutReceipts(): readonly { readonly method: string; readonly path: string; readonly status: number }[]
-  tenantStarts(): number
   login(role: Role): Promise<void>
 }
 declare module '@deepseek-ai/cordis' {
@@ -95,14 +92,26 @@ async function fixture() {
   return { scaffold, stack, evidence, browser, modelCalls: () => modelCalls, localModelCalls: () => adapter.calls }
 }
 
-// Anchored so the row's separate unpin control, whose label names the market, is not a second match.
-const marketNavigation = (page: Page) => page.getByRole('navigation').getByRole('button', { name: /^(Skill.*市场|技能市场|Skill.*market)$/i })
+// Muse keeps the optional plugin in Settings and omits it from the global sidebar.
+const marketNavigation = (region: Locator) => region.getByRole('button', { name: /^(Skill 市场|Skill market)$/u })
+const globalPanels = (page: Page) => page.getByRole('navigation', { name: /^(全局面板|Global panels)$/u })
 const panel = (page: Page) => page.locator('[data-muse-skill-market]')
 const tab = (root: Locator, name: string) => root.getByRole('tab', { name, exact: true }).or(root.getByRole('button', { name, exact: true }))
 
+async function openMarketSettings(page: Page, language: 'zh' | 'en'): Promise<Locator> {
+  await openSettings(page, language)
+  const dialog = page.getByRole('dialog', { name: language === 'zh' ? '设置' : 'Settings', exact: true })
+  await dialog.getByRole('navigation').waitFor()
+  return dialog
+}
+
 async function openMarket(page: Page, language: 'zh' | 'en' = 'zh', firstVisit = true): Promise<Locator> {
-  await revealNavigationDrawer(page, language)
-  await marketNavigation(page).click()
+  const settings = await openMarketSettings(page, language)
+  const entry = marketNavigation(settings.getByRole('navigation'))
+  await expect.poll(() => entry.count()).toBe(1)
+  await entry.click()
+  await settings.getByRole('button', { name: language === 'zh' ? '打开 Skill 市场' : 'Open Skill market', exact: true }).click()
+  await settings.waitFor({ state: 'detached' })
   const root = panel(page)
   await expect.poll(() => root.count()).toBe(1)
   await root.waitFor({ state: 'visible' })
@@ -119,14 +128,17 @@ async function openMarket(page: Page, language: 'zh' | 'en' = 'zh', firstVisit =
     await guide.getByRole('button', { name: language === 'zh' ? '跳过指引' : 'Skip guide', exact: true }).click()
   }
   await expect.poll(() => guide.count()).toBe(0)
+  await globalPanels(page).waitFor()
+  expect(await marketNavigation(globalPanels(page)).count()).toBe(0)
   return root
 }
 
-async function createAgent(scaffold: WebScaffold): Promise<AgentHandle> {
+async function createAgent(scaffold: WebScaffold, resumeSessionId?: SessionId): Promise<AgentHandle> {
+  const setup: AgentSetup = agentCtx => scaffold.ctx.agentPresets.mount(agentCtx, 'minimal').then(() => undefined)
+  const agentOptions = { provider: localProvider, model: 'keyless-scene' }
+  if (resumeSessionId !== undefined) return await scaffold.ctx.agents.resume({ resumeSessionId, agentOptions, setup })
   return await scaffold.ctx.agents.create({
-    sessionId: SessionId(randomUUID()), meta: { cwd: scaffold.workspaceCwd, agentPreset: 'minimal' },
-    agentOptions: { provider: localProvider, model: 'keyless-scene' },
-    setup: agentCtx => scaffold.ctx.agentPresets.mount(agentCtx, 'minimal').then(() => undefined),
+    sessionId: SessionId(randomUUID()), meta: { cwd: scaffold.workspaceCwd, agentPreset: 'minimal' }, agentOptions, setup,
   })
 }
 
@@ -161,7 +173,17 @@ async function layout(root: Locator) {
   })
 }
 
-async function screenshots(browser: Browser, scaffold: WebScaffold, evidence: string): Promise<unknown[]> {
+async function readyPublication(root: Locator, stack: MarketBrowserStack): Promise<Locator> {
+  const card = root.locator(`[data-market-publication="${stack.publication.id}"]`)
+  await card.waitFor()
+  await root.getByRole('status', { name: /^(正在加载|Loading)$/u }).waitFor({ state: 'detached' })
+  expect(await root.getByRole('alert').count()).toBe(0)
+  expect(await root.getByRole('button', { name: /^(重新加载原有技能|Retry original Skills)$/u }).count()).toBe(0)
+  expect(stack.legacyRequests()).toEqual({ catalog: 0, downloads: 0 })
+  return card
+}
+
+async function screenshots(browser: Browser, scaffold: WebScaffold, stack: MarketBrowserStack, evidence: string): Promise<unknown[]> {
   const result: unknown[] = []
   for (const language of ['zh', 'en'] as const) for (const theme of ['light', 'dark'] as const) for (const width of [1280, 420]) {
     await scaffold.ctx.settings.update('locale', { preference: language })
@@ -172,6 +194,7 @@ async function screenshots(browser: Browser, scaffold: WebScaffold, evidence: st
       const page = await context.newPage(), messages = watchConsole(page)
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       const root = await openMarket(page, language)
+      await readyPublication(root, stack)
       const collapse = page.getByRole('button', { name: language === 'zh' ? '收起侧边栏' : 'Collapse sidebar', exact: true })
       if (await collapse.isVisible()) await collapse.click()
       await page.setViewportSize({ width, height: 960 })
@@ -206,7 +229,7 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
     void read.finally(() => { nativeReads.delete(read) })
   })
   const originalDefaults = await scaffold.ctx.museMarketActivation.defaults()
-  const retained: AgentHandle[] = []
+  const retained = new Set<AgentHandle>()
   try {
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await connectFreshWorkspaceZh(page, scaffold.workspaceCwd)
@@ -214,6 +237,7 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
     await writeComposerDraft(page, composer, 'Preserved screenplay draft')
     expect(await composer.innerText()).toBe('Preserved screenplay draft')
     const root = await openMarket(page)
+    await readyPublication(root, stack)
     await tab(root, '已安装').click()
     await expect.poll(() => root.getByRole('button', { name: '刷新', exact: true }).isEnabled()).toBe(true)
     await root.locator('input[type="file"]').setInputFiles({ name: 'local-scene-review.zip', mimeType: 'application/zip',
@@ -239,9 +263,9 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
       .toBe(installed[0]!.release.id)
     await proveSkill(scaffold, stack.localArchive, true)
     const old = await createAgent(scaffold)
-    retained.push(old)
+    retained.add(old)
     const blank = await createAgent(scaffold)
-    retained.push(blank)
+    retained.add(blank)
     old.agent.send(createUserMessage({ content: [{ type: 'text', text: 'Retain the first selected Skill version for this scene.' }],
       source: { kind: 'user' } }), 'next-turn', true)
     await old.agent.whenIdle()
@@ -274,10 +298,21 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
     await proveSkill(scaffold, stack.localArchiveV2, false)
     await readSkill(scaffold, old.agent, stack.localArchive, true)
     expect(await scaffold.ctx.museMarketActivation.binding({ sessionId: old.agent.id })).toEqual(oldBinding)
+    const sessionId = old.agent.id
+    await old.dispose()
+    retained.delete(old)
+    expect(scaffold.ctx.agents.get(sessionId)).toBeUndefined()
+    expect(scaffold.ctx.sessions.get(sessionId)).toBeUndefined()
+    expect(await scaffold.ctx.museMarketActivation.binding({ sessionId })).toEqual(oldBinding)
+    const resumed = await createAgent(scaffold, sessionId)
+    retained.add(resumed)
+    expect(resumed.agent.id).toBe(sessionId)
+    expect(resumed.agent.session.snapshotEvents().filter(event => event.type === 'muse-market/bound')).toHaveLength(1)
+    expect(await scaffold.ctx.museMarketActivation.binding({ sessionId })).toEqual(oldBinding)
+    await readSkill(scaffold, resumed.agent, stack.localArchive, true)
     const beforeCloudInstall = await scaffold.ctx.museMarketActivation.defaults()
     await tab(root, '发现').click()
-    const cloud = root.locator(`[data-market-publication="${stack.publication.id}"]`)
-    await cloud.waitFor()
+    const cloud = await readyPublication(root, stack)
     await cloud.getByRole('button', { name: '安装此版本', exact: true }).click()
     await expect.poll(async () => (await scaffold.ctx.museMarket.installed()).length).toBe(3)
     const cloudInstalled = (await scaffold.ctx.museMarket.installed()).find(item => item.release.sha256 === stack.cloudArchive.sha256)
@@ -354,17 +389,20 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
     if (ui === undefined) throw new Error('The optional UI Loader row is missing')
     await ui.update({ disabled: true }); await scaffold.ctx.loader.await()
     await expect.poll(() => panel(page).count()).toBe(0)
-    await expect.poll(() => marketNavigation(page).count()).toBe(0)
     await expect.poll(() => composer.isVisible()).toBe(true)
     expect(await composer.innerText()).toBe('Preserved screenplay draft')
     expect(await scaffold.ctx.museMarket.installed()).toHaveLength(3)
     expect(await scaffold.ctx.museMarketActivation.defaults()).toEqual(beforeCloudInstall)
+    const disabledSettings = await openMarketSettings(page, 'zh')
+    expect(await marketNavigation(disabledSettings.getByRole('navigation')).count()).toBe(0)
+    await page.keyboard.press('Escape')
+    await disabledSettings.waitFor({ state: 'detached' })
     await ui.update({ disabled: false }); await scaffold.ctx.loader.await()
-    await expect.poll(() => marketNavigation(page).count()).toBe(1)
-    await openMarket(page, 'zh', false)
+    const restored = await openMarket(page, 'zh', false)
+    await readyPublication(restored, stack)
     expect(await panel(page).count()).toBe(1)
-    expect(await marketNavigation(page).count()).toBe(1)
-    const responsive = await screenshots(f.browser, scaffold, f.evidence)
+    const responsive = await screenshots(f.browser, scaffold, stack, f.evidence)
+    expect(stack.legacyRequests()).toEqual({ catalog: 0, downloads: 0 })
     expect(f.modelCalls()).toBe(0)
     expect(f.localModelCalls()).toBe(1)
     expect(stack.tenantStarts()).toBe(0)
@@ -374,6 +412,7 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
       actualSkillBodyAndResourcesRead: true, defaultDisableRemovedSkill: true,
       importingV2DidNotChangeV1Default: true, explicitModalCasSelectedV2: true,
       executedSessionPinnedToV1AfterSwitchAndDisable: true, blankAndFreshAgentsReadV2: true,
+      persistedAndResumedSessionReadV1: true,
       firstVisitGuideCompletedAndDismissed: true, returningVisitDidNotReopenGuide: true,
       actualFilesystemSkillPreparedThroughForm: true, preparedExportPreservedOriginalResources: true,
       dedicatedCreatorAndZipUploadUsed: true, creatorZipAndDraftPortraitIdentical: true,
@@ -381,7 +420,7 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
       removedLocalCopyDidNotRemoveCloudPublication: true,
       cloudInstallDidNotChangeDefaults: true, uiUnloadPreservedLocalStorage: true,
       uiReenableRoots: 1, uiReenableNavigation: 1, externalModelCalls: f.modelCalls(), localModelCalls: f.localModelCalls(),
-      tenantStarts: stack.tenantStarts(), responsive,
+      tenantStarts: stack.tenantStarts(), legacyRequests: stack.legacyRequests(), responsive,
     }, null, 2) + '\n')
     await mkdir(dirname(expected), { recursive: true })
     await compareOrRefreshGolden(expected,
@@ -394,186 +433,55 @@ it('imports exact disabled archives, activates real Skill bodies and restores th
     await writeFile(join(f.evidence, 'native-failure.aria.txt'), await page.locator('body').ariaSnapshot())
     await writeFile(join(f.evidence, 'native-failure.console.json'), JSON.stringify(messages, null, 2) + '\n')
     throw error
-  } finally { for (const handle of retained.reverse()) await handle.dispose() }
+  } finally { for (const handle of [...retained].reverse()) await handle.dispose() }
 }, 180000)
 
-async function browserLogin(context: BrowserContext, stack: MarketBrowserStack, role: Role): Promise<void> {
-  const response = await context.request.post(stack.origin + '/login', {
-    form: { username: stack.roles[role].username, password: stack.password }, headers: { origin: stack.origin }, maxRedirects: 0,
-  })
-  expect(response.status()).toBe(303)
+interface AccountGateway extends AccountCounters {
+  readonly origin: string
+  readonly roles: Readonly<Record<Role, { readonly id: string; readonly username: string }>>
+  readonly password: string
+  close(): Promise<void>
 }
 
-async function paint(page: Page): Promise<void> {
-  await page.evaluate(() => new Promise<void>((resolve) => { requestAnimationFrame(() => { requestAnimationFrame(() => { resolve() }) }) }))
-}
-
-it('retains one uncertain browser upload across account switches and discards late private replies after logout', async () => {
-  const f = await fixture(), { stack, scaffold } = f
-  const context = await f.browser.newContext({ viewport: { width: 1280, height: 960 }, locale: 'zh-CN', reducedMotion: 'reduce' })
-  const page = await context.newPage(), messages = watchConsole(page)
-  const uploads: { key: string | undefined; account: string | undefined; id: string; status: number }[] = []
-  let abortFirst = true
-  const releasePrivate = Promise.withResolvers<undefined>(), privateRead = Promise.withResolvers<MarketPublication['id']>()
-  const privateDelivered = Promise.withResolvers<undefined>()
-  let gatePrivate = false, heldPrivateCanceled = false
-  const routeErrors: unknown[] = []
-  const logoutNetwork: { event: string; path: string; status?: number; failure?: string }[] = []
-  page.on('request', (request) => {
-    if (new URL(request.url()).pathname === '/logout') logoutNetwork.push({ event: request.method(), path: request.url() })
-  })
-  page.on('response', (response) => {
-    if (new URL(response.url()).pathname === '/logout') {
-      logoutNetwork.push({ event: 'response', path: response.url(), status: response.status() })
+it('refuses the retired market page, assets and API before and after account sign-in', async () => {
+  const accounts = new URL('./fixtures/muse-skill-market/accounts.mjs', import.meta.url)
+  const { startAccounts } = await import(accounts.href) as { startAccounts: (root: string) => Promise<AccountGateway> }
+  const root = await mkdtemp(join(tmpdir(), 'muse-retired-market-browser-'))
+  const owned: { gateway?: AccountGateway; browser?: Browser } = {}
+  onTestFinished(async () => {
+    try { await owned.browser?.close() } finally {
+      try { await owned.gateway?.close() } finally { await rm(root, { recursive: true, force: true }) }
     }
   })
-  page.on('requestfailed', (request) => {
-    if (new URL(request.url()).pathname === '/logout') {
-      const failure = request.failure()?.errorText
-      logoutNetwork.push({ event: 'failed', path: request.url(), ...(failure === undefined ? {} : { failure }) })
+  const gateway = owned.gateway = await startAccounts(root)
+  const { origin, roles, password } = gateway
+  const browser = owned.browser = await chromium.launch()
+  const page = await browser.newPage()
+  const retired = async () => {
+    const response = await page.goto(origin + '/market')
+    expect(response?.status()).toBe(404)
+    expect(response?.url()).toBe(origin + '/market')
+    expect(await response?.json()).toEqual({ error: 'market-disabled' })
+    expect(await page.locator('#market-root, [data-muse-skill-market]').count()).toBe(0)
+    for (const path of ['/market/client.js', '/market/protocol.js', '/market/style.css', '/market/catalog.css',
+      '/market/config.json', '/market/catalog.json', '/market/downloads/retired.zip',
+      '/api/market/v1/catalog?mine=true', '/api/market/v1/uploads']) {
+      const result = await page.evaluate(async (url) => {
+        const reply = await fetch(url, { method: url.endsWith('/uploads') ? 'POST' : 'GET', redirect: 'error' })
+        const body: unknown = await reply.json()
+        return { status: reply.status, type: reply.headers.get('content-type'), body }
+      }, path)
+      expect(result, path).toEqual({ status: 404, type: 'application/json', body: { error: 'market-disabled' } })
     }
-  })
-  try {
-    await browserLogin(context, stack, 'creator')
-    await page.goto(stack.origin + '/market', { waitUntil: 'load' })
-    const root = page.locator('#market-root')
-    await root.waitFor()
-    await expect.poll(() => page.locator('#publisher-select option').count()).toBeGreaterThan(0)
-    await page.locator('#publisher-select').selectOption(stack.publisherId)
-    await page.route('**/api/market/v1/uploads', async (route) => {
-      const response = await route.fetch()
-      const value: unknown = await response.json()
-      if (typeof value !== 'object' || value === null || !('id' in value)) throw new Error('The actual upload returned no publication id')
-      const headers = route.request().headers(), id = parseMarketPublicationId(value.id)
-      uploads.push({ key: headers['idempotency-key'], account: headers['x-muse-market-account'], id, status: response.status() })
-      if (abortFirst) { abortFirst = false; await route.abort('failed') }
-      else await route.fulfill({ response })
-    })
-    await page.locator('#archive-input').setInputFiles({ name: 'local-scene-review.zip', mimeType: 'application/zip',
-      buffer: stack.localArchive.bytes })
-    await expect.poll(() => page.locator('#upload-button').isEnabled()).toBe(true)
-    await page.locator('#upload-button').click()
-    await expect.poll(() => uploads.length).toBe(1)
-    expect(uploads[0]?.status).toBe(201)
-    expect(uploads[0]?.account).toBe(stack.roles.creator.id)
-    await expect.poll(() => page.locator('#upload-retry').isVisible()).toBe(true)
-    const original = uploads[0]!
-    expect(original.key).toMatch(/^[A-Za-z0-9_-]{8,100}$/u)
-    await browserLogin(context, stack, 'reader')
-    await page.locator('#catalog-refresh').click()
-    await expect.poll(() => page.locator('#upload-retry').isDisabled()).toBe(true)
-    await page.getByText('原上传仍保留，请切回原账号后恢复；当前账号不会复用它', { exact: false }).waitFor()
-    expect(await page.locator('#archive-input').evaluate((element: HTMLInputElement) => element.files?.[0]?.name))
-      .toBe('local-scene-review.zip')
-    expect(uploads).toHaveLength(1)
-    await browserLogin(context, stack, 'creator')
-    await page.locator('#catalog-refresh').click()
-    await expect.poll(() => page.locator('#upload-retry').isEnabled()).toBe(true)
-    await page.locator('#upload-retry').click()
-    await expect.poll(() => uploads.length).toBe(2)
-    expect(uploads[1]).toEqual(original)
-    const result = page.locator('#draft-result')
-    await result.getByRole('button', { name: '提交审核', exact: true }).waitFor()
-    expect((await scaffold.ctx.museMarketCloud.getPublication(parseMarketPublicationId(original.id))).status).toBe('draft')
-    await result.getByRole('button', { name: '提交审核', exact: true }).click()
-    await expect.poll(async () => (await scaffold.ctx.museMarketCloud.getPublication(parseMarketPublicationId(original.id))).status)
-      .toBe('pending')
-    await page.route('**/api/market/v1/catalog?**', async (route) => {
-      if (!gatePrivate || new URL(route.request().url()).searchParams.get('mine') !== 'true') { await route.continue(); return }
-      gatePrivate = false
-      try {
-        const response = await route.fetch()
-        const value: unknown = await response.json()
-        if (typeof value !== 'object' || value === null || !('items' in value) || !Array.isArray(value.items)
-          || !value.items.some((item: unknown) => typeof item === 'object' && item !== null && 'id' in item && item.id === original.id)) {
-          throw new Error('The delayed real private catalog does not contain the pending publication')
-        }
-        privateRead.resolve(parseMarketPublicationId(original.id))
-        await releasePrivate.promise
-        try { await route.fulfill({ response }) }
-        catch (error) {
-          if (route.request().failure() === null && !page.isClosed()) throw error
-          heldPrivateCanceled = true
-        }
-      } catch (error) { routeErrors.push(error); privateRead.reject(error) }
-      finally { privateDelivered.resolve(undefined) }
-    })
-    gatePrivate = true
-    await page.locator('#market-tabs [data-tab="mine"]').click()
-    expect(await privateRead.promise).toBe(original.id)
-    const previousLogouts = stack.logoutReceipts().length
-    await page.locator('#market-logout').click()
-    await expect.poll(() => stack.logoutReceipts().slice(previousLogouts)).toEqual([{ method: 'POST', path: '/logout', status: 303 }])
-    await expect.poll(() => page.locator('#market-logout').isVisible()).toBe(false)
-    releasePrivate.resolve(undefined)
-    await privateDelivered.promise
-    await paint(page)
-    await expect.poll(() => page.locator('#catalog-refresh').isEnabled()).toBe(true)
-    await expect.poll(() => page.locator('#catalog-list').getAttribute('aria-busy')).toBe('false')
-    expect(await page.locator(`[data-publication-id="${original.id}"]`).count()).toBe(0)
-    expect(await page.locator('#draft-result').innerText()).toBe('')
-    expect((await context.request.get(stack.origin + '/api/market/v1/catalog?mine=true')).status()).toBe(401)
-    expect(routeErrors).toEqual([])
-    await browserLogin(context, stack, 'reader')
-    await page.locator('#catalog-refresh').click()
-    await page.locator('#market-tabs [data-tab="public"]').click()
-    const published = page.locator(`#catalog-list article[data-publication-id="${stack.publication.id}"]`)
-    await published.waitFor()
-    const saved = page.waitForEvent('download')
-    await published.locator('[data-action="download"]').click()
-    const download = await saved, downloaded = join(f.evidence, 'verified-cloud.zip')
-    await download.saveAs(downloaded)
-    expect(await readFile(downloaded)).toEqual(stack.cloudArchive.bytes)
-    let extraDownloads = 0
-    page.on('download', () => { extraDownloads++ })
-    await page.route(`**/api/market/v1/releases/${stack.publication.id}/download`, async (route) => {
-      const response = await route.fetch(), bytes = Buffer.from(await response.body())
-      bytes[bytes.length - 1] = bytes[bytes.length - 1]! ^ 1
-      await route.fulfill({ response, body: bytes })
-    })
-    await published.locator('[data-action="download"]').click()
-    await expect.poll(() => page.locator('#market-status[data-kind="error"]').textContent()).toBe('ZIP 未通过校验，未开始下载')
-    await paint(page)
-    expect(extraDownloads).toBe(0)
-    await page.reload({ waitUntil: 'load' })
-    await page.locator(`#catalog-list article[data-publication-id="${stack.publication.id}"]`).waitFor()
-    await expect.poll(() => page.locator('#market-identity').textContent()).toBe('当前账号尚未加入发布团队，请联系管理员')
-    expect(await page.locator('#publisher-select').isDisabled()).toBe(true)
-    expect(await page.locator('#upload-button').isDisabled()).toBe(true)
-    const responsive: unknown[] = []
-    for (const language of ['zh', 'en']) for (const theme of ['light', 'dark']) for (const width of [1280, 420]) {
-      await page.locator('#market-language').selectOption(language)
-      await page.locator('#market-theme').selectOption(theme)
-      await page.setViewportSize({ width, height: 960 })
-      await page.evaluate(() => document.fonts.ready)
-      await expect.poll(() => page.locator('html').getAttribute('lang')).toBe(language === 'zh' ? 'zh-CN' : language)
-      await expect.poll(() => page.locator('html').getAttribute('data-theme')).toBe(theme)
-      await expect.poll(async () => {
-        const facts = await layout(root)
-        return facts.controls > 0 && facts.noHorizontalOverflow && facts.pageFits && facts.controlsFit
-      }).toBe(true)
-      const file = `standalone-${language}-${theme}-${width}.png`
-      await page.screenshot({ path: join(f.evidence, file), fullPage: true, animations: 'disabled' })
-      responsive.push({ language, theme, width, file: join(f.evidence, file), ...await layout(root) })
-    }
-    expect(f.modelCalls()).toBe(0); expect(stack.tenantStarts()).toBe(0)
-    expect(extraDownloads).toBe(0)
-    expect(messages.pageErrors).toEqual([])
-    await writeFile(join(f.evidence, 'standalone-proof.json'), JSON.stringify({ uploads,
-      actualCommittedUploadReplyLost: true, originalAttemptSurvivedAccountSwitch: true, readerDidNotReuseCreatorAttempt: true,
-      explicitRetryReturnedOriginalPublication: true, explicitSubmitOnly: true, actualPrivateReplyHeldThroughLogout: true,
-      latePrivateReplyNotDisplayed: true, heldPrivateCanceled, verifiedDownloadExactBytes: true,
-      logoutReceipts: stack.logoutReceipts(), logoutNetwork,
-      corruptDownloadStartedNoFile: true, extraDownloads, responsive, modelCalls: f.modelCalls(), tenantStarts: stack.tenantStarts(),
-    }, null, 2) + '\n')
-  } catch (error) {
-    await writeFile(join(f.evidence, 'standalone-network.json'), JSON.stringify({ logoutNetwork, logoutReceipts: stack.logoutReceipts() }, null, 2) + '\n')
-    await page.screenshot({ path: join(f.evidence, 'standalone-failure.png'), fullPage: true, animations: 'disabled' })
-    await writeFile(join(f.evidence, 'standalone-failure.aria.txt'), await page.locator('body').ariaSnapshot())
-    await writeFile(join(f.evidence, 'standalone-failure.console.json'), JSON.stringify(messages, null, 2) + '\n')
-    throw error
-  } finally {
-    releasePrivate.resolve(undefined)
-    await context.close()
   }
-}, 180000)
+  await retired()
+  const login = await page.request.post(origin + '/login', { headers: { origin }, maxRedirects: 0,
+    form: { username: roles.reader.username, password } })
+  expect(login.status()).toBe(303)
+  const identity = await page.goto(origin + '/api/muse/identity')
+  expect(identity?.status()).toBe(200)
+  expect(await identity?.json()).toMatchObject({ accountId: roles.reader.id, admin: false })
+  await retired()
+  expect(gateway.legacyRequests()).toEqual({ catalog: 2, downloads: 2 })
+  expect(gateway.tenantStarts()).toBe(0)
+})
