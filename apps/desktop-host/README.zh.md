@@ -51,7 +51,7 @@ Desktop 默认组合包在用户配置补丁之前注册[短剧设置](../../pac
 
 桌面账号组合通过 [`excludedProviderIds`](../../packages/host/muse-account/README.zh.md#minimal-configuration) 排除独立 Gemini 提供方 `aa`，将 `yunying` 加入 `hiddenProviderIds`，并通过 `visibleModels` 允许精确组合 `yunying/gemini-3.1-pro` 和 `yunying/gpt-6.1-sol`：网关提供这些模型时可在新模型选择器中选择，其他云映模型仍隐藏，已注册路由仍供保存的 Session 使用。个人提供方及其他已注册提供方保持不变。已有对话若选用了独立 Gemini，须在下次请求前选择可用模型；操作见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-gemini-provider/guide.zh.md)。
 
-桌面版等待模型流式回复的首个数据块和每个后续数据块时，单次最多等待 120 秒。桌面版为 `muse-cloud-yunying`/`gemini-3.1-pro` 挂载 [`prompt-usage-guard`](../../packages/guard/prompt-usage/README.zh.md)。`muse-account` 在八次重试的常规步骤预算内设置 `consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }`。若用量异常的重试仍报同一错误，本轮以该错误结束，目标也停止自动续跑。工具参数不是有效 JSON 的回复最多连续重新请求两次，之后本轮以 `INVALID_TOOL_ARGUMENTS` 结束；该回复中的工具都不会运行。其他可重试错误，包括没有终止原因就结束的流（`TRANSPORT`），沿用原有步骤预算和目标恢复规则。
+桌面版等待模型流式回复的首个数据块和每个后续数据块时，单次最多等待 120 秒。[提示用量守卫](../../packages/guard/prompt-usage/README.zh.md)是可选插件，桌面版未挂载。`muse-account` 在八次重试的常规步骤预算内设置 `consecutiveRetryLimits: { PROMPT_USAGE_SHORTFALL: 1, INVALID_TOOL_ARGUMENTS: 2 }`。若用量异常的重试仍报同一错误，本轮以该错误结束，目标也停止自动续跑。工具参数不是有效 JSON 的回复最多连续重新请求两次，之后本轮以 `INVALID_TOOL_ARGUMENTS` 结束；该回复中的工具都不会运行。其他可重试错误，包括没有终止原因就结束的流（`TRANSPORT`），沿用原有步骤预算和目标恢复规则。
 
 桌面账号组合还从新会话可选目录精确排除云映的 `claude-opus-5-5`、`claude-fable-5-1`、`gpt-6-astra`、`glm-5.3-flash`。网关私有目录及其他提供方（包括智谱官方 GLM 路由）保持不变。已有会话保留原模型 ID；当目录不再提供该路由时，选择器提示先切换模型。
 
@@ -145,9 +145,9 @@ Host 从内置桥接包的 remote 导出解析 `muse-desktop-bridge`，并将原
 
 常驻工具 `muse_feedback_submit` 和 `muse_feedback_status` 使用当前登录的 Muse 账号与现有中心意见箱。提交返回确认回执或明确的结果未知状态，进度查询仅限本账号的反馈。用户明确要求下载意见附件时，工具发现可加载 `muse_feedback_download`，访问范围由登录账号的权限决定。参见 [Muse 账号反馈](../../packages/host/muse-account/README.zh.md)。
 
-Desktop Host 挂载一个共享的[工具发现服务](../../packages/core/tool-discovery/README.zh.md)。新会话默认使用 `short-drama-v2`，提供原生提问、文件交付、后台 Jobs、子代理和网页工具。已有 `bot-coordinator` 会话通过保留的通用组合恢复；该预设不出现在新建会话选项中，也不恢复 Bot 团队。其他已注册工具仍可通过能力分组搜索。加载与固定工具保持会话作用域。工具选择改变后续声明，历史定义和结果仍取决于模型适配器的历史与缓存处理。
+Desktop Host 挂载一个共享的[工具发现服务](../../packages/core/tool-discovery/README.zh.md)。新会话使用 Muse（`short-drama-v2`），提供原生提问、文件交付、后台 Jobs、子代理和网页工具。已有 `bot-coordinator` 会话通过保留的通用组合恢复；该预设不出现在新建会话选项中，也不恢复 Bot 团队。其他已注册工具仍可通过能力分组搜索。加载与固定工具保持会话作用域。工具选择改变后续声明，历史定义和结果仍取决于模型适配器的历史与缓存处理。
 
-Session 协调插件已归档：产品不再挂载它，不再打开主会话，也不注册 `coordinator_*` 工具。新会话默认使用短剧预设，不展示预设选择器。既有主会话保留聊天历史，通过仅用于恢复的 `main-session` 预设打开，其中不含调度角色和调度工具；它派发过的会话仍是普通会话。[Session 协调插件](../../packages/session/session-coordinator/README.zh.md)包及其保存的任务记录原样保留。
+Session 协调插件已归档：产品不再挂载它，不再打开主会话，也不注册 `coordinator_*` 工具。用户从普通侧栏新建会话，无需选择预设。既有主会话保留聊天历史，通过仅用于恢复的 `main-session` 预设打开，其中不含调度角色和调度工具；它派发过的会话仍是普通会话。[Session 协调插件](../../packages/session/session-coordinator/README.zh.md)、主会话导航、会话活动摘要、独立短剧资产核对、短剧流程守卫和提示用量守卫仍保留源码，供其他配置按需启用。桌面宿主打包时排除这六个包。已保存的任务记录原样保留。
 
 产品目录覆盖项目设定、画面总览、原生剪映草稿、草稿根目录、稿件对比、Office 交付和已连接的知识来源。知识分组提供技能检索和公司知识只读查询。管理台分组提供权限内的查询、变更和剧本交接。资产分组提供本地资产清单、图片生成和角色参考。中文别名覆盖常见制作需求，无需常驻所有工具 schema。已授权但未配置分类的延迟工具进入运行时的未分类组。离线测试对照已发布预设声明与实际注册 schema；已连接的 MCP 工具、用户覆盖配置和动态注册工具仍以实际运行时为准。
 
@@ -187,7 +187,7 @@ Muse 新任务使用同一个短剧编导 Agent，处理写作、改稿、转写
 
 `machine-context` 在预设挂载时、以及 `refreshIntervalMs` 之后的第一次请求时，经 `shell` 服务执行一条只读命令，把系统、执行 Agent 命令的 shell 名称和配置的命令名，作为运行时上下文 `muse:machine` 交给模型；它不读取主机名、登录用户和主目录，因为每一项都会发给模型供应商。`~/.ssh/config` 直接声明的主机别名（不读取 Include 引入的文件，也不试连）只在部署设置 `MUSE_MACHINE_SSH_HOSTS=1` 时加入；`/Volumes`、`/mnt`、`/media` 下的目录只在设置 `MUSE_MACHINE_VOLUMES=1` 时加入。部署用环境变量 `MUSE_MACHINE_NOTE` 描述这台机器；探测失败或结果不完整时保留上一次的结果，不让请求失败，Windows 的 shell 只报告这句描述。`ps` 无法运行时（例如在 macOS Seatbelt 沙箱里），探测改用 `$0` 得出 shell 名称；仍然得不出时记录一条警告。每一步之前，会话里较早的 `muse:machine` 描述如果含有当前配置不会报告的信息，例如旧版本写入的主机名、登录用户和主目录，就用当前描述替换，替换方式与工具结果修剪相同，带影子计价；会话日志保留原事件。
 
-已有的 `short-drama` 会话继续使用常驻提示词。启动前设置 `MUSE_DEFAULT_PRESET=short-drama`，本次启动的新会话就使用该预设。非空取值必须在 `selectablePresets` 内，否则启动失败。产品隐藏 Agent 预设设置页、模式选择器及会话模式标签，同时隐藏插件创建菜单、插件管理导航和页面。自动授权审查、实验性检查器与语音输入均不加入默认 profile。
+已有的 `short-drama` 会话继续使用常驻提示词。新会话仅可使用 `short-drama-v2`。若曾设置 `MUSE_DEFAULT_PRESET=short-drama`，请在启动桌面端前移除该设置。非空取值必须在 `selectablePresets` 内，否则启动失败。产品隐藏 Agent 预设设置页、模式选择器及会话模式标签，同时隐藏插件创建菜单、插件管理导航和页面。自动授权审查、实验性检查器与语音输入均不加入默认 profile。
 
 统一预设通过现有[子代理运行时](../../packages/subagent/subagent/README.zh.md)支持全新上下文与继承对话的子代理，并提供追问、列表与中断工具。新建短剧执行根会话通过 `delegation-policy.teamByDefault` 默认启用官方 [Agent Team](../../packages/team/agent-team/README.zh.md) 共享任务板；已保存的团队选择在重载后保留，不被覆盖。既有团队开关可以关闭或重新启用任务板。复杂任务按需使用任务板、依赖关系和普通子代理消息，简单请求不要求创建队员。子代理继承父级模型与创作预设，委派权限遵循运行时策略，并排除提醒工具。Host 设置保留默认一层深度和八个活跃可续接子代理的容量。workflow 与计划模式工具仍不加入，产品关闭计划界面。
 
@@ -284,7 +284,7 @@ Windows 保存位置如果与剪映专业版明确配置的 `currentCustomDraftP
 <a id="edit-card"></a>
 ## 导出已保存的剪辑
 
-桌面配置将[剪辑工具](src/muse-cut.ts)的 `cardEnabled` 设为 `false`。会话仍可使用 `exports/cut/epNN/cut.json` 中保存的剪辑。桌面端不注册 `muse_cut_card` 和 `/api/muse-cut/*` 下的所有编辑器接口。原生工具直接使用项目文件。桌面宿主包不含编辑器资源。独立宿主可通过 `cardDirectory` 或 `MUSE_CUT_CARD_DIR` 提供 `shot-card.js` 和 `shot-card.css`。未显式配置且本地资源不全时，只注册原生剪辑工具。显式启用但资源不全时会报告缺失的文件。
+桌面配置将[剪辑工具](src/muse-cut.ts)的 `cardEnabled` 设为 `false`。会话仍可使用 `exports/cut/epNN/cut.json` 中保存的剪辑。桌面端不注册 `muse_cut_card` 和 `/api/muse-cut/*` 下的所有编辑器接口。原生工具直接使用项目文件。桌面宿主包不含编辑器资源。[镜头卡片](../../integrations/muse-cut/shot-card/build.mjs)和[旧编辑器](../../integrations/muse-cut/card/build.mjs)均可独立构建。独立宿主可通过 `cardDirectory` 或 `MUSE_CUT_CARD_DIR` 提供 `shot-card.js` 和 `shot-card.css`。未显式配置且本地资源不全时，只注册原生剪辑工具。显式启用但资源不全时会报告缺失的文件。
 
 需要 MP4 时，在会话中说清要导出哪一集已保存的剪辑。`muse_cut_export` 根据项目和集号导出，返回文件路径、实测时长和相关提示。该集没有保存过剪辑时，工具会说明原因，并给出原成片路径 `exports/NN.mp4`。交付前先确认文件存在。
 

@@ -534,7 +534,7 @@ async function main(): Promise<void> {
   const prepareHostEnvironment = async (): Promise<void> => {
     hostEnvironment = await loginShell
     bootScene.complete('environment')
-    const hongguo = await timed('hongguo-prepare', () => prepareDesktopFanqieEnvironment({
+    const fanqie = await timed('fanqie-prepare', () => prepareDesktopFanqieEnvironment({
       primaryRuntime,
     }))
     bootScene.complete('tools')
@@ -545,7 +545,7 @@ async function main(): Promise<void> {
       ? readDesktopDeviceName(app.isPackaged ? undefined : resolve(app.getAppPath(), '..', '..'))
       : undefined
     hostEnvironment = {
-      ...hostEnvironment, ...hongguo,
+      ...hostEnvironment, ...fanqie,
       MUSE_HONGGUO_BYTEVC2_PATH: join(bytevc2Runtime, process.platform === 'win32' ? 'librempeg.exe' : 'librempeg'),
       DSH_MUSE_DEVELOPMENT_CLIENT: app.isPackaged ? '0' : '1',
       ...(deviceName === undefined ? {} : { MUSE_DESKTOP_DEVICE_NAME: deviceName }),

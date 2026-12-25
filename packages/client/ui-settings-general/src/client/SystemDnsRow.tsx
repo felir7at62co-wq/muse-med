@@ -1,9 +1,8 @@
 /** Device-local Electron resolver preference and save feedback. */
-import { Switch, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SettingsSwitchRow, Toast } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SystemDnsView } from './system-dns-source.ts'
-import css from './DeveloperToolsRow.module.css'
 
 /** Accepted preference and commands supplied by the Desktop bridge owner. */
 export interface SystemDnsInjected {
@@ -18,23 +17,15 @@ type Face = InjectFace<SystemDnsInjected> & PropsLocale<'settings'>
 /** Render the resolver preference and indicate when a restart is needed. */
 export function SystemDnsRow({ useSystemDns, setEnabled, reload, t }: PropsRuntime<'settings.general.item'> & Face) {
   const state = useSystemDns(value => value)
-  return <div className={css.row}>
-    <div>
-      <div className={css.title}>{t('systemDns.title')}</div>
-      <div className={css.description}>{t('systemDns.description')}</div>
-      {state.preference !== undefined && state.preference.saved !== state.preference.active &&
-        <div className={css.description}>{t('systemDns.restart')}</div>}
-      {state.unknown && <div role="alert">{t('systemDns.unknown')} <button type="button" disabled={state.loading} onClick={() => { void reload() }}>
-        {t('systemDns.retry')}
-      </button></div>}
-      {state.loadFailed && !state.unknown && <div role="alert">{t('systemDns.loadError')} <button type="button" onClick={() => { void reload() }}>
-        {t('systemDns.retry')}
-      </button></div>}
-    </div>
-    {!state.unknown && <Switch checked={state.preference?.saved === true} label={t('systemDns.title')}
-      disabled={state.loading || state.busy || state.preference === undefined}
-      onChange={(enabled) => { void setEnabled(enabled) }} />}
-  </div>
+  const error = state.unknown ? t('systemDns.unknown') : state.loadFailed ? t('systemDns.loadError') : undefined
+  const restart = state.preference !== undefined && state.preference.saved !== state.preference.active
+  return <SettingsSwitchRow label={t('systemDns.title')} description={t('systemDns.description')}
+    note={restart ? t('systemDns.restart') : undefined}
+    error={error === undefined ? undefined : <>{error} <button type="button" disabled={state.unknown && state.loading}
+      onClick={() => { void reload() }}>{t('systemDns.retry')}</button></>}
+    hideSwitch={state.unknown} checked={state.preference?.saved === true}
+    disabled={state.loading || state.busy || state.preference === undefined}
+    onChange={(enabled) => { void setEnabled(enabled) }} />
 }
 
 /** Keep save feedback visible after the Settings panel closes. */

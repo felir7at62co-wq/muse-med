@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-This optional UI plugin opens the retained Main Session and provides its sidebar entry. Execution conversations use native sidebar rows. Results return through Main Session chat messages; task bubbles do not occupy the conversation header or Session rows.
+Muse Desktop uses the ordinary Session sidebar. In profiles that explicitly select this optional UI plugin, it opens the retained Main Session and provides its sidebar entry. Execution conversations use native sidebar rows. Results return through Main Session chat messages; task bubbles do not occupy the conversation header or Session rows.
 
 ## Table of Contents
 

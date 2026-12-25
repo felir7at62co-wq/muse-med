@@ -1,6 +1,7 @@
 # Agent Note: Separate bundled inventory from installable plugins in the desktop shell
 
 Status: implemented
+Archived: 2026-12-26
 
 English | [中文](2026-09-24-desktop-plugin-catalog-and-transactions.zh.md)
 

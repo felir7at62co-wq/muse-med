@@ -27,7 +27,7 @@ Six small plugins cover these patterns; each README below explains when to keep,
 | Package | What it provides |
 |---|---|
 | [`argument-loop/`](argument-loop/README.md) | Stops repeated JSON members in a streamed tool response without automatic retry or tool replay; Muse selects the threshold explicitly |
-| [`prompt-usage/`](prompt-usage/README.md) | Discards a tool-less reply whose reported prompt is below both the request's tool definitions and its working estimate, so the route's retry policy resends it; Muse lists the Yunying Gemini route explicitly |
+| [`prompt-usage/`](prompt-usage/README.md) | Discards a tool-less reply whose reported prompt is below both the request's tool definitions and its working estimate, leaving retries to the route policy. Explicit profiles only |
 | [`repeat-tool-reminder/`](repeat-tool-reminder/README.md) | Reminds the model when it repeats the same tool call, so it changes approach or finishes |
 | [`timeout-policy/`](timeout-policy/README.md) | Times out tool calls that declare a limit, so the model gets a clear error instead of waiting forever |
 | [`composition-guard/`](composition-guard/README.md) | Reports a session whose tools a live composition reload withdrew, so the person knows to restart the host |

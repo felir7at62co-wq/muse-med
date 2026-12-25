@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { readMuseAccountJson } from './account-details.ts'
-import { MuseGatewayError } from './gateway.ts'
+import { MuseGatewayError } from './gateway-error.ts'
 import type { MuseAccountDetailsRequest, MuseAccountId, MuseAccountRelayDetails, MuseAccountRelayUsage, MuseAccountUsageId } from './types.ts'
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)

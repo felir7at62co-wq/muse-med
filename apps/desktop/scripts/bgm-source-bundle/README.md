@@ -29,7 +29,7 @@ python -m unittest test_build
 
 The lock pins twelve archives by official HTTPS URL, byte size and SHA-256. Collection takes each archive from the held `.local/bgmprep/compliance/sources` copies when they are present, rechecks size and SHA-256 before reuse, and downloads from the pinned URL only when no held copy exists; a held copy that fails the check stops the build instead of being replaced silently. `--inputs` names a different held directory, and a build without one downloads every archive. The mpg123 entry also records the vcpkg build tree path the shipped DLL embeds, and collection refuses an archive whose SHA-512 prefix does not match that path.
 
-The output contains `source/`, `muse-bgm-native-corresponding-source.tar.gz`, `manifest.json` and `SHA256SUMS`. It archives each locked upstream source unchanged, the license texts found inside those archives, and this recipe. A complete collection and its built-in byte verification must pass before distribution; unit tests or a partial download are insufficient, and release maintainers own that qualification.
+Keep `source/source_bundle.py` beside `source/recipe/` for independent verification. The output contains `source/`, `muse-bgm-native-corresponding-source.tar.gz`, `manifest.json` and `SHA256SUMS`. It archives each locked upstream source unchanged, the license texts found inside those archives, and this recipe. A complete collection and its built-in byte verification must pass before distribution; unit tests or a partial download are insufficient, and release maintainers own that qualification.
 
 <a id="distribution-requirements"></a>
 ## Distribution requirements

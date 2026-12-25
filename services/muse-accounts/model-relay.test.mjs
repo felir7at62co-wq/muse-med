@@ -4,7 +4,7 @@ import {EventEmitter} from 'node:events';
 import http from 'node:http';
 import https from 'node:https';
 import {Readable} from 'node:stream';
-import {createModelRelay,accountToken,resolveModelReasoning,fetchPublicModelListing,publicLookup,upstreamRefusalLine} from './model-relay.mjs';
+import {createModelRelay,accountToken,applyModelLimits,resolveModelReasoning,fetchPublicModelListing,publicLookup,upstreamRefusalLine} from './model-relay.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
 import {createModelKeyPool} from './model-key-pool.mjs';
 import {createAccountServer} from './gateway.mjs';
@@ -203,4 +203,17 @@ test('a refused request is logged with the model sent, the codes and the supplie
   '[muse-model-relay] upstream status 400 for gemini-4-argon (invalid_request_error/tool_sequence; upstream code invalid_argument; request id 202612041653000000000000000000000000abc)');
  assert.equal(upstreamRefusalLine({status:403,model:'kimi-k3',requestId:undefined,failure:{error:{code:'insufficient_quota'}},detail:{code:null}}),'[muse-model-relay] upstream status 403 for kimi-k3 (insufficient_quota)');
  assert.equal(upstreamRefusalLine({status:400,model:'bad model\nname',requestId:'short',failure:{error:{code:'Not A Code'}},detail:{code:'has space'}}),'[muse-model-relay] upstream status 400 for an unnamed model');
+});
+
+test('both relay paths cap each supplied output limit without introducing a competing alias',()=>{
+ for(const [input,expected] of [
+  [{},{max_tokens:32}],
+  [{max_completion_tokens:48},{max_completion_tokens:32}],
+  [{max_tokens:16},{max_tokens:16}],
+  [{max_tokens:80,max_completion_tokens:20},{max_tokens:32,max_completion_tokens:20}],
+ ]){
+  const body={model:'alias',stream:true,...input};
+  applyModelLimits({model:'upstream',maxTokens:32},body);
+  assert.deepEqual(body,{model:'upstream',stream:true,...expected});
+ }
 });

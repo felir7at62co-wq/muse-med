@@ -1,8 +1,6 @@
 import type { DesktopFileActions } from '@deepseek-ai/dsh-client-ui-file-actions/types'
 /** Typed preload operations exposed only by the Electron shell. */
 
-import type { DesktopPluginRecord, DesktopPluginCatalog, DesktopBackendState } from './ipc-types.ts'
-import type { DesktopLocale } from './locale.ts'
 export type { DesktopChannelState, DesktopChannelChangeResult } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopChannelBridge, DesktopChannelState } from '@deepseek-ai/dsh-client-ui-settings-general/types'
 import type { DesktopKeyboardApi, DesktopShortcutsApi } from '@deepseek-ai/dsh-client-shortcuts/protocol'
@@ -16,18 +14,9 @@ export const DESKTOP_IPC = {
   updatesInstall: 'dsh-desktop:updates-install',
   updatesCheck: 'dsh-desktop:updates-check',
   backendState: 'dsh-desktop:backend-state',
-  configurationReset: 'dsh-desktop:configuration-reset',
   applicationRestart: 'dsh-desktop:application-restart',
   backendRetry: 'dsh-desktop:backend-retry',
   backendStatus: 'dsh-desktop:backend-status',
-  pluginsDisableAll: 'dsh-desktop:plugins-disable-all',
-  pluginsToggle: 'dsh-desktop:plugins-toggle',
-  pluginsUpdate: 'dsh-desktop:plugins-update',
-  pluginsRemove: 'dsh-desktop:plugins-remove',
-  pluginsAdd: 'dsh-desktop:plugins-add',
-  pluginsCatalog: 'dsh-desktop:plugins-catalog',
-  pluginsList: 'dsh-desktop:plugins-list',
-  localeGet: 'dsh-desktop:locale-get',
   attentionSound: 'dsh-desktop:attention-sound',
   fileSave: 'dsh-desktop:file-save',
   clipboardImageRead: 'dsh-desktop:clipboard-image-read',
@@ -183,34 +172,6 @@ export interface DshDesktopProductApi {
     status(): Promise<DesktopUpdatePresentation>
     open(): Promise<void>
     subscribe(listener: (state: DesktopUpdatePresentation) => void): () => void
-  }
-}
-
-/** Plugin-window bridge, exposed only to the shell-hosted plugin manager document. */
-export interface DshDesktopPluginApi {
-  readonly protocolVersion: 1
-  /** Product identity for first-run and primary-account browser surfaces. */
-  readonly productName?: 'muse-med'
-  locale(): Promise<DesktopLocale>
-  readonly plugins: {
-    list(): Promise<readonly DesktopPluginRecord[]>
-    /** Read local inventory; discover=true explicitly requests the public online catalog. */
-    catalog(discover: boolean): Promise<DesktopPluginCatalog>
-    add(spec: string): Promise<void>
-    remove(name: string): Promise<void>
-    update(name: string, version: string): Promise<void>
-    toggle(name: string, enabled: boolean): Promise<void>
-    disableAll(): Promise<void>
-  }
-  readonly backend: {
-    status(): Promise<DesktopBackendState>
-    retry(): Promise<void>
-    subscribe(listener: (state: DesktopBackendState) => void): () => void
-  }
-  readonly updates: {
-    check(): Promise<DesktopUpdateState>
-    install(): Promise<void>
-    subscribe(listener: (state: DesktopUpdateState) => void): () => void
   }
 }
 

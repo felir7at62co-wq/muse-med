@@ -6,7 +6,7 @@
 
 - insert:
     - id: tool-episode-render
-      name: ../../../packages/drama/tool-episode-render/src/index.ts
+      name: ../muse-renderer-fixture.mjs
       config:
         ffmpegPath: subtitle-overlay-must-not-run-ffmpeg
         ffprobePath: subtitle-overlay-must-not-run-ffprobe

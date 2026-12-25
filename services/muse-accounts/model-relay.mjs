@@ -239,6 +239,17 @@ export function upstreamRefusalLine({status,model,requestId,failure,detail}){
  return `[muse-model-relay] upstream status ${status} for ${forwarded??'an unnamed model'}${parts.length?' ('+parts.join('; ')+')':''}`;
 }
 
+/** Apply the selected route to one attempt before quota accounting or forwarding.
+ * @param {{model:string,maxTokens:number}} settings Resolved supplier model and output limit.
+ * @param {object} target Mutable request for this attempt, including either or both token fields.
+ * @returns {void}
+ */
+export function applyModelLimits(settings,target){
+ target.model=settings.model;
+ for(const key of ['max_tokens','max_completion_tokens'])if(target[key]!==undefined)target[key]=Math.min(target[key],settings.maxTokens);
+ if(target.max_tokens===undefined&&target.max_completion_tokens===undefined)target.max_tokens=settings.maxTokens;
+}
+
 /** Resolve the model's declared default effort while retaining an explicit request choice.
  * @param {object} config Resolved private model settings.
  * @param {object} body Parsed Chat Completions request, updated in place.
@@ -314,15 +325,10 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
    controller.signal.throwIfAborted();
    const requested=body.model,plan=route&&!flash?fallback?.plan(route,requested,body,{metadata:globalModels?.metadata()}):undefined;
    const original=plan?requestSnapshot(body):undefined;
-   const shape=(settings,target)=>{
-    target.model=settings.model;
-    for(const key of ['max_tokens','max_completion_tokens'])if(target[key]!==undefined)target[key]=Math.min(target[key],settings.maxTokens);
-    if(target.max_tokens===undefined&&target.max_completion_tokens===undefined)target.max_tokens=settings.maxTokens;
-   };
    if(!plan?.retired){
     body.model=current.model;
     try{resolveModelReasoning(current,body);}catch(error){fail(400,error.message);return;}
-    shape(current,body);
+    applyModelLimits(current,body);
    }
    // The money ledger holds this request's upper cost before any model sees it; a refusal is final (no model of the chain is tried).
    const refused=metadata&&credit?.chatBegin({account:id,requestId:metadata.serverRequestId,model:requested,bytes:size,maxTokens:body.max_tokens??body.max_completion_tokens,labels:creditLabels(req.headers)});
@@ -343,7 +349,7 @@ export function createModelRelay({config,globalModels,flashRouting,modelCatalog=
      let usable=!!settings?.apiKey;
      if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
      if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
-     shape(settings,target);metadata?.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
+     applyModelLimits(settings,target);metadata?.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
      if(charged)credit.chatAttempt({requestId:metadata.serverRequestId,model:candidate.id,bytes:size,maxTokens:target.max_tokens??target.max_completion_tokens});
      return send(settings,candidate.route,target,last?undefined:movesOn);
     }});

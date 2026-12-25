@@ -29,7 +29,7 @@ Mount this plugin through a Cordis configuration row; it is not an installable p
 
 ### When to choose it
 
-Use the guard on a route whose usage reports sometimes disagree with the dispatched context and whose tool-less replies may be unsafe to commit. Muse lists `muse-cloud-yunying`/`gemini-3.1-pro`. Its relay has returned both unusually small prompt usage and zero completion usage on replies with generated text. The guard treats the latter reports as unreliable and keeps those replies.
+Use the guard on a route whose usage reports sometimes disagree with the dispatched context and whose tool-less replies may be unsafe to commit. The example uses `muse-cloud-yunying`/`gemini-3.1-pro`. Muse Desktop ships the retry policy without this guard. Its relay has returned both unusually small prompt usage and zero completion usage on replies with generated text. The guard treats the latter reports as unreliable and keeps those replies.
 
 ### Minimal configuration
 

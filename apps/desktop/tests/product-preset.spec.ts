@@ -15,22 +15,26 @@ import Tools from '@deepseek-ai/dsh-tools'
 import * as yaml from 'js-yaml'
 import { expect, it } from 'vitest'
 import { SHORT_DRAMA_GUIDANCE } from '../../desktop-host/src/short-drama-guidance.ts'
+import { defaultPresetLayer } from '../../desktop-host/src/default-preset.ts'
 import NativePreset from '../../desktop-host/src/native-preset.ts'
 
 const productRoot = fileURLToPath(new URL('../../desktop-host/presets', import.meta.url))
 const patchPath = fileURLToPath(new URL('../../desktop-host/config/defaults.cordis.patch.yml', import.meta.url))
 
-it('defaults ordinary sessions to short-drama-v2 and offers no Main Session', async () => {
+it('offers only Muse for new sessions and restores recorded preset ids', async () => {
   const root = await mkdtemp(join(tmpdir(), 'muse-product-preset-'))
   const ctx = new Context()
   try {
     const patch = loadOverlayPatches('muse-med', patchPath).find(row => row.id === 'agent-preset-registry')
     const presetConfig = patch?.config as Record<string, unknown> | undefined
-    expect(presetConfig).toMatchObject({ default: 'short-drama-v2', selectablePresets: ['short-drama', 'short-drama-v2'], allowUserDefault: false })
+    expect(presetConfig).toMatchObject({ default: 'short-drama-v2', selectablePresets: ['short-drama-v2'], allowUserDefault: false })
+    const desktop = loadOverlayPatches('muse-med', join(productRoot, '../config/desktop.cordis.patch.yml'))
+    expect(desktop.find(row => row.id === 'agent-preset-registry')?.config).toEqual(presetConfig)
+    expect(() => defaultPresetLayer(presetConfig, 'short-drama')).toThrow('is not a selectable preset')
     const productRows = yaml.load(await readFile(join(productRoot, 'short-drama', 'agent.cordis.yml'), 'utf8'),
       { schema: entryListSchema }) as Array<{ id: string; name: string }>
     expect(productRows.map(row => row.id)).not.toContain('drama-gate')
-    const desktopTools = loadOverlayPatches('muse-med', join(productRoot, '../config/desktop.cordis.patch.yml')).flatMap(row => row.insert ?? [])
+    const desktopTools = desktop.flatMap(row => row.insert ?? [])
     expect(desktopTools.map(row => row.name)).not.toContain('@deepseek-ai/dsh-tool-jingliu')
     // One registry row plus one adapter row per product composition directory: the
     // Desktop Host assembles its roster exactly this way, and nothing else may add a
@@ -68,7 +72,10 @@ it('defaults ordinary sessions to short-drama-v2 and offers no Main Session', as
     expect((await ctx.agentPresets.list()).map(row => row.id).sort()).toEqual(['bot-coordinator', 'cordis', 'creation', 'main-session', 'minimal', 'ptc', 'short-drama', 'short-drama-v2', 'standard'])
     expect(ctx.agentPresets.defaultId).toBe('short-drama-v2')
     await expect(ctx.agentPresets.resolveForCreation('bot-coordinator')).rejects.toMatchObject({ code: 'agent-preset/not-selectable' })
-    expect((await ctx.agentPresets.remoteExportList()).presets.map(row => row.id)).toEqual(['short-drama', 'short-drama-v2'])
+    expect((await ctx.agentPresets.remoteExportList()).presets.map(row => row.id)).toEqual(['short-drama-v2'])
+    await expect(ctx.agentPresets.resolveForCreation('short-drama-v2')).resolves.toMatchObject({ id: 'short-drama-v2' })
+    await expect(ctx.agentPresets.resolveForCreation('short-drama')).rejects.toMatchObject({ code: 'agent-preset/not-selectable' })
+    await expect(ctx.agentPresets.resolve('short-drama')).resolves.toMatchObject({ id: 'short-drama' })
     expect(await ctx.agentPresets.resolve('bot-coordinator')).toMatchObject({ id: 'bot-coordinator' })
     const recovery = (await ctx.agentPresets.readDocument('bot-coordinator')).content
     expect(recovery).not.toMatch(/name: (?:ds-bot|['"]ds-bot['"])/)

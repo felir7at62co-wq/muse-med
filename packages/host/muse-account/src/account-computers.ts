@@ -1,7 +1,7 @@
 /** Validate the gateway's personal desktop list and expose only its five display fields. */
 import { z } from 'zod'
 import { readMuseAccountJson } from './account-details.ts'
-import { MuseGatewayError } from './gateway.ts'
+import { MuseGatewayError } from './gateway-error.ts'
 import { maskSecrets } from './secret-redaction.ts'
 import { parseMuseSessionCookie } from './session-cookie.ts'
 import type { MuseAccountComputers } from './types.ts'

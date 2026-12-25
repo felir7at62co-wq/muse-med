@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import sys
+import subprocess
 
 sys.dont_write_bytecode = True
 
@@ -17,6 +18,20 @@ SPEC.loader.exec_module(build)
 
 
 class SourceBundleTests(unittest.TestCase):
+    def test_shipped_recipes_can_verify_without_the_workspace(self):
+        for name in ('bgm', 'pyav'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                recipe = build.RECIPE.parent / (name + '-source-bundle')
+                source = root / 'source'
+                build.bundle.copy_recipe(recipe, source)
+                spec = importlib.util.spec_from_file_location(name, source / 'recipe/build.py')
+                shipped = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(shipped)
+                shipped.package(root)
+                subprocess.run([sys.executable, '-IB', str(source / 'recipe/build.py'),
+                                'verify', str(root)], check=True, cwd=root)
+
     def test_reads_only_literal_source_fields_without_executing_vendor_code(self):
         text = '''raise RuntimeError("must not execute")
 x = Package(name="codec", source_url="https://example.org/codec.tar.gz", sha256="%s", build_arguments=unknown())

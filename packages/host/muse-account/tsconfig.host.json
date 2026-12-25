@@ -24,6 +24,7 @@
     "src/browser-login.ts",
     "src/asr.ts",
     "src/voice-slots.ts",
+    "src/gateway-error.ts",
     "src/gateway.ts",
     "src/index.ts",
     "src/release-store.ts",

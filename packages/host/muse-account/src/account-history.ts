@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { readMuseAccountJson } from './account-details.ts'
-import { MuseGatewayError } from './gateway.ts'
+import { MuseGatewayError } from './gateway-error.ts'
 import type { MuseAccountProfile, MuseAccountRelayDetails, MuseAccountRelayHistory, MuseFeishuDepartmentId } from './types.ts'
 
 const dayMs = 86_400_000, beijingOffsetMs = 8 * 60 * 60 * 1000

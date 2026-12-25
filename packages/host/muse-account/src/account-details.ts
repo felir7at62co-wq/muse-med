@@ -2,7 +2,7 @@
 import { z } from 'zod'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { MuseAccountFullDetails, MuseAccountGroupId, MuseAccountId, MuseAccountProfile, MuseAccountUsageId, MuseFeishuDepartmentId } from './types.ts'
-import { MuseGatewayError } from './gateway.ts'
+import { MuseGatewayError } from './gateway-error.ts'
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const instant = z.iso.datetime()

@@ -1249,11 +1249,6 @@ def _media_shot_number(media_file: Path) -> int:
     return int(match.group(1)) if match else 0
 
 
-def _segments_of(content: dict, track_type: str) -> list:
-    return [segment for track in content.get("tracks", []) if track.get("type") == track_type
-            for segment in track.get("segments", [])]
-
-
 def _duration_us(segment: dict) -> int:
     return int((segment.get("target_timerange") or {}).get("duration", 0))
 

@@ -66,7 +66,6 @@
     "@deepseek-ai/cordis-plugin-include": "workspace:~",
     "@deepseek-ai/dsh-agent-output-continuation": "workspace:*",
     "@deepseek-ai/dsh-argument-loop": "workspace:*",
-    "@deepseek-ai/dsh-prompt-usage": "workspace:*",
     "@deepseek-ai/dsh-agent-preset-registry": "workspace:*",
     "@deepseek-ai/dsh-subagent": "workspace:*",
     "@deepseek-ai/dsh-api-gateway": "workspace:*",
@@ -81,7 +80,6 @@
     "@deepseek-ai/dsh-drama-skills": "workspace:*",
     "@deepseek-ai/dsh-feishu-settings": "workspace:*",
     "@deepseek-ai/dsh-fs": "workspace:*",
-    "@deepseek-ai/dsh-guard-drama": "workspace:*",
     "@deepseek-ai/dsh-host-directory-picker-native": "workspace:*",
     "@deepseek-ai/dsh-launch-environment": "workspace:*",
     "@deepseek-ai/dsh-llm": "workspace:*",
@@ -98,7 +96,6 @@
     "@deepseek-ai/dsh-tool-audio-transcribe": "workspace:*",
     "@deepseek-ai/dsh-tool-bgm-compose": "workspace:*",
     "@deepseek-ai/dsh-tool-character-reference": "workspace:*",
-    "@deepseek-ai/dsh-tool-drama-assets": "workspace:*",
     "@deepseek-ai/dsh-tool-episode-render": "workspace:*",
     "@deepseek-ai/dsh-tool-episode-subtitles": "workspace:*",
     "@deepseek-ai/dsh-tool-jubian": "workspace:*",
@@ -128,8 +125,6 @@
     "@deepseek-ai/dsh-jubian-api": "workspace:*",
     "@deepseek-ai/cordis-plugin-loader": "workspace:~",
     "@deepseek-ai/dsh-muse-market": "workspace:*",
-    "@deepseek-ai/dsh-session-coordinator": "workspace:*",
-    "@deepseek-ai/dsh-client-ui-session-coordinator": "workspace:*",
     "@deepseek-ai/dsh-home-paths": "workspace:*",
     "@deepseek-ai/dsh-tool-workspace-dependencies": "workspace:*",
     "@deepseek-ai/dsh-tool-office": "workspace:*",
@@ -137,8 +132,7 @@
     "@deepseek-ai/dsh-storage": "workspace:*",
     "@deepseek-ai/dsh-storage-json": "workspace:*",
     "@deepseek-ai/dsh-storage-domain": "workspace:*",
-    "@deepseek-ai/node-addon-system": "workspace:~",
-    "@deepseek-ai/dsh-session-activity": "workspace:*"
+    "@deepseek-ai/node-addon-system": "workspace:~"
   },
   "devDependencies": {
     "@deepseek-ai/dsh-fs": "workspace:*",

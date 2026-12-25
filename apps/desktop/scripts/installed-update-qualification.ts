@@ -143,7 +143,7 @@ export interface InstalledUpdateEvidence {
 const FIELDS = new Set(['schemaVersion', 'sequence', 'time', 'elapsedMs', 'durationMs', 'processType', 'pid', 'ppid',
   'platform', 'arch', 'version', 'event', 'phase', 'targetVersion', 'percent', 'failedOperation', 'errorCode', 'result', 'hostPid'])
 const TIMED_STAGES = ['update-restart-preparation', 'update-task-inspection', 'update-task-lock', 'platform-cleanup',
-  'desktop-host-stop', 'profile-apply', 'hongguo-prepare', 'desktop-host-start', 'client-plugins-load'] as const
+  'desktop-host-stop', 'profile-apply', 'fanqie-prepare', 'hongguo-prepare', 'desktop-host-start', 'client-plugins-load'] as const
 const ACTIONS = new Set(['started', 'workspace-ready', 'workspace-failed', 'check-requested',
   'download-requested', 'install-confirmed', 'quit-requested', 'state', 'app-ready', 'install-restart-clicked',
   'installer-handoff', 'main-window-shown', 'client-plugins-loaded', 'ui-interactive',
@@ -310,6 +310,8 @@ function inspectJournalRuns(runs: readonly JournalRun[], versions: readonly [str
       milestones['successor-started'] = observation(run, started)
       milestones['successor-workspace'] = observation(run, ready)
       const successorEvents = [['successor-app-ready', 'app-ready'], ['successor-profile-applied', 'profile-apply-completed'],
+        ['successor-fanqie-prepared', 'fanqie-prepare-completed'],
+        // Preserve the event name emitted by older installed versions.
         ['successor-hongguo-prepared', 'hongguo-prepare-completed'], ['successor-host-ready', 'desktop-host-start-completed'],
         ['successor-window-shown', 'main-window-shown'], ['successor-plugins-loaded', 'client-plugins-loaded'],
         ['successor-interactive', 'ui-interactive']] as const

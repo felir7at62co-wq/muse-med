@@ -175,12 +175,17 @@ describe('desktop package-set selection', () => {
         .map(pkg => pkg.manifest.name)
       expect(names).toEqual(expect.arrayContaining([
         '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-video', '@deepseek-ai/dsh-tool-present',
-        '@deepseek-ai/dsh-muse-market', '@deepseek-ai/dsh-session-coordinator',
+        '@deepseek-ai/dsh-muse-market',
         '@deepseek-ai/dsh-client-ui-deliverables', '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
         '@deepseek-ai/dsh-tool-jubian', '@deepseek-ai/dsh-tool-episode-render', '@deepseek-ai/dsh-tool-episode-subtitles',
         '@deepseek-ai/dsh-drama-skills', 'dsh-ffmpeg', 'dsh-plugin-subscriptions',
       ]))
-      for (const name of DESKTOP_ARCHIVED_UI_PACKAGES) expect(names).not.toContain(name)
+      for (const name of [
+        ...DESKTOP_ARCHIVED_UI_PACKAGES,
+        '@deepseek-ai/dsh-session-coordinator', '@deepseek-ai/dsh-client-ui-session-coordinator',
+        '@deepseek-ai/dsh-session-activity', '@deepseek-ai/dsh-tool-drama-assets',
+        '@deepseek-ai/dsh-guard-drama', '@deepseek-ai/dsh-prompt-usage',
+      ]) expect(names).not.toContain(name)
     }
   })
 

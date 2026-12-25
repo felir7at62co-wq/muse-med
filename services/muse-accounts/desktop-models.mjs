@@ -5,7 +5,7 @@ import {forwardAlongChain,movesOn,requestSnapshot} from './model-fallback.mjs';
 import {createHash} from 'node:crypto';
 import {trialError} from './trial-spend.mjs';
 /** Account-authenticated Desktop access to the website's current model catalog. */
-import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,completionEndpoint,forwardModel,resolveModelReasoning} from './model-relay.mjs';
+import {AUTH_MARK,AUTH_MISSING,AUTH_SESSION,REQUEST_LIMIT_BYTES,applyModelLimits,completionEndpoint,forwardModel,resolveModelReasoning} from './model-relay.mjs';
 import {payloadTooLarge} from './model-errors.mjs';
 import {creditLabels,quotaErrorBody} from './credit-labels.mjs';
 import {createModelKeyPool,ModelKeyPoolError,resolveModelKeyPoolPolicy} from './model-key-pool.mjs';
@@ -191,14 +191,9 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
    if(direct&&fallback?.plan(route,requested,{messages:[]},{metadata:globalModels?.metadata(),availability})?.retired){fail(409,'已下架模型不能使用固定线路',{},'direct_route_unavailable');return;}
    const plan=managed||direct?undefined:candidates;
    const original=plan?requestSnapshot(body):undefined;
-   const shape=(settings,target)=>{
-    target.model=settings.model;
-    for(const key of ['max_tokens','max_completion_tokens'])if(target[key]!==undefined)target[key]=Math.min(target[key],settings.maxTokens);
-    if(target.max_tokens===undefined&&target.max_completion_tokens===undefined)target.max_tokens=settings.maxTokens;
-   };
    if(!plan?.retired){
     try{resolveModelReasoning(config,body);}catch(error){fail(400,error.message);return;}
-    shape(config,body);
+    applyModelLimits(config,body);
    }
    if(now()>=session.expiry){controller.abort();fail(401,'Muse 登录已失效',{[AUTH_MARK]:AUTH_SESSION});return;}
    // The money ledger holds this request's upper cost before any model sees it; a refusal is final (no model of the chain is tried).
@@ -245,7 +240,7 @@ export function createDesktopModels({globalModels,flashRouting,modelCatalog='sel
       let usable=!!settings?.apiKey;
       if(usable)try{resolveModelReasoning(settings,target);}catch{delete target.reasoning_effort;delete target.thinking;try{resolveModelReasoning(settings,target);}catch{usable=false;}}
       if(!usable){if(last){fail(503,'模型暂时都不可用，请稍后重试');return;}return {movedOn:true,code:'not_configured',status:null};}
-      shape(settings,target);metadata.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
+      applyModelLimits(settings,target);metadata.answeredBy(candidate.id);res.setHeader('x-muse-model-answered',candidate.id);
       credit?.chatAttempt({requestId:metadata.serverRequestId,model:candidate.id,bytes:size,maxTokens:target.max_tokens??target.max_completion_tokens});
       return send(settings,candidate.route,target,last?undefined:movesOn);
      }});

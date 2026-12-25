@@ -12,7 +12,7 @@
   disabled: true
 - insert:
     - id: tool-episode-render
-      name: ./renderer-fixture.mjs
+      name: ../muse-renderer-fixture.mjs
       config:
         ffmpegPath: subtitle-ass-ms-fixture-ffmpeg
         ffprobePath: subtitle-ass-ms-fixture-ffprobe

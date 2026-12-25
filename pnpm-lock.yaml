@@ -1058,9 +1058,6 @@ importers:
       '@deepseek-ai/dsh-client-ui-muse-data':
         specifier: workspace:*
         version: link:../../packages/client/ui-muse-data
-      '@deepseek-ai/dsh-client-ui-session-coordinator':
-        specifier: workspace:*
-        version: link:../../packages/client/ui-session-coordinator
       '@deepseek-ai/dsh-cmdline':
         specifier: workspace:*
         version: link:../../packages/boot/cmdline
@@ -1085,9 +1082,6 @@ importers:
       '@deepseek-ai/dsh-fs':
         specifier: workspace:*
         version: link:../../packages/fs/fs
-      '@deepseek-ai/dsh-guard-drama':
-        specifier: workspace:*
-        version: link:../../packages/guard/drama-gate
       '@deepseek-ai/dsh-home-paths':
         specifier: workspace:*
         version: link:../../packages/util/home-paths
@@ -1124,9 +1118,6 @@ importers:
       '@deepseek-ai/dsh-plugin-manager':
         specifier: workspace:*
         version: link:../../packages/boot/plugin-manager
-      '@deepseek-ai/dsh-prompt-usage':
-        specifier: workspace:*
-        version: link:../../packages/guard/prompt-usage
       '@deepseek-ai/dsh-schedule':
         specifier: workspace:*
         version: link:../../packages/schedule/schedule
@@ -1136,12 +1127,6 @@ importers:
       '@deepseek-ai/dsh-session':
         specifier: workspace:*
         version: link:../../packages/core/session
-      '@deepseek-ai/dsh-session-activity':
-        specifier: workspace:*
-        version: link:../../packages/session/session-activity
-      '@deepseek-ai/dsh-session-coordinator':
-        specifier: workspace:*
-        version: link:../../packages/session/session-coordinator
       '@deepseek-ai/dsh-session-projection':
         specifier: workspace:*
         version: link:../../packages/session/session-projection
@@ -1196,9 +1181,6 @@ importers:
       '@deepseek-ai/dsh-tool-discovery':
         specifier: workspace:*
         version: link:../../packages/core/tool-discovery
-      '@deepseek-ai/dsh-tool-drama-assets':
-        specifier: workspace:*
-        version: link:../../packages/drama/tool-drama-assets
       '@deepseek-ai/dsh-tool-episode-render':
         specifier: workspace:*
         version: link:../../packages/drama/tool-episode-render

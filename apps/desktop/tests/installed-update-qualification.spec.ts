@@ -114,7 +114,7 @@ describe('installed-update qualification materials', () => {
       await writeFile(join(directory, 'installer-20261013T010203004Z-9876.jsonl'), `${installerRows.join('\n')}\n`)
       const successor = new DesktopUpdateJournal(directory, versions[1])
       successor.stage('profile-apply').complete({ result: 'rebuilt' })
-      successor.stage('hongguo-prepare').complete()
+      successor.stage('fanqie-prepare').complete()
       successor.stage('desktop-host-start').complete({ hostPid: 2468 })
       successor.action('workspace-ready')
       successor.action('main-window-shown')
@@ -130,6 +130,13 @@ describe('installed-update qualification materials', () => {
         'successor-profile-applied': { result: 'rebuilt' },
         'successor-host-ready': { hostPid: 2468 },
       })
+      expect(result.milestones['successor-fanqie-prepared']!.sequence)
+        .toBeLessThan(result.milestones['successor-host-ready']!.sequence)
+      const previous = (await readFile(successor.path, 'utf8')).replaceAll('fanqie-prepare', 'hongguo-prepare')
+      await writeFile(successor.path, previous)
+      const legacy = await inspectInstalledUpdateJournals(directory, versions)
+      expect(legacy.milestones['successor-hongguo-prepared']).toEqual(result.milestones['successor-fanqie-prepared'])
+      expect(legacy.milestones['successor-fanqie-prepared']).toBeUndefined()
       expect(result.milestones['successor-window-shown']!.sequence)
         .toBeLessThan(result.milestones['successor-interactive']!.sequence)
       expect(result.milestones['successor-plugins-loaded']!.sequence)

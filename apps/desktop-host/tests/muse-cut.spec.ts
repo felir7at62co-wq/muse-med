@@ -1,11 +1,10 @@
 /** The edit card's routes and tools, with the connection and the sessions replaced by small stand-ins. */
-import fs from 'node:fs'
 import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition, ToolExecutionToken, ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { expect, it, vi } from 'vitest'
+import { beforeAll, expect, it, vi } from 'vitest'
 import * as MuseCut from '../src/muse-cut.ts'
 import { cutDirectory, cutFilePath } from '../src/muse-cut-project.ts'
 import { loadCut, type CutState } from '../src/muse-cut-state.ts'
@@ -69,7 +68,7 @@ const stagingRoot = join(import.meta.dirname, '..', '..', '..', '.artifacts', 'm
  * @param desk - The desktop, the draft builder and the deployment's extra writable folders; by default the desktop opens nothing,
  *   no drafts are made and there are no extra folders.
  */
-async function mounted(config: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
+async function mountHost(config: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
   const routes = new Map<string, Handler>()
   const tools = new Map<string, ToolDefinition>()
   const disposers: (() => unknown)[] = []
@@ -120,7 +119,7 @@ async function workspace() {
 }
 
 it('keeps native cut tools without registering any editor route when disabled', async () => {
-  const { tools, routes } = await mounted({ cardEnabled: false }, undefined)
+  const { tools, routes } = await mountHost({ cardEnabled: false }, undefined)
   expect([...tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
   expect(routes.size).toBe(0)
 })
@@ -128,22 +127,12 @@ it('keeps native cut tools without registering any editor route when disabled', 
 it('keeps only native cut tools when standalone Office has no bundled editor and rejects a forced editor', async (context) => {
   vi.stubEnv('MUSE_CUT_CARD_DIR', undefined)
   context.onTestFinished(() => { vi.unstubAllEnvs() })
-  // Simulate the published package without moving the standalone assets in this checkout.
-  const script = join(import.meta.dirname, '..', 'muse-cut-card', 'shot-card.js')
-  const stat = fs.statSync
-  const missing = Object.assign(new Error('missing card bundle'), { code: 'ENOENT' })
-  const probe = vi.spyOn(fs, 'statSync').mockImplementation((path, options) => {
-    if (path === script) throw missing
-    return stat(path, options)
-  })
-  context.onTestFinished(() => { probe.mockRestore() })
-  const { tools, routes, dispose } = await mounted(MuseCut.Config({}), undefined)
+  const { tools, routes, dispose } = await mountHost(MuseCut.Config({}), undefined)
   context.onTestFinished(dispose)
-  expect(probe).toHaveBeenCalledWith(script)
   expect([...tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
   expect(routes.size).toBe(0)
-  const forced = mounted({ cardEnabled: true }, undefined)
-  await expect(forced).rejects.toMatchObject({ name: 'HarnessError', code: 'MUSE_CUT_CARD_UNAVAILABLE', cause: missing })
+  const forced = mountHost({ cardEnabled: true }, undefined)
+  await expect(forced).rejects.toMatchObject({ name: 'HarnessError', code: 'MUSE_CUT_CARD_UNAVAILABLE', cause: { code: 'ENOENT' } })
   await expect(forced).rejects.toThrow('shot-card.js')
 })
 
@@ -153,13 +142,13 @@ it('loads a standalone pair from the environment or a higher priority directory 
   context.onTestFinished(() => { vi.unstubAllEnvs() })
   await rm(join(card, 'edit-card.js'))
   vi.stubEnv('MUSE_CUT_CARD_DIR', card)
-  const fromEnv = await mounted({}, undefined)
+  const fromEnv = await mountHost({}, undefined)
   context.onTestFinished(fromEnv.dispose)
   expect(fromEnv.tools.has('muse_cut_card')).toBe(true)
   const asset = fromEnv.routes.get('/api/muse-cut/asset') as Handler
   expect(await (await asset(get('/api/muse-cut/asset?name=shot-card.css'))).text()).toBe('.card{}')
   vi.stubEnv('MUSE_CUT_CARD_DIR', join(root, 'missing'))
-  const override = await mounted({ cardDirectory: card, cardEnabled: true }, undefined)
+  const override = await mountHost({ cardDirectory: card, cardEnabled: true }, undefined)
   context.onTestFinished(override.dispose)
   expect(override.tools.has('muse_cut_card')).toBe(true)
   expect(override.routes.has('/api/muse-cut/asset')).toBe(true)
@@ -175,18 +164,30 @@ it('rejects an incomplete configured editor unless explicitly disabled', async (
     await expect(load).rejects.toMatchObject({ name: 'HarnessError', code: 'MUSE_CUT_CARD_UNAVAILABLE' })
     await expect(load).rejects.toThrow('shot-card.css')
   }
-  await expectMissingStyle(mounted({ cardDirectory: card }, undefined))
+  await expectMissingStyle(mountHost({ cardDirectory: card }, undefined))
   await writeFile(style, '')
-  await expectMissingStyle(mounted({ cardDirectory: card, cardEnabled: true }, undefined))
+  await expectMissingStyle(mountHost({ cardDirectory: card, cardEnabled: true }, undefined))
   await rm(style)
   await mkdir(style)
   vi.stubEnv('MUSE_CUT_CARD_DIR', card)
-  await expectMissingStyle(mounted({}, undefined))
-  const disabled = await mounted({ cardEnabled: false }, undefined)
+  await expectMissingStyle(mountHost({}, undefined))
+  const disabled = await mountHost({ cardEnabled: false }, undefined)
   context.onTestFinished(disabled.dispose)
   expect([...disabled.tools.keys()]).toEqual(['muse_cut_export', 'muse_cut_version'])
   expect(disabled.routes.size).toBe(0)
 })
+
+// Standalone route tests supply their own bundle. The default Host has no editor resources.
+let standaloneCard: string
+beforeAll(async () => {
+  const { root, card } = await workspace()
+  standaloneCard = card
+  return async () => { await rm(root, { recursive: true, force: true }) }
+})
+
+function mounted({ cardDirectory = standaloneCard, ...settings }: MuseCut.Config, cwd: string | undefined, desk: Desk = {}) {
+  return mountHost({ ...settings, cardDirectory }, cwd, desk)
+}
 
 it.each([{}, { cardEnabled: true }])('registers the editor, native tools and routes with %j', async (config) => {
   const { tools, routes } = await mounted(config, undefined)

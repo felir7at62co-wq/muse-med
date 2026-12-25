@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-The desktop opens the signed-in account's retained Router in the local default workspace. It can greet once using the verified profile.
+This optional coordinator serves profiles with a dedicated routing Session. Muse Desktop omits the coordinator and preserves recorded conversations.
 
 Compose this optional Host plugin with a routing-only preset. The Main Session searches the local profile owner's ordinary conversations, checks candidate summaries, and chooses an idle existing Session or a fresh worker. Workers keep their ordinary tools, history and presets. The separate task ledger tracks dispatch and execution revisions; receipt delivery does not imply completion or human acceptance.
 
@@ -22,7 +22,7 @@ Compose this optional Host plugin with a routing-only preset. The Main Session s
 
 ## Use this package
 
-Mount the default export on the Host and `/worker` alongside ordinary tools. Compose `/main` only inside the configured Main preset. Muse offers `main-session` and retains `short-drama` as its default. The optional [Main Session navigation plugin](../../client/ui-session-coordinator/README.md) provides the retained Main entry and startup navigation. Worker Sessions keep their native sidebar rows; results return through Main chat messages. Removing the Host plugin retains ledger files and ordinary Session history.
+Mount the default export on the Host and `/worker` alongside ordinary tools. Compose `/main` only inside the configured Main preset. Muse Desktop reserves `main-session` for recovery and creates Sessions with `short-drama-v2`. The optional [Main Session navigation plugin](../../client/ui-session-coordinator/README.md) provides the retained Main entry and startup navigation. Worker Sessions keep their native sidebar rows; results return through Main chat messages. Removing the Host plugin retains ledger files and ordinary Session history.
 
 `mainPreset` and `workerPreset` select distinct roles; `searchLimit` bounds search rows and `readChars` bounds each raw history page, allowing one oversized event intact. `noteChars` bounds each routing note (`instructions`, `reason`) Main writes, and `summaryChars` bounds a worker report summary. `maxWorkers`, default 3, bounds coordinator assignments executing at once; beyond it, a dispatch that needs a fresh worker waits. Search and read are local profile-owner capabilities across working directories. They never open remote accounts or grant access to another user's profile. The Remote methods require global owner access; scoped guest grants do not authorize the task directory.
 

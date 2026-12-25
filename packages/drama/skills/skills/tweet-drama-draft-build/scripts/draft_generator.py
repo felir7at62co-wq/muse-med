@@ -3,7 +3,6 @@ import os
 import sys
 import shutil
 import logging
-import re
 import json
 import tempfile
 import importlib.util
@@ -217,26 +216,3 @@ class DraftGenerator:
 
         logger.info(f"剪映草稿生成结果: {result['drafts_created']} 个已验证草稿，success={result['success']}")
         return result
-
-
-def _read_text_if_exists(path: str) -> str:
-    try:
-        with open(path, "r", encoding="utf-8") as handle:
-            return handle.read()
-    except OSError:
-        return ""
-
-
-def _collect_media_shots(ep_num: str, *roots: str) -> list[int]:
-    shots = set()
-    for root in roots:
-        ep_dir = os.path.join(root or "", ep_num)
-        if not os.path.isdir(ep_dir):
-            continue
-        for name in os.listdir(ep_dir):
-            if not name.lower().endswith((".mp4", ".mov", ".avi", ".mkv", ".webm", ".m4v")):
-                continue
-            match = re.search(r"(\d+)", os.path.splitext(name)[0])
-            if match:
-                shots.add(int(match.group(1)))
-    return sorted(shots)

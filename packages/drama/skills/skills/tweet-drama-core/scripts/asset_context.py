@@ -337,10 +337,6 @@ def _join_aliases(value: Any) -> str:
     return " ".join(_split_aliases(value))
 
 
-def _base_name(name: str) -> str:
-    return re.sub(r"[_\-—－]?(前期|中期|后期|青年期|中年期|老年期|幼年期|成年期)$", "", name)
-
-
 def _norm(value: str) -> str:
     return re.sub(r"[\s_\\-—－·]+", "", str(value or "").lower())
 

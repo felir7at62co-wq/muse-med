@@ -28,7 +28,7 @@ python build.py verify ../../../../.artifacts/pyav-source-bundle
 
 源码集合收集固定的 PyAV 和 pyav-ffmpeg 仓库、`pkg.py` 声明的每个源码归档（仅解析 AST，绝不执行）、精确的 MSYS2 配方及其本地／外部补丁与原生源码，以及 certifi 2026.7.22 和 tqdm 4.70.1 的 sdist。SHA256 清单记录收集的文件。固定输入归脚本的锁文件所有，不改变桌面运行时选择。
 
-输出包含 `source/`、`pyav-18.1.0-windows-vendor-sources.tar.gz`、`manifest.json` 和 `SHA256SUMS`。收集时仅在重新核对字节内容符合固定哈希后才复用缓存归档；不匹配时直接失败，不会静默替换缓存。
+请将 `source/source_bundle.py` 与 `source/recipe/` 一同保留，供独立核验使用。输出包含 `source/`、`pyav-18.1.0-windows-vendor-sources.tar.gz`、`manifest.json` 和 `SHA256SUMS`。收集时仅在重新核对字节内容符合固定哈希后才复用缓存归档；不匹配时直接失败，不会静默替换缓存。
 
 分发前必须通过完整的联网构建和验证；单元测试或部分下载不足以替代。发布维护者负责此项验证。完整收集及其内置字节校验已通过。
 

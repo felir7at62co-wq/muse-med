@@ -28,7 +28,7 @@ python build.py verify ../../../../.artifacts/pyav-source-bundle
 
 The bundle collects pinned PyAV and pyav-ffmpeg repositories, every source archive declared by `pkg.py` (parsed as AST, never executed), exact MSYS2 recipes with local/external patches and native sources, and the certifi 2026.7.22 and tqdm 4.70.1 sdists. A SHA256 inventory records the collected files. The pinned inputs belong to the script's lock, not to the desktop runtime selection.
 
-The output contains `source/`, `pyav-18.1.0-windows-vendor-sources.tar.gz`, `manifest.json`, and `SHA256SUMS`. Collection reuses cached archives only after rechecking their bytes against the pinned hashes; a mismatch fails rather than silently replacing the cache.
+Keep `source/source_bundle.py` beside `source/recipe/` for independent verification. The output contains `source/`, `pyav-18.1.0-windows-vendor-sources.tar.gz`, `manifest.json`, and `SHA256SUMS`. Collection reuses cached archives only after rechecking their bytes against the pinned hashes; a mismatch fails rather than silently replacing the cache.
 
 A complete network build and verification must pass before distribution; unit tests or a partial download are insufficient. Release maintainers own this qualification. The complete collection and its built-in byte verification have passed.
 

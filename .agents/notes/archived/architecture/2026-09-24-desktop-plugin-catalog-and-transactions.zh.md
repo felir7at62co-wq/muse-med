@@ -1,6 +1,7 @@
 # Agent Note: 在桌面壳中分离内置清单与可安装插件
 
 Status: implemented
+Archived: 2026-12-26
 
 [English](2026-09-24-desktop-plugin-catalog-and-transactions.md) | 中文
 

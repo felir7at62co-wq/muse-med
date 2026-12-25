@@ -2,7 +2,7 @@
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
 import { readMaterialList } from '@deepseek-ai/dsh-jubian-api'
-import { productionRows } from './production.ts'
+import { productionRows } from './project-inventory.ts'
 
 /** Complete project-inventory acquisition limits. */
 export interface ImageReferenceScanOptions { pageSize: number; pageLimit: number }

@@ -1,6 +1,6 @@
 // The edit card in a Bot's chat. The tool `muse_cut_card` says which project it is for; the card itself is the bundle the host
 // serves (/api/muse-cut/asset): the shot card (`shot-card.js`, integrations/muse-cut/shot-card). The earlier edit card
-// (`edit-card.js`, integrations/muse-cut/card) stays in the host's folder but is not loaded. It runs in a frame of its own, so the
+// (`edit-card.js`, integrations/muse-cut/card) is an optional standalone build. It runs in a frame of its own, so the
 // styles it sets stay inside it. It reads the episodes from
 // /api/muse-cut/episodes every few seconds (a new episode joins the list), saves each edit through /api/muse-cut/save, exports a
 // video through /api/muse-cut/export or a 剪映 draft through /api/muse-cut/draft, opens what it made through /api/muse-cut/open,

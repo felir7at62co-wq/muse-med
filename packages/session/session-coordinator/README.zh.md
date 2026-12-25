@@ -10,7 +10,7 @@ kind: "package-reference"
 <a id="summary"></a>
 ## 概述
 
-桌面端直接在本机默认工作间打开当前账号的主会话。主会话可根据已核实的身份主动问候一次。
+此可选协调插件供设置了专用调度会话的配置使用。Muse 桌面版未加载该插件，已记录的会话仍可恢复。
 
 将此可选 Host 插件与只负责调度的预设组合。主会话搜索当前用户配置中的普通会话、查看候选会话摘要，自主决定复用空闲会话还是新建执行会话。执行会话保留普通工具、历史和预设。独立任务账本保存派发与执行修订；送达回执不代表完成或用户验收。
 
@@ -25,7 +25,7 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用此包
 
-在 Host 加载默认导出，将 `/worker` 与普通工具共同加载；仅在指定主会话预设内组合 `/main`。Muse 提供 `main-session`，默认仍为 `short-drama`。可选[主会话导航插件](../../client/ui-session-coordinator/README.zh.md)提供固定主会话入口和启动导航。执行会话保留原生侧栏行，结果通过主会话聊天消息返回。移除 Host 插件仍保留账本文件与普通会话历史。
+在 Host 加载默认导出，将 `/worker` 与普通工具共同加载；仅在指定主会话预设内组合 `/main`。Muse 桌面版仅用 `main-session` 恢复既有会话，新建会话使用 `short-drama-v2`。可选[主会话导航插件](../../client/ui-session-coordinator/README.zh.md)提供固定主会话入口和启动导航。执行会话保留原生侧栏行，结果通过主会话聊天消息返回。移除 Host 插件仍保留账本文件与普通会话历史。
 
 `mainPreset` 与 `workerPreset` 指定不同角色；`searchLimit` 限制搜索条数，`readChars` 限制每页原始历史字符数，但单个超限事件完整返回。`noteChars` 限制主会话写的每条路由说明（`instructions`、`reason`），`summaryChars` 限制执行会话汇报摘要。`maxWorkers`（默认 3）限制同时执行的协调任务数，超出时需要新建执行会话的派发会等待。检索权限限于当前本地配置的所有者，可跨工作目录，不会打开其他远程账号或授权读取其他用户配置。Remote 方法要求全局所有者权限，访客的局部授权不能访问任务目录。
 

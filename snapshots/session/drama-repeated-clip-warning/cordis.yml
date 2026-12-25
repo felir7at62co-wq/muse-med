@@ -5,7 +5,7 @@
 
 - insert:
     - id: tool-episode-render
-      name: '../drama-project-delivery/renderer-fixture.mjs'
+      name: '../muse-renderer-fixture.mjs'
       config:
         ffmpegPath: repeated-clip-fixture-ffmpeg
         ffprobePath: repeated-clip-fixture-ffprobe

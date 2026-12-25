@@ -445,15 +445,6 @@ function docFromCut(episode: EpisodeData, saved: SavedCut, cues: readonly CueLik
   return projectOf(episode, [...placed, ...sounds], [...assets.filter(asset => asset.src !== ''), ...assetsOf(placed.filter(item => !sources.includes(item.src)), episode.packages ?? [])], transitions, cues)
 }
 
-/**
- * The segment a timeline item belongs to.
- * @param itemId - The id of a clip on the video or the audio track.
- * @returns The segment id.
- */
-export function segmentOfItem(itemId: string): string {
-  return itemId.endsWith('~a') ? itemId.slice(0, -2) : itemId
-}
-
 /** A video file of the timeline project. */
 export interface ProjectAsset {
   id: string

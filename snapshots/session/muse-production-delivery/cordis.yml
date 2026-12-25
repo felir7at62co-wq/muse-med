@@ -28,7 +28,7 @@
       config:
         reviewMode: advisory
     - id: tool-episode-render
-      name: '../../../packages/drama/tool-episode-render/src/index.ts'
+      name: '../muse-renderer-fixture.mjs'
       config:
         requireSourceReview: true
         preferNvenc: false

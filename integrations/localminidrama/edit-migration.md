@@ -19,4 +19,4 @@ The declared native routes are protected; arbitrary SQL, filesystem modification
 
 ## Project archives
 
-Export and restore native projects through the workbench. An archive holds project content and its retained media. Keep the database, media, and operation receipts together for deployment backups. Reopening a historical version does not rewrite current prompts or call a generator.
+The [standalone patch](patch-upstream.mjs) does not register the [project archive extension](compatibility/muse-project-archive.mjs). Its tests exercise saved project content and media in isolation. They do not establish that export or restore is available in the workbench. Keep the database, media, and operation receipts together for deployment backups. Reopening a historical version does not rewrite current prompts or call a generator.

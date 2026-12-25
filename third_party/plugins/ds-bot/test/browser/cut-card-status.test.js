@@ -1,11 +1,22 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtemp, rm } from 'node:fs/promises'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 import { chromium } from 'playwright-core'
 
-const cardAsset = name => fileURLToPath(new URL('../../../../../apps/desktop-host/muse-cut-card/' + name, import.meta.url))
-
-test('a finished clip without media shows its unavailable status and reason in the distributed cut card', async (t) => {
+test('a finished clip without media shows its status in the standalone cut card', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'muse-cut-status-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const cardAsset = name => join(directory, name)
+  const require = createRequire(import.meta.url)
+  const build = fileURLToPath(new URL('../../../../../integrations/muse-cut/card/build.mjs', import.meta.url))
+  execFileSync(process.execPath, [build, '--out', directory,
+    '--esbuild', dirname(require.resolve('esbuild/package.json')),
+    '--node-modules', join(import.meta.dirname, '../../node_modules')])
   const executablePath = process.env.BROWSER_EXECUTABLE_PATH
   const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) })
   t.after(() => browser.close())

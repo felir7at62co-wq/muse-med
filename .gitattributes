@@ -57,4 +57,3 @@ packages/*/*/src/types.ts dsh-review-layer=interface
 third_party/openchatcut-card/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab
 # The Android app keeps the upstream DS Bot phone app's whitespace.
 third_party/muse-android/** whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab
-apps/desktop-host/muse-cut-card/** linguist-generated whitespace=-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab

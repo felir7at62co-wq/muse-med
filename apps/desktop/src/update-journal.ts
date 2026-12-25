@@ -15,7 +15,7 @@ export type DesktopUpdateJournalAction = 'started' | 'workspace-ready' | 'worksp
 /** Timed operations whose completion can dominate an update restart. */
 export type DesktopUpdateJournalStage = 'update-restart-preparation' | 'update-task-inspection'
   | 'update-task-lock' | 'platform-cleanup' | 'desktop-host-stop' | 'profile-apply'
-  | 'hongguo-prepare' | 'desktop-host-start' | 'client-plugins-load'
+  | 'fanqie-prepare' | 'desktop-host-start' | 'client-plugins-load'
 
 /** Non-sensitive classification attached to a completed profile application. */
 export type DesktopUpdateJournalResult = 'current' | 'prepared' | 'rebuilt'

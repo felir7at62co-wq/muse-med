@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
+import { SettingsSwitchRow, Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 
 afterEach(cleanup)
 
@@ -51,4 +51,23 @@ describe('Switch', () => {
     expect(control.classList.contains('placed')).toBe(true)
     expect(control.classList.length).toBeGreaterThan(1)
   })
+})
+
+it('shares the preference label and leaves mutation state and errors with the caller', () => {
+  const onChange = vi.fn()
+  const props = { label: 'Preference', description: 'Explanation', onChange, checked: false }
+  const { rerender } = render(<SettingsSwitchRow {...props} disabled={false} />)
+  expect(screen.getByText('Preference')).toBeDefined()
+  expect(screen.getByText('Explanation')).toBeDefined()
+  const control = screen.getByRole('switch', { name: 'Preference' })
+  fireEvent.click(control)
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(true)
+  expect(control.getAttribute('aria-checked')).toBe('false')
+  rerender(<SettingsSwitchRow {...props} disabled error="Save failed" />)
+  fireEvent.click(control)
+  expect(onChange).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('alert').textContent).toBe('Save failed')
+  rerender(<SettingsSwitchRow {...props} disabled={false} checked />)
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(control.getAttribute('aria-checked')).toBe('true')
 })

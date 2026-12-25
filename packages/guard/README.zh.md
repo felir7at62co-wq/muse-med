@@ -27,7 +27,7 @@ kind: "package-group"
 | 包 | 提供什么 |
 |---|---|
 | [`argument-loop/`](argument-loop/README.zh.md) | 停止流式工具响应中的同名 JSON 成员重复，不自动重试或重放工具；Muse 显式选择阈值 |
-| [`prompt-usage/`](prompt-usage/README.zh.md) | 回复没有调用工具、且报告的提示 token 同时低于请求的工具定义和上下文估算时丢弃它，由路由的重试策略重新发送；Muse 显式列出云映 Gemini 路由 |
+| [`prompt-usage/`](prompt-usage/README.zh.md) | 回复没有调用工具、且报告的提示 token 同时低于请求的工具定义和上下文估算时丢弃它，是否重试由路由策略决定。仅在显式配置时启用 |
 | [`repeat-tool-reminder/`](repeat-tool-reminder/README.zh.md) | 在模型重复完全相同的工具调用时提醒它，使其改变方法或结束任务 |
 | [`timeout-policy/`](timeout-policy/README.zh.md) | 为声明了限时的工具调用设置超时，让模型得到清晰错误而不是无限等待 |
 | [`composition-guard/`](composition-guard/README.zh.md) | 报告工具被一次热加载组装撤走的会话，让人知道该重启宿主 |

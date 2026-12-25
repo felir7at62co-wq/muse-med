@@ -9,7 +9,7 @@
 
 - insert:
     - id: tool-episode-render
-      name: './renderer-fixture.mjs'
+      name: '../muse-renderer-fixture.mjs'
       config:
         ffmpegPath: project-delivery-fixture-ffmpeg
         ffprobePath: project-delivery-fixture-ffprobe

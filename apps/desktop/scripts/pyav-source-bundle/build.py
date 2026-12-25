@@ -2,7 +2,8 @@
 import argparse
 import ast
 import hashlib
-import gzip
+from functools import partial
+from importlib.util import module_from_spec, spec_from_file_location
 import json
 from pathlib import Path, PurePosixPath
 import re
@@ -16,9 +17,13 @@ ARCHIVE = 'pyav-18.1.0-windows-vendor-sources.tar.gz'
 MAX_DOWNLOAD = 512 * 1024 * 1024
 
 
-def sha256(path):
-    with path.open('rb') as stream:
-        return hashlib.file_digest(stream, 'sha256').hexdigest()
+# Load by file so the same recipe also works under Python's isolated mode.
+_spec = spec_from_file_location('source_bundle', RECIPE.parent / 'source_bundle.py')
+bundle = module_from_spec(_spec)
+_spec.loader.exec_module(bundle)
+sha256 = bundle.sha256
+package = partial(bundle.package, archive_name=ARCHIVE)
+verify = partial(bundle.verify, archive_name=ARCHIVE)
 
 
 def validate_source(item):
@@ -150,47 +155,6 @@ def recipe_files(item, destination):
         raise ValueError(f'MSYS recipe version differs from upstream build log: {item["name"]}')
 
 
-def package(output):
-    source = output / 'source'
-    inventory = {p.relative_to(source).as_posix(): sha256(p) for p in sorted(source.rglob('*')) if p.is_file()}
-    path = output / ARCHIVE
-    with path.open('wb') as raw, gzip.GzipFile(filename='', fileobj=raw, mode='wb', mtime=0) as compressed:
-        with tarfile.open(fileobj=compressed, mode='w') as archive:
-            for name in inventory:
-                info = archive.gettarinfo(source / name, arcname='source/' + name)
-                info.mtime = info.uid = info.gid = 0
-                info.uname = info.gname = ''
-                info.mode = 0o644
-                with (source / name).open('rb') as stream:
-                    archive.addfile(info, stream)
-    manifest = {'archive': ARCHIVE, 'sha256': sha256(path), 'files': inventory}
-    (output / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
-    (output / 'SHA256SUMS').write_text(f'{sha256(path)}  {ARCHIVE}\n{sha256(output / "manifest.json")}  manifest.json\n', encoding='utf-8')
-
-
-def verify(output):
-    manifest = json.loads((output / 'manifest.json').read_text())
-    if manifest['archive'] != ARCHIVE or sha256(output / ARCHIVE) != manifest['sha256']:
-        raise ValueError('Archive checksum mismatch')
-    expected = f'{manifest["sha256"]}  {ARCHIVE}\n{sha256(output / "manifest.json")}  manifest.json\n'
-    if (output / 'SHA256SUMS').read_text() != expected:
-        raise ValueError('Manifest checksum mismatch')
-    with tarfile.open(output / ARCHIVE) as archive:
-        actual = {}
-        for member in archive:
-            name = member.name.removeprefix('source/')
-            if not member.isfile() or name not in manifest['files'] or name in actual:
-                raise ValueError('Unexpected source archive member')
-            actual[name] = hashlib.file_digest(archive.extractfile(member), 'sha256').hexdigest()
-        if actual != manifest['files']:
-            raise ValueError('Source archive inventory mismatch')
-    if (output / 'source').exists():
-        actual = {p.relative_to(output / 'source').as_posix(): sha256(p) for p in (output / 'source').rglob('*') if p.is_file()}
-        if actual != manifest['files']:
-            raise ValueError('Working source inventory mismatch')
-    print('Verified', len(manifest['files']), 'source files', flush=True)
-
-
 def build(output):
     lock = json.loads((RECIPE / 'lock.json').read_text())
     source = output / 'source'
@@ -207,10 +171,8 @@ def build(output):
             collect_licenses(path, source / 'licenses' / item['name'], lock.get('embedded_license_suffixes', {}).get(item['name']))
     for item in lock['msys_recipes']:
         recipe_files(item, source / 'msys-recipes' / item['name'])
-    shutil.copytree(RECIPE, source / 'recipe', dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     (source / 'sources.json').write_text(json.dumps(inputs, indent=2) + '\n', encoding='utf-8')
-    shutil.copyfile(RECIPE / 'SOURCE-NOTICES.txt', source / 'SOURCE-NOTICES.txt')
+    bundle.copy_recipe(RECIPE, source)
     package(output)
     verify(output)
 

@@ -4,7 +4,7 @@
 // The imports of the modules in third_party/openchatcut-card/stubs are pointed at their stand-ins, and Vite-style `?raw`
 // imports are read as text.
 import { createRequire } from 'node:module'
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -48,4 +48,5 @@ await build({
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}', 'import.meta.env.DEV': 'false', 'import.meta.env.PROD': 'true', 'import.meta.env.MODE': '"production"' },
   legalComments: 'none', logLevel: 'error',
 })
+for (const name of ['LICENSE', 'NOTICE']) copyFileSync(join(here, name), join(outDir, name))
 console.log(`built ${join(outDir, 'edit-card.js')} and ${join(outDir, 'edit-card.css')}`)

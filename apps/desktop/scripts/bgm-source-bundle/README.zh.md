@@ -29,7 +29,7 @@ python -m unittest test_build
 
 锁文件按官方 HTTPS 地址、字节大小和 SHA-256 固定十二个归档。收集时若 `.local/bgmprep/compliance/sources` 中已有留存副本，就从该处取用，并在复用前重新核对大小与 SHA-256；仅在没有留存副本时才从固定地址下载。留存副本校验不通过会中止构建，不会静默替换。`--inputs` 可指定其他留存目录，不给则全部下载。mpg123 条目还记录了随包 DLL 内嵌的 vcpkg 构建树路径，SHA-512 前缀与该路径不符的归档会被拒绝。
 
-输出包含 `source/`、`muse-bgm-native-corresponding-source.tar.gz`、`manifest.json` 和 `SHA256SUMS`。归档内容为未经改动的各上游源码、这些归档内部找到的许可文本，以及本配方。分发前必须通过完整收集及其内置字节校验；单元测试或部分下载不足以替代，发布维护者负责此项验证。
+请将 `source/source_bundle.py` 与 `source/recipe/` 一同保留，供独立核验使用。输出包含 `source/`、`muse-bgm-native-corresponding-source.tar.gz`、`manifest.json` 和 `SHA256SUMS`。归档内容为未经改动的各上游源码、这些归档内部找到的许可文本，以及本配方。分发前必须通过完整收集及其内置字节校验；单元测试或部分下载不足以替代，发布维护者负责此项验证。
 
 <a id="distribution-requirements"></a>
 ## 分发要求

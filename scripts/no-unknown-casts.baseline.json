@@ -95,9 +95,6 @@
   "apps/web/tests/smoke-real.e2e.ts": {
     "621628e4e895b24171e82d1b3fa3ecb12970e8eb0dfccab8bacc8c5784188a28": 1
   },
-  "apps/web/tests/startup-auto-selection.e2e.ts": {
-    "326597b335539db945b2e3b7c86638d40849d2077c0a5670d064e45486f4e407": 4
-  },
   "apps/web/tests/workspace-management.e2e.ts": {
     "326597b335539db945b2e3b7c86638d40849d2077c0a5670d064e45486f4e407": 2
   },

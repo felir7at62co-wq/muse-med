@@ -206,7 +206,6 @@ const harness = await vi.hoisted(async () => {
         closeAllConnections: vi.fn(async () => {}),
       },
     },
-    catalog: vi.fn(async () => ({ bundled: [], plugins: [] })),
     applyRelease: vi.fn(() => { preparing.resolve(); return prepared.promise }),
     assertProfileRuntime: vi.fn(),
     canRecoverProfile: vi.fn(() => true),
@@ -315,11 +314,10 @@ vi.mock('../src/paths.ts', async (importOriginal) => {
     ...original.resolveDesktopPaths(), profile: 'desktop-test-profile',
   }) }
 })
-const hongguo = vi.hoisted(() => ({
+const fanqie = vi.hoisted(() => ({
   prepare: vi.fn<typeof import('../src/fanqie-runtime.ts').prepareDesktopFanqieEnvironment>(),
 }))
-vi.mock('../src/fanqie-runtime.ts', () => ({ prepareDesktopFanqieEnvironment: hongguo.prepare }))
-vi.mock('../src/hongguo-v2-environment.ts', () => ({ prepareDesktopHongguoV2Environment: vi.fn(async () => ({})) }))
+vi.mock('../src/fanqie-runtime.ts', () => ({ prepareDesktopFanqieEnvironment: fanqie.prepare }))
 vi.mock('../src/login-shell-environment.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/login-shell-environment.ts')>(),
   readDesktopLoginShellEnvironment: async (environment: NodeJS.ProcessEnv) => ({ environment, failures: [] }),
@@ -357,10 +355,6 @@ vi.mock('../src/project-manager.ts', () => ({
       await this.mutate(undefined, hooks)
     }
   },
-}))
-vi.mock('../src/plugin-catalog.ts', async importOriginal => ({
-  ...await importOriginal<typeof import('../src/plugin-catalog.ts')>(),
-  desktopPluginCatalog: harness.catalog,
 }))
 vi.mock('../src/host-process.ts', async importOriginal => ({
   ...await importOriginal<typeof import('../src/host-process.ts')>(),
@@ -437,7 +431,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   vi.useFakeTimers()
   harness.reset()
-  hongguo.prepare.mockReset().mockResolvedValue({})
+  fanqie.prepare.mockReset().mockResolvedValue({})
   // The native recovery dialog stays open until the test chooses an action; every other dialog
   // (quit confirmation, update prompts) answers as cancelled.
   harness.dialog.showMessageBox.mockReset()
@@ -513,9 +507,10 @@ describe('desktop main startup', () => {
   it('leaves retired native plugin-management and configuration-reset channels unavailable', async () => {
     await import('../src/main.ts')
     await reachWorkspace()
-    for (const channel of [DESKTOP_IPC.pluginsCatalog, DESKTOP_IPC.pluginsList, DESKTOP_IPC.pluginsAdd,
-      DESKTOP_IPC.pluginsRemove, DESKTOP_IPC.pluginsUpdate, DESKTOP_IPC.pluginsToggle,
-      DESKTOP_IPC.pluginsDisableAll, DESKTOP_IPC.configurationReset]) {
+    for (const name of ['plugins-catalog', 'plugins-list', 'plugins-add', 'plugins-remove', 'plugins-update',
+      'plugins-toggle', 'plugins-disable-all', 'configuration-reset', 'locale-get']) {
+      const channel = `dsh-desktop:${name}`
+      expect(Object.values(DESKTOP_IPC)).not.toContain(channel)
       expect(harness.handlers.has(channel)).toBe(false)
     }
   })
@@ -997,7 +992,7 @@ describe('desktop main startup', () => {
     expect(invoke(DESKTOP_IPC.backendStatus)).toMatchObject({ phase: 'error' })
     // The window keeps the application document: recovery is the native dialog, not an in-window page.
     expect(harness.windows[0]!.urls).toEqual(['dsh-app://app/'])
-    expect(harness.handlers.has(DESKTOP_IPC.configurationReset)).toBe(false)
+    expect(harness.handlers.has('dsh-desktop:configuration-reset')).toBe(false)
     await harness.dialogShown.promise
     expect((harness.dialog.showMessageBox.mock.calls[0]![0] as MessageBoxOptions).detail).toContain('runtime resources missing')
   })
@@ -1112,20 +1107,20 @@ describe('desktop main startup', () => {
     expect(invoke(DESKTOP_IPC.backendStatus)).toEqual({ phase: 'ready' })
   })
 
-  it.each([true, false])('awaits the local Hongguo environment before spawning the Host (packaged=%s)', async (packaged) => {
+  it.each([true, false])('awaits the local Fanqie environment before spawning the Host (packaged=%s)', async (packaged) => {
     harness.app.isPackaged = packaged
     if (!packaged) vi.stubEnv('MUSE_HOME', join(harness.appRoot, 'dev-home'))
     const entered = Promise.withResolvers<undefined>(), prepared = Promise.withResolvers<NodeJS.ProcessEnv>()
     const environment = {
       MUSE_FANQIE_PYTHON_PATH: join(harness.appRoot, 'primary-runtime', 'python'),
     }
-    hongguo.prepare.mockImplementationOnce(async () => { entered.resolve(undefined); return await prepared.promise })
+    fanqie.prepare.mockImplementationOnce(async () => { entered.resolve(undefined); return await prepared.promise })
     await import('../src/main.ts')
     await harness.preparing.promise
     harness.prepared.resolve()
     await entered.promise
     try {
-      expect(hongguo.prepare).toHaveBeenCalledExactlyOnceWith({
+      expect(fanqie.prepare).toHaveBeenCalledExactlyOnceWith({
         primaryRuntime: packaged ? join('desktop-test-resources', 'runtime', 'primary-runtime') : 'test-primary-runtime',
       })
       expect(harness.hosts).toHaveLength(0)
@@ -1138,29 +1133,29 @@ describe('desktop main startup', () => {
     } finally { prepared.resolve(environment) }
   })
 
-  it('refuses the Host spawn after Hongguo installation fails and retries the installation through startup recovery', async () => {
+  it('refuses the Host spawn after Fanqie installation fails and retries the installation through startup recovery', async () => {
     const entered = Promise.withResolvers<undefined>(), prepared = Promise.withResolvers<NodeJS.ProcessEnv>()
-    hongguo.prepare.mockImplementationOnce(async () => { entered.resolve(undefined); return await prepared.promise })
+    fanqie.prepare.mockImplementationOnce(async () => { entered.resolve(undefined); return await prepared.promise })
     await import('../src/main.ts')
     await harness.preparing.promise
     await entered.promise
     try {
-      const initialRetry = expect(Promise.resolve(invoke(DESKTOP_IPC.backendRetry))).rejects.toThrow('Hongguo runtime: checksum mismatch')
-      prepared.reject(new Error('Hongguo runtime: checksum mismatch'))
+      const initialRetry = expect(Promise.resolve(invoke(DESKTOP_IPC.backendRetry))).rejects.toThrow('Fanqie runtime: checksum mismatch')
+      prepared.reject(new Error('Fanqie runtime: checksum mismatch'))
       harness.prepared.resolve()
       await harness.errorPublished.promise
       await initialRetry
       expect(harness.hosts).toHaveLength(0)
       expect(invoke(DESKTOP_IPC.backendStatus)).toMatchInlineSnapshot(`
         {
-          "failure": [Error: Hongguo runtime: checksum mismatch],
-          "message": "Hongguo runtime: checksum mismatch",
+          "failure": [Error: Fanqie runtime: checksum mismatch],
+          "message": "Fanqie runtime: checksum mismatch",
           "phase": "error",
         }
       `)
       const retry = Promise.resolve(invoke(DESKTOP_IPC.backendRetry))
       await harness.hostStarted.promise
-      expect(hongguo.prepare).toHaveBeenCalledTimes(2)
+      expect(fanqie.prepare).toHaveBeenCalledTimes(2)
       harness.hosts[0]!.ready.resolve()
       await retry
       expect(invoke(DESKTOP_IPC.backendStatus)).toEqual({ phase: 'ready' })

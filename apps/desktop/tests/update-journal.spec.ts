@@ -41,12 +41,12 @@ describe('desktop qualification update journal', () => {
       const host = journal.stage('desktop-host-start')
       host.complete({ hostPid: 4321 })
       expect(() => { host.fail() }).toThrow('already settled')
-      journal.stage('hongguo-prepare').fail()
+      journal.stage('fanqie-prepare').fail()
       const rows = (await readFile(journal.path, 'utf8')).trim().split('\n')
         .map(line => JSON.parse(line) as Record<string, unknown>)
       expect(rows.map(row => row.event)).toEqual(['started', 'app-ready', 'profile-apply-started',
         'profile-apply-completed', 'desktop-host-start-started', 'desktop-host-start-completed',
-        'hongguo-prepare-started', 'hongguo-prepare-failed'])
+        'fanqie-prepare-started', 'fanqie-prepare-failed'])
       expect(rows[3]?.result).toBe('rebuilt')
       expect(typeof rows[3]?.durationMs).toBe('number')
       expect(rows[5]?.hostPid).toBe(4321)
