@@ -65,6 +65,23 @@ class SkillSuite(unittest.TestCase):
         for obsolete in ("一集的 BGM 必须多于一首", "每集至少 2 首", "必须照 `fix` 改完再交付"):
             self.assertNotIn(obsolete, render)
 
+    def test_music_plan_and_draft_keep_the_same_new_episode_defaults(self):
+        directory = SKILLS / "tweet-drama-background-render"
+        render = (directory / "SKILL.md").read_text(encoding="utf-8")
+        music = (directory / "references/story-bgm-selection.md").read_text(encoding="utf-8")
+        draft = (SKILLS / "tweet-drama-draft-build/SKILL.md").read_text(encoding="utf-8")
+        for text in (render, music, draft):
+            self.assertIn("两段完整、不同的音乐", text)
+            self.assertIn("增益 1", text)
+            self.assertNotIn("单曲覆盖整集是正常方案", text)
+        for text in (render, music):
+            self.assertIn("−23 LUFS", text)
+            self.assertIn("source_mean_db", text)
+            self.assertIn("applied_gain_db", text)
+        for field in ("music_only", "music_stem", "rendered_output", "delivery_inputs.music", "bed_path"):
+            self.assertIn(field, draft)
+        self.assertIn("不能用来探测缓存", draft)
+
     def test_project_bible_records_only_explicit_append_only_bgm_feedback(self):
         bible = (SKILLS / "tweet-drama-project-bible/SKILL.md").read_text(encoding="utf-8")
         for required in ("project_bible.bgm_feedback", "context_tags", "全局曲目黑名单", "明确改口",

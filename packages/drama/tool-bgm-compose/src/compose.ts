@@ -72,6 +72,8 @@ const PlanSchema = z.object({
 export interface DramaBgmSettings {
   /** Source gain ceiling before fades; negative values enforce attenuation relative to source music. */
   readonly maxSourceGainDb?: number
+  /** Optional integrated loudness target for each adopted music window, before fades. */
+  readonly targetLufs?: number
   /** FFmpeg executable or command name. */
   readonly ffmpegPath: string
   /** ffprobe executable or command name. */
@@ -331,7 +333,9 @@ async function analyzeSegments(
     if (start.seconds + segment.inputDurationSeconds > sourceProbe.durationSeconds + 0.001) {
       throw new Error(`BGM 源曲不足以覆盖剧情段：${source}`)
     }
-    const mean = await media.meanVolume(source, start.seconds, segment.inputDurationSeconds, settings.signal)
+    const levels = await media.measureWindow(
+      source, start.seconds, segment.inputDurationSeconds, settings.targetLufs !== undefined, settings.signal,
+    )
     reports.push({
       // SegmentSchema supplies an empty list when the plan omits tags.
       tags: segment.tags as string[],
@@ -349,8 +353,8 @@ async function analyzeSegments(
       input_duration_seconds: segment.inputDurationSeconds,
       source_start_seconds: start.seconds,
       source_start_kind: start.kind,
-      source_mean_db: mean,
-      applied_gain_db: appliedGain(mean, settings.maxSourceGainDb),
+      source_mean_db: levels.meanDb,
+      applied_gain_db: appliedGain(levels.meanDb, settings.maxSourceGainDb, settings.targetLufs, levels.loudness),
       ...(segment.valence === undefined ? {} : { valence: segment.valence }),
       ...(segment.arousal === undefined ? {} : { arousal: segment.arousal }),
     })

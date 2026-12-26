@@ -1,7 +1,7 @@
 /** Validate BGM story intervals and compile their FFmpeg mix graph. */
 
 import { isAbsolute, relative, resolve } from 'node:path'
-import type { BgmEpisodePlan, BgmPlanSegment, BgmPolicyFinding, ValidatedBgmEpisodePlan } from './types.ts'
+import type { BgmEpisodePlan, BgmPlanSegment, BgmPolicyFinding, ValidatedBgmEpisodePlan, WindowLoudness } from './types.ts'
 
 /** Default overlap centered on each story boundary. */
 export const DEFAULT_CROSSFADE_SECONDS = 1.5
@@ -295,14 +295,30 @@ export function validateEpisodePlan(input: BgmEpisodePlan, bodyDurationSeconds: 
  * Calculate the source-window gain used before crossfading.
  * @param meanDb - Mean volume reported by FFmpeg volumedetect.
  * @param maximumGainDb - Deployment ceiling; negative values require source attenuation.
+ * @param targetLufs - Optional integrated target. Omission retains mean-volume behavior.
+ * @param loudness - Integrated loudness and true peak of this exact window.
  * @returns Gain in decibels, never above the deployment ceiling.
  */
-export function appliedGain(meanDb: number, maximumGainDb = MAX_BOOST_DB): number {
+export function appliedGain(
+  meanDb: number, maximumGainDb = MAX_BOOST_DB, targetLufs?: number, loudness?: WindowLoudness,
+): number {
   if (!Number.isFinite(meanDb)) throw new Error('BGM 源曲响度不是有效数值。')
   if (!Number.isFinite(maximumGainDb) || maximumGainDb < -120 || maximumGainDb > MAX_BOOST_DB) {
     throw new Error('BGM 源曲增益上限必须在 -120 到 9 dB 之间。')
   }
-  return Math.min(Number((TARGET_MEAN_DB - meanDb).toFixed(1)), maximumGainDb)
+  if (targetLufs === undefined) return Math.min(Number((TARGET_MEAN_DB - meanDb).toFixed(1)), maximumGainDb)
+  if (!Number.isFinite(targetLufs) || targetLufs < -70 || targetLufs > 0) {
+    throw new Error('BGM 目标综合响度必须在 -70 到 0 LUFS 之间。')
+  }
+  if (!loudness || !Number.isFinite(loudness.integratedLufs) || !Number.isFinite(loudness.truePeakDb)) {
+    throw new Error('BGM 源曲缺少有效的综合响度或真峰值。')
+  }
+  // Keep headroom on the intermediate PCM even when a quiet passage contains a loud transient.
+  const peakLimitDb = Number((-1.5 - loudness.truePeakDb).toFixed(1))
+  // A gated-out or sub-400 ms window can report the R128 floor despite having a finite peak.
+  // Preserve its level rather than treating the floor as evidence to amplify it.
+  const gainDb = loudness.integratedLufs <= -70 ? 0 : Number((targetLufs - loudness.integratedLufs).toFixed(1))
+  return Math.min(gainDb, maximumGainDb, peakLimitDb)
 }
 
 /**
@@ -329,7 +345,7 @@ export function buildMixFilter(
   const starts = sourceStarts.map(start => start.toFixed(6))
   const gains = gainsDb.map(gain => String(gain))
   const filters = inputDurations.map((duration, index) => {
-    return `[${index}:a]atrim=start=${starts[index]}:duration=${duration.toFixed(6)},`
+    return `[${index}:a:0]atrim=start=${starts[index]}:duration=${duration.toFixed(6)},`
       + `asetpts=PTS-STARTPTS,volume=${gains[index]}dB[s${index}]`
   })
   const groups: { first: number; last: number; start: number; end: number }[] = []

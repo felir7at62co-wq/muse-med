@@ -104,7 +104,7 @@ export function createMediaToolkit(
   return {
     detectSourceStart: async (source, signal) => {
       const args = [
-        '-hide_banner', '-nostats', '-ss', '1', '-t', '4', '-i', source,
+        '-hide_banner', '-nostats', '-ss', '1', '-t', '4', '-i', source, '-map', '0:a:0',
         '-af', 'silencedetect=noise=-45dB:d=0.08', '-f', 'null', '-',
       ]
       const outcome = await checked(args, signal)
@@ -119,15 +119,26 @@ export function createMediaToolkit(
       if (!Number.isFinite(seconds) || seconds >= 5) throw new Error(`BGM 在 1–5 秒内没有可用起音：${source}`)
       return { seconds: Number(seconds.toFixed(6)), kind: 'onset' }
     },
-    meanVolume: async (source, startSeconds, durationSeconds, signal) => {
+    measureWindow: async (source, startSeconds, durationSeconds, integrated, signal) => {
+      const filter = integrated ? 'ebur128=peak=true:framelog=verbose,volumedetect' : 'volumedetect'
       const args = [
         '-hide_banner', '-nostats', '-ss', startSeconds.toFixed(6), '-t', durationSeconds.toFixed(6),
-        '-i', source, '-af', 'volumedetect', '-f', 'null', '-',
+        '-i', source, '-map', '0:a:0', '-af', filter, '-f', 'null', '-',
       ]
       const outcome = await checked(args, signal)
       const match = /mean_volume:\s*(-?(?:[0-9]+(?:\.[0-9]+)?|inf))\s*dB/iu.exec(outcome.stderr)
-      if (match === null || match[1]?.toLowerCase() === '-inf') throw new Error(`无法测量 BGM 源曲响度：${source}`)
-      return Number(match[1])
+      const meanDb = Number(match?.[1])
+      if (!Number.isFinite(meanDb)) throw new Error(`无法测量 BGM 源曲响度：${source}`)
+      if (!integrated) return { meanDb }
+
+      // Only the final summary describes the whole window. Ignore intermediate frame values.
+      const summary = outcome.stderr.slice(outcome.stderr.lastIndexOf('Summary:'))
+      const integratedLufs = Number(/Integrated loudness:\s*I:\s*(-?\d+(?:\.\d+)?)\s*LUFS/u.exec(summary)?.[1])
+      const truePeakDb = Number(/True peak:\s*Peak:\s*(-?\d+(?:\.\d+)?)\s*dBFS/u.exec(summary)?.[1])
+      if (!Number.isFinite(integratedLufs) || !Number.isFinite(truePeakDb)) {
+        throw new Error(`无法测量 BGM 源曲综合响度或真峰值：${source}`)
+      }
+      return { meanDb, loudness: { integratedLufs, truePeakDb } }
     },
   }
 }

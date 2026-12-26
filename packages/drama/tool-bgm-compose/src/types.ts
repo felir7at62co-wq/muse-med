@@ -100,14 +100,26 @@ export interface MediaToolkit {
    */
   detectSourceStart(source: string, signal?: AbortSignal): Promise<SourceStart>
   /**
-   * Measure one source window's mean volume.
+   * Measure exactly the source window used by the mix graph.
    * @param source - Source audio path.
    * @param startSeconds - Source offset.
    * @param durationSeconds - Window duration.
+   * @param integrated - Also measure integrated loudness and true peak for normalized mixes.
    * @param signal - Optional cancellation signal.
-   * @returns Mean decibels.
+   * @returns Mean decibels and, when requested, the EBU R128 measurements.
    */
-  meanVolume(source: string, startSeconds: number, durationSeconds: number, signal?: AbortSignal): Promise<number>
+  measureWindow(source: string, startSeconds: number, durationSeconds: number, integrated: boolean, signal?: AbortSignal): Promise<{
+    meanDb: number
+    loudness?: WindowLoudness
+  }>
+}
+
+/** Measurements from a single pass over the portion of music used in one segment. */
+export interface WindowLoudness {
+  /** Integrated loudness in LUFS. */
+  readonly integratedLufs: number
+  /** Maximum reconstructed peak across channels in dBTP. */
+  readonly truePeakDb: number
 }
 
 /** Supported BGM composer operation. */

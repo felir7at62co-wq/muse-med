@@ -24,11 +24,11 @@ description: Use when 剧变生成视频需要转高清（默认 MediaKit），�
 
 历史会话续做或 Muse 更新后，先重新读取本技能和当前 `drama_render` schema；旧手写 ASS、FFmpeg 命令或历史绝对字体路径不会自动采用当前产品默认。整集直出优先走 `drama_render subtitles → prepare → render`，以 prepare 返回的真实候选字幕和同一时间线制作 MP4 与草稿；源画面字幕有覆盖计划时按下述 resolved SRT 与报告操作。仅当工具确实缺能力时才采用替代方案，记录具体缺口并核对实际字幕、字体、位置和适用片尾效果，不把手写命令当作产品默认已生效。此指导不拦截任意手写命令，不新增用户审批步骤。
 
-用户只要求剪映草稿时，使用[剪辑与字幕技能](../tweet-drama-draft-build/SKILL.md)：Windows 通过同一 `jianying_draft` 的 `audio_mode: "embedded"` 保留视频原声，BGM 独立添加，字幕复用同源云转写时间轴并对照剧本纠字，片尾仅在 `9:16` 草稿末尾追加，`16:9` 不追加。不要为了加字幕、配乐或证明草稿可用而先合成整集 MP4，也不把整集 WAV 替换原声或预混 BGM 当作默认草稿流程；Mac 与旧独立音轨请求的范围见该技能。下面的编码流程仅用于用户需要成片的任务。
+用户只要求剪映草稿时，使用[剪辑与字幕技能](../tweet-drama-draft-build/SKILL.md)：Windows 通过同一 `jianying_draft` 的 `audio_mode: "embedded"` 保留视频原声，BGM 独立添加，字幕复用已核同源时钟并对照剧本纠字。新云转写须另核授权，只准直连时不得用 `episode_subtitles build` 探缓存，片尾仅在 `9:16` 草稿末尾追加，`16:9` 不追加。不要为了加字幕、配乐或证明草稿可用而先合成整集 MP4，也不把整集 WAV 替换原声或预混 BGM 当作默认草稿流程；Mac 与旧独立音轨请求的范围见该技能。下面的编码流程仅用于用户需要成片的任务。
 
 只消费内容审核通过的剧变结果和实际发声字幕。pending 只能做标注“未完成，非最终交付”的草稿/预览，模型安排后续查询与来源替换；最终必须 clean 或 not_required，未知或失败不可放行。对实际选用文件审核残字、损伤、分辨率及音画，不能只信成功状态或 URL。按来源映射硬切拼接；动作描述不得成为字幕。
 
-输出最终 MP4、同名 SRT、渲染日志和可编辑草稿。渲染前用 ffprobe 校验每段真实时长；渲染后检查总时长、音视频流、黑帧、静音、**首/中/尾各抽一帧真实解码**和字幕 cue 越界。**元数据不算证据**：容器里的时长、帧率、码率在一份大量丢帧的成片上照样正常，`drama_render verify` 的 `decode_probe` 与 `render_episode.py` 的 `assert_decodes_throughout` 都会在首、中、尾各解一帧，任何一处解不出画面就判失败。编码失败时保留中间文件，只重跑失败集。
+按交付范围输出最终 MP4、同名 SRT 与渲染日志，需要草稿时再交可编辑工程。渲染前用 ffprobe 校验每段真实时长；渲染后检查总时长、音视频流、黑帧、静音、**首/中/尾各抽一帧真实解码**和字幕 cue 越界。**元数据不算证据**：容器里的时长、帧率、码率在一份大量丢帧的成片上照样正常，`drama_render verify` 的 `decode_probe` 与 `render_episode.py` 的 `assert_decodes_throughout` 都会在首、中、尾各解一帧，任何一处解不出画面就判失败。编码失败时保留中间文件，只重跑失败集。
 
 现有生成字幕的切点失效时，若已取得当前各镜声音的同源对齐，向 `drama_render prepare` 一起传 `lines`、`alignment` 和原 `subtitle_srt`。每镜对齐须带当前声音的 `source_sha256`。工具最多重建一次，保留原字幕及回执，文字和顺序一致且新时钟复验通过后才使用。没有同源证据或需要改词时保持待核，避免猜整体偏移。
 
@@ -88,7 +88,7 @@ SD2.5（Seedance 2.5）默认使用通过内容审核的原片合成，不自动
 
 将已确认的宽高和帧率写入 `project_config.json` 的 `project_bible.delivery: {width, height, fps}`，不是根级 `delivery`；prepare 读取前者，缺失时沿用旧默认。prepare 可同时提供 `bgm` 纯配乐轨和 `bgm_plan` 分段计划，在 `render_preview` 核对最终 width/height/fps、字幕文件与字族、ASS 设计字号/边距及名义输出像素、原声和 BGM 绝对路径与增益；render 返回并记录实际使用值。prepare 可选计划缺失、不可读或校验失败只作提示并保留准备成果，render 仍在编码前严格校验传入计划；空 `bgm_plan` 不证明没混入音乐，不能据此诊断漏配乐。不得把含对白的混音审查件当独立 BGM 再叠一次。SRT 不携带审查视频的字体样式，不能因用了同一 SRT 就宣称复现已认可字幕观感；普通样式差异先提示、抽帧核对，不新增批准或要求提示清零。
 
-`drama_render` 支持在同一 `project_bible.delivery` 保存旧 `subtitle: {font_family?, font_size_px?, margin_bottom_px?}` 和 `audio: {master_gain?, bgm_gain?}`。Muse 短剧产品竖版和横版输出强制使用各自的统一正文字幕视觉，不继承旧字幕节；其他部署仍按时间线、项目、部署默认的顺序读取字幕。音频节（包括 `{}`）依旧按原优先级选择，增益接受 0–8 线性数值，零为静音，实际 BGM 增益受部署上限约束。剪映草稿读取同一显式音频节，Muse 原生 BGM 增益同样封顶 1；未配置时草稿仍为 1/1，正式成片为 1.45/0.24，要求一致时显式指定两项。Python `render_episode.py` 在产品环境同样使用统一字幕视觉，但仍不读取项目音频设置，不用它冒充当前自动配乐能力已验证。
+`drama_render` 支持在同一 `project_bible.delivery` 保存旧 `subtitle: {font_family?, font_size_px?, margin_bottom_px?}` 和 `audio: {master_gain?, bgm_gain?}`。Muse 短剧产品竖版和横版输出强制使用各自的统一正文字幕视觉，不继承旧字幕节；其他部署仍按时间线、项目、部署默认的顺序读取字幕。音频节（包括 `{}`）依旧按原优先级选择，增益接受 0–8 线性数值，零为静音，实际 BGM 增益受部署上限约束。剪映草稿读取同一显式音频节。Muse 短剧和创作预设的原声与配乐默认增益分别为成片 `1.45/1`、草稿 `1/1`，两者配乐增益上限均为 1。要求一致时显式指定两项。Python `render_episode.py` 在产品环境同样使用统一字幕视觉，但不读取项目音频设置。用它处理已调好响度的新底轨时显式传 `--bgm-volume 1` 或用户指定的更低值，避免再乘脚本默认值 `0.24`。脚本结果不能证明原生自动配乐已通过验证。
 
 当前 `drama_project.changes.delivery` 接受画幅、独立草稿样式和下面的共享视觉配置；旧 `subtitle`/`audio` 字段仍不通过该 API 写入。需要旧两节时，先读取现有 `project_config.json`，用文件编辑工具仅增量加入，保留 `schema_version`、`revision`、`history`、预算、远端绑定及其它已有字段；不得拿局部示例整份覆盖项目配置。随后重新 prepare 并核对预览。正常项目更新会保留已保存的节。
 
@@ -97,7 +97,7 @@ SD2.5（Seedance 2.5）默认使用通过内容审核的原片合成，不自动
 - **输出** 宽高与帧率以项目已确认值和 prepare 的 `render_preview.delivery` 为准；1440×2560 @60fps 只是旧项目缺字段时的默认，不得覆盖已认可的其他交付规格。h264，目标码率 `24M`、上限 `30M`、bufsize `48M`，现有工具检查码率下限 4.6 Mbps，交付前读取其实测结果。优先 `h264_nvenc`（`p5 -cq 19`）；探测失败自动回退 `libx264`，并把回退原因写进渲染日志。
 - **正文字幕** 使用 `prepare` 的实际 `render_preview`；Muse 短剧产品的竖版和横版新输出强制使用朱雀仿宋的统一视觉配置（竖版中线在 73.7% 高；横版中线在 86% 高、字形是同短边竖版的一半），旧项目及时间线的正文字幕样式不覆盖，名义字号不等于白字像素高度。白字黑边、水平居中、单行无普通标点；长句按真实发声时间切分并测量实际宽度。使用 `drama_render` 的 ASS 和滤镜，避免自己复制另一渲染器的参数；帧率滤镜须放在字幕滤镜之后。剪映使用单独的编辑器单位，不能直接复用 ASS 字号或描边值。
 - **仿真人及旧项目水印**：草稿与成片仅在右下角全程显示一次「内容由AI生成」，纯白无描边，不加右上提示。成片由 ASS 的 `Watermark` 事件携带，不再叠 `drawtext` 或第二条水印；草稿使用独立可编辑文本轨，不进入发声字幕 SRT。QA 放大右下角确认只有一条。3D 动画两条路径均不添加此标识。
-- **音频** 先读剧本、实际采用视频与 `project_bible.bgm_feedback`，结合情节推进、人物关系和对白真实含义选择音乐；用词、曲名和情绪距离不能代替剧情理解。相接段落用上一实选曲的 `previous_track_id` 比较候选，核对整条序列；相邻两集尽量不重复同曲，读取本项目 N−1 及已制作 N+1 集的实际用曲，传 `adjacent_episode_track_ids` 优先选择合适替代曲；R7 提醒跨集重复，剧情确需延续时保留并记录理由。同一情绪发展可沿用一曲，确有剧情转折才合理改变音乐。按[剧情选曲与切点](references/story-bgm-selection.md)记录真实片段、标签、对白含义和过渡依据，再预览合成。Muse 自动配乐每段源曲增益封顶 −10 dB，后续正式混音和原生草稿 BGM 增益封顶 1；核对摘要绑定的合成记录及最终总增益，不把旧音乐床当成已满足新衰减要求。保留对白、已有原声和用户认可的选择；主音频旧默认 `1.45`、BGM 后续旧默认 `0.24` 及限幅算法仍适用。可以只用一首，也可以不额外添加 BGM；可按剧情留白。没有实际剧情或音乐作用的变化需要时，整集沿用一首合适的曲子；场景数、镜头数和分析段落数都不决定曲目数量；曲数、复用、边界和衔接 `policy_findings` 均是复核建议，不要求清零或新增门禁。实际试听与参数检查分别记录，不冒称听过。
+- **音频** 先读剧本、实际采用视频与 `project_bible.bgm_feedback`，结合情节推进、人物关系和对白真实含义选择音乐；用词、曲名和情绪距离不能代替剧情理解。相接段落用上一实选曲的 `previous_track_id` 比较候选，核对整条序列；相邻两集尽量不重复同曲，读取本项目 N−1 及已制作 N+1 集的实际用曲，传 `adjacent_episode_track_ids` 优先选择合适替代曲；R7 提醒跨集重复，剧情确需延续时保留并记录理由。新作每集默认两段完整、不同的音乐，在真实剧情转折处衔接。每段保持完整乐句，不按镜头切碎。按[剧情选曲与切点](references/story-bgm-selection.md)记录真实片段、标签、对白含义和过渡依据，再预览合成。启用实测响度的 Muse 预设按实际采用片段的综合响度调向 −23 LUFS，最多提升 9 dB，真峰预留 1.5 dB。新底轨默认以增益 1 混入，不再套用旧版衰减。核对摘要匹配的合成记录和实际混音增益，保留原声、用户选定的音量、静音及对白闪避。试听对白和停顿处，确认配乐听得见且不盖对白。仅当用户明确选择或本次在复核既有版本时，可以只用一首，也可以不额外添加 BGM 或保留留白。曲数、复用、边界和衔接 `policy_findings` 均是复核建议，不要求清零或新增门禁。实际试听与参数检查分别记录，不冒称听过。
 - **仿真人及旧项目片尾 2 秒** 从最后一镜 MP4 的真实尾部抽最后一帧定格；`framemd5` 与顺序解码尾帧不同时按帧号重抽，仍不同时停止，不能用分镜图代替。片尾素材使用随包 `assets/ending_effect.mp4`（904502 字节，SHA-256 `49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010`）和 `assets/ending_audio.mp3`（83432 字节，SHA-256 `d1649e9c9231283a93ee3d28816c741ac3d389528654fca5ac69d75139943c0f`），音频保持原速并仅取前两秒；3D 动画不添加片尾。
 - **片尾特效播放**：Muse 短剧产品新建 timeline 默认保存 `ending_effect_fit: "stretch_to_window"`，已存在的 timeline 未声明时按产品配置选择同样的两秒适配；1.020 秒素材按 0.51 速度单次铺满，不循环，不修改素材原有淡出。明确设置 `source_once` 的 timeline 仍按原速播放一次并保留余下定格。非产品部署没有设置时保留旧原速行为。成片和草稿复用 timeline，核对返回的 fit、时长、速度与实际片尾；不要用手写循环素材代替标准 `drama_render`。
 - **禁止**转场、额外音效、调色、滤镜、画面特效和花字；全片只有基础硬切与上述片尾特效。
@@ -116,17 +116,17 @@ SD2.5（Seedance 2.5）默认使用通过内容审核的原片合成，不自动
 
 ## 配乐试听与反馈
 
-新一轮整剧启用 `delivery.audio.require_music_decision`。剪辑完成后、正式渲染前，制作 Bot 对照已选画面和对白显式发现并调用 `bgm_match.story`，按本集需要选曲或说明留白，不能把曲库没返回结果当作已决定留白。选择用曲时保存带 `music_decision: "music"`、`decision_reason` 和曲目片段的本集计划，使用 `drama_bgm compose` 返回的实际 WAV 和合成回执，正式渲染传 `bgm_plan`、`bgm` 和 `bgm_generation`。每段新选曲记录曲库 `track_id` 与 `source_sha256`。沿用认可曲目使用 `selection_origin: "approved_reuse"`、`source_sha256`、逐段理由和对应回执。有剧情依据决定保留原声时用 `music_decision: "none"`、非空 `decision_reason`、`segments: []` 与显式 `mix_profile.mode: "no_bgm"`，渲染传 `bgm_plan`，省略音乐床和合成回执。
+新一轮整剧启用 `delivery.audio.require_music_decision`。剪辑完成后、正式渲染前，制作 Bot 对照已选画面和对白显式发现并调用 `bgm_match.story`，按上述选曲范围准备配乐，不能把曲库没返回结果当作已决定留白。选择用曲时保存带 `music_decision: "music"`、`decision_reason` 和曲目片段的本集计划，使用 `drama_bgm compose` 返回的实际 WAV 和合成回执，正式渲染传 `bgm_plan`、`bgm` 和 `bgm_generation`。每段新选曲记录曲库 `track_id` 与 `source_sha256`。沿用认可曲目使用 `selection_origin: "approved_reuse"`、`source_sha256`、逐段理由和对应回执。已明确采用全原声时用 `music_decision: "none"`、非空 `decision_reason`、`segments: []` 与显式 `mix_profile.mode: "no_bgm"`，渲染传 `bgm_plan`，省略音乐床和合成回执。
 
 选曲前先 `drama_project action=read` 读取项目既有 `project_bible.bgm_feedback`，只在本项目相近语境使用明确反馈；同曲有后续明确改口时，以追加的新决定为准。按正文情绪分段选曲，并将曲库的情绪测量作为候选依据，实际音频和混音仍需试听。
 
 给完整版配乐时，先按[剧情选曲与切点](references/story-bgm-selection.md)读取剧本、观众信息和实际时间线，为每个情绪段明确希望观众感受到什么，再用 `bgm_match.story` 查询候选。保持已认可的项目配乐决定；不要把整集压成一个平均情绪坐标，不用台词关键词代替剧情理解。返回的曲名线索与情绪标签均不是已试听证据。 生产检索必须带 `story.evidence` 的真实剧本原文和实际画面检查记录，核对当前采用视频的 SHA-256；禁止编造对白、把人物笑脸直接当喜剧、合并不同情绪段一次选曲。按工具的出处检查补齐缺项；`evidence_matched` 只证明引用和视频版本匹配，不代表剧情或听感已通过。
 
-计划可在本集 `episodes[]` 中明确写 `music_decision: "none"`、有依据的 `decision_reason` 和 `segments: []`，正文时长仍取当前时间线；`drama_bgm` 返回 `status: "no_added_music"`，不生成或验证 WAV，空 `output` 不能传作已存在音乐。明确 `music_decision: "music"` 时可以单曲或为对白留出无音乐区间；省略决定则保留旧的连续覆盖行为。自主决定不额外配乐不等于用户已拒绝某曲，只有明确用户反馈才写入项目反馈。
+计划可在本集 `episodes[]` 中明确写 `music_decision: "none"`、有依据的 `decision_reason` 和 `segments: []`，正文时长仍取当前时间线；`drama_bgm` 返回 `status: "no_added_music"`，不生成或验证 WAV，空 `output` 不能传作已存在音乐。在上述例外范围内，`music_decision: "music"` 支持单曲或无音乐区间。省略决定则保留旧的连续覆盖行为。只有明确的用户反馈才写入项目反馈。
 
-先把当前项目的明确混音选择保存到项目内 JSON，并用 `mix_profile` 将同一文件传给 `drama_render audio_preview` 与正式 `render`。配置包含 `schema_version: 1`、`mode: legacy|no_bgm|ducking`、`analysis_window_ms`（10–1000），可选 `original_gain` 和 `music_gain`（0–8）；旧调用不传配置时保持旧默认。`no_bgm` 不读取 `bgm` 或 `bgm_plan`，只去掉后加配乐，不会分离或删除原片里已有的音乐。`ducking` 必须明确提供 threshold_db、ratio、attack_ms、release_ms、knee；它由原声能量驱动，不是语义 VAD 或纯对白分离，不能保证所有音效都不触发压低。
+先把当前项目的明确混音选择保存到项目内 JSON，并用 `mix_profile` 将同一文件传给 `drama_render audio_preview` 与正式 `render`。配置包含 `schema_version: 1`、`mode: legacy|no_bgm|ducking`、`analysis_window_ms`（10–1000），可选 `original_gain` 和 `music_gain`（0–8）；未填增益时沿用时间线、项目或部署的有效值。`no_bgm` 不读取 `bgm` 或 `bgm_plan`，只去掉后加配乐，不会分离或删除原片里已有的音乐。`ducking` 必须明确提供 threshold_db、ratio、attack_ms、release_ms、knee；它由原声能量驱动，不是语义 VAD 或纯对白分离，不能保证所有音效都不触发压低。
 
-例如项目明确选择沿用旧增益时，`editing/audio-mix.json` 可为 `{"schema_version":1,"mode":"legacy","analysis_window_ms":100,"original_gain":1.45,"music_gain":0.24}`；这些数值不是所有项目的新推荐。实际试听调用形如 `drama_render({method:"audio_preview",project:".",episode:1,timeline:"editing/01-timeline.json",audio:"audio/01.wav",bgm:"audio/bgm/01.wav",mix_profile:"editing/audio-mix.json",start_seconds:0,duration_seconds:8,intended_use:"unknown"})`，将集号、文件与时间窗换成当前真实素材，时长大于 0、最多 60 秒且不越正文末尾。可附 `bgm_plan` 交接许可，附 `bgm_generation` 回读该条 BGM 实际 generation.json 的源窗口响度与增益；收据 SHA-256 必须匹配完整配乐文件，缺收据就如实标为未提供，不能推算冒充。
+例如沿用当前增益时，`editing/audio-mix.json` 可写为 `{"schema_version":1,"mode":"legacy","analysis_window_ms":100}`。实际试听调用形如 `drama_render({method:"audio_preview",project:".",episode:1,timeline:"editing/01-timeline.json",audio:"audio/01.wav",bgm:"audio/bgm/01.wav",mix_profile:"editing/audio-mix.json",start_seconds:0,duration_seconds:8,intended_use:"unknown"})`，将集号、文件与时间窗换成当前真实素材，时长大于 0、最多 60 秒且不越正文末尾。可附 `bgm_plan` 交接许可，附 `bgm_generation` 回读该条 BGM 的源窗口平均电平 `source_mean_db` 与增益 `applied_gain_db`。综合响度和真峰须另测，不能从平均电平推算；收据 SHA-256 必须匹配完整配乐文件，缺收据就如实标为未提供，不能推算冒充。
 
 选曲或混音信心低时，先生成同一对白片段的实际可播放 A/B 试听，A 为拟交付混音，B 为无后加配乐的原声；另留纯配乐 stem 便于定位遮盖与对白叠播。只用现有本地素材，不为试听新购视频、图片或转写。给出短片路径、时间窗、差异和未确认点，集中一次请求反馈，不逐曲反复打断；普通曲数、复用和风格差异不新增批准步骤。未实际播放不能写成“试听通过”，RMS/peak 只能说明测量结果，不能代替听感。用户明确反馈后，按项目圣经技能以新 ID 追加 `bgm_feedback`；Agent 自己的偏好不落成用户反馈。
 

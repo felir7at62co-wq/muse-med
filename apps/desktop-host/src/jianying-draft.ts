@@ -321,7 +321,7 @@ export async function generateJianyingDraft(subprocess: SubprocessRuntime, input
 }
 
 /** Model-facing description: the batch call first, then the single-episode request file mode. */
-const DESCRIPTION = '生成可编辑剪映草稿。批量：传 source、project、episodes，可带 switches 与 name_prefix；用户消息里的 json 代码块给出 source、project、episodes、switches 时，照原样传入；工具读取 episode_subtitles 写出的字幕时钟回执，镜头时长、画面或声音变化时该集列入 refused（subtitles_stale 与 changed_shots），台词、人名、待核选择或字幕规则变化时为 subtitles_stale 与 changed_inputs，先重跑 episode_subtitles，不手改偏移；然后准备素材、逐集生成，已生成且输入未变的集返回 existing，输入变化时另存唯一名称的新候选。配乐取 editing/NN-bgm.wav（先用 bgm_match 选曲、drama_bgm 合成纯音乐底轨），缺配乐的集列入 music_missing。'
+const DESCRIPTION = '生成可编辑剪映草稿。批量：传 source、project、episodes，可带 switches 与 name_prefix；用户消息里的 json 代码块给出 source、project、episodes、switches 时，照原样传入；工具读取 episode_subtitles 写出的字幕时钟回执，镜头时长、画面或声音变化时该集列入 refused（subtitles_stale 与 changed_shots），台词、人名、待核选择或字幕规则变化时为 subtitles_stale 与 changed_inputs，先核同源回执和转写授权，不手改偏移。episode_subtitles build 缺识别时会提交云转写，仅限剧变时不能用它试缓存；然后准备素材、逐集生成，已生成且输入未变的集返回 existing，输入变化时另存唯一名称的新候选。配乐取 editing/NN-bgm.wav（先用 bgm_match 选曲、drama_bgm 合成纯音乐底轨），缺配乐的集列入 music_missing。'
   + '单集模式：write JSON 请求文件，包含 project、episode、name_prefix、按镜头顺序的 videos、subtitle_srt、timeline；Windows 保留原视频声音时写 audio_mode=embedded 并省略 audio，使用 aa剪映后端。未声明模式或 audio_mode=independent 时仍用 pyJianYingDraft 并要求 audio 为未混 BGM 的完整主音轨；Mac 暂不支持 embedded。bgm 绝对路径配 bgm_role=music_only；确实不加配乐时写 music_decision=none、decision_reason。要让草稿默认播放与成片相同的混音，rendered_output 填本次 resume=true 渲染返回的实际 MP4。可选 ending_audio、ending_effect，以及 ending、watermark 布尔开关（false 去掉片尾或 AI 标识），所有文件用绝对路径。字幕须带同源时钟回执；人工字幕写 subtitle_source=manual。含对白的审查混音不能当配乐重复叠加。只处理指定集，不覆盖已有草稿；质量疑点返回 warnings 与 review_path 供核对。返回草稿路径与实际实现身份；editor_open_verified=false 表示尚未在剪映打开验收。'
 
 /**
@@ -437,7 +437,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
 两种调用各管一条路：
 - **按已有剪辑导出**：传 cut_file，指向项目里的 exports/cut/epNN/cut.json。以这份剪辑的片段顺序、裁剪、音量、转场和字幕为准。这条路径不读 editing/NN-timeline.json 的整集画面，也不含配乐。告诉用户可在剪映里另加配乐。
-- **按项目源文件导出**：按集导出时传 source、project、episodes 与 switches；episode_subtitles 字幕就绪后调 jianying_draft。单集 request_file 只用于人工字幕或旧请求。
+- **按项目源文件导出**：按集导出时传 source、project、episodes 与 switches；已有同源字幕回执就调 jianying_draft。缺失、失效或换镜时先核来源与授权，即使 next 提示 build 也不能据此发起云转写。单集 request_file 只用于人工字幕或旧请求。
 
 单集请求要让草稿默认播放与成片完全相同的混音时，先用 resume=true 正式渲染，再在请求中将 rendered_output 填为本次实际返回的 MP4 绝对路径。这时请求写 audio_mode="independent"，audio 用本次 drama_render prepare 返回的 render_preview.audio.master_path，videos、timeline、配乐和片尾复用实际成片的输入，subtitle_srt 取 render_preview.subtitle.path；drafts_dir 传项目内本集 02_剪映草稿 目录的绝对路径。原声、BGM 和片尾音仍分别保留供编辑。工具会核对同版成片与输入并回读保留的播放混音；仍须实机打开、播放和重开验收。
 
@@ -445,7 +445,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
 
 Windows 旧草稿原样保留，补做时另存唯一名称的新候选。用户明确要求移除某一份旧稿时，调用 jianying_draft_remove，在 Muse 内核对名称和完整路径并确认后移入可恢复目录。拒绝或无答复时保留原稿。
 
-**配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。剧情不需换曲可沿用一首，相邻两集尽量不重复，源音乐至少衰减 10 dB，已衰减底轨导入增益不大于 1。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
+**配乐只管按集的这条路。** 按集导出而且用户要配乐时，先完成本集 BGM 再一起导入：重新读取 tweet-drama-background-render 的 references/story-bgm-selection.md，根据真实剧本、对白、剧情发展和采用画面用 bgm_match 选曲，drama_bgm 合成并核验纯音乐底轨，再调用 jianying_draft。生成纯音乐底轨不要求先渲染整集 MP4；保留视频原声。新作每集默认两段完整、不同的音乐，在剧情转折处自然衔接。只有本次明确选择或复核已认可的旧版时才采用单曲、留白或全原声。相邻两集尽量不重复。按实测响度合成的底轨默认以增益 1 导入，保留明确指定的较低增益或静音。已调低的分轨不要重复降音，配套成片只用同版原底轨。试听对白和停顿处，确认配乐听得见且不盖对白。回读实际 BGM 轨道、覆盖时间和音量，片尾音不算正文 BGM。旧 no_bgm 配置不是当前用户明确不要配乐；确实不加配乐时关闭 switches.music，单集请求写 music_decision="none" 和 decision_reason。缺配乐时保留候选并处理返回的提醒，不把草稿创建成功当作配乐完成，也不新增用户审批。` })
   const manifest = fileURLToPath(import.meta.resolve('@deepseek-ai/dsh-drama-skills/package.json'))
     .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
   const skillsDir = join(dirname(manifest), 'skills')

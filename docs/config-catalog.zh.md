@@ -5427,6 +5427,8 @@ export interface Config {
 export interface Config {
   /** Largest source-window gain in dB; default 9, negative values require attenuation. */
   readonly maxSourceGainDb?: number
+  /** Optional integrated loudness target for each adopted music window, before fades. */
+  readonly targetLufs?: number
   /** Advisory adjacent emotion-distance ceiling; default 3. */
   readonly maxEmotionStep?: number
   /** Advisory adjacent tag-set overlap minimum; default 0.2. */

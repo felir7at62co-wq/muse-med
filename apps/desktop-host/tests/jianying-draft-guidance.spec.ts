@@ -62,7 +62,11 @@ it.each([false, true])('refreshes legacy draft guidance in the same Agent; in-hi
     expect(systemText(current)).not.toContain('剪辑卡片')
     expect(systemText(current)).toContain('历史会话')
     expect(systemText(current)).toContain('不要沿用历史记录中的绝对开发路径')
-    expect(systemText(current)).toContain('episode_subtitles 字幕就绪后调 jianying_draft')
+    expect(systemText(current)).toContain('已有同源字幕回执就调 jianying_draft')
+    expect(systemText(current)).toContain('即使 next 提示 build 也不能据此发起云转写')
+    expect(systemText(current)).toContain('两段完整、不同的音乐')
+    expect(systemText(current)).toContain('已调低的分轨不要重复降音')
+    expect(systemText(current)).not.toContain('源音乐至少衰减 10 dB')
     expect(systemText(current)).not.toContain('audio_mode="embedded"')
     // A saved cut keeps the audio of its clips. BGM applies to the by-episode path only.
     expect(systemText(current)).toContain('传 cut_file')

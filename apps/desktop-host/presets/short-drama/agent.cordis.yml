@@ -125,7 +125,8 @@
 - id: tool-bgm-compose
   name: '@deepseek-ai/dsh-tool-bgm-compose'
   config:
-    maxSourceGainDb: -10
+    targetLufs: -23
+    maxSourceGainDb: 9
     ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
     ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'
 - id: tool-episode-render
@@ -150,6 +151,7 @@
       outline_px: 0.625
       center_y_ratio: 0.86
       max_width_ratio: 0.9
+    bgmVolume: 1
     maxBgmVolume: 1
     ffmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
     ffprobePath: !!js process.env.DSH_FFPROBE_PATH || 'ffprobe'

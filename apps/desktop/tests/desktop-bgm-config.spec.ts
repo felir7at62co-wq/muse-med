@@ -5,12 +5,12 @@ import Loader from '@deepseek-ai/cordis-plugin-loader'
 import * as yaml from 'js-yaml'
 import { expect, it } from 'vitest'
 
-it.each(['creation', 'short-drama'])('keeps source attenuation through the %s BGM composer and final mixer', async (preset) => {
+it.each(['creation', 'short-drama', 'short-drama-v2'])('normalizes music once through the %s BGM composer and final mixer', async (preset) => {
   const source = await readFile(new URL(`../../desktop-host/presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8')
   const rows = yaml.load(source, { schema: entryListSchema }) as Array<{ id: string; config?: Record<string, unknown> }>
-  expect(rows.find(row => row.id === 'tool-bgm-compose')?.config?.maxSourceGainDb).toBe(-10)
+  expect(rows.find(row => row.id === 'tool-bgm-compose')?.config).toMatchObject({ targetLufs: -23, maxSourceGainDb: 9 })
   expect(rows.find(row => row.id === 'perception-bgm')?.config?.requireStoryEvidence).toBe(true)
-  expect(rows.find(row => row.id === 'tool-episode-render')?.config?.maxBgmVolume).toBe(1)
+  expect(rows.find(row => row.id === 'tool-episode-render')?.config).toMatchObject({ bgmVolume: 1, maxBgmVolume: 1 })
 })
 
 it('matches the public BGM catalogue without claiming a bundled analysis model', async () => {

@@ -29,9 +29,33 @@ async function tempDirectory(): Promise<string> {
 }
 
 describe('createMediaToolkit', () => {
+  it('measures the selected music once, separating mean level from integrated loudness', async () => {
+    const channel: ProcessChannel = {
+      run: async (_command, args) => {
+        expect(args).toContain('ebur128=peak=true:framelog=verbose,volumedetect')
+        expect(args.slice(8, 10)).toEqual(['-map', '0:a:0'])
+        expect(args.slice(2, 6)).toEqual(['-ss', '2.000000', '-t', '7.500000'])
+        return { code: 0, stdout: '', stderr: [
+          'Summary: Integrated loudness: I: -70.0 LUFS',
+          'Summary:', '  Integrated loudness:', '    I: -30.2 LUFS',
+          '  True peak:', '    Peak: -11.7 dBFS', 'mean_volume: -34.5 dB',
+        ].join('\n') }
+      },
+    }
+    await expect(createMediaToolkit('ffmpeg', 'ffprobe', channel).measureWindow('cue.wav', 2, 7.5, true))
+      .resolves.toEqual({ meanDb: -34.5, loudness: { integratedLufs: -30.2, truePeakDb: -11.7 } })
+  })
+
+  it.each(['', 'True peak: Peak: -inf dBFS', 'True peak: Peak: NaN dBFS'])('rejects incomplete R128 readings %s', async (peak) => {
+    const stderr = `Summary: Integrated loudness: I: -23.5 LUFS\n${peak}\nmean_volume: -30 dB`
+    const channel: ProcessChannel = { run: async () => ({ code: 0, stdout: '', stderr }) }
+    await expect(createMediaToolkit('ffmpeg', 'ffprobe', channel).measureWindow('cue.wav', 2, 7, true))
+      .rejects.toThrow('真峰值')
+  })
+
   it.each(['mean_volume: -inf dB', 'decoder supplied no volume measurement'])('refuses a source with unusable mean volume (%s)', async (stderr) => {
     const channel: ProcessChannel = { run: async () => ({ code: 0, stdout: '', stderr }) }
-    await expect(createMediaToolkit('ffmpeg', 'ffprobe', channel).meanVolume('silent.mp3', 1, 10))
+    await expect(createMediaToolkit('ffmpeg', 'ffprobe', channel).measureWindow('silent.mp3', 1, 10, false))
       .rejects.toThrow('无法测量')
   })
 
@@ -49,6 +73,7 @@ describe('createMediaToolkit', () => {
     }
     const media = createMediaToolkit('ffmpeg', 'ffprobe', channel)
     await expect(media.detectSourceStart('music.mp3')).resolves.toEqual({ seconds: 1.927256, kind: 'onset' })
+    expect(calls[0]?.args.slice(8, 10)).toEqual(['-map', '0:a:0'])
     expect(calls[0]?.args).toContain('silencedetect=noise=-45dB:d=0.08')
   })
 
@@ -81,7 +106,7 @@ describe('createMediaToolkit', () => {
         : { code: 9, stdout: '', stderr: 'decoder failed' },
     }
     const media = createMediaToolkit('ffmpeg', 'ffprobe', channel)
-    await expect(media.meanVolume('music.mp3', 1, 10)).resolves.toBe(-21.2)
+    await expect(media.measureWindow('music.mp3', 1, 10, false)).resolves.toEqual({ meanDb: -21.2 })
     await expect(media.detectSourceStart('broken.mp3')).rejects.toBeInstanceOf(MediaCommandError)
   })
 })

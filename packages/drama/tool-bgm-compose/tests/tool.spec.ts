@@ -70,6 +70,15 @@ describe('registration', () => {
 })
 
 describe('Config', () => {
+  it('exposes the active target only on deployments using integrated loudness', () => {
+    expect(mount().description).toContain('-17.5 dB')
+    const description = mount({ targetLufs: -23 }).description
+    expect(description).toContain('-23 LUFS')
+    expect(description).not.toContain('-17.5 dB')
+    expect(() => Config({ targetLufs: 1 })).toThrow()
+    expect(() => Config({ targetLufs: -71 })).toThrow()
+  })
+
   it('defaults every deployment-varying process setting and batch limit', () => {
     expect(Config({})).toEqual({
       ffmpegPath: 'ffmpeg', ffprobePath: 'ffprobe', commandTimeoutMs: 300_000,

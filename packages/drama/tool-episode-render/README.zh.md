@@ -36,7 +36,8 @@ kind: "package-reference"
     ffmpegPath: ffmpeg          # default
     ffprobePath: ffprobe        # default
     masterVolume: 1.45          # episode master gain, default
-    bgmVolume: 0.24             # BGM gain, default
+    bgmVolume: 1                # Muse short-drama and creation presets
+    maxBgmVolume: 1             # ceiling for the same presets
     preferNvenc: true           # probe h264_nvenc before each render, default
     fontsDir: 'C:/Windows/Fonts' # where libass finds SimHei, default
 ```
@@ -46,8 +47,8 @@ kind: "package-reference"
 | `ffmpegPath` | `ffmpeg` | 要启动的 ffmpeg 可执行文件 |
 | `ffprobePath` | `ffprobe` | 要启动的 ffprobe 可执行文件 |
 | `masterVolume` | `1.45` | 整集原声的增益，0–8 |
-| `bgmVolume` | `0.24` | BGM 的增益，0–8 |
-| `maxBgmVolume` | `8` | 项目及配置覆盖后的实际 BGM 增益上限；Muse 创作预设使用 1 |
+| `bgmVolume` | `0.24` | 配乐线性增益，0–8 |
+| `maxBgmVolume` | `8` | 项目及混音配置生效后的配乐增益上限 |
 | `preferNvenc` | `true` | 是否探测 GPU 编码器 |
 | `fontsDir` | `C:/Windows/Fonts` | libass 解析字幕字体所在目录 |
 | `subtitleFontFamily` | `SimHei` | ASS 字幕字体族 |
@@ -128,7 +129,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 音频路径允许使用项目根目录的路径别名；输入及已有输出父目录解析后仍须位于真实项目目录内。试听与渲染时显式音频配置的增益优先于项目增益，项目增益优先于部署默认值；渲染预览显示相同的实际增益。
 
-`maxBgmVolume` 对预览及正式渲染中项目、部署或显式配置的实际配乐增益封顶，不降低原声增益。Muse 创作预设使用 1，结合合成器源曲增益至多 −10 dB，避免后续混音补回新音乐床的源曲衰减。此上限单独不能核验旧音乐床或直接导入的源曲；源曲基准计算需使用摘要匹配的合成记录和实际配乐增益。
+Muse 的 `short-drama`、`short-drama-v2` 和 `creation` 预设将 `bgmVolume` 与 `maxBgmVolume` 都设为 1。试听和正式渲染默认按[合成器](../tool-bgm-compose/README.zh.md)输出的响度使用配乐，原声增益独立。显式设置的较低增益、静音和对白闪避仍生效。复用旧底轨或直接导入源曲时另行核对音量。用摘要匹配的合成记录和实际 `music_gain` 核对总增益，再试听对白和停顿处。
 
 `drama_conform_clip` 在 MP4 候选中保留从零开始的 AAC 或 ALAC 原声。写入后复核音频编码、解码原声和编码包时钟。正式采用需通过当前选源审核。
 
@@ -136,7 +137,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 部署启用 `enableContentListeningReview` 后可调用 `drama_review_audio`。`prepare` 为当前 MP4 留存同版整集混音。`preflight` 用本机对照绑定母轨和实际成片，标记弱声、掉声和错位区间，提供同版字幕时也可定位末条字幕后的同源信号。`review` 使用一个明确配置的专用音频线路，并核对同版字幕和已绑定原稿。盲听先收集实际听到的对白，再在本地对照原稿。说话人核对使用同次制作分包中已批准的声线，缺失时保留不确定。`review_status` 对同版成片回读原尝试，即使评审报告生成失败也能查看已记录的服务响应编号和模型用量。金额对账和正式听校仍需各自完成。
 
-显式传入 `mix_profile`，选择项目内 JSON 文件。`schema_version` 为 `1`；`mode` 为 `legacy`、`no_bgm` 或 `ducking`；`analysis_window_ms` 为 10–1000。可选 `original_gain` 与 `music_gain` 接受 0–8，省略时记录现有部署增益。`ducking` 模式要求在同名对象中显式给出 `threshold_db`（−60–0）、`ratio`（1–20）、`attack_ms`（0.01–2000）、`release_ms`（0.01–9000）与 `knee`（1–8）。未传配置时沿用原固定增益渲染，不增加报告字段。
+显式传入 `mix_profile`，选择项目内 JSON 文件。`schema_version` 为 `1`；`mode` 为 `legacy`、`no_bgm` 或 `ducking`；`analysis_window_ms` 为 10–1000。可选 `original_gain` 与 `music_gain` 接受 0–8，省略时沿用项目或部署的有效增益。`ducking` 模式要求在同名对象中显式给出 `threshold_db`（−60–0）、`ratio`（1–20）、`attack_ms`（0.01–2000）、`release_ms`（0.01–9000）与 `knee`（1–8）。未传配置时沿用原固定增益渲染，不增加报告字段。
 
 `no_bgm` 不要求或打开 BGM 音轨或合成收据。严格归档仍须通过 `bgm_plan` 记录明确决定。该模式保留源内声音，包括已有音乐和音效，不做语音分离或移除内嵌音乐。`ducking` 用原声 RMS 能量驱动侧链，不是语义语音活动检测。Attack 与 release 平滑调整新增音乐增益，原声只进入混音一次。显式配置渲染要求项目内新输出路径；启用音乐时另发布已应用增益的纯音乐 `<output-name>.music-stem.wav`，不替换已有输出。
 
@@ -306,7 +307,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 | 总码率下限 | 成片整体 4.6 Mbps |
 | 片尾 | 3D 动画无片尾；带标记交付用最后一镜的真实尾帧定格 2.000 秒。默认 `source_once` 将特效以 0.90 不透明度叠在开头 1.020 秒；时间线显式 `stretch_to_window` 时，完整运动覆盖两秒 |
 | 字幕 | 旧样式使用配置字族、1080px 宽 ASS 画布上的字号 40、画布高度 140/1920 的底边距、字距 -2 及按宽度缩放的黑描边；`subtitle` 覆盖其正文字族、字号与边距。显式 `subtitle_visual` 则使用按参考高度缩放的字号与描边、零字距、居中位置及不折行。两种路径均保留带标记交付唯一的 `内容由AI生成` 水印与 `ScaledBorderAndShadow: yes`；烧录链以快照帧率的 `fps` 结尾，并保留拼接后的时间戳 |
-| 音频 | 项目或部署的实际增益（默认原声 1.45、BGM 0.24）铺到正片结束；带标记交付保留片尾音前 2 秒延迟到正片结束，`amix` 关闭归一化，`alimiter=0.95` |
+| 音频 | 按实际混音增益处理到正片结束。带标记交付保留片尾音前 2 秒延迟到正片结束，`amix` 关闭归一化，`alimiter=0.95` |
 | 容器 | AAC 192k / 48kHz，`+faststart` |
 
 ### 三个已知的坑

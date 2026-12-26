@@ -276,6 +276,18 @@ it('gives a lead a topic-picking skill driven by free capacity and the station m
   expect(skill?.content).not.toMatch(/100 万|3000 万|14 天/u)
 })
 
+it('keeps the episode defaults and separates proposals, card changes and paid generation', () => {
+  const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill.content]))
+  const production = skills.get('muse-video-production')
+  expect(production).toMatch(/480p.*planning_maximum.*max_submit_seconds.*duration_budget.*接近上限/su)
+  expect(production).toMatch(/单视图.*首尾帧.*select_assets.*回读/su)
+  expect(production).toMatch(/只看方案.*prepare_video.*不能拿来做只读预览.*idempotency_key.*reconcile_video/su)
+  const delivery = skills.get('muse-episode-delivery')
+  expect(delivery).toMatch(/两段完整、不同的音乐.*−23 LUFS.*增益 1.*实听.*music_stem.*bed_path/su)
+  expect(delivery).toMatch(/不能用它试探缓存.*subtitles_stale.*先核同源回执和授权/su)
+  expect(delivery).toMatch(/朱雀仿宋.*46 px.*23 px.*ending_effect.*ending_audio.*真实尾帧定格 2 秒/su)
+})
+
 it('uses the local manifest, native choices and files without offering retired boards or actions', () => {
   const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill.content]))
   expect(skills.get('muse-asset-design')).toMatch(/muse_asset_manifest.*muse_asset_generate.*version_list.*present.*pick/su)

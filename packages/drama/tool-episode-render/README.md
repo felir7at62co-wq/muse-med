@@ -36,7 +36,8 @@ Mount the plugin as one row of a short-drama preset; basic methods need the tool
     ffmpegPath: ffmpeg          # default
     ffprobePath: ffprobe        # default
     masterVolume: 1.45          # episode master gain, default
-    bgmVolume: 0.24             # BGM gain, default
+    bgmVolume: 1                # Muse short-drama and creation presets
+    maxBgmVolume: 1             # ceiling for the same presets
     preferNvenc: true           # probe h264_nvenc before each render, default
     fontsDir: 'C:/Windows/Fonts' # where libass finds SimHei, default
 ```
@@ -46,8 +47,8 @@ Mount the plugin as one row of a short-drama preset; basic methods need the tool
 | `ffmpegPath` | `ffmpeg` | The ffmpeg executable to start |
 | `ffprobePath` | `ffprobe` | The ffprobe executable to start |
 | `masterVolume` | `1.45` | Gain applied to the episode's own master audio; 0–8 |
-| `bgmVolume` | `0.24` | Gain applied to the BGM bed; 0–8 |
-| `maxBgmVolume` | `8` | Effective BGM gain ceiling after project/profile overrides; Muse creative presets use 1 |
+| `bgmVolume` | `0.24` | Linear gain for the BGM bed, 0–8 |
+| `maxBgmVolume` | `8` | BGM gain ceiling after project and mix profile overrides |
 | `preferNvenc` | `true` | Whether the GPU encoder is probed at all |
 | `fontsDir` | `C:/Windows/Fonts` | Directory libass resolves the subtitle font from |
 | `subtitleFontFamily` | `SimHei` | ASS subtitle font family |
@@ -128,7 +129,7 @@ Tool calls use the snake_case parameter names above; the registered executor map
 
 Project-root aliases are accepted for audio paths; inputs and existing output parents must still resolve inside the real project. Explicit audio-profile gains in auditions and renders override project gains, which override deployment defaults; the render preview reports these same effective gains.
 
-`maxBgmVolume` caps the effective project, deployment or explicit-profile music gain in both previews and renders. It does not reduce original-audio gain. Muse creative presets use 1 with composer source gain at most −10 dB, so later mixing cannot boost a newly composed bed back above the source attenuation. This ceiling alone does not verify older beds or direct source imports; use a hash-matched composer receipt and the actual music gain for source-relative accounting.
+The Muse `short-drama`, `short-drama-v2` and `creation` presets set both `bgmVolume` and `maxBgmVolume` to 1. Auditions and final renders use the [composed bed](../tool-bgm-compose/README.md) at unity gain by default. Original audio has its own gain. Explicit lower gains, mute and ducking still apply. Check older beds and direct source imports separately. Use the hash-matched composer receipt and effective `music_gain` to check total gain, then listen during dialogue and pauses.
 
 `drama_conform_clip` keeps the original zero-start AAC or ALAC audio in the MP4 candidate. After writing, it verifies the audio codec, decoded audio and packet timing. Apply the current source review before formal adoption.
 
@@ -136,7 +137,7 @@ Project-root aliases are accepted for audio paths; inputs and existing output pa
 
 Deployments can enable `enableContentListeningReview` to expose `drama_review_audio`. `prepare` retains the complete playback mix of the current MP4. `preflight` checks the bound master against the rendered mix locally and reports weak, missing, or shifted signal windows. With the actual subtitles, it can flag retained signal after the last cue. `review` uses exactly one configured dedicated audio route and checks the mix, display subtitle, and bound authored dialogue against the same render. Blind review collects audible speech before comparing it with the script locally. Speaker review uses approved references from the current production package and retains uncertainty where they are missing. `review_status` reads an original attempt against the exact render and reports any recorded provider response ID and token usage, even if the candidate report failed. Currency reconciliation and formal listening acceptance remain separate steps.
 
-Pass `mix_profile` explicitly to select a project-owned JSON file. `schema_version` is `1`; `mode` is `legacy`, `no_bgm`, or `ducking`; `analysis_window_ms` is 10–1000. Optional `original_gain` and `music_gain` accept 0–8 and otherwise capture the existing deployment gains. `ducking` requires explicit `threshold_db` (−60–0), `ratio` (1–20), `attack_ms` (0.01–2000), `release_ms` (0.01–9000), and `knee` (1–8) under its `ducking` object. No profile means the existing fixed-gain render, without new report fields.
+Pass `mix_profile` explicitly to select a project-owned JSON file. `schema_version` is `1`; `mode` is `legacy`, `no_bgm`, or `ducking`; `analysis_window_ms` is 10–1000. Optional `original_gain` and `music_gain` accept 0–8 and otherwise inherit the effective project or deployment gains. `ducking` requires explicit `threshold_db` (−60–0), `ratio` (1–20), `attack_ms` (0.01–2000), `release_ms` (0.01–9000), and `knee` (1–8) under its `ducking` object. No profile means the existing fixed-gain render, without new report fields.
 
 `no_bgm` does not require or open a music bed or a composition receipt. Strict staging still needs its explicit `bgm_plan` decision. It preserves the source's own sound, including any existing music or effects; it does not separate speech or remove embedded music. `ducking` uses original-audio RMS energy as its sidechain, not semantic voice activity detection. Attack and release smooth the added-music gain, and the original signal enters the mix once. Explicit-profile renders require new project-owned output paths and publish a separate, already-gained music-only `<output-name>.music-stem.wav` when music is enabled; existing outputs are not replaced.
 
@@ -306,7 +307,7 @@ Before publication, the resolver rechecks the original SRT, plan and selected vi
 | Overall bitrate floor | 4.6 Mbps over the delivered file |
 | Endings | None for 3D animation. Marked delivery: 2.000 seconds frozen from the last body shot's real tail frame. Default `source_once` screen-blends the effect at 0.90 over the opening 1.020 seconds; explicit timeline `stretch_to_window` fits its complete motion across both seconds |
 | Subtitles | Legacy styling uses the configured family, size 40 on a 1080px-wide ASS canvas, a 140/1920-height bottom margin, spacing -2 and width-scaled black outline; `subtitle` overrides its body family, size and margin. Explicit `subtitle_visual` instead selects reference-height-scaled size and outline, zero spacing, centred positioning and no wrapping. Both retain the single marked-delivery `内容由AI生成` watermark and `ScaledBorderAndShadow: yes`; the burn chain ends on `fps` at the snapshot rate and preserves concatenated timestamps |
-| Audio | Effective project or deployment gains (defaults: episode master 1.45, BGM 0.24) to the body end; marked delivery retains the ending sound's first 2 seconds delayed to the body end, `amix` normalised off and `alimiter=0.95` |
+| Audio | Effective mix gains apply to the body end. Marked delivery retains the ending sound's first 2 seconds delayed to the body end, `amix` normalised off and `alimiter=0.95` |
 | Container | AAC 192k at 48 kHz, `+faststart` |
 
 ### The three known traps

@@ -43,7 +43,8 @@ Mount the plugin after the tool registry and a subprocess provider. The provider
 | `maxEpisodesPerTrack` | `2` | Episodes one track may appear in across a batch |
 | `freshTracksPerEpisode` | `0` | Suggested tracks not reused by other batch episodes |
 | `boundaryToleranceSeconds` | `0.05` | Seconds a cut may sit away from a package boundary |
-| `maxSourceGainDb` | `9` | Maximum per-source normalization gain, −120 to +9 dB; Muse creative presets use −10 |
+| `maxSourceGainDb` | `9` | Maximum gain per source segment, −120 to +9 dB |
+| `targetLufs` | unset | Integrated loudness target per selected source window before fades, −70 to 0 LUFS |
 | `maxEmotionStep` | `3` | Advisory maximum adjacent V/A Manhattan distance, 0–16 |
 | `minTagOverlap` | `0.2` | Advisory minimum adjacent normalized tag-set Jaccard overlap, 0–1 |
 
@@ -73,7 +74,9 @@ Episodes may declare `intended_use` as `commercial`, `non_commercial`, or `unkno
 
 All three methods report advisory reuse and cut-placement findings in `policy_findings`; they do not require a change before delivery. No-music plans are exempt. Defaults permit one track without requiring a fresh track; stricter configured counts still only advise. Reuse and off-boundary cuts may remain when they fit the scene and user preferences. The batch is every JSON in the plan's own directory that carries an `episodes` array (`episodes/segments/<集>.json`), and `batch_episodes` reports what was checked. An unreadable or unparseable batch file fails the call; a parseable file without an `episodes` array is not a plan. R2–R4 identify a track by its resolved `source` path; R7 also uses stable audio identity. `track` is only a display label. Missing timeline `clips` produces an advisory finding because package cuts cannot be checked. Invalid media, project paths, and output durations still fail before publication.
 
-`compose` targets mean volume `-17.5 dB`, bounded by `maxSourceGainDb` (default `+9 dB`). Muse creative presets cap each source at `−10 dB`; normalization cannot restore that attenuation. Later renderer and native-draft gain ceilings of 1 preserve it for newly composed beds; older beds and direct source imports require separate verification. Crossfades center on touching story boundaries. Each contiguous music group fades in for 1.5 seconds and out over its last 2.5 seconds; gaps contain no added music. The tool stages and probes both artifacts before no-clobber publication; failure removes staged files and preserves existing destinations. Pass the generated absolute `output` to `drama_render.bgm` and its absolute `plan` to `drama_render.bgm_plan`; an empty no-music output is not a generated file.
+The Muse `short-drama`, `short-drama-v2` and `creation` presets set `targetLufs: -23`. Before fades, `preview` and `compose` use FFmpeg `ebur128` to measure integrated loudness over each selected source window. The gain calculation reserves 1.5 dB of true-peak headroom. If FFmpeg cannot report integrated loudness or true peak, the operation fails. With `targetLufs` unset, the tool targets a `mean_volume` of −17.5 dB. Both modes respect `maxSourceGainDb` (default +9 dB). The result reports the measured mean in `source_mean_db` and the gain in `applied_gain_db`.
+
+Crossfades center on touching story boundaries. Each contiguous music group fades in for 1.5 seconds and out over its last 2.5 seconds; gaps contain no added music. The tool stages and probes both artifacts before no-clobber publication; failure removes staged files and preserves existing destinations. Pass the generated absolute `output` to `drama_render.bgm` and its absolute `plan` to `drama_render.bgm_plan`; an empty no-music output is not a generated file.
 
 `preview` returns `preview_notice` to distinguish JSON checks from listening. Use `drama_render.audio_preview` for actual original-audio/music comparisons and retain the same mix configuration for the final render. Composer gain and valid media alone do not establish speech clarity or creative approval.
 
@@ -134,7 +137,7 @@ Append-only. A stable mount keeps the request prefix reusable; changing this pac
 - **The composer does not listen for story fit** — it executes selected tracks and reasons but cannot certify mood, musical continuity, or creative approval.
 - **Onset detection is not beat-grid analysis** — an omitted source offset uses the end of initial silence in the 1–5 second window, starts at one second when that window is already audible, and fails when the entire window stays silent; plans that need a specific downbeat must provide `source_start_seconds`.
 - **Sources do not loop** — every source must contain the full consumed window after its selected offset, including crossfade overlap.
-- **Volume normalization is window mean, not integrated LUFS** — FFmpeg `volumedetect` supplies the value used for gain; the final limiter remains the episode renderer's responsibility.
+- **The loudness target applies to source windows only.** Gain and peak limits can leave quiet music below target. The episode renderer owns final limiting.
 - **One episode and local files per call** — control files and outputs must stay inside the project, while selected read-only source tracks may live elsewhere.
 - **Published files are immutable to this tool** — an existing WAV or sidecar causes `compose` to fail instead of overwriting it.
 

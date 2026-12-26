@@ -13,7 +13,7 @@ Windows 原声草稿按画幅选择片尾：只有 `9:16` 在整集末尾追加�
 
 ## 剪映草稿目录
 
-**生成剪映文件时一并完成 BGM**：先读取相邻 `tweet-drama-background-render/references/story-bgm-selection.md`，根据实际剧本、对白、剧情发展和采用画面选曲，执行 `bgm_match match/download → drama_bgm preview/compose/verify`，再把合成的纯音乐 WAV 绝对路径写入请求 `bgm`，声明 `bgm_role: "music_only"`。音乐底轨与原视频分别入轨，不为此先合成整集 MP4，不把对白＋音乐审查混音当 BGM。源曲至少衰减 10 dB，已衰减底轨导入时增益不大于 1。剧情不需换曲可用一首，相邻两集尽量不重复。回读实际 BGM 轨道、正文覆盖和音量，片尾音不能替代正文配乐；未试听时如实标记。旧 `audio-mix.json` 的 `no_bgm` 不自动继承为本次不配乐决定；用户明确只要原声或剧情确需不加音乐时，在请求写 `music_decision: "none"`、`decision_reason`，不要伪造静音 BGM。缺 BGM 的旧请求仍保留草稿候选并返回待完成提醒，Muse 应修正后用新名称保存，不把提醒当成请用户手工配乐的理由，也不把保存成功写成配乐交付完成。
+**生成剪映文件时一并完成 BGM**：先读取相邻 `tweet-drama-background-render/references/story-bgm-selection.md`，根据实际剧本、对白、剧情发展和采用画面选曲，执行 `bgm_match match/download → drama_bgm preview/compose/verify`，再把合成的纯音乐 WAV 绝对路径写入请求 `bgm`，声明 `bgm_role: "music_only"`。音乐底轨与原视频分别入轨，不为此先合成整集 MP4，不把对白＋音乐审查混音当 BGM。按实测响度合成的新底轨默认以增益 1 导入，保留明确指定的较低增益或静音。试听对白和停顿处，确认配乐听得见且不盖对白。新作每集默认把两段完整、不同的音乐在剧情转折处衔接，合成一条纯音乐轨。只有本次明确选择或复核已认可的旧版才用单曲、留白或全原声。相邻两集尽量不重复。回读实际 BGM 轨道、正文覆盖和音量，片尾音不能替代正文配乐；未试听时如实标记。旧 `audio-mix.json` 的 `no_bgm` 不自动继承为本次不配乐决定；确定本次只要原声时，在请求写 `music_decision: "none"`、`decision_reason`，不要伪造静音 BGM。缺 BGM 的旧请求仍保留草稿候选并返回待完成提醒，Muse 应修正后用新名称保存，不把提醒当成请用户手工配乐的理由，也不把保存成功写成配乐交付完成。
 
 仅在准备生成剪映草稿时调用 `drama_draft_dir {}`，读取 Settings 的 `jianyingDraftDir`。返回 `ready` 就使用返回的 `path`，不再询问用户；返回 `unconfigured` 或路径失效时，用 `ask_user_question` 询问“请提供本机剪映专业版设置里的草稿保存根目录”。不要猜测其他机器的路径，也不要替用户创建一个假定的编辑器根目录。把用户回答传给 `drama_draft_dir {path: ...}`；工具验证已有绝对目录可读写、保存同一 Settings 字段并回读，成功后才能生成草稿。工具或保存失败时说明原因并修正，不改写其他设置，不用另一份配置文件绕过。这个步骤不阻塞写作、分镜或视频生成。
 
@@ -21,7 +21,7 @@ Windows 原声草稿按画幅选择片尾：只有 `9:16` 在整集末尾追加�
 
 单集请求需要草稿默认播放与成片使用同一混音时，先以 `resume=true` 生成正式成片，再把本次实际返回的 MP4 绝对路径填入 `rendered_output`。独立原声、配乐及适用的片尾音仍可编辑，保存时由一条核对过的成片混音负责默认回放。修改内容后重新渲染和成对出稿，并重新审核。
 
-生成剪映草稿统一调用 `jianying_draft`，不用让用户手写 PowerShell 或另装 Python。按集出草稿走 `muse-episode-delivery` 的三步（`episode_subtitles` 生成字幕后批量调用 `jianying_draft`），不手写请求文件；只有人工字幕或旧请求才用 `write` 保存[单集请求文件](references/io-contract.md#desktop-request)，再传其绝对路径为 `request_file`。Windows 原声模式用 aa剪映调用已安装剪映的 CLI；独立音轨请求沿用打包的 `GuanYixuan/pyJianYingDraft`。工具只处理指定一集，返回草稿路径、保留素材目录与实际实现身份。`editor_open_verified=false` 表示尚未在本机剪映打开验证；不能因已有草稿是密文就断言新草稿无法打开，也不能宣称任意版本均兼容。工具失败时按实际错误调查，不静默换引擎。当前实例缺少此工具时，核查 Muse 版本与安装状态。
+生成剪映草稿统一调用 `jianying_draft`，不用让用户手写 PowerShell 或另装 Python。按集出草稿先核同源时钟与授权，字幕回执有效就直接批量调用 `jianying_draft`，不手写请求文件；只有人工字幕或旧请求才用 `write` 保存[单集请求文件](references/io-contract.md#desktop-request)，再传其绝对路径为 `request_file`。Windows 原声模式用 aa剪映调用已安装剪映的 CLI；独立音轨请求沿用打包的 `GuanYixuan/pyJianYingDraft`。工具只处理指定一集，返回草稿路径、保留素材目录与实际实现身份。`editor_open_verified=false` 表示尚未在本机剪映打开验证；不能因已有草稿是密文就断言新草稿无法打开，也不能宣称任意版本均兼容。工具失败时按实际错误调查，不静默换引擎。当前实例缺少此工具时，核查 Muse 版本与安装状态。
 
 历史会话续做或 Muse 更新后恢复草稿制作时，重新读取本技能，以当前原生工具为准。历史记录中成功过的 `DraftGenerator`、`sys.path`、`.desktop-build` 和绝对开发目录不是当前生成入口；即使仍能启动，也可能绕过现版音轨处理与保存校验。原生工具报错时核查当前错误和打包资源，不静默改用旧脚本或另装依赖。此为 Agent 操作指导，不新增用户审批；不会自动修改已生成草稿，需要修复时另存唯一名称的候选，保留原稿。
 
@@ -29,13 +29,15 @@ Windows 原声草稿按画幅选择片尾：只有 `9:16` 在整集末尾追加�
 
 Windows 原声生成对同根目录、同名请求互斥；生成期间保护活动素材目录及明确保留的素材文件，原生执行和回读结束后解除，不是永久保护。恢复时不得强删锁、移动活动素材目录或手改 `root_meta_info.json`；先等本次实际退出，或另用唯一新名生成候选。可读的草稿身份或正文源时窗不一致时失败并保留文件；证据缺失或不可解读时保持未验证，不签发本集交付凭据。详见[恢复与保存校验](references/io-contract.md#recovery-and-saved-verification)；这些检查不替代剪映中裁剪、保存、关闭和重开的人工验收，不自动修复旧稿。
 
-草稿对白与纯配乐可读取 `project_config.json.project_bible.delivery.audio: {master_gain?, bgm_gain?}`，prepare 写入时间线后以快照为准。快照存在 `audio` 节（包括 `{}`）时整节优先，不从项目补缺字段；缺字段保留 SDK 原默认 1，缺整个节才读取项目。增益参数为 0–8 有限线性数值，零静音；Muse 草稿通过部署 `maxBgmGain: 1` 对 BGM 增益封顶，不放大已衰减的配乐，独立脚本默认上限 8。没有显式配置的旧请求仍为 1/1。与正式成片匹配时显式指定两项，不假定正式渲染的部署默认也适用于草稿。片尾音增益和字幕 SDK 样式不随项目音频字段改变。
+草稿对白与纯配乐可读取 `project_config.json.project_bible.delivery.audio: {master_gain?, bgm_gain?}`，prepare 写入时间线后以快照为准。快照存在 `audio` 节（包括 `{}`）时整节优先，不从项目补缺字段；缺字段保留 SDK 原默认 1，缺整个节才读取项目。增益参数为 0–8 有限线性数值，零静音；Muse 草稿通过部署 `maxBgmGain: 1` 对 BGM 增益封顶，不放大已调好响度的底轨，独立脚本默认上限 8。没有显式配置的旧请求仍为 1/1。正式预设原声与音乐默认 1.45/1，草稿默认 1/1。需要相同的编辑增益时显式指定两项。
+
+指定 `rendered_output` 配对时，正式渲染启用 `resume=true`，请求用 `audio_mode: "independent"`。有配乐时用与 `delivery_inputs.music` 和摘要一致的 `bed_path` 及 `bgm_role: "music_only"`，不能替换为 `music_stem`。默认播放原成片混音，保留的编辑轨静音，避免对白或音乐叠两次。片尾音增益和字幕 SDK 样式不随项目音频字段改变。
 
 源视频可能已有对白烧录字。Windows 原声与旧独立音轨路径沿[源画面文字与字幕叠加流程](../tweet-drama-background-render/SKILL.md#源画面文字与字幕叠加)抽样 OCR 与画面预览，并用 `drama_render subtitle_overlay` 或实际 `render` 的字幕处理报告确定叠加集合。保留烧录字时，将工具返回的 `resolved_srt` 作为请求的 `subtitle_srt`，把对应 `decision_report` 绝对路径传为 `subtitle_overlay_report`；请求中的 timeline 和视频必须与该报告同源，不得再传回全部原 SRT。工具核对 SRT 与所选视频字节，保存报告并返回不可编辑范围。识别不确定只提示、预览和保留候选，不自动付费去字。Windows 原声模式同样接受有依据的叠加报告，并保留烧录字幕不可编辑的提示；只有报告确认全部原字幕都由源画面保留时才允许空的叠加 SRT。
 
 烧录在像素中的文字不可编辑，字号和位置也无法由草稿字幕轨统一；其余后加字幕仍为可编辑轨。交付逐项说明保留烧字的镜头与时间，不能把“有可编辑字幕轨”写成“整集字幕均可编辑”。只有获得无字素材后才能实现全片统一的可编辑字幕。
 
-运行前检查 [外部依赖与授权](references/dependencies.md) 和 [输入输出](references/io-contract.md)；此源码包不附带第三方 Python 库、可执行文件或媒体。建议每集草稿与成片采用同一套综合剧情、对白含义和前后衔接选择、经实际试听的配乐；源曲衰减与片段选择见相邻 `tweet-drama-background-render/references/story-bgm-selection.md`。已含混音增益的 `music_stem` 导入时使用增益 1，不重复增益；传给草稿 `bgm` 的必须是**不含对白的纯音乐轨**，可带对白时段的音量压低包络，并声明 `bgm_role: "music_only"`。含对白与配乐的审查混音仅供试听，不可再叠到草稿的独立 BGM 轨，否则会重复对白；声明 `bgm_role: "dialogue_music_mix"` 时保留草稿但不添加独立 BGM 轨，并返回待换纯音乐轨的提示。用途未知或旧请求未声明时仅提示，生成器不据此声称已分析证明没有对白。生成器使用一份配乐轨不意味着整集只能有一首。多集共用配乐只提示试听，不默认禁止。传入 BGM 目录时每集只能有一份选定配乐；多份不能按文件名猜选。配乐覆盖不足或导入轨道失败时保留候选并返回待核说明，不冒称该轨已经导入或验收。生成时长和分辨率取当前所选模型与分镜，不以历史固定镜头秒数或字数限制替代。
+运行前检查 [外部依赖与授权](references/dependencies.md) 和 [输入输出](references/io-contract.md)；此源码包不附带第三方 Python 库、可执行文件或媒体。建议每集草稿与成片采用同一套综合剧情、对白含义和前后衔接选择、经实际试听的配乐；响度调整与片段选择见相邻 `tweet-drama-background-render/references/story-bgm-selection.md`。普通编辑稿用覆盖完整正文的纯乐 `music_stem` 时，已含混音增益和闪避，轨增益为 1。已指定较低增益或静音时，按原设置用未叠加该增益的底轨并核对实际闪避。不要重复处理，也不要拿试听片段代替全轨。传给草稿 `bgm` 的必须是**不含对白的纯音乐轨**，可带对白时段的音量压低包络，并声明 `bgm_role: "music_only"`。含对白与配乐的审查混音仅供试听，不可再叠到草稿的独立 BGM 轨，否则会重复对白；声明 `bgm_role: "dialogue_music_mix"` 时保留草稿但不添加独立 BGM 轨，并返回待换纯音乐轨的提示。用途未知或旧请求未声明时仅提示，生成器不据此声称已分析证明没有对白。生成器使用一份配乐轨不意味着整集只能有一首。多集共用配乐只提示试听，不默认禁止。传入 BGM 目录时每集只能有一份选定配乐；多份不能按文件名猜选。配乐覆盖不足或导入轨道失败时保留候选并返回待核说明，不冒称该轨已经导入或验收。生成时长和分辨率取当前所选模型与分镜，不以历史固定镜头秒数或字数限制替代。
 
 输入按任务和镜头排序并通过内容审核。clean/not_required 可进入时间线；pending 仅用于明确标注“未完成，非最终交付”的草稿/预览，由模型安排后续回读并替换来源，不把等待交给用户。未知或 failed 需核查恢复，不得假称完成。最终选用文件必须 clean/not_required 且通过实际文件内容、字幕清理、分辨率和音画 QA。
 
@@ -53,7 +55,7 @@ Windows 原声生成对同根目录、同名请求互斥；生成期间保护活
 
 ## 字幕交付样式
 
-- **字幕由工具生成**：按 `muse-episode-delivery` 的三步调用 `episode_subtitles` 与 `jianying_draft`。文字取自云转写听到的内容并对照锁定剧本纠正，时间是实测字词时间；不自己写台词、对齐、回执或偏移，不运行 `align_subtitles.py`。人工字幕和旧项目的手工流程见[旧流程与人工字幕](references/legacy-manual-subtitles.md)。
+- **字幕由工具生成**：优先核对同源字幕和时钟。过期、缺失、未核或换镜后，先复查来源和获准范围。`episode_subtitles build` 在缺识别时会提交云转写，只准直连剧变时不能用来探测缓存或补单。缺时钟就说明缺口。获准后仅处理变化部分，在途只跟原任务。按实测字词时间和锁定剧本核对，不自己写台词、对齐、回执或偏移，不运行 `align_subtitles.py`。人工字幕和旧项目的手工流程见[旧流程与人工字幕](references/legacy-manual-subtitles.md)。
 - **单行、无标点、按语义切分**。用空格分隔语义组代替逗号句号；实际可用宽度、字体和字号以当前 `render_preview` 与真实字形测量为准；Muse 短剧产品竖版新输出采用统一视觉，不沿用旧项目或时间线字幕样式。单条建议不超过 14 个有效字（空格按半字计）；超长优先在真实字词切点拆成连续单行；缺切点时保留原句候选并标明待核，不为字数要求编造时间。
 - 不合并不同说话人的句子；动作和未发声的心理描写不出字幕。
 

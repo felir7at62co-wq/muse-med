@@ -31,6 +31,18 @@ it('keeps each source at least ten decibels lower when the deployment caps sourc
   expect(appliedGain(-40, -10)).toBe(-10)
 })
 
+it('normalizes quiet and loud cues while respecting both peak and deployment limits', () => {
+  const quiet = { integratedLufs: -30.2, truePeakDb: -12 }
+  expect(appliedGain(-35, 9, -23, quiet)).toBe(7.2)
+  expect(appliedGain(-35, 9, -23, { ...quiet, integratedLufs: -70 })).toBe(0)
+  expect(appliedGain(-35, -10, -23, quiet)).toBe(-10)
+  expect(appliedGain(-35, 9, -23, { ...quiet, truePeakDb: -2.2 })).toBe(0.7)
+  expect(appliedGain(-35, 9, -23, { ...quiet, integratedLufs: -50 })).toBe(9)
+  expect(appliedGain(-21, 9, -23, { integratedLufs: -13.4, truePeakDb: 0.1 })).toBe(-9.6)
+  expect(() => appliedGain(-35, 9, -23)).toThrow('真峰值')
+  expect(() => appliedGain(-35, 9, -80, quiet)).toThrow('LUFS')
+})
+
 it.each([NaN, Infinity, -121, 10])('rejects an invalid source-gain ceiling: %s', (ceiling) => {
   expect(() => appliedGain(-20, ceiling)).toThrow('增益上限')
 })

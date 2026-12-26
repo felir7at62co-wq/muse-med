@@ -3688,9 +3688,11 @@ describe('headless recorded-session snapshots', () => {
                 expect(bibleBlock.text).toContain(text)
               }
               for (const text of ['可以只用一首，也可以不额外添加 BGM', '实际可播放 A/B 试听', '集中一次请求反馈',
-                'audio_preview', 'bgm_match.story', 'references/story-bgm-selection.md', 'previous_track_id', '对白真实含义', '−10 dB']) {
+                'audio_preview', 'bgm_match.story', 'references/story-bgm-selection.md', 'previous_track_id', '对白真实含义',
+                '两段完整、不同的音乐', '−23 LUFS', '成片 `1.45/1`', '配乐听得见且不盖对白']) {
                 expect(renderBlock.text).toContain(text)
               }
+              expect(renderBlock.text).not.toContain('源曲增益封顶 −10 dB')
               const matchBlock = results[2]?.content.find(block => block.type === 'text')
               const composeBlock = results[3]?.content.find(block => block.type === 'text')
               if (matchBlock?.type !== 'text' || composeBlock?.type !== 'text') throw new Error('Missing real BGM feedback tool results')
