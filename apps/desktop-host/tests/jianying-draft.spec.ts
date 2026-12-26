@@ -221,6 +221,12 @@ it.runIf(Boolean(mediaPython && mediaFfmpeg))('keeps the verified picture clock 
     .rejects.toThrow('帧数或时间戳')
   expect(await readdir(source.input.drafts_dir)).toEqual([])
   await writeFile(receiptPath, JSON.stringify(source.receipt))
+  // This fixture authors its SRT by hand. A picture receipt alone cannot
+  // establish subtitle provenance, even when the two files have matching hashes.
+  await expect(Draft.generateJianyingDraft(f.ctx.subprocess, source.input, config, f.signal))
+    .rejects.toThrow('字幕缺少时钟回执')
+  expect(await readdir(source.input.drafts_dir)).toEqual([])
+  await writeFile(source.input.request_file, JSON.stringify({ ...source.request, subtitle_source: 'manual' }))
   const result = await Draft.generateJianyingDraft(f.ctx.subprocess, source.input, config, f.signal)
   expect(result).toMatchObject({ success: true, drafts_created: 1, editor_open_verified: false,
     rendered_mix: { source_mp4_sha256: source.workingSha, sample_rate: 48_000, channels: 2, sample_count: 48_000 } })
@@ -346,6 +352,8 @@ it.runIf(Boolean(mediaPython && mediaFfmpeg)).each([
         ffmpegPath: mediaFfmpeg, ffprobePath: process.env.DSH_FFPROBE_PATH ?? 'ffprobe',
         graceMs: 100, maxInputBytes: 65536, maxOutputBytes: 65536,
         ...(styleCase === 'subtitle-only' ? { enforceSubtitleVisual: true,
+          fontsDir: process.env.DSH_FONTS_DIR ?? join(dirname(mediaFfmpeg), '../../fonts'),
+          subtitleFontFamily: 'Zhuque Fangsong (technical preview)',
           defaultSubtitleVisual: { schema_version: 1, reference_width: 480, reference_height: 854,
             font_size_px: 46, outline_px: 1.25, center_y_ratio: 0.736747073, max_width_ratio: 0.9 } } : {}) }
       if (styleCase === 'subtitle-only') {
@@ -364,6 +372,7 @@ it.runIf(Boolean(mediaPython && mediaFfmpeg)).each([
       if (projectStyle && styleCase === 'project') {
         expect(response.isError, JSON.stringify(response.content)).toBe(true)
         expect(JSON.stringify(response.content)).toContain('字体')
+        expect(response.value).toBeUndefined()
       } else {
         expect(response.isError, JSON.stringify(response.content)).not.toBe(true)
         expect(response.value).toMatchObject({ success: true, drafts_created: 1, editor_open_verified: false,
@@ -389,7 +398,7 @@ it.runIf(Boolean(mediaPython && mediaFfmpeg)).each([
       expect(content.tracks.find(track => track.name === '视频轨道')?.segments[0]?.volume).toBe(0)
       expect(content.tracks.find(track => track.name === '主音频轨道')?.segments.map(segment => segment.volume)).toEqual([1])
       expect(content.tracks.find(track => track.name === 'BGM轨道')?.segments.map(segment => segment.volume)).toEqual([1])
-      expect(JSON.stringify(response.value)).not.toContain('剪映配乐待完成')
+      expect(JSON.stringify(response.value ?? response.content)).not.toContain('剪映配乐待完成')
       expect(content.materials.texts.some((text: { content: string }) => text.content.includes('原生草稿回归'))).toBe(true)
       if (photorealistic) {
         expect(content.tracks.find(track => track.name === '片尾特效')?.segments.map(segment => segment.volume)).toEqual([0])
@@ -406,15 +415,25 @@ it.runIf(Boolean(mediaPython && mediaFfmpeg)).each([
         expect(markSegment?.clip?.transform.y).toBe(-0.8625)
         const dialogueText = content.materials.texts.find(material => material.content.includes('原生草稿回归'))
         expect(dialogueText).toBeDefined()
-        const dialogueStyle = (JSON.parse(dialogueText?.content ?? '{}') as { styles: { size: number }[] }).styles[0]
-        expect(dialogueStyle?.size).toBe(11)
-        if (styleCase === 'subtitle-only') expect(dialogueStyle).not.toHaveProperty('font')
+        const dialogueStyles = (JSON.parse(dialogueText?.content ?? '{}') as { styles: { size: number }[] }).styles
+        expect(dialogueStyles[0]?.size).toBe(11)
         const review = JSON.parse(await readFile(join(f.input.drafts_dir, 'native-host-95', 'muse-review.json'), 'utf8')) as {
           subtitle_font: { requested: string | null; status: string; resolved: string }
         }
         if (styleCase === 'project') {
           expect(review.subtitle_font).toEqual(expect.objectContaining({ requested: '山海经', status: 'backendUnsupported', resolved: null }))
           expect(JSON.stringify(response.content)).toContain('字体')
+        } else if (styleCase === 'subtitle-only') {
+          const root = join(f.input.drafts_dir, 'native-host-95', 'Resources', 'fonts')
+          const path = join(root, 'ZhuqueFangsong-Regular.ttf')
+          const license = join(root, 'LICENSE-ZhuqueFangsong.txt')
+          const digest = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex')
+          expect(review.subtitle_font).toMatchObject({
+            requested: config.subtitleFontFamily, status: 'localFileBound', binding_verified: true,
+            saved_reference_matched: true, delivery_ready: true, path, license_path: license,
+            sha256: await digest(path), license_sha256: await digest(license),
+          })
+          for (const span of dialogueStyles) expect(span).toMatchObject({ font: { id: '', path } })
         } else {
           expect(review.subtitle_font).toEqual(expect.objectContaining({ requested: null, status: 'notRequested' }))
         }

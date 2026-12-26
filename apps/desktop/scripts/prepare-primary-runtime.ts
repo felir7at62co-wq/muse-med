@@ -1,7 +1,7 @@
 /** Desktop resource locations and signing-aware verification for the shared runtime builder. */
 
 import { readFileSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { preparePrimaryRuntime as preparePayload, smokePrimaryRuntime as smokePayload } from '../../../scripts/primary-runtime/prepare.ts'
@@ -35,12 +35,26 @@ export async function prepareMacFonts(output: string, cache: string, lock: Media
     await verifyMediaResource(join(stage, 'fonts', lock.font.filename), lock.font)
     await mkdir(join(output, 'fonts'), { recursive: true })
     await mkdir(join(output, 'notices'), { recursive: true })
+    // Retain the distribution notices. Both the Python draft writer and TypeScript
+    // delivery verifier also resolve licenses relative to the managed fonts.
+    await mkdir(join(output, 'licenses'), { recursive: true })
     await cp(join(stage, 'fonts'), join(output, 'fonts'), { recursive: true })
     for (const [index, notice] of notices.entries()) {
-      await cp(licenses[index]!, join(output, 'notices', notice.filename))
-      await verifyMediaResource(join(output, 'notices', notice.filename), notice)
+      for (const folder of ['notices', 'licenses']) {
+        const path = join(output, folder, notice.filename)
+        await cp(licenses[index]!, path)
+        await verifyMediaResource(path, notice)
+      }
     }
-    await verifyMediaResource(join(output, 'fonts', lock.subtitleFont.filename), lock.subtitleFont)
+    const fonts = [lock.font, lock.subtitleFont]
+    for (const fontFile of fonts) await verifyMediaResource(join(output, 'fonts', fontFile.filename), fontFile)
+    // Only publish the locked identities after checking the final bytes. The
+    // independent macos-media.json continues to describe the FFmpeg payload.
+    const files = [
+      ...fonts.map(({ filename, bytes, sha256 }) => ({ path: `fonts/${filename}`, bytes, sha256 })),
+      ...notices.map(({ filename, bytes, sha256 }) => ({ path: `licenses/${filename}`, bytes, sha256 })),
+    ]
+    await writeFile(join(output, 'media-runtime.json'), JSON.stringify({ version: 1, files }) + '\n')
   } finally { await rm(stage, { recursive: true, force: true }) }
 }
 

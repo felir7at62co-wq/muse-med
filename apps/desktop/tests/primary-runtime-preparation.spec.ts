@@ -46,9 +46,21 @@ it('packages both locked Mac fonts and licenses offline and rejects a changed ca
     await prepareMacFonts(output, cache, lock)
     expect(await readFile(join(output, 'fonts', 'subtitle.ttf'))).toEqual(subtitle)
     expect(await readFile(join(output, 'fonts', 'watermark.otf'))).toEqual(resources.get('watermark.otf'))
-    for (const notice of lock.notices) expect(await readFile(join(output, 'notices', notice.filename))).toEqual(resources.get(notice.filename))
+    for (const notice of lock.notices) {
+      expect(await readFile(join(output, 'notices', notice.filename))).toEqual(resources.get(notice.filename))
+      expect(await readFile(join(output, 'licenses', notice.filename))).toEqual(resources.get(notice.filename))
+    }
+    const manifest = await readFile(join(output, 'media-runtime.json'), 'utf8')
+    const files = []
+    for (const relative of ['fonts/watermark.otf', 'fonts/subtitle.ttf',
+      'licenses/LICENSE-NotoSansCJK.txt', 'licenses/LICENSE-ZhuqueFangsong.txt']) {
+      const bytes = await readFile(join(output, relative))
+      files.push({ path: relative, bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') })
+    }
+    expect(JSON.parse(manifest)).toEqual({ version: 1, files })
     await writeFile(join(cache, 'subtitle.zip'), 'tampered')
     await expect(prepareMacFonts(output, cache, lock)).rejects.toThrow(/size|checksum/)
     await expect(prepareMacFonts(output, cache, { ...lock, notices: [] })).rejects.toThrow('missing font license')
+    expect(await readFile(join(output, 'media-runtime.json'), 'utf8')).toBe(manifest)
   } finally { await rm(root, { recursive: true, force: true }) }
 })
