@@ -1,10 +1,10 @@
 {
-  "instructions": "公司方法和参考文档来自管理台，仅读取全员可见的内容。先用 company_knowledge_search({skills:true}) 查看专业方法的用途和适用场景，再按需要用 company_knowledge_read 读正文。目录不含正文，查到方法不代表已使用。若有 skillRelease，company-methods 支持同一任务跨会话续用原版。新任务用新的 task_ref，续写、续页和查附件沿用同一 task_ref 和 expected_release。不能读取原版时说明缺口。",
+  "instructions": "Muse 公司知识库提供短剧创作与制作的专业方法（Skills）。小说改编、剧本创作与续写、视频转剧本、分集、分镜和剪辑等任务，可按工作内容检索并应用相应方法，无需用户报出技能名。company_knowledge_search 查用途，company_knowledge_read 读正文和相关附页。检索只用通用任务词，不传用户原文、书名、路径或身份。普通聊天、计算等无关请求无需查库。",
   "tools": [
     {
       "name": "company_knowledge_search",
       "title": "查找公司知识",
-      "description": "查找公司全员可读文档。专业方法目录带 skillCatalog:true，列出名称、用途、页 ID 和版本。续页保留原筛选条件，遇 knowledge_changed 时从头查。",
+      "description": "小说转剧本、改编短剧、续写、视频转写、分集、分镜、剪辑等创作任务的公司专业 Skills 入口。用 skills:true 和通用任务词 q（如“小说”“分镜”）查适用方法，不传用户材料。省略 q 可浏览目录。按 summary 判断用途，正文与附页用 company_knowledge_read 读取。目录续页保留筛选，doc_from 取 docsNext，expected_docs_sha256 取 docsSha256。普通公司文档可省略 skills。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -59,7 +59,7 @@
     {
       "name": "company_knowledge_read",
       "title": "阅读公司知识",
-      "description": "按页 ID 读正文。用 more 续读至 null。linkedDocs 如有，列出本段可读的同源 Markdown 引用，用其 id 和 sha256 分别传 page 和 expected_sha256 另读。受限或版本不符时弃用该页。",
+      "description": "读取并应用短剧创作 Skills 正文与附页。用 company_knowledge_search 返回的 id 作 page、sha256 作 expected_sha256，技能主页另传 expected_skill 取 skill。more 非空时用 from 续读。相关附页按 linkedDocs 各自的 id 和 sha256 另读，不带主页的 expected_skill。公司方法包用不含用户信息的稳定 task_ref 和对应 skillRelease 作 expected_release，同一任务沿用原版。",
       "inputSchema": {
         "type": "object",
         "properties": {

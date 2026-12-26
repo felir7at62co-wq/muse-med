@@ -17,7 +17,7 @@ import {answerMuse} from './muse-api.mjs';
 import {readKnowledge,editKnowledge,planKnowledgeSuggestion,submitKnowledgeSuggestion} from './knowledge.mjs';
 import {addExam,addGrader} from './exams.mjs';
 import {listenCompanyKnowledge} from './company-knowledge.mjs';
-import {createCompanyKnowledgeTools} from '../muse-accounts/company-knowledge-tools.mjs';
+import {createCompanyKnowledgeTools,externalKnowledgeDiscovery} from '../muse-accounts/company-knowledge-tools.mjs';
 import {createAgentAccessStore} from '../muse-accounts/agent-access.mjs';
 import {createGenMcp} from '../muse-accounts/gen-mcp.mjs';
 import {loadConfig} from './config.mjs';
@@ -89,7 +89,7 @@ async function fixture(t,skillDirectories=[],options={}){
   if(kind==='models')return {status:200,value:{image:{models:[]}}};
   throw Error('unexpected generation read');
  }},
-  contributions:[contribution],publicOrigin:'https://fixture.invalid'});
+  contributions:[options.external?externalKnowledgeDiscovery(contribution):contribution],publicOrigin:'https://fixture.invalid'});
  let requestId=0;
  const rpc=async(token,method,params,headers={})=>{
   const answer=await mcp({method:'POST',headers:{authorization:'Bearer '+token,'mcp-protocol-version':'2025-06-18',...headers},body:JSON.stringify({jsonrpc:'2.0',id:++requestId,method,...params?{params}:{}})});
@@ -1189,4 +1189,56 @@ test('a cached graph forgets method and child titles when a hold changes without
  addExam(app.ctx('owner'),{category:'exam',hide:'script',names:'Example one'});
  const after=await graph();
  assert.ok(!after.includes(firstId)&&!after.includes(referenceId));
+});
+
+test('only external skill queries expand task phrases, after audience checks and before body mentions',{skip},async t=>{
+ const f=await fixture(t,['methods'],{external:true}),auth=f.connect('member','knowledge.read');
+ await mkdir(join(f.company,'methods'));
+ for(const [key,title,summary,body,privacy='company'] of [
+  ['general','小说转分场剧本','将小说改编成短剧','范例'],
+  ['other','资料索引','辅助资料','网文转剧本的资料'],
+  ['hidden','网文转剧本','仅限本人','私有方法','owner'],
+  ['footage','视频转剧本','从成片提取分场稿','画面'],
+  ['movie','剧本转视频','制作成片','成片'],
+  ['transcribe','视频转写','视频转写','要点'],
+  ['create','生成视频','生成视频','视频'],
+ ]){
+  await writeFile(join(f.company,'methods',key+'.md'),'---\nprivacy: '+privacy+'\ntitle: '+title+'\nsummary: '+summary+'\nskill: '+key+'\n---\n'+body);
+ }
+ const search=async(q,skills=true)=>(await f.call(auth,'company_knowledge_search',{q,skills})).value.result.structuredContent.docs;
+ const docs=await search('网文转剧本');
+ assert.deepEqual(docs.map(doc=>[doc.skill,doc.matchKind]),[['general','任务方向'],['other','正文提及']]);
+ assert.ok(docs.every(doc=>!Object.hasOwn(doc,'body')));
+ for(const [q,expected] of [['改编短剧','general'],['把小说改成剧本','general'],['视频转剧本','footage'],
+   ['剧本转视频','movie'],['视频转写','transcribe'],['生成视频','create']]){
+  assert.equal((await search(q))[0]?.skill,expected,q);
+ }
+ for(const q of ['剧本转小说','小说禁止改编成剧本','部门报销'])assert.deepEqual(await search(q),[]);
+ assert.deepEqual((await search('网文转剧本',false)).map(doc=>doc.path),['methods/other.md']);
+ const original=await f.contribution.tools[0].run({q:'网文转剧本',skills:true},{account:{id:'member'},grantId:'123456abcdef',desktopKnowledge:true});
+ assert.deepEqual(original.docs.map(doc=>doc.skill),['other']);
+ assert.equal(original.docs[0].matchKind,undefined);
+ assert.equal(f.relayCalls(),0);
+});
+
+test('a verified reference label is available on demand without reading the linked page',{skip},async t=>{
+ const {first,start}=await releaseFixture(t),{app,connect}=await start(first);
+ const reader=connect('member'),entry=(await reader.search({})).docs[0];
+ const args={page:entry.id,expected_sha256:entry.sha256,expected_skill:entry.skill,expected_release:first,task_ref:sha('visible link')};
+ const context={account:{id:'member'},grantId:'123456abcdef'};
+ const external=externalKnowledgeDiscovery(app.contribution);
+ const count=()=>Number(app.state.prepare('SELECT count(*) AS n FROM knowledge_reads').get().n);
+ assert.equal(count(),0);
+ const page=await external.tools[1].run(args,context);
+ assert.equal(count(),1);
+ assert.deepEqual(page.referenceHints,[{index:0,label:'Guidance'}]);
+ assert.equal(page.linkedDocs[0].target,'references/rule.md');
+ assert.doesNotMatch(JSON.stringify(page),/Reference one/);
+ const raw=await app.contribution.tools[1].run(args,context);
+ assert.equal(raw.referenceHints,undefined);
+ assert.equal(raw.segmentSha256,page.segmentSha256);
+ const ref=page.linkedDocs[0];
+ const child=await external.tools[1].run({page:ref.id,expected_sha256:ref.sha256,task_ref:args.task_ref,expected_release:first},context);
+ assert.equal(child.body,'Reference one');
+ assert.equal(child.skillRelease,first);
 });

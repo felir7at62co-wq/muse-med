@@ -41,7 +41,7 @@ import {createMemorySessionStore,DEFAULT_SESSION_TTL_MS,openSessionStore,resolve
 import {createKbMcp} from './kb-mcp.mjs';
 import {createGenMcp,MCP_MAX_BODY} from './gen-mcp.mjs';
 import {DEFAULT_SCOPE,openAgentAccessStore} from './agent-access.mjs';
-import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
+import {createCompanyKnowledgeTools,externalKnowledgeDiscovery} from './company-knowledge-tools.mjs';
 import {createDesktopKnowledgeMcp,DESKTOP_KNOWLEDGE_PATH} from './desktop-knowledge-mcp.mjs';
 import {openLibraryTools} from './library-tools.mjs';
 import {openStationSearch} from './station-mcp-client.mjs';
@@ -771,7 +771,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   */
  server.openAgentDoor=({access,knowledge,library})=>{
   if(genMcp)throw Error('MCP is already open');
-  const contributions=knowledge?[knowledge]:[];
+  const contributions=knowledge?[externalKnowledgeDiscovery(knowledge)]:[];
   if(library)contributions.push(...library.contributions);
   const scopes=[...genRelay?.read?[DEFAULT_SCOPE]:[],...contributions.map(service=>service.scope)];
   if(!scopes.length)return {door:false};

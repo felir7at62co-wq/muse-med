@@ -319,7 +319,12 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,contribu
    const dispatched=message.method==='tools/call'&&catalogOf.byName.get(message.params?.name);
    const permission=dispatched?.scope;
    if(permission&&answer.status===200&&!authorizedFor(permission))return unauthorized(!dispatched.readOnly);
-   if(permission===DEFAULT_SCOPE&&answer.status===200)return {...answer,beforeReply:()=>authorizedFor(permission)?answer:unauthorized()};
+   // A knowledge grant can expire after discovery or a read resolves and before the HTTP response is written.
+   const showsKnowledge=context.discovery?.tools.some(tool=>catalogOf.byName.get(tool.name)?.scope===KNOWLEDGE_SCOPE);
+   const replyScope=showsKnowledge?KNOWLEDGE_SCOPE:permission;
+   if((replyScope===DEFAULT_SCOPE||replyScope===KNOWLEDGE_SCOPE)&&answer.status===200){
+    return {...answer,beforeReply:()=>authorizedFor(replyScope)?answer:unauthorized()};
+   }
    return answer;
   }catch(error){
    if(error instanceof ConnectionEnded)return unauthorized();

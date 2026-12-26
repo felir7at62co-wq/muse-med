@@ -92,12 +92,12 @@ function releaseInfo(result,args){
  return {skillRelease,...args.task_ref!==undefined?{taskBound}:{}};
 }
 
-async function post(socket,operation,body,timeoutMs){
+async function post(socket,operation,body,timeoutMs,rankSkills=false){
  const directory=await lstat(dirname(socket)),peer=await lstat(socket);
  if(!directory.isDirectory()||!peer.isSocket()||((directory.mode|peer.mode)&0o007)!==0)throw Error('Private service unavailable');
  return new Promise((resolve,reject)=>{
   const text=JSON.stringify(body);
-  const sent=request({socketPath:socket,agent:false,method:'POST',path:'/v1/'+operation,headers:{'content-type':'application/json','content-length':Buffer.byteLength(text)},signal:AbortSignal.timeout(timeoutMs)},answer=>{
+  const sent=request({socketPath:socket,agent:false,method:'POST',path:'/v1/'+operation,headers:{'content-type':'application/json','content-length':Buffer.byteLength(text),...rankSkills?{'x-muse-skill-search':'purpose-v2'}:{}},signal:AbortSignal.timeout(timeoutMs)},answer=>{
    const parts=[];let bytes=0;
    answer.on('data',part=>{bytes+=part.length;if(bytes>1024*1024){sent.destroy(Error('answer too large'));return;}parts.push(part);});
    answer.on('error',reject);
@@ -128,12 +128,13 @@ export function createCompanyKnowledgeTools({socket,timeoutMs=10000}){
     ||value.member!==true||Object.keys(value).length!==(stamp.catalogEpoch?5:4))throw refuse(...UNAVAILABLE);
   return stamp.catalogEpoch?stamp:true;
  }
- async function forward(operation,args,{account,grantId,desktopKnowledge}){
+ async function forward(operation,args,{account,grantId,desktopKnowledge,rankSkills}){
+  const ranked=rankSkills===true&&operation==='search'&&args.skills===true&&!!args.q?.trim();
   if((args.expected_skill!==undefined||args.from>0)&&args.expected_sha256===undefined)throw refuse('invalid_request','读取技能或续读正文须传 expected_sha256');
   if(args.expected_docs_sha256!==undefined&&!args.doc_from)throw refuse('invalid_request','目录版本只用于续页，请同时传上一页的 docsNext 作为 doc_from');
   const sent={...args};if(sent.skills===false)delete sent.skills;
   let answer;
-  try{answer=await post(socket,operation,{version:1,account:account.id,connection:grantId,args:sent},timeoutMs);}catch{throw refuse(...UNAVAILABLE);}
+  try{answer=await post(socket,operation,{version:1,account:account.id,connection:grantId,args:sent},timeoutMs,ranked);}catch{throw refuse(...UNAVAILABLE);}
   const {status,value}=answer;
   if(status===200){
    if(value.version!==1||value.account!==account.id||value.connection!==grantId||value.audience!=='company'||!plain(value.result)||value.result.audience!=='company')throw refuse(...UNAVAILABLE);
@@ -148,7 +149,12 @@ export function createCompanyKnowledgeTools({socket,timeoutMs=10000}){
      if(!plain(entry)||typeof entry.id!=='string'||typeof entry.title!=='string'||typeof entry.unavailable!=='boolean')throw refuse(...UNAVAILABLE);
      return {id:entry.id,title:entry.title,unavailable:entry.unavailable};
     });
-    return {...releaseInfo(result,args),...stamp,audience:'company',docs:result.docs.map(metadata),docsNext:result.docsNext,sources,
+    return {...releaseInfo(result,args),...stamp,audience:'company',docs:result.docs.map(page=>{
+      const doc=metadata(page);
+      if(!ranked||page.exam||page.matchKind===undefined)return doc;
+      if(!MATCH_KINDS.has(page.matchKind))throw refuse(...UNAVAILABLE);
+      return {...doc,matchKind:page.matchKind};
+     }),docsNext:result.docsNext,sources,
      ...args.skills?{skillCatalog:true}:{},...result.docsSha256?{docsSha256:result.docsSha256}:{}};
    }
    if(args.expected_skill!==undefined){
@@ -196,4 +202,52 @@ export function createCompanyKnowledgeTools({socket,timeoutMs=10000}){
     expected_sha256:{type:'string',pattern:'^[0-9a-f]{64}$',description:'使用专业方法或续读时必填，保持目录或首段返回的 sha256'},
     expected_skill:{type:'string',minLength:1,maxLength:200,pattern:'^[a-z0-9]+(?:-[a-z0-9]+)*$',description:'读专业方法时填目录的 skill，续读时保持不变'}},['page'],'read'),
  ]};
+}
+
+const MATCH_KINDS=new Set(['标题命中','摘要命中','路径命中','正文提及','顺序相关','任务方向','同义匹配','用途相关']);
+
+// A short purpose may be copied only from a verified, already transmitted paragraph.
+// The linked page is not fetched here. Its ID, hash, order and the verified segment stay unchanged.
+function visibleReferenceHints(page){
+ if(page.source!=='company-methods'||!page.readOnly||!hash(page.skillRelease)||!page.linkedDocs?.length
+    ||!hash(page.segmentSha256)||!hash(page.bodySha256)||typeof page.body!=='string')return page;
+ const hints=[],seen=new Set();
+ const positions=new Map(page.linkedDocs.map((p,index)=>[p.target,index]));
+ const safe=/^[\p{Script=Han}A-Za-z0-9 \-、，/（）()·]{1,44}$/u;
+ for(const m of page.body.matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,500})\)/g)){
+  const index=positions.get(m[2]),label=m[1].trim();
+  if(index===undefined||seen.has(index)||!safe.test(label))continue;
+  seen.add(index);
+  const before=page.body.slice(Math.max(0,m.index-84),m.index);
+  const fragment=before.split(/[\n。，；！？,;!?]/u).at(-1).trim();
+  const purpose=fragment.match(/^(.{2,44}?)(?:详见|参见|参考|请看|见|查阅)$/u)?.[1]?.trim();
+  hints.push({index,label,...purpose&&safe.test(purpose)?{purpose}:{}});
+ }
+ return hints.length?{...page,referenceHints:hints}:page;
+}
+
+// Only the external gateway advertises these descriptions. Desktop clients keep their original instructions.
+const EXTERNAL_NOTE='Muse 公司知识库提供短剧创作与制作的专业方法（Skills）。小说改编、剧本创作与续写、视频转剧本、分集、分镜和剪辑等任务，可按工作内容检索并应用相应方法，无需用户报出技能名。company_knowledge_search 查用途，company_knowledge_read 读正文和相关附页。检索只用通用任务词，不传用户原文、书名、路径或身份。普通聊天、计算等无关请求无需查库。';
+const EXTERNAL_HELP=new Map([
+ ['company_knowledge_search','小说转剧本、改编短剧、续写、视频转写、分集、分镜、剪辑等创作任务的公司专业 Skills 入口。用 skills:true 和通用任务词 q（如“小说”“分镜”）查适用方法，不传用户材料。省略 q 可浏览目录。按 summary 判断用途，正文与附页用 company_knowledge_read 读取。目录续页保留筛选，doc_from 取 docsNext，expected_docs_sha256 取 docsSha256。普通公司文档可省略 skills。'],
+ ['company_knowledge_read','读取并应用短剧创作 Skills 正文与附页。用 company_knowledge_search 返回的 id 作 page、sha256 作 expected_sha256，技能主页另传 expected_skill 取 skill。more 非空时用 from 续读。相关附页按 linkedDocs 各自的 id 和 sha256 另读，不带主页的 expected_skill。公司方法包用不含用户信息的稳定 task_ref 和对应 skillRelease 作 expected_release，同一任务沿用原版。'],
+]);
+
+/**
+ * Describe both read-only tools even for a host which only shows its model the tool list.
+ * Keep the original call and validation. Request optional catalog ranking and decorate authorized output only.
+ * @param {object} group Knowledge contribution from this gateway.
+ * @returns {object} Metadata view for third-party MCP only, or the original group when incompatible.
+ */
+export function externalKnowledgeDiscovery(group){
+ if(group.scope!==KNOWLEDGE_SCOPE||!Array.isArray(group.tools)||group.tools.length!==EXTERNAL_HELP.size
+   ||new Set(group.tools.map(tool=>tool.name)).size!==EXTERNAL_HELP.size
+   ||!group.tools.every(tool=>EXTERNAL_HELP.has(tool.name)&&tool.scope===KNOWLEDGE_SCOPE
+     &&tool.annotations?.readOnlyHint===true&&tool.annotations.openWorldHint===false))return group;
+ const tools=group.tools.map(tool=>({...tool,description:EXTERNAL_HELP.get(tool.name),
+  async run(args,context){
+   const page=await tool.run(args,{...context,rankSkills:true});
+   return tool.name==='company_knowledge_read'?visibleReferenceHints(page):page;
+  }}));
+ return {...group,tools,note:EXTERNAL_NOTE};
 }

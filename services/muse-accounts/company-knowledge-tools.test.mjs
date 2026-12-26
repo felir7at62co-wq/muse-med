@@ -9,7 +9,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {createAgentAccessStore} from './agent-access.mjs';
 import {createGenMcp} from './gen-mcp.mjs';
 import {withRegisteredJobs} from './test-fixtures/gen-jobs-mcp.mjs';
-import {createCompanyKnowledgeTools} from './company-knowledge-tools.mjs';
+import {createCompanyKnowledgeTools,externalKnowledgeDiscovery} from './company-knowledge-tools.mjs';
 
 const skip=process.platform==='win32'?'the private server uses a POSIX Unix socket':false;
 
@@ -30,7 +30,7 @@ function door(t,socket){
  const access=createAgentAccessStore(new DatabaseSync(':memory:'));t.after(()=>access.close());
  const client=access.registerClient({name:'offline',redirectUris:['http://127.0.0.1/callback']});
  const token=access.connect(account,client.id,'knowledge.read').access;
- const knowledge=createCompanyKnowledgeTools({socket});
+ const knowledge=externalKnowledgeDiscovery(createCompanyKnowledgeTools({socket}));
  const handler=createGenMcp({access,accounts:{get:id=>id===account.id?account:undefined},contributions:[knowledge],publicOrigin:'https://fixture.invalid'});
  const call=async(name,args={})=>{
   const prepared=await handler({method:'POST',headers:{authorization:'Bearer '+token},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}})});
@@ -304,7 +304,7 @@ test('a private reply must identify this grant and omit unrelated fields before 
 
 test('combined discovery preserves personal video queries, project revocation and each scope in both protocols',{skip},async t=>{
  const service=await standIn(t,entry=>({body:envelope(entry,catalog())}));
- const contributions=[createCompanyKnowledgeTools({socket:service.socket})];
+ const contributions=[externalKnowledgeDiscovery(createCompanyKnowledgeTools({socket:service.socket}))];
  const expected=async name=>JSON.parse(await readFile(new URL('./test/'+name+'-mcp.expected.json',import.meta.url),'utf8'));
  const gen=await expected('gen-jobs'),company=await expected('company-knowledge');
  for(const scope of ['gen.read','knowledge.read','gen.read knowledge.read'])await withRegisteredJobs(async f=>{
@@ -405,4 +405,46 @@ test('task-scoped reads and searches reject missing, mismatched and unbound vers
  assert.equal(restored.skillRelease,release);
  assert.equal(restored.taskBound,true);
  assert.equal(restored.body,entry.body);
+});
+
+test('external discovery does not change the desktop tools, their inputs or any unrelated contribution',()=>{
+ const raw=createCompanyKnowledgeTools({socket:join(tmpdir(),'unused')}),external=externalKnowledgeDiscovery(raw);
+ assert.match(external.note,/小说改编/);
+ assert.doesNotMatch(raw.note,/小说改编/);
+ for(const [index,tool] of external.tools.entries()){
+  const original=raw.tools[index];
+  assert.notEqual(tool.description,original.description);
+  assert.equal(tool.inputSchema,original.inputSchema);
+  assert.equal(tool.annotations,original.annotations);
+  assert.equal(tool.scope,original.scope);
+ }
+ for(const other of [{...raw,scope:'gen.read'},{...raw,tools:raw.tools.slice(1)},
+  {...raw,tools:raw.tools.map(tool=>({...tool,annotations:{readOnlyHint:false}}))}]){
+  assert.equal(externalKnowledgeDiscovery(other),other);
+ }
+});
+
+test('an external grant revoked before writing the result withholds instructions, tools and method contents',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,skillPage)}));
+ for(const [method,params] of [['initialize',{}],['tools/list',{}],['tools/call',{name:'company_knowledge_read',arguments:{page:skillEntry.id}}]]){
+  const d=door(t,service.socket);
+  const prepared=await d.handler({method:'POST',headers:{authorization:'Bearer '+d.token},body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})});
+  assert.equal(prepared.status,200);
+  assert.match(prepared.body,method==='tools/call'?/OFFLINE_SKILL_BODY/:/company_knowledge_search/);
+  d.revoke();
+  const blocked=prepared.beforeReply();
+  assert.equal(blocked.status,401);
+  assert.doesNotMatch(blocked.body,/OFFLINE_SKILL_BODY|company_knowledge_search|小说改编/);
+ }
+ assert.equal(service.requests.length,1);
+});
+
+test('unknown match labels never pass through a ranked catalog or change a plain search',{skip},async t=>{
+ const service=await standIn(t,entry=>({body:envelope(entry,catalog([{...skillEntry,matchKind:'UNRECOGNIZED_METADATA'}]))}));
+ const d=door(t,service.socket);
+ const denied=await d.call('company_knowledge_search',{q:'方法',skills:true});
+ assert.equal(denied.structuredContent.code,'knowledge_unavailable');
+ const ordinary=await d.call('company_knowledge_search',{q:'方法'});
+ assert.equal(ordinary.isError,undefined);
+ assert.doesNotMatch(JSON.stringify([denied,ordinary]),/UNRECOGNIZED_METADATA/);
 });

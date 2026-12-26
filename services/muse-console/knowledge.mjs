@@ -7,6 +7,7 @@
  * readers on the page itself.
  */
 import {createHash} from 'node:crypto';
+import {skillMatcher} from './skill-match.mjs';
 import {docTarget,linkedPath,readersOf,DOCS_PAGE,REF_FIELDS} from './knowledge-pages.mjs';
 import {visibleSkillPages} from './skill-releases.mjs';
 import {heldFor,pageHeldFor} from './exams.mjs';
@@ -264,6 +265,25 @@ export function readKnowledge(ctx,key,at){
 
 const foldedText=value=>String(value??'').normalize('NFKC').toLowerCase();
 
+// Limit related results to short Chinese phrases in an approved method's own catalog text.
+// Every word must occur in order in the same field.
+const methodWords=new Intl.Segmenter('zh-CN',{granularity:'word'});
+function catalogMatch(query){
+ if(!/^[\p{Script=Han}\s]{4,40}$/u.test(query))return null;
+ const words=Array.from(methodWords.segment(query)).filter(part=>part.isWordLike).map(part=>part.segment);
+ if(words.length>8||words.filter(word=>word.length>=2).length<2)return null;
+ return value=>{
+  const field=foldedText(value);
+  let offset=0;
+  for(const word of words){
+   const start=field.indexOf(word,offset);
+   if(start===-1)return false;
+   offset=start+word.length;
+  }
+  return true;
+ };
+}
+
 // A changed match on any page can shift an offset. Only the ordered matches this reader may see contribute.
 function docsDigest(pages,held,query,source,skillsOnly){
  const digest=createHash('sha256').update(JSON.stringify([query,source,skillsOnly]));
@@ -275,8 +295,8 @@ function docsDigest(pages,held,query,source,skillsOnly){
 }
 
 /**
- * The markdown pages a viewer may read that match a search, titles and summaries before text matches.
- * @param {object} ctx Console context. Authorized readers request a digest of visible matches with `includeDocsVersion`.
+ * List visible pages. External skill searches rank task matches above incidental mentions.
+ * @param {object} ctx Console context. Use `includeDocsVersion` for the ordered page digest and `rankSkills` for external method search.
  * @param {{q?:string,source?:string,from?:number,skillsOnly?:boolean}} [filter] Search, source, offset, or only approved skills.
  * @returns {{docs:object[],next:number|null,docsSha256?:string,sources:Array<{id:string,title:string,unavailable:boolean}>}} Matching pages and each source.
  */
@@ -286,15 +306,27 @@ export function listDocs(ctx,{q='',source,from=0,skillsOnly=false}={}){
  const want=foldedText(q).trim(),base=ctx.config.basePath;
  const all=docs.pages({...viewerOf(ctx),...source===undefined?{}:{source}});
  const held=knowledgeHeldFor(ctx);
- const head=[],rest=[];
+ // The external service alone opts in. Rank only after checking source, reader and exam restrictions.
+ const rank=ctx.rankSkills&&skillsOnly&&want?skillMatcher(want,docs.sources()):null;
+ const related=rank?catalogMatch(want):null;
+ const head=[],rest=[],ranked=[];
  for(const page of all){
   if(skillsOnly&&(!page.skill||held({id:page.id,title:page.title,body:page.body,doc:page})!==null))continue;
   if(!want){head.push(page);continue;}
+  if(rank){
+   const literal=foldedText(page.title).includes(want)?'标题命中':foldedText(page.summary).includes(want)?'摘要命中':
+    foldedText(page.path).includes(want)?'路径命中':related&&(related(page.title)||related(page.summary))?'顺序相关':
+    foldedText(page.body).includes(want)?'正文提及':null;
+   const relevance=rank(page,literal);
+   if(relevance)ranked.push({page,...relevance});
+   continue;
+  }
   if(foldedText(page.title+'\n'+(page.summary??'')+'\n'+page.path).includes(want))head.push(page);
   else if(foldedText(page.body).includes(want))rest.push(page);
  }
- const matched=[...head,...rest],start=Number.isSafeInteger(from)&&from>0?from:0;
- return {docs:matched.slice(start,start+DOCS_PAGE).map(page=>({id:page.id,title:page.title,href:byKey(base,page.id),source:page.source,path:page.path,summary:page.summary,updated:page.updated,
+ const matched=rank?ranked.sort((a,b)=>b.weight-a.weight).map(({page,kind})=>({...page,matchKind:kind})):[...head,...rest];
+ const start=Number.isSafeInteger(from)&&from>0?from:0;
+ return {docs:matched.slice(start,start+DOCS_PAGE).map(page=>({id:page.id,title:page.title,href:byKey(base,page.id),source:page.source,path:page.path,...rank&&page.matchKind?{matchKind:page.matchKind}:{},summary:page.summary,updated:page.updated,
    readers:readersOf(page),...skillsOnly?{skill:page.skill}:{},...skillsOnly||ctx.includeDocsVersion?{sha256:page.sha256}:{}})),
   ...ctx.includeDocsVersion&&(skillsOnly||start>0||matched.length>DOCS_PAGE)?{docsSha256:docsDigest(matched,held,want,source,skillsOnly)}:{},
   next:start+DOCS_PAGE<matched.length?start+DOCS_PAGE:null,sources:docs.status()
