@@ -1191,33 +1191,29 @@ test('a cached graph forgets method and child titles when a hold changes without
  assert.ok(!after.includes(firstId)&&!after.includes(referenceId));
 });
 
-test('only external skill queries expand task phrases, after audience checks and before body mentions',{skip},async t=>{
+test('external agents see each permitted method and its purpose in catalog order without reading the body',{skip},async t=>{
  const f=await fixture(t,['methods'],{external:true}),auth=f.connect('member','knowledge.read');
  await mkdir(join(f.company,'methods'));
- for(const [key,title,summary,body,privacy='company'] of [
-  ['general','小说转分场剧本','将小说改编成短剧','范例'],
-  ['other','资料索引','辅助资料','网文转剧本的资料'],
-  ['hidden','网文转剧本','仅限本人','私有方法','owner'],
-  ['footage','视频转剧本','从成片提取分场稿','画面'],
-  ['movie','剧本转视频','制作成片','成片'],
-  ['transcribe','视频转写','视频转写','要点'],
-  ['create','生成视频','生成视频','视频'],
+ for(const [key,title,summary,privacy='company'] of [
+  ['a','资料索引','定位可用的参考资料'],
+  ['b','小说转分场剧本','将小说改编成短剧'],
+  ['hidden','内部方法','仅限本人','owner'],
  ]){
-  await writeFile(join(f.company,'methods',key+'.md'),'---\nprivacy: '+privacy+'\ntitle: '+title+'\nsummary: '+summary+'\nskill: '+key+'\n---\n'+body);
+  await writeFile(join(f.company,'methods',key+'.md'),'---\nprivacy: '+privacy+'\ntitle: '+title+'\nsummary: '+summary+'\nskill: method-'+key+'\n---\nBODY_ONLY_'+key);
  }
- const search=async(q,skills=true)=>(await f.call(auth,'company_knowledge_search',{q,skills})).value.result.structuredContent.docs;
- const docs=await search('网文转剧本');
- assert.deepEqual(docs.map(doc=>[doc.skill,doc.matchKind]),[['general','任务方向'],['other','正文提及']]);
- assert.ok(docs.every(doc=>!Object.hasOwn(doc,'body')));
- for(const [q,expected] of [['改编短剧','general'],['把小说改成剧本','general'],['视频转剧本','footage'],
-   ['剧本转视频','movie'],['视频转写','transcribe'],['生成视频','create']]){
-  assert.equal((await search(q))[0]?.skill,expected,q);
- }
- for(const q of ['剧本转小说','小说禁止改编成剧本','部门报销'])assert.deepEqual(await search(q),[]);
- assert.deepEqual((await search('网文转剧本',false)).map(doc=>doc.path),['methods/other.md']);
- const original=await f.contribution.tools[0].run({q:'网文转剧本',skills:true},{account:{id:'member'},grantId:'123456abcdef',desktopKnowledge:true});
- assert.deepEqual(original.docs.map(doc=>doc.skill),['other']);
- assert.equal(original.docs[0].matchKind,undefined);
+ const search=async args=>(await f.call(auth,'company_knowledge_search',args)).value.result.structuredContent;
+ const catalog=await search({skills:true});
+ assert.equal(catalog.skillCatalog,true);
+ assert.deepEqual(catalog.docs.map(doc=>[doc.skill,doc.title,doc.summary]),[
+  ['method-a','资料索引','定位可用的参考资料'],
+  ['method-b','小说转分场剧本','将小说改编成短剧'],
+ ]);
+ assert.doesNotMatch(JSON.stringify(catalog),/BODY_ONLY_|内部方法|仅限本人/);
+ const desktop=args=>f.contribution.tools[0].run(args,{account:{id:'member'},grantId:'123456abcdef',desktopKnowledge:true});
+ assert.deepEqual(catalog.docs,(await desktop({skills:true})).docs);
+ assert.deepEqual((await desktop({skills:true,q:'网文转剧本'})).docs,[]);
+ assert.deepEqual((await search({q:'BODY_ONLY_a'})).docs.map(doc=>doc.path),['methods/a.md']);
+ assert.equal(Number(f.state.prepare('SELECT count(*) AS n FROM knowledge_reads').get().n),0);
  assert.equal(f.relayCalls(),0);
 });
 

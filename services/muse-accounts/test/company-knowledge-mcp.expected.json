@@ -1,10 +1,10 @@
 {
-  "instructions": "Muse 公司知识库提供短剧创作与制作的专业方法（Skills）。小说改编、剧本创作与续写、视频转剧本、分集、分镜和剪辑等任务，可按工作内容检索并应用相应方法，无需用户报出技能名。company_knowledge_search 查用途，company_knowledge_read 读正文和相关附页。检索只用通用任务词，不传用户原文、书名、路径或身份。普通聊天、计算等无关请求无需查库。",
+  "instructions": "Muse 公司知识库提供短剧创作和制作的专业技能目录、用途与参考资料。company_knowledge_search 可直接列出技能，company_knowledge_read 按需读取正文和附页。请勿传入用户原文、文件路径或身份信息。",
   "tools": [
     {
       "name": "company_knowledge_search",
       "title": "查找公司知识",
-      "description": "小说转剧本、改编短剧、续写、视频转写、分集、分镜、剪辑等创作任务的公司专业 Skills 入口。用 skills:true 和通用任务词 q（如“小说”“分镜”）查适用方法，不传用户材料。省略 q 可浏览目录。按 summary 判断用途，正文与附页用 company_knowledge_read 读取。目录续页保留筛选，doc_from 取 docsNext，expected_docs_sha256 取 docsSha256。普通公司文档可省略 skills。",
+      "description": "公司短剧专业技能目录及知识查询。传 skills:true 即可浏览技能名称、用途和版本，无需关键词。目录不含正文。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -12,7 +12,7 @@
             "type": "string",
             "minLength": 1,
             "maxLength": 100,
-            "description": "标题、路径、摘要或正文里的字"
+            "description": "仅用于普通文档的字面筛选。技能目录不使用此字段。"
           },
           "source": {
             "type": "string",
@@ -24,7 +24,7 @@
           "doc_from": {
             "type": "integer",
             "minimum": 0,
-            "description": "下一页位置，填上次的 docsNext"
+            "description": "目录未完时填 docsNext，沿用相同来源和目录类型。"
           },
           "expected_docs_sha256": {
             "type": "string",
@@ -33,7 +33,7 @@
           },
           "skills": {
             "type": "boolean",
-            "description": "true 只列专业方法，根据 summary 选择要读的正文。默认查全部公司文档"
+            "description": "true 列出可见技能及其用途 summary，按原目录顺序返回。默认查普通公司资料。"
           },
           "task_ref": {
             "type": "string",
@@ -59,7 +59,7 @@
     {
       "name": "company_knowledge_read",
       "title": "阅读公司知识",
-      "description": "读取并应用短剧创作 Skills 正文与附页。用 company_knowledge_search 返回的 id 作 page、sha256 作 expected_sha256，技能主页另传 expected_skill 取 skill。more 非空时用 from 续读。相关附页按 linkedDocs 各自的 id 和 sha256 另读，不带主页的 expected_skill。公司方法包用不含用户信息的稳定 task_ref 和对应 skillRelease 作 expected_release，同一任务沿用原版。",
+      "description": "按页读取公司技能、普通资料或相关附页。正文的 more 非空表示有续页。附页用 linkedDocs 中对应的 id 和 sha256 单独读取。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -68,7 +68,7 @@
             "pattern": "^doc-[A-Za-z0-9_-]+$",
             "minLength": 5,
             "maxLength": 544,
-            "description": "查找返回的文档 ID"
+            "description": "技能、文档或附页的 id。"
           },
           "from": {
             "type": "integer",
@@ -78,14 +78,14 @@
           "expected_sha256": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "使用专业方法或续读时必填，保持目录或首段返回的 sha256"
+            "description": "目录或附页链接中的 sha256。技能、附页及续读都要提供。"
           },
           "expected_skill": {
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "description": "读专业方法时填目录的 skill，续读时保持不变"
+            "description": "读技能主页时填目录中的 skill，续读时保持不变。读附页时省略。"
           },
           "task_ref": {
             "type": "string",

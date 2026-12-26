@@ -190,8 +190,9 @@ test('directory and body pagination keep skill selection and versions, and rejec
   ?{...catalog([{...skillEntry,id:entry.body.args.doc_from?'doc-second':'doc-fixture'}],entry.body.args.doc_from?null:50),docsSha256:SHA}
   :{...skillPage,body:entry.body.args.from?'second':'first',more:entry.body.args.from?null:12000})})),d=door(t,service.socket);
  const first=await d.call('company_knowledge_search',{skills:true});
- const second=await d.call('company_knowledge_search',{skills:true,doc_from:first.structuredContent.docsNext});
- assert.equal(second.structuredContent.docs[0].id,'doc-second');assert.equal(second.structuredContent.docsNext,null);
+ assert.deepEqual(first.structuredContent.docs.map(doc=>doc.id),['doc-fixture','doc-second']);
+ assert.equal(first.structuredContent.docsNext,null);
+ assert.deepEqual(service.requests[1].body.args,{skills:true,doc_from:50,expected_docs_sha256:SHA});
  const args={page:'doc-fixture',expected_skill:skillEntry.skill,expected_sha256:SHA};
  const head=await d.call('company_knowledge_read',args),tail=await d.call('company_knowledge_read',{...args,from:head.structuredContent.more});
  assert.equal(head.structuredContent.body+tail.structuredContent.body,'firstsecond');
@@ -409,12 +410,13 @@ test('task-scoped reads and searches reject missing, mismatched and unbound vers
 
 test('external discovery does not change the desktop tools, their inputs or any unrelated contribution',()=>{
  const raw=createCompanyKnowledgeTools({socket:join(tmpdir(),'unused')}),external=externalKnowledgeDiscovery(raw);
- assert.match(external.note,/小说改编/);
- assert.doesNotMatch(raw.note,/小说改编/);
+ assert.match(external.note,/技能目录/);
+ assert.doesNotMatch(raw.note,/技能目录/);
  for(const [index,tool] of external.tools.entries()){
   const original=raw.tools[index];
   assert.notEqual(tool.description,original.description);
-  assert.equal(tool.inputSchema,original.inputSchema);
+  const validation=schema=>JSON.parse(JSON.stringify(schema,(key,value)=>key==='description'?undefined:value));
+  assert.deepEqual(validation(tool.inputSchema),validation(original.inputSchema));
   assert.equal(tool.annotations,original.annotations);
   assert.equal(tool.scope,original.scope);
  }
@@ -434,17 +436,43 @@ test('an external grant revoked before writing the result withholds instructions
   d.revoke();
   const blocked=prepared.beforeReply();
   assert.equal(blocked.status,401);
-  assert.doesNotMatch(blocked.body,/OFFLINE_SKILL_BODY|company_knowledge_search|小说改编/);
+  assert.doesNotMatch(blocked.body,/OFFLINE_SKILL_BODY|company_knowledge_search|技能目录/);
  }
  assert.equal(service.requests.length,1);
 });
 
-test('unknown match labels never pass through a ranked catalog or change a plain search',{skip},async t=>{
- const service=await standIn(t,entry=>({body:envelope(entry,catalog([{...skillEntry,matchKind:'UNRECOGNIZED_METADATA'}]))}));
+test('the external method directory neither forwards search text nor picks methods',{skip},async t=>{
+ const other={...skillEntry,id:'doc-other',skill:'independent-sample',title:'另一项',summary:'用于另一项工作'};
+ const service=await standIn(t,entry=>({body:envelope(entry,catalog([other,{...skillEntry,matchKind:'UNTRUSTED'}]))}));
  const d=door(t,service.socket);
- const denied=await d.call('company_knowledge_search',{q:'方法',skills:true});
- assert.equal(denied.structuredContent.code,'knowledge_unavailable');
- const ordinary=await d.call('company_knowledge_search',{q:'方法'});
- assert.equal(ordinary.isError,undefined);
- assert.doesNotMatch(JSON.stringify([denied,ordinary]),/UNRECOGNIZED_METADATA/);
+ const list=async args=>(await d.call('company_knowledge_search',args)).structuredContent;
+ const all=await list({skills:true});
+ assert.deepEqual(all.docs.map(({title,summary})=>[title,summary]),[[other.title,other.summary],[skillEntry.title,skillEntry.summary]]);
+ assert.deepEqual(await list({skills:true,q:'UNRELATED'}),all);
+ assert.doesNotMatch(JSON.stringify(all),/UNTRUSTED|matchKind/);
+ await list({q:'普通资料'});
+ assert.deepEqual(service.requests.map(r=>r.body.args),[{skills:true},{skills:true},{q:'普通资料'}]);
+ assert.ok(service.requests.every(r=>r.path==='/v1/search'));
+});
+
+test('a directory keeps the remaining cursor and never returns half of a changed edition',{skip},async t=>{
+ let changed=false;
+ const service=await standIn(t,entry=>{
+  const args=entry.body.args,at=args.doc_from??0;
+  const next=at<100?at+50:null;
+  return {body:envelope(entry,{...catalog([{...skillEntry,id:'doc-'+at}],next),skillRelease:SHA,
+   docsSha256:at&&changed?'b'.repeat(64):SHA})};
+ });
+ const d=door(t,service.socket);
+ const lookup=async args=>(await d.call('company_knowledge_search',{skills:true,...args})).structuredContent;
+ const first=await lookup({source:'company'});
+ assert.equal(first.docsNext,100);
+ assert.deepEqual(service.requests[1].body.args,{source:'company',skills:true,doc_from:50,expected_docs_sha256:SHA,expected_release:SHA});
+ const last=await lookup({source:'company',doc_from:first.docsNext,expected_docs_sha256:first.docsSha256,expected_release:SHA});
+ assert.equal(last.docsNext,null);
+ assert.equal(last.docs[0].id,'doc-100');
+ changed=true;
+ const refused=await lookup({});
+ assert.equal(refused.code,'knowledge_changed');
+ assert.equal(Object.hasOwn(refused,'docs'),false);
 });

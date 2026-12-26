@@ -147,7 +147,7 @@ Muse 的清单类能力分页回答。`tasks.list` 一次最多 100 行（`limit
 
 外部 MCP 读取默认关闭。将 `MUSE_CONSOLE_KNOWLEDGE_SOCKET` 和网关的 `MUSE_COMPANY_KNOWLEDGE_SOCKET` 指向同一个私有 Unix 套接字，使用不超过 100 字节的绝对路径。先启动管理台。专用目录只允许管理台写入，只给两个服务访问。套接字权限为 0660，已有同名项时拒绝覆盖。能写入套接字的进程可以指定调用账号、Muse 用户名和连接，禁止向公网转发。
 
-外部 Agent 调用 `company_knowledge_search` 时可传 `skills: true` 和简短任务词。网关只为这类私有搜索设置 `x-muse-skill-search: purpose-v2`。管理台先核可见范围，再按任务方向、来源和命中位置排序、分页。`matchKind` 区分直接命中和正文提及。续页保持检索条件和目录摘要不变。公司方法的已核正文段可返回 `referenceHints`，包含本段 `linkedDocs` 从零起算的序号、可见链接文字和原文明示的用途。需要某份附页时，沿用原任务和版本单独读取。桌面端和普通文档的检索顺序不变。
+外部 Agent 调用 `company_knowledge_search` 时传 `skills: true`，省略关键词即可按目录顺序查看可见的专业方法及其用途。续页时保持筛选条件和目录摘要不变。Agent 自行选择要用 `company_knowledge_read` 阅读的正文。公司方法的已核正文段可返回 `referenceHints`，包含本段 `linkedDocs` 从零起算的序号、可见链接文字和原文明示的用途。需要某份附页时，沿用原任务和版本单独读取。普通文档支持按字面筛选。
 
 套接字上的 `POST /v1/member` 单独核对账号与连接，不读知识页、不记页面读取、不消耗读取额度，也不绑定任务。请求为 JSON 对象，包含值为 1 的 `version`、`account`、`connection` 和空对象 `args`。套接字拒绝带 Origin、Authorization 或 Cookie 请求头的请求。账号在组织副本中须恰好对应一条有效成员记录，连接也不能是阅卷 Bot。核验通过时返回原版本号、账号、连接和 `member: true`，身份核验失败返回 403 `identity_unavailable`。
 

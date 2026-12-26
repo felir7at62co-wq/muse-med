@@ -50,12 +50,12 @@ function validArgs(operation,args){
 
 // Older clients return only docsNext. Keep a bounded checkpoint per authenticated search, never a list of pages.
 // Two unfinished versions share the same numeric cursor. Without an explicit digest neither continuation is safe.
-function checkList(pending,{account,connection,args},result,rankSkills){
+function checkList(pending,{account,connection,args},result){
  const from=args.doc_from??0;
  if(!from&&result.docsNext===null)return;
  const version=result.docsSha256;
  if(!version)throw fail('knowledge_unavailable',503);
- const key=digest(JSON.stringify([account,connection,args.task_ref,args.resume_from_task,args.skills===true,args.source,args.q,rankSkills]));
+ const key=digest(JSON.stringify([account,connection,args.task_ref,args.resume_from_task,args.skills===true,args.source,args.q]));
  const prior=pending.get(key);
  if(from){
   const expected=args.expected_docs_sha256??prior?.version;
@@ -104,7 +104,7 @@ function segmentDigest(page,from){
 function document(page){
  if(page.exam)return {id:page.id,body:null,exam:'这页受考试限制'};
  const {id,title,source,path,summary,updated,readers,skill,sha256}=page;
- return {id,title,source,path,summary,updated,readers,...page.matchKind?{matchKind:page.matchKind}:{},...skill?{skill}:{},...sha256?{sha256}:{}};
+ return {id,title,source,path,summary,updated,readers,...skill?{skill}:{},...sha256?{sha256}:{}};
 }
 
 /**
@@ -136,8 +136,7 @@ export function createCompanyKnowledgeHandler({context,members}){
     return matches[0];
    };
    const person=currentMember();
-   const ctx={...context({id:person.id,name:person.name}),bot:'mcp-'+input.connection,includeDocsVersion:operation==='search',
-    rankSkills:operation==='search'&&input.args.skills===true&&!!input.args.q?.trim()&&req.headers['x-muse-skill-search']==='purpose-v2'};
+   const ctx={...context({id:person.id,name:person.name}),bot:'mcp-'+input.connection,includeDocsVersion:operation==='search'};
    if(ctx.me.id!==input.account||listGraders(ctx.state).some(row=>row.bot===ctx.bot))throw fail('identity_unavailable',403);
    if(operation==='member'){
     currentMember();
@@ -164,7 +163,7 @@ export function createCompanyKnowledgeHandler({context,members}){
    if(operation==='search'){
     if(input.args.skills===true&&result.skillCatalog!==true)throw fail('skills_unsupported',503);
     if(result.sources.length&&!result.sources.some(source=>!source.unavailable))throw fail('knowledge_unavailable',503);
-    checkList(pendingLists,input,result,ctx.rankSkills);
+    checkList(pendingLists,input,result);
     const {audience,docs,docsNext,docsSha256,skillCatalog,sources}=result;
     result={audience,docs:docs.map(document),docsNext,docsSha256,skillCatalog,sources:sources.map(({id,title,unavailable})=>({id,title,unavailable}))};
    }else{
