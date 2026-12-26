@@ -129,12 +129,25 @@ it('edits ordering without requesting an episode or model catalogue and refuses 
   await expect(storyboardEditMethod(client, ledger, { method: 'get' }, { maxItems: 3, concurrency: 1 })).rejects.toThrow('Unknown')
 })
 
+it('saves the first model configuration on a null card as a JSON string without generating', async () => {
+  boards[0] = { id: 1, scriptId: 2708, modelConfig: null, storyboardMaterialList: [] }
+  const changes = { prompt: config.prompt, modelId, platformId: 'YU_DIAN', genType: 3,
+    ratio: '9:16', resolution: '720p', duration: 8, genNum: 1 }
+  const result = await apply(await preview(changes))
+  expect(writes()).toMatchObject([{ method: 'PUT', body: { isGenerate: 0 } }])
+  const saved = writes()[0]?.body?.modelConfig
+  expect(typeof saved).toBe('string')
+  expect(JSON.parse(String(saved))).toMatchObject(changes)
+  expect(result).toMatchObject({ status: 'needs_reselect', paid_requests: 0, items: [{ verified_readback: true }] })
+})
+
 it.each([null, '', undefined, { prompt: '' }].map(value => ({ value })))('edits legacy cards with empty configuration: %j', async ({ value }) => {
   boards[0] = { id: 1, scriptId: 2708, modelConfig: value, storyboardMaterialList: [] }
   const plan = await preview({ name: 'legacy edited' })
   expect(plan).toMatchObject({ targets: [{ before: { episode_id: null, name: null } }] })
   const result = await apply(plan)
   expect(result).toMatchObject({ status: 'applied' })
+  expect(writes()[0]?.body?.modelConfig).toEqual(value || '{}')
   if (value === undefined) expect(result).toMatchInlineSnapshot(`
     {
       "items": [

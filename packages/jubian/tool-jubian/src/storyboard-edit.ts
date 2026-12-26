@@ -355,7 +355,9 @@ function patched(board: Row, changes: Row, catalogue?: unknown): Row {
     }
     Object.assign(config, resolveVideoModel(catalogue, config))
   }
-  const next: Row = { ...board, isGenerate: 0, modelConfig: typeof board.modelConfig === 'string' ? JSON.stringify(config) : config }
+  // Jubian expects a JSON string on first save. Preserve objects only for cards already using that format.
+  const modelConfig = board.modelConfig !== null && typeof board.modelConfig === 'object' ? config : JSON.stringify(config)
+  const next: Row = { ...board, isGenerate: 0, modelConfig }
   for (const [key, field] of Object.entries(BOARD_FIELDS)) if (changes[key] !== undefined) next[field] = changes[key]
   return next
 }
