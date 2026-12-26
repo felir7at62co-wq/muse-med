@@ -9,6 +9,12 @@
   ],
   "references": [
     {
+      "path": "../../packages/core/agent-default-model"
+    },
+    {
+      "path": "../../packages/session/session-title"
+    },
+    {
       "path": "../../packages/session/working-directory"
     },
     {

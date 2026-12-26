@@ -9,14 +9,17 @@
   en: 152214b0c60490b5
   zh: bb55d7a9d36ddb98
 /muse-desktop/table-of-contents:
-  en: 127ea90553cb6af7
-  zh: 7b1c5aec8558c684
+  en: 0b747141289be47b
+  zh: e2bfa7b0ce444d92
 /muse-desktop/application-overview:
-  en: 82ce3ba8ad04a827
-  zh: 1045e8a5654b4b4d
+  en: 40db47a73874231d
+  zh: 879d09995c536414
 /muse-desktop/terminal-command:
-  en: 0f04ea66ae3c2b5e
-  zh: 337bfe8a0be897c0
+  en: 992e47782628edfa
+  zh: 42ca8eff0c4beaed
+/muse-desktop/terminal-command/muse-cli:
+  en: d33dfd9a920574b9
+  zh: 96f0baf94b47da52
 /muse-desktop/closing-the-window-and-quitting:
   en: 84e687d7e5533d36
   zh: be1298cba9940d16
@@ -57,7 +60,7 @@
   en: 548a53cda22d92c5
   zh: 062a662b6ecdb8a0
 /muse-desktop/package/runtime-file-selection:
-  en: 0d03a4d986166106
+  en: 0327250eb2343b15
   zh: a1ed2e42cb087ecb
 /muse-desktop/package/unsigned-installers:
   en: a519f3d5bf152624

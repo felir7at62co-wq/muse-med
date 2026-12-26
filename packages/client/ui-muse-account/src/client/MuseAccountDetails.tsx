@@ -7,7 +7,7 @@ import type { MuseAccountInjected, MuseAccountSectionProps } from './MuseAccount
 import type { MuseAccountLocaleKey } from './locales.ts'
 import css from './MuseAccountDetails.module.css'
 import { MuseAccountRelayDetails } from './MuseAccountRelayDetails.tsx'
-import { MuseAccountProfileSections } from './MuseAccountProfileSections.tsx'
+import { AccountFoldSummary, MuseAccountProfileSections } from './MuseAccountProfileSections.tsx'
 import { MuseAccountUsageFooter } from './MuseAccountUsageFooter.tsx'
 import { useAccountRead, type AccountQuery } from './account-read.ts'
 import { summaryCount } from './summary-count.ts'
@@ -21,9 +21,10 @@ const periods: readonly Period[] = ['today', '7d', '30d', 'all']
 const periodCopy: Record<Period, MuseAccountLocaleKey> = {
   today: 'periodToday', '7d': 'periodWeek', '30d': 'periodMonth', all: 'periodAll',
 }
+const detailMetrics = [['cachedInputTokens', 'cachedInputTokens'], ['reasoningTokens', 'reasoningTokens']] as const
 const tokenMetrics = [
   ['inputTokens', 'inputTokens'], ['outputTokens', 'outputTokens'], ['totalTokens', 'totalTokens'],
-  ['cachedInputTokens', 'cachedInputTokens'], ['reasoningTokens', 'reasoningTokens'],
+  ...detailMetrics,
 ] as const satisfies ReadonlyArray<readonly [keyof MuseAccountFullDetails['usage']['summary'], MuseAccountLocaleKey]>
 const metrics = [
   ['requests', 'requestCount'], ['reportedRequests', 'reportedRequestCount'], ...tokenMetrics,
@@ -31,7 +32,6 @@ const metrics = [
 const summaryMetrics = [
   ['totalTokens', 'totalTokens'], ['inputTokens', 'inputTokens'], ['outputTokens', 'outputTokens'],
   ['requests', 'requestCount'], ['reportedRequests', 'reportedRequestCount'],
-  ['cachedInputTokens', 'cachedInputTokens'], ['reasoningTokens', 'reasoningTokens'],
 ] as const satisfies ReadonlyArray<readonly [keyof MuseAccountFullDetails['usage']['summary'], MuseAccountLocaleKey]>
 
 function timestamp(value: string): string {
@@ -64,68 +64,84 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
     usageTimeoutMs={usageTimeoutMs} onInvalidSession={onInvalidSession} />
   const ledger = value.usage
   return <div className={css.details} data-muse-account-details aria-busy={busy}>
-    <MuseAccountProfileSections t={t} account={value.account} groups={value.groups} />
     <section className={css.card} aria-label={t('usageTitle')}>
       <div className={css.toolbar}>
-        <h4 className={css.heading}>{t('usageTitle')}</h4>
-        <label className={css.period}>{t('usagePeriod')}
-          <select value={query.period} disabled={busy} onChange={(event) => {
-            const period = event.currentTarget.value as Period
-            setQuery(current => ({ period, offset: 0, revision: current.revision + 1,
-              cursor: undefined, range: undefined, previous: [] }))
-          }}>{periods.map(period => <option key={period} value={period}>{t(periodCopy[period])}</option>)}</select>
-        </label>
-        <Button variant="outline" disabled={busy} onClick={reload}>{t('refreshUsage')}</Button>
+        <div className={css.caption}>
+          <h4 className={css.heading}>{t('usageTitle')}</h4>
+          <p className={css.note}>{t('accountScope')}</p>
+        </div>
+        <div className={css.actions}>
+          <label className={css.period}>{t('usagePeriod')}
+            <select value={query.period} disabled={busy} onChange={(event) => {
+              const period = event.currentTarget.value as Period
+              setQuery(current => ({ period, offset: 0, revision: current.revision + 1,
+                cursor: undefined, range: undefined, previous: [] }))
+            }}>{periods.map(period => <option key={period} value={period}>{t(periodCopy[period])}</option>)}</select>
+          </label>
+          <Button variant="outline" size="sm" disabled={busy} onClick={reload}>{t('refreshUsage')}</Button>
+        </div>
       </div>
-      <p className={css.note}>{t('accountScope')}</p>
-      <p className={css.note}>{t('usageScope')}</p>
-      <p className={css.note}>{t('usageTrackingSince', { date: timestamp(ledger.since) })}</p>
-      <p className={css.note}>{t('usageUpdatedAt', { date: timestamp(ledger.updatedAt) })}</p>
+      {failed ? <p className={css.note} role="status">{t('detailsUnavailable')}</p> : null}
       <p className={css.note}>{t('usageDisplayedPeriod', { period: t(periodCopy[result.query.period]) })}</p>
-      <dl className={css.metrics} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => {
+      <dl className={css.overview} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => {
         const count = summaryCount(t, ledger.summary[key])
         return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
           <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
         </div>
       })}</dl>
-      <p className={css.note}>{t('usageMissing')}</p>
-      <h4 className={css.heading}>{t('usageByModel')}</h4>
-      {ledger.byModel.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
-        <table className={css.table} aria-label={t('usageByModel')}><thead><tr>
-          <th>{t('provider')}</th><th>{t('model')}</th>{metrics.map(([key, label]) => <th key={key}>{t(label)}</th>)}
-        </tr></thead><tbody>{ledger.byModel.map(row => <tr key={`${row.provider}:${row.model}`}>
-          <td>{row.provider}</td><td>{row.model}</td>{metrics.map(([key]) => <td key={key}>{number(row[key])}</td>)}
-        </tr>)}</tbody></table>
-      </div>}
-      <h4 className={css.heading}>{t('usageByDay')}</h4>
-      {ledger.byDay.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
-        <table className={css.table} aria-label={t('usageByDay')}><thead><tr>
-          <th>{t('date')}</th>{metrics.map(([key, label]) => <th key={key}>{t(label)}</th>)}
-        </tr></thead><tbody>{ledger.byDay.map(row => <tr key={row.date}>
-          <td>{row.date}</td>{metrics.map(([key]) => <td key={key}>{number(row[key])}</td>)}
-        </tr>)}</tbody></table>
-      </div>}
-      <h4 className={css.heading}>{t('usageRequests')}</h4>
-      {ledger.recent.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
-        <table className={css.table} aria-label={t('usageRequests')}><thead><tr>
-          <th>{t('requestId')}</th><th>{t('date')}</th><th>{t('provider')}</th><th>{t('model')}</th><th>{t('requestStatus')}</th><th>{t('usageSource')}</th>
-          {tokenMetrics.map(([key, label]) => <th key={key}>{t(label)}</th>)}
-        </tr></thead><tbody>{ledger.recent.map(row => <tr key={row.id}>
-          <td className={css.requestId}>{row.id}</td><td>{timestamp(row.at)}</td><td>{row.provider}</td><td>{row.model}</td><td>{row.status === null ? unknown : t('httpStatus', { status: row.status })}</td>
-          <td>{t(row.source === 'desktop-direct' ? 'sourceDesktop' : 'sourceGateway')}</td>
-          {tokenMetrics.map(([key]) => <td key={key}>{number(row[key])}</td>)}
-        </tr>)}</tbody></table>
-      </div>}
-      <MuseAccountUsageFooter t={t} busy={busy} failed={failed}
-        start={ledger.pagination.total === 0 ? 0 : ledger.pagination.offset + 1}
-        end={ledger.pagination.offset + ledger.recent.length} total={ledger.pagination.total}
-        onPrevious={ledger.pagination.offset === 0 ? undefined : () => {
-          setQuery(current => ({ ...result.query, revision: current.revision + 1,
-            offset: Math.max(0, ledger.pagination.offset - ledger.pagination.limit) }))
-        }} onNext={ledger.pagination.hasMore ? () => {
-          setQuery(current => ({ ...result.query, revision: current.revision + 1,
-            offset: ledger.pagination.offset + ledger.pagination.limit }))
-        } : undefined} />
+      <p className={css.note}>{t('usageScope')}</p>
+      <div className={css.metadata}>
+        <span>{t('usageTrackingSince', { date: timestamp(ledger.since) })}</span>
+        <span>{t('usageUpdatedAt', { date: timestamp(ledger.updatedAt) })}</span>
+      </div>
+      <details className={css.fold}>
+        <AccountFoldSummary title={t('usageRequests')} />
+        <div className={css.body}>
+          <dl className={css.breakdown}>{detailMetrics.map(([key, label]) => {
+            const count = summaryCount(t, ledger.summary[key])
+            return <div key={key}><dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd></div>
+          })}</dl>
+          <p className={css.note}>{t('usageMissing')}</p>
+          {ledger.recent.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+            <table className={css.table} aria-label={t('usageRequests')}><thead><tr>
+              <th>{t('requestId')}</th><th>{t('date')}</th><th>{t('provider')}</th><th>{t('model')}</th><th>{t('requestStatus')}</th><th>{t('usageSource')}</th>
+              {tokenMetrics.map(([key, label]) => <th key={key} className={css.number}>{t(label)}</th>)}
+            </tr></thead><tbody>{ledger.recent.map(row => <tr key={row.id}>
+              <td className={css.requestId}>{row.id}</td><td>{timestamp(row.at)}</td><td>{row.provider}</td><td>{row.model}</td><td>{row.status === null ? unknown : t('httpStatus', { status: row.status })}</td>
+              <td>{t(row.source === 'desktop-direct' ? 'sourceDesktop' : 'sourceGateway')}</td>
+              {tokenMetrics.map(([key]) => <td key={key} className={css.number}>{number(row[key])}</td>)}
+            </tr>)}</tbody></table>
+          </div>}
+          <MuseAccountUsageFooter t={t} busy={busy}
+            start={ledger.pagination.total === 0 ? 0 : ledger.pagination.offset + 1}
+            end={ledger.pagination.offset + ledger.recent.length} total={ledger.pagination.total}
+            onPrevious={ledger.pagination.offset === 0 ? undefined : () => {
+              setQuery(current => ({ ...result.query, revision: current.revision + 1,
+                offset: Math.max(0, ledger.pagination.offset - ledger.pagination.limit) }))
+            }} onNext={ledger.pagination.hasMore ? () => {
+              setQuery(current => ({ ...result.query, revision: current.revision + 1,
+                offset: ledger.pagination.offset + ledger.pagination.limit }))
+            } : undefined} />
+          <h5 className={css.heading}>{t('usageByModel')}</h5>
+          {ledger.byModel.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+            <table className={css.table} aria-label={t('usageByModel')}><thead><tr>
+              <th>{t('provider')}</th><th>{t('model')}</th>{metrics.map(([key, label]) => <th key={key} className={css.number}>{t(label)}</th>)}
+            </tr></thead><tbody>{ledger.byModel.map(row => <tr key={`${row.provider}:${row.model}`}>
+              <td>{row.provider}</td><td>{row.model}</td>
+              {metrics.map(([key]) => <td key={key} className={css.number}>{number(row[key])}</td>)}
+            </tr>)}</tbody></table>
+          </div>}
+          <h5 className={css.heading}>{t('usageByDay')}</h5>
+          {ledger.byDay.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+            <table className={css.table} aria-label={t('usageByDay')}><thead><tr>
+              <th>{t('date')}</th>{metrics.map(([key, label]) => <th key={key} className={css.number}>{t(label)}</th>)}
+            </tr></thead><tbody>{ledger.byDay.map(row => <tr key={row.date}>
+              <td>{row.date}</td>{metrics.map(([key]) => <td key={key} className={css.number}>{number(row[key])}</td>)}
+            </tr>)}</tbody></table>
+          </div>}
+        </div>
+      </details>
     </section>
+    <MuseAccountProfileSections t={t} account={value.account} groups={value.groups} />
   </div>
 }

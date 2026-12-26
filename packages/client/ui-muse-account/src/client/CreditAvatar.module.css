@@ -1,0 +1,49 @@
+.mark {
+  display: block;
+  flex: none;
+  overflow: hidden;
+  clip-path: circle(50%);
+  color: var(--dsw-alias-muse-ink);
+  background: color-mix(in srgb, currentColor 7%, var(--dsw-alias-muse-paper));
+}
+
+.ink {
+  fill: currentColor;
+  stroke: none;
+}
+
+.mark:is([data-muse-credit-state='pending'], [data-muse-credit-state='unknown'], [data-muse-credit-state='changed'],
+  [data-muse-credit-state='denied'], [data-muse-credit-state='limited']) .ink {
+  opacity: 0.48;
+}
+
+.mark:is([data-muse-credit-state='offline'], [data-muse-credit-state='unallocated']) .ink {
+  opacity: 0.32;
+}
+
+.mark[data-muse-credit-state='signedOut'] .ink {
+  opacity: 0.72;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .mark:is([data-muse-credit-state='funded'], [data-muse-credit-state='empty']) circle {
+    transition: r 660ms ease-in-out, opacity 580ms ease-in-out;
+  }
+
+  .mark[data-moving='true'] .current {
+    animation: tide 6.4s ease-in-out infinite;
+  }
+
+  :global([inert]) .mark[data-moving='true'] .current {
+    animation-play-state: paused;
+  }
+
+  :global([inert]) .mark[data-muse-credit-state] circle {
+    transition: none;
+  }
+}
+
+@keyframes tide {
+  0%, 100% { transform: translateY(-1.1px); }
+  50% { transform: translateY(1.1px); }
+}

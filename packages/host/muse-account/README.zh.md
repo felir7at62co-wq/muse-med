@@ -43,7 +43,7 @@ Host 首先探测本人 `/api/muse/identity` 能力。有效的版本一身份�
 
 账号认证并保存 session 后，即使紧接着的桌面连接或模型目录刷新失败，桌面端仍报告登录成功。读取账号状态时同样以账号控制器返回的本地状态或显式验证结果为准；刷新失败会分别记录，后台定时刷新可继续重试。模型目录返回 401 时，只撤下 Muse 路由，不删除账号 session。只有显式账号验证负责确认并清除无效 session。账号请求收到 HTTP 502、503 或 504（网关重启期间由其代理返回）时，与连接失败一样报告 `muse-account/gateway-unavailable`；操作本身不处理的其他状态报告 `muse-account/gateway-rejected`。
 
-供应商密钥不会到达桌面端。每次 Muse 模型请求都带着已登录的 session 发往账号网关中转，由网关用只保存在服务器上的密钥调用供应商。模型目录请求不协商其他传输方式；目录响应中若带有供应商地址或凭据字段，会不经读取直接丢弃。每次目录刷新（包括启动时和未登录时）都会先删除旧版桌面端在 `session.json` 旁保存的 `model-access.json`；除文件不存在外的文件系统错误会使该次刷新失败。旧版已下载的密钥在供应商处轮换之前仍然有效。
+供应商密钥不会到达桌面端。每次 Muse 模型请求都带着已登录的 session 发往账号网关中转，由网关用只保存在服务器上的密钥调用供应商。模型目录请求不协商其他传输方式；目录响应中若带有供应商地址或凭据字段，会不经读取直接丢弃。未设置 `runtimeHome` 时，每次目录刷新都会先删除旧版桌面端在 `session.json` 旁保存的 `model-access.json`，启动时和未登录时也一样。除文件不存在外的文件系统错误会使该次刷新失败。旧版已下载的密钥在供应商处轮换之前仍然有效。
 
 付费网关调用带上额度账本的报表标签，它们只说明钱花在哪里：付款人始终是已登录账号。发往账号中转的对话请求发送 `x-muse-session`（Session id 的 SHA-256 十六进制），Host 的 `museCallLabels` 服务（DS Bot）说出该 Session 所属的 Bot 时，再发送 `x-muse-bot-id`（原样的 id；含 `A–Z a–z 0–9 _ . : -` 以外的字符或超过 64 个字符时用其 SHA-256 十六进制）和 `x-muse-bot-name`（百分号编码，去掉控制字符，最多 40 个字符、编码后最多 400 字节）。生成提交带同样的标签，视频批次的每个镜头另加 `x-muse-batch`。管理台读取（`muse_script_fetch`、`muse_console_read`）和剧壳读取（`drama_script_search`、`drama_script_download`）只带 `x-muse-bot-id` 和 `x-muse-bot-name`，所以管理台对照考试名单列出的阅卷 Bot 读得到名单拦下的剧本。其他路由收不到这些标签，外部贡献的同名值会被替换。转写和网页搜索请求不带标签。
 
@@ -162,7 +162,7 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 `video_batch` 的 get 返回读取模型，带 `run_started_at`（最近一次开始或 resume 的时间）；指定 `episode` 时附带每个镜头的原请求编号、任务编号、已核镜头目标、脱敏失败事实、结果编号、网关花费、供应商报告的 `progress`，以及 `timing`：本机的 `sent_at` 和 `accepted_at`、网关的 `job_started_at` 和 `job_finished_at`，以及本机读到结束的 `ended_at`，据此区分本机和上游各花的时间；每个不确定的镜头带 `possibly_charged: true`，`totals.possibly_charged` 统计其数量，结果的指引说明它们可能已经扣费、只会回读而不会重交。工具结果里，镜头全部完成或一个都没开始的集分别写进 `done_episodes` 和 `waiting_episodes`，不再逐集一行；get 带 `all_episodes` 时列出每一行，报价结果为了给用户看也列出每一行。list 返回本 Host 最新的 20 个批次，包括待确认批次，停下时提到的其他模型只写编号。save 通过生图工具的保存功能，把所有已完成镜头（或某一 `episode` 的镜头）下载到 `<dir>/<剧名>/<集>/<镜>.<ext>`（纯数字的集名写成 `第N集`，纯数字的镜名补足三位，文件系统不接受的字符换成 `_`），跳过没出完的镜头，已存在的文件算作之前存过，并报告每集的文件夹。stop 停止提交、丢弃待确认批次，或跟进中断批次的在出镜头，不提交其他镜头，也不查询不确定镜头。resume 再次询问并处理全部可继续的剩余镜头，不能单选镜头；从未提交的镜头保留原编号，已知失败的镜头用 `-r<n>`。失败镜头缺少受理证据或成品存储失败时，重新计划会停下以便核查原单。不确定镜头只按原编号和输入查询，查不到仍保持不确定。`model`、`resolution` 和 `ratio` 改变剩余镜头的参数，确认信息列出这些改动。声音交给模型之前保存的批次会去掉其中的声音选择，只有不确定镜头保存的请求原样回读。视图只含编号和结果编号，从不含链接。导出的 `MuseVideoBatches` 提供 `view`、`estimate` 和 `models`。
 
-每个批次以原子写入保存为 `<accountHome>/generation/batches/<batch_id>.json`：每次提交前后立即写入，任务进度等其他变化在一秒内写入。文件里的 `cards` 按时间先后记下每次开始和 resume 的确认记录：那一轮的开始时间、在那之前已花的钱，以及当时的预估价和花费上限，所以只看文件就能把花费和每次确认的上限对上。Host 启动时发现仍在运行的批次，或插件卸载时仍在运行的批次，都标为 `interrupted`，可以接着出。它的确认对话会收到一条同样的通知，写明中断时在出的镜头：对话下次打开时送达，已经打开的对话立即送达。
+每个批次以原子写入保存为 `<runtimeHome>/generation/batches/<batch_id>.json`：每次提交前后立即写入，任务进度等其他变化在一秒内写入。文件里的 `cards` 按时间先后记下每次开始和 resume 的确认记录：那一轮的开始时间、在那之前已花的钱，以及当时的预估价和花费上限，所以只看文件就能把花费和每次确认的上限对上。Host 启动时发现仍在运行的批次，或插件卸载时仍在运行的批次，都标为 `interrupted`，可以接着出。它的确认对话会收到一条同样的通知，写明中断时在出的镜头：对话下次打开时送达，已经打开的对话立即送达。
 
 `video_project` 读写制作与剪辑工具共用的项目、集、按顺序的镜头和片子：get、list、create、update、delete、choose（让一条出好的片子成为某个镜头用的那一条）和 media（我们的片子给签名链接，剧变的片子给任务号）。每次调用对应网关的一条路由，网关怎么回就原样交回，拒绝也一样，带着 `reason`；`rev` 过时时带着 `current`。新建、修改或删除镜头后，结果的 `guidance` 说明工作目录里的文件没有改，让智能体不再问用户，直接把工作目录里镜头脚本文件（例如 `episode_packages/<集>/shot_script.txt`）里的同一镜头改成一致；改不了就写明哪个文件、哪个镜头还是旧的。我们自己出的片子由 `video_generate` 记下；在剧变出的片子用 create kind clip 带上任务号记下。 同一个登录还提供 `museVideoProjects` 服务（读项目、分集和片子链接），供关联视频项目的工作目录使用。 仅限 Host 的 `museVideoProjects` 服务也可列出一个镜头最多 500 条片子，并通过同一登录网关选择其中一条完成的片子；调用方核对绑定项目，网关核验修改权限。
 
@@ -214,7 +214,13 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 ### 额度账本
 
-账号服务用已保存的登录读取账号网关的额度账本（`/api/muse/credit/*`）。Remote 方法 `credit` 返回已登录者的总额、已用（含运行中调用占着的钱）和剩余（单位：分）、账本模式、负责加钱的组长、按调用类别的花费、最近 7 天花费，以及按这个速度剩余还能用几天；DS Bot 用它画账号用量条。Remote 方法 `creditSpent` 按毫秒范围汇总已登录账号在账本里按类别的花费，返回所有设备已结算的分数（含聊天）和其中聊天的部分；DS Bot 的用量页把它显示在这台电脑的 Token 旁边，调用失败时不显示。只在 Host 内可用的 `creditSummary`、`creditWallets`、`creditTransfers` 和 `creditTransfer` 读取此人权限范围内的汇总、钱包和转账，并以「经 Muse 办理」（`via: "muse"`）记账转钱；它们不是 Remote 方法，所以只有核对过是谁要求的 Host 代码才能转钱。网关把每次读取和转账限制在此人的权限范围内。Host 在确认前读取 `loginIdentity()`，发起转账及查询回执时都用这个标识核对已保存的登录。如果登录已变更，请求在发出前即被拒绝。转账按调用方的请求编号只发送一次。请求发出后，取消、连接中断、无法确认的服务器失败或回执无法读取，均把入账状态记为 `uncertain`。网关明确拒绝时，客户端保留其中文 `reason`。
+账号服务用已保存的登录读取网关的额度账本（`/api/muse/credit/*`）。Remote 方法 `credit` 为侧栏头像和设置页提供个人余额，金额单位为分。`total_fen` 是累计到账额度，包括后续追加的额度。`used_fen` 包含已支出金额和运行中调用预留的金额。可用余额直接取 `left_fen`，其中还扣除了转出金额，结果可能为负数。
+
+账本模式决定网关如何处理余额。`off` 关闭记账，`record` 只记账、不拦截调用，`enforce` 可在额度不足时拒绝付费调用。返回结果还包括可分配额度的组长、按类别统计的花费、最近 7 天的花费，以及按该速度估算的剩余可用天数。
+
+Host 返回余额前再次核对已保存的登录。退出或重新登录后，即使用了相同的账号名，原请求的结果也会失效（`muse-credit/login-changed`）。网关拒绝访问时返回 `muse-credit/forbidden`。这两种失败均不返回网关响应原文，也不触发重试。独立的 Remote 方法 `creditSpent` 按毫秒时间范围汇总所有设备的已结算花费。聊天花费已计入总额，另行列出。
+
+只有 Host 代码能调用 `creditSummary`、`creditWallets`、`creditTransfers` 和 `creditTransfer` 读取汇总、钱包和转账，或经 Muse 办理转账（`via: "muse"`）。Host 核对转账请求人的身份。网关把每次读取和转账限制在此人的权限范围内。Host 在确认前读取 `loginIdentity()`，发起转账及查询回执时都用这个标识核对已保存的登录。如果登录已变更，请求在发出前即被拒绝。转账按调用方的请求编号只发送一次。请求发出后，取消、连接中断、无法确认的服务器失败或回执无法读取，均把入账状态记为 `uncertain`。网关明确拒绝时，客户端保留其中文 `reason`。
 
 ### 云转写
 
@@ -229,14 +235,22 @@ Muse 账号模型在当前供应商的有界重试结束后，遇到已归类的
 
 启用 `failureTrace` 后，Agent 失败（例如上游返回 400）时会留下该 Session 最近几次工具调用的记录。Host 把每个 Session 的 `tool/call` 和 `tool/result` 折叠进一个仅 Host 可见的 projection，保留最近 `calls` 条：工具名、调用 id、不超过 `argumentChars` 个字符的参数摘要、结果文本块的字符数、结果是否失败，以及调用和结果的时间。摘要把顶层参数写成 `name=value`，去掉名称表明是凭据的参数值，去掉 bearer token、`sk-` 密钥、网关 cookie 和 32 个字符以上的不透明串，并在词边界截断；启用 `maskSignInToken` 时，写文件前还会遮掉保存的登录令牌和保存的密钥。每次 `agent/error` 时，Host 在 Session 文件夹里、JSONL 日志旁写入 `failure-traces/<失败时间>-t<轮次>s<步>.json`，内容是 Session id、失败时间、轮次、步、错误名称、代码、HTTP 状态和供应商请求 id，以及这些调用；失败消息、请求正文、消息文本和工具结果从不写入。每次写入后，Host 删除该 Session 超出最近 `maxFiles` 个的记录和早于 `maxAgeDays` 天的记录。`api-session/error` 发给客户端的失败文字多一行 `Last tool calls (UTC): read 08:00:01, bash 08:00:05 (failed), web_fetch 08:00:09 (no result)`，列出最近 `summaryCalls` 次调用，没有调用时为 `Last tool calls: none`；Session 日志、`turn/end` 原因和所有模型请求都不变。
 
-Host 自己报不出来的退出，例如系统因内存把它结束、收到信号或 JavaScript 致命错误，会留下退出记录。`exitSampleMs` 大于零时，Host 每 `exitSampleMs` 毫秒在账号目录里重写一次 `exit-traces/running-p<进程 id>.json`：每个 Session 中还没有结果的工具调用（参数摘要和遮盖方式与上文相同），以及使用中的 JavaScript 堆和其上限、堆外内存及其中的缓冲区（解码出的图片也在其中）、常驻内存和本进程可用内存。正常关闭会删掉这个文件；进程还能察觉的非零退出码会连同退出码重写它。下次启动时，Host 把已不在运行的进程留下的运行文件转成 `exit-traces/<最后读数时间>-exit-p<进程 id>.json`，记一条警告，写明那个时间、已知的退出码、正在运行的工具、内存和记录文件；仍在运行的进程的运行文件不动。JavaScript 致命错误（例如堆用尽）还会写出不含环境变量和网络接口的 Node 诊断报告 `exit-traces/fatal-p<进程 id>.json`，退出记录会写明它。Host 保留最近 `maxFiles` 份退出记录，保留 `maxAgeDays` 天，没有被保留记录引用的致命错误报告会删掉。诊断报告设置属于整个进程，所以每个进程只由一个 Host 挂载失败记录；卸载时恢复原来的设置并删掉运行文件。
+Host 自己报不出来的退出，例如系统因内存把它结束、收到信号或 JavaScript 致命错误，会留下退出记录。`exitSampleMs` 大于零时，Host 每 `exitSampleMs` 毫秒在 `runtimeHome` 下重写一次 `exit-traces/running-p<进程 id>.json`：每个 Session 中还没有结果的工具调用（参数摘要和遮盖方式与上文相同），以及使用中的 JavaScript 堆和其上限、堆外内存及其中的缓冲区（解码出的图片也在其中）、常驻内存和本进程可用内存。正常关闭会删掉这个文件；进程还能察觉的非零退出码会连同退出码重写它。下次启动时，Host 把已不在运行的进程留下的运行文件转成 `exit-traces/<最后读数时间>-exit-p<进程 id>.json`，记一条警告，写明那个时间、已知的退出码、正在运行的工具、内存和记录文件；仍在运行的进程的运行文件不动。JavaScript 致命错误（例如堆用尽）还会写出不含环境变量和网络接口的 Node 诊断报告 `exit-traces/fatal-p<进程 id>.json`，退出记录会写明它。Host 保留最近 `maxFiles` 份退出记录，保留 `maxAgeDays` 天，没有被保留记录引用的致命错误报告会删掉。诊断报告设置属于整个进程，所以每个进程只由一个 Host 挂载失败记录；卸载时恢复原来的设置并删掉运行文件。
 
 <a id="muse-command"></a>
 ### `muse` 命令
 
-`src/cli/bin.ts` 是 `muse`：管理台的客户端命令，不是 Harness 应用；Muse 的启动脚本用 Muse 自带的 Node 运行它，并设置 `MUSE_VERSION`。它用这台电脑上保存的登录（`--session`、`$MUSE_SESSION_FILE`，或 `~/.muse/muse-account/session.json`）读管理台的 Muse 接口，所以管理台照它网页上的角色规则判断。第一版只读：`muse rank`（及 `options`、`douyin`、`reserve`）、`muse scripts`、`muse script <编号>`、`muse tasks`（及 `candidates`、`history`）、`muse usage [人名]` 或 `--team`，以及 `muse abilities`、调任一项读能力的 `muse do <能力名> 键=值 …`、`muse whoami`、`muse help` 和 `muse --version`。命令名有中文别名（`muse 数据榜`），参数值中英都认（`红果` 或 `hongguo`）。每次先读这个账号的能力清单，发出前就拒绝：管理台没有或这个账号不能用的能力、任何改动能力，以及管理台的 `data.boards` 还没列出的 `muse rank` 起止日期、大类、搜索或翻页。
+Muse 桌面版启动脚本设置 `MUSE_VERSION`，将参数传给随包提供的 `dsh --profile muse --` 入口。桌面 Host 负责交互会话、`muse run`、`muse resume` 和 `muse doctor`，管理台查询仍交给本包的 `runMuseCli`。云端启动脚本通过 `src/cli/bin.ts` 执行这些查询。限定轮内使用的启动脚本（`MUSE_CLI_TURN_ONLY=1`）和带有 `DSH_SESSION_ID` 或 `DSH_MUSE_TURN` 的 shell 都不能启动桌面 Agent。
 
-在终端里出不带颜色的表，金额换成元，时间按北京时间。加 `--json` 或输出不是终端时，出一个 JSON 对象：`{ok, do, at, args, moneyUnit, result, next}`，`result` 是管理台的回答原样；失败是 `{ok: false, code, reason, guidance}`。退出码：0 成功，1 管理台拒绝，2 命令写错了、什么都没发，3 连不上、超时或被限速，4 没登录，5 改动没被确认。登录令牌从不出现在输出里：管理台客户端拒收含令牌的回答，每种失败都是固定的话。在 Muse 或云上 Bot 的一轮里，命令不读保存的登录。开了管理台工具、又有 shell 环境登记表时，为某个代理发起的每一次模型 shell 调用都带上两个变量：`DSH_MUSE_TURN` 是给这一次调用新发的凭证，`DSH_MUSE_SOCKET` 是 Host 的本机口子（放在只有这个系统用户进得去的目录里，Windows 上是猜不到名字的管道）。会话内命令通过 Host 沿用 `muse_console_read` 的轮次判定。桌面命令只列可用查询，排除另存文件。未核实来源只能读受限的选题与剧本结果，不能查询登录身份。这次调用的结果记下来时凭证就失效，所以调用留下的后台任务用不了它。有 `DSH_SESSION_ID` 却没有凭证的 Harness shell 什么都不读，直接拒绝。启动脚本设了 `MUSE_CLI_TURN_ONLY=1` 的那份（比如云上 Bot 的 `muse`，见[云端发布](../../../deploy/cloud-muse/README.zh.md)）只认这个凭证，任何登录文件都不读，`--session` 和 `MUSE_SESSION_FILE` 指的也不读。除非命令把它们打印出来，这两个变量都不会进模型请求。
+CLI Host 沿用桌面登录时，启用 `refreshOnDemand`，并指定单独的 `runtimeHome`。启动时不请求模型目录或桌面连接，会话开始时也不上报活动。本地 Host 调用 `verifyCliLogin()`，向网关核实已保存的登录并加载模型目录。核验保留桌面登录、旧文件和默认模型，返回按网关及环境区分的账号标识摘要、可选的供应商和模型组合，以及在本机复核登录与账号限制的方法。无法确认身份、网关拒绝登录、目录不可读或没有可用模型时，请求停止。失败时 CLI 不自动切到其他供应商。Remote 无法调用这项核验。
+
+在普通终端执行管理台查询时，客户端依次按 `--session`、`MUSE_SESSION_FILE`、`~/.muse/muse-account/session.json` 选择已保存的登录。管理台沿用网页端的角色权限。只读查询包括 `muse rank`（含 `options`、`douyin`、`reserve`）、`muse scripts`、`muse script <编号>`、`muse tasks`（含 `candidates`、`history`）、`muse usage [人名]` 或 `muse usage --team`、`muse abilities`、`muse do <能力名> 键=值 …` 和 `muse whoami`。命令名有中文别名（`muse 数据榜`），参数值可用中文或英文（`红果` 或 `hongguo`）。客户端先读取账号的能力清单，发出查询前拒绝写操作、不存在或无权使用的能力，以及 `data.boards` 尚未提供的 `muse rank` 起止日期、大类、搜索或翻页参数。查询客户端支持离线查看 `muse help` 和 `muse --version`。
+
+在终端里，管理台查询输出纯文本表格，金额以元为单位，时间按北京时间显示。加 `--json` 或将输出重定向时，每次查询输出一个 JSON 对象。成功时为 `{ok, do, at, args, moneyUnit, result, next}`，其中 `result` 保留管理台原始回答。失败时为 `{ok: false, code, reason, guidance}`。查询退出码 0 表示成功，1 表示管理台拒绝，2 表示命令写错且未发送请求，3 表示无法连接、超时或触发限流，4 表示未登录，5 表示改动未经确认。客户端拒收含登录令牌的回复，只用固定文案报告错误。
+
+在 Muse 或云端 Bot 的轮次内，查询不读取已保存的登录。启用管理台工具和 shell 环境登记表后，Host 为每次 Agent shell 调用单独签发 `DSH_MUSE_TURN` 凭证，并提供 `DSH_MUSE_SOCKET` 地址。本机套接字位于仅当前系统用户可访问的目录中，Windows 上使用名称无法预测的管道。Host 沿用 `muse_console_read` 的权限检查。桌面端只列出可用查询，排除文件导出。未验证的调用方只能读取受限的选题和剧本结果，不能查询账号身份。调用结果记下后凭证即失效，遗留的后台任务无法复用。除非命令将它们打印出来，这两个变量都不会进入模型请求。
+
+带有 `DSH_SESSION_ID` 但没有轮内凭证的 Harness shell 无法读取账号数据。设置了 `MUSE_CLI_TURN_ONLY=1` 的启动脚本（如[云端发布](../../../deploy/cloud-muse/README.zh.md)所用的版本）即使在 Harness shell 外也要求轮内凭证。这两种路径都不会退回读取登录文件，包括 `--session` 和 `MUSE_SESSION_FILE` 指定的文件。
 
 ### Minimal configuration
 
@@ -259,6 +273,8 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 | `visibleModels` | `[]` | 隐藏的账号提供方中仍可选择的精确 `{ providerId, modelId }` 组合。已排除的提供方和模型仍被排除；不影响其他提供方和个人适配器。 |
 | `modelRefreshMs` | 60,000 | 模型目录刷新间隔毫秒数，可设为 10,000 至 3,600,000。网关对目录请求回 401 后，同一份已保存登录不再发目录请求，直到重新登录换掉它。 |
 | `accountHome` | 当前 DSH 主目录 | 存放本产品账号会话文件的绝对目录。 |
+| `runtimeHome` | `accountHome` | 保存退出记录、轮内命令套接字、视频批次、连接器缓存和桌面设备状态的绝对目录。登录文件仍保存在 `accountHome`。 |
+| `refreshOnDemand` | `false` | 设为 `true` 后，启动时和运行期间都不自动刷新模型目录或桌面连接，也不上报活动。CLI Host 显式发起核验。 |
 | `accountPinFile` | 未设置 | 可选，文件的绝对路径，内容为本主机唯一接受的账号 ID（16 位小写十六进制）。其他账号的密码登录和飞书登录以 `account-not-allowed` 拒绝；桌面连接建立前先向网关确认已保存登录的账号，属于其他账号的登录会被删除。文件缺失或格式不对时一律拒绝。每次登录和连接都重新读取该文件。 |
 | `requestTimeoutMs` | 15,000 | 账号网关请求的超时毫秒数，可设为 1,000 至 120,000。 |
 | `webSearch` | `false` | web 服务存在时注册 `muse` 搜索提供方；Muse Desktop 启用此项。 |
@@ -374,7 +390,7 @@ Host 自己报不出来的退出，例如系统因内存把它结束、收到信
 
 连接器在 Web server 监听的地址上用现有 Host 启动授权换取私有 Host cookie：桌面端是回环地址，云端主机是它的私网地址。该 cookie 与 Muse 会话都只放在 HTTP 请求头。切换账号会等待旧连接关闭。退出先断开连接再联系网关；失败时，该已保存会话修订保持暂停，直到重新登录。关闭浏览器数据流只移除观察者，不取消 Agent 工作，也不重试已提交请求。账号撤权与会话过期会关闭访问。被拒绝的连接等 `remoteRejectedRetryMs` 后再试一次：控制消息 `rejected`、升级请求返回 HTTP 401 或 403 都会暂停重连；HTTP 429、5xx 等其他握手失败照常退避重连。被拒绝后 Host 验证一次已保存的登录。网关不再接受的登录会被删除，账号状态在重新登录或退出前读作已退出并带 `expired: true`；网关仍接受的登录保持保存，连接保持停止，直到下次登录或重启。
 
-根会话的一轮中，已提交的用户输入会尽力向 `/api/muse.activity` 发送 `task-start` 标记，供管理员统计使用情况。目标自动续轮、子代理、历史记录和模型目录刷新不会上报。请求不含任务标识、标题、路径、消息或客户端时间戳，由网关记录服务器时间。Host 捕获并复核已保存的登录版本，使用 `activityReportIntervalMs` 限制同一登录的上报频率，以 `activityRequestTimeoutMs` 限定请求时长。重叠的根会话轮次合并处理，同时最多有一次未完成的账户读取和一次未完成的网络请求。上报不延迟任务、不重试失败写入，也不持久化发送队列，因此离线使用可能未被记录。插件卸载会取消并等待尚未结束的上报。
+开启自动刷新时，根会话的一轮中，已提交的用户输入会尽力向 `/api/muse.activity` 发送 `task-start` 标记，供管理员统计使用情况。目标自动续轮、子代理、历史记录和模型目录刷新不会上报。请求不含任务标识、标题、路径、消息或客户端时间戳，由网关记录服务器时间。Host 捕获并复核已保存的登录版本，使用 `activityReportIntervalMs` 限制同一登录的上报频率，以 `activityRequestTimeoutMs` 限定请求时长。重叠的根会话轮次合并处理，同时最多有一次未完成的账户读取和一次未完成的网络请求。上报不延迟任务、不重试失败写入，也不持久化发送队列，因此离线使用可能未被记录。插件卸载会取消并等待尚未结束的上报。
 
 -----
 

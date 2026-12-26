@@ -663,6 +663,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'muse-gen/source-length-unknown': { readonly reason?: string }
     'muse-gen/mediakit-shared-capacity': { readonly reason?: string }
     'muse-credit/sign-in-required': {}
+    'muse-credit/login-changed': {}
+    'muse-credit/forbidden': {}
     'muse-credit/not-configured': {}
     'muse-credit/rate-limited': {}
     'muse-credit/invalid-response': {}
@@ -1280,6 +1282,7 @@ export interface MuseCreditMe {
   readonly total_fen: number
   /** Spent, plus what calls still running hold. */
   readonly used_fen: number
+  /** Available after transfers, spending and holds. It can be negative. */
   readonly left_fen: number
   /** The group lead who adds money, when the person has a lead other than themself. */
   readonly lead_name: string | null

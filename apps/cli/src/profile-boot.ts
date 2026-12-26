@@ -266,7 +266,7 @@ async function composeProfile(
   if (resolvedProfile !== undefined) writeFileSync(join(profile.dir, PROFILE_ROOT_FILENAME), PROFILE_ROOT_CONFIG)
   const resolutionOptions = { installAnchor: resolvedProfile?.installAnchor ?? INSTALL_ANCHOR, profile }
   const resolution = await createRuntimeResolution(resolutionOptions)
-  const overlays = patchFiles.flatMap(file => loadOverlayPatches(NAME, resolve(file)))
+  const overlays = [...patchFiles.flatMap(file => loadOverlayPatches(NAME, resolve(file))), ...resolvedProfile?.overlays ?? []]
   return { profile, resolution, overlays }
 }
 
@@ -278,6 +278,8 @@ export interface ResolvedProfileRuntime {
   installAnchor: string
   /** Exact application-owned root Include specifiers resolved to packaged module URLs. */
   moduleOverrides?: Readonly<Record<string, string>>
+  /** Installation-owned last layer. When omitted only file overlays apply. */
+  overlays?: readonly PatchOptions[]
 }
 
 /** Options for {@link runProfile}. */
@@ -296,6 +298,8 @@ export interface RunProfileOptions {
   args: readonly string[]
   /** Application-owned package runtime, scoped to plugin package operations. */
   packageManager?: ProfileContext['packageManager']
+  /** An installed one-shot command that owns process signals cancels its work and awaits shutdown itself. */
+  commandSignal?: AbortSignal
   /** Grace allowed for application teardown before forced exit; the launcher default is 5 seconds. */
   shutdownTimeoutMs?: number
   /** This application's outbound connect and keep-alive times; absent uses {@link OUTBOUND_TRANSPORT_DEFAULTS}. */
@@ -364,8 +368,10 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
     // SIGTERM is a supervisor's ordinary stop request and exits 0 on every
     // surface — the launcher does not know whether the app considered its work
     // complete; SIGINT is a user interrupt and reports 130.
-    process.on('SIGTERM', () => { interrupt(0) })
-    process.on('SIGINT', () => { interrupt(130) })
+    if (!options.commandSignal) {
+      process.on('SIGTERM', () => { interrupt(0) })
+      process.on('SIGINT', () => { interrupt(130) })
+    }
     installFailLoud(NAME, process, dispose)
 
     const rootConfig = join(composed.profile.dir, PROFILE_ROOT_FILENAME)
@@ -396,7 +402,7 @@ export async function runProfile(options: RunProfileOptions): Promise<{ ctx: Con
       })
     }, undefined, options.resolvedProfile?.moduleOverrides)
     app.current = ctx
-    if (!signalShutdown.signal.aborted
+    if (!options.commandSignal?.aborted && !signalShutdown.signal.aborted
       && ctx.fiber.state === FiberState.ACTIVE
       && ctx.get('loader') !== undefined) {
       appReady.commit()

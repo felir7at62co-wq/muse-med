@@ -7,7 +7,7 @@ import { MuseGatewayError } from './gateway.ts'
 import type { MuseBrowserLogin } from './browser-login.ts'
 import type { MuseAccountComputers, MuseBrowserLoginAttempt, MuseBrowserLoginId, MuseBrowserLoginResult } from './types.ts'
 import { MuseAsrClient, type MuseAsrJob, type MuseAsrPurpose, type MuseAsrServiceListing, type MuseAsrServiceVersion } from './asr.ts'
-import type { MuseModels } from './models.ts'
+import type { MuseCliLogin, MuseModels } from './models.ts'
 import { MuseFeedbackError, type MuseFeedbackClient } from './feedback.ts'
 import type { MuseFeedbackRequest, MuseFeedbackReceipt } from './types.ts'
 import type { MuseDesktopRemote } from './desktop-remote.ts'
@@ -71,7 +71,7 @@ export interface MuseAccountServiceOptions {
   }
   readonly browserLogin?: Pick<MuseBrowserLogin, 'start' | 'check' | 'cancel'>
   readonly asr?: MuseAsrClient
-  readonly models?: Pick<MuseModels, 'refresh'>
+  readonly models?: Pick<MuseModels, 'refresh'> & Partial<Pick<MuseModels, 'verifyCliLogin'>>
   readonly feedback?: Pick<MuseFeedbackClient, 'submit'>
   readonly remote?: Pick<MuseDesktopRemote, 'refresh' | 'pause'>
   readonly voiceSlots?: Pick<MuseVoiceSlotsClient, 'request'>
@@ -111,7 +111,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly controller: AccountOperations
   private readonly browserLogin: MuseAccountServiceOptions['browserLogin']
   private readonly asr: MuseAsrClient | undefined
-  private readonly models: Pick<MuseModels, 'refresh'> | undefined
+  private readonly models: MuseAccountServiceOptions['models']
   private readonly feedbackClient: Pick<MuseFeedbackClient, 'submit'> | undefined
   private readonly remote: Pick<MuseDesktopRemote, 'refresh' | 'pause'> | undefined
   private readonly voiceSlots: Pick<MuseVoiceSlotsClient, 'request'> | undefined
@@ -161,6 +161,17 @@ export class MuseAccountService extends TypertRemoteService {
   async loginIdentity(): Promise<string> {
     if (!this.identity) throw new MuseGatewayError('gateway-unavailable')
     return await this.identity()
+  }
+
+  /**
+   * Verify a shared desktop login and its model catalog without writing to the desktop. Local CLI Host only.
+   * A MuseCliLogin binds an opaque account key to the verified routes for this turn. Check isCurrent before each
+   * dispatch and allowsModel for the selected provider and model. The binding cannot be used as a credential.
+   * @returns The local binding. Throws if the account or catalog cannot be verified or the Host is not isolated.
+   */
+  async verifyCliLogin(): Promise<MuseCliLogin> {
+    if (!this.models?.verifyCliLogin) throw new MuseGatewayError('gateway-unavailable')
+    return await this.models.verifyCliLogin()
   }
 
   /**
@@ -617,13 +628,14 @@ export class MuseAccountService extends TypertRemoteService {
   }
 
   /**
-   * The signed-in person's money from the account gateway's ledger, for the account button's usage bar.
+   * The signed-in person's money from the account gateway's ledger. A late balance for a replaced login fails with
+   * `muse-credit/login-changed`. A denied read fails with `muse-credit/forbidden`. Neither is retried.
    * @returns Total, used and left in fen, the lead who adds money, spending by kind and the last week's pace.
    */
   @Remote('credit')
   async credit(): Promise<MuseCreditMe> {
     try { return await this.ledger().me() }
-    catch (error) { throw creditRemoteFailure(error) }
+    catch (error) { throw creditRemoteFailure(error, 'credit') }
   }
 
   /**
@@ -637,7 +649,7 @@ export class MuseAccountService extends TypertRemoteService {
       const summary = await this.ledger().summary({ by: 'kind', who: 'me', from: range.from, to: range.to })
       const fen = (rows: MuseCreditSummary['rows']): number => rows.reduce((total, row) => total + row.fen, 0)
       return { fen: fen(summary.rows), chatFen: fen(summary.rows.filter(row => row.key === 'chat')), from: summary.from, to: summary.to }
-    } catch (error) { throw creditRemoteFailure(error) }
+    } catch (error) { throw creditRemoteFailure(error, 'creditSpent') }
   }
 
   /**
@@ -881,9 +893,10 @@ export class MuseAccountService extends TypertRemoteService {
 }
 
 /** A money ledger failure as one of the fixed `muse-credit/*` codes; any other failure reads as `unavailable`. */
-function creditRemoteFailure(error: unknown): RemoteError {
+function creditRemoteFailure(error: unknown, method: 'credit' | 'creditSpent'): RemoteError {
   const known = error instanceof MuseCreditError ? error.code : 'unavailable'
   const code = known === 'sign-in-required' || known === 'not-configured' || known === 'rate-limited' || known === 'invalid-response'
+    || (method === 'credit' && (known === 'forbidden' || known === 'login-changed'))
     ? known : 'unavailable'
   return new RemoteError(`muse-credit/${code}`, `Muse money ledger: ${code}`, {})
 }

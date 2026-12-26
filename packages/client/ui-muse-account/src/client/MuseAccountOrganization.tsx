@@ -16,7 +16,7 @@ interface OrganizationProps extends Pick<MuseAccountSectionProps, 't'> {
  */
 export function MuseAccountOrganization({ t, organization }: OrganizationProps): ReactNode {
   return <>
-    <h4 className={css.heading}>{t('feishuDepartments')}</h4>
+    <h5 className={css.heading}>{t('feishuDepartments')}</h5>
     {organization.updatedAt === null ? null : <p className={css.note}>{t('feishuDepartmentsUpdated', {
       date: new Date(organization.updatedAt).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false }),
     })}</p>}

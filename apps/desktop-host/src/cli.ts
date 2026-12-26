@@ -21,6 +21,10 @@ export function runtimeArchivePath(runtimeDir: string): string | undefined {
 export async function runDesktopCli(supportDir: string): Promise<void> {
   await runCli({
     manageDesktopProfile: true,
+    applicationProfile: {
+      name: 'muse',
+      run: async args => (await import('./muse-cli.ts')).runMuseCommand(args, supportDir),
+    },
     packageManager: {
       command: process.execPath,
       args: ['--expose-internals', join(supportDir, 'primary-runtime', 'dependencies', 'pnpm', 'bin', 'pnpm.mjs')],

@@ -57,6 +57,12 @@ it('sums what the account spent on every device from the ledger, and reads failu
   expect(await service.creditSpent({ from: 1000, to: 5000 })).toEqual({ fen: 2410, chatFen: 2345, from: 1000, to: 5000 })
   expect(summary).toHaveBeenCalledWith({ by: 'kind', who: 'me', from: 1000, to: 5000 })
   await expect(service.credit()).rejects.toMatchObject({ code: 'muse-credit/rate-limited', details: {} })
+  for (const code of ['forbidden', 'login-changed'] as const) {
+    me.mockRejectedValueOnce(new MuseCreditError(code, 'private gateway detail'))
+    await expect(service.credit()).rejects.toMatchObject({ code: `muse-credit/${code}`, message: `Muse money ledger: ${code}`, details: {} })
+    summary.mockRejectedValueOnce(new MuseCreditError(code))
+    await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/unavailable', details: {} })
+  }
   summary.mockRejectedValueOnce(new MuseCreditError('sign-in-required'))
   await expect(service.creditSpent({ from: 1, to: 2 })).rejects.toMatchObject({ code: 'muse-credit/sign-in-required', message: 'Muse money ledger: sign-in-required' })
   summary.mockRejectedValueOnce(new Error('socket closed'))

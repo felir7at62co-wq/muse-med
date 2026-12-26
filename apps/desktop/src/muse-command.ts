@@ -4,8 +4,8 @@ import { readFile } from 'node:fs/promises'
 import { dirname, join, win32 } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 
-/** The command's entry inside the Desktop runtime directory, a client command of the Muse console (muse-account). */
-const ENTRY = ['node_modules', '@deepseek-ai', 'dsh-muse-account', 'lib', 'types', 'cli', 'bin.js'] as const
+/** Use the packaged Desktop CLI to launch the Muse profile, including the Muse console commands. */
+const ENTRY = ['node_modules', '@deepseek-ai', 'dsh-desktop-host', 'lib', 'cli.js'] as const
 /** The sign-in muse-account saves below the product home, which the command reads unless `MUSE_SESSION_FILE` names another. */
 const SESSION = ['muse-account', 'session.json'] as const
 
@@ -53,9 +53,8 @@ function cmdText(value: string): string {
 }
 
 /**
- * The launcher for one installation: it runs the command with this installation's Electron in Node mode, names the Muse
- * release, and points the command at the product home's saved sign-in unless `MUSE_SESSION_FILE` is set, so the command
- * follows every update, move and product home after the next start.
+ * Launch the Muse profile with this installation's Electron in Node mode. The profile receives the installation's
+ * product home and release even when the caller selects another sign-in with `MUSE_SESSION_FILE`.
  * @param installation - Paths and release of the running Muse.
  * @returns The folder, the file and its content.
  */
@@ -71,9 +70,10 @@ export function museCommandLauncher(installation: MuseCommandInstallation): Muse
         ':: Written by Muse at each start; edits do not last.',
         'setlocal DisableDelayedExpansion',
         `if not defined MUSE_SESSION_FILE set "MUSE_SESSION_FILE=${cmdText(win32.join(installation.productHome, ...SESSION))}"`,
+        `set "MUSE_PRODUCT_HOME=${cmdText(installation.productHome)}"`,
         'set "ELECTRON_RUN_AS_NODE=1"',
         `set "MUSE_VERSION=${cmdText(installation.version)}"`,
-        `"${cmdText(installation.executable)}" "${cmdText(entry)}" %*`,
+        `"${cmdText(installation.executable)}" --expose-internals "${cmdText(entry)}" --profile muse -- %*`,
         'exit /b %errorlevel%',
         '',
       ].join('\r\n'),
@@ -88,7 +88,8 @@ export function museCommandLauncher(installation: MuseCommandInstallation): Muse
       '# Written by Muse at each start; edits do not last.',
       `[ -n "\${MUSE_SESSION_FILE:-}" ] || MUSE_SESSION_FILE=${shellWord(join(installation.productHome, ...SESSION))}`,
       'export MUSE_SESSION_FILE',
-      `ELECTRON_RUN_AS_NODE=1 MUSE_VERSION=${shellWord(installation.version)} exec ${shellWord(installation.executable)} ${shellWord(entry)} "$@"`,
+      `export MUSE_PRODUCT_HOME=${shellWord(installation.productHome)}`,
+      `ELECTRON_RUN_AS_NODE=1 MUSE_VERSION=${shellWord(installation.version)} exec ${shellWord(installation.executable)} --expose-internals ${shellWord(entry)} --profile muse -- "$@"`,
       '',
     ].join('\n'),
   }

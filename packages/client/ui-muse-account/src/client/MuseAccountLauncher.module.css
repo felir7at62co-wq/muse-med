@@ -58,12 +58,3 @@
   font-size: 13px;
   color: var(--dsw-alias-muse-emphasis);
 }
-
-.spaceMark {
-  display: block;
-  flex: none;
-  width: 23px;
-  height: 23px;
-  clip-path: circle(50%);
-  stroke: none;
-}

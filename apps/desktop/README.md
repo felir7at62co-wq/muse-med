@@ -12,6 +12,7 @@ Desktop uses the pinned open-source [Hongguo download engine](../../third_party/
 
 - [Application overview](#application-overview)
 - [Terminal command](#terminal-command)
+  - [Muse CLI](#muse-cli)
 - [Closing the window and quitting](#closing-the-window-and-quitting)
 - [Key technical decisions](#key-technical-decisions)
 - [Bundled command runtime](#bundled-command-runtime)
@@ -61,13 +62,13 @@ Desktop microphone access is restricted to audio requests from the primary `dsh-
 
 Press F12 (Fn+F12 on media-key keyboards), Command+Option+I on macOS, or Ctrl+Shift+I on Windows to toggle DevTools for the focused application page, including in packaged builds. The application menu shows a localized “Developer tools” command in a separate group before Hide and Quit (before Exit on Windows). Windows exposes it in the titlebar application popup; its hidden native application menu registers the shortcuts. macOS and Linux keep a hidden F12 shortcut alias in their application menus. Update overlays and packaged embedded browser guests disable DevTools.
 
-<a id="terminal-command"></a>
-
 Muse automatically [continues output-limited answers](../../packages/core/agent-output-continuation/README.md) in the same turn. The model output setting caps each individual request; progressing continuations have no default count cap. When a model stops after hidden reasoning with no visible reply and no tool call, Muse asks it again in the same turn, at most twice, instead of ending the turn with nothing shown. Cancellation and provider failures remain visible.
 
 New tasks offer **Short drama mode**. Other packaged presets remain registered for historical Session recovery and cannot be selected for new tasks.
 
 Desktop loads [independent Skill learning](../../third_party/plugins/muse-skill-evolution/README.md) in fresh and upgraded profiles. After eligible work and the configured idle delay, its tool-free reviewer can write owned Markdown Skills and submit bounded product suggestions through the signed-in Muse feedback inbox. Feedback is enabled by `autoSubmitFeedback`, has its own daily limit and saved receipts, and does not create or merge PRs. User overrides in `cordis.patch.yml` remain effective, including disabling the plugin or feedback. Closing the window keeps the Host running; quitting stops learning until Muse runs again.
+
+<a id="terminal-command"></a>
 
 ## Terminal command
 
@@ -77,9 +78,39 @@ On macOS, installation creates `/usr/local/bin/dsh` and requests administrator a
 
 Command registration is optional after installing Desktop. Use **Manage dsh Command… → Remove** before uninstalling Desktop to remove its CLI registration; the application uninstaller does not remove it. Finish CLI commands before updating or uninstalling Desktop. The CLI runtime version follows the installed Desktop release. See [bundled command runtime](#bundled-command-runtime) for Desktop plugin commands and runtime limitations.
 
-A packaged Muse also writes the [`muse` command](../../packages/host/muse-account/README.md) at each start: `bin/muse` in the product home (`~/.muse/bin/muse`; `muse.cmd` on Windows) runs the command with this installation's Electron in Node mode, sets `MUSE_VERSION` to the Muse release, and points `MUSE_SESSION_FILE` at the product home's saved sign-in unless it is already set, so it follows every update, move and product home after the next start. Desktop puts that folder first on the Host's PATH, so agent shells and terminal tabs find `muse` without registration. When the launcher cannot be written, Muse runs without the command. Edits to the launcher do not last.
+Packaged Muse maintains `bin/muse` (`bin\muse.cmd` on Windows) in its product home at each startup. The launcher uses this installation's Electron in Node mode to run `dsh --profile muse --`. It sets `MUSE_VERSION` and `MUSE_PRODUCT_HOME` and defaults `MUSE_SESSION_FILE` to the saved sign-in there. Desktop puts the launcher directory first on the Host's PATH for terminal tabs and Agent shells. Startup replaces local launcher edits and proceeds even if writing the launcher fails.
 
 For other terminals, the application menu's **Manage muse Command…** entry, below **Manage dsh Command…**, offers the same dialogs and confirmations. On macOS it links `/usr/local/bin/muse` to the product home's launcher, with its own ownership record beside the dsh one; on Windows it registers the launcher's folder in the current user's PATH under its own ownership key. Because the launcher follows updates and moves at the next start, the registration needs no Repair after moving the application. Use **Manage muse Command… → Remove** before uninstalling Desktop; the uninstaller leaves the registration and the product home in place.
+
+<a id="muse-cli"></a>
+
+### Muse CLI
+
+In a regular terminal, use `muse --help` for commands and `muse help queries` for [console queries](../../packages/host/muse-account/README.md#muse-command) such as `rank`, `script`, `tasks` and `usage`. Inside an Agent shell, `muse` accepts only the console commands allowed for that turn.
+
+From a source checkout, build the Host and prepare the matching [desktop development project](#develop) first. At the repository root, substitute `pnpm --silent muse` for `muse`. Set `MUSE_PRODUCT_HOME` to a separate directory for isolated work. The source command otherwise uses `MUSE_HOME` or `~/.muse`. Start with the two local checks.
+
+```sh
+pnpm --silent muse doctor --json
+pnpm --silent muse test replay --json
+```
+
+`doctor` reports missing services and tools, the active preset, permissions and local configuration. Inspect individual lists with `muse tools list`, `muse skills list`, `muse models list` and `muse mcp list`. These checks leave login validity, account models, company skills and MCP connectivity unverified.
+
+`test replay` uses a simulated model in a temporary workspace. A passing result has `ok: true` and four true values under `checks`. The installed `write` tool creates a file. Muse checks its bytes, restores the same Session and reads the file back through `read`. Muse removes the temporary workspace on exit.
+
+Live conversations can incur charges. Sign in through Muse or, when no saved sign-in exists, configure a model in `cli/profiles/muse/cordis.patch.yml` under the product home. The CLI keeps its own Sessions under `cli/`. It verifies the saved account and allowed models before sending a task. A refused login stops the task. Conversations reject a `MUSE_SESSION_FILE` outside the expected `muse-account/session.json` path.
+
+| Task | Command |
+| --- | --- |
+| Chat in the current directory or select an existing workspace | `muse` or `muse --cwd <directory>` |
+| Continue a CLI Session with the same account and workspace | `muse resume <ID>` |
+| Run once and print one JSON result | `muse run "task" --json` or `muse -p "task" --output-format json` |
+| Pass the next task through standard input and stream JSON events | `muse run - --session-id <ID> --output-format stream-json` |
+
+At the prompt, `/status` shows the Session ID after the first submission. Use `/new`, `/resume <ID>` or `/model <model>` to select the next conversation or model. Ctrl+C stops the active turn. Use `/exit` to leave. Requests for approval or clarification stop the turn. Check existing files and tool results before resubmitting.
+
+For scripts, `-p` and `--print` alias `run`. Supply up to 1 MiB of task text. Use `--session` or `--session-id` with the returned `sessionId` to continue. For console queries, `--session` selects a sign-in file. Choose one output option. `--output-format` accepts `text`, `json` or `stream-json`. The last two also have shortcuts `--json` and `--jsonl`. Check the exit status and `ok` on the result or the final JSONL event (`type: "final"`). A successful JSON result includes `text` and the called tools' names and statuses in `tools`.
 
 <a id="closing-the-window-and-quitting"></a>
 
@@ -469,6 +500,8 @@ Mac packaging reads three tuning fields from `.env.macos`:
 The proxy fields are independent and reject URL credentials, paths, queries and fragments. Empty values preserve inherited networking. An explicit download proxy replaces child-process proxy variables and bypasses local hosts only; it does not change system settings. Windows and standalone `release:pack` retain their existing concurrency defaults. Company proxy addresses belong in the ignored local file; see internal documentation for addresses.
 
 Apple tooling uses the active macOS network service's HTTP/HTTPS proxies. Configured notarization routing checks proxy reachability, saves that service's settings, enables the proxy around both artifact lanes, and restores the saved settings after both lanes settle. An originally disabled proxy with an empty server and port zero is restored by disabling it; the temporary server and port may remain stored but inactive. Directory-only builds apply it to App notarization after the signed directory build. This temporarily affects other applications and requires permission to change system proxies; PAC, auto-discovery, SOCKS and authenticated proxy configurations must be disabled first. Packaging and recovery acquire the same per-user POSIX file lock before reading recovery data or changing proxies; process exit releases ownership, while the lock file remains in place. The lock loads `@deepseek-ai/node-addon-system/flock` at first use rather than at script start, so `check:package` and the packaging entry load on a checkout that has not built `native/system`; when the host addon binary or the entry's JavaScript is missing at lock time, the loader runs `pnpm run build:native-system` and `pnpm --dir native/system run build:ts` before locking, so recovery works on such a checkout as well. This prevents overlapping proxy transactions across checkouts; other users and network-setting tools must not change these settings concurrently. SIGINT/SIGTERM wait for active work before restoration. After forced termination or a restoration error, stop any remaining notarization processes and run `pnpm --dir apps/desktop run restore:mac-proxy`; the saved record remains until restoration succeeds. Configuration checks validate URL syntax without changing system settings or contacting the proxy.
+
+<a id="unsigned-installers"></a>
 
 ### Unsigned installers
 

@@ -31,12 +31,24 @@
   gap: 8px;
 }
 
-.actions {
+.actions,
+.accountActions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   margin-top: 4px;
+}
+
+/* Keep the button order and keyboard order identical. Expanded lists occupy their own line. */
+.accountActions > .group,
+.accountActions > .group > .actions {
+  display: contents;
+}
+
+.accountActions .connections {
+  flex-basis: 100%;
+  min-width: 0;
 }
 
 .identity {

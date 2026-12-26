@@ -12,6 +12,7 @@ Desktop 使用固定版本的[红果开源下载引擎](../../third_party/plugin
 
 - [应用概览](#application-overview)
 - [终端命令](#terminal-command)
+  - [Muse CLI](#muse-cli)
 - [关闭窗口与退出](#closing-the-window-and-quitting)
 - [关键技术决策](#key-technical-decisions)
 - [内置命令运行时](#bundled-command-runtime)
@@ -61,13 +62,13 @@ Desktop Host 的 Platform API 请求与更新策略请求用相同的 Platform �
 
 按 F12（多媒体功能键键盘上为 Fn+F12）、macOS 的 Command+Option+I 或 Windows 的 Ctrl+Shift+I，可切换当前获得焦点的应用页面的 DevTools，打包版本同样支持。应用菜单在隐藏和退出命令之前的独立分组中显示本地化的“开发者工具”命令。Windows 在标题栏的应用弹出菜单中显示开关，通过隐藏的原生应用菜单注册快捷键；macOS 和 Linux 的应用菜单保留隐藏的 F12 快捷键别名。更新遮罩和打包版本的内嵌浏览器禁用 DevTools。
 
-<a id="terminal-command"></a>
-
 Muse 会在同一轮次中[自动续写达到输出上限的回答](../../packages/core/agent-output-continuation/README.zh.md)。模型输出设置限制单次请求；有进展的续写默认没有次数上限。模型只做了隐藏推理、既没有可见回复也没有工具调用就停止时，Muse 会在同一轮次中再次请求，最多两次，而不是什么都不显示就结束轮次。取消和提供方错误仍正常显示。
 
 新建任务提供**短剧模式**。其他内置预设继续注册，用于恢复历史 Session，不能用于新建任务。
 
 Desktop 在新建和升级的配置中加载[独立 Skill 学习](../../third_party/plugins/muse-skill-evolution/README.zh.md)。合格任务结束并达到配置的空闲时间后，无工具权限的复盘可以写入自有 Markdown Skill，并通过已登录账号向 Muse 意见箱投递有限的产品建议。`autoSubmitFeedback` 控制自动投递，意见有独立的每日限额和保存的收据，不会直接创建或合并 PR。`cordis.patch.yml` 中的用户覆盖继续生效，包括停用插件或反馈。关闭窗口后 Host 继续运行；退出 Muse 后停止学习，直到下次运行。
+
+<a id="terminal-command"></a>
 
 ## 终端命令
 
@@ -77,9 +78,39 @@ macOS 安装会创建 `/usr/local/bin/dsh`；目录权限需要时，系统会�
 
 命令注册是安装 Desktop 后的可选操作。卸载 Desktop 前，请通过**管理 dsh 命令… → 移除**删除其 CLI 注册；应用卸载程序不会移除该注册。更新或卸载 Desktop 前请结束 CLI 命令。CLI 运行时版本随已安装的 Desktop 版本变化。Desktop 插件命令与运行时限制见[内置命令运行时](#bundled-command-runtime)。
 
-打包后的 Muse 每次启动还会写 [`muse` 命令](../../packages/host/muse-account/README.zh.md)：产品主目录下的 `bin/muse`（`~/.muse/bin/muse`；Windows 上是 `muse.cmd`）用这次安装的 Electron 以 Node 模式运行命令，把 `MUSE_VERSION` 设为 Muse 的版本；`MUSE_SESSION_FILE` 没设时，把它指向产品主目录里保存的登录。所以每次更新、移动应用或换产品主目录后，下次启动就跟上。Desktop 把这个文件夹放在 Host 的 PATH 最前面，代理的 shell 和终端标签不用注册就能用 `muse`。写不了启动脚本时，Muse 照常运行，只是没有这个命令。改启动脚本的内容不会保留。
+打包后的 Muse 每次启动都会维护产品主目录下的 `bin/muse`（Windows 上为 `bin\muse.cmd`）。启动脚本用本次安装的 Electron 以 Node 模式运行 `dsh --profile muse --`，设置 `MUSE_VERSION` 和 `MUSE_PRODUCT_HOME`，并让 `MUSE_SESSION_FILE` 默认指向该目录中保存的登录记录。Desktop 把启动脚本所在目录放在 Host 的 PATH 最前面，供终端标签和 Agent 的 shell 使用。启动时会覆盖对脚本的手动修改，写入失败也不影响 Muse 启动。
 
 别的终端要用 `muse`，就用应用菜单里**管理 dsh 命令…**下面的**管理 muse 命令…**，对话框和确认步骤都一样。macOS 上它把 `/usr/local/bin/muse` 链到产品主目录里的启动脚本，归属记录和 dsh 的分开放；Windows 上它把启动脚本所在的文件夹注册到当前用户的 PATH，用自己的归属键。启动脚本下次启动就跟上更新和移动，所以移动应用后不用“修复”。卸载 Desktop 前请用**管理 muse 命令… → 移除**；卸载程序不动这个注册，也不动产品主目录。
+
+<a id="muse-cli"></a>
+
+### Muse CLI
+
+在普通终端中，用 `muse --help` 查看命令，用 `muse help queries` 查看 `rank`、`script`、`tasks`、`usage` 等[管理台查询](../../packages/host/muse-account/README.zh.md#muse-command)。在 Agent 的 shell 中，`muse` 只接受当前轮次获准的管理台命令。
+
+从源码运行前，先构建 Host，准备与源码匹配的[桌面开发项目](#develop)。在仓库根目录用 `pnpm --silent muse` 代替 `muse`。需要隔离时，将 `MUSE_PRODUCT_HOME` 指向独立目录。未指定时，源码命令使用 `MUSE_HOME` 或 `~/.muse`。可以先运行两项本机检查。
+
+```sh
+pnpm --silent muse doctor --json
+pnpm --silent muse test replay --json
+```
+
+`doctor` 报告缺少的服务和工具、当前预设、权限和本机配置。用 `muse tools list`、`muse skills list`、`muse models list` 和 `muse mcp list` 分别查看清单。这些检查不核验登录是否有效、账号可用模型、公司技能目录或 MCP 连接。
+
+`test replay` 在临时工作区使用模拟模型。通过时，结果中 `ok: true`，`checks` 下四项均为 `true`。已安装的 `write` 工具创建文件，Muse 逐字节核对文件内容，恢复同一 Session，再用 `read` 读回文件。退出时 Muse 清理临时工作区。
+
+实际对话可能产生费用。请在 Muse 内登录，或在没有登录记录时，通过产品主目录下的 `cli/profiles/muse/cordis.patch.yml` 配置模型。CLI 将自己的 Session 单独保存在 `cli/` 下。使用已保存的登录记录时，CLI 在发送任务前核验账号和可用模型。验证失败即停止任务。若 `MUSE_SESSION_FILE` 指向预期的 `muse-account/session.json` 以外的路径，对话不会启动。
+
+| 任务 | 命令 |
+| --- | --- |
+| 在当前目录对话，或指定已有工作区 | `muse` 或 `muse --cwd <目录>` |
+| 用同一账号在原工作区继续 CLI 会话 | `muse resume <ID>` |
+| 执行一次任务，输出一个 JSON 结果 | `muse run "任务" --json` 或 `muse -p "任务" --output-format json` |
+| 从标准输入接收下一条任务，逐行输出 JSON 事件 | `muse run - --session-id <ID> --output-format stream-json` |
+
+首次提交后，用 `/status` 查看会话 ID。用 `/new`、`/resume <ID>` 或 `/model <模型>` 选择下一次发送使用的会话或模型。按 Ctrl+C 停止当前轮次，输入 `/exit` 退出。遇到需要批准或向用户提问的操作时，本轮会停止。再次提交前，请核对已有文件和工具执行结果。
+
+脚本可用 `-p` 或 `--print` 代替 `run`。任务文本上限为 1 MiB。将返回的 `sessionId` 传给 `--session` 或 `--session-id` 即可续聊。管理台查询中的 `--session` 则用于指定登录文件。输出选项只能指定一个。`--output-format` 支持 `text`、`json` 和 `stream-json`，后两者也可以分别写成 `--json` 和 `--jsonl`。请检查退出状态，以及结果或最后一条 JSONL 事件（`type: "final"`）中的 `ok`。成功的 JSON 结果包含 `text`，`tools` 列出调用过的工具名称和执行状态。
 
 <a id="closing-the-window-and-quitting"></a>
 

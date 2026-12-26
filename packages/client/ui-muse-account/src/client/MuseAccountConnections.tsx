@@ -126,7 +126,7 @@ export function MuseAccountConnections(props: Props): ReactNode {
       {(['connectorStates', 'computers'] as const).map((section) => {
         if (!props[section]) return null
         const open = result?.section === section
-        return <Button key={section} variant="outline" aria-expanded={open} aria-controls={open ? id : undefined}
+        return <Button key={section} variant="outline" size="sm" aria-expanded={open} aria-controls={open ? id : undefined}
           className={css.disclosure} onClick={() => {
             if (!open) void load(section)
             else { cancel(); setResult(undefined) }

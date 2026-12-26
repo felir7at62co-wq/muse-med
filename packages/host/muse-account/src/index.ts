@@ -5,7 +5,7 @@ import Schema from '@deepseek-ai/schemastery'
 import { RetryPolicySchema, resolveRetryPolicy } from '@deepseek-ai/dsh-llm'
 import type { RetryPolicyConfig } from '@deepseek-ai/dsh-llm'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
-import { isAbsolute, join } from 'node:path'
+import { isAbsolute, join, resolve } from 'node:path'
 import { callBotOf } from './call-labels.ts'
 import { MuseCreditClient } from './credit.ts'
 import { MuseAccountController } from './account.ts'
@@ -78,6 +78,8 @@ export { createMuseAccountGateway, museGatewayOrigin } from './gateway.ts'
 export { readMuseSession } from './session.ts'
 /** The gateway's two sign-in cookie names, for desktop glue that hands the console login to a browser partition. */
 export { isMuseSessionCookieName, type MuseSessionCookieName } from './session-cookie.ts'
+export { runMuseCli } from './cli/run.ts'
+export type { MuseCliLogin } from './models.ts'
 export type * from './types.ts'
 export { mountMuseFeedbackTools } from './feedback-tools.ts'
 export type { MuseDouyinToolOptions } from './douyin-tools.ts'
@@ -97,6 +99,8 @@ export interface Config {
   readonly baseUrl: string
   /** Interval for refreshing the account model catalog, in milliseconds. */
   readonly modelRefreshMs: number
+  /** Skip automatic catalog and connection refreshes and task activity reports. Desktop enables them by default. */
+  readonly refreshOnDemand?: boolean
   /** Model ID prefixes excluded from the account-supplied catalog. */
   readonly excludedModelPrefixes: string[]
   /** Exact account provider/model pairs hidden from the selectable catalog. */
@@ -129,6 +133,8 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
+  /** Absolute path for account runtime files. Defaults to accountHome, which always owns the saved login. */
+  readonly runtimeHome?: string
   /** Open the gateway's own sign-in page instead of requesting its Feishu entry. */
   readonly browserLoginViaWebsite: boolean
   /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
@@ -386,7 +392,7 @@ export interface Config {
   readonly remoteRejectedRetryMs: number
   /**
    * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
-   * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
+   * the failure text the client receives. Keep exit traces under the runtime home's `exit-traces`. `false` turns all off.
    */
   readonly failureTrace: false | FailureTraceConfig
 }
@@ -399,6 +405,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   }, Config> = Schema.object({
   baseUrl: Schema.string().required(),
   modelRefreshMs: Schema.number().step(1).min(10_000).max(3_600_000).default(60_000),
+  refreshOnDemand: Schema.boolean().default(false),
   excludedModelPrefixes: Schema.array(Schema.string()).default([]),
   excludedModels: Schema.array(Schema.object({
     providerId: Schema.string().pattern(/^[a-z][a-z0-9-]{0,63}$/).required(),
@@ -415,6 +422,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
     modelId: Schema.string().min(1).max(200).required(),
   })).default([]),
   accountHome: Schema.string(),
+  runtimeHome: Schema.string(),
   browserLoginViaWebsite: Schema.boolean().default(false),
   accountPinFile: Schema.string(),
   requestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(15_000),
@@ -534,6 +542,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const baseUrl = museGatewayOrigin(config.baseUrl)
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
+  const runtimeHome = config.runtimeHome ?? accountHome
+  if (!isAbsolute(runtimeHome)) throw new Error('muse-account: runtimeHome must be absolute')
   if (config.accountPinFile !== undefined && !isAbsolute(config.accountPinFile)) throw new Error('muse-account: accountPinFile must be absolute')
   if (config.jubianConsoleTokenRef !== undefined && !config.connectors) throw new Error('muse-account: jubianConsoleTokenRef requires connectors')
   if (config.scriptHandInRoots.some(root => !isAbsolute(root))) throw new Error('muse-account: scriptHandInRoots must be absolute paths')
@@ -562,22 +572,25 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     })
   }
   if (config.failureTrace !== false) {
-    await mountFailureTrace(ctx, config.failureTrace, { exitFolder: join(accountHome, EXIT_TRACE_FOLDER),
+    await mountFailureTrace(ctx, config.failureTrace, { exitFolder: join(runtimeHome, EXIT_TRACE_FOLDER),
       ...secrets === undefined ? {} : { secrets } })
   }
   // Cross-field and unknown-key errors otherwise surface only in the background catalog refresh.
   if (config.modelRetryPolicy !== undefined) resolveRetryPolicy(config.modelRetryPolicy, 'muse-account: modelRetryPolicy')
   // The gateway lists an account's connected computers here; only a Host that connects to that list links to it.
   const computersPage = config.remoteAccess ? { computersUrl: new URL('/computers', baseUrl).href } : {}
+  const gateway = createMuseAccountGateway(baseUrl, config.requestTimeoutMs)
   const controller = new MuseAccountController({
     baseUrl,
     sessionFile: join(accountHome, 'session.json'),
-    gateway: createMuseAccountGateway(baseUrl, config.requestTimeoutMs),
+    gateway,
     ...(config.accountPinFile === undefined ? {} : { accountPinFile: config.accountPinFile }),
     ...computersPage,
   })
-  mountMuseActivity(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'),
-    reportIntervalMs: config.activityReportIntervalMs, requestTimeoutMs: config.activityRequestTimeoutMs })
+  if (!config.refreshOnDemand) {
+    mountMuseActivity(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'),
+      reportIntervalMs: config.activityReportIntervalMs, requestTimeoutMs: config.activityRequestTimeoutMs })
+  }
   if (config.webSearch) {
     mountMuseWebSearch(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.searchRequestTimeoutMs })
   }
@@ -613,7 +626,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     generation = client
     const uploads = new MuseGenerationUploads(client)
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
-    const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(accountHome, 'generation', 'batches'),
+    const batches = config.videoGeneration ? new MuseVideoBatches({ client, folder: join(runtimeHome, 'generation', 'batches'),
       maxEpisodes: config.videoBatchMaxEpisodes, maxShots: config.videoBatchMaxShots, concurrency: config.videoBatchConcurrency,
       pollMs: config.videoBatchPollMs, capFallbackPercent: config.videoCapFallbackPercent,
       stoppedShownMs: config.videoBatchStoppedShownMs,
@@ -673,6 +686,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   const asr = new MuseAsrClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.asrRequestTimeoutMs,
     uploadIdleTimeoutMs: config.asrUploadIdleTimeoutMs, queryTimeoutMs: config.asrQueryTimeoutMs })
   const models = new MuseModels(ctx, { baseUrl, sessionFile: join(accountHome, 'session.json'), requestTimeoutMs: config.requestTimeoutMs,
+    preserveAccountHome: config.runtimeHome !== undefined,
+    ...(config.refreshOnDemand && resolve(runtimeHome) !== resolve(accountHome)
+      ? { cli: { gateway, pinFile: config.accountPinFile } } : {}),
     excludedModelPrefixes: config.excludedModelPrefixes, excludedModels: config.excludedModels, textOnlyModels: config.textOnlyModels,
     excludedProviderIds: config.excludedProviderIds, hiddenProviderIds: config.hiddenProviderIds,
     visibleModels: config.visibleModels,
@@ -688,7 +704,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       throw Error('muse-account: remoteAccess requires museDesktopBridge, connection and webServer providers')
     }
     remote = new MuseDesktopRemote({
-      baseUrl, sessionFile: join(accountHome, 'session.json'), deviceFile: join(accountHome, 'desktop-device.json'), bridge,
+      baseUrl, sessionFile: join(accountHome, 'session.json'), deviceFile: join(runtimeHome, 'desktop-device.json'), bridge,
       chunkBytes: config.remoteChunkBytes, ackTimeoutMs: config.remoteAckTimeoutMs,
       reconnectMaxIntervalMs: config.remoteReconnectMaxIntervalMs,
       reconnectMinIntervalMs: config.remoteReconnectMinIntervalMs,
@@ -727,7 +743,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       try { await remote?.refresh() } catch (_error) { ctx.logger.warn('Muse desktop connection is unavailable; open account settings to retry.') }
       if (!closed) { timer = setTimeout(() => { void refresh() }, config.modelRefreshMs); timer.unref() }
     }
-    void refresh()
+    if (!config.refreshOnDemand) void refresh()
     return async () => { closed = true; clearTimeout(timer); await models.dispose() }
   })
   const feedback = new MuseFeedbackClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
@@ -773,7 +789,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
     if (config.consoleTools) {
       mountMuseConsoleTools(ctx, console_)
-      mountMuseCliTurns(ctx, console_, { directory: join(accountHome, 'cli') })
+      mountMuseCliTurns(ctx, console_, { directory: join(runtimeHome, 'cli') })
       mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots, examCheck })
       mountMuseScriptFetch(ctx, console_)
       mountMuseReleaseStore(ctx, console_)
@@ -801,7 +817,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       requestTimeoutMs: config.connectorRequestTimeoutMs, maxReplyBytes: config.connectorMaxReplyBytes })
     ctx.effect(() => () => { client.dispose() }, 'muse-account: stop connector reads')
     const sessionFile = join(accountHome, 'session.json')
-    const spend = new MuseNexusSpend(client, { directory: join(accountHome, 'connectors', 'nexus'), settledTtlMs: config.nexusSettledTtlMs,
+    const spend = new MuseNexusSpend(client, { directory: join(runtimeHome, 'connectors', 'nexus'), settledTtlMs: config.nexusSettledTtlMs,
       fetchDaysPerQuery: config.nexusFetchDaysPerQuery,
       account: async () => { const session = await readMuseSession(sessionFile, baseUrl); return session === null ? null : `${baseUrl}\n${session.username}` } })
     // A sign-in, sign-out or switch of account drops every cached day, so the next person starts empty.

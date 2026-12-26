@@ -203,6 +203,14 @@ MUSE account Remote namespace. The Connection carrier authenticates every call.
 async loginIdentity(): Promise<string>
 
 /**
+ * Verify a shared desktop login and its model catalog without writing to the desktop. Local CLI Host only.
+ * A MuseCliLogin binds an opaque account key to the verified routes for this turn. Check isCurrent before each
+ * dispatch and allowsModel for the selected provider and model. The binding cannot be used as a credential.
+ * @returns The local binding. Throws if the account or catalog cannot be verified or the Host is not isolated.
+ */
+async verifyCliLogin(): Promise<MuseCliLogin>
+
+/**
  * Coordinate a voice registration through the current private Muse account.
  * This Host-only method is deliberately absent from the renderer's Remote interface.
  * @param request - Exact original operation and project/person/life-period identifiers.
@@ -457,7 +465,8 @@ async audioStatus(id: string, signal?: AbortSignal): Promise<MuseAsrJob>
 async readLocalStatus(): Promise<MuseAccountStatus>
 
 /**
- * The signed-in person's money from the account gateway's ledger, for the account button's usage bar.
+ * The signed-in person's money from the account gateway's ledger. A late balance for a replaced login fails with
+ * `muse-credit/login-changed`. A denied read fails with `muse-credit/forbidden`. Neither is retried.
  * @returns Total, used and left in fen, the lead who adds money, spending by kind and the last week's pace.
  */
 @Remote('credit') async credit(): Promise<MuseCreditMe>

@@ -54,6 +54,7 @@ it.each([
   const props = {
     ...({} as GlobalStandardProps),
     wide, settingsOpen: false, openSettings, openOnboarding: vi.fn(), ...(available ? { openSection } : {}),
+    useAccountCredit: selector => selector({ credit: { state: 'signedOut' }, visible: true }),
     feedbackUrl: 'https://muse.example/feedback', t: (key: string) => key,
   } as ComponentProps<typeof MuseAccountLauncher>
   render(<MuseAccountLauncher {...props} />)

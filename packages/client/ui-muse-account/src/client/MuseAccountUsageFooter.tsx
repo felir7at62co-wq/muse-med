@@ -1,4 +1,4 @@
-/** Shared navigation and request-failure feedback for account usage pages. */
+/** Shared navigation for the current account's request pages. */
 
 import type { ReactNode } from 'react'
 import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -7,7 +7,6 @@ import css from './MuseAccountDetails.module.css'
 
 interface UsageFooterProps extends Pick<MuseAccountSectionProps, 't'> {
   readonly busy: boolean
-  readonly failed: boolean
   readonly start: number
   readonly end: number
   readonly total: number
@@ -16,18 +15,17 @@ interface UsageFooterProps extends Pick<MuseAccountSectionProps, 't'> {
 }
 
 /**
- * Display available usage navigation and retain request failures beside the current page.
+ * Display the current request range and available navigation.
  * @param props - Localized page bounds, loading state and available navigation actions.
- * @returns Page controls and an optional in-place failure notice.
+ * @returns The request range and both page controls.
  */
 export function MuseAccountUsageFooter(props: UsageFooterProps): ReactNode {
-  const { t, busy, failed, start, end, total, onPrevious, onNext } = props
-  return <>
-    <div className={css.toolbar}>
-      <Button variant="outline" disabled={busy || onPrevious === undefined} onClick={onPrevious}>{t('previousPage')}</Button>
-      <p className={css.note}>{t('usagePage', { start, end, total })}</p>
-      <Button variant="outline" disabled={busy || onNext === undefined} onClick={onNext}>{t('nextPage')}</Button>
+  const { t, busy, start, end, total, onPrevious, onNext } = props
+  return <div className={css.pagination}>
+    <p className={css.note}>{t('usagePage', { start, end, total })}</p>
+    <div className={css.actions}>
+      <Button variant="outline" size="sm" disabled={busy || onPrevious === undefined} onClick={onPrevious}>{t('previousPage')}</Button>
+      <Button variant="outline" size="sm" disabled={busy || onNext === undefined} onClick={onNext}>{t('nextPage')}</Button>
     </div>
-    {failed ? <p className={css.note} role="status">{t('detailsUnavailable')}</p> : null}
-  </>
+  </div>
 }

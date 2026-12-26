@@ -36,6 +36,41 @@ it('reads the person\'s money with the saved login and keeps only the answer fie
   expect(JSON.stringify(answer)).not.toContain('credit-session-private')
 })
 
+it.each(['sign-out', 'switch', 'same-login replacement'] as const)('discards a balance received after %s', async (change) => {
+  const sent = Promise.withResolvers<true>()
+  const reply = Promise.withResolvers<Response>()
+  const { client, sessionFile, fetcher } = await fixture(() => {
+    sent.resolve(true)
+    return reply.promise
+  })
+  const balance = client.me()
+  await sent.promise
+  if (change === 'sign-out') await rm(sessionFile)
+  else if (change === 'switch') await writeMuseSession(sessionFile, { baseUrl: origin, username: 'helper', cookie: '__Host-muse=other' })
+  else await writeMuseSession(sessionFile, { baseUrl: origin, username: 'editor', cookie })
+  reply.resolve(Response.json(me))
+  await expect(balance).rejects.toMatchObject({ code: 'login-changed' })
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it.each(['dispose', 'cancel'] as const)('drops a late personal balance when the transport ignores %s', async (stop) => {
+  const aborter = new AbortController()
+  const { client, fetcher } = await fixture(() => {
+    if (stop === 'dispose') client.dispose()
+    else aborter.abort()
+    return Response.json(me)
+  })
+  await expect(client.me(aborter.signal)).rejects.toMatchObject(stop === 'dispose' ? { code: 'unavailable' } : { name: 'AbortError' })
+  expect(fetcher).toHaveBeenCalledOnce()
+})
+
+it.each([[401, 'sign-in-required'], [403, 'forbidden'], [429, 'rate-limited']] as const)(
+  'does not retry a refused balance read or use its body as a balance (%i)', async (status, code) => {
+    const { client, fetcher } = await fixture(() => Response.json(me, { status }))
+    await expect(client.me()).rejects.toMatchObject({ code })
+    expect(fetcher).toHaveBeenCalledOnce()
+  })
+
 it('asks for a summary with its grouping, whom it covers and its range', async () => {
   const { client, fetcher } = await fixture(() => Response.json({ by: 'bot', from: 1, to: 2, rows: [{ key: 'b1', calls: 2, micros: 300_000, fen: 30, held_fen: 0, estimated: 0 }] }))
   expect((await client.summary({ by: 'bot', who: 'group:wang', from: 1, to: 2 })).rows).toEqual([{ key: 'b1', calls: 2, fen: 30, held_fen: 0, estimated: 0 }])

@@ -4134,6 +4134,7 @@ export const CLIENT_SLOT_API: readonly ClientSlotEntry[] = [
     occupants: [
       'client-ui-agent-preset AgentPresetSection id \'agent-presets\'',
       'client-ui-muse-account MuseAccountSection id \'muse-account\'',
+      'client-ui-muse-account MuseDesktopAccountSection id \'muse-account\'',
       'client-ui-muse-market MarketSettingsLink',
       'client-ui-settings-account AccountSection id \'account\'',
       'client-ui-settings-agent-notes AgentNotesSection id \'agent-notes\'',

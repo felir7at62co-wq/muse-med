@@ -16,6 +16,13 @@ import type { RunProfileOptions } from './profile-boot.ts'
 export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
   /** Permit plugin commands for Desktop's existing profile; reserved for its installed carrier. */
   manageDesktopProfile?: boolean
+  /** An application-owned profile implemented by this installation. Other profiles keep the standard runner. */
+  applicationProfile?: {
+    /** Exact profile name handled by the installation. */
+    readonly name: string
+    /** Run the profile with its inner arguments and return its process exit code. */
+    readonly run: (args: readonly string[]) => Promise<number>
+  }
 }
 
 /**
@@ -25,11 +32,20 @@ export type RunCliOptions = Pick<RunProfileOptions, 'packageManager'> & {
  */
 export async function runCli(options: RunCliOptions = {}): Promise<void> {
   const version = getDshRuntimeVersion()
-  const { manageDesktopProfile, ...profileOptions } = options
+  const { manageDesktopProfile, applicationProfile, ...profileOptions } = options
   const invocation = parseDshArgs(process.argv.slice(2), version, manageDesktopProfile)
 
   switch (invocation.mode) {
     case 'profile': {
+      if (applicationProfile?.name === invocation.profile) {
+        if (invocation.fromDefaultProfile !== undefined || invocation.patches.length > 0) {
+          process.stderr.write('dsh: the installed application profile owns its template and patch layers.\n')
+          process.exitCode = 2
+          return
+        }
+        process.exitCode = await applicationProfile.run(invocation.args)
+        return
+      }
       const { runProfile } = await import('./profile-boot.ts')
       try {
         await runProfile({

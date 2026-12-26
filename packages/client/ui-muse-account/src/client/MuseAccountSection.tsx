@@ -9,6 +9,8 @@ import type { MuseAccountComputers, MuseConnectorStates, MuseBrowserLoginAttempt
 import css from './MuseAccountSection.module.css'
 import { MuseAccountConnections } from './MuseAccountConnections.tsx'
 import { MuseAccountDetails } from './MuseAccountDetails.tsx'
+import { MuseAccountSummary } from './MuseAccountProfileSections.tsx'
+import { accountIdentity, profileCredit, type CreditHooks, type CreditSnapshot } from './account-credit.ts'
 
 /** Successful Host value or a bounded Remote failure code. */
 export type MuseAccountOutcome<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly code: string }
@@ -65,13 +67,30 @@ const ERROR_COPY: Record<string, MuseAccountLocaleKey> = {
 /** The Host's code for a gateway that cannot be reached: no connection, or HTTP 502, 503 or 504 from its proxy. */
 const UNREACHABLE = 'muse-account/gateway-unavailable'
 
+interface CreditActions {
+  observeCredit: (status: MuseAccountStatus) => void
+  revokeCredit: (identity: string | undefined) => void
+}
+
+/**
+ * Subscribe the Muse desktop account page to the same credit source as its sidebar.
+ * @param props - Settings page with the desktop renderer's credit selector.
+ * @returns The account page; other hosts and onboarding keep their original injection.
+ */
+export function MuseDesktopAccountSection(props: MuseAccountSectionProps & CreditHooks & CreditActions): ReactNode {
+  const snapshot = props.useAccountCredit(value => value)
+  return <MuseAccountSection {...props} creditSnapshot={snapshot} />
+}
+
 /**
  * Render the account page.
  * @param props - composed Settings slot props.
  * @returns the page element tree.
  */
-export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
-  const { t, status, details, logout, onSignedIn, gatewayRetryMs, developmentLogin } = props
+export function MuseAccountSection(
+  props: MuseAccountSectionProps & Partial<CreditActions> & { creditSnapshot?: CreditSnapshot },
+): ReactNode {
+  const { t, status, details, logout, onSignedIn, gatewayRetryMs, developmentLogin, observeCredit, revokeCredit } = props
   const { startBrowserLogin, checkBrowserLogin, cancelBrowserLogin } = props
   const [account, setAccount] = useState<MuseAccountStatus | undefined>(undefined)
   const [busy, setBusy] = useState(false)
@@ -93,16 +112,20 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     setAccount(current => current?.state === 'signed-in' ? { ...current, verified: false } : current)
   }, [])
 
+  const identity = account?.state === 'signed-in' ? accountIdentity(account) : undefined
   const invalidateSession = useCallback((): void => {
+    revokeCredit?.(identity)
     clearVerification()
     setNotice('error.invalidCredentials')
-  }, [clearVerification])
+  }, [identity, clearVerification, revokeCredit])
 
   const showStatus = (result: MuseAccountOutcome<MuseAccountStatus>): void => {
     if (result.ok) {
+      observeCredit?.(result.value)
       setAccount(result.value)
       if (result.value.state === 'signed-in') onSignedIn?.()
     } else {
+      if (result.code === 'muse-account/invalid-credentials') observeCredit?.({ state: 'signed-out' })
       clearVerification()
       setNotice(ERROR_COPY[result.code] ?? 'error.generic')
     }
@@ -173,6 +196,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
         activeBrowser.current = undefined
         setBrowserAttempt(undefined)
         if (result.value.state === 'signed-in') {
+          observeCredit?.(result.value.status)
           setAccount(result.value.status)
           setNotice('signedIn')
           onSignedIn?.()
@@ -183,7 +207,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     }
     void poll()
     return () => { closed = true; clearTimeout(timer) }
-  }, [browserAttempt, checkBrowserLogin])
+  }, [browserAttempt, checkBrowserLogin, observeCredit])
 
   const browserSignIn = async (): Promise<void> => {
     if (busy || activeBrowser.current !== undefined) return
@@ -256,6 +280,7 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
     cancelVerification()
     setBusy(true)
     setNotice(undefined)
+    observeCredit?.({ state: 'signed-out' })
     clearVerification()
     try {
       const result = await logout()
@@ -294,20 +319,29 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
         </div>
         : account.state === 'signed-in'
           ? <div className={css.group}>
-            <div className={css.identity}>
-              <p className={css.status}>{t('accountNamed', { username: account.username })}</p>
-              <p className={css.description}>{t(account.verified ? 'verified' : 'verificationPending')}</p>
-            </div>
-            {account.workspaceLabel === undefined ? null : <p className={css.status}>{t('workspaceNamed', { workspace: account.workspaceLabel })}</p>}
-            <div className={css.actions}>
-              <Button variant="outline" disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
+            {account.verified && onSignedIn === undefined
+              ? <MuseAccountSummary account={account} t={t} credit={profileCredit(props.creditSnapshot, account)} />
+              : <>
+                <div className={css.identity}>
+                  <p className={css.status}>{t('accountNamed', { username: account.username })}</p>
+                  <p className={css.description}>{t(account.verified ? 'verified' : 'verificationPending')}</p>
+                </div>
+                {account.workspaceLabel === undefined ? null : <p className={css.status}>{t('workspaceNamed', { workspace: account.workspaceLabel })}</p>}
+              </>}
+            <div className={css.accountActions}>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => { void readStatus() }}>{t('verify')}</Button>
               {account.computersUrl === undefined || (account.verified && props.computers !== undefined && onSignedIn === undefined)
                 ? null
-                : <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
+                : <Button variant="outline" size="sm" disabled={busy} onClick={() => { openInBrowser(account.computersUrl) }}>{t('computers')}</Button>}
               {account.verified && account.admin === true && account.adminUrl
-                ? <Button variant="outline" disabled={busy} onClick={() => { openInBrowser(account.adminUrl) }}>{t('adminManagement')}</Button>
+                ? <Button variant="outline" size="sm" disabled={busy} onClick={() => { openInBrowser(account.adminUrl) }}>{t('adminManagement')}</Button>
                 : null}
-              <Button variant="outline" disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => { void signOut() }}>{t('signOut')}</Button>
+              {account.verified && onSignedIn === undefined
+                ? <MuseAccountConnections key={identity} t={t}
+                  computers={props.computers} computersUrl={account.computersUrl} connectorStates={props.connectorStates}
+                  timeoutMs={props.detailsTimeoutMs} onInvalidSession={invalidateSession} openInBrowser={openInBrowser} />
+                : null}
             </div>
           </div>
           : <div className={css.group}>
@@ -330,13 +364,8 @@ export function MuseAccountSection(props: MuseAccountSectionProps): ReactNode {
           </div>}
       {notice === undefined ? null : <p className={css.notice} role="status">{t(developmentLogin && notice === 'error.invalidCredentials' ? 'developmentExpired' : notice)}</p>}
       {account?.state === 'signed-in' && account.verified && onSignedIn === undefined
-        ? <>
-          <MuseAccountConnections key={JSON.stringify([account.environment, account.username])} t={t}
-            computers={props.computers} computersUrl={account.computersUrl} connectorStates={props.connectorStates}
-            timeoutMs={props.detailsTimeoutMs} onInvalidSession={invalidateSession} openInBrowser={openInBrowser} />
-          <MuseAccountDetails key={account.username} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
-            usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />
-        </>
+        ? <MuseAccountDetails key={identity} t={t} details={details} detailsTimeoutMs={props.detailsTimeoutMs}
+          usage={props.usage} usageTimeoutMs={props.usageTimeoutMs} onInvalidSession={invalidateSession} />
         : null}
     </div>
   )

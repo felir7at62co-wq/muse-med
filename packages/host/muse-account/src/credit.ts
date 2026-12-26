@@ -42,6 +42,7 @@ const WALLET = /^(?:company|[dgp]:[A-Za-z0-9_.:@-]{1,80})$/u
 const REQUEST_ID = /^[A-Za-z0-9_-]{8,64}$/u
 const REASON_MAX_CHARS = 160
 const QUOTA_SENTENCE_MAX_CHARS = 200
+const PERSONAL_BALANCE_PATH = '/api/muse/credit/me'
 
 const amount = z.number()
 const label = z.string().max(200)
@@ -138,12 +139,12 @@ export class MuseCreditClient {
   }
 
   /**
-   * The signed-in person's money.
+   * The signed-in person's money. A login replaced or removed before the balance arrives rejects with `login-changed`.
    * @param signal - Caller cancellation.
    * @returns Total, used (with holds) and left in fen, the lead to ask, spending by kind, the last 7 days and days left at that pace.
    */
   async me(signal?: AbortSignal): Promise<MuseCreditMe> {
-    return await this.request('GET', '/api/muse/credit/me', undefined, meAnswer, signal)
+    return await this.request('GET', PERSONAL_BALANCE_PATH, undefined, meAnswer, signal)
   }
 
   /**
@@ -247,6 +248,13 @@ export class MuseCreditClient {
     }
     const parsed = schema.safeParse(value)
     if (!parsed.success) throw new MuseCreditError(moves ? 'uncertain' : 'invalid-response')
+    if (path === PERSONAL_BALANCE_PATH) {
+      // Another Host can replace the saved login while the gateway is answering, even for the same username.
+      const current = await readMuseSession(this.options.sessionFile, this.origin)
+      signal?.throwIfAborted()
+      if (requestSignal.aborted) throw new MuseCreditError('unavailable')
+      if (current === null || museSessionIdentity(current) !== museSessionIdentity(session)) throw new MuseCreditError('login-changed')
+    }
     return parsed.data
   }
 }

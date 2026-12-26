@@ -30,6 +30,8 @@ export interface Config {
   id: string
   /** Absolute or repository-relative directory holding `agent.cordis.yml` and `preset.yml`. */
   directory: string
+  /** Omit tools that require a signed-in Muse service in an explicitly account-free host. */
+  withoutAccount?: boolean
 }
 
 interface PresetMetadata {
@@ -93,7 +95,10 @@ export default class NativePreset {
     const definition: PresetDefinition = {
       id: this.config.id,
       ...readMetadata(join(directory, 'preset.yml')),
-      plugins: scopedPlugins as PresetDefinition['plugins'],
+      plugins: (this.config.withoutAccount
+        ? scopedPlugins.filter(row => !(typeof row === 'object' && row !== null
+          && 'name' in row && row.name === '@deepseek-ai/dsh-tool-audio-transcribe'))
+        : scopedPlugins) as PresetDefinition['plugins'],
     }
     yield await this.ctx.agentPresets.register(definition)
   }

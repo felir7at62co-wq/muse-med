@@ -1,4 +1,5 @@
 /** Session-bound Muse models registered beside user-managed providers. */
+import { createHash } from 'node:crypto'
 import type { Context, Events } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { LlmError, ReasoningEffortId, resolveImageAttachmentAccess } from '@deepseek-ai/dsh-llm'
@@ -20,8 +21,9 @@ import { PiAiAdapter, resolveProfiles } from '@deepseek-ai/dsh-llm-pi-ai'
 import type { PiAiAdapterOptions, PiAiProviderProfile, ResolvedPiAiProviderProfile } from '@deepseek-ai/dsh-llm-pi-ai'
 import { SettingsConflictError } from '@deepseek-ai/dsh-settings'
 import { z } from 'zod'
-import { readMuseSession } from './session.ts'
-import { MuseGatewayError } from './gateway.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
+import { MuseGatewayError, museGatewayStatusFailure, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
+import { museAccountAllowed } from './account-pin.ts'
 import { removeModelAccessFile } from './model-access.ts'
 import { safeMuseModelStream } from './model-errors.ts'
 import type { UnknownMuseModelFailure } from './model-errors.ts'
@@ -141,12 +143,36 @@ async function untilStopped(operation: Promise<void>, signal: AbortSignal): Prom
   finally { signal.removeEventListener('abort', stop) }
 }
 
+/** Process-local authorization for one verified Muse CLI model catalog. */
+export interface MuseCliLogin {
+  /** Opaque account binding scoped to the gateway origin and environment. Never a bearer credential. */
+  readonly accountKey: string
+  /** Exact provider and model ids available for a new request through this account. */
+  readonly routes: readonly { readonly provider: string; readonly model: string }[]
+  /**
+   * Check a selection against this catalog. Use isCurrent before acting on a saved selection.
+   * @param provider - Registered Muse route id.
+   * @param model - Exact model id advertised on that route.
+   * @returns False for replaced catalogs and all other routes.
+   */
+  readonly allowsModel: (provider: string, model: string) => boolean
+  /**
+   * Check the saved login and local account pin without contacting the gateway.
+   * @returns False after replacement, logout, local revocation or Host disposal.
+   */
+  readonly isCurrent: () => Promise<boolean>
+}
+
 /** Product-selected origin and polling limits, with a testable HTTP transport. */
 export interface MuseModelsOptions {
   readonly baseUrl: string
   readonly sessionFile: string
   readonly requestTimeoutMs: number
   readonly fetcher?: typeof fetch
+  /** Leave another Host's legacy model file untouched. Omission keeps desktop cleanup. */
+  readonly preserveAccountHome?: boolean
+  /** Read-only desktop login checks for an isolated CLI. Omission keeps desktop selection and failover. */
+  readonly cli?: { readonly gateway: Pick<MuseAccountGateway, 'identity'>; readonly pinFile: string | undefined }
   readonly excludedModelPrefixes?: readonly string[]
   readonly excludedModels?: readonly { providerId: string; modelId: string }[]
   /** Provider/model pairs registered as text-only whatever the gateway catalog states. */
@@ -173,6 +199,7 @@ export class MuseModels {
   private unavailable: ReadonlySet<string> = new Set()
   private registration: AdapterRegistrationHandle | undefined
   private revision: string | undefined
+  private cliLogin: MuseCliLogin | undefined
   /** Saved login the gateway answered 401 for; its catalog is not requested again until another login replaces it. */
   private rejectedRevision: string | undefined
   private signature: string | undefined
@@ -240,6 +267,7 @@ export class MuseModels {
         )
       })
     this.disposeAgentCreated = ctx.on('agent/created', async ({ agent, signal }) => {
+      if (this.options.cli) return
       await this.catalogSettled(signal ?? this.stop.signal)
       await this.repairSelection(agent, signal ?? this.stop.signal)
       return undefined
@@ -254,6 +282,7 @@ export class MuseModels {
     next: () => Promise<RequestErrorAction>,
   ): Promise<RequestErrorAction> {
     const recovery = await next()
+    if (this.options.cli) return recovery?.kind === 'retry' ? recovery : undefined
     if (recovery !== undefined) return recovery
     if (!provider.startsWith('muse-cloud-') || !failoverCodes.has(failure.code) || this.isStopped() || signal.aborted) return
     if ([deepSeekFlashRelay, 'jubian-pro', jubianTestedRelay].some(route => provider === `muse-cloud-${route}`)) return
@@ -312,6 +341,7 @@ export class MuseModels {
    */
   async dispose(): Promise<void> {
     this.stop.abort()
+    this.cliLogin = undefined
     this.authorization.abort()
     this.trace.dispose()
     this.disposeAgentCreated()
@@ -332,12 +362,77 @@ export class MuseModels {
    * @returns Completion after registration and default selection, retaining any concurrently saved choice.
    */
   refresh(): Promise<void> {
+    if (this.options.cli) return this.verifyCliLogin().then(() => undefined)
     const operation = this.queue.then(() => this.synchronize())
     this.queue = operation.catch(() => { /* The requesting caller receives the failure. */ })
     return operation
   }
 
+  /**
+   * Serialize identity verification with catalog registration. A failed check retires the previous catalog.
+   * @returns A Host-only account binding and its allowed routes, or a fixed gateway error.
+   */
+  verifyCliLogin(): Promise<MuseCliLogin> {
+    const cli = this.options.cli
+    if (!cli) return Promise.reject(new MuseGatewayError('gateway-unavailable'))
+    const operation = this.queue.then(async () => {
+      if (this.isStopped()) throw new MuseGatewayError('gateway-unavailable')
+      this.clear()
+      try {
+        const session = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
+        if (!session || this.isStopped() || session.revision === this.rejectedRevision) {
+          throw new MuseGatewayError('invalid-credentials')
+        }
+        const identity = await cli.gateway.identity(session.cookie)
+        if (!identity.accountId || identity.username !== session.username
+          || (session.environment !== undefined && session.environment !== identity.environment)
+          || !await museAccountAllowed(cli.pinFile, identity)) throw new MuseGatewayError('account-not-allowed')
+        const stamp = museSessionIdentity(session)
+        await this.synchronize(stamp)
+        if (this.revision !== session.revision || this.isStopped()) throw new MuseGatewayError('invalid-credentials')
+        const login = this.bindCliLogin(identity, stamp, cli.pinFile)
+        if (!await login.isCurrent()) throw new MuseGatewayError('invalid-credentials')
+        this.cliLogin = login
+        return login
+      } catch (error) {
+        if (!this.isStopped()) this.clear()
+        throw error instanceof MuseGatewayError ? error : new MuseGatewayError('gateway-rejected')
+      }
+    })
+    this.queue = operation.then(() => undefined, () => undefined)
+    return operation
+  }
+
+  /** Capture the verified account and login fingerprint only. The saved cookie stays out of the handle. */
+  private bindCliLogin(identity: MuseAccountIdentity, stamp: string, pinFile: string | undefined): MuseCliLogin {
+    const catalog = this.profiles
+    const active = () => !this.isStopped() && catalog === this.profiles
+    const accountKey = createHash('sha256')
+      .update(JSON.stringify(['muse-cli', this.options.baseUrl, identity.environment ?? null, identity.accountId]))
+      .digest('hex')
+    const routes = Object.freeze(this.failoverRoutes
+      .filter(({ provider, model }) => this.providerSelectable(provider) && this.modelSelectable(provider, model.id))
+      .map(({ provider, model }) => Object.freeze({ provider, model: model.id })))
+    if (!routes.length) throw new MuseGatewayError('gateway-rejected')
+    return Object.freeze({
+      accountKey, routes,
+      allowsModel: (provider: string, model: string) => active() && routes.some(
+        route => route.provider === provider && route.model === model,
+      ),
+      isCurrent: async () => {
+        if (!active()) return false
+        const current = await readMuseSession(this.options.sessionFile, this.options.baseUrl).catch(() => null)
+        if (current && museSessionIdentity(current) === stamp && current.username === identity.username
+          && (current.environment === undefined || current.environment === identity.environment)
+          && await museAccountAllowed(pinFile, identity)) return active()
+        if (active()) this.clear()
+        return false
+      },
+    })
+  }
+
   private clear(): void {
+    this.cliLogin = undefined
     this.authorization.abort()
     this.authorization = new AbortController()
     this.registration?.replace([])
@@ -354,12 +449,15 @@ export class MuseModels {
     return this.stop.signal.aborted
   }
 
-  private async synchronize(): Promise<void> {
+  private async synchronize(expectedLogin?: string): Promise<void> {
     if (this.isStopped()) return
-    await removeModelAccessFile(this.options.sessionFile)
+    if (!this.options.preserveAccountHome) await removeModelAccessFile(this.options.sessionFile)
     if (this.isStopped()) return
     const session = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     if (this.isStopped()) return
+    if (expectedLogin !== undefined && (!session || museSessionIdentity(session) !== expectedLogin)) {
+      throw new MuseGatewayError('invalid-credentials')
+    }
     if (!session) { this.clear(); return }
     if (session.revision === this.rejectedRevision) { this.clear(); throw new MuseGatewayError('gateway-rejected') }
     if (this.revision !== session.revision) this.clear()
@@ -377,6 +475,10 @@ export class MuseModels {
       this.rejectedRevision = session.revision
       throw new MuseGatewayError('gateway-rejected')
     }
+    if (this.options.cli && !response.ok) {
+      if (response.status === 429) throw new MuseGatewayError('rate-limited')
+      throw museGatewayStatusFailure(response.status)
+    }
     if (!response.ok) throw new MuseGatewayError('gateway-unavailable')
     const text = await response.text()
     if (text.length > 2 * 1024 * 1024) throw new MuseGatewayError('gateway-rejected')
@@ -387,7 +489,7 @@ export class MuseModels {
     if (current?.revision !== session.revision) { this.clear(); return }
     const signature = JSON.stringify(data)
     if (signature === this.signature && session.revision === this.revision) {
-      await this.repairLiveSelections()
+      if (!this.options.cli) await this.repairLiveSelections()
       return
     }
     const providers: Record<string, PiAiProviderProfile> = {}
@@ -471,9 +573,9 @@ export class MuseModels {
       throw error
     }
     this.revision = session.revision
-    await this.selectInitialDefault(providers, session.revision)
+    if (!this.options.cli) await this.selectInitialDefault(providers, session.revision)
     this.signature = signature
-    await this.repairLiveSelections()
+    if (!this.options.cli) await this.repairLiveSelections()
   }
 
   /**
@@ -517,6 +619,10 @@ export class MuseModels {
    * the person to sign in (or that the catalog is not loaded yet) in place of an upstream key error.
    */
   private async *guardBuiltInDefault(options: GenerateOptions, next: () => AsyncIterable<StreamChunk>): AsyncIterable<StreamChunk> {
+    if (this.options.cli && (!this.cliLogin?.allowsModel(options.provider, options.model) || !await this.cliLogin.isCurrent())) {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'MISSING_CREDENTIAL', message: CATALOG_UNAVAILABLE } } }
+      return
+    }
     if (options.provider === BUILT_IN_DEFAULT_PROVIDER && !this.isStopped()
       && !this.profiles.has(`muse-cloud-${BUILT_IN_DEFAULT_PROVIDER}`) && await this.directRouteWithoutOwnKey(BUILT_IN_DEFAULT_PROVIDER)) {
       const signedIn = await readMuseSession(this.options.sessionFile, this.options.baseUrl) !== null

@@ -7,7 +7,8 @@ import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '@deepseek-ai/dsh-muse-account/remote'
 import type { FeedbackDelivery } from '@deepseek-ai/dsh-client-ui-message-feedback/client'
 import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
-import { MuseAccountSection, type MuseAccountInjected, type MuseAccountOutcome } from './MuseAccountSection.tsx'
+import { MuseAccountSection, MuseDesktopAccountSection, type MuseAccountInjected, type MuseAccountOutcome } from './MuseAccountSection.tsx'
+import { createAccountCredit } from './account-credit.ts'
 import { MuseAccountLauncher } from './MuseAccountLauncher.tsx'
 import { MuseAccountOnboarding } from './MuseAccountOnboarding.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type MuseAccountLocaleKey } from './locales.ts'
@@ -47,6 +48,8 @@ function registerSection(ctx: ClientContext): void {
   const config = MuseAccountPageConfig(page[PAGE_CONFIG_GLOBAL])
   ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'muse-account: dictionaries')
   const t = ctx.locale.bind(NS)
+  const desktop = (globalThis as typeof globalThis & { dshDesktop?: { productName?: string } }).dshDesktop?.productName === 'muse-med'
+  const credit = desktop ? createAccountCredit(ctx) : undefined
   const account: MuseAccountInjected = {
     developmentLogin: config.developmentLogin,
     gatewayRetryMs: config.gatewayRetryMs,
@@ -67,15 +70,18 @@ function registerSection(ctx: ClientContext): void {
     cancelBrowserLogin: async id => outcomeOf(await ctx.remote.museAccount.cancelBrowserLogin(id)),
   }
   const injected = (): MuseAccountInjected => account
-  ctx.slots.inject('settings.section', () => ctx.slots.register({
-    name: 'settings.section',
-    id: 'muse-account',
-    order: 12,
-    label: () => t('nav'),
-    locale: NS,
-    inject: injected,
-  }, MuseAccountSection))
-  if ((globalThis as typeof globalThis & { dshDesktop?: { productName?: string } }).dshDesktop?.productName === 'muse-med') {
+  // Keep the slot name and ID literal on both registrations for the client catalog.
+  const section = { order: 12, label: () => t('nav'), locale: NS } as const
+  if (credit === undefined) {
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: 'muse-account', ...section, inject: injected,
+    }, MuseAccountSection))
+  } else {
+    const hooks = { accountCredit: credit.source }
+    ctx.slots.inject('settings.section', () => ctx.slots.register({
+      name: 'settings.section', id: 'muse-account', ...section,
+      inject: () => ({ ...account, hooks, observeCredit: credit.observe, revokeCredit: credit.revoke }),
+    }, MuseDesktopAccountSection))
     const feedbackDelivery: FeedbackDelivery = {
       submit: async (sessionId, target, entry, includeDiagnostics) => {
         const result = await ctx.remote.museAccount.feedback({ sessionId, target, ...entry, includeDiagnostics })
@@ -87,7 +93,7 @@ function registerSection(ctx: ClientContext): void {
     const { feedbackUrl } = config
     ctx.slots.inject('settings.launcher', () => ctx.slots.register({
       name: 'settings.launcher', locale: NS,
-      inject: () => ({ feedbackUrl }),
+      inject: () => ({ feedbackUrl, hooks }),
     }, MuseAccountLauncher))
     ctx.slots.inject('settings.onboarding', () => ctx.slots.register({
       name: 'settings.onboarding', id: 'muse-account', order: -50, locale: NS, inject: injected,

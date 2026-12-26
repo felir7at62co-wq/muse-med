@@ -30,9 +30,43 @@ function props(overrides: Partial<MuseAccountInjected> = {}, copy: typeof en = e
   } as MuseAccountSectionProps
 }
 
-it('shows own Feishu hierarchy and MUSE groups with reported token coverage and missing counts', async () => {
-  render(<MuseAccountSection {...props({}, zh)} />)
-  expect(await screen.findByText('编剧团队')).toBeDefined()
+it('keeps verified credit visible while personal details are unavailable, then hides it when verification ends', async () => {
+  const pending = Promise.withResolvers<Awaited<ReturnType<MuseAccountInjected['details']>>>()
+  const status = vi.fn<MuseAccountInjected['status']>()
+    .mockResolvedValueOnce({ ok: true, value: { ...signedIn, workspaceLabel: 'Studio' } })
+    .mockResolvedValueOnce({ ok: true, value: { ...signedIn, verified: false } })
+  render(<MuseAccountSection {...props({ status, details: () => pending.promise }, zh)} creditSnapshot={{
+    visible: true, verifiedFor: JSON.stringify([undefined, 'writer']),
+    credit: { state: 'funded', leftFen: 68325, totalFen: 100000, mode: 'enforce' },
+  }} />)
+  await screen.findByText(zh.creditBalance)
+  expect(screen.getByText('¥683.25')).toBeDefined()
+  expect(screen.getByText(zh.workspaceNamed.replace('{workspace}', 'Studio'))).toBeDefined()
+  expect(screen.queryByText(zh.usageTitle)).toBeNull()
+  await act(async () => { pending.resolve({ ok: false, code: 'muse-account/gateway-unavailable' }) })
+  await screen.findByRole('button', { name: zh.detailsRetry })
+  expect(screen.getByText('¥683.25')).toBeDefined()
+  fireEvent.click(screen.getByRole('button', { name: zh.verify }))
+  await screen.findByText(zh.verificationPending)
+  expect(screen.queryByText(zh.creditBalance)).toBeNull()
+  expect(screen.queryByText('¥683.25')).toBeNull()
+})
+
+it('shows the selected period first and expands Feishu, groups and requests without reading again', async () => {
+  const details = vi.fn<MuseAccountInjected['details']>().mockResolvedValue({ ok: true, value: ACCOUNT_DETAILS })
+  render(<MuseAccountSection {...props({ details }, zh)} />)
+  const period = await screen.findByRole<HTMLSelectElement>('combobox')
+  expect(period.value).toBe('30d')
+  expect(screen.getByText(zh.creditUnknown)).toBeDefined()
+  expect(screen.queryByText('¥0.00')).toBeNull()
+  expect(document.querySelector('[data-muse-usage-summary]')?.closest('details')).toBeNull()
+  for (const title of [zh.teamTitle, zh.usageRequests]) {
+    const disclosure = screen.getByText(title).closest('details')!
+    expect(disclosure.open).toBe(false)
+    fireEvent.click(disclosure.querySelector('summary')!)
+    expect(disclosure.open).toBe(true)
+  }
+  expect(screen.getByText('编剧团队')).toBeDefined()
   expect(screen.queryByText(zh.description)).toBeNull()
   expect(screen.getByText(zh.verified)).toBeDefined()
   expect(screen.getByText('负责短剧剧本创作')).toBeDefined()
@@ -41,6 +75,10 @@ it('shows own Feishu hierarchy and MUSE groups with reported token coverage and 
   const summary = document.querySelector('[data-muse-usage-summary]')!
   expect(summary.textContent).toContain('输入 Token1200')
   expect(summary.textContent).toContain('总 Token1500')
+  expect(summary.textContent).not.toContain(zh.cachedInputTokens)
+  const breakdown = screen.getByText(zh.usageRequests).closest('details')!.querySelector('dl')!
+  expect(breakdown.textContent).toContain('缓存命中 Token400')
+  expect(breakdown.textContent).toContain('推理 Token80')
   expect(screen.getByText(zh.accountScope)).toBeDefined()
   expect(summary.textContent).toContain('已报告用量请求数1')
   const rows = within(screen.getByRole('table', { name: '请求明细' })).getAllByRole('row')
@@ -49,6 +87,7 @@ it('shows own Feishu hierarchy and MUSE groups with reported token coverage and 
   expect(rows[2]?.textContent).toContain('桌面上报')
   expect(within(rows[2]!).getAllByRole('cell').filter(cell => cell.textContent === '未报告')).toHaveLength(6)
   expect(screen.getByText(zh.usageMissing)).toBeDefined()
+  expect(details).toHaveBeenCalledOnce()
 })
 
 it.each([
@@ -132,6 +171,7 @@ it('ends a slow page read like a failed one and keeps the displayed page', async
     .mockReturnValueOnce(new Promise(() => undefined))
   render(<MuseAccountSection {...props({ details, detailsTimeoutMs: 5 })} />)
   await screen.findByText('编剧团队')
+  fireEvent.click(screen.getByText(en.usageRequests).closest('summary')!)
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText(en.detailsUnavailable)
   expect(screen.getByText('编剧团队')).toBeDefined()
@@ -163,6 +203,7 @@ it('requests the selected period and bounded next page, then returns to its firs
   render(<MuseAccountSection {...props({ details })} />)
   await screen.findByText('编剧团队')
   expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
+  fireEvent.click(screen.getByText(en.usageRequests).closest('summary')!)
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await waitFor(() => { expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 50, limit: 50 }) })
   await waitFor(() => { expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(false) })
@@ -181,6 +222,7 @@ it.each(['next', 'previous'] as const)('pages the displayed period after a faile
     } } })
   render(<MuseAccountSection {...props({ details })} />)
   await screen.findByText('编剧团队')
+  fireEvent.click(screen.getByText(en.usageRequests).closest('summary')!)
   if (direction === 'previous') {
     fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
     await waitFor(() => { expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(false) })

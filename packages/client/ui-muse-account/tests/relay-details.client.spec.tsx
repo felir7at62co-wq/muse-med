@@ -71,9 +71,20 @@ function mount(details: MuseAccountInjected['details'] = async () => ({ ok: true
   return { ...page, onInvalidSession }
 }
 
+function expand(title: string): void {
+  const summary = screen.getByText(title).closest('summary')!
+  const section = summary.closest('details')!
+  expect(section.open).toBe(false)
+  fireEvent.click(summary)
+  expect(section.open).toBe(true)
+}
+
 it('shows the actual relay summary and request fields with explicit unavailable group and department states', async () => {
   mount(undefined, zh)
   await screen.findByText('第 1–2 条，共 101 条')
+  expand(zh.profileTitle)
+  expand(zh.teamTitle)
+  expand(zh.usageRequests)
   expect(screen.getByText(zh.departmentsNotProvided)).toBeDefined()
   expect(screen.queryByText(zh.noGroups)).toBeNull()
   expect(screen.queryByText(zh.feishuDepartmentsEmpty)).toBeNull()
@@ -88,6 +99,9 @@ it('shows the actual relay summary and request fields with explicit unavailable 
   // The summary reads short in Chinese and keeps the exact count on hover.
   expect(within(summary as HTMLElement).getByText('121.8万').getAttribute('title')).toBe('1,218,000')
   expect(summary.textContent).toContain('未回报用量请求数3')
+  expect(summary.textContent).not.toContain(zh.failedRequests)
+  const breakdown = screen.getByText(zh.usageRequests).closest('details')!.querySelector('dl')!
+  expect(breakdown.textContent).toContain('失败请求3')
   expect(screen.getByText(zh.accountScope)).toBeDefined()
   const rows = within(screen.getByRole('table', { name: zh.usageRequests })).getAllByRole('row')
   expect(rows[1]?.textContent).toContain('deepseek-flash已完成请求HTTP 200供应方已回报桌面中转')
@@ -101,30 +115,37 @@ it('shows the actual relay summary and request fields with explicit unavailable 
     scope: screen.getByText(zh.relayUsageScope).textContent,
     period: screen.getByText('统计区间：2026-10-19 至 2026-11-17（含首尾日期，UTC）').textContent,
     summary: Array.from(summary.children).map(item => ({ label: item.querySelector('dt')?.textContent, value: item.querySelector('dd')?.textContent })),
+    breakdown: Array.from(breakdown.children).map(item => ({ label: item.querySelector('dt')?.textContent, value: item.querySelector('dd')?.textContent })),
     rows: rows.map(row => Array.from(row.children).map(cell => cell.textContent)),
   }
   await expect(JSON.stringify(snapshot, null, 2) + '\n').toMatchFileSnapshot('./expected/relay-account-details.zh.json')
 })
 
-it('shows historical totals first and keeps overlapping detail measurements separate', async () => {
+it('leads with the current range and discloses historical totals separately from overlapping requests', async () => {
   const value: RelayDetails = { ...RELAY, history: HISTORY }
   mount(async () => ({ ok: true, value }), zh)
   const history = await screen.findByRole('region', { name: zh.historyTitle })
   const details = screen.getByRole('region', { name: zh.relayDetailTitle })
   await within(details).findByText('第 1–2 条，共 101 条')
-  expect(document.querySelector('[data-muse-account-details]')?.firstElementChild).toBe(history)
+  expect(document.querySelector('[data-muse-account-details]')?.firstElementChild).toBe(details)
+  expect(within(details).getByText('121.8万').closest('details')).toBeNull()
+  expect(within(history).getByText('708万').closest('details')?.open).toBe(false)
+  expand(zh.historyTitle)
+  expand(zh.profileTitle)
+  expand(zh.teamTitle)
+  expand(zh.usageRequests)
   expect(within(history).getByText('708万')).toBeDefined()
   expect(history.textContent).toContain('196 / 200 次请求回报此项')
   expect(within(history).getByText('累计区间：2026-10-01 至 2026-11-17（含首尾日期，北京时间）')).toBeDefined()
   expect(within(history).getByText('历史记录起点：2026/10/3 00:30:00（北京时间）')).toBeDefined()
-  expect(within(details).getByText(zh.historyOverlap)).toBeDefined()
+  expect(within(history).getByText(zh.historyOverlap)).toBeDefined()
   expect(details.querySelector('[data-muse-usage-summary]')?.textContent).toContain('总 Token121.8万')
   expect(within(history).queryByText(zh.historyLimited)).toBeNull()
   expect(within(history).queryByText(zh.historyDegraded)).toBeNull()
   const snapshot = {
     headings: screen.getAllByRole('heading').map(heading => heading.textContent),
     history: history.textContent,
-    detailsOverlap: within(details).getByText(zh.historyOverlap).textContent,
+    detailsOverlap: within(history).getByText(zh.historyOverlap).textContent,
     detailSummary: details.querySelector('[data-muse-usage-summary]')?.textContent,
   }
   await expect(JSON.stringify(snapshot, null, 2) + '\n').toMatchFileSnapshot('./expected/relay-account-history.zh.json')
@@ -156,6 +177,8 @@ it('removes loaded historical usage and profile data when a refresh finds an exp
   const page = render(<MuseAccountSection {...section} />)
   await screen.findByText('编剧团队')
   await screen.findByText('第 1–2 条，共 101 条')
+  expand(zh.teamTitle)
+  expand(zh.historyTitle)
   expect(screen.getByText('708万')).toBeDefined()
   expect(screen.getByRole('button', { name: zh.adminManagement })).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
@@ -182,6 +205,8 @@ it('keeps historical totals independent while changing the detail period, paging
   mount(details, zh, usage)
   const history = await screen.findByRole('region', { name: zh.historyTitle })
   await screen.findByText('第 1–2 条，共 101 条')
+  expand(zh.historyTitle)
+  expand(zh.usageRequests)
   const historicalText = history.textContent
   const summary = document.querySelector('[data-muse-usage-summary]')!
   expect(summary.textContent).toContain('总 Token121.8万')
@@ -201,6 +226,7 @@ it('keeps historical totals independent while changing the detail period, paging
   expect(history.textContent).toBe(historicalText)
   expect(summary.textContent).toContain('总 Token4020')
   expect(screen.getByText(zh.historyOverlap)).toBeDefined()
+  expect(within(history).getByText('708万').closest('details')?.open).toBe(true)
   expect(details).toHaveBeenCalledOnce()
 })
 
@@ -260,9 +286,12 @@ it('shows personal profile and account-level Feishu paths independently of the r
   mount(async () => ({ ok: true, value }), zh)
   await screen.findByText('星河工作室 / 制作部 / 动画组')
   await screen.findByText('第 1–2 条，共 101 条')
+  expand(zh.profileTitle)
+  expand(zh.teamTitle)
   const profile = screen.getByRole('region', { name: zh.profileTitle })
+  const team = screen.getByRole('region', { name: zh.teamTitle })
   expect(within(profile).getByText('writer')).toBeDefined()
-  expect(within(profile).getByText('林编剧')).toBeDefined()
+  expect(within(team).getByText('林编剧')).toBeDefined()
   expect(screen.getByText('编剧团队')).toBeDefined()
   expect(screen.queryByText(zh.feishuDepartmentsRelogin)).toBeNull()
   expect(screen.queryByText(zh.profileNotProvided)).toBeNull()
@@ -275,9 +304,9 @@ it('shows personal profile and account-level Feishu paths independently of the r
     profile: Array.from(profile.querySelectorAll('dl > div')).map(item => ({
       label: item.querySelector('dt')?.textContent, value: item.querySelector('dd')?.textContent,
     })),
-    identity: within(profile).getByText('林编剧').parentElement?.textContent,
-    departmentPaths: within(profile).getByRole('list', { name: zh.feishuDepartments }).textContent,
-    synchronized: within(profile).getByText('部门同步时间：2026/11/17 09:00:00').textContent,
+    identity: within(team).getByText('林编剧').parentElement?.textContent,
+    departmentPaths: within(team).getByRole('list', { name: zh.feishuDepartments }).textContent,
+    synchronized: within(team).getByText('部门同步时间：2026/11/17 09:00:00').textContent,
     groups: within(groups).getByRole('list').textContent,
     usageScope: screen.getByText(zh.relayUsageScope).textContent,
   }
@@ -361,6 +390,7 @@ it('uses server cursors for forward and backward pages without changing global t
   const usage = pagedUsage()
   mount(details, en, usage)
   await screen.findByText('1–2 of 101')
+  expand(en.usageRequests)
   expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText('3–3 of 101')
@@ -370,6 +400,7 @@ it('uses server cursors for forward and backward pages without changing global t
   expect(screen.getByRole('button', { name: en.nextPage }).hasAttribute('disabled')).toBe(true)
   fireEvent.click(screen.getByRole('button', { name: en.previousPage }))
   await screen.findByText('1–2 of 101')
+  expect(screen.getByText(en.usageRequests).closest('details')?.open).toBe(true)
   expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50,
     range: { from: '2026-10-19', to: '2026-11-17' } })
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
@@ -384,10 +415,12 @@ it('refreshes the current period from its first page instead of reusing an earli
   const usage = pagedUsage()
   mount(undefined, en, usage)
   await screen.findByText('1–2 of 101')
+  expand(en.usageRequests)
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText('3–3 of 101')
   fireEvent.click(screen.getByRole('button', { name: en.refreshUsage }))
   await screen.findByText('1–2 of 101')
+  expect(screen.getByText(en.usageRequests).closest('details')?.open).toBe(true)
   expect(usage).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 })
   expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(true)
 })
@@ -399,6 +432,7 @@ it('keeps the displayed page and totals after a failed next page, then retries i
     .mockResolvedValueOnce({ ok: true, value: { ...USAGE, items: [], nextCursor: null } })
   mount(undefined, en, usage)
   await screen.findByText('1–2 of 101')
+  expand(en.usageRequests)
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await screen.findByText(en.detailsUnavailable)
   expect(screen.getByText('1–2 of 101')).toBeDefined()
@@ -433,6 +467,8 @@ it('preserves supplier zeroes and missing totals while showing alternative model
         output_tokens_details: { reasoning_tokens: 4 } } },
   ] }
   mount(undefined, en, async () => ({ ok: true, value }))
+  await screen.findByText(en.usageRequests)
+  expand(en.usageRequests)
   const table = await screen.findByRole('table', { name: en.usageRequests })
   const rows = within(table).getAllByRole('row')
   const cells = within(rows[1]!).getAllByRole('cell').map(cell => cell.textContent)

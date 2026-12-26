@@ -54,6 +54,9 @@ async function outcome<T>(operation: () => Promise<T>): Promise<RemoteResult<T>>
 
 function pageView(container: HTMLElement) {
   return {
+    identity: [...container.querySelectorAll('[data-muse-account-summary] span')].map(node => node.textContent),
+    balance: container.querySelector('[data-muse-account-balance] strong')?.textContent ?? null,
+    sections: [...container.querySelectorAll('details')].map(node => ({ name: node.querySelector('summary')?.textContent, open: node.open })),
     headings: [...container.querySelectorAll('h3')].map(node => node.textContent),
     paragraphs: [...container.querySelectorAll('p')].map(node => node.textContent),
     buttons: [...container.querySelectorAll('button')].map(button => ({ name: button.textContent, disabled: button.disabled })),

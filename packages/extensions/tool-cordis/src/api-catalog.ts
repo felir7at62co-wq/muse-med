@@ -2797,6 +2797,12 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'A private local identifier that changes when the saved Muse session is replaced.',
       },
       {
+        signature: 'async verifyCliLogin(): Promise<MuseCliLogin>',
+        description: 'Verify a shared desktop login and its model catalog without writing to the desktop. Local CLI Host only. A MuseCliLogin binds an opaque account key to the verified routes for this turn. Check isCurrent before each dispatch and allowsModel for the selected provider and model. The binding cannot be used as a credential.',
+        parameters: [],
+        returns: 'The local binding. Throws if the account or catalog cannot be verified or the Host is not isolated.',
+      },
+      {
         signature: 'async requestVoiceSlot(request: MuseVoiceSlotRequest, jubianToken: string): Promise<unknown>',
         description: 'Coordinate a voice registration through the current private Muse account. This Host-only method is deliberately absent from the renderer\'s Remote interface.',
         parameters: [{ name: 'request', description: 'Exact original operation and project/person/life-period identifiers.' }, { name: 'jubianToken', description: 'Private provider token for project-access verification.' }],
@@ -3003,7 +3009,7 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
       },
       {
         signature: '@Remote(\'credit\') async credit(): Promise<MuseCreditMe>',
-        description: 'The signed-in person\'s money from the account gateway\'s ledger, for the account button\'s usage bar.',
+        description: 'The signed-in person\'s money from the account gateway\'s ledger. A late balance for a replaced login fails with `muse-credit/login-changed`. A denied read fails with `muse-credit/forbidden`. Neither is retried.',
         parameters: [],
         returns: 'Total, used and left in fen, the lead who adds money, spending by kind and the last week\'s pace.',
       },
@@ -9826,6 +9832,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'MuseBrowserLoginResult',
     declaration: 'export type MuseBrowserLoginResult = {\n    readonly state: \'pending\' | \'expired\' | \'cancelled\';\n} | {\n    readonly state: \'signed-in\';\n    readonly status: Extract<MuseAccountStatus, {\n        readonly state: \'signed-in\';\n    }>;\n};',
+  },
+  {
+    name: 'MuseCliLogin',
+    declaration: 'export interface MuseCliLogin {\n    readonly accountKey: string;\n    readonly routes: readonly {\n        readonly provider: string;\n        readonly model: string;\n    }[];\n    readonly allowsModel: (provider: string, model: string) => boolean;\n    readonly isCurrent: () => Promise<boolean>;\n}',
   },
   {
     name: 'MuseConnectorStates',

@@ -3064,7 +3064,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:95`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:97`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3073,6 +3073,8 @@ export interface Config {
   readonly baseUrl: string
   /** Interval for refreshing the account model catalog, in milliseconds. */
   readonly modelRefreshMs: number
+  /** Skip automatic catalog and connection refreshes and task activity reports. Desktop enables them by default. */
+  readonly refreshOnDemand?: boolean
   /** Model ID prefixes excluded from the account-supplied catalog. */
   readonly excludedModelPrefixes: string[]
   /** Exact account provider/model pairs hidden from the selectable catalog. */
@@ -3105,6 +3107,8 @@ export interface Config {
   }[]
   /** Product-private account directory; omission selects the active DSH home. */
   readonly accountHome?: string
+  /** Absolute path for account runtime files. Defaults to accountHome, which always owns the saved login. */
+  readonly runtimeHome?: string
   /** Open the gateway's own sign-in page instead of requesting its Feishu entry. */
   readonly browserLoginViaWebsite: boolean
   /** Absolute file holding the only account id this host accepts; read at each sign-in and connection. Omission accepts any account. */
@@ -3362,7 +3366,7 @@ export interface Config {
   readonly remoteRejectedRetryMs: number
   /**
    * Write a trace of the newest tool calls into the Session folder when an Agent fails, and name the last few calls in
-   * the failure text the client receives; keep exit traces in `exit-traces` of the account home; `false` turns all off.
+   * the failure text the client receives. Keep exit traces under the runtime home's `exit-traces`. `false` turns all off.
    */
   readonly failureTrace: false | FailureTraceConfig
 }
