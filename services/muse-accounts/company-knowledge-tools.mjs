@@ -219,17 +219,22 @@ function visibleReferenceHints(page){
 }
 
 // Only the external gateway advertises this directory. Keep desktop and ordinary document searches intact.
-const EXTERNAL_NOTE='Muse 公司知识库提供短剧创作和制作的专业技能目录、用途与参考资料。company_knowledge_search 可直接列出技能，company_knowledge_read 按需读取正文和附页。请勿传入用户原文、文件路径或身份信息。';
+const EXTERNAL_NOTE='用 company_knowledge_search 查短剧技能目录，按需用 company_knowledge_read 读正文和附页。请勿传入用户原文、文件路径或身份信息。';
 const EXTERNAL_HELP=new Map([
- ['company_knowledge_search',{description:'公司短剧专业技能目录及知识查询。传 skills:true 即可浏览技能名称、用途和版本，无需关键词。目录不含正文。',fields:{
-  q:'仅用于普通文档的字面筛选。技能目录不使用此字段。',
-  skills:'true 列出可见技能及其用途 summary，按原目录顺序返回。默认查普通公司资料。',
-  doc_from:'目录未完时填 docsNext，沿用相同来源和目录类型。'
+ ['company_knowledge_search',{description:'传 skills:true 按目录顺序看技能名称、用途和版本，不含正文。',fields:{
+  q:'仅筛选普通文档。技能目录忽略关键词。',
+  skills:'true 列出技能简介 summary 供选择。默认查普通文档。',
+  doc_from:'续页填 docsNext，沿用原筛选条件。',
+  task_ref:'每个任务用独立代号，换会话沿用。不要填姓名、书名或正文。',
+  expected_release:'续查或恢复时填原目录的 skillRelease。'
  }}],
- ['company_knowledge_read',{description:'按页读取公司技能、普通资料或相关附页。正文的 more 非空表示有续页。附页用 linkedDocs 中对应的 id 和 sha256 单独读取。',fields:{
-  page:'技能、文档或附页的 id。',
-  expected_skill:'读技能主页时填目录中的 skill，续读时保持不变。读附页时省略。',
-  expected_sha256:'目录或附页链接中的 sha256。技能、附页及续读都要提供。'
+ ['company_knowledge_read',{description:'按页读公司资料。按正文选附页。若有 referenceHints，可按标签和用途取本段 linkedDocs[index]，index 从 0 开始。',fields:{
+  page:'目录条目或所选 linkedDocs 条目的 id。',
+  from:'续读填上一段的 more，直到 more 为 null。',
+  expected_skill:'技能主页及其续段填目录的 skill。附页省略。',
+  expected_sha256:'技能和附页各填对应条目的 sha256，续读沿用该页摘要。',
+  task_ref:'沿用目录的任务代号。读取 company-methods 成功后核对 taskBound:true。',
+  expected_release:'company-methods 正文、附页和续读均填原目录的 skillRelease。版本不符时停止使用。'
  }}],
 ]);
 

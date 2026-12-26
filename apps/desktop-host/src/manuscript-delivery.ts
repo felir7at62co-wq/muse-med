@@ -121,7 +121,7 @@ const coverageResultSchema = z.object({ state: z.literal('transcript_coverage'),
   label: z.string(), draft: z.object({ path: z.string(), file_sha256: z.string() }).nullish(),
   asr: transcriptIdentitySchema.nullish() })) })
 const stateSchema = z.object({ task_id: z.string(), writing: z.boolean(), file_request: z.boolean(), cwd: z.string(),
-  source_required: z.boolean(),
+  source_required: z.boolean(), reminders_paused: z.boolean(),
   turn: z.number(), corrections: z.number(), fingerprint: z.string(), overflow: z.boolean(),
   rows: z.array(rowSchema), outputs: z.array(z.string()), calls: z.array(callSchema),
   packets: z.array(receiptSchema.extend({ turn: z.number() })), presented: z.array(z.object({ turn: z.number(), id: z.string() })),
@@ -322,9 +322,9 @@ function joinPresented(state: DeliveryState): DeliveryState {
  * @returns Host-only projection definition; no client or Session event vocabulary is added.
  */
 function manuscriptDeliveryProjection(maxDocuments: number): ProjectionDefinition<'muse.manuscript-delivery', DeliveryState> {
-  return { key: 'muse.manuscript-delivery', stateVersion: 13, stateSchema,
+  return { key: 'muse.manuscript-delivery', stateVersion: 14, stateSchema,
     init: header => ({ task_id: '', writing: false, file_request: false, cwd: header.cwd ?? '', turn: 0, corrections: 0,
-      source_required: false, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [], packets: [],
+      source_required: false, reminders_paused: false, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [], packets: [],
       presented: [], coverage: [] }),
     apply(state, event) { return foldDelivery(state, event, maxDocuments) } }
 }
@@ -410,11 +410,18 @@ function foldDelivery(state: DeliveryState, event: SessionEvent, max: number): D
     }
     if (event.data.source.kind !== 'user') return state
     const text = textOf(event.data.content), intent = manuscriptDeliveryIntent(text)
-    const continued = intent.continuation && state.writing
-    if (continued && !namesOtherProject(text, state)) return intent.file && !state.file_request ? { ...state, file_request: true } : state
+    const continued = intent.continuation && (state.writing || state.reminders_paused)
+    if (continued && !namesOtherProject(text, state)) {
+      // A change of delivery scope does not invalidate the reviewed files or erase an undelivered output.
+      if (intent.pause) return { ...state, file_request: false, reminders_paused: true }
+      if (intent.file && !state.file_request) return { ...state, writing: true, file_request: true, reminders_paused: false }
+      return state
+    }
     // One episode worked on in the conversation is not a manuscript delivery until the user asks to write it back or for a file.
     const writing = intent.writing && !intent.singleEpisode || continued
-    return { ...state, task_id: String(event.seq), writing, file_request: writing && (intent.file || continued && state.file_request),
+    const paused = intent.writing && intent.singleEpisode && !continued || (writing && intent.pause)
+    return { ...state, task_id: String(event.seq), writing, reminders_paused: paused,
+      file_request: writing && !paused && (intent.file || continued && state.file_request),
       source_required: false, corrections: 0, fingerprint: '', overflow: false, rows: [], outputs: [], calls: [],
       packets: [], presented: [] }
   }
@@ -1323,7 +1330,7 @@ export class ManuscriptDelivery {
     await this.operate(signal, async (checkSignal) => {
       await this.awaitCommitted(agent, checkSignal)
       const state = this.handle.stateOf(agent.session)
-      if (state.corrections >= this.config.continuityMaxDeliveryCorrections) return
+      if (state.reminders_paused || state.corrections >= this.config.continuityMaxDeliveryCorrections) return
       const { own, delegated } = await this.pendingOutputs(agent.session, state, checkSignal)
       const pending = [...own, ...delegated]
       const missingReceipt = pending.length === 0 && state.writing && state.file_request
@@ -1331,7 +1338,7 @@ export class ManuscriptDelivery {
       if (pending.length === 0 && !missingReceipt) return
       const fingerprint = missingReceipt ? 'no_verified_screenplay_delivery'
         : JSON.stringify(pending.map(file => JSON.stringify([file.path, file.sha256])).toSorted())
-      if (fingerprint === state.fingerprint || this.handle.stateOf(agent.session).task_id !== state.task_id
+      if (fingerprint === state.fingerprint || this.handle.stateOf(agent.session) !== state
         || agent.inbox.nextStep.length > 0 || agent.inbox.nextTurn.length > 0) return
       const listed = (own.length > 0 ? `以下明确输出的剧本文件尚未成功 present：${own.map(file => file.path).join('、')}。` : '')
         + (delegated.length > 0 ? `子代理在本工作区写出、尚未 present 的剧本文件：${delegated.map(file => file.path).join('、')}。` : '')

@@ -16,7 +16,7 @@ import {
 export interface AudioAccount {
   status(request: { verify?: boolean }): Promise<MuseAccountStatus>
   submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal,
-    service?: MuseAsrServiceVersion): Promise<MuseAsrJob>
+    service?: MuseAsrServiceVersion, expectedLogin?: string): Promise<MuseAsrJob>
   audioStatus(id: string, signal?: AbortSignal): Promise<MuseAsrJob>
   audioServices(signal?: AbortSignal): Promise<MuseAsrServiceListing>
 }

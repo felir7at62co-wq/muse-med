@@ -49,13 +49,24 @@ const REPLACED = [
   // The lean persona combines execution, readback, and blocked-work reporting with the file prerequisite.
   compact('用户要求生成或修改内容时，在授权范围内实际操作并按范围继续；不要把计划或“开始做”当作完成，也不要承诺轮次结束后会自行继续。'),
   compact('汇报已保存或已修改的内容应以实际工具结果或回读为依据；确有阻塞时列明已完成项和未完成项。'),
+  // The current persona keeps the scope, reuse of goals and progress cadence without prescribing tool order.
+  compact('需要跨轮跟进时沿用已有目标，或按任务需要使用 create_goal；目标管理不作为开写或局部编辑的前提，通知唤醒不重复建目标，也不自行增加集数。'),
+  compact('汇报多久一次看对方的要求，对方说了偏好就记住照做；没说时，完成或卡住时汇报，超过半小时的长任务每个阶段说一句进度；出错、要用户定、要花钱时马上说。'),
   // The maintained download skill resolves a supplied title itself instead of requiring a separate search first.
   compact('用户要下载整部短剧（给出剧名、红果链接或抖音上看到的短剧）时，先按剧名取得红果 seriesId：用 tool_search 查找 hongguo_search 后检索，或采用用户给出的红果编号；再用 hongguo_download 下载全集或指定集。'),
+  // The directory owns method selection and the agent can change methods mid-task.
+  compact('只给已有成稿绑定素材时加载 muse-bind-existing-assets。'),
+  compact('当前任务结束或取消时用 end_task_skill 结束该阶段；同一任务继续时沿用已选技能。'),
   // The lean persona states the preview and paid-submission rules in its own words.
   '用户只要预览时展示内容后停止。',
   '提交前核对项目与范围，按工具返回的报价确认，提交结果未知时先查原任务。',
   // The lean skills route premise rewrites separately and confine refinement edits to the candidate.
   compact('精修对白先加载 muse-dialogue-polish，检查剧情漏洞、衔接或重复先加载 muse-script-doctor，重新分集先加载 muse-episode-design，换梗、二创先读 screenplay-format 写作品质，再动稿。'),
+  // Single-episode instructions now live only in the refinement skill, checked separately below.
+  compact('单集精修：用户贴来一集，或说“精修第N集”“单集精修”时，以贴来的这集为当前稿（没贴就以最新保存稿为准），只改这一集，改好直接在对话里给出这一集全文；不写回总稿、不导出Word、不做全剧结构或连贯性审校。'),
+  compact('用户说写回正文、同步进总稿或要Word时再补做。'),
+  compact('这一集照常按质量标准逐句精修，并查这一集内部的前后照应。'),
+  compact('正文只在一处给出，后面的改动说明不超过5行。'),
   compact('改已保存的稿件时，在当前保存的正文上逐处修改并回读，不凭记忆整集重写，也不用脚本对全部分集做不看上下文的批量替换。'),
   // Only the section heading is dropped; the sentence after it opens muse-video-production.
   '##短剧制作：镜头、人物与节奏以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。',
@@ -103,7 +114,7 @@ it('leaves the machine to the probed context and keeps the look-first and try-fi
   const persona = compact(prefix(lean))
   expect(persona.startsWith(compact('你是 Muse 里的短剧创作与制作 Agent。# 工作方式'))).toBe(true)
   expect(persona).not.toContain('用户的电脑上工作')
-  expect(persona).toContain(compact('先看用户指的地方；'))
+  expect(persona).toContain(compact('先看用户指的地方。'))
   expect(persona).toContain(compact('用户要求先读的文件仍未读到时，暂停依赖该文件的操作'))
   const machine = lean.find(row => row.id === 'muse-machine-context')
   expect(machine?.name).toBe('@deepseek-ai/dsh-desktop-host/machine-context')
@@ -128,11 +139,14 @@ it('mounts the craft skills instead of the resident guidance rows and keeps them
   expect(names).toEqual(expect.arrayContaining(['muse-script-refine', 'muse-retrope']))
   const skills = lean.find(row => row.id === 'tool-skill')?.config
   expect(skills).toMatchObject({ taskSkills: ['*'], taskSkillLimit: 8 })
-  // Each production tool family names a craft skill of this preset.
-  expect(skills?.toolSkills?.map(rule => rule.skill).every(name => names.includes(name))).toBe(true)
-  expect(skills?.toolSkills).toEqual(expect.arrayContaining([
-    { tools: ['drama_shot', 'muse_production'], skill: 'muse-video-production' },
-  ]))
+  // The general DSH loader can enforce prerequisites in other presets. This preset leaves method choice to the agent.
+  expect(skills?.toolSkills).toBeUndefined()
+  expect(skills?.taskSkillMaxChars).toBe(24_576)
+  expect(prefix(lean)).toContain('导出文件、交到剧本库、锁定定稿分别按用户要求执行')
+  expect(prefix(lean)).toContain('不自动改走其他收费通道')
+  expect(prefix(lean)).toContain('不重发，按原单核对')
+  expect(prefix(lean)).toContain('用 production_check 对照最终文件')
+  expect(prefix(lean)).not.toMatch(/一直有效|不超过\s*5\s*行|先加载对应的技能/u)
   expect(Math.max(...Craft.readCraftSkills().map(skill => skill.content.length))).toBeLessThan(skills?.taskSkillMaxChars ?? 0)
   expect(full.find(row => row.id === 'tool-skill')?.config?.toolSkills).toBeUndefined()
   expect(prefix(lean).length).toBeLessThan(prefix(full).length * 0.65)
@@ -165,7 +179,7 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     await ctx.plugin(AgentRegistry); await ctx.plugin(AgentLoop, { agents: [] }).await()
     await ctx.plugin(AgentPresets, { default: 'lean' })
     const remove = await ctx.agentPresets.register({ id: 'lean', plugins: [
-      { name: 'cordis:persona', config: persona }, { name: 'cordis:craft' }, { name: 'cordis:skill-tool', config: { scopedCatalogOwner: true } },
+      { name: 'cordis:persona', config: persona }, { name: 'cordis:craft' }, { name: 'cordis:skill-tool', config: lean.find(row => row.id === 'tool-skill')?.config },
     ] })
     ctx.effect(() => remove)
     await ctx.loader.await()
@@ -181,10 +195,12 @@ it('gives only agents on the lean preset the craft skills, without the resident 
     await agent.whenIdle()
     const system = adapter.requests[0]!.messages.filter(message => message.role === 'system')
       .flatMap(message => message.content).filter(part => part.type === 'text').map(part => part.text).join('\n')
-    expect(system).toContain('专业做法都在技能里，不在这里。')
+    expect(system).toContain('从可见的技能简介中按任务选用方法')
+    expect(system).toContain('不用同名方法替换')
     expect(system).not.toContain('站位图仅适用于场景固定')
     expect(system).not.toContain('剧本、大纲等文字稿件的文件交付默认使用 Word')
     const loaded = JSON.stringify(adapter.requests[1]!.messages)
+    expect(loaded).toMatch(/单集或片段精修.*不写回总稿，不导出 Word.*这一集全文.*不超过 5 行/su)
     expect(loaded).toContain('去 AI 味的第一动作是删，不是换')
     expect(loaded).toContain('清单里的问题逐条改到')
     expect(loaded).toContain('新增、删除或补写的台词，以及新增的短动作')
@@ -284,7 +300,8 @@ it('keeps the episode defaults and separates proposals, card changes and paid ge
   expect(production).toMatch(/只看方案.*prepare_video.*不能拿来做只读预览.*idempotency_key.*reconcile_video/su)
   const delivery = skills.get('muse-episode-delivery')
   expect(delivery).toMatch(/两段完整、不同的音乐.*−23 LUFS.*增益 1.*实听.*music_stem.*bed_path/su)
-  expect(delivery).toMatch(/不能用它试探缓存.*subtitles_stale.*先核同源回执和授权/su)
+  expect(delivery).toMatch(/默认只复用本地.*inspect.*不新建、不补传.*request.*核价并请本人确认.*subtitles_stale.*先核同源回执和授权/su)
+  expect(delivery).toMatch(/production_check.*脚本合片也一样.*片尾画面与音效参考/su)
   expect(delivery).toMatch(/朱雀仿宋.*46 px.*23 px.*ending_effect.*ending_audio.*真实尾帧定格 2 秒/su)
 })
 

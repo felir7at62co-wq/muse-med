@@ -19,7 +19,7 @@
  * open.
  */
 import { useState } from 'react'
-import { Menu, ShortcutKeys } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Menu, ShortcutKeys, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { ReactNode } from 'react'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
@@ -69,26 +69,32 @@ function EntryBox({ entry, described, onPick, shortcut }: {
   onPick: (entry: SidebarRightGuideBox) => void
 }): ReactNode {
   const Icon = entry.icon ?? CubeGlyph
-  const description = described ? entry.description?.() : undefined
-  return (
+  const compact = document.documentElement.hasAttribute('data-muse')
+  const description = described || compact ? entry.description?.() : undefined
+  const title = entry.title()
+  const button = (
     <button
       type="button"
       className={css.entry}
       data-sidebar-right-guide-entry={entry.kind}
       aria-keyshortcuts={shortcut?.aria}
+      aria-description={compact ? description : undefined}
       onClick={() => { onPick(entry) }}
     >
       {/* The glyph rides the capsule's height: 22 beside a bare title, 26 beside two lines. */}
       <span className={css.entryIcon}>
-        <Icon size={description === undefined ? 22 : 26} className={entry.icon === undefined ? css.placeholderInk : undefined} />
+        <Icon size={compact || description === undefined ? 22 : 26} className={entry.icon === undefined ? css.placeholderInk : undefined} />
       </span>
       <span className={css.entryText}>
-        <span className={css.entryTitle}>{entry.title()}</span>
-        {description !== undefined && <span className={css.entryDescription}>{description}</span>}
+        <span className={css.entryTitle}>{title}</span>
+        {!compact && description !== undefined && <span className={css.entryDescription}>{description}</span>}
       </span>
       {shortcut !== undefined && shortcut.keys.length > 0 && <ShortcutKeys keys={shortcut.keys} />}
     </button>
   )
+  return compact
+    ? <Tooltip label={description ?? title} onlyWhenClipped={description === undefined} side="top" delayMs={400} portal>{button}</Tooltip>
+    : button
 }
 
 type GuideMoreMenuProps =

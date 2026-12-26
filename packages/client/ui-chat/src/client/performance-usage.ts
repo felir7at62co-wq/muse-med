@@ -1,5 +1,5 @@
 /** Performance detail preference, live immediately and reconciled with accepted Host settings. */
-import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { ConfigForm } from '@deepseek-ai/dsh-client-ui-settings/client'
 import { DEFAULT_PERFORMANCE_USAGE, type ChatSettings, type PerformanceUsageMode } from '../chat-settings.ts'
 
@@ -7,10 +7,14 @@ import { DEFAULT_PERFORMANCE_USAGE, type ChatSettings, type PerformanceUsageMode
 export class PerformanceUsagePolicy {
   private readonly unsubscribe: () => void
   /** Current choice, reconciled with accepted Host settings when available. */
-  readonly mode = createSnapshotStore<PerformanceUsageMode>(DEFAULT_PERFORMANCE_USAGE)
+  readonly mode: SnapshotStore<PerformanceUsageMode>
 
-  /** @param host - Chat settings scope persisted through the Host. */
-  constructor(private readonly host: ConfigForm<ChatSettings>) {
+  /**
+   * @param host - Chat settings scope persisted through the Host.
+   * @param initialMode - Presentation until the Host sends the resolved preference.
+   */
+  constructor(private readonly host: ConfigForm<ChatSettings>, initialMode: PerformanceUsageMode = DEFAULT_PERFORMANCE_USAGE) {
+    this.mode = createSnapshotStore(initialMode)
     const adopt = (): void => {
       const accepted = host.getSnapshot().value?.performanceUsage
       if (accepted !== undefined) this.mode.set(accepted)

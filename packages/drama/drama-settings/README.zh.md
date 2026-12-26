@@ -188,7 +188,7 @@ Client 构建从已声明的 `@deepseek-ai/dsh-typert-protocol` 构建依赖内�
 
 #### 模型看到什么
 
-`drama_project` 返回当前配置、项目路径、精确文件修订与当前 Settings 默认值。预览增加拟议配置、审阅指纹、变更字段、受影响阶段和可读 Markdown；更新返回已提交配置与新修订。迁移还返回来源目录、项目 ID 与修订、目标 ID、继承字段和排除的记录类别。结果使用标准 JSON 文本展示。[项目圣经技能](../skills/skills/tweet-drama-project-bible/SKILL.md) 持有集中启动询问与现有剧变流程。
+`drama_project action=read` 用 `project_identity.source = local` 标明来源为本地目录。只有 `project_config.json` 明确记录了 `jubian_script_id`，`project_identity.jubian.status` 才为 `recorded`，并附上对应的 `script_id`。缺少该字段时状态为 `unbound`。即使项目圣经为 `unconfigured`，目录也可能已有绑定。此次读取将 `account` 和 `video_project` 标为 `not_checked`。账号归属与对应的 Muse 视频项目需要另行核实。`drama_project` 返回当前配置、项目路径、精确文件修订与当前 Settings 默认值。预览增加拟议配置、审阅指纹、变更字段、受影响阶段和可读 Markdown；更新返回已提交配置与新修订。迁移还返回来源目录、项目 ID 与修订、目标 ID、继承字段和排除的记录类别。结果使用标准 JSON 文本展示。[项目圣经技能](../skills/skills/tweet-drama-project-bible/SKILL.md) 持有集中启动询问与现有剧变流程。
 
 #### Token 影响
 

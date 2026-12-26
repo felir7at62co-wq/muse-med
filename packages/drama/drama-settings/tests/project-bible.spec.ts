@@ -432,6 +432,36 @@ it('edits a local bible and rejects provider bindings on the local-only desktop'
   await expect(readFile(join(home, 'project_config.json'))).rejects.toMatchObject({ code: 'ENOENT' })
 })
 
+it('reports only the explicit local Jubian binding, independently of bible setup and legacy identifiers', async () => {
+  const { ctx, home } = await bench({ localProjectOnly: true })
+  const path = join(home, 'project_config.json')
+  const read = () => executeModelToolFixture(ctx, { name: 'drama_project', callId: ToolCallId('project-source'),
+    arguments: { project_dir: home, action: 'read' }, signal: new AbortController().signal })
+  const request = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Project reads stay local'))
+  try {
+    const identity = { source: 'local', account: 'not_checked', video_project: 'not_checked' }
+    const legacy = { project_name: 'Same title', project_id: 'pj_42', script_id: 42 }
+    await writeFile(path, JSON.stringify(legacy))
+    const unbound = await read()
+    expect(unbound.isError).toBe(false)
+    expect(unbound.value).toMatchObject({ config: legacy, budget: { status: 'unbound' },
+      project_identity: { ...identity, jubian: { status: 'unbound' } } })
+    expect(unbound.value).not.toHaveProperty('project_identity.jubian.script_id')
+    const bound = { ...legacy, jubian_script_id: 123 }
+    await writeFile(path, JSON.stringify(bound))
+    const result = await read()
+    expect(result.isError).toBe(false)
+    const text = result.content[0]
+    if (text?.type !== 'text') throw new Error('Expected project JSON')
+    expect(JSON.parse(text.text)).toMatchObject({ status: 'unconfigured', config: bound, budget: { status: 'unavailable' },
+      project_identity: { ...identity, jubian: { status: 'recorded', script_id: 123 } } })
+    expect(await readFile(path, 'utf8')).toBe(JSON.stringify(bound))
+    await writeFile(path, JSON.stringify({ ...legacy, jubian_script_id: '123' }))
+    expect((await read()).isError).toBe(true)
+    expect(request).not.toHaveBeenCalled()
+  } finally { request.mockRestore() }
+})
+
 it('exposes project bible reads, previews and guarded updates through the real Loader', async () => {
   const { ctx, home } = await bench()
   const tool = ctx.tools.get('drama_project')
@@ -444,11 +474,13 @@ it('exposes project bible reads, previews and guarded updates through the real L
     if (rendered?.type !== 'text') throw new Error('Expected project bible JSON')
     return JSON.parse(rendered.text) as { expected_revision: string; preview_fingerprint: string; status: string }
   }
-  expect((await execute({ action: 'read' })).status).toBe('unconfigured')
+  expect(await execute({ action: 'read' })).toMatchObject({ status: 'unconfigured',
+    project_identity: { source: 'local', jubian: { status: 'unbound' } } })
   const draft_style = { watermark: { font_size_ui: 7 }, subtitle: { font_family: '山海经', font_size_ui: 11,
     border_width_ui: 20, transform_y: -0.465625 } }
   const changes = { title: 'Loader project', delivery: { draft_style } }
   const preview = await execute({ action: 'preview', changes, reason: 'creation' })
+  expect(preview).not.toHaveProperty('project_identity')
   expect((await execute({ action: 'update', changes, reason: 'creation',
     expected_revision: preview.expected_revision, preview_fingerprint: preview.preview_fingerprint })).status).toBe('ready')
   expect(JSON.parse(await readFile(join(home, 'project_config.json'), 'utf8'))).toMatchObject({

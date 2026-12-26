@@ -57,6 +57,7 @@
 .summary [data-muse-account-balance] {
   display: grid;
   min-width: 0;
+  max-width: 100%;
   margin-inline-start: auto;
   text-align: end;
 }
@@ -130,6 +131,18 @@
   align-items: baseline;
 }
 
+.update {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  margin: 0;
+  font-weight: 500;
+}
+
+.actions {
+  gap: 4px;
+}
+
 .period select {
   min-width: 0;
   max-width: 100%;
@@ -143,9 +156,17 @@
   line-height: 20px;
 }
 
+@media (pointer: coarse) {
+  .period select {
+    font-size: 16px;
+    line-height: 24px;
+  }
+}
+
 /* The first three values are total, input and output tokens in both protocols. */
 .overview {
   display: flex;
+  align-items: baseline;
   flex-wrap: wrap;
   gap: 10px 16px;
   padding-top: 6px;
@@ -160,6 +181,11 @@
   display: flex;
   align-items: baseline;
   gap: 6px;
+}
+
+.overview > div:nth-child(n + 4) dd {
+  flex: none;
+  font-weight: 500;
 }
 
 .breakdown {
@@ -377,6 +403,14 @@
 }
 
 @container (max-width: 480px) {
+  .toolbar {
+    gap: 4px 12px;
+  }
+
+  .summary [data-muse-account-balance] {
+    flex-shrink: 0;
+  }
+
   .metrics > div:nth-child(n + 4) {
     grid-column: span 6;
   }
@@ -394,6 +428,7 @@
   .summary [data-muse-account-balance] {
     display: flex;
     flex: 1 0 100%;
+    flex-wrap: wrap;
     align-items: baseline;
     justify-content: space-between;
     gap: 8px;

@@ -4,6 +4,9 @@ import type { ResolvedShot } from '@deepseek-ai/dsh-tool-episode-render/subtitle
 /** Where an episode's shots, media and script lines come from: a local project directory. */
 export type EpisodeSourceKind = 'local'
 
+/** Local reuse never contacts the account. Inspect queries old receipts. Request also asks to submit missing audio. */
+export type TranscriptionMode = 'local' | 'inspect' | 'request'
+
 /** Why an episode cannot be built now; each names the shots involved. */
 export type BlockReason =
   | 'package_missing'
@@ -14,6 +17,12 @@ export type BlockReason =
   | 'media_changed'
   | 'sign_in_required'
   | 'daily_quota'
+  | 'asr_missing'
+  | 'asr_receipt'
+  | 'asr_approval_required'
+  | 'asr_declined'
+  | 'asr_quote_unavailable'
+  | 'asr_account_changed'
   | 'asr_failed'
   | 'asr_uncertain'
   | 'asr_error'

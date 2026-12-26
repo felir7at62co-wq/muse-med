@@ -156,6 +156,22 @@ describe('ModelSelect label slot', () => {
   })
 })
 
+it('shows the model and effort together on keyboard focus and dismisses the hint when opened', () => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+  onTestFinished(() => { vi.unstubAllGlobals() })
+  const directory = createSnapshotStore(state())
+  render(<ModelSelect renderSlot={renderLabel} locked={false} available directory={directory} load={vi.fn()}
+    resolveText={resolveText} select={vi.fn()} t={t} />)
+  const trigger = screen.getByRole('button', { name: /选择模型，当前/u })
+  fireEvent.keyDown(document.body, { key: 'Tab' })
+  fireEvent.focus(trigger)
+  return screen.findByRole('tooltip', { hidden: true }).then((hint) => {
+    expect(hint.textContent).toBe('DeepSeek-V4-Flash · High')
+    fireEvent.click(trigger)
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+  })
+})
+
 it('names the last request and selected next model in the picker while they differ', () => {
   const models = modelGroups(2)
   const previous = { provider: models[0]!.id, model: models[0]!.models[0]!.id }
@@ -166,12 +182,12 @@ it('names the last request and selected next model in the picker while they diff
     resolveText={resolveText} select={vi.fn()} t={t} />)
 
   const trigger = screen.getByRole('button', { name: /选择模型，当前/u })
-  expect(trigger.getAttribute('title')).toBe(hint)
+  expect(trigger.getAttribute('aria-description')).toBe(hint)
   fireEvent.click(trigger)
   expect(screen.getByRole('status').textContent).toBe(hint)
   act(() => { directory.update((snapshot) => { snapshot.recentRequest = null }) })
   expect(screen.queryByText(hint)).toBeNull()
-  expect(trigger.getAttribute('title')).not.toBe(hint)
+  expect(trigger.getAttribute('aria-description')).not.toBe(hint)
 })
 
 it.each([
@@ -190,7 +206,7 @@ it.each([
       resolveText={resolveText} select={vi.fn()} t={t} />)
 
     const expected = `最近一次请求使用 同名模型 · ${previousProviderLabel}，下一次新请求将使用 同名模型 · 下一个渠道`
-    expect(screen.getByRole('button', { name: '选择模型，当前 同名模型' }).getAttribute('title')).toBe(expected)
+    expect(screen.getByRole('button', { name: '选择模型，当前 同名模型' }).getAttribute('aria-description')).toBe(expected)
   })
 
 describe('ModelSelect catalog badges', () => {

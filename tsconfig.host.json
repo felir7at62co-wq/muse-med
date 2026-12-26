@@ -286,6 +286,7 @@
     "website/**/*.ts",
     "website/.vitepress/**/*.ts",
     "apps/web/tests/bot-sidebar-rail.e2e.ts",
+    "apps/web/tests/muse-composer-workspace.e2e.ts",
     "apps/web/tests/muse-drama-modes.e2e.ts",
     "apps/web/tests/muse-mobile-layout.e2e.ts",
     "apps/web/tests/muse-mobile-session.e2e.ts",

@@ -39,7 +39,7 @@ export function WorkspaceTab({ sessionId, t, useWorkspaceList, useDirectoryFlow,
     {workspace && <div className={css.workspaceFolder}>
       <span className={css.workspaceIcon}><IconFolderOpenOutlineRegular size={18} /></span>
       <div className={css.workspaceDetails}>
-        <strong>{workspaceDisplayTitle(workspace.title, t('workspaceTab'))}</strong>
+        <strong>{workspaceDisplayTitle(workspace.title, t('workspace.defaultName'))}</strong>
         <span className={css.workspacePath}>{workspace.path}</span>
       </div>
     </div>}

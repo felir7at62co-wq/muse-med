@@ -73,8 +73,30 @@ it.each([
   const { container } = render(<><CreditAvatar credit={credit} /><MuseAccountBalance credit={credit} t={copy} /></>)
   expect(screen.getByText(label)).toBeDefined()
   expect(container.textContent).not.toContain('¥')
-  expect(countDots(container)).toBeGreaterThan(100)
-  expect(countDots(container)).toBe(container.querySelectorAll('circle').length)
+  expect(container.querySelector('svg')?.getAttribute('data-moving')).toBe('false')
+  const total = container.querySelectorAll('circle').length
+  expect(total).toBeGreaterThan(100)
+  expect(countDots(container)).toBeGreaterThan(0)
+  expect(countDots(container)).toBeLessThan(total / 2)
+})
+
+it.each([23, 40])('keeps the %ipx halftone legible and distinct from unavailable credit', (size) => {
+  const view = (credit: AccountCredit) => <CreditAvatar size={size} credit={credit} />
+  const { container, rerender } = render(view(personalCredit(ledger(10_000))))
+  const circles = [...container.querySelectorAll('circle')].map(c => ({
+    x: Number(c.getAttribute('cx')), y: Number(c.getAttribute('cy')), r: Number(c.getAttribute('r')),
+  }))
+  const gaps = circles.flatMap((a, i) => circles.slice(0, i).map(b => Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r))
+  expect(Math.min(...gaps) * size / 32).toBeGreaterThan(0.2)
+  rerender(view({ state: 'off' }))
+  const neutral = countDots(container)
+  expect(neutral).toBeGreaterThan(circles.length / 4)
+  rerender(view({ state: 'record' }))
+  expect(countDots(container)).toBe(neutral)
+  rerender(view({ state: 'unknown' }))
+  expect(countDots(container)).toBe(3)
+  rerender(view(personalCredit(ledger(0))))
+  expect(countDots(container)).toBe(0)
 })
 
 it('renders available yuan directly, including zero and fractional fen', () => {

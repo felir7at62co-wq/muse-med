@@ -1,5 +1,5 @@
 import { Context } from '@deepseek-ai/cordis'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import * as HostPlugin from '../src/index.ts'
 import { liveConfig, omitsGeneratedPage } from '../../../settings/settings/tests/live-config.ts'
 import { plainConfig } from '../../../settings/settings/src/schema.ts'
@@ -37,6 +37,28 @@ describe('ui-chat Host settings', () => {
     await expect(configuration.update({ linkOpening: 'popup' })).rejects.toThrow()
 
     await fiber.dispose()
+  })
+
+  it('defaults only Muse Desktop to compact and restores that default on field reset', async () => {
+    vi.stubEnv('MUSE_DESKTOP_HOST', '1')
+    vi.resetModules()
+    try {
+      const muse = await import('../src/index.ts')
+      const configuration = await liveConfig(new Context(), muse, { transcriptView: 'verbose' })
+      const current = () => plainConfig(configuration.fiber.effectiveConfig)
+      expect(current()).toMatchObject({ performanceUsage: 'compact', transcriptView: 'verbose' })
+      await configuration.update({ performanceUsage: 'detailed' })
+      expect(current()).toMatchObject({ performanceUsage: 'detailed', transcriptView: 'verbose' })
+      await configuration.replace({ transcriptView: 'verbose' })
+      expect(current()).toMatchObject({ performanceUsage: 'compact', transcriptView: 'verbose' })
+      await configuration.fiber.dispose()
+      const saved = await liveConfig(new Context(), muse, { performanceUsage: 'detailed' })
+      expect(plainConfig(saved.fiber.effectiveConfig)).toMatchObject({ performanceUsage: 'detailed' })
+      await saved.fiber.dispose()
+    } finally {
+      vi.unstubAllEnvs()
+      vi.resetModules()
+    }
   })
 
   it('validates collapse timing and restores its saved config independently of work details', async () => {

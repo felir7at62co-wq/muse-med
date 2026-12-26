@@ -10,3 +10,12 @@
 .trigger svg { width: 14px; height: 14px; color: var(--dsw-alias-label-tertiary); }
 .menu { display: flex; flex: none; pointer-events: auto; }
 .shortcut { position: relative; pointer-events: none; }
+
+:global([data-muse]) .entry {
+  min-height: 44px;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+}
+:global([data-muse]) .icon { filter: grayscale(1); }

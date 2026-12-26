@@ -20,7 +20,10 @@ const version = z.string().regex(/^[a-f0-9]{64}$/u)
 const loaded = z.object({ [TOOL_BODY_META_KEY]: z.object({ kind: z.literal('task-skill-loaded'), version, name: z.string() }) })
 const attachment = z.object({ kind: z.literal('company-skill-attachment'), release: version, taskStart: z.number().int().nonnegative() })
 const attached = z.object({ [TOOL_BODY_META_KEY]: attachment })
-const authorized = z.object({ provider: z.literal('company-knowledge'), metadata: z.object({ knowledge: z.object({ release: version }) }) })
+const authorized = z.object({
+  provider: z.literal('company-knowledge'), metadata: z.object({ knowledge: z.object({ release: version }), knowledgeRoots: z.array(version) }),
+})
+const attachmentProof = z.object({ [TOOL_BODY_META_KEY]: attachment.extend({ roots: z.array(version) }) })
 const reference = z.object({ seq: z.number().int().nonnegative(), id: z.string() })
 const historySchema = z.object({
   calls: z.array(z.object({ id: z.string(), tool: z.enum(['skill', 'muse_kb']) })),
@@ -128,14 +131,17 @@ function reconcile(
 ): void {
   const { active, recovery, messages: proposed, start, verified } = request
   const keep = new Set(active.map(entry => entry.seq))
-  const releases = new Set(verified.flatMap((skill) => {
+  const roots = new Set(verified.flatMap((skill) => {
     const result = authorized.safeParse(skill)
-    return result.success ? [result.data.metadata.knowledge.release] : []
+    return result.success ? result.data.metadata.knowledgeRoots.map(root => result.data.metadata.knowledge.release + root) : []
   }))
   const oldBodies = entries.filter((entry) => {
     if (entry.kind === 'snapshot') return false
     if (entry.kind !== 'result' || !entry.attachment) return !keep.has(entry.seq)
-    return entry.seq < start || entry.attachment.taskStart !== start || !releases.has(entry.attachment.release)
+    if (entry.seq < start || entry.attachment.taskStart !== start) return true
+    // A release may contain unrelated methods. Older markers without a verified link cannot prove ownership.
+    const proof = attachmentProof.safeParse(entry.meta).data?.[TOOL_BODY_META_KEY]
+    return !proof?.roots.some(root => roots.has(proof.release + root))
   })
   const snapshots = entries.filter(entry => entry.kind === 'snapshot')
   const latest = snapshots.at(-1)

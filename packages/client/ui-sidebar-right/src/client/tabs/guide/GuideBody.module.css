@@ -127,5 +127,21 @@
 
 .moreMenu { width: max-content; max-width: min(480px, calc(100vw - 24px)); }
 
+:global([data-muse]) .guide {
+  --dsl-guide-entry-radius: var(--dsw-radius-muse-card);
+  gap: 6px;
+  padding-inline: 16px;
+}
+
 :global([data-muse]) .entryIcon { filter: grayscale(1); }
-:global([data-muse]) .entry { border-radius: var(--dsw-radius-muse-card); }
+:global([data-muse]) .entry {
+  min-height: 44px;
+  gap: 10px;
+  padding: 9px 12px;
+  border: 0;
+  background: transparent;
+}
+
+@media (hover: hover) {
+  :global([data-muse]) .entry:hover { background: var(--dsw-alias-interactive-bg-hover); }
+}

@@ -5661,7 +5661,7 @@ export interface DeliverySubtitleVisual {
 ## `@deepseek-ai/dsh-tool-episode-subtitles`
 
 - `inject`: `tools` · `museAccount` · `subprocess` · `systemPrompt`
-- `source`: [`packages/drama/tool-episode-subtitles/src/index.ts:24`](../packages/drama/tool-episode-subtitles/src/index.ts)
+- `source`: [`packages/drama/tool-episode-subtitles/src/index.ts:25`](../packages/drama/tool-episode-subtitles/src/index.ts)
 
 ```ts config-catalog
 /** Deployment settings; Desktop passes its bundled runtime and media executables. Omitted limits take the schema defaults. */
@@ -5704,9 +5704,9 @@ export interface EpisodeSubtitlesSettings {
   readonly maxAudioBytes: number
   /** Delay between read-only queries of a pending pack, in milliseconds. */
   readonly pollIntervalMs: number
-  /** Total wait one call spends on `upload_busy` and `request_rate` refusals before reporting them, in milliseconds. */
+  /** Accepted for existing profiles. An approved batch always makes a single attempt per upload. */
   readonly uploadRetryBudgetMs: number
-  /** Packs submitted by one runner batch. */
+  /** Maximum packs covered by one priced approval. */
   readonly maxBatchInputs: number
   /** How long a call waits for another build of the same root, in milliseconds. */
   readonly lockWaitMs: number
@@ -6384,7 +6384,7 @@ export type DramaShotReviewMode = 'strict' | 'advisory'
 ## `@deepseek-ai/dsh-tool-skill`
 
 - `inject`: `agents` · `tools` · `skills` · `workingDirectory` · `sessionProjections` · `systemPrompt`
-- `source`: [`packages/skill/tool-skill/src/index.ts:91`](../packages/skill/tool-skill/src/index.ts)
+- `source`: [`packages/skill/tool-skill/src/index.ts:93`](../packages/skill/tool-skill/src/index.ts)
 
 ```ts config-catalog
 /** Model-facing skill catalog configuration. */

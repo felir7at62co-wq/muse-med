@@ -9,9 +9,10 @@ import { runLoaderSmoke, LOADER_SMOKE_TEST_TIMEOUT_MS } from '@deepseek-ai/dsh-l
 it.each([
   ['main', '帮我写四集短剧并交付真实本地 Markdown 文件。'],
   ['tutorial', '讲解 Python 代码如何生成短剧文档，只讲原理与示例，不运行代码，也不交付文件。'],
+  ['tutorial', '写个 Python 函数，把剧本保存为 JSON 文件，只贴代码'],
   ['chat', '只聊这份短剧的剧情，不需要文件；code_stdout 和 code_reference 只是示例标签。'],
   ['no-file', '先讨论怎么改写四集短剧，直接在聊天里说明，不要生成或提供文件。'],
-] as const)('handles absent execution receipts for %s', async (mode, task) => {
+] as const)('handles absent execution receipts for %s (%s)', async (mode, task) => {
   const patch = fileURLToPath(new URL('./fixtures/manuscript-no-receipt/cordis.yml', import.meta.url))
   const { stderr } = await runLoaderSmoke({
     label: `manuscript no-receipt ${mode}`, tempDirPrefix: `manuscript-no-receipt-${mode}-`,

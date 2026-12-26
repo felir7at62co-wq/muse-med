@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import clsx from 'clsx'
 import {
   IconChevronDownOutlineRegular, Menu, PermissionIconAutoReviewRegular, PermissionIconFullAccessRegular,
-  PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteRegular, RiskConfirmation,
+  PermissionIconReadOnlyRegular, PermissionIconWorkspaceWriteRegular, RiskConfirmation, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
 import type {
@@ -35,6 +35,10 @@ const permissionGlyphs = new Map<string, ReactNode>([
 /** Glyph for a permission option value; host-configured names outside the design set get none. */
 function permissionGlyph(value: string): ReactNode | undefined {
   return permissionGlyphs.get(value)
+}
+
+function requiresConfirmation(value: string): boolean {
+  return value === FULL_ACCESS || value === AUTO_REVIEW
 }
 
 function permissionLabel(
@@ -101,6 +105,7 @@ export function PermissionSelect({
     ? permissionLabel(currentValue, currentValue, t)
     : permissionLabel(current.value, current.name, t)
   const busy = pick !== null || confirmation !== null
+  const description = current === undefined ? undefined : optionDescription(current, t)
 
   const items: MenuEntry[] = catalog.options.map((option) => {
     const icon = permissionGlyph(option.value)
@@ -130,7 +135,7 @@ export function PermissionSelect({
   const choose = (id: string): void => {
     setOpen(false)
     if (id === selection.currentValue) return
-    if (id === FULL_ACCESS || id === AUTO_REVIEW) {
+    if (requiresConfirmation(id)) {
       setAcknowledged(false)
       setConfirmation(id)
       return
@@ -172,22 +177,27 @@ export function PermissionSelect({
         side="top"
         portal
         anchor={
-          <button
-            type="button"
-            className={css.trigger}
-            aria-label={t('mode', { name: currentLabel })}
-            title={current === undefined ? undefined : optionDescription(current, t)}
-            disabled={locked || busy}
-            onClick={() => { setOpen(!open) }}
-          >
-            {permissionGlyph(currentValue) !== undefined && (
-              <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue)}</span>
-            )}
-            <span className={css.triggerLabel}>{currentLabel}</span>
-            <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
-              <IconChevronDownOutlineRegular />
-            </span>
-          </button>
+          <Tooltip label={description ?? currentLabel} side="top" delayMs={400} disabled={open || busy} portal>
+            <button
+              type="button"
+              className={css.trigger}
+              aria-label={t('mode', { name: currentLabel })}
+              aria-description={description}
+              aria-haspopup="menu"
+              aria-expanded={open}
+              data-confirmation={requiresConfirmation(currentValue) || undefined}
+              disabled={locked || busy}
+              onClick={() => { setOpen(!open) }}
+            >
+              {permissionGlyph(currentValue) !== undefined && (
+                <span className={css.triggerIcon} aria-hidden>{permissionGlyph(currentValue)}</span>
+              )}
+              <span className={css.triggerLabel}>{currentLabel}</span>
+              <span className={clsx(css.chevron, open && css.chevronOpen)} aria-hidden>
+                <IconChevronDownOutlineRegular />
+              </span>
+            </button>
+          </Tooltip>
         }
       />
       {confirmation !== null && (

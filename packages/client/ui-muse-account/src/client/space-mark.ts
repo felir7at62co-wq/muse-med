@@ -7,6 +7,8 @@ interface Grain {
   readonly shade: number
   readonly column: number
   readonly level: number
+  readonly unmetered: boolean
+  readonly middle: boolean
 }
 
 function halftone(density: number) {
@@ -14,23 +16,30 @@ function halftone(density: number) {
   const step = 16 / density
   const rows = Math.ceil((density + 1) * 2 / Math.sqrt(3))
 
-  // Bend a staggered dot screen around the sphere. Small marks face the light at the top left.
+  // Keep a gap between the darkest neighbours, including where the staggered screen curves.
   for (let row = -rows; row <= rows; row++) {
     for (let i = -rows; i <= rows; i++) {
       const column = 2 * i + (row & 1)
       const u = column / (2 * density)
       const v = row * Math.sqrt(3) / (2 * density)
-      const depth = Math.max(0, Math.min(1, 1.22 - u * u - v * v))
-      const y = v + 0.13 * Math.sin(3 * u) * depth + 0.05 * u
-      const x = u + 0.06 * Math.sin(3.6 * y) * depth
-      const radius = step * Math.max(0.125, Math.min(0.6, 0.42 + 0.31 * v + 0.11 * u + 0.09 * Math.sin(3.6 * u)))
-      if (Math.hypot(x, y) > 1 + radius / 32) continue
+      const edge = Math.hypot(u, v)
+      if (edge > 1) continue
+      const depth = 1 - edge * edge
+      const y = v + 0.06 * Math.sin(2.8 * u) * depth
+      const x = u - 0.035 * Math.sin(3 * v) * depth
+      const falloff = 0.15 * Math.max(0, (edge - 0.84) / 0.16)
+      const light = 0.36 + 0.17 * v + 0.12 * u - 0.08 * Math.cos(3 * u - 2 * v)
+      const radius = step * Math.max(0.15, Math.min(0.375, light) - falloff)
 
       // Keep the last few dark dots within the disc, and soften the waterline without random frames.
       const dither = (i * 0.754878 + row * 0.56984) % 1
       const level = v + 0.25 * u + 0.14 * Math.sin(3.75 * u + 2.1)
         + 0.27 * (dither < 0 ? 1 + dither : dither) - Math.max(0, Math.hypot(x, y) - 0.81)
-      grains.push({ x: 16 * x, y: 16 * y, radius, shade: Math.min(radius, 0.2 * step), column, level })
+      grains.push({
+        x: 15 * x, y: 15 * y, radius, shade: Math.min(radius, 0.21 * step), column, level,
+        unmetered: (i - Math.floor(row / 2) - row) % 3 === 0,
+        middle: row === 0 && Math.abs(column) <= 2,
+      })
     }
   }
 
@@ -44,7 +53,7 @@ function halftone(density: number) {
   return {
     count: grains.length,
     columns: Array.from(columns, ([column, dots]) => ({
-      column, dots, delay: `${-3.2 - 1.45 * column / density}s`,
+      column, dots, delay: `${-3.2 - 1.25 * column / density}s`,
     })),
   }
 }

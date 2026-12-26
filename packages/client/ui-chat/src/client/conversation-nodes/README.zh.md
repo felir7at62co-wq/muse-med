@@ -304,7 +304,7 @@ TurnProcess 和 TurnTail 保留工具参数 Match，作为 Turn 起始事件在�
 
 运行中的调用以最大 `time` 决定实时类别和详情；时间相同时取后遍历的调用。没有运行调用时，类别为空，详情取成员顺序中最近一个含有非空推理段落的运行中 Assistant 的最后一个非空段落。推理详情移除 `**` 标记，不要求首行以换行结束；单个推理行的预览另有规则。
 
-实时选择依据调用开始的 `time`，不是最近一次输出或进度的时间。投影后的工具值尚无结果时就参与运行中候选；等待批准或等待结果不会产生另一个类别。
+实时选择使用调用开始的 `time`。工具投影尚无结果时就参与候选。待审批和提问由[会话状态](../../../README.zh.md#grouped-rendering)控制显示，不改变已记录的工具类别。
 
 | 成员当前状态 | 实时类别与详情来源 |
 |---|---|
@@ -315,7 +315,7 @@ TurnProcess 和 TurnTail 保留工具参数 Match，作为 Turn 起始事件在�
 | 没有运行工具或可用的运行中推理，组尚未结束 | 实时工具类别为空、详情为空，即使类别次数非零。 |
 | 工具尚无结果，但回复或其他分组边界已结束该组 | 发布的实时类别与详情清空；组结束优先于调用未完成。 |
 
-工具详情按以下优先级取第一个非空且受支持的参数字段：`title`、`description`、`objective`、`task`、`task_name`、`name`、`question`、`questions`、`prompt`、`message`、`command`、`cmd`、`queries`、`query`、`pattern`、`url`、`uri`、`file_path`、`path`、`target`、`action`、`status`。字符串可仍在流入；数组完整后才可用，且必须全部为字符串，使用 `, ` 连接。`questions` 字段则取对象数组中首个非空的 `question`。没有可用详情时，所有类别在字段仍可能到达期间留空，只有视图已闭合、非法或随派发封存后才回退工具名。
+工具详情按以下优先级取第一个非空且受支持的参数字段：`title`、`description`、`objective`、`task`、`task_name`、`name`、`question`、`questions`、`prompt`、`message`、`command`、`cmd`、`queries`、`query`、`pattern`、`url`、`uri`、`file_path`、`path`、`target`、`action`、`status`。字符串可仍在流入；数组完整后才可用，且必须全部为字符串，使用 `, ` 连接。`questions` 字段则取对象数组中首个非空的 `question`。没有可用详情时只显示活动类别，工具名保留在展开的执行记录中。
 
 这份优先级对所有工具相同，不按类别定制。例如 shell 调用的 `description` 可以覆盖 `command`，`title` 可以覆盖文件路径。按顺序选择受支持且合并空白后仍非空的首个字段，不支持的值会跳过。
 
@@ -327,12 +327,12 @@ TurnProcess 和 TurnTail 保留工具参数 Match，作为 Turn 起始事件在�
 | `read`，`{"file_path":"src/app.ts","path":"fallback.ts"}` | `src/app.ts`，`file_path` 先于 `path`。 |
 | `grep`，`{"pattern":"TODO","path":"src"}` | `TODO`，不追加搜索路径。 |
 | `web_search`，`{"queries":["React hooks","external store"]}` | `React hooks, external store`。 |
-| `web_search`，仅有 `{"queries":[{"query":"React hooks"}]}` | `web_search`，不递归提取对象数组中的查询。 |
+| `web_search`，仅有 `{"queries":[{"query":"React hooks"}]}` | 留空，不递归提取对象数组中的查询。 |
 | `web_fetch` 的 `{"url":"https://example.com"}`；`read_mcp_resource` 的 `{"uri":"resource://guide"}` | 直接使用 URL 或 URI。 |
 | `request_user_input`，`{"questions":[{"header":"Scope","question":"Which package?"},{"question":"Which mode?"}]}` | `Which package?`；找到首个非空问题后，不取 header 或后续问题。 |
-| `run_code`，仅有 `{"code":"print(1)"}` | `run_code`，`code` 不在详情字段列表中。 |
-| `apply_patch`，参数为原始补丁文本而非 JSON 对象 | `apply_patch`，不从补丁中提取路径。 |
+| `run_code`，仅有 `{"code":"print(1)"}` | 留空，`code` 不在详情字段列表中。 |
+| `apply_patch`，参数为原始补丁文本而非 JSON 对象 | 留空，不从补丁中提取路径。 |
 | 任意工具，`{"description":" ","command":42,"path":"src/app.ts"}` | `src/app.ts`，跳过纯空白字符串和数值。 |
-| 暂无可用字段 | 参数仍可增长时留空，否则使用工具名。 |
+| 暂无可用字段 | 留空。 |
 
 所有实时详情都合并空白、去除首尾空白，并限制为 160 个字素簇；截断时末尾的 `…` 计入上限。字符串参数起初最多提供 512 个已解码 UTF-16 单元；只有空白或包含多个单元的字素簇使文本不足以判定截断时，规范化才扩大该前缀。每次截断遍历最多读取 161 个字素簇。已结束组发布的摘要清空实时类别和详情，保留类别次数。

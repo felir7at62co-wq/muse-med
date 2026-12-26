@@ -99,14 +99,19 @@ test('the desktop catalog accepts optional selection digests without adding them
  for(catalogEpoch of ['bad',SHA.toUpperCase(),null,0])await assert.rejects(lookup(true),{code:'knowledge_unavailable'});
 });
 
+const sha=value=>createHash('sha256').update(value).digest('hex');
+function segment(page,body,from,more,linkedDocs){
+ const content=body.slice(from,more??body.length);
+ const links=linkedDocs.map(x=>[x.target,x.id,x.source,x.path,x.sha256]);
+ return {...page,readOnly:true,body:content,more,linkedDocs,bodyChars:body.length,bodySha256:sha(body),
+  segmentSha256:sha(JSON.stringify([page.id,page.sha256,page.skillRelease??null,from,more,content,links]))};
+}
+
 test('desktop knowledge rejects truncated segments, equal-length replacements, omitted references and old replies',{skip},async t=>{
- const sha=value=>createHash('sha256').update(value).digest('hex');
  const path='approved/reference.md',id='doc-'+Buffer.from('company:'+path).toString('base64url');
  const link={target:'reference.md',id,source:'company',path,sha256:SHA};
  const first='[ref](reference.md)🎬',last='资料结尾',body=first+last;
- const part=(from,content,more,links)=>({...skillPage,body:content,more,linkedDocs:links,bodyChars:body.length,bodySha256:sha(body),
-  segmentSha256:sha(JSON.stringify([skillPage.id,SHA,null,from,more,content,links.map(x=>[x.target,x.id,x.source,x.path,x.sha256])]))});
- const head=part(0,first,first.length,[link]),tail=part(first.length,last,null,[]);
+ const head=segment(skillPage,body,0,first.length,[link]),tail=segment(skillPage,body,first.length,null,[]);
  let current=head;
  const service=await standIn(t,entry=>({body:envelope(entry,current)}));
  const tool=createCompanyKnowledgeTools({socket:service.socket}).tools.find(x=>x.name==='company_knowledge_read');
@@ -123,7 +128,7 @@ test('desktop knowledge rejects truncated segments, equal-length replacements, o
   current={...tail,...changes};
   await assert.rejects(read(first.length),{code:'knowledge_unavailable'});
  }
- current={...part(0,body,null,[link]),bodySha256:sha('other')};
+ current={...segment(skillPage,body,0,null,[link]),bodySha256:sha('other')};
  await assert.rejects(read(0),{code:'knowledge_unavailable'});
  current=skillPage;
  await assert.rejects(read(0),{code:'knowledge_unavailable'});
@@ -423,6 +428,57 @@ test('external discovery does not change the desktop tools, their inputs or any 
  for(const other of [{...raw,scope:'gen.read'},{...raw,tools:raw.tools.slice(1)},
   {...raw,tools:raw.tools.map(tool=>({...tool,annotations:{readOnlyHint:false}}))}]){
   assert.equal(externalKnowledgeDiscovery(other),other);
+ }
+});
+
+test('a knowledge-only client resumes only the selected attachment by link index, task, release and page digest',{skip},async t=>{
+ const source='company-methods',skillRelease=sha('edition'),task_ref='example_008';
+ const doc=target=>{
+  const path='methods/example/'+target;
+  return {target,source,path,id:'doc-'+Buffer.from(source+':'+path).toString('base64url'),sha256:sha(target)};
+ };
+ const method={...skillEntry,...doc('SKILL.md')},links=[doc('first.md'),doc('second.md')];
+ // The only hint refers to the second link because the first label contains punctuation.
+ const body='[FAQ?](first.md)。核对格式参见[示例](second.md)。';
+ const attachment='SELECTED_ATTACHMENT',split=8;
+ const bound={skillRelease,taskBound:true};
+ const child={...links[1],...bound,title:'示例',readers:method.readers};
+ let revision={};
+ const service=await standIn(t,entry=>{
+  const {args}=entry.body;
+  if(entry.path==='/v1/search')return {body:envelope(entry,{...catalog([method]),skillRelease,taskBound:false})};
+  if(args.page===method.id)return {body:envelope(entry,segment({...method,...bound},body,0,null,links))};
+  if(args.page!==child.id)return {status:404,body:{code:'not_found'}};
+  return {body:envelope(entry,segment({...child,...revision},attachment,args.from??0,args.from?null:split,[]))};
+ });
+ const client=door(t,service.socket);
+ const directory=(await client.call('company_knowledge_search',{skills:true,task_ref})).structuredContent;
+ assert.equal(directory.taskBound,false);
+ const task={task_ref,expected_release:directory.skillRelease},docEntry=directory.docs[0];
+ const main={...task,page:docEntry.id,expected_sha256:docEntry.sha256,expected_skill:docEntry.skill};
+ const page=(await client.call('company_knowledge_read',main)).structuredContent;
+ assert.equal(page.taskBound,true);
+ assert.deepEqual(page.referenceHints,[{index:1,label:'示例',purpose:'核对格式'}]);
+ assert.doesNotMatch(JSON.stringify(page),/SELECTED_ATTACHMENT/);
+ assert.deepEqual(service.requests.map(r=>r.path),['/v1/search','/v1/read']);
+ const link=page.linkedDocs[page.referenceHints[0].index];
+ const selected={...task,page:link.id,expected_sha256:link.sha256};
+ const first=(await client.call('company_knowledge_read',selected)).structuredContent;
+ assert.equal(first.more,split);
+ const resumed=door(t,service.socket),continuation={...selected,from:first.more};
+ const last=(await resumed.call('company_knowledge_read',continuation)).structuredContent;
+ assert.equal(first.body+last.body,attachment);
+ assert.equal(last.more,null);
+ assert.equal(last.taskBound,true);
+ assert.equal(last.skillRelease,directory.skillRelease);
+ assert.deepEqual(service.requests.slice(1).map(r=>r.body.args),[main,selected,continuation]);
+ for(const [change,code] of [[{skillRelease:sha('replacement')},'skill_release_changed'],[{sha256:sha('changed')},'knowledge_changed'],[{taskBound:false},'skill_release_unavailable']]){
+  revision=change;
+  const before=service.requests.length;
+  const result=await resumed.call('company_knowledge_read',continuation);
+  assert.equal(result.structuredContent.code,code);
+  assert.doesNotMatch(JSON.stringify(result),/ATTACHMENT/);
+  assert.equal(service.requests.length,before+1);
  }
 });
 

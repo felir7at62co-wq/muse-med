@@ -170,10 +170,10 @@ describe('MUSE account browser plugin', () => {
     expect(entry.component).toBe(MuseAccountSection)
     expect(entry.options).toMatchObject({ id: 'muse-account' })
     expect(entry.locale).toBe(NS)
-    expect(resolveSlotLabel(entry.options.label)).toBe('MUSE')
+    expect(resolveSlotLabel(entry.options.label)).toBe('个人空间')
 
     b.locale.setLocale('en')
-    expect(resolveSlotLabel(entry.options.label)).toBe('MUSE')
+    expect(resolveSlotLabel(entry.options.label)).toBe('Personal space')
 
     await dispose()
     expect(b.slots.entries('settings.section')).toHaveLength(0)

@@ -336,7 +336,9 @@ inherited process environment (read-only, highest)
 
 写到一半中断或崩溃留下的空的、全零的或无法解析的归属索引不再拒绝所有认领。下一次认领把损坏索引原样复制到 `ownership.v2.json.damaged-<时间>`，原件一直保留到重建索引替换它。恢复时按从旧到新的顺序读取检查点，在旁边写入 `repair-<时间>.json`。同一 Session 与预览下再次出现的 key 交给较晚的 run，较早的 run 记为未发送的 run。宿主通过对等依赖 `@deepseek-ai/dsh-atomic-write` 提供 `renameAtomicTemp`。恢复时持有写锁，在原目录将损坏的检查点及冲突的运行记录改名留存，并保留 Windows 重试。冲突指更早的一次运行已为另一会话或预览占用该 key。下一次提交结果带有 `generation_watch_repair`：说明留存了什么，并列出被留存 run 的供应商任务 ID。它还请用户先对账这些 key，再重新生成。重建后的检查点的每个 key 仍被占用，因此修复绝不会为它放行第二次付费请求。一直没有释放的写锁或恢复锁会报出锁的路径、锁记录显示的情况及改名移开的步骤，而不是只报超时。
 
-提交返回已受理的**本次操作**任务 ID 后，调用 `jubian_watch({ task_id, stage })`；不要用源视频任务 ID 代替。`task_id` 必须是正安全整数，`stage` 为 `generate`、`upscale` 或 `erase_subtitle`。接纳后立即返回 `{ job_id, task_id, stage, status: "running" }`。缺少 `jobs` 只会使本工具失败；接纳任务还要求有已挂载的任务控制器。观察器只读同一任务及其分页子结果，不写账本，也不重投收费请求。
+回执带有 `generation_watch_id` 时，`generation_watch.registration` 说明宿主本次新建了监看（`created`）还是沿用原监看（`reused`）。原通知可能已经送达。`guidance` 提醒同一任务无需另开监看。请另看提交结果判断是否受理。受理不明时只按原 key 对账，不重提。
+
+已受理的操作没有持久监看时，用**本次操作**的任务 ID 调用 `jubian_watch({ task_id, stage })`。不要用源视频任务 ID 代替。`task_id` 必须是正安全整数，`stage` 为 `generate`、`upscale` 或 `erase_subtitle`。接纳任务需要 `jobs` 和已挂载的任务控制器，接纳后立即返回 `{ job_id, task_id, stage, status: "running" }`。缺少 `jobs` 只影响本工具。观察器读取同一任务及其分页子结果，可在本地账本为原单登记实扣，不重投收费请求。
 
 完成要求本次操作以所请求类型成功，且子结果列表完整、身份唯一并全部属于该操作。每个子项都必须成功且能确认输出属于请求阶段；属于本次生成的原始文件无需下游阶段标记。缺失 ID、未知阶段、不完整总数、源任务的旧成功状态和历史高清标记都不能确认完成。这些情况保持未验证，直到配置期限到达而使任务失败。提供方失败或读取失败也会使观察任务失败；都不授权重新收费提交。
 

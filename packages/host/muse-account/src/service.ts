@@ -589,12 +589,13 @@ export class MuseAccountService extends TypertRemoteService {
    * @param purpose - Receipt-bound use; omit only for a legacy receipt without a purpose.
    * @param signal - Cancellation of the local upload, without cancelling an accepted gateway task.
    * @param service - Recognition service to run instead of the purpose's route; the persisted choice of the receipt.
+   * @param expectedLogin - Host-only login fingerprint from the approval for this upload.
    * @returns Account-scoped task status without session or provider credentials.
    */
   async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal,
-    service?: MuseAsrServiceVersion): Promise<MuseAsrJob> {
+    service?: MuseAsrServiceVersion, expectedLogin?: string): Promise<MuseAsrJob> {
     if (!this.asr) throw new Error('MUSE cloud transcription is unavailable in this Host')
-    return await this.asr.submit(file, id, sha256, language, purpose, signal, service)
+    return await this.asr.submit(file, id, sha256, language, purpose, signal, service, expectedLogin)
   }
 
   /**

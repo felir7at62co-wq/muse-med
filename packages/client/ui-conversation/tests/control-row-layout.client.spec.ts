@@ -51,6 +51,41 @@ describe('composer control row measurement', () => {
     expect(row.hasAttribute('data-model-compact')).toBe(true)
   })
 
+  it('uses measured spare width for a long model in Muse before collapsing it', () => {
+    const { row, tools, label, sizes, resize } = fixture()
+    tools.setAttribute('data-composer-workspace', '')
+    label.setAttribute('data-composer-model', '')
+    label.getBoundingClientRect = () => new DOMRect(0, 0, 170, 28)
+    const limit = () => row.style.getPropertyValue('--dsh-composer-model-max-width')
+    resize()
+    expect(limit()).toBe('142px')
+    expect(row.hasAttribute('data-model-compact')).toBe(false)
+    // At the same width, leave room for the same set of surrounding controls.
+    // A much longer selection would expose less than half of the trigger.
+    sizes.trailing += 130
+    label.getBoundingClientRect = () => new DOMRect(0, 0, 300, 28)
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    expect(limit()).toBe('')
+    sizes.trailing -= 130
+    label.getBoundingClientRect = () => new DOMRect(0, 0, 170, 28)
+    sizes.row = 366
+    resize()
+    expect(limit()).toBe('108px')
+    sizes.row -= 0.25
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+    expect(limit()).toBe('')
+    sizes.row = 428
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(false)
+    expect(limit()).toBe('')
+    tools.removeAttribute('data-composer-workspace')
+    sizes.row = 400
+    resize()
+    expect(row.hasAttribute('data-model-compact')).toBe(true)
+  })
+
   it('remeasures changed text while collapsed without a row resize', async () => {
     const { row, label, sizes } = fixture()
     sizes.trailing = 100

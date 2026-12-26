@@ -2984,9 +2984,9 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         returns: 'A confirmed durable inbox receipt, without a cookie or transcript.',
       },
       {
-        signature: 'async submitAudio(file: string, id: string, sha256: string, language: \'zh\' | \'auto\', purpose?: MuseAsrPurpose, signal?: AbortSignal, service?: MuseAsrServiceVersion): Promise<MuseAsrJob>',
+        signature: 'async submitAudio(file: string, id: string, sha256: string, language: \'zh\' | \'auto\', purpose?: MuseAsrPurpose, signal?: AbortSignal, service?: MuseAsrServiceVersion, expectedLogin?: string): Promise<MuseAsrJob>',
         description: 'Submit audio through the current MUSE account; Host callers retain the job ID.',
-        parameters: [{ name: 'file', description: 'Local audio created from the authorized media.' }, { name: 'id', description: 'Persisted idempotency UUID.' }, { name: 'sha256', description: 'SHA-256 digest of the audio.' }, { name: 'language', description: 'Recognition language.' }, { name: 'purpose', description: 'Receipt-bound use; omit only for a legacy receipt without a purpose.' }, { name: 'signal', description: 'Cancellation of the local upload, without cancelling an accepted gateway task.' }, { name: 'service', description: 'Recognition service to run instead of the purpose\'s route; the persisted choice of the receipt.' }],
+        parameters: [{ name: 'file', description: 'Local audio created from the authorized media.' }, { name: 'id', description: 'Persisted idempotency UUID.' }, { name: 'sha256', description: 'SHA-256 digest of the audio.' }, { name: 'language', description: 'Recognition language.' }, { name: 'purpose', description: 'Receipt-bound use; omit only for a legacy receipt without a purpose.' }, { name: 'signal', description: 'Cancellation of the local upload, without cancelling an accepted gateway task.' }, { name: 'service', description: 'Recognition service to run instead of the purpose\'s route; the persisted choice of the receipt.' }, { name: 'expectedLogin', description: 'Host-only login fingerprint from the approval for this upload.' }],
         returns: 'Account-scoped task status without session or provider credentials.',
       },
       {
@@ -6888,10 +6888,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'skills/load-problem',
     mode: 'bail',
-    signature: '\'skills/load-problem\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined',
+    signature: '\'skills/load-problem\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey name: string alternative?: Pick<SkillSummary, \'provider\' | \'source\'> }): string | undefined',
     summary: 'Ask a provider for a safe explanation of a failed skill load.',
     description: 'Ask a provider for a safe explanation of a failed skill load.',
-    parameters: [{ name: 'payload', description: '.name - Requested skill name.' }],
+    parameters: [{ name: 'payload', description: '.alternative - For catalog display, ask whether another source won this name.' }],
   },
   {
     name: 'skills/task-access',
@@ -6904,10 +6904,10 @@ export const EVENT_API: readonly EventApiEntry[] = [
   {
     name: 'skills/task-boundary',
     mode: 'bail',
-    signature: '\'skills/task-boundary\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }): { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined',
+    signature: '\'skills/task-boundary\'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string; provider?: string }): { start: number active: boolean from?: { id: string; start: number; providers?: readonly string[] } selection?: { names: readonly string[]; limit: number } } | undefined',
     summary: 'Read the task tracked by the visible skill loader.',
     description: 'Read the task tracked by the visible skill loader. Dispatch with the Agent\'s scope carrier. The first task starts after the fork-inherited events. Each later task starts after the last active skill ends. A pending handoff also identifies the source task until the receiving step consumes it. An explicit selection of a transferred skill takes priority during discovery.',
-    parameters: [{ name: 'payload', description: '.id - Session id of that same Agent.' }],
+    parameters: [{ name: 'payload', description: '.provider - Request the names selected from this provider and the activation limit.' }],
   },
   {
     name: 'skills/task-history',

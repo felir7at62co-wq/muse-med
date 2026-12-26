@@ -21,9 +21,9 @@ import { expect, it } from 'vitest'
 import { hasMedia, realProject, rulesPython, scriptedAccount } from '../../../packages/drama/tool-episode-subtitles/tests/real-project.ts'
 import * as JianyingDraft from '../src/jianying-draft.ts'
 
-const draftPython = rulesPython !== undefined
-  && spawnSync(rulesPython, ['-c', 'import pyJianYingDraft, pymediainfo'], { stdio: 'ignore' }).status === 0 ? rulesPython : undefined
 const which = (command: string) => { try { return execFileSync('which', [command], { encoding: 'utf8' }).trim() } catch { return command } }
+const draftPython = rulesPython !== undefined
+  && spawnSync(rulesPython, ['-c', 'import pyJianYingDraft, pymediainfo'], { stdio: 'ignore' }).status === 0 ? which(rulesPython) : undefined
 
 it.runIf(hasMedia && draftPython !== undefined)('refuses a stale episode by changed shots and redoes only the regenerated shot', async () => {
   const lines = ['林晨回来了', '妈在等你', '你先坐下', '我去倒茶']
@@ -63,16 +63,18 @@ it.runIf(hasMedia && draftPython !== undefined)('refuses a stale episode by chan
     await ctx.plugin(NativeToolExecutor)
     let calls = 0
     const run = async (name: string, args: Record<string, unknown>) => {
-      const result = await executeModelToolFixture(ctx, { name, callId: ToolCallId(`call-${String(++calls)}`), signal: new AbortController().signal,
+      const result = await executeModelToolFixture(ctx, { name, ...(name === 'episode_subtitles' ? { agent: gateway.agent } : {}), callId: ToolCallId(`call-${String(++calls)}`), signal: new AbortController().signal,
         arguments: args })
       return JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>
     }
-    const subtitles = () => run('episode_subtitles', { source: 'local', project: project.root, episodes: [1] })
+    const subtitles = (transcription?: string) => run('episode_subtitles', { source: 'local', project: project.root, episodes: [1], transcription })
     const draft = () => run('jianying_draft', { source: 'local', project: project.root, episodes: [1], drafts_dir: drafts })
 
-    expect(await subtitles()).toMatchObject({ status: 'waiting' })
+    expect(await subtitles()).toMatchObject({ status: 'blocked', blocked: [{ reason: 'asr_missing', shots: [1, 2, 3, 4] }] })
+    expect(gateway.submits).toEqual([])
+    expect(await subtitles('request')).toMatchObject({ status: 'waiting' })
     gateway.complete()
-    expect(await subtitles()).toMatchObject({ status: 'ready', next: { tool: 'jianying_draft' } })
+    expect(await subtitles('inspect')).toMatchObject({ status: 'ready', next: { tool: 'jianying_draft' } })
     const first = await draft()
     expect(first).toMatchObject({ created: [{ episode: 1 }], refused: [], music_missing: [1] })
     expect(first).not.toHaveProperty('draft_library')
@@ -86,10 +88,14 @@ it.runIf(hasMedia && draftPython !== undefined)('refuses a stale episode by chan
     expect(await draft()).toMatchObject({ created: [], refused: [{ episode: 1, reason: 'subtitles_stale', changed_shots: [2, 4] }],
       next: { tool: 'episode_subtitles', args: { episodes: [1] } } })
 
-    expect(await subtitles()).toMatchObject({ status: 'waiting', changed: { 1: [4] } })
+    expect(await subtitles()).toMatchObject({ status: 'blocked', blocked: [{ reason: 'asr_missing', shots: [4] }] })
+    expect(gateway.approvals).toHaveLength(1)
+    expect(await subtitles('request')).toMatchObject({ status: 'waiting', changed: { 1: [4] } })
+    expect(gateway.approvals).toHaveLength(2)
+    expect(gateway.approvals[1]).toContain('第1集镜头 4')
     expect(gateway.submits.slice(1)).toEqual([[await project.audioSha(3)]])
     gateway.complete()
-    expect(await subtitles()).toMatchObject({ status: 'ready' })
+    expect(await subtitles('inspect')).toMatchObject({ status: 'ready' })
     const second = await draft()
     expect(second).toMatchObject({ created: [{ episode: 1 }], refused: [] })
     expect((second.created as { path: string }[])[0]!.path).not.toBe(path)

@@ -1,8 +1,9 @@
 /** Several task skills stay in effect together, and tool calls can require some before they run. */
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { expect, it } from 'vitest'
+import { parse as parseYaml } from 'yaml'
 import { Context } from '@deepseek-ai/cordis'
 import AgentRegistry, { agentCarrier, emitAgentEvent, type Agent } from '@deepseek-ai/dsh-agent'
 import AgentLoop from '@deepseek-ai/dsh-agent-loop'
@@ -86,6 +87,38 @@ async function compact(ctx: Context, agent: Agent): Promise<void> {
 function boundary(ctx: Context, agent: Agent) {
   return ctx.bail(agentCarrier(agent), 'skills/task-boundary', { scope: agent, id: agent.id })
 }
+
+it('lets the Muse agent reach each operation once without requiring a craft method first', async () => {
+  const yaml = await readFile(new URL('../presets/short-drama-v2/agent.cordis.yml', import.meta.url), 'utf8')
+  const rows = parseYaml(yaml, {
+    customTags: [{ tag: 'tag:yaml.org,2002:js', resolve: (value: string) => value }],
+  }) as { id: string; config: ToolSkill.Config }[]
+  const loader = rows.find(row => row.id === 'tool-skill')
+  if (!loader) throw new Error('Missing Muse skill loader')
+  // The operations are inert probes. Their own authorization and receipts are covered by each tool's tests.
+  const operations = ['video_settings', 'video_generate', 'image_generate', 'subtitle_erase', 'image_contact_sheet',
+    'drama_shot', 'drama_character_reference_list', 'episode_subtitles', 'screenplay_export_docx', 'muse_media_data']
+  const adapter = new MockAdapter([...operations.map(name => toolCallResponse(name, name, {})), textResponse('Done.')])
+  const home = await mkdtemp(join(tmpdir(), 'muse-optional-methods-'))
+  const ctx = await setup(home, adapter, loader.config)
+  try {
+    const seen: string[] = []
+    for (const name of operations) {
+      ctx.tools.register(defineTool({ name, description: 'Report which operation reached the test double.', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        async execute() { seen.push(name); return name } }))
+    }
+    const handle = await ctx.agentLoop.createAgent(ctx, { sessionId: SessionId('optional-methods'), agentOptions, meta: { cwd: home } })
+    await turn(handle.agent, 'Check the local tool probes.')
+    expect(seen).toEqual(operations)
+    expect(results(handle.agent)).toEqual(operations.map(text => ({ text, error: false })))
+    expect(boundary(ctx, handle.agent)).toEqual({ start: 0, active: false })
+    await handle.dispose()
+  } finally {
+    await ctx.fiber.dispose()
+    await rm(home, { recursive: true, force: true })
+  }
+})
 
 it('advances the task only on the last active release after eviction and restores the offset on reopen', async () => {
   const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-boundary-'))

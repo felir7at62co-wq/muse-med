@@ -278,6 +278,15 @@
   font-variant-numeric: tabular-nums;
 }
 
+.running:is([data-phase='approval'], [data-phase='question']) .runningContent {
+  max-width: 100%;
+  height: auto;
+  min-height: calc(28px + var(--dsh-content-font-delta, 0px));
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
 .runningIcon {
   position: relative;
   display: inline-flex;

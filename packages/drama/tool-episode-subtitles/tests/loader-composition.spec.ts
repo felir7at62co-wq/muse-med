@@ -48,14 +48,20 @@ it.runIf(hasMedia && rulesPython !== undefined)('builds corrected subtitles end 
     const tools = ctx.tools
     const sections = async () => (await ctx.systemPrompt.assemble()).sections.map(section => section.name)
     expect(await sections()).toContain('tool:episode_subtitles')
-    const call = async (id: string) => await executeModelToolFixture(ctx, { name: 'episode_subtitles', callId: ToolCallId(id),
-      signal: new AbortController().signal, arguments: { source: 'local', project: project.root, episodes: [1] } })
+    const call = async (id: string, transcription?: string) => await executeModelToolFixture(ctx, { name: 'episode_subtitles',
+      agent: gateway.agent, callId: ToolCallId(id), signal: new AbortController().signal,
+      arguments: { source: 'local', project: project.root, episodes: [1], transcription } })
     const text = (result: Awaited<ReturnType<typeof call>>) =>
       JSON.parse((result.content[0] as { text: string }).text) as Record<string, unknown>
-    expect(text(await call('first'))).toMatchObject({ status: 'waiting', asr: { pending_packs: 1 } })
+    expect(text(await call('default'))).toMatchObject({ status: 'blocked', blocked: [{ reason: 'asr_missing', shots: [1, 2] }] })
+    expect(gateway.approvals).toEqual([])
+    expect(gateway.submits).toEqual([])
+    expect(text(await call('first', 'request'))).toMatchObject({ status: 'waiting', asr: { pending_packs: 1 } })
     expect(gateway.submits).toEqual([[await project.audioSha(0), await project.audioSha(1)]])
+    expect(gateway.approvals).toHaveLength(1)
+    expect(gateway.approvals[0]).toContain('第1集镜头 1、2')
     gateway.complete()
-    const built = text(await call('second'))
+    const built = text(await call('second', 'inspect'))
     expect(built).toMatchObject({ status: 'needs_review', needs_review: { 1: 2 }, next: { tool: 'episode_subtitles', args: { method: 'review' } } })
     const srt = join(project.root, 'editing', '01.srt')
     const body = await readFile(srt, 'utf8')

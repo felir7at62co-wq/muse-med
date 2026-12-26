@@ -171,7 +171,8 @@ export function apply(ctx: Context): void {
   })
   const transcriptView = new TranscriptViewPolicy(chatSettings, 'dshDesktop' in globalThis ? 'standard' : DEFAULT_TRANSCRIPT_VIEW_MODE)
   const presentation = derivePresentationPolicy(transcriptView.mode, transcriptView.collapseTiming, transcriptView.foldedReplies)
-  const performancePolicy = new PerformanceUsagePolicy(chatSettings)
+  const desktop = (globalThis as typeof globalThis & { dshDesktop?: { productName?: string } }).dshDesktop
+  const performancePolicy = new PerformanceUsagePolicy(chatSettings, desktop?.productName === 'muse-med' ? 'compact' : undefined)
   ctx.effect(() => () => { transcriptView.dispose(); performancePolicy.dispose() })
   const performanceUsage = performancePolicy.mode
   registerChatNodeRenderers(ctx, performanceUsage, presentation)

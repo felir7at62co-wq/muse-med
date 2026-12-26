@@ -140,7 +140,7 @@ describe.each(['muse', 'native'] as const)('web e2e: startup auto-selection (%s)
       return {
         phase: document.querySelector('div[data-phase]:not([data-composer-input])')?.getAttribute('data-phase'),
         root: document.querySelector('div[data-phase="hero"]') === before.root,
-        workspaceChip: document.querySelector('button[aria-label="Choose workspace"]') === before.workspaceChip,
+        workspaceChip: document.querySelector('button[aria-label^="Choose workspace, currently "]') === before.workspaceChip,
         scrollBody: document.querySelector('[data-conversation-scroll]') === before.scrollBody,
         composerSeat: document.querySelector('[data-composer-seat]') === before.composerSeat,
         composerCard: document.querySelector('[data-composer-card]') === before.composerCard,

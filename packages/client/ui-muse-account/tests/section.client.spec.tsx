@@ -159,7 +159,7 @@ describe('MuseAccountSection', () => {
 
     fireEvent.click(await screen.findByRole('button', { name: 'browserSignIn' }))
     expect(await screen.findByText('signedIn')).toBeDefined()
-    expect(screen.getByText('accountNamed')).toBeDefined()
+    expect(screen.getByText(SIGNED_IN.username)).toBeDefined()
     expect(screen.queryByText('error.gatewayUnavailable')).toBeNull()
     expect(screen.queryByText('private model catalog detail')).toBeNull()
     expect(refreshModels).toHaveBeenCalledTimes(1)
@@ -406,7 +406,7 @@ it.each(['muse-account/rate-limited', 'future-refusal', 'transport'])(
     expect(await screen.findByText(code === 'muse-account/rate-limited' ? 'error.rateLimited' : 'error.generic')).toBeDefined()
     fireEvent.click(screen.getByRole('button', { name: 'verify' }))
     await waitFor(() => { expect(status).toHaveBeenCalledTimes(3) })
-    expect(screen.getByText('accountNamed')).toBeDefined()
+    expect(screen.getByText(SIGNED_IN.username)).toBeDefined()
     expect(screen.queryByText('private wire detail')).toBeNull()
   },
 )
@@ -483,7 +483,7 @@ it.each([
   'hides management for %s', async (_name, account) => {
     const open = vi.spyOn(window, 'open').mockReturnValue(null)
     render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: account }) })} />)
-    await screen.findByText(account.state === 'signed-in' ? 'accountNamed' : 'description')
+    await screen.findByText(account.state === 'signed-in' ? (account.verified ? account.username : 'accountNamed') : 'description')
     await waitFor(() => { expect(screen.queryByText('loading')).toBeNull() })
     expect(screen.queryByRole('button', { name: 'adminManagement' })).toBeNull()
     expect(open).not.toHaveBeenCalled()
@@ -500,7 +500,7 @@ it('opens the supplied computer list in the browser, says so, and offers no link
   expect(screen.getByRole('status').textContent).toBe('openedInBrowser')
   unmount()
   render(<MuseAccountSection {...props({ status: async () => ({ ok: true, value: SIGNED_IN }) })} />)
-  await screen.findByText('accountNamed')
+  await screen.findByText(SIGNED_IN.username)
   await waitFor(() => { expect(screen.queryByText('loading')).toBeNull() })
   expect(screen.queryByRole('button', { name: 'computers' })).toBeNull()
 })

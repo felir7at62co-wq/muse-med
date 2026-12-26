@@ -35,14 +35,23 @@ function assembly(entries: readonly SessionEventLikeEntry[] = [], hasMore = fals
   )
   assembler.replaceWindow(entries, hasMore)
   assembler.activateTarget('chat')
-  const phase = () => {
+  const phase = (pendingKind?: string) => {
     assembler.flush()
-    return runningPhase((assembler.snapshot('chat') as ChatSnapshot).timeline)
+    return runningPhase((assembler.snapshot('chat') as ChatSnapshot).timeline, pendingKind)
   }
   return { assembler, phase }
 }
 
 describe('running phase from the Chat timeline', () => {
+  it('gives the current composer decision priority without changing the admitted request', () => {
+    const { phase } = assembly([boundary(1, 'turn/start'), boundary(2, 'step/start')])
+    expect(phase('approval')).toBe('approval')
+    expect(phase('plan-review')).toBe('approval')
+    expect(phase('question')).toBe('question')
+    expect(phase('unrecognized')).toBe('waiting')
+    expect(phase()).toBe('waiting')
+  })
+
   it('moves from initial preparation to the admitted request and then reasoning', () => {
     const { assembler, phase } = assembly()
     expect(phase()).toBe('working')

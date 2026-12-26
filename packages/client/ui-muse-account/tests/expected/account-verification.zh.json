@@ -1,8 +1,8 @@
 {
   "verified": {
     "identity": [
-      "账号已验证。",
       "工作空间：First studio",
+      "账号已验证。",
       "剩余金额"
     ],
     "balance": "暂无法读取",
@@ -18,13 +18,17 @@
       {
         "name": "团队与组织",
         "open": false
+      },
+      {
+        "name": "账号管理",
+        "open": false
       }
     ],
     "headings": [
-      "MUSE"
+      "个人空间"
     ],
     "paragraphs": [
-      "当前账号：writer",
+      "writer",
       "这个账号 · 所有设备",
       "当前数据范围：近 30 天（北京时间）",
       "统计 MUSE 网关转发和桌面上报的模型请求；桌面直连记录可能因离线等原因缺失，数据供用量参考",
@@ -33,14 +37,6 @@
       "分组由 MUSE 管理员分配，飞书组织标识单独展示"
     ],
     "buttons": [
-      {
-        "name": "验证登录状态",
-        "disabled": false
-      },
-      {
-        "name": "退出登录",
-        "disabled": false
-      },
       {
         "name": "更新用量",
         "disabled": false
@@ -52,14 +48,22 @@
       {
         "name": "下一页",
         "disabled": true
+      },
+      {
+        "name": "验证登录状态",
+        "disabled": false
+      },
+      {
+        "name": "退出登录",
+        "disabled": false
       }
     ],
     "inputs": []
   },
   "reopened": {
     "identity": [
-      "账号已验证。",
       "工作空间：Changed studio",
+      "账号已验证。",
       "剩余金额"
     ],
     "balance": "暂无法读取",
@@ -75,13 +79,17 @@
       {
         "name": "团队与组织",
         "open": false
+      },
+      {
+        "name": "账号管理",
+        "open": false
       }
     ],
     "headings": [
-      "MUSE"
+      "个人空间"
     ],
     "paragraphs": [
-      "当前账号：writer",
+      "writer",
       "这个账号 · 所有设备",
       "当前数据范围：近 30 天（北京时间）",
       "统计 MUSE 网关转发和桌面上报的模型请求；桌面直连记录可能因离线等原因缺失，数据供用量参考",
@@ -90,14 +98,6 @@
       "分组由 MUSE 管理员分配，飞书组织标识单独展示"
     ],
     "buttons": [
-      {
-        "name": "验证登录状态",
-        "disabled": false
-      },
-      {
-        "name": "退出登录",
-        "disabled": false
-      },
       {
         "name": "更新用量",
         "disabled": false
@@ -109,6 +109,14 @@
       {
         "name": "下一页",
         "disabled": true
+      },
+      {
+        "name": "验证登录状态",
+        "disabled": false
+      },
+      {
+        "name": "退出登录",
+        "disabled": false
       }
     ],
     "inputs": []
@@ -118,7 +126,7 @@
     "balance": null,
     "sections": [],
     "headings": [
-      "MUSE"
+      "个人空间"
     ],
     "paragraphs": [
       "使用飞书官方页面授权登录 MUSE",

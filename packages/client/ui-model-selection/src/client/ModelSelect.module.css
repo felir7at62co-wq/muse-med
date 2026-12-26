@@ -390,6 +390,8 @@
 }
 
 :global([data-muse]) .trigger {
+  box-sizing: border-box;
+  max-width: var(--dsh-composer-model-max-width, 360px);
   color: var(--dsw-alias-muse-muted);
   font-size: 12px;
   border-radius: var(--dsw-radius-sm);
@@ -401,6 +403,7 @@
 }
 
 :global([data-muse]) .chevron {
+  color: inherit;
   width: 12px;
   height: 12px;
 }
@@ -410,6 +413,8 @@
 }
 
 :global([data-muse]) .triggerEffort {
+  flex: none;
+  max-width: 40%;
   color: var(--dsw-alias-muse-muted);
   font-size: 12px;
 }

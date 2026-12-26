@@ -13,7 +13,8 @@ import { copyFile, mkdir, readFile, stat } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { changedInputs, changedShots, createMediaToolkit, ENDING_AUDIO_ASSET, ENDING_EFFECT_ASSET, episodeNumberOf, episodePaths,
-  fileSha256, prepareEpisode, readProjectDelivery, readSubtitleClockReceipt, subtitleClockPath, subtitleClockRows, type MediaToolkit }
+  fileSha256, InvalidSubtitleClockError, prepareEpisode, readProjectDelivery, readSubtitleClockReceipt,
+  sourceClockSha256, subtitleClockPath, subtitleClockRows, type MediaToolkit }
   from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import { localEpisodeSelection } from '@deepseek-ai/dsh-tool-episode-subtitles/selection'
 import { draftLibraryWarning, type DraftLibraryMismatch } from './jianying-draft-library.ts'
@@ -104,21 +105,33 @@ export async function runDraftBatch(batch: DraftBatch, services: DraftBatchServi
       if (selection.kind === 'blocked') { refuse('not_selected', { detail: selection.reason, shots: [...selection.shots] }); continue }
       const manifestPath = selection.manifest
       if (!await exists(paths.subtitle)) { refuse('subtitles_missing'); continue }
-      const read = await readSubtitleClockReceipt(paths.subtitle, signal)
-      if (read?.receipt.version !== 2 || await fileSha256(paths.subtitle, signal) !== read.receipt.srt_sha256) {
+      let read
+      try { read = await readSubtitleClockReceipt(paths.subtitle, signal) }
+      catch (error) {
+        if (!(error instanceof InvalidSubtitleClockError)) throw error
+        refuse('subtitles_unverified')
+        continue
+      }
+      if (read?.receipt.version !== 2 || read.receipt.episode !== code || read.receipt.producer !== 'episode_subtitles'
+        || sourceClockSha256(code, read.receipt.shots) !== read.receipt.source_clock_sha256
+        || await fileSha256(paths.subtitle, signal) !== read.receipt.srt_sha256) {
         refuse('subtitles_unverified')
         continue
       }
       const receipt = read.receipt
-      const changed = changedShots(receipt, await subtitleClockRows(selection.clock, signal))
+      const current = await subtitleClockRows(selection.clock, signal)
+      const changed = changedShots(receipt, current)
       if (changed.length > 0) { refuse('subtitles_stale', { changed_shots: changed }); continue }
+      // The per-shot comparison ignores duplicate rows and ordering. Check the complete clock before draft reuse.
+      if (sourceClockSha256(code, current) !== receipt.source_clock_sha256) { refuse('subtitles_unverified'); continue }
       const inputs = changedInputs(receipt, selection.inputs)
       if (inputs.length > 0) { refuse('subtitles_stale', { changed_inputs: inputs }); continue }
       if (receipt.review_pending > 0) needsReview.push(episode)
 
       const bgmPath = join(batch.project, 'editing', `${code}-bgm.wav`)
       const bgm = batch.switches.music !== false && await exists(bgmPath) ? bgmPath : undefined
-      const audioMode = process.platform === 'win32' ? 'embedded' : 'independent'
+      const audioMode = process.platform === 'win32' && selection.clock.every(shot => shot.video === shot.audio)
+        ? 'embedded' : 'independent'
       // The resolved delivery settings carry the subtitle style and the ending and label policy the draft is built with.
       let delivery
       try {
@@ -204,4 +217,3 @@ export function withDraftLibrary(result: { [key: string]: Json }, mismatch: Draf
 export function defaultNamePrefix(project: string): string {
   return `${basename(project)}-`
 }
-

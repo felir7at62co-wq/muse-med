@@ -184,6 +184,7 @@ it('removes loaded historical usage and profile data when a refresh finds an exp
   await screen.findByText('第 1–2 条，共 101 条')
   expand(zh.teamTitle)
   expand(zh.historyTitle)
+  expand(zh.accountActions)
   expect(screen.getByText('708万')).toBeDefined()
   expect(screen.getByRole('button', { name: zh.adminManagement })).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
@@ -430,6 +431,68 @@ it('refreshes the current period from its first page instead of reusing an earli
   expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(true)
 })
 
+it('names both periods until a successful retry replaces the range and reports no requests', async () => {
+  const today = Promise.withResolvers<Awaited<ReturnType<MuseAccountInjected['usage']>>>()
+  const empty: RelayUsage = { ...USAGE, from: '2026-11-18', to: '2026-11-18', nextCursor: null, items: [],
+    summary: { requests: 0, completedRequests: 0, failedRequests: 0, pendingRequests: 0, unknownRequests: 0,
+      reportedUsageRequests: 0, partialUsageRequests: 0, unreportedUsageRequests: 0,
+      inputTokens: null, outputTokens: null, totalTokens: null } }
+  const usage = vi.fn<MuseAccountInjected['usage']>()
+    .mockResolvedValueOnce({ ok: true, value: USAGE })
+    .mockReturnValueOnce(today.promise)
+    .mockResolvedValueOnce({ ok: true, value: empty })
+  mount(undefined, zh, usage)
+  await screen.findByText('121.8万')
+  const period = screen.getByRole<HTMLSelectElement>('combobox', { name: zh.usagePeriod })
+  fireEvent.change(period, { target: { value: 'today' } })
+  expect(period.disabled).toBe(true)
+  expect(screen.getByRole('status').textContent).toContain('正在更新今日用量')
+  expect(screen.getByRole('status').closest('[aria-busy=true]')).toBeNull()
+  expect(screen.getByRole('status').textContent).toContain('仍显示近 30 天的数据')
+  expect(screen.getByText('121.8万')).toBeDefined()
+  await act(async () => { today.reject(new Error('private gateway message')) })
+  expect(period.disabled).toBe(false)
+  expect(period.value).toBe('today')
+  expect(screen.getByRole('status').textContent).toContain('今日用量未更新')
+  expect(screen.getByRole('status').textContent).toContain('仍显示近 30 天的数据')
+  expect(screen.getByText(/2026-10-19.*2026-11-17.*UTC/u)).toBeDefined()
+  expect(document.body.textContent).not.toContain('private gateway message')
+  fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
+  const noRequests = await screen.findByText(zh.noUsage)
+  expect(noRequests.closest('details')).toBeNull()
+  expect(document.querySelector('[data-muse-usage-summary]')).toBeNull()
+  expect(screen.getByText(/2026-11-18.*2026-11-18.*UTC/u)).toBeDefined()
+  expect(screen.queryByText('121.8万')).toBeNull()
+  expect(screen.queryByRole('status')).toBeNull()
+  expect(usage).toHaveBeenLastCalledWith({ period: 'today', offset: 0, limit: 50 })
+})
+
+it('retains the previous UTC date over midnight and discards a timed-out same-period reply after refresh', async () => {
+  const old = Promise.withResolvers<Awaited<ReturnType<MuseAccountInjected['usage']>>>()
+  const usage = vi.fn<MuseAccountInjected['usage']>()
+    .mockResolvedValueOnce({ ok: true, value: USAGE })
+    .mockReturnValueOnce(old.promise)
+    .mockResolvedValueOnce({ ok: true, value: { ...USAGE, from: '2026-10-20', to: '2026-11-18',
+      summary: { ...USAGE.summary, totalTokens: 2_500_000 } } })
+  mount(undefined, zh, usage, 5_000)
+  await screen.findByText('121.8万')
+  const refresh = screen.getByRole('button', { name: zh.refreshUsage })
+  vi.useFakeTimers()
+  try {
+    fireEvent.click(refresh)
+    expect(screen.getByRole('status').textContent).toContain(zh.usagePrevious)
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+    expect(screen.getByRole('status').textContent).toBe(zh.detailsUnavailable)
+    expect(screen.getByText(/2026-10-19.*2026-11-17.*UTC/u)).toBeDefined()
+    await act(async () => { fireEvent.click(refresh) })
+    await act(async () => { old.resolve({ ok: true, value: USAGE }) })
+    expect(screen.getByText(/2026-10-20.*2026-11-18.*UTC/u)).toBeDefined()
+    expect(screen.getByText('250万')).toBeDefined()
+    expect(screen.queryByText('121.8万')).toBeNull()
+    expect(usage).toHaveBeenCalledTimes(3)
+  } finally { vi.useRealTimers() }
+})
+
 it('keeps the displayed page and totals after a failed next page, then retries its same cursor', async () => {
   const usage = vi.fn<MuseAccountInjected['usage']>()
     .mockResolvedValueOnce({ ok: true, value: USAGE })
@@ -443,8 +506,20 @@ it('keeps the displayed page and totals after a failed next page, then retries i
   expect(screen.getByText('1–2 of 101')).toBeDefined()
   expect(screen.getByText('deepseek-flash')).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
-  await screen.findByText(en.noUsage)
+  await screen.findByText(en.usageEmptyPage)
+  expect(screen.queryByText(en.noUsage)).toBeNull()
   expect(usage.mock.calls[1]).toEqual(usage.mock.calls[2])
+})
+
+it('does not claim zero activity when an incomplete relay ledger has no records', async () => {
+  const value: RelayUsage = { ...USAGE, health: { state: 'degraded' }, items: [], nextCursor: null,
+    summary: { requests: 0, completedRequests: 0, failedRequests: 0, pendingRequests: 0, unknownRequests: 0,
+      reportedUsageRequests: 0, partialUsageRequests: 0, unreportedUsageRequests: 0,
+      inputTokens: 0, outputTokens: 0, totalTokens: 0 } }
+  mount(undefined, en, async () => ({ ok: true, value }))
+  await screen.findByText(en.usageDegraded)
+  expect(screen.queryByText(en.noUsage)).toBeNull()
+  expect(document.querySelector('[data-muse-usage-summary]')).toBeNull()
 })
 
 it('keeps missing summary counts unknown and displays degraded usage separately from missing profiles', async () => {

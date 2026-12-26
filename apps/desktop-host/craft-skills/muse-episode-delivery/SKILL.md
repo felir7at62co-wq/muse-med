@@ -26,9 +26,9 @@ Seedance 2.5 直出的片子自带声音，直接用，不再另外配音；只�
 
 优先复用已核对的同源字幕和有效时钟回执。已有本地台词计划和同源语音对齐时，可用 `drama_render subtitles` 生成成片字幕候选，核对文字与时间。缺少依据时说明缺口，不猜时码。
 
-`episode_subtitles build` 缺少同源识别结果时会提交云转写。只允许直连剧变时，不能用它试探缓存或发起其他服务的转写。已有有效分集字幕回执时可直接导出草稿。缺少有效回执时说明缺口。仅在获准使用相应云转写、范围和费用已核对时才可新建转写。
+字幕与剪映用同一份选片。旧分包沿用审核记录。无旧计划和审核记录时，可用项目内 `editing/NN-shots.json`，按顺序核对每段原片、摘要与独立音轨。选片变化后重新核对受影响的字幕和整集时间线。
 
-1. 需要且允许转写时调用 `episode_subtitles {method:"build", source, project, episodes}`。收到 `waiting` 后只跟踪同一任务，受理不明先查原单，不另发。
+1. `episode_subtitles` 的 `build` 默认只复用本地识别结果。获准查原单时传 `transcription: "inspect"`，不新建、不补传。仅在用户允许新转写时用 `transcription: "request"`，由工具核价并请本人确认。等待时间不授权上传。收到 `waiting` 后只跟踪原单，受理不明不重发。
 2. 有 `needs_review` 时调 `episode_subtitles {method:"review"}` 分页取待核处，在会话里按条列出听到的与剧本的文字，用 `ask_user_question` 请用户选择，只把已确认的选择作为 `decisions` 传回。不要自己写台词、时间或对齐。
 3. 字幕就绪后用 `jianying_draft {source, project, episodes, switches}`。`subtitles_stale`、`subtitles_missing` 或 `subtitles_unverified` 时，先核同源回执和授权。`next` 只是建议，不能据此发起云转写。`music_missing` 按配乐步骤补齐。
 
@@ -39,6 +39,8 @@ Seedance 2.5 直出的片子自带声音，直接用，不再另外配音；只�
 换版、重生或修剪后只复核变化的镜头。优先复用同源材料，缺有效时钟仍须先核转写授权，不手改偏移。
 
 ## 成片
+
+交付前用 `production_check` 核验实际成片，脚本合片也一样。按约定提供选片原件、渲染记录、字幕、配乐、片尾画面与音效参考。缺失或无法判断的项目逐项说明。再实际观看、试听，核对剧情、节奏与效果。
 
 成片的宽、高和帧率以 drama_render prepare 返回的 render_preview.delivery 为准；1440×2560、60fps 只是旧项目缺这些字段时的默认，不覆盖已确认的其他规格。编码 h264，目标码率 24M、上限 30M；verify 检查整片码率不低于 4.6 Mbps，交付前看它的实测结果。
 

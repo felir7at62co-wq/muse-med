@@ -274,7 +274,8 @@ describe('short-drama task skills', () => {
     const home = await mkdtemp(join(tmpdir(), 'muse-task-skill-attachment-'))
     const release = 'a'.repeat(64)
     const adapter = new MockAdapter([
-      ...['ordinary', 'foreign', 'wrong-version', 'valid'].map(page => toolCallResponse(page, 'muse_kb', { do: 'read', page })),
+      ...['ordinary', 'foreign', 'wrong-version', 'old', 'unrelated', 'valid']
+        .map(page => toolCallResponse(page, 'muse_kb', { do: 'read', page })),
       textResponse('已读取。'), textResponse('继续同一任务。'),
       ...reason === 'task switch' ? [toolCallResponse('switch', 'select_skill_task', { action: 'new', task: 'second' })] : [],
       textResponse('已处理。'),
@@ -283,7 +284,7 @@ describe('short-drama task skills', () => {
     try {
       const revoke = ctx.skills.register({
         name: 'owner-method', provider: 'company-knowledge', source: 'company', description: 'Use references.',
-        content: 'Owner instruction.', metadata: { knowledge: { release } },
+        content: 'Owner instruction.', metadata: { knowledge: { release }, knowledgeRoots: ['1'.repeat(64)] },
       })
       ctx.tools.register(defineTool({
         name: 'muse_kb', description: 'Read a document.',
@@ -293,6 +294,7 @@ describe('short-drama task skills', () => {
           presentationMeta: args => args.page === 'ordinary' ? undefined : {
             kind: 'company-skill-attachment', release: args.page === 'wrong-version' ? 'b'.repeat(64) : release,
             taskStart: args.page === 'foreign' ? 42 : 0,
+            ...args.page === 'old' ? {} : { roots: [args.page === 'unrelated' ? '2'.repeat(64) : '1'.repeat(64)] },
           },
         },
         async execute(args) { return `document-body-[${args.page}]` },
@@ -304,6 +306,8 @@ describe('short-drama task skills', () => {
       expect(requestText(adapter)).toContain('document-body-[valid]')
       expect(requestText(adapter)).not.toContain('document-body-[foreign]')
       expect(requestText(adapter)).not.toContain('document-body-[wrong-version]')
+      expect(requestText(adapter)).not.toContain('document-body-[old]')
+      expect(requestText(adapter)).not.toContain('document-body-[unrelated]')
       if (reason === 'revocation') revoke()
       await turn(agent, '继续检查。')
       expect(requestText(adapter)).toContain('document-body-[ordinary]')

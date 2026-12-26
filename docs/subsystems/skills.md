@@ -251,7 +251,9 @@ The model-facing `skill({ name })` tool validates the kebab-case name, finds the
 
 When task skills are enabled, `select_skill_task` accepts `list`, `new` and `resume` for independent tasks and their versions in one Session. Across Sessions, `sources` lists tasks the current account may still continue in this workspace. `continue` rechecks a returned short identifier and rejects raw Session ids. A native fork carries skills active at the selected cut. A new independent task starts with its own selection.
 
-Providers use `skills/task-access` for on-demand authorization and `skills/load-problem` for safe load diagnostics. Before admitting a step, the loader sends `skills/task-history` serially. It includes the task start, the message sequences to keep, the providers and metadata of all revalidated skills, any recovery instructions and the proposed messages. Earlier invocations may omit provider information. Provider names alone never grant access.
+Providers use `skills/task-access` for on-demand authorization and `skills/load-problem` for safe load diagnostics. A catalog query can pass the winning source as `alternative` to label a same-name match. A provider can ask `skills/task-boundary` for its selected names and the task limit. Earlier invocations may omit provider information. Provider names alone never grant access.
+
+Before admitting a step, the loader sends `skills/task-history` serially. It includes the task start, the message sequences to keep, the providers and metadata cleared for resource retention, any recovery instructions and the proposed messages. The Desktop Host retains a company attachment only when a verified method in the current task still links to it on the same release. Ending a method drops its own attachments and keeps any that another active method also links to.
 
 ## Browser Session catalog
 
@@ -482,10 +484,11 @@ Ask a provider for a safe explanation of a failed skill load.
  * Ask a provider for a safe explanation of a failed skill load.
  * @param payload.scope - Live Agent that requested the skill.
  * @param payload.name - Requested skill name.
+ * @param payload.alternative - For catalog display, ask whether another source won this name.
  * @returns A diagnostic safe to show the caller, or undefined for the loader's default message.
  * @mode bail
  */
-'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined
+'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey name: string alternative?: Pick<SkillSummary, 'provider' | 'source'> }): string | undefined
 ```
 
 Types: [ScopeKey](scope.md) · [Scoped](scope.md)
@@ -526,11 +529,13 @@ Read the task tracked by the visible skill loader. Dispatch with the Agent's sco
  * consumes it. An explicit selection of a transferred skill takes priority during discovery.
  * @param payload.scope - Live Agent that owns the skill lookup.
  * @param payload.id - Session id of that same Agent.
+ * @param payload.provider - Request the names selected from this provider and the activation limit.
  * @returns The first event offset, whether any skills are active, and the pending source if present.
+ * Only a provider query includes its selection. That selection does not establish current access.
  * Returns undefined without a matching live Agent and task-aware loader.
  * @mode bail
  */
-'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }): { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined
+'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string; provider?: string }): { start: number active: boolean from?: { id: string; start: number; providers?: readonly string[] } selection?: { names: readonly string[]; limit: number } } | undefined
 ```
 
 Types: [ScopeKey](scope.md) · [Scoped](scope.md)
@@ -550,7 +555,7 @@ Publish the visible loader's revalidated task skill history before admitting a s
  * @param payload.id - Session id of that Agent.
  * @param payload.start - First event offset of the current task.
  * @param payload.active - Complete, authorized skill activations to keep at their original sequences.
- * @param payload.verified - Providers and metadata of all authorized skills, including those due for recovery.
+ * @param payload.verified - Providers and metadata cleared to retain associated resources, including on recovery.
  * @param payload.recovery - Pending task skill instructions, empty if none are due.
  * @param payload.messages - Messages proposed for the next step.
  * @mode serial

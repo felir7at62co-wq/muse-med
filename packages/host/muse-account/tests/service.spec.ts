@@ -1,5 +1,6 @@
 import { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
+import { writeFileSync } from 'node:fs'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +19,7 @@ import { MuseConnectorError, type MuseConnectorState } from '../src/connectors.t
 import { MuseCreditError } from '../src/credit.ts'
 import { MuseAccountService, type MuseAccountServiceOptions } from '../src/service.ts'
 import { MuseAsrClient } from '../src/asr.ts'
-import { readMuseSession, writeMuseSession } from '../src/session.ts'
+import { museSessionIdentity, readMuseSession, writeMuseSession } from '../src/session.ts'
 import type { MuseAccountStatus, MuseRankFilter, MuseRankOptions } from '../src/types.ts'
 
 const contexts: Context[] = []
@@ -460,6 +461,43 @@ it('forwards the chosen transcription service and lists the services through the
     await context.fiber.dispose()
     await rm(dir, { recursive: true, force: true })
   }
+})
+
+it.each([undefined, 1000])('binds subtitle submission to the login that approved it across file open (idle %s)', async (idle) => {
+  const dir = await mkdtemp(join(tmpdir(), 'muse-asr-approval-'))
+  homes.push(dir)
+  const context = new Context(), id = randomUUID()
+  contexts.push(context)
+  const baseUrl = 'https://muse.test', sessionFile = join(dir, 'session.json'), file = join(dir, 'clip.wav')
+  const saved = { baseUrl, username: 'alice', cookie: '__Host-muse=fixture-a' }
+  await writeMuseSession(sessionFile, saved)
+  await writeFile(file, 'fixture audio')
+  const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: 'alice', verified: true })
+  const unused = async (): Promise<never> => { throw new Error('Unused account call') }
+  const sent: Headers[] = []
+  const asr = new MuseAsrClient({ baseUrl, sessionFile, requestTimeoutMs: 2000,
+    ...(idle === undefined ? {} : { uploadIdleTimeoutMs: idle }), fetcher: async (_url, init) => {
+      sent.push(new Headers(init?.headers))
+      return Response.json({ id, status: 'processing' })
+    } })
+  await context.plugin(MuseAccountService, { controller: { status, logout: status, login: unused, details: unused, usage: unused }, asr,
+    loginIdentity: async () => museSessionIdentity((await readMuseSession(sessionFile, baseUrl))!) })
+  const service = context.get('museAccount') as MuseAccountService
+  const approved = await service.loginIdentity()
+  const submit = () => service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'subtitles', undefined, 'flash', approved)
+  const pending = submit()
+  // Replace the fixture before openAsBlob() resumes, after the caller's final identity check.
+  writeFileSync(sessionFile, JSON.stringify({ baseUrl, username: 'bob', cookie: '__Host-muse=fixture-b', revision: randomUUID() }))
+  await expect(pending).rejects.toMatchObject({ code: 'sign-in-required' })
+  await writeMuseSession(sessionFile, saved)
+  await expect(submit()).rejects.toMatchObject({ code: 'sign-in-required' })
+  expect(sent).toHaveLength(0)
+  const fresh = await service.loginIdentity()
+  await expect(service.submitAudio(file, id, 'a'.repeat(64), 'zh', 'subtitles', undefined, 'flash', fresh))
+    .resolves.toMatchObject({ status: 'processing' })
+  expect(sent).toHaveLength(1)
+  expect(sent[0]?.get('cookie')).toBe(saved.cookie)
+  expect(JSON.stringify([...sent[0]!])).not.toContain(fresh)
 })
 
 it('forwards the receipt purpose through the Host service without adding transcription to Remote', async () => {

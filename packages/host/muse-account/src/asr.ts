@@ -1,7 +1,7 @@
 /** Host-only cloud transcription client using the saved MUSE account session. */
 import { openAsBlob } from 'node:fs'
 import { readMuseAccountJson } from './account-details.ts'
-import { readMuseSession } from './session.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
 
 /** Transcription use chosen by the caller; the gateway routes each use to a recognition service unless the caller names one. */
 export type MuseAsrPurpose = 'subtitles' | 'screenplay'
@@ -379,17 +379,16 @@ function readJob(job: Record<string, unknown>): MuseAsrJob {
 export class MuseAsrClient {
   constructor(private readonly options: MuseAsrOptions) {}
 
-  private async request(path: string, init: RequestInit, signal?: AbortSignal, idle?: AbortSignal): Promise<MuseAsrJob> {
-    return await this.send(path, init, readJob, signal, idle)
-  }
-
   /** One gateway request whose JSON object answer `read` turns into the result; time limits and error classes are shared by every route. */
   private async send<T>(path: string, init: RequestInit, read: (row: Record<string, unknown>) => T,
-    signal?: AbortSignal, idle?: AbortSignal): Promise<T> {
+    signal?: AbortSignal, idle?: AbortSignal, expectedLogin?: string): Promise<T> {
     signal?.throwIfAborted()
     const session = await readMuseSession(this.options.sessionFile, this.options.baseUrl)
     signal?.throwIfAborted()
-    if (session === null) throw new MuseAsrError('sign-in-required')
+    // Compare exactly the saved session whose cookie is about to be attached, including its revision.
+    if (session === null || (expectedLogin !== undefined && expectedLogin !== museSessionIdentity(session))) {
+      throw new MuseAsrError('sign-in-required')
+    }
     const query = init.method === 'GET'
     const total = this.options.requestTimeoutMs
     const ceiling = AbortSignal.timeout(query ? Math.min(this.options.queryTimeoutMs ?? total, total) : total)
@@ -436,12 +435,13 @@ export class MuseAsrClient {
    * @param signal - Caller cancellation; awaited transport/body settlement preserves its reason.
    * @param service - Recognition service to run instead of the one the purpose routes to; a gateway before the service
    *   header ignores it, so ask `services()` first. Resending the same ID with another service is refused.
+   * @param expectedLogin - Only the saved login that approved this upload may supply the request cookie.
    * @returns Account-scoped job status.
    * @throws {MuseAsrError} An upload deadline leaves acceptance unknown; query the original ID; `service_not_enabled`
    *   when the gateway has no recognition resource for the service.
    */
   async submit(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal,
-    service?: MuseAsrServiceVersion): Promise<MuseAsrJob> {
+    service?: MuseAsrServiceVersion, expectedLogin?: string): Promise<MuseAsrJob> {
     signal?.throwIfAborted()
     const audio = await openAsBlob(file)
     const headers = { origin: this.options.baseUrl, 'content-type': file.toLowerCase().endsWith('.wav') ? 'audio/wav' : 'audio/mpeg',
@@ -451,11 +451,11 @@ export class MuseAsrClient {
     const init: RequestInit & { duplex: 'half' } = { method: 'POST', headers, duplex: 'half' }
     if (this.options.uploadIdleTimeoutMs === undefined) {
       init.body = audio
-      return await this.request('/api/asr/jobs', init, signal)
+      return await this.send('/api/asr/jobs', init, readJob, signal, undefined, expectedLogin)
     }
     await using upload = watchUpload(audio, this.options.uploadIdleTimeoutMs)
     init.body = upload.body
-    return await this.request('/api/asr/jobs', init, signal, upload.signal)
+    return await this.send('/api/asr/jobs', init, readJob, signal, upload.signal, expectedLogin)
   }
 
   /**
@@ -466,7 +466,7 @@ export class MuseAsrClient {
    * @throws {MuseAsrError} A query deadline leaves the last known receipt intact.
    */
   async get(id: string, signal?: AbortSignal): Promise<MuseAsrJob> {
-    return await this.request(`/api/asr/jobs/${encodeURIComponent(id)}`, { method: 'GET' }, signal)
+    return await this.send(`/api/asr/jobs/${encodeURIComponent(id)}`, { method: 'GET' }, readJob, signal)
   }
 
   /**

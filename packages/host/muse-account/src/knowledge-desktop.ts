@@ -27,7 +27,14 @@ const searchAnswer = z.object({
   sources: z.array(z.object({ unavailable: z.boolean() })),
 })
 
-type Boundary = { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } }
+type ReferenceAccess = { start: number; verified: Set<string>; incoming: Set<string> }
+type Boundary = {
+  start: number
+  active: boolean
+  from?: { id: string; start: number; providers?: readonly string[] }
+  companyMethods?: readonly string[]
+  access?: ReferenceAccess
+}
 
 // Use only the canonical source/path encoding published by the console. Page access still requires a server lookup.
 function methodPath(page: string): string | undefined {
@@ -80,11 +87,11 @@ export interface CompanyReader {
 /** Company resources returned by the current user's authorized reads. */
 export type CompanyLink = z.infer<typeof link>
 type Progress = { next: number; hash: Hash; total: number; digest: string }
-type Resource = { link: CompanyLink; release: string | undefined; progress?: Progress }
+type Resource = { link: CompanyLink; release: string | undefined; progress?: Progress; roots: Map<string, string> }
 type References = { reader: CompanyReader; docs: Map<string, Resource> }
 type CheckedReference = {
   answer: { version: 2; do: 'knowledge.read'; result: Record<string, unknown> }
-  attachment?: { kind: 'company-skill-attachment'; release: string; taskStart: number }
+  attachment?: { kind: 'company-skill-attachment'; release: string; taskStart: number; roots?: string[] }
 }
 
 /**
@@ -95,9 +102,29 @@ type CheckedReference = {
  */
 export function desktopKnowledge(ctx: Context, client: MuseConsoleClient): DesktopKnowledge {
   client.protectDesktopMethods(page => methodPath(page) !== undefined)
-  const bridge = new DesktopKnowledge(client, agent => ctx.bail(agentCarrier(agent),
-    'skills/task-boundary', { scope: agent, id: agent.id }) ?? { start: 0, active: false })
-  ctx.on('muse-account/session-changed', () => { bridge.clear() })
+  // A remembered id must never become the first read of a task whose binding disappeared.
+  // Use the same verification that decides whether attachment text stays in the next request.
+  let admitted = new WeakMap<object, ReferenceAccess>()
+  const provider = 'company-knowledge'
+  const roots = z.array(sha)
+  ctx.on('skills/task-history', ({ scope, start, verified, messages }) => {
+    const proofs = verified.flatMap(skill => skill.provider === provider ? roots.safeParse(skill.metadata?.knowledgeRoots).data ?? [] : [])
+    // A fresh direct selection replaces its previous activation before the history check.
+    const incoming = new Set(messages.flatMap(({ source }) =>
+      source.kind === 'skill-invocation' && source.taskProvider === provider ? [source.name] : []))
+    admitted.set(scope, { start, verified: new Set(proofs), incoming })
+  })
+  const bridge = new DesktopKnowledge(client, (agent) => {
+    const task = ctx.bail(agentCarrier(agent), 'skills/task-boundary', { scope: agent, id: agent.id, provider })
+    if (!task) return { start: 0, active: false }
+    const access = admitted.get(agent)
+    return { ...task, ...task.selection ? { companyMethods: task.selection.names } : {},
+      ...access?.start === task.start ? { access } : {} }
+  })
+  ctx.on('muse-account/session-changed', () => {
+    admitted = new WeakMap()
+    bridge.clear()
+  })
   return bridge
 }
 
@@ -186,17 +213,33 @@ export class DesktopKnowledge {
    * @param reader - Login which authorized these references.
    * @param links - Links verified by the console.
    * @param release - Release of the method containing these links.
+   * @param parent - Verified method name, or its original link proofs for a nested page.
+   * @returns Digests of the verified direct links that can retain attachment history.
    */
-  remember(agent: Agent | undefined, reader: CompanyReader, links: readonly CompanyLink[], release?: string): void {
-    if (!agent || !reader.mcp || !links.length) return
+  remember(
+    agent: Agent | undefined, reader: CompanyReader, links: readonly CompanyLink[], release?: string,
+    parent?: string | ReadonlyMap<string, string>,
+  ): string[] {
+    if (!agent || !reader.mcp || !links.length) return []
     const previous = this.references.get(agent)
     const docs = previous && previous.reader.account.sameLogin(reader.account) && previous.reader.task === reader.task
       ? previous.docs : new Map<string, Resource>()
+    const direct: string[] = []
     for (const child of links) {
-      const existing = docs.get(child.id)
-      if (!existing || existing.link.sha256 !== child.sha256 || existing.release !== release) docs.set(child.id, { link: child, release })
+      let resource = docs.get(child.id)
+      if (!resource || resource.link.sha256 !== child.sha256 || resource.release !== release) {
+        resource = { link: child, release, roots: new Map() }
+        docs.set(child.id, resource)
+      }
+      // Keep every verified parent of a shared page. A name or a path alone cannot authorize it.
+      if (typeof parent === 'string') {
+        const proof = digest(JSON.stringify([release, child.id, child.sha256]))
+        resource.roots.set(parent, proof)
+        direct.push(proof)
+      } else if (parent) for (const [name, proof] of parent) resource.roots.set(name, proof)
     }
     this.references.set(agent, { reader, docs })
+    return direct
   }
 
   // A nested attachment may survive in the conversation after its in-memory locator has gone.
@@ -218,7 +261,7 @@ export class DesktopKnowledge {
       const page = result.docs.find(entry => entry.id === id)
       if (page) {
         if (page.path !== path || page.source !== methods || !page.sha256) throw new MuseConsoleError('invalid-response')
-        return { link: { id, path, target: path, source: methods, sha256: page.sha256 }, release: result.skillRelease }
+        return { link: { id, path, target: path, source: methods, sha256: page.sha256 }, release: result.skillRelease, roots: new Map() }
       }
       if (result.docsNext === null) break
       if (!result.docsSha256 || result.docsNext <= offset) throw new MuseConsoleError('invalid-response')
@@ -246,6 +289,14 @@ export class DesktopKnowledge {
     const known = this.references.get(agent)
     let resource = known?.docs.get(page)
     if (!resource && path === undefined) return undefined
+    const { companyMethods, access } = this.boundary(agent)
+    const roots = resource?.roots
+    if (companyMethods && !companyMethods.some((name) => {
+      const proof = roots?.get(name)
+      return proof && (access?.verified.has(proof) || access?.incoming.has(name))
+    })) {
+      throw new MuseConsoleError('conflict', 'knowledge_task_document')
+    }
     const context = this.taskOf(agent)
     const reader = await this.open(agent, signal)
     if (resource && known && (!known.reader.account.sameLogin(reader.account) || reader.task !== known.reader.task
@@ -276,7 +327,7 @@ export class DesktopKnowledge {
     if (doc.more === null && hash.digest('hex') !== doc.bodySha256) {
       throw new MuseConsoleError('invalid-response', 'knowledge_integrity')
     }
-    this.remember(agent, reader, [resource.link, ...doc.linkedDocs], resource.release)
+    this.remember(agent, reader, [resource.link, ...doc.linkedDocs], resource.release, roots)
     const saved = this.references.get(agent)?.docs.get(page)
     if (saved) {
       if (doc.more === null) delete saved.progress
@@ -287,7 +338,8 @@ export class DesktopKnowledge {
     // exact task, after the endpoint, edition, cursor, bytes and declared links have all been checked.
     if (doc.source === methods && doc.taskBound === true && doc.skillRelease && reader.task
       && path !== undefined && /^methods\/[^/]+\/references\/[^/]+\.md$/u.test(path)) {
-      return { answer, attachment: { kind: 'company-skill-attachment', release: doc.skillRelease, taskStart: this.boundary(agent).start } }
+      return { answer, attachment: { kind: 'company-skill-attachment', release: doc.skillRelease, taskStart: this.boundary(agent).start,
+        ...roots?.size ? { roots: [...new Set(roots.values())] } : {} } }
     }
     return { answer }
   }

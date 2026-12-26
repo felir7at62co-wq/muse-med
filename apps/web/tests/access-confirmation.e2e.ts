@@ -88,6 +88,8 @@ describe('web e2e: experimental Auto and Full access confirmation', () => {
     const currentSnapshot = await captureStableAria(page, '[role="menu"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(CURRENT_SESSION_PICKER_EXPECTED, currentSnapshot, MODE)
 
+    // The Muse opening animation starts at 98.9% scale. Measure the settled menu.
+    await currentMenu.evaluate(async (node) => { await Promise.all(node.getAnimations().map(animation => animation.finished)) })
     const currentTriggerBox = await access.boundingBox()
     const currentMenuBox = await currentMenu.boundingBox()
     expect(currentTriggerBox).not.toBeNull()
@@ -130,13 +132,16 @@ describe('web e2e: experimental Auto and Full access confirmation', () => {
     await compareOrRefreshGolden(SLASH_PICKER_EXPECTED, slashSnapshot, MODE)
 
     const slashPickerBox = await slashPicker.boundingBox()
-    const composerBox = await page.locator('[data-composer-card]').first().boundingBox()
+    // The absolute popup aligns to the card's padding box inside the Muse border.
+    const composerBox = await page.locator('[data-composer-card]').first().evaluate((card) => {
+      const rect = card.getBoundingClientRect()
+      return { width: card.clientWidth, x: rect.left + card.clientLeft, y: rect.top + card.clientTop }
+    })
     expect(slashPickerBox).not.toBeNull()
-    expect(composerBox).not.toBeNull()
     expect(slashPickerBox!.width).toBeGreaterThanOrEqual(220)
-    expect(slashPickerBox!.width).toBeCloseTo(composerBox!.width)
-    expect(slashPickerBox!.x).toBeCloseTo(composerBox!.x)
-    expect(Math.abs(composerBox!.y - slashPickerBox!.y - slashPickerBox!.height - 4)).toBeLessThan(1)
+    expect(slashPickerBox!.width).toBeCloseTo(composerBox.width)
+    expect(slashPickerBox!.x).toBeCloseTo(composerBox.x)
+    expect(Math.abs(composerBox.y - slashPickerBox!.y - slashPickerBox!.height - 4)).toBeLessThan(1)
 
     await slashPicker.getByRole('option', { name: '自动审查 EXP' }).click()
     const slashDialog = page.getByRole('dialog', { name: '确认启用自动审查（实验）？' })
@@ -203,17 +208,20 @@ describe('web e2e: experimental Auto and Full access confirmation', () => {
     expect(tripwire.pageErrors).toEqual([])
   }, 60_000)
 
-  it('keeps all permission names readable with a collapsed narrow trigger', async () => {
+  it('keeps high-impact permissions visible and all menu names readable in a narrow composer', async () => {
     await page.setViewportSize({ width: 420, height: 1000 })
     const access = page.locator('button[aria-label^="访问模式"]').first()
     const composer = page.locator('[data-composer-card]').first()
     await expect.poll(async () => (await composer.boundingBox())!.width).toBeLessThanOrEqual(460)
-    await expect.poll(async () => (await access.boundingBox())!.width).toBeLessThan(60)
+    // The active risk mode remains visible without reopening the menu.
+    await access.getByText('完全权限', { exact: true }).waitFor()
+    expect(await access.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true)
 
     await access.click()
     const menu = page.getByRole('menu')
     await menu.waitFor()
     await captureAutoReviewState(page, 'experimental-narrow-menu')
+    await menu.evaluate(async (node) => { await Promise.all(node.getAnimations().map(animation => animation.finished)) })
     const menuBox = (await menu.boundingBox())!
     expect(menuBox.width).toBeGreaterThanOrEqual(144)
     expect(menuBox.width).toBeLessThanOrEqual(360)
@@ -228,9 +236,13 @@ describe('web e2e: experimental Auto and Full access confirmation', () => {
     await writeComposerDraft(page, input, '/permission auto')
     await input.press('Enter')
     await expect.poll(() => access.getAttribute('aria-label')).toBe('访问模式，当前：自动审查')
-    expect(await access.getByText('自动审查', { exact: true }).isVisible()).toBe(false)
+    expect(await access.getByText('自动审查', { exact: true }).isVisible()).toBe(true)
     expect(await access.getByText('EXP', { exact: true }).count()).toBe(0)
-    expect(await access.getAttribute('title')).toBe('无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。')
+    const autoDescription = '无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。'
+    expect(await access.getAttribute('aria-description')).toBe(autoDescription)
+    await access.hover()
+    await page.getByRole('tooltip').filter({ hasText: autoDescription }).waitFor()
+    await page.mouse.move(0, 0)
     await writeComposerDraft(page, input, '/permission')
     await input.press('Escape')
     await input.press('Enter')

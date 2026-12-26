@@ -146,8 +146,8 @@ it('keeps the automation page on screen with its text fields at the touch step',
       await detail.getByRole('button', { name: '放弃', exact: true }).click()
       await phonePanel.getByRole('button', { name: '关闭详情', exact: true }).click()
       await phonePanel.getByRole('button', { name: '选择创建方式', exact: true }).click()
-      await phonePage.getByRole('menuitem', { name: '手动创建', exact: true }).click()
-      const creation = phonePanel.getByRole('complementary', { name: '手动创建', exact: true })
+      await phonePage.getByRole('menuitem', { name: '手动填写', exact: true }).click()
+      const creation = phonePanel.getByRole('complementary', { name: '手动填写', exact: true })
       await creation.waitFor()
       await expectEditorAlignment(creation.getByRole('textbox', { name: '自动化任务名称', exact: true }))
       await expect.poll(() => viewFacts(phonePage)).toEqual({
@@ -211,11 +211,11 @@ it('keeps the automation page on screen with its text fields at the touch step',
 
 it.each([
   { locale: 'en-US', tasks: 'Automation tasks', sidebar: 'Collapse sidebar', openSidebar: 'Open sidebar', close: 'Close details',
-    methods: 'Choose a creation method', manual: 'Create manually', title: 'Automation task name', discard: 'Discard',
+    methods: 'Choose a creation method', manual: 'Fill in manually', title: 'Automation task name', discard: 'Discard',
     instruction: 'Automation task instruction', create: 'Create',
     repeat: /^Repeat /, frequencies: ['Every month', 'Weekly', 'Once'] },
   { locale: 'zh-CN', tasks: '自动化任务', sidebar: '收起侧边栏', openSidebar: '打开侧边栏', close: '关闭详情',
-    methods: '选择创建方式', manual: '手动创建', title: '自动化任务名称', discard: '放弃',
+    methods: '选择创建方式', manual: '手动填写', title: '自动化任务名称', discard: '放弃',
     instruction: '自动化任务内容', create: '创建',
     repeat: /^重复 /, frequencies: ['每月', '每周', '仅一次'] },
   { locale: 'fr-FR', tasks: "Tâches d'automatisation", sidebar: 'Réduire la barre latérale', openSidebar: 'Ouvrir la barre latérale', close: 'Fermer les détails',
@@ -263,8 +263,8 @@ it.each([
         await title.focus()
         await page.setViewportSize({ width, height: 844 })
         expect(await title.evaluate(node => document.activeElement === node)).toBe(true)
-        // Entering the shell's narrow range publishes the reopen action after its resize observer runs.
-        if (width === 900) { await page.getByRole('button', { name: copy.openSidebar, exact: true }).click(); await title.focus() }
+        // The Muse sidebar enters its narrow range below 820px. Reopen it to keep the editor squeezed.
+        if (width === 800) { await page.getByRole('button', { name: copy.openSidebar, exact: true }).click(); await title.focus() }
         await page.getByRole('button', { name: copy.sidebar, exact: true }).waitFor()
         expect(await panel.getByRole('button', { name: PHONE_TASK_TITLE, exact: true }).isVisible()).toBe(true)
         for (const frequency of copy.frequencies) {

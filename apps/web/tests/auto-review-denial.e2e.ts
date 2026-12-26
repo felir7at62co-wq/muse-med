@@ -11,7 +11,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { expandOwningTurnProcess, newEnglishPage, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
+import { checkTrajectoryMenu, expandOwningTurnProcess, newEnglishPage, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
 
 import { AUTO_REVIEW_FIXTURE, captureAutoReviewState } from './auto-review-fixture.ts'
 
@@ -51,7 +51,7 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review denial', () => {
     })
     expect(result?.data).not.toHaveProperty('callId')
 
-    scaffold = await launchWebScaffold(AUTO_REVIEW_FIXTURE)
+    scaffold = await launchWebScaffold({ ...AUTO_REVIEW_FIXTURE, developerTools: true })
     await seedSession(scaffold, fixture, SEED_ID, undefined, { createdAt: WEB_FIXTURE_TIME })
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -97,6 +97,7 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review denial', () => {
     await captureAutoReviewState(page, 'deny-collapsed')
     const collapsed = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(SEED_ID).join('{{seededId}}')
+    await checkTrajectoryMenu(page, 'inactive')
 
     await row.click()
     await expect.poll(() => row.getAttribute('aria-expanded')).toBe('true')
@@ -113,8 +114,8 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review denial', () => {
     await captureAutoReviewState(page, 'deny-expanded')
     const expanded = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(SEED_ID).join('{{seededId}}')
+    await checkTrajectoryMenu(page, 'select')
 
-    await page.getByRole('tab', { name: 'Trajectory', exact: true }).click()
     const ledger = page.locator('[data-trajectory-scroll]')
     await ledger.locator('table[data-scroll-ready="true"]').waitFor({ timeout: 15_000 })
     const nativeRecord = ledger.locator('tr[data-kind="tool"]').filter({ hasText: 'mystery' })
@@ -132,6 +133,7 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review denial', () => {
     await captureAutoReviewState(page, 'deny-trajectory')
     const trajectory = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(SEED_ID).join('{{seededId}}')
+    await checkTrajectoryMenu(page, 'active')
     await compareOrRefreshGolden(UI_EXPECTED,
       `## Collapsed\n\n${collapsed.trim()}\n\n## Expanded\n\n${expanded.trim()}\n\n## Trajectory\n\n${trajectory.trim()}`, MODE)
     expect(tripwire.pageErrors).toEqual([])

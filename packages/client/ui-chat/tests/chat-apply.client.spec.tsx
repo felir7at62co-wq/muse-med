@@ -272,21 +272,32 @@ describe('Chat apply wiring', () => {
     }
   })
 
-  it('shares the accepted performance preference with settings, composer, and turn tails', async () => {
+  it.each([
+    [undefined, 'detailed', 'compact'],
+    ['dsh', 'detailed', 'compact'],
+    ['muse-med', 'compact', 'detailed'],
+  ] as const)('shares the performance preference on %s across settings, composer and turn tails', async (productName, initial, selected) => {
+    if (productName !== undefined) {
+      vi.stubGlobal('dshDesktop', { productName })
+      onTestFinished(() => { vi.unstubAllGlobals() })
+    }
     const b = await bench()
     const row = b.runtime.slots.entries('settings.general.item').find(entry => entry.options.id === 'performance-usage')!
-    const face = (row.inject as unknown as () => PerformanceUsageRowInjected)()
-    expect(face.hooks.performanceUsage.getSnapshot()).toBe('detailed')
-    face.setPerformanceUsage('compact')
-    expect(b.chatSettings.set).toHaveBeenCalledWith('performanceUsage', 'compact')
-    b.chatSettings.publish({ value: { linkOpening: 'sidebar', transcriptView: 'compact', performanceUsage: 'compact' } })
-    expect(face.hooks.performanceUsage.getSnapshot()).toBe('compact')
+    const { hooks, setPerformanceUsage } = row.inject!() as Partial<PerformanceUsageRowInjected>
+    if (!hooks || !setPerformanceUsage) throw new Error('missing performance preference binding')
+    const preference = hooks.performanceUsage
+    expect(preference.getSnapshot()).toBe(initial)
+    expect(b.chatSettings.set).not.toHaveBeenCalled()
+    setPerformanceUsage(selected)
+    expect(b.chatSettings.set).toHaveBeenCalledWith('performanceUsage', selected)
+    b.chatSettings.publish({ value: { linkOpening: 'sidebar', transcriptView: 'compact', performanceUsage: selected } })
+    expect(preference.getSnapshot()).toBe(selected)
     for (const entry of [
       ...b.runtime.slots.entries('conversation.composer.dock'),
       b.runtime.slots.entries('conversation.chat.node').find(entry => entry.options.key === 'turn-tail')!,
     ]) {
       const injected = (entry.inject as () => Pick<PerformanceUsageRowInjected, 'hooks'>)()
-      expect(injected.hooks.performanceUsage).toBe(face.hooks.performanceUsage)
+      expect(injected.hooks.performanceUsage).toBe(preference)
     }
     await b.runtime.dispose()
   })

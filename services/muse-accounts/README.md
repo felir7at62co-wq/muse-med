@@ -306,8 +306,12 @@ The six `data.read` tools require separately requested and approved `data.read`;
 | `data_station_adx_themes` | Distinct works, coverage and heat by day and original unit. `windowDays` is 7 or 30, `endDate` defaults to today in Beijing. Set `direction` to `hit` to filter by direction. `page` starts at 1 and `limit` defaults to 5 (up to 10). |
 | `data_station_adx_theme_works` | Pass a returned `topicId` and the same dates and pagination to read source IDs, original heat, ranks and tags for matching works. |
 | `data_station_shortdramas` | The 短剧创作者中心 snapshot of one `board`, with `offset` and `limit` (at most 25); `date` reads a stored Beijing day, and each work carries `previousRank` on `previousPeriod`. |
-| `company_knowledge_search` | Search company-wide documents. Use `skills:true` for methods, summaries and versions. Continue with the original filters, `doc_from` from `docsNext` and `expected_docs_sha256` from `docsSha256`. |
-| `company_knowledge_read` | Read a selected `page`. For a method pass `expected_skill` and `expected_sha256`. Continue at `from` from `more`, keeping the same digest. On `knowledge_changed` discard partial results and search again. |
+| `company_knowledge_search` | Search company-wide documents. Use `skills:true` for methods, summaries and versions. For a versioned task, supply a stable `task_ref`. Keep the filters when paging. Set `doc_from` to `docsNext` and `expected_docs_sha256` to `docsSha256`. |
+| `company_knowledge_read` | Set `page` to the selected entry’s `id` and `expected_sha256` to its `sha256`. For a method, also set `expected_skill` to its `skill`. Keep those fields and pass `more` as `from` until `more` is null. On `knowledge_changed`, discard partial results and search again. |
+
+For `company-methods`, keep the same `task_ref` across sessions. Pass the catalog’s `skillRelease` as `expected_release` on reads and subsequent searches. Check for `taskBound:true` after the first read. If the original release is unavailable, pause work that depends on it.
+
+Read only the attachments you need. Choose an entry from the current segment’s `linkedDocs` using the text or the optional `referenceHints`. A hint’s `index` is the entry’s zero-based position in that list. Use the entry’s own `id` and `sha256` and omit `expected_skill`. No local file path is needed.
 
 A refusal inside a tool is a result with `isError: true` and `structuredContent: {code, reason}`; an unknown tool is JSON-RPC `-32602`. Each connection may make 120 tool calls a minute (`rate_limited`), a request body is at most 256 KiB, and a failure logs `[muse-mcp]` with a code only. The tools cannot submit generation jobs, spend money or edit documents.
 

@@ -1416,12 +1416,15 @@ describe('web e2e: shipped right Sidebar', () => {
         // as a layout defect that is not there.
         expect(await width(column)).toBeGreaterThan(300)
         await expect.poll(async () => await tabTitles(column)).toEqual(['文件', '开始'])
-        await expect.poll(async () => await guide.locator('[data-sidebar-right-guide-entry="files"]').innerText())
-          .toBe('工作区文件\n浏览会话工作区的文件\n⌥\n⌘\nP')
         const fileEntry = guide.locator('[data-sidebar-right-guide-entry="files"]')
+        await expect.poll(() => fileEntry.innerText()).toBe('浏览当前文件\n⌥\n⌘\nP')
+        expect(await fileEntry.getAttribute('aria-description')).toBe('浏览会话工作区的文件')
+        await zhPage.keyboard.press('Tab')
+        await fileEntry.focus()
+        await zhPage.getByRole('tooltip').filter({ hasText: '浏览会话工作区的文件' }).waitFor()
         const terminalEntry = guide.locator('[data-sidebar-right-guide-entry="terminal"]')
         for (const entry of [fileEntry, terminalEntry]) {
-          expect(await entry.evaluate(node => getComputedStyle(node).borderRadius)).toBe('20px')
+          expect(await entry.evaluate(node => getComputedStyle(node).borderRadius)).toBe('13px')
         }
         expect(await terminalEntry.evaluate(node => getComputedStyle(node).overflow)).toBe('hidden')
         const terminalActions = terminalEntry.getByRole('button')

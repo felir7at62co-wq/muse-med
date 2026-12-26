@@ -1,2 +1,2 @@
-- button "Choose workspace": workspace
+- button "Choose workspace, currently workspace": work space
 - button "Standard mode"

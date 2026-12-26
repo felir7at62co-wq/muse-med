@@ -6,9 +6,9 @@ import { launchWebScaffold, watchConsole } from './scaffold.ts'
 import { writeComposerDraft } from './support.ts'
 
 it.each([
-  { locale: 'en', panel: 'Automation tasks', create: 'New', menu: 'Choose a creation method', chat: 'Create in a session',
+  { locale: 'en', panel: 'Automation tasks', menu: 'Choose a creation method', chat: 'Create in a session',
     prompt: 'Please create an automation task based on the requirements.' },
-  { locale: 'zh', panel: '自动化任务', create: '新建', menu: '选择创建方式', chat: '在会话中创建',
+  { locale: 'zh', panel: '自动化任务', menu: '选择创建方式', chat: '在会话中创建',
     prompt: '请根据需求创建一个自动化任务。' },
 ])('prefills an unsent Schedule creation draft in $locale through both conversation entries', async (copy) => {
   const scaffold = await launchWebScaffold({ firstUse: true })
@@ -29,7 +29,7 @@ it.each([
       await writeComposerDraft(page, input, draft)
       await page.getByRole('button', { name: copy.panel, exact: true }).click()
       const manager = page.getByTestId('task-manager-page')
-      if (entry === 'primary') await manager.getByRole('button', { name: copy.create, exact: true }).click()
+      if (entry === 'primary') await manager.getByRole('button', { name: copy.chat, exact: true }).click()
       else {
         await manager.getByRole('button', { name: copy.menu, exact: true }).click()
         await page.getByRole('menuitem', { name: copy.chat, exact: true }).click()
@@ -168,13 +168,28 @@ it('creates from a paused empty state, selects the task, and saves an inline edi
       { height: '32px', topLeft: '16px', bottomLeft: '16px', topRight: '0px', bottomRight: '0px' },
       { height: '32px', topLeft: '0px', bottomLeft: '0px', topRight: '16px', bottomRight: '16px' },
     ])
-    await manager.getByRole('button', { name: '已暂停', exact: true }).click()
-    await manager.getByRole('heading', { name: '没有已暂停的自动化任务', exact: true }).waitFor()
+    const paused = manager.getByRole('button', { name: '已暂停', exact: true })
+    await paused.click()
+    const empty = manager.getByRole('heading', { name: '还没有自动化任务', exact: true })
+    await empty.waitFor()
+    expect(await paused.getAttribute('aria-pressed')).toBe('true')
+    const search = manager.getByRole('searchbox', { name: '搜索任务', exact: true })
+    await search.fill('无匹配项')
+    await manager.getByRole('heading', { name: '没有匹配的自动化任务', exact: true }).waitFor()
+    expect(await manager.getByRole('button', { name: '手动填写', exact: true }).count()).toBe(0)
+    await manager.getByRole('button', { name: '清空筛选', exact: true }).click()
+    await empty.waitFor()
+    expect(await search.inputValue()).toBe('')
+    const all = manager.getByRole('button', { name: '全部', exact: true })
+    expect(await all.getAttribute('aria-pressed')).toBe('true')
+    expect(await all.evaluate(element => element === document.activeElement)).toBe(true)
+    expect(await scaffold.ctx.schedule.catalog()).toEqual([])
+    await paused.click()
     await manager.getByRole('button', { name: '选择创建方式', exact: true }).click()
-    await page.getByRole('menuitem', { name: '手动创建', exact: true }).waitFor()
+    await page.getByRole('menuitem', { name: '手动填写', exact: true }).waitFor()
     await page.keyboard.press('Escape')
-    await manager.getByRole('button', { name: '新建自动化任务', exact: true }).click()
-    const dialog = manager.getByRole('complementary', { name: '手动创建', exact: true })
+    await manager.getByRole('button', { name: '手动填写', exact: true }).click()
+    const dialog = manager.getByRole('complementary', { name: '手动填写', exact: true })
     await dialog.getByRole('textbox', { name: '自动化任务名称', exact: true }).fill('AI 新闻简报')
     expect(await dialog.getByRole('status').count()).toBe(0)
     expect(await dialog.getByRole('textbox', { name: '自动化任务名称', exact: true }).getAttribute('aria-required')).toBe('true')
@@ -203,8 +218,16 @@ it('creates from a paused empty state, selects the task, and saves an inline edi
     const detail = manager.getByRole('complementary', { name: '任务详情', exact: true })
     await detail.getByRole('heading', { name: 'AI 新闻简报', exact: true }).waitFor()
     expect(await manager.getByRole('button', { name: '全部', exact: true }).getAttribute('aria-pressed')).toBe('true')
-    expect(await manager.getByRole('list', { name: '任务列表', exact: true }).getByRole('button', { name: 'AI 新闻简报', exact: true }).count()).toBe(1)
+    const taskRow = manager.getByRole('list', { name: '任务列表', exact: true }).getByRole('button', { name: 'AI 新闻简报', exact: true })
+    expect(await taskRow.count()).toBe(1)
     await detail.getByText('待创建', { exact: true }).waitFor()
+    // Once a record exists, an empty status tab should recover the existing task.
+    await paused.click()
+    await manager.getByRole('heading', { name: '没有已暂停的自动化任务', exact: true }).waitFor()
+    await manager.getByRole('button', { name: '清空筛选', exact: true }).click()
+    expect(await all.getAttribute('aria-pressed')).toBe('true')
+    expect(await taskRow.count()).toBe(1)
+    expect(await scaffold.ctx.schedule.catalog()).toHaveLength(1)
     const task = (await scaffold.ctx.schedule.catalog()).find(task => task.title === 'AI 新闻简报')
     if (task === undefined || task.target.kind !== 'new_once') throw new Error('manual task was not created with the reusable target')
     expect(task.target.create.cwd).toBe(defaultPath)
@@ -263,7 +286,7 @@ it('creates from a paused empty state, selects the task, and saves an inline edi
     expect(await scaffold.ctx.schedule.view({ id: task.id })).toMatchObject({ title: '本地简报草稿', prompt: '来自其他窗口的新指令' })
     expect(await detail.evaluate(element => element === document.activeElement)).toBe(true)
     await manager.getByRole('button', { name: '选择创建方式', exact: true }).click()
-    await page.getByRole('menuitem', { name: '手动创建', exact: true }).click()
+    await page.getByRole('menuitem', { name: '手动填写', exact: true }).click()
     await dialog.getByRole('textbox', { name: '自动化任务名称', exact: true }).fill('检查最新进展')
     await dialog.getByRole('textbox', { name: '自动化任务内容', exact: true }).fill('汇总最近的更新')
     await dialog.getByRole('button', { name: /^重复 / }).click()
@@ -304,8 +327,8 @@ it('creates and edits Custom Cron through the built UI while retaining its expli
     await page.getByRole('button', { name: '自动化任务', exact: true }).click()
     const manager = page.getByTestId('task-manager-page')
     await manager.getByRole('button', { name: '选择创建方式', exact: true }).click()
-    await page.getByRole('menuitem', { name: '手动创建', exact: true }).click()
-    const dialog = manager.getByRole('complementary', { name: '手动创建', exact: true })
+    await page.getByRole('menuitem', { name: '手动填写', exact: true }).click()
+    const dialog = manager.getByRole('complementary', { name: '手动填写', exact: true })
     await dialog.getByRole('textbox', { name: '自动化任务名称', exact: true }).fill('Cron deployment check')
     await dialog.getByRole('textbox', { name: '自动化任务内容', exact: true }).fill('Check the deployment status.')
     await dialog.getByRole('button', { name: /^重复 / }).click()

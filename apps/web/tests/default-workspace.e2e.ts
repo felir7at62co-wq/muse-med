@@ -34,9 +34,8 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         await page.goto(scaffold.authenticatedUrl)
         const input = page.locator('[data-composer-input][contenteditable="true"]').first()
         await input.waitFor()
-        // Language-neutral on disk, localized in the hero chip. The chip's
-        // aria-label is its fixed call to action, so the label is its text.
-        await page.getByRole('button', { name: 'Choose workspace', exact: true })
+        // The visible chip and the accessible action both name the localized default.
+        await page.getByRole('button', { name: 'Choose workspace, currently Default workspace', exact: true })
           .getByText('Default workspace', { exact: true }).waitFor()
         expect(scaffold.ctx.workspaceRegistry.list()).toHaveLength(1)
         const initialSession = scaffold.ctx.sessions.list()[0]!
@@ -81,7 +80,7 @@ describe.skipIf(MODE === 'record')('web e2e: default Workspace', () => {
         isMobile: true, hasTouch: true,
       })
       await page.goto(scaffold.authenticatedUrl)
-      const trigger = page.getByRole('button', { name: 'Choose workspace', exact: true })
+      const trigger = page.getByRole('button', { name: 'Choose workspace, currently Default workspace', exact: true })
       await trigger.getByText('Default workspace', { exact: true }).waitFor()
       await trigger.tap()
       const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitem', { name: 'Default workspace', exact: true }) })

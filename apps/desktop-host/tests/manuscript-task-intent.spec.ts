@@ -181,6 +181,49 @@ it('recognizes repair as writing without relying on a negated code example', () 
   expect(manuscriptDeliveryIntent('只讲解怎么修复剧本。').file).toBe(false)
 })
 
+it.each([
+  '写个 Python 函数，把剧本保存为 JSON 文件，只贴代码',
+  '把剧本转成 Markdown 文件的示例，仅给我代码',
+  '请帮我编写一段 JavaScript 程序，把短剧台词保存到文件。',
+  'Write a Rust function to save a screenplay and export a Word file.',
+  'Write a Python script to convert the screenplay and save a Markdown file.',
+  '继续，先别交稿，只解释上次的结果',
+  '继续，只想解释上一个问题',
+  '继续，说明如何重写剧本并导出 Word。',
+  'Continue, just explain the last edit to the screenplay.',
+])('treats code and explanations as conversation, without promising a file: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing: false, file: false, pause: true })
+  expect(manuscriptRevisionIntent(text)).toBe(false)
+})
+
+it.each([
+  '继续，别导出 Word',
+  '继续，取消导出',
+  '继续，这次只在会话里给我看',
+  '继续，不要再给我文件',
+  'Continue, no files please.',
+  'Continue, but do not give me a Word file.',
+])('lets a new instruction withdraw a prior file request: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ continuation: true, file: false, pause: true })
+})
+
+it.each([
+  '按认可稿重写四集短剧，直接用 Python 生成 Word 并交付，保持剧情衔接。',
+  '重写剧本，导出 Word 文件，不要只贴代码。',
+  '写个程序员回乡的短剧剧本，导出 Word。',
+  'Write a script for a short drama and export a Word file.',
+  '解释剧本的问题，然后直接重写并交付 Word。',
+  '重写剧本，别导出 Word，改为提供 Markdown 文件。',
+  '把小说改写成剧本，导出 Word，先别交到剧本库。',
+])('preserves actual writing and local file requests: %s', (text) => {
+  expect(manuscriptDeliveryIntent(text)).toMatchObject({ writing: true, file: true, pause: false })
+})
+
+it('does not adopt a dialogue line as an instruction about the delivery', () => {
+  expect(manuscriptDeliveryIntent('精修第 3 集剧本\n第 3 集\n3-1 车上 日 内\n甲：给我文件。'))
+    .toMatchObject({ writing: true, singleEpisode: true, file: false })
+})
+
 it('keeps the repeated-action modifier in a negated bare edit', () => {
   const text = '别再改剧本，只导出Word。'
   expect(manuscriptRevisionIntent(text)).toBe(false)

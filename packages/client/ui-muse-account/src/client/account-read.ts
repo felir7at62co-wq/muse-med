@@ -1,6 +1,6 @@
 /** One authenticated account read per query that stops waiting after a set time. */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { MuseAccountDetailsRequest } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountOutcome } from './MuseAccountSection.tsx'
 
@@ -34,32 +34,34 @@ export interface AccountRead<T, Q> {
  */
 export function useAccountRead<T, P extends Period>(read: (request: MuseAccountDetailsRequest) => Promise<MuseAccountOutcome<T>>,
   query: AccountQuery<P>, timeoutMs: number, onInvalidSession: () => void): AccountRead<T, AccountQuery<P>> {
-  const [result, setResult] = useState<{ value: T; query: AccountQuery<P> }>()
-  const [busy, setBusy] = useState(true)
-  const [failed, setFailed] = useState(false)
+  const request = useMemo(() => ({ read, query, timeoutMs, onInvalidSession }), [read, query, timeoutMs, onInvalidSession])
+  const [settled, setSettled] = useState<{
+    request: typeof request
+    result: AccountRead<T, AccountQuery<P>>['result']
+    failed: boolean
+  }>()
 
   useEffect(() => {
     let closed = false
-    setBusy(true)
-    setFailed(false)
+    const fail = (): void => {
+      setSettled(previous => ({ request, failed: true, result: previous?.result }))
+    }
     const timer = setTimeout(() => {
       closed = true
-      setFailed(true)
-      setBusy(false)
-    }, timeoutMs)
-    void read({ period: query.period, offset: query.offset, limit: 50,
+      fail()
+    }, request.timeoutMs)
+    const { query } = request
+    void request.read({ period: query.period, offset: query.offset, limit: 50,
       ...(query.cursor === undefined ? {} : { cursor: query.cursor }),
       ...(query.range === undefined ? {} : { range: query.range }) }).then((outcome) => {
       if (closed) return
-      if (outcome.ok) setResult({ value: outcome.value, query })
-      else if (outcome.code === 'muse-account/invalid-credentials') onInvalidSession()
-      else setFailed(true)
-    }).catch(() => { if (!closed) setFailed(true) }).finally(() => {
-      clearTimeout(timer)
-      if (!closed) setBusy(false)
-    })
+      if (outcome.ok) setSettled({ request, failed: false, result: { value: outcome.value, query } })
+      else if (outcome.code === 'muse-account/invalid-credentials') request.onInvalidSession()
+      else fail()
+    }).catch(() => { if (!closed) fail() }).finally(() => { clearTimeout(timer) })
     return () => { closed = true; clearTimeout(timer) }
-  }, [read, query, timeoutMs, onInvalidSession])
+  }, [request])
 
-  return { result, busy, failed }
+  // Report the new selection as pending on its very first render, including a retry of the same period.
+  return { result: settled?.result, busy: settled?.request !== request, failed: settled?.request === request && settled.failed }
 }

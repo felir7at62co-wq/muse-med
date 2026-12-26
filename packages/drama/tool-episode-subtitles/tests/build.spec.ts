@@ -6,7 +6,7 @@ import { changedShots, readSubtitleClockReceipt, subtitleClockRows, type Subtitl
 import { HashCache } from '../src/hash-cache.ts'
 import { localSource } from '../src/shots.ts'
 import { runEpisodeSubtitles } from '../src/tool.ts'
-import { fakeRules, gateway, project, services, settings, toolkit } from './fixture.ts'
+import { approve, fakeRules, gateway, project, services, settings, toolkit } from './fixture.ts'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { await Promise.all(cleanups.splice(0).map(cleanup => cleanup())) })
@@ -16,7 +16,8 @@ async function setup(shots = 4) {
   cleanups.push(f.cleanup)
   const g = gateway(f.root, f.script)
   const rules = fakeRules()
-  const build = (episodes = [1]) => runEpisodeSubtitles({ method: 'build', source: 'local', project: f.root, episodes }, settings, services(g.account, rules))
+  const build = (episodes = [1]) => runEpisodeSubtitles({ method: 'build', source: 'local', project: f.root, episodes,
+    transcription: 'request' }, settings, { ...services(g.account, rules), approval: approve })
   return { f, g, rules, build, srt: join(f.root, 'editing', '01.srt') }
 }
 
@@ -35,7 +36,7 @@ it('packs every shot into one upload, waits, then publishes the SRT with a versi
   const { f, g, rules, build, srt } = await setup()
   const first = await build()
   expect(first).toMatchObject({ status: 'waiting', waiting: [1], asr: { pending_packs: 1 }, next: { tool: 'episode_subtitles',
-    args: { method: 'build', episodes: [1], wait_seconds: 30 } } })
+    args: { method: 'build', episodes: [1], transcription: 'inspect', wait_seconds: 30 } } })
   expect(g.submits).toEqual([[await f.audioSha(1), await f.audioSha(2), await f.audioSha(3), await f.audioSha(4)]])
   await expect(readFile(srt)).rejects.toMatchObject({ code: 'ENOENT' })
   g.complete()
@@ -160,8 +161,8 @@ it('records the line, name and decision digests in the receipt so a script edit 
 
 it('ends a build wait when released and resumes the same pack on the next call', async () => {
   const { f, g, rules } = await setup()
-  const args = { method: 'build', source: 'local', project: f.root, episodes: [1], wait_seconds: 30 } as const
-  await runEpisodeSubtitles({ ...args, wait_seconds: 0 }, settings, services(g.account, rules))
+  const args = { method: 'build', source: 'local', project: f.root, episodes: [1], transcription: 'inspect', wait_seconds: 30 } as const
+  await runEpisodeSubtitles({ ...args, transcription: 'request', wait_seconds: 0 }, settings, { ...services(g.account, rules), approval: approve })
   const release = new AbortController()
   // The user message arrives right after the pending pack's first query.
   const account = { ...g.account, audioStatus: async (...query: Parameters<typeof g.account.audioStatus>) => {
@@ -173,7 +174,7 @@ it('ends a build wait when released and resumes the same pack on the next call',
   const released = await runEpisodeSubtitles(args, settings, { ...services(account, rules), release: release.signal })
   expect(Date.now() - started).toBeLessThan(5000)
   expect(released).toMatchObject({ status: 'waiting', waiting: [1], asr: { new_seconds: 0, pending_packs: 1 },
-    next: { tool: 'episode_subtitles', args: { method: 'build', episodes: [1], wait_seconds: 30 } } })
+    next: { tool: 'episode_subtitles', args: { method: 'build', episodes: [1], transcription: 'inspect', wait_seconds: 30 } } })
   expect(released['wait_ended']).toBe('用户发来了新消息，本次等待已提前结束；云转写仍在进行，已提交的音频不会重复提交。先回复用户，之后按 next 原样再调即可续做。')
   expect(g.submits).toHaveLength(1)
   g.complete()
@@ -185,8 +186,8 @@ it('ends a build wait when released and resumes the same pack on the next call',
 
 it('keeps waiting for a pack to complete while the release signal stays quiet', async () => {
   const { f, g, rules } = await setup()
-  const args = { method: 'build', source: 'local', project: f.root, episodes: [1], wait_seconds: 30 } as const
-  await runEpisodeSubtitles({ ...args, wait_seconds: 0 }, settings, services(g.account, rules))
+  const args = { method: 'build', source: 'local', project: f.root, episodes: [1], transcription: 'inspect', wait_seconds: 30 } as const
+  await runEpisodeSubtitles({ ...args, transcription: 'request', wait_seconds: 0 }, settings, { ...services(g.account, rules), approval: approve })
   const account = { ...g.account, audioStatus: async (...query: Parameters<typeof g.account.audioStatus>) => {
     const job = await g.account.audioStatus(...query)
     g.complete()

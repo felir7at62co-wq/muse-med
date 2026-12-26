@@ -78,6 +78,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
   const { record: catalogRecord, task: selected,
     props: { id: detailId, confirmId, onConfirm: setConfirmId, onTabChange: setTab } } = detail
   const rowRef = useRef<HTMLButtonElement | null>(null)
+  const allTasksRef = useRef<HTMLButtonElement>(null)
   const createTriggerRef = useRef<HTMLButtonElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
   const clearTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -106,9 +107,9 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
   }, [records, search, statusFilter])
 
   const emptyTitle = search.trim() !== '' ? 'list.noMatches'
-    : statusFilter === 'paused' ? 'list.emptyPaused'
-      : statusFilter === 'ended' ? 'list.emptyInactive'
-        : statusFilter === 'active' ? 'list.emptyActive' : 'list.empty'
+    : records.length === 0 || statusFilter === 'all' ? 'list.empty'
+      : statusFilter === 'paused' ? 'list.emptyPaused'
+        : statusFilter === 'ended' ? 'list.emptyInactive' : 'list.emptyActive'
   // The list's frequency line omits a rule zone equal to the host's and otherwise names it.
   const systemZone = Intl.DateTimeFormat().resolvedOptions().timeZone
   const frequencyZone: FrequencyZone = { system: systemZone, label: zone => zoneLabel(zone, t) }
@@ -203,7 +204,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
               <div className={css.creationActions}>
                 <span className={css.createGroup} role="group" aria-label={t('host.create')}>
                   <Button variant="primary" size="sm" className={clsx(css.headerAction, css.createPrimary)} icon={<IconPlusOutlineRegular size={13} />}
-                    onClick={onNewTask}>{t('new.action')}</Button>
+                    onClick={onNewTask}>{t('host.chatCreate')}</Button>
                   <Menu open={createMenuOpen} onClose={() => { setCreateMenuOpen(false) }} align="end" portal autoFocus
                     listClassName={css.createMenu}
                     anchor={<Button ref={createTriggerRef} variant="primary" size="sm" className={css.createMore} aria-label={t('host.createMethod')}
@@ -225,6 +226,7 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
                 {(['active', 'paused', 'ended', 'all'] as const).map(value => (
                   <button
                     key={value}
+                    ref={value === 'all' ? allTasksRef : undefined}
                     type="button"
                     className={clsx(css.filterTab, statusFilter === value && css.filterTabActive)}
                     aria-pressed={statusFilter === value}
@@ -285,9 +287,19 @@ export function TaskManagerPage(props: TaskManagerPageProps) {
               {status === 'ready' && rows.length === 0 && <div className={css.empty} role="status">
                 <ScheduleEmptyIllustration className={css.emptyIllustration} />
                 <h2>{t(emptyTitle)}</h2>
-                <Button variant="outline" className={css.emptyAction} onClick={(event) => { createManually(event.currentTarget) }}>
-                  {t('empty.action')}
-                </Button>
+                {emptyTitle === 'list.empty' ? (
+                  <Button variant="outline" className={css.emptyAction} onClick={(event) => { createManually(event.currentTarget) }}>
+                    {t('host.manualCreate')}
+                  </Button>
+                ) : (
+                  <Button variant="outline" className={css.emptyAction} onClick={() => {
+                    setSearch('')
+                    setStatusFilter('all')
+                    allTasksRef.current?.focus()
+                  }}>
+                    {t('empty.clearFilters')}
+                  </Button>
+                )}
               </div>}
               <ul className={css.listRows} aria-label={t('list.label')} aria-busy={status === 'loading'}>
                 {rows.map(record => (

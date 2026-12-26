@@ -119,6 +119,23 @@ describe('PermissionSelect', () => {
     expect(screen.queryByRole('menuitem')).toBeNull()
   })
 
+  it.each([
+    ['danger-full-access', '完全权限', true],
+    ['auto', '自动审查', true],
+    ['workspace-write', '工作区内修改', false],
+  ] as const)('identifies the current %s permission and exposes the menu state', (currentValue, label, risk) => {
+    const { select } = setup({ selection: { currentValue } })
+    const control = trigger()
+    expect(control.getAttribute('aria-label')).toBe(`访问模式，当前：${label}`)
+    expect(control.hasAttribute('data-confirmation')).toBe(risk)
+    expect(control.getAttribute('aria-expanded')).toBe('false')
+    fireEvent.click(control)
+    expect(control.getAttribute('aria-expanded')).toBe('true')
+    fireEvent.click(screen.getByRole('menuitem', { name: new RegExp(`^${label}`) }))
+    expect(control.getAttribute('aria-expanded')).toBe('false')
+    expect(select).not.toHaveBeenCalled()
+  })
+
   it('requires and resets explicit acknowledgement for Full access', async () => {
     const { select } = setup()
     const open = () => {
@@ -162,7 +179,7 @@ describe('PermissionSelect', () => {
     expect(trigger().getAttribute('aria-label')).toBe('访问模式，当前：自动审查')
     expect(trigger().textContent).toBe('自动审查')
     expect(trigger().querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(2)
-    expect(trigger().getAttribute('title')).toBe('无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。')
+    expect(trigger().getAttribute('aria-description')).toBe('无沙箱运行；每次原生工具调用和 PTC 内层调用前由同一模型进行实验性审查。')
   })
 
   it('revokes open UI when locked or either source disappears', () => {

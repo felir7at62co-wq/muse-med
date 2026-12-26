@@ -9,7 +9,7 @@ English | [中文](README.zh.md)
 
 ## Summary
 
-`episode_subtitles` turns the approved shots of one or more episodes into an SRT, a version 2 clock receipt and a review list. Text comes from what cloud transcription heard, corrected toward the script with the bundled `subtitle_cues` rules; times are always measured word times. The model never writes lines, alignments, receipts or offsets. Calling again with the same arguments resumes the work and redoes only the shots whose audio, script or decisions changed.
+`episode_subtitles` creates an SRT, a version 2 clock receipt and a review list for each selected episode. It uses measured speech times and corrects recognized words toward the script with the bundled `subtitle_cues` rules. The model never writes dialogue, alignment or offsets. The default build reuses local transcripts. Reading original jobs and requesting new transcription are separate choices. Only the user can approve a new upload at the quoted price.
 
 ## Table of Contents
 
@@ -39,25 +39,37 @@ Desktop mounts the plugin inside its Office composition with the bundled runtime
 | `source` | — | Bundled primary runtime directory; Windows uses `media/python/python.exe` beside it |
 | `pythonPath` | — | Interpreter with `pypinyin==0.55.0`; overrides `source`. One of the two is required |
 | `ffmpegPath` / `ffprobePath` | `ffmpeg` / `ffprobe` | Media executables |
-| `packSeconds` | `600` | Longest packed upload, silence included; equal to the transcription chunk so a pack is never split |
+| `packSeconds` | `600` | Target pack limit in seconds including silence. A longer individual shot occupies its own pack |
 | `gapSeconds` | `0.8` | Digital silence after each shot in a pack |
 | `maxChars` / `spaceWidth` | `14` / `0.5` | Effective characters per cue; a space counts as `spaceWidth` |
 | `maxEpisodes` / `reviewPageSize` | `100` / `20` | Episodes per call and review items per page |
 | `rulesTimeoutMs` | `300000` | Deadline of the rules process |
+| `maxBatchInputs` | `10` | Maximum packs per confirmation |
+| `uploadRetryBudgetMs` | `0` | Accepted for existing profiles. No value enables an automatic upload retry |
 
 The generated [configuration catalog](../../../docs/config-catalog.md#deepseek-aidsh-tool-episode-subtitles) lists every accepted field, including the transcription limits shared with `audio_transcribe`.
 
 ### Methods and files
 
-`source` is always `local`, and `project` is the project root, resolved against the Session workspace when relative. `build` resolves the locked package plan `episode_packages/NN/package.json` and the approved selections `reviews/epNN-pMM.json`, writes the shot manifest `editing/NN-shots.json` that `prepare` and drafts read, and measures durations with the renderer's picture clock. A package without approval, a plan changed after approval, or media changed after approval blocks the episode and names the packages.
+`source` is `local`. A relative `project` resolves against the Session workspace. For an episode with a locked plan in `episode_packages/NN/package.json`, `build` checks the approved `reviews/epNN-pMM.json` selections and writes the derived `editing/NN-shots.json` for `prepare` and drafts. It refuses missing approvals, changed sources and conflicts with an explicit local selection.
 
-Shots without a cached transcript (`transcript/shots/<audio_sha256>.json`) are packed into content-named WAV files under `transcript/packs/` and transcribed through the `audio_transcribe` runner with purpose `subtitles`. A pending pack is only queried or resumed under its receipt; a pack that failed or became uncertain blocks its shots and is never packed again. Words go back to the shot whose range contains their midpoint, and words in a gap or across a boundary become `boundary` review items.
+Without a plan or review records for the episode, supply `editing/NN-shots.json` directly. Set `episode` to the number or two-digit code, `total_shots` to 1–500 and `shots` to one row per package. Each row pairs the same one-based `shot` and `package` with `video` and `expected_video_sha256`. A separate `audio` file requires `expected_audio_sha256`. Optional `lines` lists dialogue strings. Keep media inside the project. The tool measures the selected files in package order and preserves the supplied manifest.
+
+`transcription` applies to `build` only. `wait_seconds` limits polling to 0–30 seconds. Zero allows one lookup when inspecting a receipt. It never grants permission to upload.
+
+| `transcription` | Effect |
+|---|---|
+| `local` (default) | Reuse `transcript/shots/<audio_sha256>.json` without contacting the account. Report `asr_receipt` for an existing job and `asr_missing` for uncovered shots |
+| `inspect` | Also read existing jobs and publish completed results. Never start or resume an upload |
+| `request` | Also request new recognition for uncovered shots. The Host verifies the login and quotes the subtitle route for the measured packs, including silent gaps. The live Agent asks through `userQuestions` for a one-time decision covering this project, account, shots and estimated cost. Refusal, missing confirmation, changed login, price or pack bytes stop submission |
+
+The `audio_transcribe` runner receives only approved new packs under `transcript/packs/` with purpose `subtitles`. Before each pack and each upload, the tool rechecks the selected audio and pack bytes, login, service and rate. The Host verifies the approved login again when it attaches the account cookie. If a long shot needs several uploads, an uncertain or failed part stops the remaining parts and packs. A staged pack without a unique receipt or a request to resume uploading cannot trigger another upload. Keep the original receipt for inspection. For completed packs the tool assigns each word by its midpoint and flags words in gaps or across boundaries for review.
 
 Correction and layout run once per call through the vendored `subtitle_rules/run.py`. Each shot's result is cached in `subtitles/NN.state.json` under a key of its transcript, lines, names, rules digest and its own decisions. The clock is laid out again on every call: a cue past a trimmed shot is clipped or dropped with a `cut_by_trim` item, and a cue faster than the renderer's reading limit becomes `too_fast`. The SRT and its version 2 receipt are published at `editing/NN.srt` only when every shot is terminal; an episode with recognition pending or blocked keeps its previous files. The receipt also records digests of the episode's script lines, names and decisions, so drafts refuse the SRT after a script edit even when no media changed. An SRT already at that path that no `episode_subtitles` receipt covers, because it was made or edited by hand, is moved to `NN.srt.manual-<stamp>` with its receipt before the new one is published, and the result names it under `manual_srt_kept`.
 
 `review` pages the items in `subtitles/NN.review.json`. With `decisions` it writes `subtitles/NN.decisions.json` and rebuilds the affected episodes without new recognition. Decisions are keyed by item ID, so they survive edits to other shots and stop applying when their own shot changes.
 
-Draft builders read an episode's current approved selection, measured clock and subtitle input digests with `localEpisodeSelection` from `@deepseek-ai/dsh-tool-episode-subtitles/selection`, which applies the same checks and rewrites the same manifest.
+Draft builders use `localEpisodeSelection` from `@deepseek-ai/dsh-tool-episode-subtitles/selection` to check the same selected files, measured clock and subtitle input digests.
 
 -----
 
@@ -71,7 +83,9 @@ Draft builders read an episode's current approved selection, measured clock and 
 |---|---|
 | [`src/index.ts`](src/index.ts) | Plugin configuration, interpreter resolution and the `episode_subtitles` schema |
 | [`src/tool.ts`](src/tool.ts) | Argument checks, the per-root build lock, review paging, decisions and compact results |
-| [`src/shots.ts`](src/shots.ts) | Local package plan, approved selections, shot manifest, durations, lines and names |
+| [`src/shots.ts`](src/shots.ts) | Package reviews, selection, durations, lines and names |
+| [`src/local-manifest.ts`](src/local-manifest.ts) | Explicit picks, project file ownership and digests |
+| [`src/approval.ts`](src/approval.ts) | Login, gateway quote, native confirmation and upload checks |
 | [`src/hash-cache.ts`](src/hash-cache.ts) | Stat-keyed digests and digest-keyed probe memo in `<root>/.muse-hash-cache.json` |
 | [`src/asr-pack.ts`](src/asr-pack.ts) | Pure pack planning, punctuation attachment and midpoint splitting |
 | [`src/asr.ts`](src/asr.ts) | Pack manifests, WAV assembly and the runner calls |
@@ -101,11 +115,11 @@ Draft builders read an episode's current approved selection, measured clock and 
 
 #### What the model sees
 
-A mounted row contributes `episode_subtitles`; the generated [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-episode-subtitles) owns the complete parameter and description text. It takes `method`, `source`, `project`, `episodes`, `wait_seconds`, `decisions` and `offset`. A build result groups episodes by status (`ready`, `waiting`, `needs_review`, `blocked`), lists at most ten shots per entry, reports recognition progress and names the next call. A user message pending at the agent's next step ends `wait_seconds` early through the shared `releaseOnUserMessage` signal from `@deepseek-ai/dsh-tools`; cloud transcription keeps running, and a `waiting` result whose wait was cut short adds `wait_ended`: “用户发来了新消息，本次等待已提前结束；云转写仍在进行，已提交的音频不会重复提交。先回复用户，之后按 next 原样再调即可续做。” A review page carries at most `reviewPageSize` items with the heard and script text and episode-clock times. The row also adds the `tool:episode_subtitles` system-prompt section: the three calls `episode_subtitles` build, `episode_subtitles` review and `jianying_draft`, and a rebuild after a shot changes. It keeps that order in a preset that carries few task skills across compaction.
+The [tool catalog](../../../docs/tool-catalog.md#deepseek-aidsh-tool-episode-subtitles) lists the `episode_subtitles` schema. Its prompt section `tool:episode_subtitles` distinguishes local reuse, inspection, approval and review decisions. Builds group episodes as `ready`, `waiting`, `needs_review` or `blocked`. Each blocking reason lists its own shots. `pending_shots` lists outstanding recognition by episode. A `waiting` result suggests only `inspect`. Reviews include recognized and scripted text on the episode clock. A user message ends the wait through `releaseOnUserMessage`. The result adds `wait_ended` and the existing job continues.
 
 #### Token effect
 
-The request gains one fixed schema and one short fixed prompt section. A build result is about 30 bytes per episode and stays under 3 KB for 100 episodes; a review page grows with its items, bounded by the page size.
+The request gains one schema and a short fixed prompt section. Result length grows with the episodes and affected shots. Review pages contain at most `reviewPageSize` items.
 
 #### KV Cache effect
 

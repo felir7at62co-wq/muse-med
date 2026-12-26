@@ -65,6 +65,8 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
     tripwire = watchConsole(page)
+    // The Muse greeting rotates while idle. Reduced motion keeps its first complete verse.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     // Fresh world: connect a Workspace so the composer scenarios start live.
@@ -76,10 +78,20 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     await scaffold?.close()
   })
 
+  /** Keep the visible verse and its separate, non-live reading in sync. */
+  async function expectMuseGreeting(target: Page): Promise<void> {
+    const greeting = target.locator('[data-phase="hero"] [data-muse-poetry]')
+    const verse = greeting.locator('[data-muse-poetry-line]')
+    await verse.waitFor({ timeout: 15_000 })
+    expect(await verse.textContent()).toBe('你站在桥上看风景，')
+    expect(await greeting.locator('[aria-live="off"]').textContent()).toBe(await verse.textContent())
+  }
+
   async function expectWaitingHero(target: Page, golden: string): Promise<void> {
     const composer = target.locator('[data-composer-input]').first()
     await expect.poll(() => composer.textContent()).toBe('')
-    await target.getByText('Into the Unknown', { exact: false }).hover()
+    await expectMuseGreeting(target)
+    await target.locator('[data-muse-poetry-line]').hover()
     await expect.poll(() => target.getByRole('tooltip').count()).toBe(0)
     const snapshot = await captureStableAria(target, '[class*="frame"]', scaffold.workspaceCwd)
     await compareOrRefreshGolden(golden, snapshot, MODE)
@@ -91,6 +103,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     onTestFinished(() => menuPage.close())
     const menuTripwire = watchConsole(menuPage)
     onTestFailed(() => saveFailureShot(menuPage, 'web-e2e-command-menu-launcher'))
+    await menuPage.emulateMedia({ reducedMotion: 'reduce' })
     await menuPage.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
     await menuPage.waitForSelector('[class*="frame"]', { timeout: 30_000 })
     const input = menuPage.locator('[data-composer-input]').first()
@@ -228,6 +241,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     const activePage = await newEnglishPage(browser)
     const activeTripwire = watchConsole(activePage)
     try {
+      await activePage.emulateMedia({ reducedMotion: 'reduce' })
       await activePage.goto(activeScaffold.authenticatedUrl, { waitUntil: 'load' })
       await activePage.waitForSelector('[class*="frame"]', { timeout: 30_000 })
       await connectFreshWorkspace(activePage, activeScaffold.workspaceCwd)
@@ -244,6 +258,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
       // mean the submitted text is gone yet: under load the capture can catch
       // a textbox still holding `/plan`.
       await expect.poll(() => input.textContent(), { timeout: 10_000 }).toBe('')
+      await expectMuseGreeting(activePage)
       const planSnapshot = await captureStableAria(activePage, '[class*="frame"]', activeScaffold.workspaceCwd)
       await compareOrRefreshGolden(PLAN_ACTIVE_EXPECTED, planSnapshot, MODE)
       const planStyle = await planButton.evaluate((element) => {
@@ -297,6 +312,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     const zhPage = await browser.newPage({ viewport: { width: 1680, height: 1000 }, locale: ZH_BROWSER_LOCALE })
     const zhTripwire = watchConsole(zhPage)
     try {
+      await zhPage.emulateMedia({ reducedMotion: 'reduce' })
       await zhPage.goto(zhScaffold.authenticatedUrl, { waitUntil: 'load' })
       await zhPage.waitForSelector('[class*="frame"]', { timeout: 30_000 })
       await connectFreshWorkspaceZh(zhPage, zhScaffold.workspaceCwd)
@@ -310,6 +326,7 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
       const planButton = zhPage.getByRole('button', { name: '计划模式已开启，按下关闭' })
       await planButton.waitFor({ timeout: 10_000 })
       await expect.poll(() => input.textContent(), { timeout: 10_000 }).toBe('')
+      await expectMuseGreeting(zhPage)
       const planSnapshot = await captureStableAria(zhPage, '[class*="frame"]', zhScaffold.workspaceCwd)
       await compareOrRefreshGolden(PLAN_ACTIVE_ZH_EXPECTED, planSnapshot, MODE)
       await planButton.click()
@@ -330,12 +347,11 @@ describe('web e2e: lifecycle & chrome (workspace flow / reload / dark mode)', ()
     if (MODE !== 'record') {
       expect(fixtureUserPrompts(await readFile(FIXTURE, 'utf8'))).toEqual([PROMPT])
     }
-    // The blank frame renders the hero, not the resident composer: the
-    // headline plus the guidance placeholder are the empty state's anchors.
-    await expect.poll(() => page.getByText('Into the Unknown', { exact: false }).count(), { timeout: 15_000 }).toBe(1)
     const input = page.locator('[data-composer-input]').first()
     await input.waitFor({ timeout: 10_000 })
-    if (MODE !== 'record') await expectWaitingHero(page, FRESH_HERO_EXPECTED)
+    if (MODE === 'record') await expectMuseGreeting(page)
+    else await expectWaitingHero(page, FRESH_HERO_EXPECTED)
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     const settled = scaffold.whenTurnSettled()
     await writeComposerDraft(page, input, PROMPT)
     const observeTurn = async () => {

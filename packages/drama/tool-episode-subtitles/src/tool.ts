@@ -12,7 +12,8 @@ import { buildEpisodes, readDecisions, readReview, writeDecisions, type BuildOut
 import { HashCache } from './hash-cache.ts'
 import { localSource } from './shots.ts'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
-import type { DecisionAction, EpisodeSourceKind, SubtitleRules } from './types.ts'
+import type { UploadApproval } from './approval.ts'
+import type { DecisionAction, EpisodeSourceKind, SubtitleRules, TranscriptionMode } from './types.ts'
 
 /** A JSON object result. */
 export type JsonObject = { [key: string]: JsonValue }
@@ -23,6 +24,8 @@ export interface EpisodeSubtitlesArgs {
   readonly source: EpisodeSourceKind
   readonly project: string
   readonly episodes: readonly number[]
+  /** Omitted uses cached shot transcripts only. */
+  readonly transcription?: TranscriptionMode | undefined
   readonly wait_seconds?: number | undefined
   readonly decisions?: readonly { readonly id: string; readonly action: DecisionAction }[] | undefined
   readonly offset?: number | undefined
@@ -50,9 +53,9 @@ export interface EpisodeSubtitlesSettings {
   readonly maxAudioBytes: number
   /** Delay between read-only queries of a pending pack, in milliseconds. */
   readonly pollIntervalMs: number
-  /** Total wait one call spends on `upload_busy` and `request_rate` refusals before reporting them, in milliseconds. */
+  /** Accepted for existing profiles. An approved batch always makes a single attempt per upload. */
   readonly uploadRetryBudgetMs: number
-  /** Packs submitted by one runner batch. */
+  /** Maximum packs covered by one priced approval. */
   readonly maxBatchInputs: number
   /** How long a call waits for another build of the same root, in milliseconds. */
   readonly lockWaitMs: number
@@ -61,6 +64,8 @@ export interface EpisodeSubtitlesSettings {
 /** Services of one call. */
 export interface EpisodeSubtitlesServices {
   readonly account: AudioAccount
+  /** Only an interactive host can grant a new batch. Without one, reuse and inspection remain available. */
+  readonly approval?: UploadApproval | undefined
   readonly rules: SubtitleRules
   /** Session workspace; relative project paths resolve against it. */
   readonly cwd: string | undefined
@@ -92,6 +97,8 @@ function check(args: EpisodeSubtitlesArgs, settings: EpisodeSubtitlesSettings): 
   if (args.episodes.some(episode => !Number.isSafeInteger(episode) || episode < 1)) problems.push('episodes must be positive integers')
   if (new Set(args.episodes).size !== args.episodes.length) problems.push('episodes must not repeat')
   if (args.wait_seconds !== undefined && (!Number.isFinite(args.wait_seconds) || args.wait_seconds < 0 || args.wait_seconds > 30)) problems.push('wait_seconds must be 0 to 30')
+  if (args.transcription !== undefined && !['local', 'inspect', 'request'].includes(args.transcription)) problems.push('transcription must be local, inspect or request')
+  if (args.method === 'review' && (args.transcription !== undefined || args.wait_seconds !== undefined)) problems.push('transcription and wait_seconds belong to method build')
   if (args.offset !== undefined && (!Number.isSafeInteger(args.offset) || args.offset < 0)) problems.push('offset must be a non-negative integer')
   if ((args.method ?? 'build') === 'build' && (args.decisions !== undefined || args.offset !== undefined)) problems.push('decisions and offset belong to method review')
   if (!args.project.trim()) problems.push('project must name a project')
@@ -126,12 +133,12 @@ export async function runEpisodeSubtitles(args: EpisodeSubtitlesArgs, settings: 
       const deps = { source, rules: services.rules, hash, asr: { root, account: services.account,
         runner: { ffmpegPath: settings.ffmpegPath, ffprobePath: settings.ffprobePath, commandTimeoutMs: settings.commandTimeoutMs,
           maxDurationSeconds: settings.maxDurationSeconds, maxAudioBytes: settings.maxAudioBytes },
-        pacing: { retryBudgetMs: settings.uploadRetryBudgetMs }, pollIntervalMs: settings.pollIntervalMs,
+        approval: services.approval, pollIntervalMs: settings.pollIntervalMs,
         packSeconds: settings.packSeconds, gapSeconds: settings.gapSeconds, maxBatchInputs: settings.maxBatchInputs,
         ...(services.media === undefined ? {} : { media: services.media }) } }
       if ((args.method ?? 'build') === 'build') {
         const waitMs = (args.wait_seconds ?? 0) * 1000
-        const outcome = await buildEpisodes(deps, { episodes: args.episodes, waitMs, allowAsr: true, release: services.release }, signal)
+        const outcome = await buildEpisodes(deps, { episodes: args.episodes, waitMs, transcription: args.transcription ?? 'local', release: services.release }, signal)
         return buildResult(outcome, args, source.filesPattern)
       }
       return await review(args, settings, deps, signal)
@@ -165,7 +172,7 @@ async function review(args: EpisodeSubtitlesArgs, settings: EpisodeSubtitlesSett
       if (paths !== undefined) await writeDecisions(paths.decisions, map)
     }
     if (changes.size > 0) {
-      outcome = await buildEpisodes(deps, { episodes: [...changes.keys()], waitMs: 0, allowAsr: false }, signal)
+      outcome = await buildEpisodes(deps, { episodes: [...changes.keys()], waitMs: 0, transcription: 'local' }, signal)
     }
   }
   const pendingItems: EpisodeReviewItem[] = []
@@ -178,14 +185,20 @@ async function review(args: EpisodeSubtitlesArgs, settings: EpisodeSubtitlesSett
   const page = pendingItems.slice(offset, offset + settings.reviewPageSize)
     .map(({ decision: _decision, ...item }) => item)
   const nextOffset = offset + settings.reviewPageSize < pendingItems.length ? offset + settings.reviewPageSize : undefined
-  const blocked = resolved.filter(episode => episode.kind === 'blocked')
+  const blocked = resolved.filter(episode => episode.kind === 'blocked').flatMap(blockedRows)
+  for (const episode of outcome?.episodes ?? []) if (episode.status === 'blocked') blocked.push(...blockedRows(episode))
   return { pending: pendingItems.length, items: page, ...(nextOffset === undefined ? {} : { next_offset: nextOffset }),
     ...(args.decisions === undefined ? {} : { applied }), ...(unknown.length === 0 ? {} : { unknown }),
-    ...(blocked.length === 0 ? {} : {
-      blocked: blocked.map(episode => ({ episode: episode.episode, reason: episode.reason, ...capped(episode.shots) })) }),
+    ...(blocked.length === 0 ? {} : { blocked }),
     ...(outcome === undefined ? {} : { status: overallStatus(outcome) }),
     ...(pendingItems.length === 0 && blocked.length === 0 ? { next: { tool: 'jianying_draft',
       args: { source: args.source, project: args.project, episodes: [...args.episodes] } } satisfies NextCall } : {}) }
+}
+
+function blockedRows(episode: Omit<Extract<BuildOutcome['episodes'][number], { status: 'blocked' }>, 'status'>): JsonObject[] {
+  return [episode, ...(episode.otherReasons ?? [])].map(({ reason, shots }) => ({
+    episode: episode.episode, reason, ...(reason.startsWith('asr_') ? { shots: [...shots] } : capped(shots)),
+  }))
 }
 
 function overallStatus(outcome: BuildOutcome): 'ready' | 'waiting' | 'needs_review' | 'blocked' {
@@ -195,7 +208,7 @@ function overallStatus(outcome: BuildOutcome): 'ready' | 'waiting' | 'needs_revi
 }
 
 /**
- * Shape a build outcome for the model: grouped by status, at most ten shots per list, about 30 bytes per episode.
+ * Group the build result by status. Keep all missing and outstanding transcription shot numbers.
  * A waiting build whose wait a user message ended early also carries `wait_ended`.
  * @param outcome - Per-episode outcome and recognition summary.
  * @param args - The call's source and project, repeated in the next call.
@@ -204,9 +217,12 @@ function overallStatus(outcome: BuildOutcome): 'ready' | 'waiting' | 'needs_revi
  */
 export function buildResult(outcome: BuildOutcome, args: Pick<EpisodeSubtitlesArgs, 'source' | 'project'>, files: string): JsonObject {
   const ready: number[] = [], waiting: number[] = [], needsReview: Record<string, number> = {}, changed: Record<string, number[]> = {}
-  const blocked: JsonObject[] = [], kept: Record<string, string> = {}
+  const blocked: JsonObject[] = [], kept: Record<string, string> = {}, pendingShots: Record<string, number[]> = {}
   for (const episode of outcome.episodes) {
-    if (episode.status === 'blocked') { blocked.push({ episode: episode.episode, reason: episode.reason, ...capped(episode.shots) }); continue }
+    if ((episode.status === 'blocked' || episode.status === 'waiting') && episode.pendingShots?.length) {
+      pendingShots[String(episode.episode)] = [...episode.pendingShots]
+    }
+    if (episode.status === 'blocked') { blocked.push(...blockedRows(episode)); continue }
     if (episode.changed.length > 0) changed[String(episode.episode)] = episode.changed.slice(0, LIST_LIMIT)
     if (episode.status !== 'waiting' && episode.kept !== undefined) kept[String(episode.episode)] = episode.kept
     if (episode.status === 'waiting') waiting.push(episode.episode)
@@ -214,12 +230,13 @@ export function buildResult(outcome: BuildOutcome, args: Pick<EpisodeSubtitlesAr
     else ready.push(episode.episode)
   }
   const base = { source: args.source, project: args.project }
-  const next: NextCall | undefined = waiting.length > 0 ? { tool: 'episode_subtitles', args: { method: 'build', ...base, episodes: waiting, wait_seconds: 30 } }
+  const next: NextCall | undefined = waiting.length > 0 ? { tool: 'episode_subtitles', args: { method: 'build', ...base, episodes: waiting, transcription: 'inspect', wait_seconds: 30 } }
     : Object.keys(needsReview).length > 0 ? { tool: 'episode_subtitles', args: { method: 'review', ...base, episodes: Object.keys(needsReview).map(Number) } }
       : ready.length > 0 ? { tool: 'jianying_draft', args: { ...base, episodes: ready } } : undefined
   return { status: overallStatus(outcome),
     ...(ready.length === 0 ? {} : { ready }), ...(waiting.length === 0 ? {} : { waiting }),
     ...(Object.keys(needsReview).length === 0 ? {} : { needs_review: needsReview }), ...(blocked.length === 0 ? {} : { blocked }),
+    ...(Object.keys(pendingShots).length === 0 ? {} : { pending_shots: pendingShots }),
     ...(Object.keys(changed).length === 0 ? {} : { changed }),
     ...(Object.keys(kept).length === 0 ? {} : { manual_srt_kept: kept }),
     asr: { new_seconds: outcome.asr.newSeconds, pending_packs: outcome.asr.pendingPacks,

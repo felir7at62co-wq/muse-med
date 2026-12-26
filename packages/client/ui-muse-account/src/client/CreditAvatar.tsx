@@ -17,16 +17,20 @@ export function CreditAvatar({ credit, size = 23, visible = true }: {
 }): ReactNode {
   const mark = size < 32 ? spaceMarks.compact : spaceMarks.profile
   const funded = credit?.state === 'funded'
-  const fraction = funded ? Math.min(1, credit.leftFen / credit.totalFen) : 1
-  const count = Math.ceil(fraction * mark.count)
-  const state = count === 0 ? 'empty' : credit?.state ?? 'unknown'
-  const animate = visible && count > 0 && (funded || state === 'off' || state === 'record')
+  const count = funded ? Math.ceil(Math.min(1, credit.leftFen / credit.totalFen) * mark.count) : 0
+  const state = funded && count === 0 ? 'empty' : credit?.state ?? 'unknown'
+  const unmetered = state === 'off' || state === 'record' || state === 'signedOut' || state === 'unallocated'
+  const animate = visible && count > 0
   return <svg viewBox="-16 -16 32 32" width={size} height={size} aria-hidden="true" className={css.mark}
     data-muse-credit-state={state} data-moving={animate}>
     <g className={css.ink}>
       {mark.columns.map(({ column, dots, delay }) => <g key={column} className={css.current} style={{ animationDelay: delay }}>
-        {dots.map(({ x, y, radius, shade, rank }) => <circle key={rank} cx={x} cy={y}
-          r={rank < count ? radius : shade} opacity={rank < count ? 1 : 0.19} />)}
+        {dots.map((dot) => {
+          const ink = funded ? dot.rank < count : unmetered ? dot.unmetered : dot.middle
+          const radius = funded ? dot.radius : dot.shade * (unmetered ? 1.6 : 2)
+          return <circle key={dot.rank} cx={dot.x} cy={dot.y}
+            r={ink ? radius : dot.shade} opacity={ink ? 1 : 0.19} />
+        })}
       </g>)}
     </g>
   </svg>

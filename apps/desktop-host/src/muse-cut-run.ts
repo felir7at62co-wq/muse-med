@@ -29,6 +29,8 @@ export class MediaRunError extends HarnessError {
 
 /** What stops a run and how long it may take. */
 export interface RunBounds {
+  /** A caller may restrict the decoder environment. Omission preserves the process environment. */
+  readonly env?: NodeJS.ProcessEnv
   /** Stops the process; the run then rejects with `MUSE_CUT_MEDIA_STOPPED`. A signal that fired already starts nothing. */
   readonly signal?: AbortSignal | undefined
   /** Longest the process may run; past it the process is stopped and the run rejects with `MUSE_CUT_MEDIA_TIMEOUT`. */
@@ -62,7 +64,11 @@ export async function runMedia(program: string, args: readonly string[], limits:
   return await new Promise<Buffer<ArrayBuffer>>((resolve, reject) => {
     let child: ReturnType<typeof spawn>
     try {
-      child = spawn(program, [...args], { stdio: ['ignore', keep > 0 ? 'pipe' : 'ignore', 'pipe'], windowsHide: true })
+      child = spawn(program, [...args], {
+        stdio: ['ignore', keep > 0 ? 'pipe' : 'ignore', 'pipe'],
+        windowsHide: true,
+        ...(limits.env === undefined ? {} : { env: limits.env }),
+      })
     } catch (error) {
       reject(new MediaRunError(`${name} 没能运行：${error instanceof Error ? error.message : String(error)}`, 'MUSE_CUT_MEDIA_FAILED', { cause: error }))
       return

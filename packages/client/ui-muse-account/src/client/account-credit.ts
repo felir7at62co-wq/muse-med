@@ -102,7 +102,7 @@ export function createAccountCredit(ctx: Context): AccountCreditBinding {
       const result = await ctx.remote.museAccount.credit()
       if (at !== generation) return
       credit = result.ok ? personalCredit(result.value) : unavailable(result.error.code)
-      if (credit.state === 'changed') {
+      if (credit.state === 'changed' || credit.state === 'signedOut') {
         stopped = true
         invalidate(credit)
         return
@@ -113,7 +113,7 @@ export function createAccountCredit(ctx: Context): AccountCreditBinding {
       credit = { state: 'unknown' }
     }
     reading = false
-    stopped = credit.state === 'signedOut' || credit.state === 'denied' || credit.state === 'limited'
+    stopped = credit.state === 'denied' || credit.state === 'limited'
     publish({ ...snapshot, credit })
     if (changedDuringRead && credit.state === 'funded') refresh()
   }
@@ -134,12 +134,17 @@ export function createAccountCredit(ctx: Context): AccountCreditBinding {
   }
 
   function observe(status: MuseAccountStatus): void {
-    if (!supported || disposed) return
+    if (disposed) return
     if (status.state === 'signed-out') {
       stopped = true
       invalidate({ state: 'signedOut' })
     } else if (status.verified) {
       const verifiedFor = accountIdentity(status)
+      if (!supported) {
+        // A verified login on an older Host can show its own details even though it has no ledger.
+        publish({ visible: snapshot.visible, credit: { state: 'unknown' }, verifiedFor })
+        return
+      }
       if (snapshot.verifiedFor !== verifiedFor && (snapshot.verifiedFor !== undefined || snapshot.credit.state === 'funded')) changed()
       publish({ ...snapshot, verifiedFor })
       refresh()

@@ -2,8 +2,8 @@
  * Build episode subtitles from the current files: transcripts by audio digest, correction by the shared rules,
  * and a clock laid out again from the measured durations on every call.
  *
- * The per-shot cache key is the transcript, lines, names, rules and the shot's own decisions. New audio redoes
- * recognition for that shot only; a script edit redoes correction only; a trim or reorder redoes only the clock.
+ * The per-shot cache key is the transcript, lines, names, rules and the shot's own decisions. New audio needs
+ * a matching transcript for that shot only; a script edit redoes correction only; a trim or reorder redoes only the clock.
  * The SRT and its version 2 receipt are published only when every shot is terminal; an episode with recognition
  * pending or blocked keeps its previous files. The receipt records the digests of the lines, names and decisions, so a
  * script edit or a new decision makes the published SRT stale for drafts. An SRT at the canonical path that no
@@ -20,7 +20,7 @@ import { readShotTranscript, transcribeShots, type AsrDeps, type AsrOutcome, typ
 import { placeShotCues, sourceSpan } from './clock.ts'
 import type { HashCache } from './hash-cache.ts'
 import type { BlockReason, DecisionAction, EpisodeSource, ResolvedEpisode, RulesShot, ShotState, SourceShot,
-  ShotTranscript, SubtitleRules } from './types.ts'
+  ShotTranscript, SubtitleRules, TranscriptionMode } from './types.ts'
 
 /** Producer name written into version 2 clock receipts. */
 export const PRODUCER = 'episode_subtitles'
@@ -45,8 +45,15 @@ export type EpisodeOutcome =
     /** Where a hand-made SRT that was at the canonical path now is, relative to the source root. */
     readonly kept?: string
   }
-  | { readonly episode: number; readonly status: 'waiting'; readonly changed: readonly number[] }
-  | { readonly episode: number; readonly status: 'blocked'; readonly reason: BlockReason; readonly shots: readonly number[] }
+  | { readonly episode: number; readonly status: 'waiting'; readonly changed: readonly number[]; readonly pendingShots?: readonly number[] }
+  | {
+    readonly episode: number
+    readonly status: 'blocked'
+    readonly reason: BlockReason
+    readonly shots: readonly number[]
+    readonly otherReasons?: readonly { readonly reason: BlockReason; readonly shots: readonly number[] }[]
+    readonly pendingShots?: readonly number[]
+  }
 
 /** Everything one build call produced. */
 export interface BuildOutcome {
@@ -139,8 +146,8 @@ export interface BuildRequest {
   readonly episodes: readonly number[]
   /** Polling budget for pending recognition, in milliseconds. */
   readonly waitMs: number
-  /** Whether shots without a transcript may be transcribed in this call. */
-  readonly allowAsr: boolean
+  /** Which external operations the caller requested. Uploads always require separate Host approval. */
+  readonly transcription: TranscriptionMode
   /** Ends the polling budget early, normally when the user sends a message; cloud tasks keep running. */
   readonly release?: AbortSignal | undefined
 }
@@ -189,10 +196,10 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
     }
     work.set(episode, shots)
   }
-  const misses: AsrRequest[] = [...work.values()].flat().filter(item => item.transcript === undefined)
-    .map(item => ({ audio_sha256: item.audioSha, audio: item.shot.audio }))
-  const asr: AsrOutcome = misses.length > 0 && request.allowAsr
-    ? await transcribeShots(misses, deps.asr, { allowNew: true, waitMs: request.waitMs, release: request.release }, signal)
+  const misses: AsrRequest[] = [...work].flatMap(([episode, shots]) => shots.filter(item => item.transcript === undefined)
+    .map(item => ({ episode: episode.episode, shot: item.shot.shot, audio_sha256: item.audioSha, audio: item.shot.audio })))
+  const asr: AsrOutcome = misses.length > 0
+    ? await transcribeShots(misses, deps.asr, request, signal)
     : { states: new Map(), newSeconds: 0, pendingPacks: 0 }
 
   const rulesSha = await deps.rules.digest()
@@ -205,17 +212,24 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
       continue
     }
     const shots = work.get(episode) ?? []
-    const blocked: { shot: number; reason: BlockReason }[] = []
+    const blocked = new Map<BlockReason, number[]>()
+    const pendingShots: number[] = []
     const transcripts: { item: ShotWork; transcript: ShotTranscript; sha256: string }[] = []
     for (const item of shots) {
       const state = asr.states.get(item.audioSha)
       const found = item.transcript ?? (state?.kind === 'ready' ? { transcript: state.transcript, sha256: state.sha256 } : undefined)
       if (found !== undefined) transcripts.push({ item, ...found })
-      else if (state?.kind === 'blocked') blocked.push({ shot: item.shot.shot, reason: state.reason })
+      else if (state?.kind === 'pending') pendingShots.push(item.shot.shot)
+      else {
+        const reason = state?.kind === 'blocked' ? state.reason : 'asr_missing'
+        const group = blocked.get(reason) ?? []
+        group.push(item.shot.shot)
+        blocked.set(reason, group)
+      }
     }
-    const [first] = blocked
+    const [first, ...otherReasons] = [...blocked].map(([reason, shots]) => ({ reason, shots }))
     if (first !== undefined) {
-      outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', reason: first.reason, shots: blocked.map(row => row.shot) })
+      outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', ...first, otherReasons, pendingShots })
       continue
     }
     const stored = await readJson<{ shots?: ShotState[] }>(episode.files.state)
@@ -226,7 +240,7 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
         const before = previous.get(item.shot.shot)
         return before !== undefined && before.audio_sha256 !== item.audioSha
       }).map(item => item.shot.shot)
-      outcomes.set(episode.episode, { episode: episode.episode, status: 'waiting', changed })
+      outcomes.set(episode.episode, { episode: episode.episode, status: 'waiting', changed, pendingShots })
       continue
     }
     const changed: number[] = []
@@ -263,7 +277,13 @@ export async function buildEpisodes(deps: BuildDeps, request: BuildRequest, sign
     })
     const { text, review } = layoutEpisode(episode, shots, states, decisions)
     const pending = review.filter(row => row.decision === null).length
-    const moved = await publish(episode, text, rulesSha, subtitleInputs(episode, decisions), pending, deps.hash, signal)
+    const alignedAudio = new Map(shots.map(item => [item.shot.shot, item.audioSha]))
+    const result = await publish(episode, alignedAudio, text, rulesSha, subtitleInputs(episode, decisions), pending, deps, signal)
+    if ('reason' in result) {
+      outcomes.set(episode.episode, { episode: episode.episode, status: 'blocked', reason: result.reason, shots: result.shots })
+      continue
+    }
+    const { moved } = result
     await writeJson(episode.files.state, { version: 1, episode: episode.code, rules_sha256: rulesSha, shots: states })
     await writeJson(episode.files.review, { version: 1, episode: episode.code, pending, items: review })
     outcomes.set(episode.episode, { episode: episode.episode, status: pending > 0 ? 'needs_review' : 'ready', pending,
@@ -370,9 +390,37 @@ async function exists(file: string): Promise<boolean> {
   }
 }
 
-async function publish(episode: ResolvedEpisode, text: string, rulesSha: string, inputs: SubtitleClockInputs, pending: number,
-  hash: HashCache, signal?: AbortSignal): Promise<string | undefined> {
-  const hashFile = (file: string, hashSignal?: AbortSignal) => hash.sha256(file, hashSignal)
+async function publish(episode: ResolvedEpisode, alignedAudio: ReadonlyMap<number, string>, text: string, rulesSha: string,
+  inputs: SubtitleClockInputs, pending: number, deps: BuildDeps, signal?: AbortSignal):
+Promise<{ moved: string | undefined } | { reason: BlockReason; shots: readonly number[] }> {
+  // Correction or a pending transcript can outlive the selection. Re-read the picks before moving even a manual SRT.
+  const [selected] = await deps.source.resolve([episode.episode], signal)
+  if (selected === undefined) return { reason: 'selection_missing', shots: [...alignedAudio.keys()] }
+  if (selected.kind === 'blocked') return selected
+
+  // Pin the verified digests for both receipt reuse and writing. A later edit must never relabel the corrected text.
+  const verified = new Map<string, Promise<string>>()
+  const hashFile = (file: string) => {
+    const known = verified.get(file)
+    if (known !== undefined) return known
+    const digest = deps.hash.sha256(file, signal)
+    verified.set(file, digest)
+    return digest
+  }
+  const rows = await subtitleClockRows(selected.clock, signal, hashFile)
+  const changed: number[] = []
+  for (let index = 0; index < Math.max(episode.clock.length, rows.length); index++) {
+    const before = episode.clock[index], current = selected.clock[index], row = rows[index]
+    if (before === undefined || current === undefined || row === undefined || before.source.shot !== row.shot
+      || before.video !== current.video || before.audio !== current.audio || before.durationUs !== row.duration_us
+      || alignedAudio.get(row.shot) !== row.audio_sha256
+      || (before.source.expectedVideoSha256 !== undefined && before.source.expectedVideoSha256 !== row.video_sha256)
+      || (before.source.expectedAudioSha256 !== undefined && before.source.expectedAudioSha256 !== row.audio_sha256)) {
+      changed.push(before?.source.shot ?? row?.shot ?? index + 1)
+    }
+  }
+  if (changed.length > 0) return { reason: 'selection_changed', shots: changed }
+  signal?.throwIfAborted()
   const moved = await setAsideManualSrt(episode.files.srt, signal)
   let current: string | undefined
   try { current = await readFile(episode.files.srt, 'utf8') }
@@ -380,11 +428,11 @@ async function publish(episode: ResolvedEpisode, text: string, rulesSha: string,
   const receipt = current === text ? (await readSubtitleClockReceipt(episode.files.srt, signal))?.receipt : undefined
   if (receipt?.version === 2 && receipt.rules_sha256 === rulesSha && receipt.review_pending === pending
     && JSON.stringify(receipt.inputs) === JSON.stringify(inputs)
-    && receipt.source_clock_sha256 === sourceClockSha256(episode.code, await subtitleClockRows(episode.clock, signal, hashFile))) {
-    return moved
+    && receipt.source_clock_sha256 === sourceClockSha256(episode.code, rows)) {
+    return { moved }
   }
-  await writeSubtitleClock(episode.files.srt, text, episode.code, episode.clock, undefined,
+  await writeSubtitleClock(episode.files.srt, text, episode.code, episode.clock, alignedAudio,
     { producer: PRODUCER, rules_sha256: rulesSha, review_pending: pending, inputs }, hashFile)
   await writeFileAtomic(episode.files.srt, text, { mode: 0o600, dirMode: 0o700 })
-  return moved
+  return { moved }
 }

@@ -1,8 +1,7 @@
 // Composer statistics pills, each its own 'conversation.composer.dock' list
 // entry (activity, usage) so a plugin can replace or add one pill by id.
-// Compact keeps speed and cache hit as plain readings; Detailed adds counts,
-// token totals, and click-open dialogs. Settled-node identity prevents
-// stream-delta updates from rerendering the pills.
+// Compact labels each dialog by scope. Detailed adds inline readings.
+// Settled-node identity keeps stream deltas from rerendering the pills.
 
 import { memo, useMemo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
@@ -178,7 +177,7 @@ function decodeSpeed(stats: WindowStats, t: Translate): string {
 /** The full reading above a pill, only while an ellipsis cuts its label; the delay matches the dock's context meter. */
 const FULL_READING_TOOLTIP = { side: 'top', portal: true, delayMs: 200, onlyWhenClipped: true } as const
 
-/** A static reading: used when the pill has no dialog rows or the mode is Compact. */
+/** A static reading when the detailed counts have no timing rows. */
 function PlainPill({ stat, icon, label, text }: PillContent) {
   return (
     <span className={css.anchor} data-composer-stat={stat}>
@@ -235,7 +234,7 @@ function DialogPill({ stat, icon, label, text, title, titleValue, children }: Pi
             </span>
             {titleValue !== undefined && <span className={dialogCss.titleValue}>{titleValue}</span>}
           </div>
-          <div className={dialogCss.titleRule} aria-hidden />
+          {children && <div className={dialogCss.titleRule} aria-hidden />}
           {children}
         </div>,
         document.body,
@@ -245,25 +244,23 @@ function DialogPill({ stat, icon, label, text, title, titleValue, children }: Pi
 }
 
 /**
- * Turn and step counts with whole-session speed, opening the time and speed
- * dialog; Compact keeps only the speed reading.
+ * Open time and speed details. Detailed mode also shows the available readings inline.
  */
 export const ActivityPill = memo(function ActivityPill({ useChat, useProjection, usePerformanceUsage, t }: StatPillProps) {
   const mode = usePerformanceUsage(value => value)
   const stats = useSessionStats(useChat, useProjection)
   const speed = stats.decodeMs > 0 ? decodeSpeed(stats, t) : null
   const icon = <IconGaugeOutlineRegular />
-  if (mode === 'compact') return speed === null ? null : <PlainPill stat="activity" icon={icon} {...reading(speed, null)} />
   if (stats.steps === 0) return null
   const counts = t('stats.counts', { turns: stats.turns, steps: stats.steps })
-  const content: PillContent = { stat: 'activity', icon, ...reading(counts, speed) }
-  // A window without one timed figure has no dialog rows to show, so the pill
-  // stays a plain reading instead of a button opening an empty dialog.
-  if (stats.llmMs <= 0 && stats.toolMs <= 0 && stats.ttftSteps <= 0 && speed === null) return <PlainPill {...content} />
+  const title = t('stats.dialog.title')
+  const content: PillContent = { stat: 'activity', icon, ...mode === 'compact' ? reading(title, null) : reading(counts, speed) }
+  const hasTiming = stats.llmMs > 0 || stats.toolMs > 0 || stats.ttftSteps > 0 || speed !== null
+  if (mode === 'detailed' && !hasTiming) return <PlainPill {...content} />
   return (
     // The counts head the dialog, so a cut-off reading stays complete once the dialog opens.
-    <DialogPill {...content} title={t('stats.dialog.title')} titleValue={counts}>
-      <dl className={dialogCss.details} data-session-stats-details>
+    <DialogPill {...content} title={title} titleValue={counts}>
+      {hasTiming && <dl className={dialogCss.details} data-session-stats-details>
         {stats.llmMs > 0 && (
           <>
             <dt>{t('stats.dialog.llmTime')}</dt>
@@ -288,12 +285,12 @@ export const ActivityPill = memo(function ActivityPill({ useChat, useProjection,
             <dd>{speed}</dd>
           </>
         )}
-      </dl>
+      </dl>}
     </DialogPill>
   )
 })
 
-/** Whole-log token total and cache hit; Compact keeps only the cache hit. */
+/** Whole-log token total and cache hit, with a scope label in Compact mode. */
 export const UsagePill = memo(function UsagePill({ useProjection, usePerformanceUsage, t }: StatPillProps) {
   const mode = usePerformanceUsage(value => value)
   const usage = useProjection('tokenUsage')
@@ -303,9 +300,7 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
   const cacheHit = cacheHitPercent(usage)
   const cacheHitText = cacheHit !== null ? t('stats.cacheHit', { percent: cacheHit }) : null
   const icon = <IconDatabaseOutlineRegular />
-  if (mode === 'compact') {
-    return cacheHitText === null ? null : <PlainPill stat="usage" icon={icon} {...reading(cacheHitText, null)} />
-  }
+  const title = t('stats.dialog.usageTitle')
   // Same aggregate as the Turn pill's totalTokens: every prompt-side billing bucket plus output.
   const total = billedInputTokens(usage) + usage.outputTokens
   const totalText = t('message.turnUsage.count', { count: formatTokens(total, t) })
@@ -313,8 +308,8 @@ export const UsagePill = memo(function UsagePill({ useProjection, usePerformance
     <DialogPill
       stat="usage"
       icon={icon}
-      {...reading(totalText, cacheHitText)}
-      title={t('stats.dialog.usageTitle')}
+      {...mode === 'compact' ? reading(title, null) : reading(totalText, cacheHitText)}
+      title={title}
       titleValue={exactCount(total, t)}
     >
       {/* jscpd:ignore-start -- the session-total bucket rows deliberately mirror

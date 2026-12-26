@@ -2,7 +2,9 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
   width: 100%;
+  overflow-wrap: anywhere;
   color: var(--dsw-alias-label-primary);
 }
 
@@ -29,6 +31,24 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.reports {
+  min-width: 0;
+}
+
+.management {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-bottom: 4px;
+}
+
+.exit {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 12px;
+  border-top: 0.5px solid var(--dsw-alias-muse-seam, var(--dsw-alias-border-l2));
 }
 
 .actions,
@@ -61,8 +81,6 @@
 
 :global([data-muse]) .title {
   color: var(--dsw-alias-muse-emphasis);
-  font-size: 14px;
-  font-weight: 550;
 }
 
 :global([data-muse]) .description {

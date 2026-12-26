@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MuseAccountFullDetails } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountFullDetails, MuseAccountUsageCounts } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountInjected, MuseAccountSectionProps } from './MuseAccountSection.tsx'
 import type { MuseAccountLocaleKey } from './locales.ts'
 import css from './MuseAccountDetails.module.css'
@@ -35,6 +35,12 @@ function timestamp(value: string): string {
   return new Date(value).toLocaleString('zh-CN', { timeZone: 'Asia/Shanghai', hour12: false })
 }
 
+/** The older protocol sums numeric fields even when none of the requests returned a usage report. */
+function measured(counts: MuseAccountUsageCounts, key: keyof MuseAccountUsageCounts): number | null {
+  if (key === 'requests' || key === 'reportedRequests') return counts[key]
+  return counts.requests > 0 && counts.reportedRequests === 0 && counts[key] === 0 ? null : counts[key]
+}
+
 /**
  * Read only the verified account's details and discard responses after the account page closes. A read that outlasts
  * `detailsTimeoutMs` fails like a refused one and its late answer is discarded. Account-data-v1 services answer without usage;
@@ -60,18 +66,19 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
   if (value.protocol === 'account-data-v1') return <MuseAccountRelayDetails t={t} value={value} usage={usage}
     usageTimeoutMs={usageTimeoutMs} onInvalidSession={onInvalidSession} />
   const ledger = value.usage
-  return <div className={css.details} data-muse-account-details aria-busy={busy}>
+  const emptyGroup = ledger.summary.requests === 0 ? t('noUsage') : unknown
+  return <div className={css.details} data-muse-account-details>
     <section className={css.card} aria-label={t('usageTitle')}>
       <MuseAccountUsageToolbar t={t} title={t('usageTitle')} periods={periods} period={query.period}
-        busy={busy} setQuery={setQuery} onRefresh={reload} />
-      {failed ? <p className={css.note} role="status">{t('detailsUnavailable')}</p> : null}
+        displayedPeriod={result.query.period} busy={busy} failed={failed} setQuery={setQuery} onRefresh={reload} />
       <p className={css.note}>{t('usageDisplayedPeriod', { period: t(periodCopy[result.query.period]) })}</p>
-      <dl className={css.overview} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => {
-        const count = summaryCount(t, ledger.summary[key])
-        return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
-          <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
-        </div>
-      })}</dl>
+      {ledger.summary.requests === 0 ? <p className={css.note}>{t('noUsage')}</p>
+        : <dl className={css.overview} data-muse-usage-summary aria-busy={busy}>{summaryMetrics.map(([key, label]) => {
+          const count = summaryCount(t, measured(ledger.summary, key))
+          return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
+            <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
+          </div>
+        })}</dl>}
       <p className={css.note}>{t('usageScope')}</p>
       <div className={css.metadata}>
         <span>{t('usageTrackingSince', { date: timestamp(ledger.since) })}</span>
@@ -81,11 +88,11 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
         <AccountFoldSummary title={t('usageRequests')} />
         <div className={css.body}>
           <dl className={css.breakdown}>{detailMetrics.map(([key, label]) => {
-            const count = summaryCount(t, ledger.summary[key])
+            const count = summaryCount(t, measured(ledger.summary, key))
             return <div key={key}><dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd></div>
           })}</dl>
           <p className={css.note}>{t('usageMissing')}</p>
-          {ledger.recent.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+          {ledger.recent.length === 0 ? <p className={css.note}>{t('usageEmptyPage')}</p> : <div className={css.scroll}>
             <table className={css.table} aria-label={t('usageRequests')}><thead><tr>
               <th>{t('requestId')}</th><th>{t('date')}</th><th>{t('provider')}</th><th>{t('model')}</th><th>{t('requestStatus')}</th><th>{t('usageSource')}</th>
               {tokenMetrics.map(([key, label]) => <th key={key} className={css.number}>{t(label)}</th>)}
@@ -106,20 +113,20 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
                 offset: ledger.pagination.offset + ledger.pagination.limit }))
             } : undefined} />
           <h5 className={css.heading}>{t('usageByModel')}</h5>
-          {ledger.byModel.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+          {ledger.byModel.length === 0 ? <p className={css.note}>{emptyGroup}</p> : <div className={css.scroll}>
             <table className={css.table} aria-label={t('usageByModel')}><thead><tr>
               <th>{t('provider')}</th><th>{t('model')}</th>{metrics.map(([key, label]) => <th key={key} className={css.number}>{t(label)}</th>)}
             </tr></thead><tbody>{ledger.byModel.map(row => <tr key={`${row.provider}:${row.model}`}>
               <td>{row.provider}</td><td>{row.model}</td>
-              {metrics.map(([key]) => <td key={key} className={css.number}>{number(row[key])}</td>)}
+              {metrics.map(([key]) => <td key={key} className={css.number}>{number(measured(row, key))}</td>)}
             </tr>)}</tbody></table>
           </div>}
           <h5 className={css.heading}>{t('usageByDay')}</h5>
-          {ledger.byDay.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+          {ledger.byDay.length === 0 ? <p className={css.note}>{emptyGroup}</p> : <div className={css.scroll}>
             <table className={css.table} aria-label={t('usageByDay')}><thead><tr>
               <th>{t('date')}</th>{metrics.map(([key, label]) => <th key={key} className={css.number}>{t(label)}</th>)}
             </tr></thead><tbody>{ledger.byDay.map(row => <tr key={row.date}>
-              <td>{row.date}</td>{metrics.map(([key]) => <td key={key} className={css.number}>{number(row[key])}</td>)}
+              <td>{row.date}</td>{metrics.map(([key]) => <td key={key} className={css.number}>{number(measured(row, key))}</td>)}
             </tr>)}</tbody></table>
           </div>}
         </div>

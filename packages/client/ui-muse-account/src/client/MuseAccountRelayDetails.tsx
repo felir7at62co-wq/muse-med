@@ -49,9 +49,9 @@ export function MuseAccountRelayDetails({ t, value, usage, usageTimeoutMs, onInv
   }
   const title = t(value.history === undefined ? 'usageTitle' : 'relayDetailTitle')
   return <div className={css.details} data-muse-account-details>
-    <section className={css.card} aria-label={title} aria-busy={busy}>
+    <section className={css.card} aria-label={title} aria-busy={result === undefined && busy}>
       <MuseAccountUsageToolbar t={t} title={title} periods={periods} period={query.period}
-        busy={busy} setQuery={setQuery} onRefresh={firstPage} />
+        displayedPeriod={result?.query.period} busy={busy} failed={failed} setQuery={setQuery} onRefresh={firstPage} />
       {result === undefined
         ? <>
           <p className={css.note}>{t('relayUsageScope')}</p>
@@ -60,7 +60,7 @@ export function MuseAccountRelayDetails({ t, value, usage, usageTimeoutMs, onInv
             {failed ? <Button variant="outline" onClick={firstPage}>{t('usageRetry')}</Button> : null}
           </div>
         </>
-        : <RelayUsagePage t={t} value={result.value} query={result.query} busy={busy} failed={failed} setQuery={setQuery} />}
+        : <RelayUsagePage t={t} value={result.value} query={result.query} busy={busy} setQuery={setQuery} />}
     </section>
     {value.history === undefined ? null : <MuseAccountHistory t={t} value={value.history} />}
     <MuseAccountProfileSections t={t} account={value.profile?.account ?? value.account}
@@ -73,25 +73,25 @@ interface RelayUsagePageProps extends Pick<MuseAccountSectionProps, 't'> {
   /** The query this page answered. */
   readonly query: AccountQuery<RelayPeriod>
   readonly busy: boolean
-  readonly failed: boolean
   readonly setQuery: (update: (current: AccountQuery<RelayPeriod>) => AccountQuery<RelayPeriod>) => void
 }
 
 /** One displayed usage page: its period, summary, requests and cursor navigation that keeps the page's date range. */
-function RelayUsagePage({ t, value: usage, query, busy, failed, setQuery }: RelayUsagePageProps): ReactNode {
+function RelayUsagePage({ t, value: usage, query, busy, setQuery }: RelayUsagePageProps): ReactNode {
   const nextCursor = usage.nextCursor
   const previousPage = query.previous.at(-1)
   const range = { from: usage.from, to: usage.to }
   const number = (count: number | null | undefined): string => count === null || count === undefined ? t('notReported') : count.toLocaleString()
   return <>
-    {failed ? <p className={css.note} role="status">{t('detailsUnavailable')}</p> : null}
     <p className={css.note}>{t('relayUsagePeriod', { from: usage.from, to: usage.to })}</p>
-    <dl className={css.overview} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => {
-      const count = summaryCount(t, usage.summary[key])
-      return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
-        <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
-      </div>
-    })}</dl>
+    {usage.summary.requests === 0
+      ? usage.health.state === 'ok' && <p className={css.note}>{t('noUsage')}</p>
+      : <dl className={css.overview} data-muse-usage-summary aria-busy={busy}>{summaryMetrics.map(([key, label]) => {
+        const count = summaryCount(t, usage.summary[key])
+        return <div key={key} className={key === 'totalTokens' ? css.totalMetric : undefined}>
+          <dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd>
+        </div>
+      })}</dl>}
     <p className={css.note}>{t('relayUsageScope')}</p>
     {usage.health.state === 'degraded' ? <p className={css.note} role="status">{t('usageDegraded')}</p> : null}
     <details className={css.fold}>
@@ -102,7 +102,7 @@ function RelayUsagePage({ t, value: usage, query, busy, failed, setQuery }: Rela
           return <div key={key}><dt>{t(label)}</dt><dd title={count.title}>{count.text}</dd></div>
         })}</dl>
         <p className={css.note}>{t('usageMissing')}</p>
-        {usage.items.length === 0 ? <p className={css.note}>{t('noUsage')}</p> : <div className={css.scroll}>
+        {usage.items.length === 0 ? <p className={css.note}>{t('usageEmptyPage')}</p> : <div className={css.scroll}>
           <table className={css.table} aria-label={t('usageRequests')}><thead><tr>
             <th>{t('requestId')}</th><th>{t('dateUtc')}</th><th>{t('model')}</th>
             <th>{t('requestStatus')}</th><th>{t('usageReport')}</th><th>{t('usageSource')}</th>

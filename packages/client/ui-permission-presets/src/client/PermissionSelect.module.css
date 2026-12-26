@@ -86,14 +86,18 @@
 }
 
 /* Narrow composer: mode text collapses while icons stay visible.
-   Only triggers that actually carry a mode glyph drop their label —
-   a host-configured mode without one keeps its text as the sole identifier.
+   Modes without a glyph keep their only identifier. Muse also retains
+   the text of modes that require explicit risk confirmation.
    The 460px cut is the point where the row (attach + modes + model + send)
    starts squeezing labels; the container is the composer row (InputBar .row —
    anonymous query because CSS modules hash container-names per module). */
 @container (max-width: 460px) {
   .trigger:has(.triggerIcon) .triggerLabel {
     display: none;
+  }
+
+  :global([data-muse]) .trigger[data-confirmation] .triggerLabel {
+    display: block;
   }
 }
 
@@ -102,6 +106,7 @@
 }
 
 :global([data-muse]) .trigger {
+  padding-inline: 3px;
   color: var(--dsw-alias-muse-muted);
   font-size: 12px;
   border-radius: var(--dsw-radius-sm);
@@ -112,7 +117,17 @@
   font-weight: 450;
 }
 
+:global([data-muse]) .trigger[data-confirmation]:not(:disabled) {
+  color: var(--dsw-alias-muse-emphasis);
+}
+
+:global([data-muse]) .triggerIcon svg {
+  width: 16px;
+  height: 16px;
+}
+
 :global([data-muse]) .chevron {
+  color: inherit;
   width: 12px;
   height: 12px;
 }

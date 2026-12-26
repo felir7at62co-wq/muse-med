@@ -218,8 +218,8 @@ function taskNames(): string[] {
 }
 
 /** The empty state's action, which opens the manual creation dialog. */
-function emptyNewTaskButton(dictionary: Dictionary = en): HTMLElement {
-  return within(screen.getByRole('status')).getByRole('button', { name: dictionary['empty.action'] })
+function emptyManualButton(dictionary: Dictionary = en): HTMLElement {
+  return within(screen.getByRole('status')).getByRole('button', { name: dictionary['host.manualCreate'] })
 }
 
 function detailViewLabels(dictionary: Dictionary) {
@@ -494,12 +494,10 @@ it('updates original Session navigation as metadata arrives and archive state ch
 describe('Task manager catalog', () => {
   it('starts a new Session from the heading and offers manual creation from its method menu', () => {
     const h = mount({ records: [at] })
-    // The heading's compact action and the empty state's named action are the
-    // mock's two creation entries; only the heading's shows while a row exists.
     const group = screen.getByRole('group', { name: en['host.create'] })
-    fireEvent.click(within(group).getByRole('button', { name: en['new.action'] }))
+    fireEvent.click(within(group).getByRole('button', { name: en['host.chatCreate'] }))
     expect(h.props.onNewTask).toHaveBeenCalledOnce()
-    expect(screen.queryByRole('button', { name: en['empty.action'] })).toBeNull()
+    expect(screen.queryByRole('button', { name: en['host.manualCreate'] })).toBeNull()
     const method = within(group).getByRole('button', { name: en['host.createMethod'] })
     expect(method.getAttribute('aria-haspopup')).toBe('menu')
     fireEvent.click(method)
@@ -528,7 +526,7 @@ describe('Task manager catalog', () => {
     const heading = page.querySelector<HTMLElement>(`.${css.pageHeading!}`)!
     expect(heading.querySelector('h1')?.textContent).toBe(en['title'])
     expect(heading.querySelector('p')).toBeNull()
-    expect(heading.querySelector(`.${css.creationActions!}`)?.textContent).toBe(en['new.action'])
+    expect(heading.querySelector(`.${css.creationActions!}`)?.textContent).toBe(en['host.chatCreate'])
     // The filter row carries the status group alone: the type chips are gone.
     const filters = page.querySelector<HTMLElement>(`.${css.filters!}`)!
     expect(within(filters).getAllByRole('group')).toHaveLength(1)
@@ -714,7 +712,7 @@ describe('Task manager catalog', () => {
     expect(taskNames()).toEqual(['Quarterly report'])
   })
 
-  it('combines search with the status filter and keeps both behind the empty state action', () => {
+  it('clears search and status together and restores focus to the selected filter', () => {
     const h = mount()
     const statuses = screen.getByRole('group', { name: en['statusFilter.label'] })
     const chooseStatus = (name: string) => fireEvent.click(within(statuses).getByRole('button', { name }))
@@ -724,20 +722,13 @@ describe('Task manager catalog', () => {
     expect(taskNames()).toEqual([])
     expect(screen.getByRole('status').textContent).toContain(en['list.noMatches'])
     expect(screen.queryByText(en['list.empty'])).toBeNull()
-    // The empty state's action opens manual creation instead of resetting the
-    // filters the reader chose; closing the form leaves both in place.
-    fireEvent.click(emptyNewTaskButton())
-    const dialog = screen.getByRole('complementary')
+    fireEvent.click(within(screen.getByRole('status')).getByRole('button', { name: en['empty.clearFilters'] }))
     expect(h.props.onNewTask).not.toHaveBeenCalled()
-    fireEvent.click(within(dialog).getByRole('button', { name: en['host.closeCreate'] }))
     expect(screen.queryByRole('complementary')).toBeNull()
-    expect(taskNames()).toEqual([])
-    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('release')
-    expect(within(statuses).getByRole('button', { name: en['status.ended'] }).getAttribute('aria-pressed')).toBe('true')
-    // The status filter is the one excluding every row the search selects.
-    chooseStatus(en['statusFilter.all'])
-    expect(taskNames()).toEqual(['Review release'])
-    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(screen.getByRole<HTMLInputElement>('searchbox').value).toBe('')
+    const all = within(statuses).getByRole('button', { name: en['statusFilter.all'] })
+    expect(all.getAttribute('aria-pressed')).toBe('true')
+    expect(document.activeElement).toBe(all)
     expect(taskNames()).toEqual(['Send summary', 'Review release', 'Check metrics'])
   })
 
@@ -809,7 +800,7 @@ describe('Task manager catalog', () => {
     ['paused', records, 'list.emptyPaused'],
     ['ended', records, 'list.emptyInactive'],
     ['active', [paused], 'list.emptyActive'],
-  ] as const)('clears a status-only exclusion from its own filter group: %s', (status, rows, title) => {
+  ] as const)('clears a status-only exclusion from the empty list: %s', (status, rows, title) => {
     mount({ records: rows })
     const statuses = screen.getByRole('group', { name: en['statusFilter.label'] })
     fireEvent.click(within(statuses).getByRole('button', { name: en[`status.${status}`] }))
@@ -817,7 +808,7 @@ describe('Task manager catalog', () => {
     const empty = screen.getByRole('status')
     expect(empty.textContent).toContain(en[title])
     expect(empty.textContent).not.toContain(en['list.noMatches'])
-    fireEvent.click(within(statuses).getByRole('button', { name: en['statusFilter.all'] }))
+    fireEvent.click(within(empty).getByRole('button', { name: en['empty.clearFilters'] }))
     expect(taskNames()).toHaveLength(rows.length)
     expect(within(statuses).getByRole('button', { name: en['statusFilter.all'] }).getAttribute('aria-pressed')).toBe('true')
   })
@@ -837,7 +828,7 @@ describe('Task manager catalog', () => {
     expect(paths?.[10]?.getAttribute('fill')).toBe('var(--dsw-alias-illustration-shadow)')
     expect(paths?.[17]?.getAttribute('fill')).toBe('var(--dsw-alias-illustration-detail)')
     expect(paths?.[18]?.getAttribute('fill')).toBe('var(--dsw-alias-illustration-inset)')
-    expect(emptyNewTaskButton().textContent).toBe(en['empty.action'])
+    expect(emptyManualButton().textContent).toBe(en['host.manualCreate'])
   })
 
   it('distinguishes an empty catalog, loading, and a failed read', () => {
@@ -852,12 +843,13 @@ describe('Task manager catalog', () => {
     expect(h.props.onRetry).toHaveBeenCalledOnce()
     h.update({ status: 'ready' })
     expect(screen.getByRole('status').textContent).toContain(en['list.empty'])
-    // The mock keeps one creation entry in the empty state whether or not a
-    // query is active, so the action never disappears behind a filter.
-    expect(emptyNewTaskButton().textContent).toBe(en['empty.action'])
+    expect(emptyManualButton().textContent).toBe(en['host.manualCreate'])
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'missing' } })
     expect(screen.getByRole('status').textContent).toContain(en['list.noMatches'])
-    expect(emptyNewTaskButton().textContent).toBe(en['empty.action'])
+    expect(screen.queryByRole('button', { name: en['host.manualCreate'] })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: en['empty.clearFilters'] }))
+    expect(emptyManualButton().textContent).toBe(en['host.manualCreate'])
+    expect(h.props.onNewTask).not.toHaveBeenCalled()
   })
 
   it('keeps previously loaded rows available during loading and errors', () => {
@@ -882,7 +874,7 @@ describe('clearing inactive tasks', () => {
     ...ended, id: 'task-ended-two' as ScheduleId, title: 'Ended report', prompt: 'Ended report',
   }
 
-  /** The heading's actions; only the primary New control remains there. */
+  /** The heading's split creation button. */
   function creationActions(): HTMLElement {
     return document.querySelector<HTMLElement>(`.${css.creationActions!}`)!
   }
@@ -908,7 +900,7 @@ describe('clearing inactive tasks', () => {
 
   it('offers the cleanup in the search row only while an ended task is visible', () => {
     const h = mount()
-    expect(creationActions().textContent).toBe(en['new.action'])
+    expect(creationActions().textContent).toBe(en['host.chatCreate'])
     expect(screen.queryByRole('button', { name: en['list.more'] })).toBeNull()
     h.update({ records: [...records, endedTask] })
     // The cleanup is the search row's More menu, not a second heading action.

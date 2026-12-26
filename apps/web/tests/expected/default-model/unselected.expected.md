@@ -1,5 +1,7 @@
-- textbox "描述你想要构建的内容, / 调用指令, @ 文件或对话"
+- textbox "给 Muse 发消息，/ 调用指令，@ 引用文件"
 - button "添加文件或调用指令"
+- button "选择工作区，当前为workspace": work space
+- button "标准模式"
 - button "访问模式，当前：工作区内修改": 工作区内修改
 - button "请选择模型"
 - button "发送消息" [disabled]

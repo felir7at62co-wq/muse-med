@@ -1,1 +1,22 @@
-- text: {{throughput}} tok/s Cache hit 98%
+- button "Session statistics"
+- button "Session usage"
+- dialog "Session statistics":
+  - text: Session statistics 3 turns 4 steps
+  - term: LLM time
+  - definition: {{duration}}
+  - term: Tool time
+  - definition: {{duration}}
+  - term: Avg time to first token (TTFT)
+  - definition: {{duration}}
+  - term: Tokens per second (TPS)
+  - definition: {{throughput}} tok/s
+- dialog "Session usage":
+  - text: Session usage 7,907 tok
+  - term: Cache hit
+  - definition: 98%
+  - term: Uncached input
+  - definition: 124 tok
+  - term: Cached input
+  - definition: 7,680 tok
+  - term: Output
+  - definition: 103 tok

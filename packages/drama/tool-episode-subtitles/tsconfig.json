@@ -13,6 +13,7 @@
     { "path": "../../../vendor/schemastery" },
     { "path": "../../core/system-prompt" },
     { "path": "../../core/tools" },
+    { "path": "../../interaction/user-questions" },
     { "path": "../../llm/llm" },
     { "path": "../../subprocess/subprocess" },
     { "path": "../../util/atomic-write" },

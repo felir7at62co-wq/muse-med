@@ -1532,7 +1532,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             ...(agent ? { cardReads: { store: cardReads, reader: agent.session.id } } : {}),
           })
           // Only this Host's successful watch enrollment may issue these identities.
-          const { generation_watch_id: _watchId, generation_watch_group_exchange_id: _groupId, ...safe } = result
+          const { generation_watch_id: _watchId, generation_watch: _watch,
+            generation_watch_group_exchange_id: _groupId, ...safe } = result
           // 剧变 quotes nothing before a submit, so a prepared card carries the gateway's estimate.
           return input.method === 'prepare_video' || safe.canonical_method === 'prepare_video' ? await withPriceEstimate(ctx, safe) : safe
         }
@@ -1625,7 +1626,13 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           const report = enrollment.initial ? await watch.executeDispatch(enrollment.id, submit) : await dispatch(() =>
             Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
           captured.lease.assertCurrent()
+          // Registration is independent of acceptance. A reused watch may already have delivered its notice.
           const result = { ...report, generation_watch_id: enrollment.id,
+            generation_watch: {
+              registration: enrollment.initial ? 'created' : 'reused',
+              guidance: (enrollment.initial ? '' : '原通知可能已送达。')
+                + '同一任务无需另开 jubian_watch。受理不明时只按原 key 对账，不重提。',
+            },
             ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}), ...repairField() }
           if (enrollment.initial) {
             generationBindings.set(args, { binding: captured.binding,

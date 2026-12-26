@@ -1,16 +1,13 @@
 - button "New session"
 - button "Collapse sidebar"
 - button "New session": New Session
+- button "Search sessions"
 - navigation "Global panels":
   - button "Plugins"
   - button "Automation tasks"
   - button "Unpin Automation tasks from sidebar"
-  - button "Asset library"
-  - button "Unpin Asset library from sidebar"
   - button "More"
 - text: Workspaces
-- button "Search sessions"
-- textbox "Search session names"
 - button "View options"
 - button "Add workspace"
 - tree "Sessions":
@@ -19,11 +16,11 @@
 - button "Settings"
 - banner:
   - button "Open right sidebar"
-- text: Into the Unknown Preview
-- button "Choose workspace": workspace
-- button "Standard mode"
-- textbox "Describe what you want to build, / commands, @ files or sessions"
+- text: 你站在桥上看风景，
+- textbox "Message Muse, / commands, @ files or sessions"
 - button "Add files or run commands"
+- button "Choose workspace, currently workspace": work space
+- button "Standard mode"
 - 'button "Access mode, current: Workspace Write"': Workspace Write
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
 - button "Send message" [disabled]

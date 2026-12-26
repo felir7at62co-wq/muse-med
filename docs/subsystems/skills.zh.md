@@ -251,7 +251,9 @@ interface Config {
 
 启用任务技能后，`select_skill_task` 用 `list`、`new`、`resume` 管理本会话的独立任务及其版本。跨会话的 `sources` 只列出当前工作区中该账号仍有权接续的任务。`continue` 用返回的短标识重新核验来源，不能直接指定会话 ID。原生分叉从指定切点承接当时有效的技能，独立新任务从自己的版本开始。
 
-提供方通过 `skills/task-access` 给出按需授权检查，通过 `skills/load-problem` 给出可安全显示的加载失败说明。加载器在步骤获准前串行发送 `skills/task-history`，列出任务起点、可保留的原始消息序号、所有通过复核的技能提供方和元数据、要恢复的指引及本步待发消息。旧调用可缺少提供方标识，来源标识本身不能充当授权。
+提供方通过 `skills/task-access` 按需核验权限，通过 `skills/load-problem` 给出可安全显示的加载失败说明。目录查询可以用 `alternative` 传入实际胜出的来源，给同名方法标明出处。提供方可以向 `skills/task-boundary` 查询当前任务中已选的本方技能名和任务上限。旧调用可缺少提供方标识，来源标识本身不能充当授权。
+
+加载器在步骤获准前串行发送 `skills/task-history`，列出任务起点、可保留的原始消息序号、获准保留关联资料的提供方和元数据、要恢复的指引及本步待发消息。桌面 Host 只保留当前任务里已核方法仍在引用的同版公司附件。结束一项方法会撤下它独用的附件，其他生效方法仍在引用的共享资料可以保留。
 
 ## 浏览器 Session 目录
 
@@ -482,10 +484,11 @@ Ask a provider for a safe explanation of a failed skill load.
  * Ask a provider for a safe explanation of a failed skill load.
  * @param payload.scope - Live Agent that requested the skill.
  * @param payload.name - Requested skill name.
+ * @param payload.alternative - For catalog display, ask whether another source won this name.
  * @returns A diagnostic safe to show the caller, or undefined for the loader's default message.
  * @mode bail
  */
-'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined
+'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey name: string alternative?: Pick<SkillSummary, 'provider' | 'source'> }): string | undefined
 ```
 
 Types: [ScopeKey](scope.zh.md) · [Scoped](scope.zh.md)
@@ -526,11 +529,13 @@ Read the task tracked by the visible skill loader. Dispatch with the Agent's sco
  * consumes it. An explicit selection of a transferred skill takes priority during discovery.
  * @param payload.scope - Live Agent that owns the skill lookup.
  * @param payload.id - Session id of that same Agent.
+ * @param payload.provider - Request the names selected from this provider and the activation limit.
  * @returns The first event offset, whether any skills are active, and the pending source if present.
+ * Only a provider query includes its selection. That selection does not establish current access.
  * Returns undefined without a matching live Agent and task-aware loader.
  * @mode bail
  */
-'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }): { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined
+'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string; provider?: string }): { start: number active: boolean from?: { id: string; start: number; providers?: readonly string[] } selection?: { names: readonly string[]; limit: number } } | undefined
 ```
 
 Types: [ScopeKey](scope.zh.md) · [Scoped](scope.zh.md)
@@ -550,7 +555,7 @@ Publish the visible loader's revalidated task skill history before admitting a s
  * @param payload.id - Session id of that Agent.
  * @param payload.start - First event offset of the current task.
  * @param payload.active - Complete, authorized skill activations to keep at their original sequences.
- * @param payload.verified - Providers and metadata of all authorized skills, including those due for recovery.
+ * @param payload.verified - Providers and metadata cleared to retain associated resources, including on recovery.
  * @param payload.recovery - Pending task skill instructions, empty if none are due.
  * @param payload.messages - Messages proposed for the next step.
  * @mode serial

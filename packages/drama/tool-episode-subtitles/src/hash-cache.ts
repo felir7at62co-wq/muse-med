@@ -1,9 +1,9 @@
 /**
  * Stat-keyed SHA-256 cache and probe memo for one project root.
  *
- * `<root>/.muse-hash-cache.json` maps each absolute path to `{size, mtimeMs, ino, sha256}`; a file is read again
- * only when its stat changes. Probe outputs are memoized by content digest, so a re-run does not start ffprobe
- * for unchanged media. The file is rewritten under its writer lock with an atomic rename.
+ * `<root>/.muse-hash-cache.json` maps each absolute path to `{size, mtimeMs, ino, sha256}`. An explicit
+ * selection verifies current bytes and refreshes the same entry that subsequent probes and transcripts use.
+ * Probe outputs are memoized by content digest. The cache is saved under its writer lock with an atomic rename.
  */
 import { readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -58,32 +58,37 @@ export class HashCache {
   }
 
   /**
-   * Digest one file, reading it only when its size, modification time or inode changed.
+   * Digest one file and check that its stat remains stable during the read.
    * @param file - Absolute path.
    * @param signal - Owning call cancellation.
+   * @param mode - By default reuse a matching stat. Use verify to read the bytes even on a stat match.
    * @returns Lowercase SHA-256.
    */
-  async sha256(file: string, signal?: AbortSignal): Promise<string> {
+  async sha256(file: string, signal?: AbortSignal, mode: 'cached' | 'verify' = 'cached'): Promise<string> {
     const running = this.pending.get(file)
-    if (running !== undefined) return await running
+    if (running !== undefined && mode === 'cached') return await running
     const work = (async () => {
+      // An in-flight stat lookup may return stale bytes. Serialize the verification behind it.
+      if (running !== undefined) await running
       const before = await stat(file)
       const cached = this.files.get(file)
-      if (cached !== undefined && cached.size === before.size && cached.mtimeMs === before.mtimeMs && cached.ino === before.ino) {
-        return cached.sha256
-      }
+      const sameStat = cached !== undefined && cached.size === before.size
+        && cached.mtimeMs === before.mtimeMs && cached.ino === before.ino
+      if (sameStat && mode === 'cached') return cached.sha256
       const sha256 = await fileSha256(file, signal)
       const after = await stat(file)
       if (after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ino !== before.ino) {
         throw new Error(`${file} changed while it was being read; retry after it is written.`)
       }
-      this.files.set(file, { size: after.size, mtimeMs: after.mtimeMs, ino: after.ino, sha256 })
-      this.dirty = true
+      if (!sameStat || cached.sha256 !== sha256) {
+        this.files.set(file, { size: after.size, mtimeMs: after.mtimeMs, ino: after.ino, sha256 })
+        this.dirty = true
+      }
       return sha256
     })()
     this.pending.set(file, work)
     try { return await work }
-    finally { this.pending.delete(file) }
+    finally { if (this.pending.get(file) === work) this.pending.delete(file) }
   }
 
   /**

@@ -27,8 +27,10 @@ it('opens and removes the workspace tab with the plugin', async () => {
   ctx.provide('workspaces', { list, create })
   ctx.provide('uiWorkspace', { openWorkspace })
   await vi.waitFor(() => {
-    expect(ctx.sidebarRightTabs.guide().map(entry => [entry.kind, entry.title()])).toEqual([['muse-workspace', '工作间']])
+    expect(ctx.sidebarRightTabs.guide().map(entry => [entry.kind, entry.title()])).toEqual([['muse-workspace', '管理工作区']])
   })
+  expect(create).not.toHaveBeenCalled()
+  expect(openWorkspace).not.toHaveBeenCalled()
   const entry = slots.entries('sidebar.right.pane.tab')[0]
   expect(entry?.options).toMatchObject({ key: ctx.sidebarRightTabs.get('muse-workspace')?.id })
   const injected = entry?.inject?.() as {

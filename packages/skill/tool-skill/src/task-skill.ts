@@ -214,7 +214,7 @@ function unavailableNotice(name: string): string {
 
 /** Opaque resource descriptions can pin a release and its attachments. Local directories may move. */
 function recoverBody(phase: ActiveSkill, skill: SkillDefinition): { body: string; complete: boolean } | undefined {
-  if (taskSkillVersion(skill) !== phase.version) return undefined
+  if (phase.provider !== undefined && phase.provider !== skill.provider || taskSkillVersion(skill) !== phase.version) return undefined
   const body = renderSkillContent(skill)
   const complete = phase.shownHash === createHash('sha256').update(body).digest('hex')
   if (!complete && skill.resourceBase?.kind === 'opaque') return undefined
@@ -232,12 +232,13 @@ function recoverBody(phase: ActiveSkill, skill: SkillDefinition): { body: string
  * @param limit - Task skills kept in effect at once; one more activation releases the oldest.
  * @param requirements - Tool calls refused until their task skills are in effect; every matching rule applies, and the
  * next admitted step loads the missing skills. Every rule names a task skill, and no tool requires more than `limit`.
+ * @returns A check for explicit loads that would replace a selected provider or opaque edition.
  */
 export async function installTaskSkillRecovery(
   ctx: Context, names: ReadonlySet<string>, maxChars: number, loader: ToolDefinition,
   invokedSkillNames: (messages: readonly UserMessage[]) => string[],
   limit = 1, requirements: readonly ToolSkillRule[] = [],
-): Promise<void> {
+): Promise<(agent: Agent, skill: SkillDefinition) => boolean> {
   const admits = (name: string): boolean => names.has(ANY_TASK_SKILL) || names.has(name)
   for (const name of names) {
     if (name !== ANY_TASK_SKILL && reloadNotice(name).length > maxChars) throw new RangeError('taskSkillMaxChars must fit the reload notice for each task skill')
@@ -327,14 +328,17 @@ export async function installTaskSkillRecovery(
     }
     if (phase.active.length > 0) carried.set(to, { skills: phase.active, from: { id: from, start: phase.start }, selecting: false })
   })
-  ctx.on('skills/task-boundary', ({ scope, id }) => {
+  ctx.on('skills/task-boundary', ({ scope, id, provider }) => {
     const agent = ctx.agents.get(SessionId(id))
     if (!agent || agent !== scope || ctx.tools.get('skill', agent) !== loader) return undefined
     const { start, active } = phases.stateOf(agent.session)
     const pending = carried.get(agent)
-    if (!pending || pending.selecting) return { start, active: active.length > 0 }
+    const boundary = { start, active: active.length > 0, ...provider === undefined ? {} : {
+      selection: { names: active.filter(item => item.provider === provider).map(item => item.name), limit },
+    } }
+    if (!pending || pending.selecting) return boundary
     const providers = [...new Set(pending.skills.flatMap(item => item.provider === undefined ? [] : [item.provider]))]
-    return { start, active: active.length > 0, from: { ...pending.from, ...providers.length ? { providers } : {} } }
+    return { ...boundary, from: { ...pending.from, ...providers.length ? { providers } : {} } }
   })
   // Skills a refused tool call is waiting for; the agent's next admitted step loads them.
   const requested = new WeakMap<Agent, Set<string>>()
@@ -387,7 +391,9 @@ export async function installTaskSkillRecovery(
     }
     const gone = new Set<string>()
     // The Host adds a required skill only where the model may load it too.
-    for (const name of wanted) if (!selected.has(name) && !await loadable(name)) gone.add(name)
+    for (const name of wanted) {
+      if (!selected.has(name) && !await loadable(name, inEffect(agent).find(item => item.name === name))) gone.add(name)
+    }
     // A step that was refused or aborted keeps the skills waiting; an admitted one takes them once.
     if (transfer && carried.get(agent) === transfer) carried.delete(agent)
     if (failed.size > 0) untransferred.set(agent, failed)
@@ -409,13 +415,19 @@ export async function installTaskSkillRecovery(
       const agent = exec.agent
       if (!agent || ctx.tools.get('skill', agent) !== loader) return undefined
       const required = [...new Set(requirements.filter(rule => matchesCall(rule, exec.name, exec.arguments)).map(rule => rule.skill))]
-      const active = inEffect(agent).map(item => item.name)
-      if (required.every(name => active.includes(name))) return undefined
-      const missing = required.find(name => !active.includes(name) && untransferred.get(agent)?.has(name))
+      if (!required.length) return undefined
+      const selected = inEffect(agent)
+      const active = selected.map(item => item.name)
+      const missing = required.find((name) => {
+        const phase = selected.find(item => item.name === name)
+        if (!phase) return untransferred.get(agent)?.has(name)
+        return prepared.get(agent)?.skills.some(item => item.seq === phase.seq && !item.verified)
+      })
       if (missing) return {
         reason: `${exec.name} has not run. ${unavailableNotice(missing)}`,
         info: { name: 'TaskSkillUnavailable', code: 'TASK_SKILL_UNAVAILABLE' },
       }
+      if (required.every(name => active.includes(name))) return undefined
       const load = skillsToLoad(required, active, limit)
       const wanted = requested.get(agent) ?? new Set<string>()
       for (const name of load) wanted.add(name)
@@ -524,4 +536,10 @@ export async function installTaskSkillRecovery(
     },
     presentCall({ name }) { return { card: 'generic', title: `End task skill ${name}`, kind: 'other' } },
   }))
+  return (agent, skill) => {
+    const phase = inEffect(agent).find(item => item.name === skill.name)
+    if (!phase) return true
+    if (phase.provider !== undefined && phase.provider !== skill.provider) return false
+    return skill.resourceBase?.kind !== 'opaque' || recoverBody(phase, skill) !== undefined
+  }
 }

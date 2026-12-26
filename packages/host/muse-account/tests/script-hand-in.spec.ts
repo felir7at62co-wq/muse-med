@@ -499,6 +499,16 @@ it('still refuses a hand-in that names no title, and writes the rules hard in th
   expect(text(tool?.parameters)).toContain('"check"')
 })
 
+it('separates checking review coverage, submitting a requested version and locking it', async () => {
+  const { ctx } = await setup()
+  const tool = ctx.tools.schemas().find(entry => entry.name === 'muse_script_hand_in')
+  expect(tool?.description).toContain('仅当用户有入库意图时，用当前 Muse 账号向管理台剧本库提交指定版本。对话展示和本地导出无需提交。')
+  expect(tool?.parameters).toMatchObject({ properties: {
+    check: { description: '设为 true 只查复核情况，不交稿。可省略 title，提供 episodes 或 episode_files 时按集返回复核缺口和定稿提醒。' },
+    final: { description: '仅当用户明确要求在剧本库锁定该版时设为 true。锁定后不能再加版本。默认待查。' },
+  } })
+})
+
 it('answers the same new script again in one turn with the first receipt, and tells a different one it makes one more', async () => {
   const cwd = await workspace()
   const { ctx, client } = await setup()

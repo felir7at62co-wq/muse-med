@@ -19,6 +19,15 @@ describe('PerformanceUsagePolicy', () => {
     expect(host.set).toHaveBeenCalledTimes(1)
   })
 
+  it('adopts a saved detailed mode before exposing the Muse default and never writes on read', () => {
+    const host = stubConfigForm<ChatSettings>()
+    host.publish({ value: { linkOpening: 'sidebar', performanceUsage: 'detailed' } })
+    const policy = new PerformanceUsagePolicy(host.scope, 'compact')
+    expect(policy.mode.getSnapshot()).toBe('detailed')
+    expect(host.set).not.toHaveBeenCalled()
+    policy.dispose()
+  })
+
   it('adopts accepted Host settings at construction and after updates', () => {
     const host = stubConfigForm<ChatSettings>()
     host.publish({ value: { linkOpening: 'sidebar', transcriptView: 'normal', performanceUsage: 'compact' } })

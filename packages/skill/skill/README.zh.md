@@ -54,7 +54,7 @@ kind: "package-reference"
 - **按需加载。** 注册表请求胜出候选项的完整指令，返回前核对名称、提供方和来源。
 - **嵌入式 skill。** 插件可用 `ctx.skills.register(...)` 注册内存中的 skill；注册表会补入默认调用策略与 `runtime` 提供方标签。同层同名运行时注册采用先到先得，并记录警告。
 - **提供方注册。** 提供方用 `ctx.skills.registerProvider(...)` 贡献目录；注册是同步的，返回的 disposer（资源释放）会移除该提供方。`runtime` 是保留的提供方名称。
-- **按任务读取。** 提供方可以用 `ctx.bail(agentCarrier(agent), 'skills/task-boundary', { scope: agent, id: agent.id })` 向当前 Agent 可见的[技能加载器](../tool-skill/README.zh.md#recover-a-task-skill)查询本次读取属于哪个任务。没有返回值时，提供方无法据此确定任务。每次读取仍需校验权限。
+- **按任务读取。** 提供方可以用 `ctx.bail(agentCarrier(agent), 'skills/task-boundary', { scope: agent, id: agent.id })` 向当前 Agent 可见的[技能加载器](../tool-skill/README.zh.md#recover-a-task-skill)查询本次读取属于哪个任务。没有返回值时，提供方无法据此确定任务。传入 `provider` 可查该提供方在当前任务中已选的技能名和加载器的激活上限。每次读取仍需校验权限。
 
 预设通过 `ctx.skills.register(...)` 注册内置指引时，可以同时设置 `source: 'bundled'` 和 `bundledFallback: true`。这份技能的 rank 为 600。即使同名技能来自上层作用域，只要 rank 数值更小，就优先使用它。rank 相同时，较近的作用域优先。后备技能仍属于原预设，保留原来的运行时提供方标识。
 

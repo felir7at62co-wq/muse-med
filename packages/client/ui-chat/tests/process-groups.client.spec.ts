@@ -73,7 +73,7 @@ function harness(nodes: readonly ChatConversationViewNode[], currentTimeline = t
 describe('Definition-owned Chat process groups', () => {
   it.each([
     ['whitespace', '  one\t\n two  ', 'one two'],
-    ['empty text', ' \t\n ', 'bash'],
+    ['empty text', ' \t\n ', ''],
     ['exact limit', 'x'.repeat(160), 'x'.repeat(160)],
     ['overflow', 'x'.repeat(161), `${'x'.repeat(159)}…`],
     ['space at cutoff', `${'x'.repeat(158)} \n yz`, `${'x'.repeat(158)}…`],
@@ -230,7 +230,7 @@ describe('Definition-owned Chat process groups', () => {
     args.append('{}')
     h.builder.apply({ upserts: [{ ...preparing, data: { root: { ...preparing.data.root } } }], timeline })
     h.commit()
-    expect(source.getSnapshot()?.data.summary.runningDetail).toBe(name)
+    expect(source.getSnapshot()?.data.summary.runningDetail).toBe('')
     h.builder.apply({ upserts: [started], timeline })
     h.commit()
     expect(source.getSnapshot()?.data.summary).toEqual({ counts: [{ kind, count: 1 }], running: kind, runningDetail: 'pwd' })

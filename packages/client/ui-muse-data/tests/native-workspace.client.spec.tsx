@@ -5,6 +5,7 @@ import { makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ConnectorHistoryRow } from '../src/client/ConnectorHistoryRow.tsx'
 import { WorkspaceTab } from '../src/client/WorkspaceTab.tsx'
+import { en as commonEn } from '@deepseek-ai/dsh-client-locale/src/locales/en.ts'
 import { en, zh } from '../src/client/locales.ts'
 
 afterEach(cleanup)
@@ -22,14 +23,14 @@ it.each(['preparing', 'start', 'result'] as const)('hides legacy arguments and c
   expect(view.container.querySelector('form, input, button')).toBeNull()
 })
 
-function setup(available = true, addWorkspace = vi.fn(async (_path: string) => {})) {
+function setup(available = true, addWorkspace = vi.fn(async (_path: string) => {}), title = 'Story') {
   const list = { items: [
     { sessionIds: ['elsewhere'], title: 'Private', path: '/other' },
-    { sessionIds: ['here'], title: 'Story', path: '/screenplay' },
+    { sessionIds: ['here'], title, path: '/screenplay' },
   ] }
   type Picker = { open: boolean; onPicked: (path: string) => void; onCancel: () => void; onError: () => void }
   const props = {
-    t: makeTranslate(en), sessionId: 'here', addWorkspace,
+    t: makeTranslate(en, commonEn), sessionId: 'here', addWorkspace,
     useWorkspaceList: (selector: (snapshot: typeof list) => unknown) => selector(list),
     useDirectoryFlow: (selector: (open: boolean) => boolean) => selector(available),
     renderSlot: (_slot: string, { open, onPicked, onCancel, onError }: Picker) => open && <div role="dialog">
@@ -49,6 +50,13 @@ it('shows only the current workspace and leaves the picker disabled until it mou
   expect(view.getByText('/screenplay')).toBeTruthy()
   expect(view.queryByText('/other')).toBeNull()
   expect(add.hasAttribute('disabled')).toBe(true)
+})
+
+it('keeps the automatic workspace name distinct from the management action', () => {
+  const { view, addWorkspace } = setup(true, undefined, 'default-workspace')
+  expect(view.getByRole('region', { name: 'Manage workspace' })).toBeDefined()
+  expect(view.getByText(commonEn['workspace.defaultName'])).toBeDefined()
+  expect(addWorkspace).not.toHaveBeenCalled()
 })
 
 it('keeps cancellation and failed directory picks local, and lets the next pick open its workspace', async () => {

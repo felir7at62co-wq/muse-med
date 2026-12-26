@@ -4,9 +4,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import type { AskUserQuestionRequest } from '@deepseek-ai/dsh-user-questions'
+import type { ToolRunContext } from '@deepseek-ai/dsh-tools'
 import type { Context } from '@deepseek-ai/cordis'
 import { MuseAccountService, MuseAsrClient, type MuseAccountStatus } from '@deepseek-ai/dsh-muse-account'
-import { writeMuseSession } from '@deepseek-ai/dsh-muse-account/src/session.ts'
+import { museSessionIdentity, readMuseSession, writeMuseSession } from '@deepseek-ai/dsh-muse-account/src/session.ts'
 
 const sha = (bytes: Buffer | string) => createHash('sha256').update(bytes).digest('hex')
 const ffmpeg = process.env.DSH_FFMPEG_PATH ?? 'ffmpeg'
@@ -107,6 +109,8 @@ export async function scriptedAccount(root: string, words: Map<string, readonly 
   const submits: string[][] = []
   const fetcher = async (input: URL | RequestInfo, init?: RequestInit): Promise<Response> => {
     const url = new URL(input instanceof Request ? input.url : input)
+    if (url.pathname === '/api/asr/services') return Response.json({ services: [{ service_version: 'flash', yuan_per_hour: 1.8 }],
+      default: 'flash', routes: { subtitles: 'flash', screenplay: 'flash' } })
     if (init?.method === 'POST' && url.pathname === '/api/asr/jobs') {
       const headers = new Headers(init.headers), id = headers.get('idempotency-key')!
       const receipts = join(root, 'transcript', 'jobs'), packs = join(root, 'transcript', 'packs')
@@ -135,11 +139,22 @@ export async function scriptedAccount(root: string, words: Map<string, readonly 
       : { id, status: 'processing', purpose: 'subtitles', service_version: 'flash' })
   }
   const client = new MuseAsrClient({ baseUrl: 'https://muse.test', sessionFile, requestTimeoutMs: 30_000, fetcher })
-  const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: 'alice', verified: false })
+  const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-in', username: 'alice', verified: true })
+  type Agent = NonNullable<ToolRunContext['agent']>
+  const nextStep: Agent['inbox']['nextStep'] = []
+  const agent = { session: { header: { cwd: root } }, inbox: { nextStep } } as Agent
+  const approvals: string[] = []
   const plugin = { name: `fixture-account-${randomUUID()}`, async apply(context: Context) {
-    await context.plugin(MuseAccountService, { controller: { status, logout: status,
+    context.provide('userQuestions', { ask: async (request: AskUserQuestionRequest) => {
+      const [question] = request.questions
+      if (request.agent !== agent || question?.intent?.kind !== 'approval' || !question.detail) throw new Error('Missing upload decision')
+      approvals.push(question.detail)
+      return { answers: [{ id: question.id, selected: [question.intent.approve] }] }
+    } })
+    const loginIdentity = async () => museSessionIdentity((await readMuseSession(sessionFile, 'https://muse.test'))!)
+    await context.plugin(MuseAccountService, { loginIdentity, controller: { status, logout: status,
       details: async () => { throw new Error('unused fixture details') }, usage: async () => { throw new Error('unused fixture usage') }, login: async () => { throw new Error('unused fixture login') } },
     asr: client })
   } }
-  return { plugin, submits, complete: () => { for (const job of jobs.values()) job.complete = true } }
+  return { plugin, agent, approvals, submits, complete: () => { for (const job of jobs.values()) job.complete = true } }
 }

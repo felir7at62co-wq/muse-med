@@ -7,7 +7,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SubprocessRuntime } from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-tool-present'
 import type {} from '@deepseek-ai/dsh-tools'
-import { createContentReviewVerifier, findShortDramaProject, parseSrtDocument,
+import { createContentReviewVerifier, deliveryPictureClockSchema, findShortDramaProject, parseSrtDocument,
   verifyDraftSubtitleFont, verifyEpisodeContentReview,
   type ContentReviewVerifier } from '@deepseek-ai/dsh-tool-episode-render/delivery'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -50,6 +50,76 @@ const renderRecord = z.object({ version: z.literal(1), episode: z.string(),
     videos: z.array(videoDigest).min(1) }),
   input_files: z.array(fileDigest).min(1), inputs: z.array(hash).min(1),
 })
+
+const selectionRecord = renderRecord.extend({
+  delivery_inputs: renderRecord.shape.delivery_inputs.extend({ picture_clock: deliveryPictureClockSchema.optional() }),
+})
+
+// render.ts sorts videos by shot number, but consumes source/encoded pairs in timeline order.
+// The output hash follows the subtitled picture, before optional subtitle and QA evidence.
+// An ending adds one effect before those pairs and one encoded ending after them.
+function consumedSources({ inputs, output, delivery_inputs: render }: z.infer<typeof selectionRecord>) {
+  const count = render.videos.length
+  // A source-only list already records one digest per cut. The caller checks its exact contents.
+  if (inputs.length === count) return inputs
+  const bodyOnly = inputs[2 * count + 1] === output.sha256
+  const ending = inputs[2 * count + 3] === output.sha256
+  const clock = render.picture_clock
+  if (bodyOnly === ending || clock && ending !== (clock.total_frames > clock.body_end_frame)) return undefined
+  const start = ending ? 1 : 0
+  return inputs.slice(start, start + 2 * count).filter((_, i) => i % 2 === 0)
+}
+
+/**
+ * Compare an explicitly supplied render receipt with independently selected files.
+ * Never follow paths in the receipt. This comparison does not grant staged delivery or content approval.
+ * @param record - Authorized source-record JSON, absent when the exporter supplied none.
+ * @param output - Hash of the actual movie, including a byte-identical copy.
+ * @param selected - Ordered shot numbers and hashes of the selected originals. An incomplete list requires review.
+ * @returns Evidence of agreement, a specific discrepancy or the missing evidence.
+ */
+export function checkShortDramaSources(record: string | undefined, output: string,
+  selected: readonly z.infer<typeof videoDigest>[]): { status: 'pass' | 'fail' | 'review'; evidence: string } {
+  if (record === undefined) return { status: 'review', evidence: '未提供渲染来源记录，无法从合成画面确定原片版本。' }
+  let receipt: unknown
+  try {
+    receipt = JSON.parse(record.replace(/^\uFEFF/u, ''))
+  } catch (error) {
+    if (!(error instanceof SyntaxError)) throw error
+    return { status: 'review', evidence: '来源记录无法解析。' }
+  }
+  const result = selectionRecord.safeParse(receipt)
+  if (!result.success) return { status: 'review', evidence: '来源记录缺少可核对的渲染输入或输出。' }
+  const source = result.data
+  if (source.output.sha256 !== output) return { status: 'fail', evidence: '所交成片与渲染记录的文件摘要不符。' }
+  const { videos, picture_clock: clock } = source.delivery_inputs
+  const files = new Set(source.input_files.map(item => item.sha256))
+  const actual = new Map(videos.map(item => [item.shot, item.sha256]))
+  if (actual.size !== videos.length || videos.some(item => !files.has(item.sha256))) {
+    return { status: 'review', evidence: '渲染记录中的镜头编号重复或缺少原片输入摘要。' }
+  }
+  for (const item of selected) {
+    if (actual.get(item.shot) !== item.sha256) {
+      return { status: 'fail', evidence: `镜头 ${item.shot} 的指定原片与成片渲染记录不符或未入片。` }
+    }
+  }
+  if (selected.length !== videos.length) {
+    return { status: 'review', evidence: `已提供 ${selected.length} 个镜头的原片，渲染记录包含 ${videos.length} 个镜头。` }
+  }
+  const order = consumedSources(source)
+  const expected = videos.map(item => item.sha256).sort()
+  if (!order || order.toSorted().some((value, i) => value !== expected[i]) || clock && clock.clips.length !== videos.length) {
+    return { status: 'review', evidence: '无法从渲染输入中确认镜头顺序，请对照时间线复核。' }
+  }
+  if (selected.some((item, i) => item.sha256 !== order[i] || clock && item.shot !== clock.clips[i]?.shot)) {
+    return { status: 'fail', evidence: '指定镜头顺序与实际渲染输入或画面时钟不符。' }
+  }
+  if (!clock && new Set(order).size !== order.length) {
+    return { status: 'review', evidence: '多个镜头使用相同原片，缺少可区分各段的画面时钟，请逐段复核。' }
+  }
+  return { status: 'pass', evidence: `成片摘要和所选 ${videos.length} 个镜头的编号、顺序及原片摘要均与渲染记录一致。` }
+}
+
 const draftRecord = z.object({ version: z.literal(1), episode: z.string(),
   timeline_sha256: hash, subtitle_sha256: hash, master_audio_sha256: hash.optional(),
   audio_mode: z.enum(['embedded', 'independent']), videos: z.array(videoDigest).min(1),

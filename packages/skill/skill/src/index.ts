@@ -310,12 +310,18 @@ declare module '@deepseek-ai/cordis' {
      * consumes it. An explicit selection of a transferred skill takes priority during discovery.
      * @param payload.scope - Live Agent that owns the skill lookup.
      * @param payload.id - Session id of that same Agent.
+     * @param payload.provider - Request the names selected from this provider and the activation limit.
      * @returns The first event offset, whether any skills are active, and the pending source if present.
+     * Only a provider query includes its selection. That selection does not establish current access.
      * Returns undefined without a matching live Agent and task-aware loader.
      * @mode bail
      */
-    'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string }):
-      { start: number; active: boolean; from?: { id: string; start: number; providers?: readonly string[] } } | undefined
+    'skills/task-boundary'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; id: string; provider?: string }): {
+      start: number
+      active: boolean
+      from?: { id: string; start: number; providers?: readonly string[] }
+      selection?: { names: readonly string[]; limit: number }
+    } | undefined
     /**
      * Resolve the current provider's permission check for a proposed continuation.
      * @param payload.scope - Live Agent receiving the task.
@@ -328,17 +334,22 @@ declare module '@deepseek-ai/cordis' {
      * Ask a provider for a safe explanation of a failed skill load.
      * @param payload.scope - Live Agent that requested the skill.
      * @param payload.name - Requested skill name.
+     * @param payload.alternative - For catalog display, ask whether another source won this name.
      * @returns A diagnostic safe to show the caller, or undefined for the loader's default message.
      * @mode bail
      */
-    'skills/load-problem'(this: Scoped<ScopeKey>, payload: { scope: ScopeKey; name: string }): string | undefined
+    'skills/load-problem'(this: Scoped<ScopeKey>, payload: {
+      scope: ScopeKey
+      name: string
+      alternative?: Pick<SkillSummary, 'provider' | 'source'>
+    }): string | undefined
     /**
      * Publish the visible loader's revalidated task skill history before admitting a step.
      * @param payload.scope - Live Agent whose history is being prepared.
      * @param payload.id - Session id of that Agent.
      * @param payload.start - First event offset of the current task.
      * @param payload.active - Complete, authorized skill activations to keep at their original sequences.
-     * @param payload.verified - Providers and metadata of all authorized skills, including those due for recovery.
+     * @param payload.verified - Providers and metadata cleared to retain associated resources, including on recovery.
      * @param payload.recovery - Pending task skill instructions, empty if none are due.
      * @param payload.messages - Messages proposed for the next step.
      * @mode serial

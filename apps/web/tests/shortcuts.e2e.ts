@@ -31,6 +31,10 @@ describe('web e2e: shortcut reference', () => {
       const console = watchConsole(page)
       await page.goto(scaffold.authenticatedUrl, { waitUntil: 'load' })
       await page.waitForSelector('[class*="frame"]', { timeout: 30_000 })
+      // Muse uses a neutral ramp. Pin the same label and toast steps in either palette.
+      const neutral = await page.locator('html[data-muse]').count()
+        ? { label: 'rgb(73, 73, 73)', muted: 'rgb(97, 97, 97)', toast: 'rgb(54, 54, 54)', darkToast: 'rgb(65, 65, 65)' }
+        : { label: 'rgb(97, 102, 107)', muted: 'rgb(129, 133, 140)', toast: 'rgb(53, 54, 56)', darkToast: 'rgb(67, 69, 74)' }
       const trigger = settingsLauncher(page, locale === 'zh-CN' ? 'zh' : 'en')
       const expectSettingsShortcut = async (aria: string, hint: RegExp): Promise<void> => {
         expect(await trigger.getAttribute('aria-keyshortcuts')).toBe(aria)
@@ -125,7 +129,7 @@ describe('web e2e: shortcut reference', () => {
       expect(await recorder.evaluate(element => ({
         color: getComputedStyle(element).color, border: getComputedStyle(element).borderColor,
       })))
-        .toEqual({ color: 'rgb(97, 102, 107)', border: 'rgba(0, 0, 0, 0.16)' })
+        .toEqual({ color: neutral.label, border: 'rgba(0, 0, 0, 0.16)' })
       expect(await recorder.evaluate(element => ({
         focused: element === document.activeElement,
         outline: getComputedStyle(element).outlineStyle, shadow: getComputedStyle(element).boxShadow,
@@ -138,7 +142,7 @@ describe('web e2e: shortcut reference', () => {
       expect(await errorToast.evaluate(element => ({
         background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color,
       })))
-        .toEqual({ background: 'rgb(53, 54, 56)', color: 'rgb(255, 255, 255)' })
+        .toEqual({ background: neutral.toast, color: 'rgb(255, 255, 255)' })
       expect(await errorToast.evaluate(element => element.closest('[role="dialog"]') === null)).toBe(true)
       expect(await recorder.evaluate(element => ({
         color: getComputedStyle(element).borderColor, width: getComputedStyle(element).borderWidth,
@@ -165,15 +169,15 @@ describe('web e2e: shortcut reference', () => {
       await page.emulateMedia({ colorScheme: 'dark' })
       await expect.poll(() => successToast.evaluate(element => ({
         background: getComputedStyle(element).backgroundColor, color: getComputedStyle(element).color,
-      }))).toEqual({ background: 'rgb(67, 69, 74)', color: 'rgb(255, 255, 255)' })
+      }))).toEqual({ background: neutral.darkToast, color: 'rgb(255, 255, 255)' })
       await page.emulateMedia({ colorScheme: 'light' })
-      await expect.poll(() => successToast.evaluate(element => getComputedStyle(element).backgroundColor)).toBe('rgb(53, 54, 56)')
+      await expect.poll(() => successToast.evaluate(element => getComputedStyle(element).backgroundColor)).toBe(neutral.toast)
       await editButton.click()
       await inline.getByRole('button', { name: locale === 'zh-CN' ? '移除' : 'Remove', exact: true }).click()
       await inline.waitFor({ state: 'hidden' })
       const unbound = row.getByText(locale === 'zh-CN' ? '暂无快捷键' : 'No shortcut', { exact: true })
       await unbound.waitFor()
-      expect(await unbound.evaluate(element => getComputedStyle(element).color)).toBe('rgb(129, 133, 140)')
+      expect(await unbound.evaluate(element => getComputedStyle(element).color)).toBe(neutral.muted)
       expect(await row.getByRole('button').count()).toBe(1)
       await editButton.click({ position: { x: 12, y: 12 } })
       await inline.waitFor()

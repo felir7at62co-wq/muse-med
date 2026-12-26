@@ -17,6 +17,7 @@ import { ToolSearchIndex } from '../../../packages/core/tool-discovery/src/searc
 import * as Qimao from '../../../third_party/plugins/muse-qimao-data/src/index.js'
 import * as HongguoSearch from '../../../third_party/plugins/muse-hongguo-search/src/index.js'
 import { registerLvpaopaoCatalog } from './fixtures/lvpaopao-catalog.mjs'
+import { registerProductionCheck } from '../src/production-check.ts'
 import { config, patchPath } from './fixtures/discovery-config.ts'
 
 let catalog: ToolCatalog
@@ -37,6 +38,18 @@ function packagesFromRows(value: unknown): string[] {
 beforeAll(async () => {
   catalog = await collectToolCatalog()
   const schemas = new Map(catalog.flatMap(entry => entry.schemas).map(schema => [schema.name, schema]))
+  // The desktop Office plugin registers this local tool outside the generic package catalog.
+  const ctx = new Context()
+  try {
+    await ctx.plugin(Prompt)
+    await ctx.plugin(Tools)
+    registerProductionCheck(ctx, { ffmpeg: 'ffmpeg', ffprobe: 'ffprobe' })
+    for (const schema of ctx.tools.schemas()) schemas.set(schema.name, schema)
+    expect(schemas.has('production_check')).toBe(true)
+    expect(capabilityMemberships('production_check', config.capabilities ?? [])).toContain('editing-delivery')
+  } finally {
+    await ctx.fiber.dispose()
+  }
   catalogIndex = new ToolSearchIndex([...schemas.values()].map(schema => ({ ...schema, keywords: config.keywords?.[schema.name] ?? [] })),
     { k1: config.k1 ?? 1.2, b: config.b ?? 0.75 })
 })
@@ -139,6 +152,13 @@ it.each([
 
 it.each([
   ['修改剧变分镜卡', 'jubian_storyboard'],
+  ['剧变出片', 'jubian_storyboard'],
+  ['剧变去字幕', 'jubian_storyboard'],
+  ['剧变超分', 'jubian_video'],
+  ['剧变任务进度', 'jubian_video'],
+  ['取回视频', 'jubian_media'],
+  ['核验成片', 'production_check'],
+  ['项目映射', 'drama_project'],
   ['根据剧本写镜头脚本', 'drama_shot'],
 ])('prioritizes the editing surface requested by %s', (query, expected) => {
   expect(catalogIndex.explicitNames(query)).toContain(expected)
@@ -149,6 +169,12 @@ it.each(['剧变预算', '项目总预算', '项目额度', '剩余额度'])(
   'recalls jubian_budget for the Chinese budget query %s', (query) => {
     expect(catalogIndex.search(query, config.maxResults ?? 8).map(result => result.name)).toContain('jubian_budget')
   })
+
+it('limits general knowledge guidance to actions present with just the directory', () => {
+  const knowledge = config.capabilities?.find(row => row.id === 'knowledge')
+  expect(knowledge?.description).toContain('当前可见的技能简介')
+  expect(knowledge?.description).not.toMatch(/skill_catalog|muse_skill_evolution|管理技能版本/u)
+})
 
 it('describes jubian_budget as the project total budget so a search can name it', () => {
   const budget = catalog.flatMap(entry => entry.schemas).find(schema => schema.name === 'jubian_budget')

@@ -2,7 +2,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
 import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
-import { PluginArtworkTerminal, ShortcutKeys, Button, IconChevronDownOutlineRegular, Menu } from '@deepseek-ai/dsh-client-ui-primitives'
+import { PluginArtworkTerminal, ShortcutKeys, Button, IconChevronDownOutlineRegular, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TerminalLaunchShells } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -52,10 +52,13 @@ export function TerminalGuide({
     : state.phase === 'loading'
       ? [{ id: 'loading', label: t('shellLoading'), disabled: true }]
       : [{ id: 'error', label: t('failed', { message: state.message }), disabled: true }, { id: 'retry', label: t('retry') }]
+  const compact = document.documentElement.hasAttribute('data-muse')
   return <div className={css.entry} data-sidebar-right-guide-entry={kind}>
-    <Button variant="ghost" className={css.main} aria-label={description === undefined ? title : `${title} ${description}`} aria-keyshortcuts={shortcut?.aria}
-      onClick={() => { tab.actions.openTab('terminal', { replaceTab: true }) }} />
-    <span className={css.icon} aria-hidden="true"><PluginArtworkTerminal size={description === undefined ? 22 : 26} /></span>
+    <Tooltip label={description ?? title} disabled={!compact || open || description === undefined} side="top" delayMs={400} portal>
+      <Button variant="ghost" className={css.main} aria-label={description === undefined ? title : `${title} ${description}`} aria-keyshortcuts={shortcut?.aria}
+        onClick={() => { tab.actions.openTab('terminal', { replaceTab: true }) }} />
+    </Tooltip>
+    <span className={css.icon} aria-hidden="true"><PluginArtworkTerminal size={compact || description === undefined ? 22 : 26} /></span>
     <span className={css.text}>
       <span className={css.titleRow}>
         <span className={css.title} aria-hidden="true">{title}</span>
@@ -76,7 +79,7 @@ export function TerminalGuide({
           </Button>}
         />
       </span>
-      {description !== undefined && <span className={css.description} aria-hidden="true">{description}</span>}
+      {!compact && description !== undefined && <span className={css.description} aria-hidden="true">{description}</span>}
     </span>
     {shortcut !== undefined && shortcut.keys.length > 0 && <ShortcutKeys keys={shortcut.keys} className={css.shortcut} />}
   </div>

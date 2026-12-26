@@ -24,7 +24,7 @@ export type LocalEpisodeSelection =
   | { readonly kind: 'blocked'; readonly reason: BlockReason; readonly shots: readonly number[] }
 
 /**
- * Resolve the approved selection of one local episode and rewrite its derived shot manifest.
+ * Resolve one local selection. Only locked approvals refresh a derived manifest. Authored picks stay untouched.
  * @param project - Absolute project root.
  * @param episode - Episode number.
  * @param toolkit - Media toolkit used to measure the picture clock.

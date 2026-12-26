@@ -533,7 +533,7 @@ export const InputBar = memo(function InputBar({
               onChange={onPickFiles}
             />
             {inlineWorkspace && accessory !== undefined && (
-              <div className={css.workspaceSeat} onClick={(event) => { event.stopPropagation() }}>{accessory}</div>
+              <div className={css.workspaceSeat} data-composer-workspace onClick={(event) => { event.stopPropagation() }}>{accessory}</div>
             )}
             <div className={css.modes}>
               {sessionId === undefined ? null : renderSlot('conversation.input.permission', { locked })}

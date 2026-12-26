@@ -8,7 +8,7 @@ import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
  * that type as a page in the guide's own tab. The chain is asserted through
  * what the body hands it — the tab and the shipped guide as the fallback.
  */
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
 import type { GlobalStandardProps, RenderOpts, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ShortcutCatalogEntry } from '@deepseek-ai/dsh-client-shortcuts/client'
@@ -146,6 +146,24 @@ describe('GuideBody', () => {
     fireEvent.click(b.view.getByRole('menuitem', { name: 'Guide action' }))
     expect(b.view.queryByRole('menu')).toBeNull()
     expect(more.getAttribute('aria-expanded')).toBe('false')
+  })
+
+  it('keeps the compact guide actions distinct and offers their descriptions on keyboard focus', () => {
+    document.documentElement.setAttribute('data-muse', '')
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    onTestFinished(() => { document.documentElement.removeAttribute('data-muse'); vi.unstubAllGlobals() })
+    const { view, openTab } = mountGuide([box('files', 10, Glyph, 'Browse this session'), box('workspaces', 15)])
+    const files = view.getByRole('button', { name: 'files title' })
+    expect(files.getAttribute('aria-description')).toBe('Browse this session')
+    expect(view.queryByText('Browse this session')).toBeNull()
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    fireEvent.focus(files)
+    expect(view.getByRole('tooltip', { hidden: true }).textContent).toBe('Browse this session')
+    fireEvent.click(files)
+    expect(view.queryByRole('tooltip', { hidden: true })).toBeNull()
+    expect(openTab).toHaveBeenCalledExactlyOnceWith('files', { replaceTab: true })
+    fireEvent.click(view.getByRole('button', { name: 'workspaces title' }))
+    expect(openTab).toHaveBeenLastCalledWith('workspaces', { replaceTab: true })
   })
 
   it('chooses description density from the visible cards', () => {

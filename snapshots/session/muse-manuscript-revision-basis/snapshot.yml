@@ -3,6 +3,7 @@ scenario: muse-manuscript-revision-basis
 profile: headless
 composition: muse-manuscript-revision-basis
 recording: authored
+writerOutput: true
 header:
   class: muse-manuscript-revision-basis
   pin: true

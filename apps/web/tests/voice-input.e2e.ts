@@ -85,6 +85,8 @@ it.skipIf(webSnapshotMode() === 'record')('guides voice setup, records from stan
       return stream
     }
   })
+  // Keep the greeting on its first verse during the device and setup checks.
+  await page.emulateMedia({ reducedMotion: 'reduce' })
   await page.goto(scaffold.authenticatedUrl)
   await connectFreshWorkspace(page, scaffold.workspaceCwd)
   const input = page.locator('[data-composer-input]'), mic = page.getByRole('button', { name: 'Start recording', exact: true })
@@ -230,6 +232,7 @@ it.skipIf(webSnapshotMode() === 'record')('guides voice setup, records from stan
   expect(recognize).toHaveBeenCalledOnce()
   expect(messages).toBe(0)
   await compareOrRefreshGolden(expected, await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd), webSnapshotMode())
+  await page.emulateMedia({ reducedMotion: 'no-preference' })
   const settled = scaffold.whenTurnSettled()
   await input.press('Enter')
   await settled
@@ -248,8 +251,23 @@ it.skipIf(webSnapshotMode() === 'record')('guides voice setup, records from stan
   }
   await mic.hover()
   await page.getByRole('tooltip', { name: 'Dictate', exact: true }).waitFor()
-  const controlBackground = await page.getByRole('button', { name: 'Add files or run commands', exact: true })
-    .evaluate(element => getComputedStyle(element).backgroundColor)
+  // Muse gives the add action a transparent background. The voice controls
+  // retain the shared selector surface in both themes.
+  const { controlBackground, addBackground, muse } = await page
+    .getByRole('button', { name: 'Add files or run commands', exact: true })
+    .evaluate((element) => {
+      const probe = document.createElement('span')
+      probe.style.backgroundColor = 'var(--dsw-specific-selector)'
+      document.body.append(probe)
+      const controlBackground = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return {
+        controlBackground, addBackground: getComputedStyle(element).backgroundColor,
+        muse: document.documentElement.hasAttribute('data-muse'),
+      }
+    })
+  expect(controlBackground).not.toBe('rgba(0, 0, 0, 0)')
+  expect(addBackground).toBe(muse ? 'rgba(0, 0, 0, 0)' : controlBackground)
   await mic.click()
   const stop = page.getByRole('button', { name: 'Stop and transcribe', exact: true })
   await stop.waitFor()

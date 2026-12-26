@@ -12,6 +12,7 @@ import * as museCut from './muse-cut.ts'
 import * as episodeSubtitles from '@deepseek-ai/dsh-tool-episode-subtitles'
 import { registerDraftRemovalTool } from './jianying-draft-removal-tool.ts'
 import { registerVideoCompression } from './video-compress.ts'
+import { registerProductionCheck } from './production-check.ts'
 
 /** Loader identity for the application-owned Office composition. */
 export const name = 'desktop-office'
@@ -61,6 +62,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ffmpegPath, ffprobePath, maxInputBytes: 1024 * 1024, maxOutputBytes: 1024 * 1024, maxBgmGain: 1, ...config.jianyingDraft }
   await ctx.plugin(jianyingDraft, draft)
   ctx.inject(['tools', 'subprocess'], registerVideoCompression)
+  ctx.inject(['tools', 'agents', 'fs', 'sandboxPolicy', 'subprocess'], (scope) => {
+    registerProductionCheck(scope, { ffmpeg: ffmpegPath, ffprobe: ffprobePath })
+  })
   if (process.platform === 'win32') ctx.inject(['tools'], (scope) => { registerDraftRemovalTool(scope) })
   // Registered once the Muse account service exists; Desktop provides it application-wide. Its fiber logs a later
   // startup failure; awaiting it here would hold the Office composition until that service exists.

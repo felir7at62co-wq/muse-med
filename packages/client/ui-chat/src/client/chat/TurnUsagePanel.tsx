@@ -1,7 +1,7 @@
 /** Completed-Turn token usage action and its accounting details dialog. */
 
 import { createPortal } from 'react-dom'
-import { IconDatabaseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconDatabaseOutlineRegular, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { TurnTokenUsage } from '../contract/chat-nodes.ts'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
 import { formatCacheHitPercent, formatExactTokens, formatTokens } from './token-format.ts'
@@ -11,6 +11,8 @@ import dialogCss from './stat-dialog.module.css'
 
 export interface TurnUsagePanelProps {
   usage: TurnTokenUsage
+  /** Compact mode moves this formatted message clock into the dialog. Omit it to show the total inline. */
+  compactClock?: string | undefined
   /** The owning view's locale seat, passed down as a plain prop. */
   t: ChatViewSlotProps['t']
 }
@@ -28,29 +30,34 @@ function formatExactCount(value: number, t: ChatViewSlotProps['t']): string {
  * @param props - Turn usage buckets and locale seat.
  * @returns The trigger and, while open, its portaled dialog anchored above the trigger.
  */
-export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
+export function TurnUsagePanel({ usage, compactClock, t }: TurnUsagePanelProps) {
   const { open, setOpen, rootRef, panelRef, anchorName } = useStatDialog()
 
   const cacheHit = usage.cacheReadTokens === undefined
     ? null
     : formatCacheHitPercent(usage.cacheReadTokens, usage.totalTokens - usage.outputTokens, 1)
-  const total = formatCompactCount(usage.totalTokens, t)
+  const label = compactClock === undefined
+    ? t('message.turnUsage.consumed', { total: formatCompactCount(usage.totalTokens, t) })
+    : t('message.turnUsage.title')
   // Managed account routes are addresses: only the model id is shown, once however many routes served it.
   const routes = [...new Set(usage.routes?.map(route =>
     route.provider.startsWith('muse-cloud-') ? route.model : `${route.provider}/${route.model}`))].join(', ')
 
   return (
     <span ref={rootRef} style={{ anchorName }} className={css.root}>
-      <button
-        type="button"
-        className={css.trigger}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        onClick={() => { setOpen(!open) }}
-      >
-        <IconDatabaseOutlineRegular />
-        <span className={css.label}>{t('message.turnUsage.consumed', { total })}</span>
-      </button>
+      <Tooltip label={label} side="top" portal disabled={open} delayMs={200}>
+        <button
+          type="button"
+          className={css.trigger}
+          aria-label={label}
+          aria-haspopup="dialog"
+          aria-expanded={open}
+          onClick={() => { setOpen(!open) }}
+        >
+          <IconDatabaseOutlineRegular />
+          <span className={css.label}>{label}</span>
+        </button>
+      </Tooltip>
       {open && createPortal(
         <div
           ref={panelRef}
@@ -68,6 +75,12 @@ export function TurnUsagePanel({ usage, t }: TurnUsagePanelProps) {
           </div>
           <div className={dialogCss.titleRule} aria-hidden />
           <dl className={dialogCss.details} data-turn-usage-details>
+            {compactClock !== undefined && (
+              <>
+                <dt>{t('message.turnUsage.time')}</dt>
+                <dd>{compactClock}</dd>
+              </>
+            )}
             {routes !== '' && (
               <>
                 <dt>{t('message.turnUsage.model')}</dt>

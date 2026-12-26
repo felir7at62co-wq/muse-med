@@ -4,7 +4,7 @@
   overflow: hidden;
   clip-path: circle(50%);
   color: var(--dsw-alias-muse-ink);
-  background: color-mix(in srgb, currentColor 7%, var(--dsw-alias-muse-paper));
+  background: color-mix(in srgb, currentColor 5%, var(--dsw-alias-muse-paper));
 }
 
 .ink {
@@ -14,11 +14,11 @@
 
 .mark:is([data-muse-credit-state='pending'], [data-muse-credit-state='unknown'], [data-muse-credit-state='changed'],
   [data-muse-credit-state='denied'], [data-muse-credit-state='limited']) .ink {
-  opacity: 0.48;
+  opacity: 0.72;
 }
 
 .mark:is([data-muse-credit-state='offline'], [data-muse-credit-state='unallocated']) .ink {
-  opacity: 0.32;
+  opacity: 0.64;
 }
 
 .mark[data-muse-credit-state='signedOut'] .ink {
@@ -44,6 +44,6 @@
 }
 
 @keyframes tide {
-  0%, 100% { transform: translateY(-1.1px); }
-  50% { transform: translateY(1.1px); }
+  0%, 100% { transform: translateY(-0.48px); opacity: 0.85; }
+  50% { transform: translateY(0.48px); opacity: 1; }
 }

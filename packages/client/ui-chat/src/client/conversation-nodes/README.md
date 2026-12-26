@@ -304,7 +304,7 @@ TurnProcess and TurnTail retain tool-argument Matches as Location evidence when 
 
 Among running calls, the greatest `time` selects the live category and detail; equal times select the later visited call. With no running call, the category is absent and detail comes from the last nonempty reasoning paragraph of the latest running Assistant with nonempty reasoning, in member order. Reasoning detail removes `**` markers and does not require a newline-terminated first line; the individual reasoning-row preview has separate rules.
 
-Live selection uses call start `time`, not the latest output/progress time. A call is a running candidate while its projected tool value has no result; pending approval or waiting for a result does not receive a separate category.
+Live selection uses call start `time`. Calls without a projected result remain candidates. Pending approval and questions change [Session status presentation](../../../README.md#grouped-rendering) without changing the recorded tool category.
 
 | Members' current state | Live category and detail source |
 |---|---|
@@ -315,7 +315,7 @@ Live selection uses call start `time`, not the latest output/progress time. A ca
 | No running tool or usable running reasoning; the group is not closed | No live tool category and empty detail, even when category counts are nonzero. |
 | A reply or another group boundary closes the group while a tool still lacks a result | Published live category and detail are cleared. Group closure takes precedence over the unfinished call. |
 
-Tool detail uses the first nonempty supported argument field in this priority order: `title`, `description`, `objective`, `task`, `task_name`, `name`, `question`, `questions`, `prompt`, `message`, `command`, `cmd`, `queries`, `query`, `pattern`, `url`, `uri`, `file_path`, `path`, `target`, `action`, `status`. Strings may still be streaming; arrays become available when complete and must contain only strings, joined with `, `. The `questions` field instead selects the first nonempty `question` in its object array. Without usable detail, every category stays empty while fields can still arrive and falls back to the tool name only once the view is closed, invalid, or sealed after dispatch.
+Tool detail uses the first nonempty supported argument field in this priority order: `title`, `description`, `objective`, `task`, `task_name`, `name`, `question`, `questions`, `prompt`, `message`, `command`, `cmd`, `queries`, `query`, `pattern`, `url`, `uri`, `file_path`, `path`, `target`, `action`, `status`. Strings may still be streaming; arrays become available when complete and must contain only strings, joined with `, `. The `questions` field instead selects the first nonempty `question` in its object array. When detail is unavailable, the title keeps the activity category alone. The expanded trace retains the tool name.
 
 The priority list is shared by every tool, not specialized per category. For example, `description` can override `command` on a shell call, and `title` can override a file path. The first field whose supported value remains nonempty after whitespace normalization wins; unsupported values are skipped.
 
@@ -327,12 +327,12 @@ The priority list is shared by every tool, not specialized per category. For exa
 | `read` with `{"file_path":"src/app.ts","path":"fallback.ts"}` | `src/app.ts`; `file_path` precedes `path`. |
 | `grep` with `{"pattern":"TODO","path":"src"}` | `TODO`; the searched path is not appended. |
 | `web_search` with `{"queries":["React hooks","external store"]}` | `React hooks, external store`. |
-| `web_search` with only `{"queries":[{"query":"React hooks"}]}` | `web_search`; object-array queries are not extracted recursively. |
+| `web_search` with only `{"queries":[{"query":"React hooks"}]}` | Empty. Object-array queries are not extracted recursively. |
 | `web_fetch` with `{"url":"https://example.com"}`; `read_mcp_resource` with `{"uri":"resource://guide"}` | The URL or URI itself. |
 | `request_user_input` with `{"questions":[{"header":"Scope","question":"Which package?"},{"question":"Which mode?"}]}` | `Which package?`; ignore headers and later questions once a nonempty question is found. |
-| `run_code` with only `{"code":"print(1)"}` | `run_code`; `code` is not in the detail-field list. |
-| `apply_patch` with raw patch text rather than a JSON object | `apply_patch`; no patch-path extraction. |
+| `run_code` with only `{"code":"print(1)"}` | Empty. The detail fields omit `code`. |
+| `apply_patch` with raw patch text rather than a JSON object | Empty. Raw patch text provides no path field. |
 | Any tool with `{"description":" ","command":42,"path":"src/app.ts"}` | `src/app.ts`; whitespace-only strings and numbers are skipped. |
-| No usable field yet | Empty while arguments can grow; otherwise the tool name. |
+| No usable field yet | Empty. |
 
 All live detail collapses whitespace, trims its ends, and is limited to 160 grapheme clusters, including a final `…` when truncated. String arguments initially supply at most 512 decoded UTF-16 units; normalization expands that prefix only when whitespace or multi-unit clusters leave too little text to determine truncation. Each truncation pass reads at most 161 clusters. A closed group's published summary clears its live category and detail while retaining category counts.

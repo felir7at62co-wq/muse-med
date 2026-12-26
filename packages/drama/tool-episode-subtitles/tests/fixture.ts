@@ -4,6 +4,7 @@ import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MuseAsrJob, MuseAsrSegment } from '@deepseek-ai/dsh-muse-account'
+import type { UploadApproval } from '../src/approval.ts'
 import type { AudioAccount } from '@deepseek-ai/dsh-tool-audio-transcribe/runner'
 import type { MediaToolkit } from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import type { EpisodeSubtitlesServices, EpisodeSubtitlesSettings } from '../src/tool.ts'
@@ -42,7 +43,7 @@ export function gateway(project: string, script: Script) {
   const jobs = new Map<string, { status: MuseAsrJob['status']; members: string[]; segments: MuseAsrSegment[] }>()
   const submits: string[][] = []
   const account: AudioAccount = {
-    status: async () => ({ state: 'signed-in', username: 'alice', verified: false }),
+    status: async ({ verify }) => ({ state: 'signed-in', username: 'alice', verified: verify === true }),
     submitAudio: async (_file, id, digest) => {
       const packs = join(project, 'transcript', 'packs')
       for (const name of (await readdir(packs)).filter(entry => entry.endsWith('.json'))) {
@@ -71,7 +72,8 @@ export function gateway(project: string, script: Script) {
       return job.status === 'complete' ? { id, status: job.segments.length === 0 ? 'silent' : 'complete', ...(job.segments.length === 0 ? {} : { segments: job.segments }) }
         : { id, status: job.status }
     },
-    audioServices: async () => { throw new Error('unexpected services query') },
+    audioServices: async () => ({ services: [{ service_version: 'flash', yuan_per_hour: 1.8 }],
+      default: 'flash', routes: { subtitles: 'flash', screenplay: 'flash' } }),
   }
   return { account, submits, complete: () => { for (const job of jobs.values()) job.status = 'complete' } }
 }
@@ -167,6 +169,12 @@ export async function project(shots: number, seconds = 3) {
     },
     cleanup: () => rm(root, { recursive: true, force: true }),
   }
+}
+
+/** The test user grants only a one-time, fixed-choice approval. */
+export const approve: UploadApproval = {
+  loginIdentity: async () => 'fixture-login',
+  ask: async question => ({ answers: [{ id: question.id, selected: [question.intent!.approve] }] }),
 }
 
 /**

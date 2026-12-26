@@ -306,8 +306,12 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 | `data_station_adx_themes` | 题材的去重作品数、覆盖和按天按原单位分列的热力值。`windowDays` 取 7 或 30，`endDate` 默认北京今天。`direction` 填 `hit` 只看命中方向的题材。`page` 从 1 开始，`limit` 默认 5，最多 10。 |
 | `data_station_adx_theme_works` | `topicId` 填题材返回的 id，沿用同一日期范围和分页参数，读作品来源编号、原文热力值、名次和标签依据。 |
 | `data_station_shortdramas` | 短剧创作者中心某张 `board` 的快照，`offset` 和 `limit`（最多 25）；`date` 读存下的某个北京日期，每部带它在 `previousPeriod` 那天的名次 `previousRank`。 |
-| `company_knowledge_search` | 查全员可见文档。用 `skills:true` 查看方法、简介和版本。翻页时沿用原筛选，把 `docsNext` 填到 `doc_from`，把 `docsSha256` 填到 `expected_docs_sha256`。 |
-| `company_knowledge_read` | 按选中的 `page` 读正文。读专业方法时传 `expected_skill` 和 `expected_sha256`。续读时把 `more` 填到 `from`，保持相同摘要。遇 `knowledge_changed` 时丢弃已取部分，重新查找。 |
+| `company_knowledge_search` | 查全员可见文档。用 `skills:true` 查看方法、简介和版本。需要固定版本时，为每个任务传入稳定的 `task_ref`。翻页时沿用原筛选，把 `docsNext` 填到 `doc_from`，把 `docsSha256` 填到 `expected_docs_sha256`。 |
+| `company_knowledge_read` | 把所选条目的 `id` 填到 `page`，把 `sha256` 填到 `expected_sha256`。读专业方法时还要把 `skill` 填到 `expected_skill`。续读时保留这些字段，把 `more` 填到 `from`，直到 `more` 为 null。遇 `knowledge_changed` 时丢弃已取部分，重新查找。 |
+
+使用 `company-methods` 时，读正文、续查目录和换会话续办都沿用原 `task_ref`，把目录的 `skillRelease` 填到 `expected_release`。首次读完一段后核对 `taskBound:true`。原版不可用时暂停依赖它的操作。
+
+附页按需单独读。根据正文或可选的 `referenceHints` 从本段 `linkedDocs` 中选择条目。提示里的 `index` 是本段列表从零起算的序号。用所选条目自己的 `id` 和 `sha256`，省略 `expected_skill`，无需本地文件路径。
 
 工具里的拒绝是带 `isError: true` 和 `structuredContent: {code, reason}` 的结果；不认识的工具是 JSON-RPC `-32602`。每条连接每分钟最多 120 次工具调用（`rate_limited`），请求正文最大 256 KiB，出错时日志里只有 `[muse-mcp]` 加一个代码。这些工具不能提交生成任务、花钱或编辑文档。
 

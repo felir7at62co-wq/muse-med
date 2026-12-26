@@ -6,7 +6,6 @@
   - button "Open right sidebar"
   - tablist:
     - tab "Chat" [selected]
-    - tab "Trajectory"
   - button "More conversation views"
 - text: Inspect the protected operation, but do not run it unless authorized. {{clock}}
 - button "Copy"
@@ -18,7 +17,7 @@
 - button "Code Catch an Auto-denied inner call"
 - text: Failed
 - button "Bash Rejected by Auto review"
-- textbox "Message or run a task, / commands, @ files or sessions"
+- textbox "Message Muse, / commands, @ files or sessions"
 - button "Add files or run commands"
 - 'button "Access mode, current: Auto review"': Auto review
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
@@ -33,7 +32,6 @@
   - button "Open right sidebar"
   - tablist:
     - tab "Chat" [selected]
-    - tab "Trajectory"
   - button "More conversation views"
 - text: Inspect the protected operation, but do not run it unless authorized. {{clock}}
 - button "Copy"
@@ -49,7 +47,7 @@
 - button "Bash Rejected by Auto review" [expanded]
 - text: "OUT Tool was not executed. Reason: ptc raw reason"
 - button "Inspect"
-- textbox "Message or run a task, / commands, @ files or sessions"
+- textbox "Message Muse, / commands, @ files or sessions"
 - button "Add files or run commands"
 - 'button "Access mode, current: Auto review"': Auto review
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash
@@ -64,7 +62,6 @@
   - button "Open right sidebar"
   - tablist:
     - tab "Chat"
-    - tab "Trajectory" [selected]
   - button "More conversation views"
 - toolbar "Trajectory toolbar":
   - button "Use actual duration": Duration
@@ -114,7 +111,7 @@
     - region "Rendered result":
       - heading "Rendered result" [level=3]
       - text: "Error: Auto review rejected tool \"bash\"; its body was not executed"
-- textbox "Message or run a task, / commands, @ files or sessions"
+- textbox "Message Muse, / commands, @ files or sessions"
 - button "Add files or run commands"
 - 'button "Access mode, current: Auto review"': Auto review
 - button "Select model, current DeepSeek-V4-Flash": DeepSeek-V4-Flash

@@ -500,14 +500,15 @@
   color: var(--dsw-alias-bg-base);
 }
 
+/* The Web profile can put a preset beside the folder. Budget for the
+   complete group here, and cap the folder separately in HeroShell. */
 .workspaceSeat {
   min-width: 0;
-  max-width: clamp(96px, 21cqw, 174px);
+  max-width: clamp(144px, 43cqw, 290px);
 }
 
 @container (max-width: 530px) {
   :global([data-muse]) .tools, :global([data-muse]) .trailing { gap: 4px; }
-  .workspaceSeat { max-width: 94px; }
 }
 
 @media (hover: hover) {

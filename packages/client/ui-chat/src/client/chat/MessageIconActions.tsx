@@ -6,7 +6,9 @@ import {
   IconBranchOutlineRegular, IconCheckOutlineRegular, IconCopyOutlineRegular, Tooltip, useClipboardCopy,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { ChatViewSlotProps } from '../contract/slots.ts'
+import type { TurnTokenUsage } from '../contract/chat-nodes.ts'
 import { formatMessageClock } from './message-chrome.ts'
+import { TurnUsagePanel } from './TurnUsagePanel.tsx'
 import { useCalendarDay } from './use-calendar-day.ts'
 import css from './MessageIconActions.module.css'
 
@@ -28,11 +30,10 @@ export interface MessageIconActionsProps {
    * built-in copy and branch controls.
    */
   extraActions?: ReactNode
-  /**
-   * Icon-row Turn-usage trigger (the TurnUsagePanel pill), seated after the
-   * branch control at the end of the icon cluster.
-   */
-  usageAction?: ReactNode
+  /** Complete Turn usage, absent for messages without a reliable total. */
+  usage?: TurnTokenUsage | undefined
+  /** Show only the disclosure label and move its message time into the same dialog. */
+  compactUsage?: boolean
   /** The owning view's locale seat, passed down as a plain prop. */
   t: ChatViewSlotProps['t']
 }
@@ -44,14 +45,16 @@ export interface MessageIconActionsProps {
  */
 export function MessageIconActions({
   text, time, clock, onBranch, branchUnavailable = false, className,
-  extraActions, usageAction, t,
+  extraActions, usage, compactUsage = false, t,
 }: MessageIconActionsProps) {
   const day = useCalendarDay()
   const reasonId = useId()
   const { copied, onCopy } = useClipboardCopy(text)
-  const clockEl = time === undefined ? null : (
+  const timestamp = time === undefined ? undefined : formatMessageClock(time, t, day)
+  const compactClock = compactUsage && usage !== undefined ? timestamp : undefined
+  const clockEl = timestamp === undefined || compactClock !== undefined ? null : (
     <span className={clock === 'start' ? css.timeStart : css.timeEnd}>
-      {formatMessageClock(time, t, day)}
+      {timestamp}
     </span>
   )
   return (
@@ -82,9 +85,12 @@ export function MessageIconActions({
       {onBranch !== undefined && branchUnavailable && (
         <span id={reasonId} className={css.visuallyHidden}>{t('message.branchUnavailable')}</span>
       )}
-      {clock === 'end'
-        ? <span className={css.endInfo}>{usageAction}{clockEl}</span>
-        : usageAction}
+      {clock === 'end' && (
+        <span className={css.endInfo}>
+          {usage !== undefined && <TurnUsagePanel usage={usage} compactClock={compactClock} t={t} />}
+          {clockEl}
+        </span>
+      )}
     </div>
   )
 }

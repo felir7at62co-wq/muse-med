@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { isSkillName, type SkillCandidate, type SkillDefinition } from '@deepseek-ai/dsh-skill'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { agentCarrier, type Agent } from '@deepseek-ai/dsh-agent'
 import { brandString, type Branded } from '@deepseek-ai/dsh-brand'
 import { scopeOf } from '@deepseek-ai/dsh-scope'
 import { z } from 'zod'
@@ -67,7 +67,17 @@ interface DirectoryOwner {
   readonly epoch: number
   readonly catalogEpoch: string | undefined
   readonly task: string | undefined
+  readonly bound: boolean
   readonly account: MuseConsoleClient
+}
+
+interface PreparedDirectory {
+  readonly epoch: number
+  readonly items: SkillCandidate[]
+  readonly signal: AbortSignal
+  readonly task: string
+  readonly limit: number
+  readonly bodies: Map<string, { owner: DirectoryOwner; page: z.infer<typeof locator>; content: string; description: string }>
 }
 
 // Never reflect an exception, upstream response text, or a source Session identifier to a model.
@@ -98,8 +108,11 @@ export function mountMuseKnowledgeSkills(
   let generation = 0
   let unavailable = new WeakMap<Agent | MuseConsoleClient, number>()
   let problems = new WeakMap<object, { name?: string; guidance: string }>()
+  const known = new WeakMap<object, { agent: Agent; epoch: number; task: string | undefined; names: Set<string> }>()
   const owners = new WeakMap<SkillCandidate, DirectoryOwner>()
   const taskOf = (agent: Agent | undefined) => agent && desktop?.taskOf(agent)
+  const selectionOf = (agent: Agent | undefined) => desktop && agent && !callBotOf(ctx, agent.id)
+    ? ctx.bail(agentCarrier(agent), 'skills/task-boundary', { scope: agent, id: agent.id, provider })?.selection : undefined
   let status = ''
   const report = (code: string) => {
     if (code !== status && code !== 'ready' && code !== 'sign-in-required') ctx.logger.warn(
@@ -121,6 +134,7 @@ export function mountMuseKnowledgeSkills(
     let catalogVersion: string | undefined
     let catalogEpoch: string | undefined
     let release: string | undefined
+    let bound: boolean | undefined
     for (let count = 0; count < config.maxPages; count += 1) {
       const args = { skills: true, doc_from: from }
       const input = reader.mcp
@@ -131,12 +145,18 @@ export function mountMuseKnowledgeSkills(
         : await reader.account.ability('knowledge.list', { ...args, audience: 'company' }, { bot: callBotOf(ctx, agent?.id) }, signal)
       const result = directoryAnswer.parse(input).result
       if (result.sources.some(source => source.unavailable) || reader.mcp && !result.sources.length) throw new MuseConsoleError('unavailable')
+      // Even an incomplete binding can identify a name collision. A name alone never grants a load.
+      const step = agent && reader.task ? known.get(agent) : undefined
+      if (step?.epoch === epoch) for (const item of result.docs) step.names.add(item.skill)
       if (reader.task && (result.skillRelease === undefined || result.taskBound === undefined)) throw new MuseConsoleError('invalid-response')
+      // A new task binds on its first read. Never let a read silently recreate an existing binding.
+      if (reader.task && !result.taskBound && selectionOf(agent)?.names.length) throw new MuseConsoleError('conflict')
       if (catalogVersion !== undefined && (catalogVersion !== result.docsSha256
-        || catalogEpoch !== result.catalogEpoch || release !== result.skillRelease)) {
+        || catalogEpoch !== result.catalogEpoch || release !== result.skillRelease || bound !== result.taskBound)) {
         throw new MuseConsoleError('conflict')
       }
       release = result.skillRelease
+      bound = result.taskBound
       catalogEpoch = result.catalogEpoch
       catalogVersion = result.docsSha256
       found.push(...result.docs)
@@ -149,14 +169,14 @@ export function mountMuseKnowledgeSkills(
           const edition = reader.mcp && item.source === 'company-methods' ? release : undefined
           if (reader.mcp && item.source === 'company-methods' && !edition) throw new MuseConsoleError('invalid-response')
           return {
-            name: item.skill, description: `${item.title}（公司知识页 ${item.sha256.slice(0, 12)}）：${item.summary}`,
+            name: item.skill, description: `${edition ? '公司版本 ' + edition.slice(0, 12) + ' · ' : ''}${item.title}（公司知识页 ${item.sha256.slice(0, 12)}）：${item.summary}`,
             source: 'company', provider, rank: config.rank, invocation: { modelInvocable: true, userInvocable: true },
             locator: { id: item.id, name: item.skill, sha256: item.sha256, source: item.source, mcp: reader.mcp, release: edition },
             metadata: { knowledge: { id: item.id, sha256: item.sha256, updated: item.updated, release: edition } },
           }
         })
         if (reader.mcp) {
-          const owner = { account: reader.account, epoch, catalogEpoch, task }
+          const owner = { account: reader.account, epoch, catalogEpoch, task, bound: bound === true }
           for (const candidate of candidates) owners.set(candidate, owner)
         }
         return candidates
@@ -189,8 +209,10 @@ export function mountMuseKnowledgeSkills(
     }
   }
   ctx.skills.registerProvider((control) => {
+    let prepared = new WeakMap<Agent, PreparedDirectory>()
     const reset = ctx.on('muse-account/session-changed', () => {
       generation += 1
+      prepared = new WeakMap()
       fingerprints = new WeakMap()
       unavailable = new WeakMap()
       problems = new WeakMap()
@@ -200,17 +222,30 @@ export function mountMuseKnowledgeSkills(
     control.signal.addEventListener('abort', reset, { once: true })
     const signalFor = (signal?: AbortSignal) => AbortSignal.any([control.signal, ...signal === undefined ? [] : [signal]])
     const fingerprint = (candidates: readonly SkillCandidate[]) => JSON.stringify(candidates.map(item => [
-      item.name, item.description, item.metadata,
+      item.name, item.description, item.metadata, owners.get(item)?.bound,
     ]))
-    const prepared = new WeakMap<Agent, { epoch: number; items: SkillCandidate[]; signal: AbortSignal; task: string }>()
-    const known = new WeakMap<object, Agent>()
-    const removeProblem = ctx.on('skills/load-problem', ({ scope, name }) => {
+    // Login replacement may arrive after admission while the model is responding. Only a stale
+    // step using company instructions needs this local denial, independent of preset tool rules.
+    if (desktop) ctx.effect(() => ctx.tools.guard(({ agent }) => {
+      if (!agent) return
+      const step = known.get(agent)
+      if (!step || step.epoch === generation || !selectionOf(agent)?.names.length) return
+      return {
+        reason: '本步使用的公司技能来自先前登录。本次操作未执行，请先核对当前账号和原任务权限。',
+        info: { name: 'TaskSkillUnavailable', code: 'TASK_SKILL_UNAVAILABLE' },
+      }
+    }), 'muse-account: invalidate a company step on login replacement')
+    const removeProblem = ctx.on('skills/load-problem', ({ scope, name, alternative }) => {
       const problem = problems.get(scope)
+      if (alternative) {
+        if (alternative.provider === provider || !known.get(scope)?.names.has(name)) return
+        return `[来源 ${alternative.source}，非公司版]`
+      }
       return problem && (!problem.name || problem.name === name) ? problem.guidance : undefined
     })
     control.signal.addEventListener('abort', removeProblem, { once: true })
     const removeAccess = ctx.on('skills/task-access', ({ scope }) => {
-      const agent = ctx.agents.currentInitiator() ?? known.get(scope)
+      const agent = ctx.agents.currentInitiator() ?? known.get(scope)?.agent
       if (!desktop || !agent || agent !== scope || callBotOf(ctx, agent.id)) return
       const epoch = generation
       let owner: MuseConsoleClient | undefined
@@ -261,12 +296,20 @@ export function mountMuseKnowledgeSkills(
       }
     }
     const removePreparation = ctx.on('agent/pre-step', async ({ agent, signal, step }, next) => {
-      known.set(agent, agent)
       const epoch = generation
       const task = desktop?.taskOf(agent)
       const earlier = prepared.get(agent)
-      // Internal model steps in the same turn can share summaries. Every body and reference still reaches the server.
-      if (step > 1 && earlier?.epoch === epoch && earlier.signal === signal && earlier.task === task
+      const selection = selectionOf(agent)
+      const names = new Set(selection?.names)
+      // Keep just the collision hints during cooldown, never a rejected directory or body.
+      const prior = known.get(agent)
+      if (task && prior?.epoch === epoch && prior.task === task && problems.has(agent)) {
+        for (const name of prior.names) names.add(name)
+      }
+      if (task && earlier?.task === task) for (const item of earlier.items) names.add(item.name)
+      known.set(agent, { agent, epoch, task, names })
+      // HEAD only proves membership. Recheck the page list and binding on every step using a selected edition.
+      if (!selection?.names.length && step > 1 && earlier?.epoch === epoch && earlier.signal === signal && earlier.task === task
         && await reusable(agent, earlier.items, signalFor(signal))) return next()
       prepared.delete(agent)
       const items = await available(agent, signalFor(signal))
@@ -274,8 +317,18 @@ export function mountMuseKnowledgeSkills(
       const current = fingerprint(items)
       const previous = fingerprints.get(agent)
       fingerprints.set(agent, current)
-      if (task && items.length) prepared.set(agent, { epoch, items, signal, task })
-      else prepared.delete(agent)
+      if (task && items[0]) {
+        const bodies: PreparedDirectory['bodies'] = new Map()
+        const owner = owners.get(items[0])
+        if (selection && owner?.bound && owner.catalogEpoch && earlier?.task === task) {
+          for (const name of selection.names) {
+            const body = earlier.bodies.get(name)
+            if (body && body.owner.catalogEpoch === owner.catalogEpoch && currentOwner(body.owner, agent, owner.account)
+              && items.some(item => item.name === name)) bodies.set(name, body)
+          }
+        }
+        prepared.set(agent, { epoch, items, signal, task, limit: selection?.limit ?? 0, bodies })
+      }
       if (previous !== undefined && previous !== current) control.invalidate()
       return next()
     })
@@ -304,6 +357,14 @@ export function mountMuseKnowledgeSkills(
           const deadline = AbortSignal.any([signal, AbortSignal.timeout(config.requestTimeoutMs)])
           const reader = await open(agent, deadline)
           if (reader.mcp !== target.mcp || reader.mcp && !currentOwner(owner, agent, reader.account)) throw new MuseConsoleError('conflict')
+          const recent = agent && prepared.get(agent)
+          const reusableBody = recent && recent.limit && owner?.catalogEpoch && target.release && reader.task && !reader.resume
+            && recent.task === reader.task && recent.epoch === epoch && !recent.signal.aborted
+          const saved = reusableBody && owner.bound && recent.signal === options.signal && recent.bodies.get(target.name)
+          if (saved && saved.page.id === target.id && saved.page.sha256 === target.sha256 && saved.page.release === target.release
+            && saved.owner.catalogEpoch === owner.catalogEpoch && currentOwner(saved.owner, agent, reader.account)) {
+            return { ...candidate, content: saved.content, resourceBase: { kind: 'opaque', description: saved.description } }
+          }
           const links = new Map<string, CompanyLink>()
           for (let count = 0; count < config.maxPages; count += 1) {
             const args = { page: target.id, from }
@@ -338,11 +399,16 @@ export function mountMuseKnowledgeSkills(
               if (!text.trim()) throw new MuseConsoleError('invalid-response')
               const files = [...links.values()]
               if (agent) problems.delete(agent)
-              desktop?.remember(agent, reader, files, target.release)
+              const roots = desktop?.remember(agent, reader, files, target.release, target.name)
               const edition = target.release ? ` Release ${target.release}.` : ''
               const refs = files.map(link => `\n${link.target} → muse_kb(do="read", page="${link.id}")`).join('')
-              return { ...candidate, content: text, resourceBase: { kind: 'opaque',
-                description: `Company knowledge page ${result.id}; SHA-256 ${result.sha256}.${edition} Read related pages with muse_kb.${refs}` } }
+              const description = `Company knowledge page ${result.id}; SHA-256 ${result.sha256}.${edition} Read related pages with muse_kb.${refs}`
+              // The skill directory cannot prove access to individual attached pages. Reload linked methods.
+              if (reusableBody && files.length === 0 && (recent.bodies.size < recent.limit || recent.bodies.has(target.name))) {
+                recent.bodies.set(target.name, { owner, page: target, content: text, description })
+              }
+              return { ...candidate, content: text, resourceBase: { kind: 'opaque', description },
+                ...roots?.length ? { metadata: { ...candidate.metadata, knowledgeRoots: roots } } : {} }
             }
             if (result.more !== from + result.body.length || result.more <= from) throw new MuseConsoleError('invalid-response')
             from = result.more

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-subprocess'
 import type {} from '@deepseek-ai/dsh-system-prompt'
+import type {} from '@deepseek-ai/dsh-user-questions'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { releaseOnUserMessage } from '@deepseek-ai/dsh-tools/user-message-release'
@@ -15,8 +16,8 @@ import { runEpisodeSubtitles, type EpisodeSubtitlesSettings } from './tool.ts'
 export const name = 'tool-episode-subtitles'
 
 /**
- * The account supplies the cloud transcription cookie; the subprocess provider owns the rules process; the system prompt
- * carries the three-call delivery rule.
+ * The account owns cloud recognition. The optional native question service authorizes new uploads.
+ * Local correction uses the subprocess provider even without a signed-in account.
  */
 export const inject = ['tools', 'museAccount', 'subprocess', 'systemPrompt']
 
@@ -56,7 +57,7 @@ export const Config: Schema<Config, ResolvedConfig> = Schema.object({
   maxDurationSeconds: Schema.number().step(1).min(1).max(18_000).default(18_000),
   maxAudioBytes: Schema.number().step(1).min(1).max(536_870_912).default(100_000_000),
   pollIntervalMs: Schema.number().step(1).min(1000).max(30_000).default(2000),
-  uploadRetryBudgetMs: Schema.number().step(1).min(0).max(600_000).default(120_000),
+  uploadRetryBudgetMs: Schema.number().step(1).min(0).max(600_000).default(0),
   maxBatchInputs: Schema.number().step(1).min(1).max(100).default(10),
   lockWaitMs: Schema.number().step(1).min(1000).max(3_600_000).default(300_000),
   rulesTimeoutMs: Schema.number().step(1).min(1000).max(3_600_000).default(300_000),
@@ -64,7 +65,7 @@ export const Config: Schema<Config, ResolvedConfig> = Schema.object({
   maxRulesOutputBytes: Schema.number().step(1).min(65_536).max(268_435_456).default(33_554_432),
 })
 
-const DESCRIPTION = '按集生成字幕：读取锁定分镜与选定镜头，实测时长，按音频摘要复用或提交云转写，用剧本纠正识别文字，按字词时间排条，写 SRT、时钟回执与待核清单。参数相同重复调用即可续做；只重做变化的镜头。不要自己写台词、对齐或时间。手做的 SRT 会移到 NN.srt.manual-<时间> 并在 manual_srt_kept 报出。用户消息里的 json 代码块给出 source、project、episodes 时，照原样传入。'
+const DESCRIPTION = '按集生成字幕。读取已审核分包或有摘要的本机选片清单，按音频摘要复用实测字词时间，结合剧本写 SRT、时钟回执与待核清单。默认只用本地转写。缺项按集和镜头列在 blocked。原单只查不补传，新建须单独核价和本人确认。手改过的 SRT 另存并在 manual_srt_kept 报出。'
 
 /**
  * Register `episode_subtitles`.
@@ -83,25 +84,20 @@ export function apply(ctx: Context, input: Config): void {
   const rules = pythonRules({ subprocess: ctx.subprocess, directory: bundledRulesDirectory(),
     maxChars: config.maxChars, spaceWidth: config.spaceWidth, timeoutMs: config.rulesTimeoutMs, graceMs: config.graceMs,
     maxOutputBytes: config.maxRulesOutputBytes, python })
-  // Carried in the prompt so a preset that keeps few task skills still follows the delivery order after compaction.
   ctx.systemPrompt.section({ name: 'tool:episode_subtitles', order: ctx.systemPrompt.getSectionOrder('DEPLOYMENT_PERSONA_PREFIX'),
-    interpolate: false, text: `## 分集字幕与剪映草稿
+    interpolate: false, text: `## 分集字幕
 
-按集出字幕和剪映草稿只用三步：
-1. episode_subtitles build；status 为 waiting 时用相同参数再调。
-2. 有 needs_review 时调 episode_subtitles review，列出待核处，用 ask_user_question 请用户选择，把用户的选择作为 decisions 传回。
-3. jianying_draft。refused 为 subtitles_stale、subtitles_missing 或 subtitles_unverified 时回到第 1 步。
-
-镜头重新生成、换版本或修剪后从第 1 步重跑，不手改偏移，不运行 align_subtitles.py。` })
+episode_subtitles 默认复用本地转写。获准查原单时用 transcription=inspect，waiting 只跟原单。用户要求新建云转写时才用 request，请本人确认上传和费用。受理不明保留原收据，不补传。待核处用 review，只按用户选择传 decisions。` })
   ctx.effect(() => ctx.tools.register(defineTool({
     name: 'episode_subtitles',
     description: DESCRIPTION,
     parameters: {
-      method: { type: 'string', enum: ['build', 'review'], description: 'build=生成或续做（默认）；review=分页列出待核处，或带 decisions 应用选择并重排，不新转写。' },
+      method: { type: 'string', enum: ['build', 'review'], description: 'build 生成或续做（默认）。review 分页列出待核处，或带 decisions 应用选择并在本地重排。' },
       source: { type: 'string', required: true, enum: ['local'], description: 'local=本机项目。' },
-      project: { type: 'string', required: true, description: '项目根目录（相对路径以工作区为基准）。' },
+      project: { type: 'string', required: true, description: '项目根目录，相对路径以工作区为基准。按集用已审核分包，无旧计划及审核记录时读取 editing/NN-shots.json（episode、total_shots、shots，逐包给 shot、package、video、expected_video_sha256，独立音轨需 audio、expected_audio_sha256，可带 lines）。' },
       episodes: { type: 'array', required: true, items: { type: 'integer' }, description: `集号，1–${String(config.maxEpisodes)} 个，不重复。` },
-      wait_seconds: { type: 'number', description: 'build：在本次调用内等待云转写的秒数，0–30，默认 0。' },
+      transcription: { type: 'string', enum: ['local', 'inspect', 'request'], description: '仅 build。local 默认只读本地转写。inspect 可查原收据、取回结果，不上传。request 还可为缺少原单的镜头询价并请本人确认，获准才上传。' },
+      wait_seconds: { type: 'number', description: '仅控制已有任务的查询等待，0–30 秒，默认 0。不能授权上传或付费。' },
       decisions: { type: 'array', description: 'review：用户对待核处的选择；id 取自 review 返回的 items。', items: { type: 'object', additionalProperties: false, properties: {
         id: { type: 'string', required: true },
         action: { type: 'string', required: true, enum: ['heard', 'script', 'drop'], description: 'heard=按听到的；script=按剧本；drop=删去这几个字。' },
@@ -112,8 +108,19 @@ export function apply(ctx: Context, input: Config): void {
       render: (_args, result) => [{ type: 'text', text: JSON.stringify(result) }] },
     execute: async (args, exec) => {
       using release = releaseOnUserMessage(ctx, exec.agent)
-      return await runEpisodeSubtitles(args, config, { account, rules,
-        cwd: exec.agent?.session.header.cwd, release: release.signal }, exec.signal)
+      const agent = exec.agent
+      const questions = ctx.get('userQuestions')
+      return await runEpisodeSubtitles(args, config, { rules,
+        account: {
+          status: request => request.verify ? account.status(request) : account.readLocalStatus(),
+          audioServices: signal => account.audioServices(signal), audioStatus: (id, signal) => account.audioStatus(id, signal),
+          submitAudio: (...args) => account.submitAudio(...args),
+        },
+        ...(agent === undefined || questions === undefined ? {} : { approval: {
+          loginIdentity: () => account.loginIdentity(),
+          ask: question => questions.ask({ agent, questions: [question], signal: exec.signal }),
+        } }),
+        cwd: agent?.session.header.cwd, release: release.signal }, exec.signal)
     },
   })))
 }

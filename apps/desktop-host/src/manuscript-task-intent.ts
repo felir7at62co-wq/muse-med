@@ -23,14 +23,25 @@ function positiveText(text: string): string {
     .replace(negatedBareRevision, '')
     .replace(/\b(?:do not|don't|without|no need to)\s+(?:revise|rewrite|fix|repair|edit)(?:\s+(?:the|this))?(?:\s+(?:screenplay|plot|dialogue))?/giu, '')
 }
+const englishProgram = new RegExp(String.raw`^(?:please\s+)?(?:write|implement|create)\s+(?:an?\s+)?(?:[\w.+#-]+\s+)?`
+  + String.raw`(?:function|program|code|script\s+(?:to|that)\s+(?:read|save|parse|convert|export)s?)\b`, 'iu')
+
+/** A requested explanation or program may describe file operations without asking the Host to perform them. */
 function instructionOnly(text: string): boolean {
-  return /^(?:请)?(?:只|仅|先)?(?:解释|讲解|介绍|说明|演示|讨论|如何|怎么|怎样|explain|how to)/iu.test(text.trim())
-    && !/(?:然后|同时|另外|并且|并|再)(?:帮我|实际|直接|现在|请你)(?:重写|改写|编写|修改|修正|修复|生成|导出|交付)/u.test(text)
+  const request = text.trim().replace(/^(?:然后继续|继续|接着|continue)\s*[，,：:；;]?\s*/iu, '')
+  const explanation = /^(?:请)?(?:只|仅|先)?(?:解释|讲解|介绍|说明|演示|讨论|如何|怎么|怎样|explain|how to)/iu.test(request)
+    || /(?:^|[，,。！!；;\n])\s*(?:请|先)?(?:只|仅)(?:想|需|要)?(?:解释|讲解?|说明|讨论|分析|说说|(?:贴出?|给我?|输出|提供|展示|返回)(?:示例|源)?代码)/u.test(request)
+    || /\b(?:only|just)\s+(?:explain|describe|show the code)|\bcode only\b/iu.test(request)
+  const program = /^(?:请|帮我|给我|请帮我)?(?:编写|写|提供|实现)(?:一?[段个份])?\s*(?:[\w.+#-]+\s*)?(?:函数|脚本|程序|代码)(?=[\s，,。；;:：！!（(]|$)/iu.test(request)
+    || englishProgram.test(request)
+  return (explanation || program)
+    && !/(?:然后|同时|另外|并且|并|再)(?:帮我|实际|直接|现在|请你)(?:重写|改写|编写|修改|修正|修复|生成|导出|交付)/u.test(request)
+    && !/(?:^|[，,。；;\s]|并|然后)(?:再|实际|直接)?(?:运行|执行)|\b(?:and|then)\s+(?:run|execute)\b/iu.test(request)
 }
 function screenplaySubject(text: string): boolean {
   const subject = text.replace(/(?:剧本|短剧|分集|分场)(?:采购|市场|行业|数据)?(?:报告|清单|统计)/gu, '')
     .replace(/\b(?:screenplay|short drama)\s+(?:(?:market|procurement|data)\s+)?report\b/giu, '')
-  return /剧本|本子|短剧|分集|分场|剧情|台词|对白|第[\d一二三四五六七八九十百零〇]+集|screenplay|short drama|\bplot\b|\bdialogue\b/iu.test(subject)
+  return /剧本|本子|短剧|分集|分场|剧情|台词|对白|第\s*[\d一二三四五六七八九十百零〇]+\s*集|screenplay|short drama|\bplot\b|\bdialogue\b/iu.test(subject)
 }
 /** Words a user uses for the finished deliverable when only asking to receive it or where it is. */
 const deliverable = '(?:文件|文档|word|docx|本子|稿子|成稿|终稿)'
@@ -46,7 +57,8 @@ const negatedHandover = /(?:不要|别|不用|无需|不需要|不必|先不)[^\
  * @returns Whether the message asks to receive or locate the deliverable and gives no other instruction before that request.
  */
 function deliverableOnlyRequest(text: string): boolean {
-  return !negatedHandover.test(text) && deliverableRequest.test(text)
+  return !negatedHandover.test(text) && (deliverableRequest.test(text)
+    || /^\s*(?:请|帮我)?(?:导出|生成|另存为|给我)\s*(?:Word|DOCX|Markdown)\s*(?:文件|文档)?[吧。！!\s]*$/iu.test(text))
 }
 
 function continuation(text: string): boolean {
@@ -56,7 +68,7 @@ function continuation(text: string): boolean {
     && !/^\s*(?:继续|接着|然后继续|continue)\s*[，,：:；;]\s*(?:现在|接下来)?(?:改做|换个任务|处理新任务)/iu.test(text)
 }
 
-const revisionSubject = '(?:剧本|短剧|分集|分场|剧情|台词|对白|第[\\d一二三四五六七八九十百零〇]+集)'
+const revisionSubject = '(?:剧本|短剧|分集|分场|剧情|台词|对白|第\\s*[\\d一二三四五六七八九十百零〇]+\\s*集)'
 const bareRevisionAction = String.raw`改(?=一下|下|这|那|该|原有|现有|当前|整个|全部|重新|的|${revisionSubject}|\s|[。.!?！？,，；;：:]|$)`
 const revisionAction = String.raw`(?:修正|修复|纠正|修改|重写|改写|续写|改稿|修订|润色|精修|${bareRevisionAction})`
 const negatedBareRevision = new RegExp(String.raw`(?<![分个特])别(?:再)?${bareRevisionAction}`, 'gu')
@@ -102,12 +114,17 @@ export function episodeNumber(token: string): number | undefined {
   return total + current
 }
 
-function fileRequested(text: string): boolean {
-  const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
+/** A requested replacement format wins over excluding only the previous format. */
+function fileIntent(text: string): 'request' | 'pause' | 'unspecified' {
+  const fileRequest = text.replace(/(?:不需要|不必|不要|不用|无需|勿|不|别|取消|暂停|停止)(?:再|另外|额外)?(?:(?:生成|导出|保存|交付|提供|输出|给我)(?:\s*[或和、/]\s*(?:生成|导出|保存|交付|提供|输出))*)?\s*(?:文件|文档|Word|DOCX|Markdown)(?:\s*(?:格式)?(?:文件|文档))?/giu, '')
     .replace(negatedEnglishFile, '')
-  return /(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
+  if (/(?:交付|生成|导出|保存|提供|给我?|发送|发我|输出|做成|转成).{0,24}(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b)/iu.test(fileRequest)
     || /(?:文件|文档|\bword\b|\bdocx\b|\bmarkdown\b|本子|稿子).{0,12}(?:交付|导出|保存|给我|发我)/iu.test(fileRequest)
-    || englishFile.test(fileRequest) || deliverableOnlyRequest(text)
+    || englishFile.test(fileRequest) || deliverableOnlyRequest(fileRequest)) return 'request'
+  if (fileRequest !== text
+    || /(?:不要|不用|先不|别|取消|暂停|停止)(?:再)?(?:导出|保存|交付)|(?:只|仅)(?:在|给)(?:聊天|对话|会话)/u.test(text)
+    || /\b(?:no files?|inline only|do not export|don't export)\b/iu.test(text)) return 'pause'
+  return 'unspecified'
 }
 
 /**
@@ -120,7 +137,7 @@ function fileRequested(text: string): boolean {
 export function singleEpisodeRequest(text: string): boolean {
   const headings = [...text.matchAll(episodeHeading)]
   const instruction = headings[0]?.index === undefined ? text : text.slice(0, headings[0].index)
-  if (wholeScope.test(instruction) || writeBack.test(instruction) || fileRequested(instruction)) return false
+  if (wholeScope.test(instruction) || writeBack.test(instruction) || fileIntent(instruction) === 'request') return false
   const named = new Set([...headings, ...instruction.matchAll(episodeMention)].map(match => episodeNumber(match[1] ?? '')))
   if (named.has(undefined)) return false
   return named.size === 1 || named.size === 0 && /单集|这一集|本集/u.test(instruction)
@@ -129,16 +146,24 @@ export function singleEpisodeRequest(text: string): boolean {
 /** Classify actual user requests, preserving short continuations and excluding negated editing or screenplay creation.
  * @param text - Human-authored request, never manuscript contents or model prose.
  * @returns Writing, continuation and file requirement flags for this request; `singleEpisode` marks writing on one
- * episode that stays in the conversation.
+ * episode that stays in the conversation. Pausing reminders preserves the original request and review evidence.
  */
-export function manuscriptDeliveryIntent(text: string): { writing: boolean; continuation: boolean; file: boolean; singleEpisode: boolean } {
+export function manuscriptDeliveryIntent(text: string): {
+  writing: boolean
+  continuation: boolean
+  file: boolean
+  singleEpisode: boolean
+  pause: boolean
+} {
+  const instruction = text.split(episodeHeading, 1)[0] ?? ''
   const positive = positiveText(text)
   const action = /重写|改写|创作|写作|编写|续写|改稿|润色|精修|写|修改|修订|修正|修复|纠正|rewrite|write|revise|\bfix\b|\brepair\b/iu.test(positive)
     || /(?:生成|generate).{0,12}(?:剧本|短剧|分集|分场|screenplay)/iu.test(positive)
-  const tutorial = instructionOnly(text)
-  const writing = manuscriptRevisionIntent(text) || (screenplaySubject(positive) && action && !tutorial)
-  return { writing, continuation: continuation(text), file: fileRequested(text) && !tutorial,
-    singleEpisode: writing && singleEpisodeRequest(text) }
+  const tutorial = instructionOnly(instruction)
+  const writing = !tutorial && (manuscriptRevisionIntent(text) || screenplaySubject(positive) && action)
+  const delivery = tutorial ? 'pause' : fileIntent(instruction)
+  return { writing, continuation: continuation(text), file: delivery === 'request',
+    singleEpisode: writing && singleEpisodeRequest(text), pause: delivery === 'pause' }
 }
 
 /** Identify an affirmative request to revise existing screenplay material.

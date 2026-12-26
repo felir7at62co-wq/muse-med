@@ -20,6 +20,7 @@ import {
   isUserInvocable,
   renderSkillContent,
   type SkillCatalogSnapshot,
+  type SkillDefinition,
   type SkillInvocationSource,
   type SkillSummary,
 } from '@deepseek-ai/dsh-skill'
@@ -80,10 +81,11 @@ declare module '@deepseek-ai/dsh-llm' {
 function catalogSourceEntries(
   skills: SkillSummary[],
   descriptionMaxLength: number,
+  sourceLabel: (skill: SkillSummary) => string | undefined,
 ): SkillCatalogSource['entries'] {
   return skills.map(skill => ({
     name: skill.name,
-    description: catalogDescription(skill, descriptionMaxLength),
+    description: catalogDescription(skill, descriptionMaxLength, sourceLabel(skill)),
   }))
 }
 
@@ -206,6 +208,10 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
     return { snapshot, retries }
   }
 
+  const sourceLabel = (agent: Agent, skill: SkillSummary) => ctx.bail(agentCarrier(agent), 'skills/load-problem', {
+    scope: agent, name: skill.name, alternative: { provider: skill.provider, source: skill.source },
+  })
+  let acceptsSelection: ((agent: Agent, skill: SkillDefinition) => boolean) | undefined
   const skillTool = defineTool({
     name: 'skill',
     description: 'Load the full instructions for a skill. Call it before acting on a task that names or clearly matches a skill in the session skill catalog.',
@@ -277,8 +283,15 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
       if (!isModelInvocable(summary)) {
         throw new Error(`skill "${args.name}" is not available for model invocation`)
       }
+      // Do not hand the model a substitute that appeared after its catalog was sent.
+      if (exec.agent) {
+        const label = sourceLabel(exec.agent, summary)
+        const shown = label && catalogHistory(exec.agent).latestEntries?.find(entry => entry.name === args.name)
+        if (shown && shown.description !== catalogDescription(summary, catalogDescriptionMaxLength, label)) throw unavailable()
+      }
       const skill = await ctx.skills.get(args.name, lookup)
-      if (!skill) {
+      if (!skill || summary.provider !== skill.provider || summary.source !== skill.source
+        || exec.agent && acceptsSelection?.(exec.agent, skill) === false) {
         throw unavailable()
       }
       if (!isModelInvocable(skill)) {
@@ -407,7 +420,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
       // gesture was never a claim this boundary recognizes. The check sits
       // on the loaded definition — the single lookup that produces what is
       // actually injected.
-      if (skill === undefined || !isUserInvocable(skill)) continue
+      if (skill === undefined || !isUserInvocable(skill) || acceptsSelection?.(agent, skill) === false) continue
       const text = renderSkillContent(skill)
       const source: SkillInvocationSource = { kind: 'skill-invocation', name, form: 'instructions',
         ...(isTaskSkill(name) ? { taskVersion: taskSkillVersion(skill), taskProvider: skill.provider } : {}) }
@@ -470,7 +483,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
     const intent = direct?.content.filter(block => block.type === 'text').map(block => block.text).join(' ') ?? ''
     const preferred = direct === undefined ? history.latestEntries?.map(entry => entry.name) ?? [] : invokedSkillNames([direct])
     const skills = bounded ? selectCatalogSkills(eligible, limits, intent, preferred) : eligible
-    const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength)
+    const entries = catalogSourceEntries(skills, catalogDescriptionMaxLength, skill => sourceLabel(agent, skill))
     const digest = digestCatalogEntries(entries, false, bounded)
     const existing = catalogMessage(decision.messages)
     if (history.visibleDigest === digest) {
@@ -496,6 +509,7 @@ export function apply(ctx: Context, config: Config = {}): void | Promise<void> {
   })
   if (taskSkills.size > 0) {
     return installTaskSkillRecovery(ctx, taskSkills, taskSkillMaxChars, skillTool, invokedSkillNames, taskSkillLimit, toolSkills)
+      .then((check) => { acceptsSelection = check })
   }
 }
 
@@ -652,12 +666,13 @@ function catalogMessage(
 }
 
 /** Fit trigger guidance before the description within the existing per-skill budget. */
-function catalogDescription(skill: Pick<SkillSummary, 'description' | 'whenToUse'>, maxLength: number): string {
+function catalogDescription(skill: Pick<SkillSummary, 'description' | 'whenToUse'>, maxLength: number, label?: string): string {
   const description = skill.description.replaceAll(/\s+/g, ' ').trim()
   const whenToUse = skill.whenToUse?.replaceAll(/\s+/g, ' ').trim()
-  const summary = whenToUse && whenToUse !== description
+  const guidance = whenToUse && whenToUse !== description
     ? `When to use: ${whenToUse} Description: ${description}`
     : description
+  const summary = label ? `${label} ${guidance}` : guidance
   return summary.length <= maxLength ? summary : `${summary.slice(0, maxLength - 3)}...`
 }
 

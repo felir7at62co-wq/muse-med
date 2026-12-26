@@ -1,0 +1,16 @@
+# Bilingual-pair consistency record for guide.md (docs/i18n/README.md): per heading
+# section, a hash of its English and Chinese blocks outside code blocks and generated regions.
+# After editing either side, bring the other along and re-record with:
+#   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/episode-subtitles-transcription/guide.md
+/:
+  en: 4baaba67bff8c1d7
+  zh: abe4a96c1342aab9
+/choose-how-to-obtain-episode-transcripts:
+  en: 917c2ea60290a053
+  zh: eba408fcea78f665
+/choose-how-to-obtain-episode-transcripts/change:
+  en: ce6191179582a26e
+  zh: 06697fd430d9e3e8
+/choose-how-to-obtain-episode-transcripts/migration:
+  en: 1e3706ed74722c7d
+  zh: 24d29a4a98a6ac1f

@@ -137,6 +137,7 @@ it('verifies each actual settings opening and Host restart, then removes the sav
   expect(b.operations).toHaveLength(6)
   expect(b.operations.filter(operation => operation === 'models')).toHaveLength(3)
   expect(b.operations.filter(operation => operation === 'remote')).toHaveLength(3)
+  fireEvent.click(thirdUi.getByText('账号管理').closest('summary')!)
   fireEvent.click(thirdUi.getByRole('button', { name: '退出登录' }))
   await thirdUi.findByRole('button', { name: '飞书登录' })
   expect(await readMuseSession(b.sessionFile, b.baseUrl)).toBeNull()

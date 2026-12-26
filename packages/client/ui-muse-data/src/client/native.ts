@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
-import { IconFolderOpenOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconWorkspaceTreeOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { ConnectorHistoryRow } from './ConnectorHistoryRow.tsx'
 import { WorkspaceTab } from './WorkspaceTab.tsx'
 
@@ -30,7 +30,7 @@ export function installNative(ctx: Context): void {
     }
     scope.effect(() => ctx.sidebarRightTabs.register({
       id, kind: 'muse-workspace', priority: 'builtin', title: workspaceTitle,
-      guide: [{ id: 'workspace', order: 15, title: workspaceTitle, description: () => t('workspaceTabDescription'), icon: IconFolderOpenOutlineRegular }],
+      guide: [{ id: 'workspace', order: 15, title: workspaceTitle, description: () => t('workspaceTabDescription'), icon: IconWorkspaceTreeOutlineRegular }],
     }), 'muse-data: workspace tab')
     scope.slots.inject('sidebar.right.pane.tab', () => scope.slots.register({
       name: 'sidebar.right.pane.tab', key: id, locale,

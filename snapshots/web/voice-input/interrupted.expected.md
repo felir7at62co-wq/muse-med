@@ -1,4 +1,4 @@
-- textbox "Message or run a task, / commands, @ files or sessions"
+- textbox "Message Muse, / commands, @ files or sessions"
 - button "Cancel"
 - status "Recording was interrupted. Please try again."
 - button "Record again"

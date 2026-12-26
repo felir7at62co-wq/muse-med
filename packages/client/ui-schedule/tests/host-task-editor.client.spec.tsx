@@ -194,7 +194,7 @@ describe('Host task editor on the existing manager', () => {
 
   it.each([en, zh, ja, es, fr, de, ru, pt])('localizes empty field hints and lets an untouched form be discarded', (dictionary) => {
     const h = mount([], { t: makeTranslate(dictionary) })
-    fireEvent.click(screen.getByRole('button', { name: dictionary['empty.action'] }))
+    fireEvent.click(screen.getByRole('button', { name: dictionary['host.manualCreate'] }))
     const detail = screen.getByRole('complementary', { name: dictionary['host.manualCreate'] })
     expect(within(detail).queryByRole('tabpanel')).toBeNull()
     for (const key of ['name', 'instruction'] as const) {
@@ -330,7 +330,7 @@ describe('Host task editor on the existing manager', () => {
 
   it.each(['menu', 'empty'])('returns focus to the %s creation control when the editor closes', (source) => {
     mount([])
-    const trigger = screen.getByRole('button', { name: source === 'menu' ? en['host.createMethod'] : en['empty.action'] })
+    const trigger = screen.getByRole('button', { name: source === 'menu' ? en['host.createMethod'] : en['host.manualCreate'] })
     if (source === 'menu') openManual()
     else fireEvent.click(trigger)
     fireEvent.keyDown(screen.getByRole('complementary'), { key: 'Escape' })
@@ -393,7 +393,7 @@ describe('Host task editor on the existing manager', () => {
 
   it.each([en, zh])('offers only new conversation strategies and registered workspaces, starting in the default one', (dictionary) => {
     mount([], { t: makeTranslate(dictionary), useWorkspaces: select => select(registered) })
-    fireEvent.click(screen.getByRole('button', { name: dictionary['empty.action'] }))
+    fireEvent.click(screen.getByRole('button', { name: dictionary['host.manualCreate'] }))
     const modal = screen.getByRole('complementary')
     expect(within(modal).getByRole('button', { name: new RegExp('^' + dictionary['host.target'] + ' ') }).textContent).toContain(dictionary['host.targetNewOnce'])
     const project = within(modal).getByRole('button', { name: new RegExp('^' + dictionary['host.project'] + ' ') })
@@ -628,21 +628,23 @@ describe('Host task editor on the existing manager', () => {
     expect(within(detail).queryByText(dictionary['host.latestConversation'])).toBeNull()
   })
 
-  it.each([en, zh])('names an empty status filter and opens the manual form from its action', (dictionary) => {
-    const h = mount([], { t: makeTranslate(dictionary) })
+  it.each([en, zh])('restores the unfiltered catalog without opening either creation path', (dictionary) => {
+    const h = mount([task], { t: makeTranslate(dictionary) })
     fireEvent.click(screen.getByRole('button', { name: dictionary['status.paused'] }))
     expect(screen.getByRole('status').textContent).toContain(dictionary['list.emptyPaused'])
     expect(screen.getByRole('status').textContent).not.toContain(dictionary['list.noMatches'])
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'news' } })
     expect(screen.getByRole('status').textContent).toContain(dictionary['list.noMatches'])
-    fireEvent.click(screen.getByRole('button', { name: dictionary['empty.action'] }))
-    expect(screen.getByRole('complementary')).toBeDefined()
+    fireEvent.click(screen.getByRole('button', { name: dictionary['empty.clearFilters'] }))
+    expect(screen.queryByRole('complementary')).toBeNull()
+    expect(screen.getByRole('button', { name: task.title })).toBeDefined()
     expect(h.props.onNewTask).not.toHaveBeenCalled()
+    expect(h.props.onCreateTask).not.toHaveBeenCalled()
   })
 
-  it('keeps New on the existing conversation path and exposes manual creation separately', () => {
+  it('names the session and manual creation paths before a user opens either', () => {
     const h = mount()
-    fireEvent.click(screen.getByRole('button', { name: en['new.action'] }))
+    fireEvent.click(screen.getByRole('button', { name: en['host.chatCreate'] }))
     expect(h.props.onNewTask).toHaveBeenCalledTimes(1)
     expect(h.props.onCreateTask).not.toHaveBeenCalled()
     const modal = openManual()

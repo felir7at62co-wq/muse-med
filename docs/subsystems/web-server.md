@@ -439,9 +439,10 @@ async saveVideoSettings(sessionId: string, choice: MuseVideoSettingsChoice): Pro
  * @param purpose - Receipt-bound use; omit only for a legacy receipt without a purpose.
  * @param signal - Cancellation of the local upload, without cancelling an accepted gateway task.
  * @param service - Recognition service to run instead of the purpose's route; the persisted choice of the receipt.
+ * @param expectedLogin - Host-only login fingerprint from the approval for this upload.
  * @returns Account-scoped task status without session or provider credentials.
  */
-async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal, service?: MuseAsrServiceVersion): Promise<MuseAsrJob>
+async submitAudio(file: string, id: string, sha256: string, language: 'zh' | 'auto', purpose?: MuseAsrPurpose, signal?: AbortSignal, service?: MuseAsrServiceVersion, expectedLogin?: string): Promise<MuseAsrJob>
 
 /**
  * List the transcription services this account's gateway can run and what each costs per audio hour.

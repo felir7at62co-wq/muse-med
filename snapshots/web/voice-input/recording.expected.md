@@ -1,4 +1,4 @@
-- textbox "Describe what you want to build, / commands, @ files or sessions":
+- textbox "Message Muse, / commands, @ files or sessions":
   - paragraph: Use the bash tool to
 - button "Cancel"
 - img "Recording…"

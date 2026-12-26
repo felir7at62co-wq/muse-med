@@ -64,9 +64,10 @@ async function controlLayout(page: Page) {
 async function resizeControls(page: Page, width: number): Promise<void> {
   const previousWidth = page.viewportSize()!.width
   await page.setViewportSize({ width, height: VIEWPORT.height })
-  if (width >= 768 && width < 1024) {
+  const narrow = await page.locator('html[data-muse]').count() ? 820 : 1024
+  if (width >= 768 && width < narrow) {
     const frame = page.locator('[data-sidebar-collapsed][data-rightbar-collapsed]')
-    if (previousWidth >= 1024) await frame.waitFor()
+    if (previousWidth >= narrow) await frame.waitFor()
     const open = page.getByRole('button', { name: 'Open sidebar', exact: true })
     if (await open.isVisible()) {
       await open.click()
@@ -94,7 +95,7 @@ async function selectModel(page: Page, name: string): Promise<void> {
   await trigger.click()
   await page.getByRole('menuitem', { name: /^Model/ }).click()
   await page.getByRole('menuitemradio', { name, exact: true }).click()
-  await expect.poll(() => trigger.getAttribute('title')).toMatch(new RegExp(`^${name}(?: ·|$)`))
+  await expect.poll(() => trigger.getAttribute('aria-label')).toMatch(new RegExp(`^Select model, current ${name}(?:,|$)`))
 }
 
 /** A compact decision must remain stable across observer deliveries and paints. */
@@ -225,7 +226,9 @@ describe('web e2e: plan chip click area at the narrow viewport', () => {
     const collapsed = await controlLayout(page)
     const narrowRowWidth = collapsed.width
     expect(await trigger.getAttribute('aria-label')).toContain(LONG_MODEL)
-    expect(await trigger.getAttribute('title')).toContain(LONG_MODEL)
+    await trigger.hover()
+    await page.getByRole('tooltip').filter({ hasText: LONG_MODEL }).waitFor()
+    await page.mouse.move(0, 0)
     expect(await trigger.getAttribute('aria-label')).toMatch(/high/i)
 
     await selectModel(page, SHORT_MODEL)
@@ -280,7 +283,9 @@ describe('web e2e: plan chip click area at the narrow viewport', () => {
     await resizeControls(page, 384)
     await expectControlLayout(page, true)
     const trigger = page.getByRole('button', { name: /Select model/ })
-    expect(await trigger.getAttribute('title')).toContain(LONG_MODEL)
+    await trigger.hover()
+    await page.getByRole('tooltip').filter({ hasText: LONG_MODEL }).waitFor()
+    await page.mouse.move(0, 0)
     expect(await trigger.getAttribute('aria-label')).toContain(LONG_MODEL)
 
     await resizeControls(page, 1680)

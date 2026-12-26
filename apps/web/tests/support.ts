@@ -248,6 +248,23 @@ export async function newEnglishPage(browser: Browser, height = 1000): Promise<P
 }
 
 /**
+ * Verify the current view and either select Trajectory or leave the view unchanged.
+ * @param page - Web conversation with the standard header.
+ * @param action - Expected menu state or a request to switch from Chat to Trajectory.
+ * @returns Once the menu closes after the selection or Escape.
+ */
+export async function checkTrajectoryMenu(page: Page, action: 'inactive' | 'select' | 'active'): Promise<void> {
+  const more = page.getByRole('button', { name: 'More conversation views', exact: true })
+  await more.click()
+  const item = page.getByRole('menu').getByRole('menuitem', { name: 'Trajectory', exact: true })
+  await item.waitFor({ state: 'visible', timeout: 5_000 })
+  expect(await item.getAttribute('aria-current')).toBe(action === 'active' ? 'page' : null)
+  if (action === 'select') await item.click()
+  else await page.keyboard.press('Escape')
+  await expect.poll(() => more.getAttribute('aria-expanded')).toBe('false')
+}
+
+/**
  * Scroll a locator whose rendered element can be replaced during layout.
  * @param target - locator resolved again when its previous element detached.
  */

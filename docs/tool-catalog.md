@@ -945,7 +945,7 @@ Source: [`packages/host/muse-account/src/script-fetch.ts`](../packages/host/muse
 
 ### `muse_script_hand_in`
 
-把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版，或定稿），用这台电脑上登录的 Muse 账号。正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；给已有剧本加一版（scriptId）来源、做法和上一版都沿用那本的，这时写了 parent 也不记。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？已核实的来源直接填。受众直接写受众（常用：熟龄女性·家庭婚姻、熟龄女性·长辈归来、熟龄男性·年代致富、全年龄·甜宠豪门、女频·古装宅斗，别的照实写），题材标签可以新建。规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。桌面端只允许本人在本机对话中交稿。普通交稿直接提交，定稿须本人在本机单次确认。取消、换号或结果不明时不要自动重交。结果会列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），先补核再交。有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 或 episode_files 会连文件的复核一起查）。几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。
+仅当用户有入库意图时，用当前 Muse 账号向管理台剧本库提交指定版本。对话展示和本地导出无需提交。正文从当前工作目录里按集的 Markdown 文件读，不要把正文写进参数。每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），转写和小说转剧本再写 work（原剧或原著在数据站的编号和名字，小说用 data_station_novel 回来的 workId 和书名）；在剧本库某份剧本上做的写 method（换梗 swap、改编 adapt、精修 refine，别的做法直接写做法名）和 parent（那份的编号和版本，用 muse_console_read 的 scripts.list / scripts.read 找）；给已有剧本加一版（scriptId）来源、做法和上一版都沿用那本的，这时写了 parent 也不记。用户拖进来的剧本看不出来的，先问用户：原创还是转写？原剧是哪部？在哪份上改的？已核实的来源直接填。受众直接写受众（常用：熟龄女性·家庭婚姻、熟龄女性·长辈归来、熟龄男性·年代致富、全年龄·甜宠豪门、女频·古装宅斗，别的照实写），题材标签可以新建。规矩：交稿前每一集都要先用 continuity 复核过，复核后别再改。定稿（final:true）要整部一起交，集号从 1 起连续，每一集都对整个文件复核过。定稿以后这本剧本被锁住，不能再加版本，定错了要组长、管理员或主人撤回；剧本库里不能删，交错了只能再交一版。桌面端只允许本人在本机对话中交稿。普通交稿直接提交，定稿须本人在本机单次确认。取消、换号或结果不明时不要自动重交。结果会列出哪几集是隔离评审（continuity）核过的、哪几集没有、定稿还缺什么（reminders），先补核再交。有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。按需用 check:true 只查复核情况，不交稿。几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。
 
 ```json
 {
@@ -953,7 +953,7 @@ Source: [`packages/host/muse-account/src/script-fetch.ts`](../packages/host/muse
   "properties": {
     "check": {
       "type": "boolean",
-      "description": "true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。"
+      "description": "设为 true 只查复核情况，不交稿。可省略 title，提供 episodes 或 episode_files 时按集返回复核缺口和定稿提醒。"
     },
     "title": {
       "type": "string",
@@ -1073,7 +1073,7 @@ Source: [`packages/host/muse-account/src/script-fetch.ts`](../packages/host/muse
     },
     "final": {
       "type": "boolean",
-      "description": "定稿：整部写完、每一集都整文件复核过，或用户说了定稿才写 true；定稿以后剧本被锁住，不能再加版本；默认待查。"
+      "description": "仅当用户明确要求在剧本库锁定该版时设为 true。锁定后不能再加版本。默认待查。"
     },
     "scope": {
       "type": "string",
@@ -2739,7 +2739,7 @@ Source: [`packages/drama/tool-audio-transcribe/src/index.ts`](../packages/drama/
 
 ### `episode_subtitles`
 
-按集生成字幕：读取锁定分镜与选定镜头，实测时长，按音频摘要复用或提交云转写，用剧本纠正识别文字，按字词时间排条，写 SRT、时钟回执与待核清单。参数相同重复调用即可续做；只重做变化的镜头。不要自己写台词、对齐或时间。手做的 SRT 会移到 NN.srt.manual-<时间> 并在 manual_srt_kept 报出。用户消息里的 json 代码块给出 source、project、episodes 时，照原样传入。
+按集生成字幕。读取已审核分包或有摘要的本机选片清单，按音频摘要复用实测字词时间，结合剧本写 SRT、时钟回执与待核清单。默认只用本地转写。缺项按集和镜头列在 blocked。原单只查不补传，新建须单独核价和本人确认。手改过的 SRT 另存并在 manual_srt_kept 报出。
 
 ```json
 {
@@ -2747,7 +2747,7 @@ Source: [`packages/drama/tool-audio-transcribe/src/index.ts`](../packages/drama/
   "properties": {
     "method": {
       "type": "string",
-      "description": "build=生成或续做（默认）；review=分页列出待核处，或带 decisions 应用选择并重排，不新转写。",
+      "description": "build 生成或续做（默认）。review 分页列出待核处，或带 decisions 应用选择并在本地重排。",
       "enum": [
         "build",
         "review"
@@ -2762,7 +2762,7 @@ Source: [`packages/drama/tool-audio-transcribe/src/index.ts`](../packages/drama/
     },
     "project": {
       "type": "string",
-      "description": "项目根目录（相对路径以工作区为基准）。"
+      "description": "项目根目录，相对路径以工作区为基准。按集用已审核分包，无旧计划及审核记录时读取 editing/NN-shots.json（episode、total_shots、shots，逐包给 shot、package、video、expected_video_sha256，独立音轨需 audio、expected_audio_sha256，可带 lines）。"
     },
     "episodes": {
       "type": "array",
@@ -2771,9 +2771,18 @@ Source: [`packages/drama/tool-audio-transcribe/src/index.ts`](../packages/drama/
         "type": "integer"
       }
     },
+    "transcription": {
+      "type": "string",
+      "description": "仅 build。local 默认只读本地转写。inspect 可查原收据、取回结果，不上传。request 还可为缺少原单的镜头询价并请本人确认，获准才上传。",
+      "enum": [
+        "local",
+        "inspect",
+        "request"
+      ]
+    },
     "wait_seconds": {
       "type": "number",
-      "description": "build：在本次调用内等待云转写的秒数，0–30，默认 0。"
+      "description": "仅控制已有任务的查询等待，0–30 秒，默认 0。不能授权上传或付费。"
     },
     "decisions": {
       "type": "array",

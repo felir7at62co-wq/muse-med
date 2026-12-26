@@ -100,6 +100,8 @@ describe('web e2e: fresh round trip through the real assembly', () => {
     }
     const beforeReload = await page.evaluate(() => localStorage.getItem('dsh.sessions.current'))
     expect(beforeReload).not.toBeNull()
+    // A fixed wall clock does not pause the verse rotation on the blank Session.
+    await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.reload({ waitUntil: 'load' })
     await page.locator('[data-composer-input]').first().waitFor({ timeout: 15_000 })
     await page.getByRole('button', { name: 'Standard mode', exact: true }).waitFor({ timeout: 15_000 })
@@ -109,6 +111,7 @@ describe('web e2e: fresh round trip through the real assembly', () => {
       await compareOrRefreshGolden(BLANK_EXPECTED,
         await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd), MODE)
     }
+    await page.emulateMedia({ reducedMotion: 'no-preference' })
     const input = page.locator('[data-composer-input]').first()
     await input.waitFor({ timeout: 10_000 })
     const sessionId = await page.evaluate(() => {

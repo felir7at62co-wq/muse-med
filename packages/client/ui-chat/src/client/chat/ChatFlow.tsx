@@ -8,7 +8,7 @@ import { ChatGroupSeat } from './ChatGroupSeat.tsx'
 import { PendingSteeringBubble, PendingSubmissionBubble } from './MessageItem.tsx'
 import { chatRenderKey } from './render-entry.ts'
 import { RunningStatus } from './RunningStatus.tsx'
-import { runningPhase } from './running-phase.ts'
+import { hasParallelCall, runningPhase } from './running-phase.ts'
 
 /** A local submission echo, or a Host-pending steering item without a local submission. */
 type PendingInput = ChatFlowSlotProps['pendingInputs'][number]
@@ -25,14 +25,17 @@ function isTranscriptEcho(item: PendingInput): boolean {
 
 /** Render the flow without adding a DOM parent or changing keyed row positions. */
 export const ChatFlow = memo(function ChatFlow({
-  entries, pendingInputs, lastInputTurn, deferCollapse,
+  entries, pendingInputs, lastInputTurn, deferCollapse, sessionId, useSessionStatus,
   useSession, useChat, useChatNode, useChatNodeBottom, useChatNodeProcess, useChatGroup, usePresentation, useConnectionState,
   useStore, actions, renderSlot, renderFactorySlot, t, useGroupAction, useGroupHeaderAction,
   cwd, openFile, inspectCall, forkAt, loadImage,
 }: ChatFlowSlotProps) {
   const nodeStore = useChat(snapshot => snapshot.nodes)
   const running = useSession(snapshot => snapshot.running)
-  const phase = useChat(snapshot => runningPhase(snapshot.timeline))
+  const pending = useSessionStatus(statuses => statuses.get(sessionId)?.pendingInteraction)
+  const phase = useChat(snapshot => runningPhase(snapshot.timeline, pending?.kind))
+  const awaitingInput = phase === 'approval' || phase === 'question'
+  const parallel = useChat(snapshot => awaitingInput && hasParallelCall(snapshot.legacy.runningCalls, pending?.callId))
   const runningStepStartTime = useChat((snapshot) => {
     const turnNumber = snapshot.timeline.turnOrder.at(-1)
     const turn = turnNumber === undefined ? undefined : snapshot.timeline.turns.get(turnNumber)
@@ -51,7 +54,7 @@ export const ChatFlow = memo(function ChatFlow({
     const location = node?.location
     return (location?.kind === 'turn' || location?.kind === 'step') && location.turn.status === 'open'
   })
-  const holding = !running && latestTurnOpen
+  const holding = !running && !awaitingInput && latestTurnOpen
   const seatProps = {
     nodeStore, useChatNode, useChatNodeBottom, useChatNodeProcess, usePresentation,
     useStore, actions, renderSlot, t, useGroupAction, deferCollapse,
@@ -64,7 +67,7 @@ export const ChatFlow = memo(function ChatFlow({
           {...entry.groupPart === undefined ? {} : { groupPart: entry.groupPart }} />
       case 'group':
         return <ChatGroupSeat {...seatProps} key={chatRenderKey(entry)} groupKey={entry.key}
-          useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} />
+          useChatGroup={useChatGroup} useGroupHeaderAction={useGroupHeaderAction} awaitingInput={awaitingInput} />
       default:
         return assertNever(entry)
     }
@@ -101,8 +104,8 @@ export const ChatFlow = memo(function ChatFlow({
   // the status slot (hidden) until its actions row takes the slot in the same commit.
   return [
     ...rows, ...leadingRows, ...openingRows,
-    ...running || holding ? [<RunningStatus key="running" startTime={runningStartTime} stepStartTime={runningStepStartTime}
-      phase={phase} paused={disconnected}
+    ...running || holding || awaitingInput ? [<RunningStatus key="running" startTime={runningStartTime} stepStartTime={runningStepStartTime}
+      phase={phase} paused={disconnected} parallel={parallel}
       holding={holding} t={t} />] : [],
     ...pendingRows,
   ]

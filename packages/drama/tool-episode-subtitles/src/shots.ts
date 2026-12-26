@@ -1,18 +1,16 @@
 /**
- * Local-project episode source: the locked package plan, the approved selections, measured durations and lines.
- *
- * Each package of `episode_packages/NN/package.json` is one render shot whose media come from its approved review
- * `reviews/epNN-pMM.json`. The derived manifest `editing/NN-shots.json` is what `prepare` and the draft consume.
- * Nothing is guessed: a missing approval, a plan changed after approval or media changed after approval blocks the
- * episode and names the packages.
+ * Subtitle and draft builders share the measured picture clock and selected sound. A locked plan owns its
+ * package reviews and derived renderer manifest. Without either, the project may supply the selected local
+ * originals and their digests in the same manifest. A partial or obsolete selection never chooses another file.
  */
 import { createHash } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
-import { isAbsolute, join, resolve } from 'node:path'
+import { readFile, realpath } from 'node:fs/promises'
+import { join } from 'node:path'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { episodeNumberOf, episodePaths, parseShotManifest, readProjectDelivery, resolveShots, type MediaToolkit }
+import { episodeNumberOf, episodePaths, readProjectDelivery, resolveShots, type MediaToolkit, type ShotSource }
   from '@deepseek-ai/dsh-tool-episode-render/subtitles'
 import type { HashCache } from './hash-cache.ts'
+import { checkSelectedFiles, projectFile, readLocalManifest } from './local-manifest.ts'
 import type { BlockedEpisode, EpisodeFiles, EpisodeSource, ResolvedEpisode } from './types.ts'
 
 const VOICED = new Set(['dialogue', 'vo'])
@@ -47,7 +45,7 @@ export function localEpisodeFiles(project: string, code: string): EpisodeFiles {
 }
 
 /**
- * Path of the derived shot manifest of one episode.
+ * Path of the renderer manifest for one episode.
  * @param project - Absolute project root.
  * @param code - Two-digit episode.
  * @returns `editing/NN-shots.json`.
@@ -69,6 +67,29 @@ async function bibleNames(project: string): Promise<string[]> {
   })
 }
 
+/** Undefined is absent. Invalid or cross-project metadata must not activate another selection mode. */
+async function metadata(project: string, root: string, path: string) {
+  try {
+    if (!await projectFile(project, root, path)) return null
+    const bytes = await readFile(path)
+    const data: unknown = JSON.parse(bytes.toString('utf8').replace(/^\uFEFF/u, ''))
+    return record(data) ? { bytes, data } : null
+  } catch (error) {
+    if (error instanceof SyntaxError) return null
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+    throw error
+  }
+}
+
+/** Only the exact projection emitted by the legacy plan reader may be replaced on a new approval. */
+function isProjection(data: Record<string, unknown>, bytes: Buffer): boolean {
+  if (!Array.isArray(data.shots)) return false
+  const shots = data.shots.flatMap((row: unknown, index: number) => record(row)
+    && typeof row.video === 'string' && typeof row.audio === 'string'
+    ? [{ shot: index + 1, package: index + 1, video: row.video, audio: row.audio }] : [])
+  return bytes.toString('utf8') === `${JSON.stringify({ shots }, null, 2)}\n`
+}
+
 /**
  * Resolve one local episode.
  * @param project - Absolute project root.
@@ -81,66 +102,77 @@ export async function resolveLocalEpisode(project: string, episode: number, hash
 Promise<ResolvedEpisode | BlockedEpisode> {
   const code = episodeNumberOf(episode)
   const blocked = (reason: BlockedEpisode['reason'], shots: readonly number[]): BlockedEpisode => ({ kind: 'blocked', episode, reason, shots })
-  const planPath = join(project, 'episode_packages', code, 'package.json')
-  const planBytes = await readOptional(planPath)
-  if (planBytes === undefined) return blocked('package_missing', [])
-  const plan = parse(planBytes, planPath)
-  const tasks = Array.isArray(plan.video_tasks) ? plan.video_tasks : []
-  const rows = Array.isArray(plan.shots) ? plan.shots.filter(record) : []
-  if (tasks.length === 0) return blocked('package_missing', [])
-  const planSha = createHash('sha256').update(planBytes).digest('hex')
-
-  const missing: number[] = [], changed: number[] = []
-  const selected: { shot: number; package: number; video: string; audio: string; videoSha?: string; audioSha?: string }[] = []
-  for (let pack = 1; pack <= tasks.length; pack++) {
-    const reviewPath = join(project, 'reviews', `ep${code}-p${String(pack).padStart(2, '0')}.json`)
-    const bytes = await readOptional(reviewPath)
-    const review = bytes === undefined ? undefined : parse(bytes, reviewPath)
-    if (review?.status !== 'approved' || typeof review.video_path !== 'string' || !review.video_path.trim()) { missing.push(pack); continue }
-    if (review.package_sha256 !== planSha) { changed.push(pack); continue }
-    const audio = typeof review.audio_path === 'string' && review.audio_path.trim() ? review.audio_path : review.video_path
-    selected.push({ shot: pack, package: pack, video: review.video_path, audio,
-      ...(typeof review.video_sha256 === 'string' ? { videoSha: review.video_sha256 } : {}),
-      ...(typeof review.audio_sha256 === 'string' ? { audioSha: review.audio_sha256 } : {}) })
-  }
-  if (missing.length > 0) return blocked('selection_missing', missing)
-  if (changed.length > 0) return blocked('package_changed', changed)
-
-  const absolute = (path: string) => isAbsolute(path) ? path : resolve(project, path)
-  const drifted: number[] = []
-  for (const row of selected) {
-    try {
-      const video = row.videoSha === undefined || await hash.sha256(absolute(row.video)) === row.videoSha
-      const audio = row.audioSha === undefined || await hash.sha256(absolute(row.audio)) === row.audioSha
-      if (!video || !audio) drifted.push(row.shot)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
-      drifted.push(row.shot)
-    }
-  }
-  if (drifted.length > 0) return blocked('selection_changed', drifted)
-
-  const manifest = { shots: selected.map(row => ({ shot: row.shot, package: row.package, video: row.video, audio: row.audio })) }
+  const root = await realpath(project)
+  const plan = await metadata(project, root, join(project, 'episode_packages', code, 'package.json'))
   const manifestPath = localShotManifestPath(project, code)
-  const text = `${JSON.stringify(manifest, null, 2)}\n`
-  if ((await readOptional(manifestPath))?.toString('utf8') !== text) {
-    await writeFileAtomic(manifestPath, text, { mode: 0o600, dirMode: 0o700 })
+  const manifest = await metadata(project, root, manifestPath)
+  if (plan === null) return blocked('package_changed', [])
+  if (manifest === null) return blocked('selection_changed', [])
+  const rows = Array.isArray(plan?.data.shots) ? plan.data.shots.filter(record) : []
+  const lines = new Map<number, readonly string[]>()
+  let sources: ShotSource[]
+  let projection: string | undefined
+  if (plan === undefined) {
+    if (manifest === undefined) return blocked('package_missing', [])
+    const local = await readLocalManifest(project, code, manifestPath, manifest.data)
+    if ('reason' in local) return blocked(local.reason, local.shots)
+    sources = local.sources
+    for (const [shot, text] of local.lines) lines.set(shot, text)
+  } else {
+    const tasks: unknown[] = Array.isArray(plan.data.video_tasks) ? plan.data.video_tasks : []
+    if (tasks.length === 0) return blocked('package_missing', [])
+    if (plan.data.episode !== undefined && plan.data.episode !== code && plan.data.episode !== episode) {
+      return blocked('package_changed', tasks.map((_, index) => index + 1))
+    }
+    if (manifest !== undefined && !isProjection(manifest.data, manifest.bytes)) {
+      return blocked('selection_changed', tasks.map((_, index) => index + 1))
+    }
+    const planSha = createHash('sha256').update(plan.bytes).digest('hex')
+    const missing: number[] = [], changed: number[] = [], invalid: number[] = []
+    sources = []
+    for (const [index, task] of tasks.entries()) {
+      const pack = index + 1
+      const reviewPath = join(project, 'reviews', `ep${code}-p${String(pack).padStart(2, '0')}.json`)
+      const review = (await metadata(project, root, reviewPath))?.data
+      if (review?.status !== 'approved' || typeof review.video_path !== 'string' || !review.video_path.trim()) { missing.push(pack); continue }
+      if (review.package_sha256 !== planSha) { changed.push(pack); continue }
+      if ((review.episode !== undefined && review.episode !== code && review.episode !== episode)
+        || (review.package !== undefined && review.package !== pack)) { invalid.push(pack); continue }
+      const audio = typeof review.audio_path === 'string' && review.audio_path.trim() ? review.audio_path : review.video_path
+      sources.push({ shot: pack, package: pack, video: review.video_path, audio,
+        ...(typeof review.video_sha256 === 'string' ? { expectedVideoSha256: review.video_sha256 } : {}),
+        ...(typeof review.audio_sha256 === 'string' ? { expectedAudioSha256: review.audio_sha256 } : {}) })
+      const members = record(task) && Array.isArray(task.shots) ? new Set(task.shots) : new Set()
+      lines.set(pack, rows.filter(row => members.has(row.shot) && VOICED.has(String(row.voice_type))
+        && typeof row.text === 'string' && row.text.trim()).map(row => String(row.text)))
+    }
+    if (missing.length > 0) return blocked('selection_missing', missing)
+    if (changed.length > 0) return blocked('package_changed', changed)
+    if (invalid.length > 0) return blocked('selection_changed', invalid)
+    const shots = sources.map(row => ({ shot: row.shot, package: row.package, video: row.video, audio: row.audio }))
+    projection = `${JSON.stringify({ shots }, null, 2)}\n`
   }
+  const issue = await checkSelectedFiles(project, root, sources, hash, plan === undefined)
+  if (issue !== undefined) return blocked(issue.reason, issue.shots)
+
   const { fps } = await readProjectDelivery(project)
-  const sources = parseShotManifest(manifest, manifestPath)
   let clock
   try { clock = await resolveShots(toolkit, project, sources, fps) }
   catch (error) {
-    // An unprobeable or soundless selection blocks the episode until that media is replaced; the cause is not model input.
-    void error
-    return blocked('media_unreadable', selected.map(row => row.shot))
+    // Keep cumulative rounding on success. An isolated probe identifies bad sources without parsing renderer messages.
+    const unreadable: number[] = []
+    for (const source of sources) {
+      try { await resolveShots(toolkit, project, [source], fps) }
+      catch (failure) { void failure; unreadable.push(source.shot) }
+    }
+    if (unreadable.length === 0) throw error
+    return blocked('media_unreadable', unreadable)
   }
 
-  const linesOf = (pack: number): string[] => {
-    const task: unknown = tasks[pack - 1]
-    const members = record(task) && Array.isArray(task.shots) ? new Set(task.shots) : new Set()
-    return rows.filter(row => members.has(row.shot) && VOICED.has(String(row.voice_type))
-      && typeof row.text === 'string' && row.text.trim()).map(row => String(row.text))
+  if (projection !== undefined && projection !== manifest?.bytes.toString('utf8')) {
+    const current = await readOptional(manifestPath)
+    if (current?.toString('utf8') !== manifest?.bytes.toString('utf8')) return blocked('selection_changed', sources.map(row => row.shot))
+    await writeFileAtomic(manifestPath, projection, { mode: 0o600, dirMode: 0o700 })
   }
   const names = new Set<string>(await bibleNames(project))
   for (const row of rows) {
@@ -148,7 +180,7 @@ Promise<ResolvedEpisode | BlockedEpisode> {
     if (Array.isArray(row.characters)) for (const name of row.characters) if (typeof name === 'string' && name.trim()) names.add(name.trim())
   }
   return { kind: 'ok', episode, code, clock, names: [...names].sort(), files: localEpisodeFiles(project, code),
-    shots: clock.map(shot => ({ shot: shot.source.shot, audio: shot.audio, lines: linesOf(shot.source.package ?? shot.source.shot),
+    shots: clock.map(shot => ({ shot: shot.source.shot, audio: shot.audio, lines: lines.get(shot.source.shot) ?? [],
       window: { clipInUs: 0, durationUs: shot.durationUs, speed: 1 } })) }
 }
 

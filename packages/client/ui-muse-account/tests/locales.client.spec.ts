@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { en, zh } from '../src/client/locales.ts'
+import { de, en, es, fr, ja, pt, ru, zh } from '../src/client/locales.ts'
 
 describe('MUSE account Settings copy', () => {
   it('provides every label in both languages', () => {
@@ -9,11 +9,14 @@ describe('MUSE account Settings copy', () => {
     }
   })
 
+  it('uses the same personal space name in the sidebar, settings navigation and heading', () => {
+    for (const copy of [zh, en, ja, es, fr, de, ru, pt]) {
+      expect(copy.nav).toBe(copy.space)
+      expect(copy.title).toBe(copy.space)
+    }
+  })
+
   it('names the shared Feishu entry and administrator action in both languages', () => {
-    expect(zh.nav).toBe('MUSE')
-    expect(en.nav).toBe('MUSE')
-    expect(zh.title).toBe('MUSE')
-    expect(en.title).toBe('MUSE')
     expect(zh.browserSignIn).toBe('飞书登录')
     expect(en.browserSignIn).toBe('Sign in with Feishu')
     expect(zh.adminManagement).toBe('用户管理')

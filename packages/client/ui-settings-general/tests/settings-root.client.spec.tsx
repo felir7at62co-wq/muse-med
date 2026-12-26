@@ -414,6 +414,21 @@ describe('SettingsPanel navigation', () => {
     expect(screen.queryByTestId('section-general')).toBeNull()
   })
 
+  it('distinguishes the desktop account, video, writing and subscription sections without relying on their labels', () => {
+    const sections = [
+      ['muse-account', '个人空间', 'user'], ['jubian', '剧变', 'play'],
+      ['drama', '短剧', 'list-pen'], ['subscriptions', '订阅', 'gauge'],
+    ] as const
+    mount({ rows: sections.map(([id, label], order) => ({ id, label, order })) })
+    openPanel()
+    for (const [id, name, icon] of sections) {
+      const row = screen.getByRole('button', { name })
+      expect(row.querySelector('svg')?.getAttribute('data-icon')).toBe(`dsw-icon-${icon}-outline-medium`)
+      fireEvent.click(row)
+      expect(screen.getByTestId(`section-${id}`)).toBeDefined()
+    }
+  })
+
   it('mounts onboarding steps in order and transfers ownership only on completion', () => {
     const { renderSlot } = mount()
     const first = renderSlot.mock.calls.find(call => call[0] === 'settings.onboarding')

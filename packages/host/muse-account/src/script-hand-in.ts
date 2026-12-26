@@ -418,7 +418,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
   })
   ctx.tools.register(defineTool({
     name: SCRIPT_HAND_IN_TOOL, deferLoading: true,
-    description: '把写好的剧本交进网页管理台的剧本库（新剧本，或已有剧本的新一版，或定稿），用这台电脑上登录的 Muse 账号。'
+    description: '仅当用户有入库意图时，用当前 Muse 账号向管理台剧本库提交指定版本。对话展示和本地导出无需提交。'
       + '正文从当前工作目录里按集的 Markdown 文件读'
       + (options.roots.length === 0 ? '' : `，${options.roots.join('、')} 里的也能交（写绝对路径）`) + '，不要把正文写进参数。'
       + '每本都要写清从哪来：新剧本没有做法的写 source（原创，或抖音、红果、绿泡泡视频转剧本，七猫、番茄小说转剧本；剧壳、剧变的剧本走导入，不用交稿），'
@@ -433,10 +433,10 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       + '有提醒没消掉还要交的，交之前要请主编（或派活的人）看过提醒、在对话里明说可以交，写稿的自己不能替主编点头；主编自己交，也要先过一遍隔离复核。'
       + '带着提醒交的，用 allowedBy 写是谁在对话里说可以交，提醒和这个名字会留在管理台那一版上，主编和人事后都看得到。'
       + '同一轮里同样的新剧本（剧名、状态、每集内容都一样）再交一次，会直接回上一次的回执，不会多出一本。'
-      + '写长稿（几十集）之前可以先用 check:true 看一眼复核情况（只问，不交稿，title 可以不写；写了 episodes 或 episode_files 会连文件的复核一起查）。'
+      + '按需用 check:true 只查复核情况，不交稿。'
       + '几十集的整部按 第1集.md、第2集.md 这样命名时，用 episode_files 写一次目录和集号范围，比逐集写 episodes 省事，也不容易写错路径。',
     parameters: {
-      check: { type: 'boolean', description: 'true：只问复核情况，不交稿；title 可以不写；写了 episodes 就查每集的复核，没有有效复核的集、定稿还缺什么都列在 reminders 里。写长稿之前先问一次。' },
+      check: { type: 'boolean', description: '设为 true 只查复核情况，不交稿。可省略 title，提供 episodes 或 episode_files 时按集返回复核缺口和定稿提醒。' },
       title: { type: 'string', description: '剧名，1–200 字，和交付的文件一致；交稿时必写，check 时不用。' },
       source: { type: 'string', enum: Object.keys(SOURCES),
         description: '新剧本第一版、没有做法时写：douyin_video、hongguo_video、lvpaopao_video 视频转剧本，qimao_novel、fanqie_novel 小说转剧本，original 原创。' },
@@ -465,7 +465,7 @@ export function mountMuseScriptHandIn(ctx: Context, client: MuseConsoleClient, o
       bot: { type: 'string', description: '制作这份稿件的助手名称，沿用已有署名。' },
       allowedBy: { type: 'string', description: '带着提醒交时写：在对话里明说可以交的人（主编、派活的人或用户的名字）；没有提醒不用写。写稿的自己不能替主编点头。' },
       scriptId: { type: 'integer', description: '给剧本库里已有的这本加一版时写它的编号；新剧本不写。' },
-      final: { type: 'boolean', description: '定稿：整部写完、每一集都整文件复核过，或用户说了定稿才写 true；定稿以后剧本被锁住，不能再加版本；默认待查。' },
+      final: { type: 'boolean', description: '仅当用户明确要求在剧本库锁定该版时设为 true。锁定后不能再加版本。默认待查。' },
       scope: { type: 'string', enum: ['whole', 'episodes'], description: 'whole 整部（默认）；episodes 只交了一部分集。' },
       tags: { type: 'object', additionalProperties: false,
         description: '{audience?, genre?, custom?}：受众、题材、自定义标签，每类最多 12 个，每个最多 20 字、不带逗号，可以新建。'

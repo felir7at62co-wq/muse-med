@@ -4,9 +4,7 @@ import type {} from '@deepseek-ai/dsh-settings'
 import type { Volatile, Context } from '@deepseek-ai/cordis'
 import type { ChatSettings, CollapseTiming, FoldedReplies, LinkOpening, PerformanceUsageMode } from './chat-settings.ts'
 import z from '@deepseek-ai/schemastery'
-import { TRANSCRIPT_VIEW_FIELD } from './chat-settings.ts'
-
-import { ChatSettingsFields } from './chat-settings.ts'
+import { ChatSettingsFields, DEFAULT_PERFORMANCE_USAGE, TRANSCRIPT_VIEW_FIELD } from './chat-settings.ts'
 
 export {
   CHAT_SETTINGS_NAMESPACE, DEFAULT_TRANSCRIPT_VIEW_MODE, LEGACY_TRANSCRIPT_VIEW_MODE,
@@ -33,7 +31,10 @@ export const Config = z.object({
   [TRANSCRIPT_VIEW_FIELD]: ChatSettingsFields[TRANSCRIPT_VIEW_FIELD].volatile(),
   collapseTiming: ChatSettingsFields.collapseTiming.volatile(),
   foldedReplies: ChatSettingsFields.foldedReplies.volatile(),
-  performanceUsage: ChatSettingsFields['performanceUsage'].volatile(),
+  // The Muse Desktop launcher marks its Host before loading plugins. A schema
+  // default keeps profile overrides writable and survives a field reset.
+  performanceUsage: ChatSettingsFields.performanceUsage
+    .default(process.env.MUSE_DESKTOP_HOST === '1' ? 'compact' : DEFAULT_PERFORMANCE_USAGE).volatile(),
   linkOpening: ChatSettingsFields.linkOpening.volatile(),
 })
 

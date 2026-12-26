@@ -18,6 +18,8 @@ import { createManuscriptDelivery, hasManuscriptDeliveryStructure, manuscriptDel
 import { readManuscriptMaterials } from '../src/manuscript-materials.ts'
 import * as Reader from '../src/manuscript-document.ts'
 import { ManuscriptNotes } from '../src/manuscript-notes.ts'
+import { readCraftSkills } from '../src/craft.ts'
+import { manuscriptDocx } from './fixtures/manuscript-final-delivery/docx.mjs'
 
 const cleanups: (() => Promise<unknown>)[] = []
 const signal = new AbortController().signal
@@ -292,6 +294,101 @@ it('continues a requested screenplay file once when no tool has verified or pres
   expect(f.session.snapshotEvents().filter(event => event.type === 'deliverables/presented')).toHaveLength(0)
 })
 
+it('keeps local delivery, library submission and locking separate in the loaded skill', () => {
+  const skill = readCraftSkills().find(entry => entry.name === 'muse-manuscript-delivery')
+  expect(skill?.content).toContain('只在对话看稿就直接给正文，只要本地文件就交付文件，两者都不向剧本库写入。')
+  expect(skill?.content).toMatch(/仅当用户有入库意图时，才用 .*muse_script_hand_in.*提交指定版本/u)
+  expect(skill?.content).toMatch(/用户明确要求在剧本库锁定该版时才设 .*final:true.*本人在本机单次确认/u)
+  expect(skill?.content).toContain('受理不明只核对原记录，不自动重交')
+  expect(skill?.content).not.toMatch(/整部剧本写完、审校并按 reviewed 交付后|或整部写完且每一集都整文件复核过/u)
+})
+
+const wordRequest = '把小说改写成剧本，导出 Word 文件'
+it.each([
+  ['code', ['写个 Python 函数，把剧本保存为 JSON 文件，只贴代码'], 0],
+  ['changed scope', [wordRequest, '继续，先别交稿，只解释上次的结果'], 0],
+  ['tutorial', ['请解释如何写个 Python 函数，把剧本保存为 JSON 文件'], 0],
+  ['inline', ['精修第 3 集剧本，只在对话给我看'], 0],
+  ['missing receipt', [wordRequest], 1],
+  ['presented', [wordRequest], 0],
+  ['queued', [wordRequest], 0],
+] as const)('checks file reminders against the current human request and Host evidence for %s', async (mode, words, count) => {
+  const f = await runtime()
+  for (const text of words) human(f.session, text)
+  if (mode === 'presented') {
+    const output = join(f.root, 'final.docx')
+    await writeFile(output, manuscriptDocx(body))
+    logResult(f.session, 'screenplay_export_docx', { inputs: [join(f.root, 'final.md')], output }, { output })
+    expect(automaticModes(await f.present(undefined, output))).toEqual(['draft'])
+    expect(shownDescriptions(f)).toHaveLength(1)
+  }
+  if (mode === 'queued') f.agent.inbox.append('next-turn',
+    createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: '暂缓处理' }] }))
+  await f.service.remind(f.agent, signal)
+  await f.service.remind(f.agent, signal)
+  expect(f.injected.map(noticeText)).toEqual(count === 0 ? [] : [MISSING_RECEIPT])
+  expect(f.session.snapshotEvents().filter(event => event.type === 'tool/call' && event.data.name === 'muse_script_hand_in')).toEqual([])
+})
+
+it('preserves actual files and reviews through an inline follow-up, replay and renewed delivery', async () => {
+  const f = await runtime()
+  logResult(f.session, 'write', { file_path: 'final.md' }, {})
+  await f.review('consistent')
+  const checkpoint = f.ctx.sessionProjections.checkpoint(f.session), base = f.session.snapshotEvents().length
+  human(f.session, '继续，先别导出，只在对话里看')
+  const events = f.session.snapshotEvents(), key = 'muse.manuscript-delivery'
+  const restored = f.ctx.sessionProjections.restore(checkpoint, events.slice(base), SessionLogOffset(base),
+    f.session.header, SessionLogOffset(0))
+  expect(restored.checkpoint[key]).toEqual(f.ctx.sessionProjections.checkpoint(f.session)[key])
+  expect(restored.checkpoint[key]).toMatchObject({ val: { reminders_paused: true, file_request: false } })
+  const reopened = await runtime(f)
+  expect(reopened.ctx.sessionProjections.checkpoint(reopened.session)[key]?.val).toEqual(restored.checkpoint[key]?.val)
+  await reopened.service.remind(reopened.agent, signal)
+  expect(reopened.injected).toHaveLength(0)
+  expect(trackedOutputs(reopened)).toEqual([join(f.root, 'final.md')])
+  human(reopened.session, '给我文件')
+  await reopened.service.remind(reopened.agent, signal)
+  expect(reopened.injected.map(noticeText)).toEqual([expect.stringContaining(await realpath(join(f.root, 'final.md')))])
+  expect(automaticModes(await reopened.present())).toEqual(['reviewed'])
+})
+
+it('does not inject a stale reminder when the user cancels while the file is being checked', async () => {
+  const f = await runtime()
+  logResult(f.session, 'write', { file_path: 'final.md' }, {})
+  const read = Reader.readManuscript
+  vi.spyOn(Reader, 'readManuscript').mockImplementationOnce(async (...args) => {
+    const file = await read(...args)
+    human(f.session, '继续，取消导出')
+    return file
+  })
+  await f.service.remind(f.agent, signal)
+  await f.service.remind(f.agent, signal)
+  expect(f.injected).toHaveLength(0)
+  expect(trackedOutputs(f)).toEqual([join(f.root, 'final.md')])
+})
+
+it('resumes a file request after a single inline episode without changing the prior revision basis', async () => {
+  const f = await runtime()
+  human(f.session, '精修第 3 集剧本，只在对话给我看')
+  human(f.session, '导出 Word')
+  await f.review('consistent', undefined, undefined, true)
+  await expect(f.declare('reviewed')).rejects.toThrow('MANUSCRIPT_DELIVERY_BASELINE_REQUIRED')
+  await f.service.remind(f.agent, signal)
+  expect(f.injected.map(noticeText)).toEqual([MISSING_RECEIPT])
+})
+
+it('rebuilds a stale version-thirteen checkpoint after a user changes to explanation only', async () => {
+  const f = await runtime()
+  human(f.session, '继续，只解释改动原因')
+  const key = 'muse.manuscript-delivery'
+  const current = f.ctx.sessionProjections.checkpoint(f.session)[key]!
+  const stale = { ...current, ver: 13,
+    val: { ...z.record(z.string(), z.unknown()).parse(current.val), file_request: true, reminders_paused: false } }
+  const restored = f.ctx.sessionProjections.restore({ [key]: stale }, f.session.snapshotEvents(),
+    SessionLogOffset(0), f.session.header, SessionLogOffset(0))
+  expect(restored.checkpoint[key]).toMatchObject({ ver: 14, val: { reminders_paused: true, file_request: false } })
+})
+
 it('keeps the current writing task when a later continuation explicitly asks for its file', async () => {
   const f = await runtime()
   human(f.session, '重写剧本，不要文件，只给聊天正文。')
@@ -337,7 +434,7 @@ it('replays an older delivery checkpoint instead of retaining its report misclas
     val: { ...z.record(z.string(), z.unknown()).parse(current.val), writing: true, file_request: true } }
   const restored = f.ctx.sessionProjections.restore({ [key]: stale }, f.session.snapshotEvents(),
     SessionLogOffset(0), f.session.header, SessionLogOffset(0))
-  expect(restored.checkpoint[key]).toMatchObject({ ver: 13, val: { writing: false, file_request: false } })
+  expect(restored.checkpoint[key]).toMatchObject({ ver: 14, val: { writing: false, file_request: false } })
 })
 
 it('registers an undeclared or changed file as a draft at present and shows each file with its label', async () => {
@@ -464,7 +561,7 @@ it('ordinary affirmative intent refolds stale version-four false flags before th
   const result = await executeModelToolFixture(f.ctx, { callId: ToolCallId(`restored-present-${++serial}`), name: 'present',
     arguments: { files: [{ path: 'final.md' }] }, agent, signal })
   expect(automaticModes(result)).toEqual(['draft'])
-  expect(f.ctx.sessionProjections.checkpoint(restored)[key]).toMatchObject({ ver: 13, val: { writing: true, file_request: true } })
+  expect(f.ctx.sessionProjections.checkpoint(restored)[key]).toMatchObject({ ver: 14, val: { writing: true, file_request: true } })
 })
 
 it('does not infer a new creation when only a continuation remains in restored human context', async () => {

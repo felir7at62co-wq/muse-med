@@ -551,7 +551,7 @@ describe('web e2e: the composer model switch is the default for later sessions',
             opacityChain.push(getComputedStyle(element).opacity)
           }
           return {
-            platform, dark,
+            platform, dark, muse: html.hasAttribute('data-muse'),
             headingFills: [...new Set(headings.map(heading => getComputedStyle(heading).backgroundColor))],
             positions: [...new Set(headings.map(heading => getComputedStyle(heading).position))],
             headingRadii: [...new Set(headings.map(heading => getComputedStyle(heading).borderRadius))],
@@ -572,12 +572,15 @@ describe('web e2e: the composer model switch is the default for later sessions',
     for (const palette of headingPalettes) {
       expect(palette.headingFills, `${palette.platform}, dark=${String(palette.dark)}`)
         .toEqual(['rgba(0, 0, 0, 0)'])
-      expect(palette.menuFill).toBe(palette.dark ? 'rgb(21, 21, 23)' : 'rgb(255, 255, 255)')
+      const darkFill = palette.muse ? 'rgb(21, 21, 21)' : 'rgb(21, 21, 23)'
+      expect(palette.menuFill).toBe(palette.dark ? darkFill : 'rgb(255, 255, 255)')
       expect(palette.menuBlur).toBe('none')
       expect(new Set(palette.opacityChain)).toEqual(new Set(['1']))
       expect(palette.searchBorder).toBe('rgba(0, 0, 0, 0)')
       expect(palette.positions).toEqual(['sticky'])
-      expect(palette.headingRadii).toEqual([palette.platform === 'darwin' ? '0px' : palette.optionRadius])
+      // Muse tightens the option rows, while sticky headings keep the native medium radius.
+      expect(palette.optionRadius).toBe(palette.muse ? '8px' : '12px')
+      expect(palette.headingRadii).toEqual([palette.platform === 'darwin' ? '0px' : '12px'])
     }
     await search.fill('zzzz')
     await page.getByText('没有匹配的模型。', { exact: true }).waitFor()
@@ -651,7 +654,9 @@ describe('web e2e: the composer model switch is the default for later sessions',
       reason: 'initial',
     })
     const hint = '最近一次请求使用 Origin Large，下一次新请求将使用 Acme Large'
-    await expect.poll(() => trigger.getAttribute('title')).toBe(hint)
+    await expect.poll(() => trigger.getAttribute('aria-description')).toBe(hint)
+    await trigger.hover()
+    await page.getByRole('tooltip').filter({ hasText: hint }).waitFor()
     await trigger.click()
     await page.getByText(hint, { exact: true }).waitFor({ state: 'visible' })
     activeSession.append('request/header', {

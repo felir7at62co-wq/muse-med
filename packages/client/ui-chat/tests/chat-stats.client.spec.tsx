@@ -171,25 +171,31 @@ describe('composer stats pills', () => {
     timing: { stepStartTime: 1_000, firstTokenTime: 1_800, completedTime: 4_800 },
   })
 
-  it('compact keeps only speed and cache hit, with no interactive statistics', () => {
+  it('keeps Compact free of inline counts while both dialogs expose the measured readings', () => {
     const { source } = makeSource({ nodes: [timedStep()] })
     const view = render(<StatsPills {...props(source)} usePerformanceUsage={selector => selector('compact')} />)
-    expect(view.container.textContent).toBe('20 tok/sCache hit 90%')
-    expect(view.queryByRole('button')).toBeNull()
-    fireEvent.mouseOver(view.getByText('20 tok/s'))
-    expect(view.queryByRole('dialog')).toBeNull()
+    expect(view.container.textContent).toBe('Session statisticsSession usage')
+    const activity = view.getByRole('button', { name: 'Session statistics' })
+    const usage = view.getByRole('button', { name: 'Session usage' })
+    fireEvent.click(activity)
+    expect(view.getByRole('dialog').textContent).toContain('1 turns 1 steps')
+    expect(view.getByRole('dialog').textContent).toContain('20 tok/s')
+    fireEvent.click(usage)
+    expect(view.getByRole('dialog').textContent).toContain('105 tok')
+    expect(view.getByRole('dialog').textContent).toContain('Cache hit90%')
     view.rerender(<StatsPills {...props(source)} />)
-    expect(view.getAllByRole('button')).toHaveLength(2)
-    fireEvent.click(view.getAllByRole('button')[0]!)
-    expect(view.getByRole('dialog')).toBeTruthy()
-    view.rerender(<StatsPills {...props(source)} usePerformanceUsage={selector => selector('compact')} />)
+    expect(view.getByRole('button', { name: /105 tok/ })).toBe(usage)
+    expect(view.getByRole('dialog').textContent).toContain('105 tok')
+    fireEvent.keyDown(document, { key: 'Escape' })
     expect(view.queryByRole('dialog')).toBeNull()
   })
 
-  it('compact omits unavailable metrics instead of showing counts', () => {
+  it('Compact keeps known counts accessible without fabricating speed or accounting', () => {
     const { source } = makeSource({ nodes: [assistant(1, 1)] })
     const view = render(<StatsPills {...props(source, {})} usePerformanceUsage={selector => selector('compact')} />)
-    expect(view.container.textContent).toBe('')
+    expect(view.container.textContent).toBe('Session statistics')
+    fireEvent.click(view.getByRole('button'))
+    expect(view.getByRole('dialog').textContent).toBe('Session statistics1 turns 1 steps')
   })
 
   it('renders the counts reading and usage pill and hides a brand-new empty session', () => {
@@ -277,7 +283,7 @@ describe('composer stats pills', () => {
     expect(details.textContent).toContain('Avg time to first token (TTFT)0.8s')
     expect(details.textContent).toContain('Tokens per second (TPS)20 tok/s')
     // Token accounting lives on the usage pill's own dialog, not here.
-    expect(dialog.textContent).not.toContain('Token usage')
+    expect(dialog.textContent).not.toContain('Session usage')
   })
 
   it('click-opens the token-usage dialog carrying the headline total and exact buckets', () => {
@@ -288,10 +294,10 @@ describe('composer stats pills', () => {
     fireEvent.click(usagePill)
     expect(usagePill.getAttribute('aria-expanded')).toBe('true')
     const dialog = view.getByRole('dialog')
-    expect(dialog.getAttribute('aria-label')).toBe('Token usage')
+    expect(dialog.getAttribute('aria-label')).toBe('Session usage')
     expect(dialog.parentElement).toBe(document.body)
     // Headline total: all prompt-side buckets (10 + 90 + 0) plus output (5).
-    expect(dialog.firstChild?.textContent).toBe('Token usage105 tok')
+    expect(dialog.firstChild?.textContent).toBe('Session usage105 tok')
     const tokens = dialog.querySelector('[data-session-stats-usage]') as HTMLElement
     expect(tokens).toBeTruthy()
     expect(tokens.textContent).toContain('Cache hit90%')
@@ -335,7 +341,7 @@ describe('composer stats pills', () => {
     fireEvent.click(usagePill)
     const dialogs = view.getAllByRole('dialog')
     expect(dialogs).toHaveLength(1)
-    expect(dialogs[0]!.getAttribute('aria-label')).toBe('Token usage')
+    expect(dialogs[0]!.getAttribute('aria-label')).toBe('Session usage')
     expect(timePill.getAttribute('aria-expanded')).toBe('false')
     expect(usagePill.getAttribute('aria-expanded')).toBe('true')
   })
@@ -352,7 +358,7 @@ describe('composer stats pills', () => {
     fireEvent.click(usagePill)
     const dialogs = view.getAllByRole('dialog')
     expect(dialogs).toHaveLength(1)
-    expect(dialogs[0]!.getAttribute('aria-label')).toBe('Token usage')
+    expect(dialogs[0]!.getAttribute('aria-label')).toBe('Session usage')
   })
 
   it('takes every pill and dialog label from the active locale', () => {
@@ -371,7 +377,7 @@ describe('composer stats pills', () => {
     fireEvent.keyDown(document, { key: 'Escape' })
     fireEvent.click(usagePill)
     const usageDialog = view.getByRole('dialog')
-    expect(usageDialog.getAttribute('aria-label')).toBe('Token 用量')
+    expect(usageDialog.getAttribute('aria-label')).toBe('本会话用量')
     expect(usageDialog.textContent).toContain('未缓存输入5 tok')
   })
 
@@ -414,11 +420,14 @@ describe('composer stats pills', () => {
     })
 
     it('pins a cut-off static reading on tap', () => {
-      const view = renderCut(true, 'compact')
-      const plainPill = view.getByText('Cache hit 90%').parentElement!
+      vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(200)
+      vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(80)
+      const { source } = makeSource({ nodes: [assistant(1, 1)] })
+      const view = render(<StatsPills {...props(source, {})} />)
+      const plainPill = view.getByText('1 turns 1 steps').parentElement!
       fireEvent.pointerDown(plainPill, { pointerType: 'touch' })
       fireEvent.click(plainPill)
-      expect(tooltipText(view)).toBe('Cache hit 90%')
+      expect(tooltipText(view)).toBe('1 turns 1 steps')
     })
   })
 

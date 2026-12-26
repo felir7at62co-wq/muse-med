@@ -113,10 +113,9 @@ function liveReasoningDetail(nodes: readonly ChatNode[]): string {
 /**
  * One-line task detail from the argument view, read the same way while the
  * arguments stream and after dispatch: the first detail key present with text
- * so far or a closed value. Without one, the tool name stands in once no further
- * field can arrive; a field still to come is not named early.
+ * so far or a closed value. The expanded trace owns the tool identifier.
  */
-function liveToolDetail(name: string, args: ToolArgs): string {
+function liveToolDetail(args: ToolArgs): string {
   for (const key of LIVE_TOOL_DETAIL_KEYS) {
     if (!args.has(key)) continue
     const detail = key === 'questions'
@@ -124,7 +123,7 @@ function liveToolDetail(name: string, args: ToolArgs): string {
       : argumentTextDetail(args, key) ?? normalizeLiveToolDetail(args.value(key))
     if (detail !== '') return detail
   }
-  return args.closed() ? normalizeLiveToolDetail(name) : ''
+  return ''
 }
 
 /**
@@ -149,7 +148,7 @@ export function processActivity(nodes: readonly ChatNode[]): ProcessActivitySumm
       if (isRunningTool(tool) && tool.time >= runningTime) {
         running = kind
         preparing = tool.phase === 'preparing'
-        runningDetail = liveToolDetail(tool.name, tool.args)
+        runningDetail = liveToolDetail(tool.args)
         runningTime = tool.time
       }
       counts.set(kind, (counts.get(kind) ?? 0) + 1)

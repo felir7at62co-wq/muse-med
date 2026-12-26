@@ -37,7 +37,7 @@ import clsx from 'clsx'
 import type { ModelReasoningEffort, ModelSelection } from '@deepseek-ai/dsh-api-remotes/client'
 import {
   IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronRightOutlineRegular, IconCloseFillRegular,
-  IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, rankByName, StateDot, Tag, Toast,
+  IconDataOutlineRegular, IconWarningOutlineRegular, Input, isMobileDevice, rankByName, StateDot, Tag, Toast, Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { PropsLocale, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { ModelLabelOwner, ModelSelectInjected } from './slots.ts'
@@ -438,37 +438,40 @@ export function ModelSelect(
         if (event.target instanceof Element && event.target.closest('button') !== null) event.preventDefault()
       }}
     >
-      <button
-        ref={triggerRef}
-        type="button"
-        className={css.trigger}
-        style={anchorStyle}
-        aria-label={triggerAria}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        aria-controls={open ? `${id}-menu` : undefined}
-        title={switchHint ?? triggerLabel}
-        aria-busy={busy}
-        data-selection-focus={selectionFocus ? '' : undefined}
-        onBlur={() => { setSelectionFocus(false) }}
-        disabled={locked}
-        onClick={() => {
-          if (open) {
-            close(true)
-          } else {
-            show()
-          }
-        }}
-      >
-        <IconDataOutlineRegular className={css.triggerIcon} size={16} />
-        <span className={css.triggerLabel}>
-          {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.provider, currentChoice.model, 'trigger', true)}
-        </span>
-        {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
-        {busy
-          ? <StateDot state="ongoing" />
-          : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}
-      </button>
+      <Tooltip label={switchHint ?? triggerLabel} side="top" delayMs={400} focusDelayMs={180} disabled={open} portal>
+        <button
+          ref={triggerRef}
+          type="button"
+          className={css.trigger}
+          style={anchorStyle}
+          aria-label={triggerAria}
+          aria-haspopup="menu"
+          aria-expanded={open}
+          aria-controls={open ? `${id}-menu` : undefined}
+          aria-description={switchHint}
+          data-composer-model
+          aria-busy={busy}
+          data-selection-focus={selectionFocus ? '' : undefined}
+          onBlur={() => { setSelectionFocus(false) }}
+          disabled={locked}
+          onClick={() => {
+            if (open) {
+              close(true)
+            } else {
+              show()
+            }
+          }}
+        >
+          <IconDataOutlineRegular className={css.triggerIcon} size={16} />
+          <span className={css.triggerLabel}>
+            {currentChoice === undefined ? modelLabel : renderModelLabel(currentChoice.provider, currentChoice.model, 'trigger', true)}
+          </span>
+          {effortLabel !== undefined && <span className={css.triggerEffort}>{effortLabel}</span>}
+          {busy
+            ? <StateDot state="ongoing" />
+            : <IconChevronDownOutlineRegular className={clsx(css.chevron, open && css.chevronOpen)} />}
+        </button>
+      </Tooltip>
 
       {/* Portaled to body (Menu primitive's portal mode) so the sidebar and
           column overflow clips cannot crop the card; synthetic events still

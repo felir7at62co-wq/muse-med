@@ -337,10 +337,18 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await page.getByRole('tooltip', { name: 'Copy', exact: true }).waitFor({ state: 'visible', timeout: 5_000 })
     const snapshot = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(SEED_ID).join('{{seededId}}')
+    const input = page.getByRole('textbox', { name: 'Message Muse, / commands, @ files or sessions', exact: true })
+    expect(await input.isEditable()).toBe(true)
+    // The default header keeps Chat visible and offers Trajectory in the menu.
+    const more = page.getByRole('button', { name: 'More conversation views', exact: true })
+    await more.click()
+    await page.getByRole('menu').getByText('Trajectory', { exact: true }).waitFor({ timeout: 5_000 })
+    await page.keyboard.press('Escape')
+    await expect.poll(() => more.getAttribute('aria-expanded')).toBe('false')
     await compareOrRefreshGolden(UI_EXPECTED, snapshot, MODE)
   })
 
-  it.skipIf(MODE === 'record')('persists performance detail and hides statistics in Compact', async () => {
+  it.skipIf(MODE === 'record')('persists performance detail and opens session readings in Compact', async () => {
     onTestFailed(() => saveFailureShot(page, 'web-e2e-performance-usage'))
     const stats = page.locator('[data-composer-stat]')
     const statsText = async (): Promise<string> => (await stats.allTextContents()).join(' ')
@@ -351,12 +359,29 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await page.getByRole('menuitem', { name: 'Compact', exact: true }).click()
     await expect.poll(() => scaffold.ctx.settings.describe().find(row => row.ns === 'ui-chat')?.value).toMatchObject({ performanceUsage: 'compact' })
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
-    await expect.poll(() => stats.locator('button').count()).toBe(0)
-    expect(await statsText()).not.toContain('turns')
-    expect(await statsText()).toContain('Cache hit')
+    await expect.poll(statsText).toBe('Session statistics Session usage')
     await stats.first().hover()
     expect(await page.getByRole('dialog').count()).toBe(0)
-    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'compact.expected.md'), await captureStableAria(page, '[data-composer-dock]', scaffold.workspaceCwd), MODE)
+    const compact = [await captureStableAria(page, '[data-composer-dock]', scaffold.workspaceCwd)]
+
+    await stats.getByRole('button', { name: 'Session statistics', exact: true }).click()
+    const activity = page.getByRole('dialog', { name: 'Session statistics', exact: true })
+    await activity.waitFor()
+    expect(await activity.textContent()).toContain('3 turns 4 steps')
+    expect(await activity.textContent()).toMatch(/LLM time\d+(?:\.\d+)?m?s/u)
+    expect(await activity.textContent()).toMatch(/\d+(?:\.\d+)? tok\/s/u)
+    compact.push(await captureStableAria(page, '[role="dialog"][aria-label="Session statistics"]', scaffold.workspaceCwd))
+
+    await stats.getByRole('button', { name: 'Session usage', exact: true }).click()
+    await activity.waitFor({ state: 'hidden' })
+    const usage = page.getByRole('dialog', { name: 'Session usage', exact: true })
+    await usage.waitFor()
+    expect(await usage.textContent()).toContain('7,907 tok')
+    expect(await usage.textContent()).toContain('Cache hit98%')
+    compact.push(await captureStableAria(page, '[role="dialog"][aria-label="Session usage"]', scaffold.workspaceCwd))
+    await page.keyboard.press('Escape')
+    await usage.waitFor({ state: 'hidden' })
+    await compareOrRefreshGolden(join(SNAPSHOT_DIR, 'compact.expected.md'), compact.join('\n'), MODE)
     const warningStart = tripwire.warnings.length
     await page.reload()
     await openSettings(page, 'en')
@@ -367,6 +392,8 @@ describe('web e2e: message IconActions and clocks on settled history', () => {
     await expect.poll(() => scaffold.ctx.settings.describe().find(row => row.ns === 'ui-chat')?.value).toMatchObject({ performanceUsage: 'detailed' })
     await dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await expect.poll(() => stats.locator('button').count()).toBe(2)
+    await expect.poll(statsText).toContain('3 turns 4 steps')
+    expect(await statsText()).toContain('Cache hit 98%')
     expect(await page.locator('[data-turn-tail]').getByRole('button', { name: /Ran for/ }).count()).toBe(0)
   })
 

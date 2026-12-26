@@ -69,7 +69,7 @@ Muse 内置 Codex 订阅插件，并在设置中提供 ChatGPT 登录入口。�
 
 两套短剧预设从首次请求起就提供 `select_skill_task` 和 `skill`。分叉继承分叉时的任务。普通新会话需要接续时，`sources` 列出工作区内有权读取的任务，`continue` 再次核对选定的来源。用 `new` 和 `resume` 在同一会话内切换项目，各项目保留自己的版本。
 
-两套短剧预设都会在上下文压缩或会话重开后恢复当前生效的[任务技能](../../packages/skill/tool-skill/README.zh.md#recover-a-task-skill)。每份恢复内容上限为 24,576 个 UTF-16 代码单元。除了最多 20,000 个代码单元的公司技能正文，还可容纳资源提示和格式标记。整份内容超过上限时，模型会收到重新加载提示。
+两套短剧预设都会在上下文压缩或会话重开后恢复当前生效的[任务技能](../../packages/skill/tool-skill/README.zh.md#recover-a-task-skill)。每份恢复内容上限为 24,576 个 UTF-16 代码单元。除了最多 20,000 个代码单元的公司技能正文，还可容纳资源提示和格式标记。整份内容超过上限时，模型会收到重新加载提示。 默认预设最多保留八个方法。较早选择的方法退出后，需要时重新读取。
 
 启用桌面预设的令牌计量服务后，下一次模型请求会移除已失效的技能正文和提示。带有已核实任务和版本标记的公司技能附件，只有在当前任务仍有权使用该版本时才会继续发给模型。普通知识查询、其他运行时信息和工具调用编号均保留。会话记录保留原始事件和替换事件，聊天历史仍展示原来的操作。
 
@@ -77,7 +77,7 @@ Muse 内置 Codex 订阅插件，并在设置中提供 ChatGPT 登录入口。�
 
 稿件插件仅在已经授权读取的完整文本中，结合现有场次、对白解析器、人物表及每个非空行，能确定全为普通剧本结构时建议按原行显示。混合说明、示例、代码、格式内容和不完整文本保持原有预览及手选纯文本入口。这项有界显示检查不读历史或额外正文，不产生稿件身份、复核范围、交付标签或权限。
 
-Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/office`：`manuscript_revision`、`screenplay_export_docx`、`source_recover`、`jianying_draft` 和 `episode_subtitles`），以自带的主运行时作为 `source`；不经 Desktop Host 运行这套组合的部署（如云端 Muse）需自行声明这一项，配置相同。桌面版按竖屏版式为新计算的每条字幕设置 9 个有效字符。产品预设继承应用级字幕工具。加载预设时跳过旧的字幕工具配置，由 Desktop Office 提供运行时。`episode_subtitles` 要等 Muse 账号服务就绪，所以组合加载时先检查它的设置，设置无效时加载失败。Office 组合全局注册 `manuscript_revision`（量稿、审校、批注和交付登记），并记着稿子里哪些句子是用户亲手写的。
+Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/office`：`manuscript_revision`、`screenplay_export_docx`、`source_recover`、`production_check`、`jianying_draft` 和 `episode_subtitles`），以自带的主运行时作为 `source`；不经 Desktop Host 运行这套组合的部署（如云端 Muse）需自行声明这一项，配置相同。桌面版按竖屏版式为新计算的每条字幕设置 9 个有效字符。产品预设继承应用级字幕工具。加载预设时跳过旧的字幕工具配置，由 Desktop Office 提供运行时。`episode_subtitles` 要等 Muse 账号服务就绪，所以组合加载时先检查它的设置，设置无效时加载失败。Office 组合全局注册 `manuscript_revision`（量稿、审校、批注和交付登记），并记着稿子里哪些句子是用户亲手写的。
 
 用户亲手写的句子跟着稿子记在工作区 `.muse/revisions/` 下，不用任何人操作，也没有单独的工具。交付（`present`、`dsh_im_return_file`）时记下交给用户的稿。用户交回的稿（聊天里附上的文件、话里点到名字的工作区新文件、或原地改过的记录在案文件）和给出过的稿一比，不一样的行记在用户名下。聊天里附上的稿子要是和任何记录都对不上，就是用户自己的原稿，整篇记在用户名下，读它时直接这么说。开着 Word 修订的 docx 直接读，按接受修订后的正文，修订作者随行记下，不依赖任何办公软件。改名或另存的稿按内容认出是同一份；用户写过的行（不少于 `userLineMinChars` 个字，最多记 `userLineMax` 行）出现在别的文件里仍算用户的。换个对话打开，或从别的工作区打开这个文件，记号还在。
 
@@ -99,13 +99,13 @@ Desktop Host 在代码中挂载 Office 组合（`@deepseek-ai/dsh-desktop-host/o
 
 重复审校的已复核交付标签只表示重复判断及实际读取范围，不代表其他语义检查，也不清除未变字节上的其他已有未解决问题；仍须修复回读，或作覆盖该问题的适当审校。反向也一样：文件字节未变时，普通 `continuity` 的通过结论不能清除已知重复问题；须由覆盖该问题且已完成的 `repetitions` 审校，或实际修订后重新核对来处理。字面阈值、扫描完成和模型判断不证明全剧零重复或创作验收通过。
 
-“继续”和“继续，另外第三集不要动”等明确续接在独立审校输入中保留最近一条此前真人要求、完整续接文字及各自日志标识。只索要或询问成品文件的短消息（如“我的文件呢”“把本子给我”）同样属于续接：保留当前写作任务并设置其文件要求，轮次结束时没有交付回执就会继续。其他真人请求开始新的要求；助手文字和稿件内的指令不提供任务要求。完整要求与续接文字须符合 `maxMaterialChars`；超限或续接所指原要求不可恢复时返回未核实，不启动审校子会话。
+“继续”和“继续，另外第三集不要动”等明确续接在独立审校输入中保留最近一条此前真人要求、完整续接文字及各自日志标识。只索要或询问成品文件的短消息（如“我的文件呢”“把本子给我”）同样属于续接：保留当前写作任务并设置其文件要求，轮次结束时没有交付回执就会继续。其他真人请求开始新的要求；助手文字和稿件内的指令不提供任务要求。完整要求与续接文字须符合 `maxMaterialChars`；超限或续接所指原要求不可恢复时返回未核实，不启动审校子会话。 用户暂停交稿或要求只解释结果时，暂停文件交付提醒。再次索要文件时可以沿用同一份稿件及其复核记录。
 
 只读 `measure` 动作通过显式 `source_paths` 与 `candidate_paths` 比较同一故事范围，不建立返稿基线。结果包含文件哈希、各文件与合计计数、差额及增幅。计数含标题和人物名，分别统计文字数字数与非空白字符数，两者均不估算 Word 字数或净正文。`max_growth_percent` 传入用户的增幅上限；纯 ASR 对白不能充当含画面动作剧本的等量来源。
 
 只读 `episode_check` 动作逐集量显式 `candidate_paths`：文件里有「第N集」标题时按标题分集，没有标题的文件按一个整体量。每集只数汉字，和质量标准的量法一致：整节全部汉字（含标题、说话人和括注），再分项报台词正文、▲动作行、说话人和括注、其余各行。台词时长用台词汉字数除以配置的 `episodeSpeechCharsPerSecond`，是下限，无台词的动作还会加时长。给了 `target_min_chars`、`target_max_chars` 和 `min_seconds` 时，每集标出 `below`、`within` 或 `above`，以及 `meets_minimum` 或 `needs_action_time`；不给就标 `no_target`。`source_paths` 给出同一范围的底子时，再报本集台词和动作里 `overlapShingleChars` 个连续汉字的串有多少出现在底子里，汉字不少于 `overlapMinLineChars` 个、与底子某行完全相同的台词或动作行，以及每段重合的连续汉字和所在行，每类最多附 `overlapMaxExamples` 例。它还把候选稿和 `note_paths` 核对单里写错的时间逐处列在 `time_errors` 里，带文件、行号和原文，总数在 `time_error_count`（列表按 `formatMaxMessages` 截断）：秒数不小于 60、范围前大后小或后半写成总秒数，给了 `duration_seconds`（原片时长）时还有超过它的时间。`note_paths` 里的核对单只读时间，不计量。给了字数或时长目标而没给底子时，`episodes` 只留要改的集（字数超出范围、台词时长不够或场次号对不上），合格的集在 `passed` 里只列 `han_chars` 和 `body_han_chars`。一次给的文件超过 `maxDocuments` 时，报错写明给了几个、上限几个。结果只作提示，不改动也不拦截任何文件。
 
-`delivery` 动作通过 `candidate_paths` 登记实际最终文件，并返回每个文件的标签。编写或修改剧本的任务中，`present` 会登记没有声明、或声明后字节变化的文件：一致性审校正好覆盖这些字节的登记为 `reviewed`，否则登记为 `draft`。这些文件一律以标签作为说明显示，不管模型写了什么，因此实际核对的集数或行范围保留在标签中，局部审校不代表全文通过。视频来源文件仍须显式调用 `delivery`，由它给出来源目录。只处理贴来或点名的一集、既不要求写回已保存的正文也不要文件时，不算交付任务。Word 交付须核对最终 Word，不继承 Markdown 审校。被拒绝的 `delivery`，或视频来源文件被拒绝的 `present`，以确切的下一步调用结尾：审校所指文件的 `continuity` 调用、把它登记为 `reviewed` 或明确 `draft` 的 `delivery` 调用，或视频来源文件的 `source_fidelity` 调用。对已有待交付文件却停止，或用户明确要求剧本文件却没有核实交付回执的轮次，最多追加配置次数的已记录提醒。代码块、外部执行标签与文本链接不代表本机执行或文件交付；提醒不猜测路径、不执行引用代码，取消和新的真人请求不触发续接。自动识别要求常见场次标题与戏剧动作或对白同时存在；其他自定义格式可显式登记最终文件，启用相同的版本与标签检查。普通报告、仅翻译与仅格式转换保持原交付方式。子代理会话不收提醒，而是把尚未交付的剧本文件报给父会话的当前任务，父会话的提醒单独列出这些文件。提醒只列出按沙箱策略和文件服务解析后位于本会话工作区根目录内的文件，同一位置只列一次。续接消息点名的剧名或路径与本任务已记录的文件都不对应时，重新开始记录输出文件。`screenplay_export_docx` 设 `register: false` 时照常写出 Word，但不计入待交付文件。`continuityDeliveryChecks` 默认启用上述检查，`continuityMaxDeliveryCorrections` 限制提醒次数。参见[交付迁移指南](../../docs/upgrade-guide/v0.2.2-rc.1/muse-manuscript-delivery/guide.zh.md)。
+`delivery` 动作通过 `candidate_paths` 登记实际最终文件，并返回每个文件的标签。编写或修改剧本的任务中，`present` 会登记没有声明、或声明后字节变化的文件：一致性审校正好覆盖这些字节的登记为 `reviewed`，否则登记为 `draft`。这些文件一律以标签作为说明显示，不管模型写了什么，因此实际核对的集数或行范围保留在标签中，局部审校不代表全文通过。视频来源文件仍须显式调用 `delivery`，由它给出来源目录。只处理贴来或点名的一集、既不要求写回已保存的正文也不要文件时，不算交付任务。Word 交付须核对最终 Word，不继承 Markdown 审校。被拒绝的 `delivery`，或视频来源文件被拒绝的 `present`，以确切的下一步调用结尾：审校所指文件的 `continuity` 调用、把它登记为 `reviewed` 或明确 `draft` 的 `delivery` 调用，或视频来源文件的 `source_fidelity` 调用。对已有待交付文件却停止，或用户明确要求剧本文件却没有核实交付回执的轮次，最多追加配置次数的已记录提醒。代码块、外部执行标签与文本链接不代表本机执行或文件交付；提醒不猜测路径、不执行引用代码，取消和新的真人请求不触发续接。自动识别要求常见场次标题与戏剧动作或对白同时存在；其他自定义格式可显式登记最终文件，启用相同的版本与标签检查。普通报告、仅翻译与仅格式转换保持原交付方式。子代理会话不收提醒，而是把尚未交付的剧本文件报给父会话的当前任务，父会话的提醒单独列出这些文件。提醒只列出按沙箱策略和文件服务解析后位于本会话工作区根目录内的文件，同一位置只列一次。续接消息点名的剧名或路径与本任务已记录的文件都不对应时，重新开始记录输出文件。`screenplay_export_docx` 设 `register: false` 时照常写出 Word，但不计入待交付文件。`continuityDeliveryChecks` 默认启用上述检查，`continuityMaxDeliveryCorrections` 限制提醒次数。参见[交付迁移指南](../../docs/upgrade-guide/v0.2.2-rc.1/muse-manuscript-delivery/guide.zh.md)。 要求写一段保存剧本的程序，不触发剧本文件交付提醒。
 
 改稿任务的已复核交付须以所选原稿作为 `current`，不同路径的最终文件作为 `candidate` 对照；只审最终文件的内部核对不能批准改稿交付。“修改下剧本”“帮我改一下这个剧本”和“Edit the screenplay”等请求启用相同的改稿检查，明确要求 Word 文件时也须检查交付回执。旧缓存中的任务意图根据已记录的真人要求重新构建。已有已复核登记在交付时也须满足相同检查。全新创作无需虚构原稿，可进行内部审校；明确草稿仍可交付。[交付迁移指南](../../docs/upgrade-guide/v0.2.2-rc.1/muse-manuscript-delivery/guide.zh.md)说明调用步骤。 同一个插件还提供 Muse 的 `muse_script_hand_in` 会读取的 `museScriptReview` 服务：`reviewedFiles` 按文件回答它当前的字节在调用会话里是否有一致、没有未解决问题且依据的稿子没变的复核，判断与 `reviewed` 声明相同，不声明也不记录。还说明复核是否读过整个文件（`whole`），只做了跨集接缝或重复情节的复核不算。文件不存在或不是文稿时算没有复核。
 
@@ -183,7 +183,7 @@ Session 协调插件已归档：产品不再挂载它，不再打开主会话，
 
 写作装配通过当前可见技能目录或只读 `muse_kb` 发现公司专业方法，按需读取所选完整方法与必要依据，保留来源和版本；不注入整库正文，不把创建目标设为开写前提。工作限于用户指定的集数、章节和修改部位。本轮明确修订优先于旧表达，其余作者选择保留，只有无法解决的实质冲突才需澄清。视频操作说明分别保留 ASR、OCR、字幕、原音、动作观察与真实切点及其未核范围。公司内容与授权仍由所配置的知识来源负责。
 
-Muse 新任务使用同一个短剧编导 Agent，处理写作、改稿、转写与视频制作。旧 editing 预设在已有会话中解析到同一组合，无需改写日志。默认预设 [`short-drama-v2`](presets/short-drama-v2/agent.cordis.yml) 按需加载[内置技能](craft-skills/)中的制作、剧本格式和交付规则。其中 `muse-script-refine` 用于精修，`muse-retrope` 用于在已有剧目基础上换梗改写。
+Muse 新任务使用同一个短剧编导 Agent，处理写作、改稿、转写与视频制作。旧 editing 预设在已有会话中解析到同一组合，无需改写日志。默认预设 [`short-drama-v2`](presets/short-drama-v2/agent.cordis.yml) 按需加载[内置技能](craft-skills/)中的制作、剧本格式和交付规则。其中 `muse-script-refine` 用于精修，`muse-retrope` 用于在已有剧目基础上换梗改写。 Agent 根据当前可见的目录选择方法。这个预设不按工具名强制加载方法。涉及账号、权限和费用的操作仍由工具执行相应核验。
 
 `machine-context` 在预设挂载时、以及 `refreshIntervalMs` 之后的第一次请求时，经 `shell` 服务执行一条只读命令，把系统、执行 Agent 命令的 shell 名称和配置的命令名，作为运行时上下文 `muse:machine` 交给模型；它不读取主机名、登录用户和主目录，因为每一项都会发给模型供应商。`~/.ssh/config` 直接声明的主机别名（不读取 Include 引入的文件，也不试连）只在部署设置 `MUSE_MACHINE_SSH_HOSTS=1` 时加入；`/Volumes`、`/mnt`、`/media` 下的目录只在设置 `MUSE_MACHINE_VOLUMES=1` 时加入。部署用环境变量 `MUSE_MACHINE_NOTE` 描述这台机器；探测失败或结果不完整时保留上一次的结果，不让请求失败，Windows 的 shell 只报告这句描述。`ps` 无法运行时（例如在 macOS Seatbelt 沙箱里），探测改用 `$0` 得出 shell 名称；仍然得不出时记录一条警告。每一步之前，会话里较早的 `muse:machine` 描述如果含有当前配置不会报告的信息，例如旧版本写入的主机名、登录用户和主目录，就用当前描述替换，替换方式与工具结果修剪相同，带影子计价；会话日志保留原事件。
 
@@ -209,7 +209,7 @@ Muse 忙碌时，Enter 和发送按钮默认插话，Cmd/Ctrl+Enter 将消息排
 
 新会话默认完全权限（`danger-full-access`，审批策略 `never`）。对话中的权限选择器和 `/permission` 修改当前会话；设置 → 常规选择后续新会话的默认权限，重启后继续生效。已有会话保留日志中的权限，直到用户主动修改。产品权限默认值位于可编辑的用户配置之下，升级保留已保存的默认选择。
 
-文字稿件默认交付 Word（.docx），用户指定其他格式时按其要求。Agent 保留 Markdown 源稿，加载 office-docx，优先用 screenplay_export_docx 转换分场剧本并交付检查后的 Word，不重复转写或重写正文。视频制作要求仅用于视频工作；剧本交付遵循上文的审校或草稿登记，只有任务采用受管项目时才执行对应项目验收。
+用户只要阅读或预览时，在会话里展示稿件。明确要文件且没有指定格式时，Agent 保留 Markdown 源稿，交付核对过的 Word 文档。分场剧本使用 `screenplay_export_docx` 转换。按用户要求另行提交剧本库。锁定版本须有明确要求并经本人确认。剧本文件沿用上文的审校和草稿登记规则，受管项目才执行对应的项目验收。
 
 默认 Skill 目录包含[剧本精修](skills/muse-script-doctor/SKILL.md)、[小说改编](skills/novel-to-script/SKILL.md)和[视频转剧本](skills/video-to-screenplay/SKILL.md)，以及对白、分集设计、剧本格式指导和对应参考资源。Muse 在短剧与创造会话中发现这些技能简介，按任务需要加载具体指导。这些写作技能不改变系统人设，也不增加审批要求。视频方法区分忠实来源整理与授权改编，保留场景与来源对应，并使用已有工具取得语音文字、查看画面和交付保存后的文件。ASR 不代表独立试听，文字审校和 Word 导出不认证原片忠实度。`tweet-drama-script-convert` 仍只负责文档转文本，与小说改编分别使用。
 
@@ -271,7 +271,11 @@ Muse 建议型 Word 导出固定本次实际 Markdown 输入，通过内置 Pyth
 
 Windows 保存位置如果与剪映专业版明确配置的 `currentCustomDraftPath` 不同，单集和批量结果都会返回 `draft_library.status: different_root`、两处根目录和提醒，保留候选与剪映设置。要另存到草稿箱，使用 `drama_draft_dir` 保存已确认的根目录，再用唯一新名称生成。
 
-批量形式以 `source`、`project` 和 `episodes` 代替 `request_file`，可选 `switches`（`music`、`ending`、`watermark`）和 `name_prefix`；两种形式的 `drafts_dir` 都默认取 `drama_draft_dir` 保存的根目录。对每个本机集（每次最多 `maxEpisodesPerCall` 集，默认 10），工具读取当前已审核选片和 `episode_subtitles` 写出的第 2 版时钟回执；镜头的时长、画面或声音变化时以 `subtitles_stale` 和 `changed_shots` 拒绝，台词、人名、待核选择或字幕规则变化时以 `subtitles_stale` 和 `changed_inputs` 拒绝，然后在进程内运行 `prepare`，把请求写到 `drafts/requests/` 并生成草稿。`editing/drafts.json` 按字幕、开关、名称、音频、配乐和解析后的交付设置（含字幕样式）的摘要记录每份草稿：输入相同时返回 `existing`，输入变化时用新的 `v2-`、`v3-` 前缀另存，不覆盖。配乐取 `editing/NN-bgm.wav`；`switches.music: false` 写入 `music_decision: "none"`。`ending: false` 与 `watermark: false` 传给生成器，由它去掉对应元素；本机项目不支持自定义 `watermark_text`，会报告为 `unsupported`，且本机草稿总带本集字幕。
+`episode_subtitles build` 默认复用本机转写。查原单传 `transcription: "inspect"`，为缺少结果的音频申请估价和确认才用 `transcription: "request"`。见[选片与转写选项](../../packages/drama/tool-episode-subtitles/README.zh.md)。
+
+用 `production_check` 核验工具或脚本导出的本地 MP4 或 MOV。提供渲染记录、按播放顺序选用的原片，以及约定的字幕、配乐和片尾参考。证据缺失或歧义留待复核。剪辑节奏、压入画面的字幕文字与配乐是否合适仍须观看和试听。核验只读本机文件，不发起制作任务。
+
+批量形式以 `source`、`project` 和 `episodes` 代替 `request_file`，可选 `switches`（`music`、`ending`、`watermark`）和 `name_prefix`；两种形式的 `drafts_dir` 都默认取 `drama_draft_dir` 保存的根目录。对每个本机集（每次最多 `maxEpisodesPerCall` 集，默认 10），工具读取已审核选片，或没有旧分包计划与审核记录时的本机明确选片和 `episode_subtitles` 写出的第 2 版时钟回执；镜头的时长、画面或声音变化时以 `subtitles_stale` 和 `changed_shots` 拒绝，台词、人名、待核选择或字幕规则变化时以 `subtitles_stale` 和 `changed_inputs` 拒绝，然后在进程内运行 `prepare`，把请求写到 `drafts/requests/` 并生成草稿。`editing/drafts.json` 按字幕、开关、名称、音频、配乐和解析后的交付设置（含字幕样式）的摘要记录每份草稿：输入相同时返回 `existing`，输入变化时用新的 `v2-`、`v3-` 前缀另存，不覆盖。配乐取 `editing/NN-bgm.wav`；`switches.music: false` 写入 `music_decision: "none"`。`ending: false` 与 `watermark: false` 传给生成器，由它去掉对应元素；本机项目不支持自定义 `watermark_text`，会报告为 `unsupported`，且本机草稿总带本集字幕。
 
 在 Windows 上，桌面端会登记检测到的剪映草稿库和配置指定的草稿库。Shell 和文件操作沿用原有权限。原生工具可使用唯一名称另存候选。用户明确要求移除某份旧稿时，Muse 展示该草稿的名称和路径。用户在 Muse 中确认一次后，工具将这份草稿移到可恢复目录并返回位置。拒绝或无答复时原稿保留。 移动后无法核实身份时，Muse 会报告两个路径并保留现场，供人工恢复。正常制作不询问是否清理。
 

@@ -2,7 +2,9 @@
 /** Verified account details retain query recovery and discard superseded private responses. */
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
+import { createAccountCredit } from '../src/client/account-credit.ts'
 import { MuseAccountSection, type MuseAccountInjected, type MuseAccountSectionProps } from '../src/client/MuseAccountSection.tsx'
 import { en, zh } from '../src/client/locales.ts'
 import type { MuseAccountLocaleKey } from '../src/client/locales.ts'
@@ -93,6 +95,72 @@ it('shows the selected period first and expands Feishu, groups and requests with
   expect(details).toHaveBeenCalledOnce()
 })
 
+it('places usage immediately after the balance and separates sign-out from account management', async () => {
+  const details = vi.fn<MuseAccountInjected['details']>().mockResolvedValue({ ok: true, value: ACCOUNT_DETAILS })
+  const computers = vi.fn<NonNullable<MuseAccountInjected['computers']>>()
+  render(<MuseAccountSection {...props({ computers, details }, zh)} />)
+  const usage = await screen.findByRole('region', { name: zh.usageTitle })
+  expect(screen.getByRole('heading', { level: 3, name: zh.space })).toBeDefined()
+  const identity = document.querySelector<HTMLElement>('[data-muse-account-summary]')!
+  expect(within(identity).getByText('writer')).toBeDefined()
+  expect(identity.textContent).not.toContain('当前账号')
+  expect(identity.nextElementSibling?.firstElementChild?.contains(usage)).toBe(true)
+  const manage = screen.getByText(zh.accountActions).closest('details')!
+  expect(manage.open).toBe(false)
+  expect(manage.previousElementSibling?.contains(usage)).toBe(true)
+  fireEvent.click(manage.querySelector('summary')!)
+  expect(manage.open).toBe(true)
+  const verify = within(manage).getByRole('button', { name: zh.verify })
+  const exit = within(manage).getByRole('button', { name: zh.signOut })
+  expect(within(manage).getAllByRole('button').at(-1)).toBe(exit)
+  expect(verify.parentElement?.contains(exit)).toBe(false)
+  expect(computers).not.toHaveBeenCalled()
+  expect(details).toHaveBeenCalledOnce()
+})
+
+it('allows a fresh verified profile on hosts without a personal ledger after sign-out', async () => {
+  const ctx = new Context()
+  ctx.provide('remote', { museAccount: {} })
+  try {
+    const { observe, source } = createAccountCredit(ctx)
+    observe({ state: 'signed-out' })
+    observe(signedIn)
+    render(<MuseAccountSection {...props({})} creditSnapshot={source.getSnapshot()} />)
+    await screen.findByText('编剧团队')
+    expect(screen.getByText(en.creditUnknown)).toBeDefined()
+    expect(screen.queryByText(en.accountChanged)).toBeNull()
+  } finally {
+    await ctx.fiber.dispose()
+  }
+})
+
+it('withdraws the full private page when Desktop revokes a login, even if the next username is identical', async () => {
+  const verified = { ...signedIn, admin: true, adminUrl: 'https://muse.test/admin' }
+  const pending = Promise.withResolvers<Awaited<ReturnType<MuseAccountInjected['details']>>>()
+  const replacement = { ...ACCOUNT_DETAILS, groups: [] }
+  const details = vi.fn<MuseAccountInjected['details']>()
+    .mockResolvedValueOnce({ ok: true, value: ACCOUNT_DETAILS })
+    .mockReturnValueOnce(pending.promise)
+    .mockResolvedValueOnce({ ok: true, value: replacement })
+  const status = vi.fn<MuseAccountInjected['status']>().mockResolvedValue({ ok: true, value: verified })
+  const injected = props({ status, details }, zh)
+  const snapshot = { visible: true, verifiedFor: JSON.stringify([undefined, 'writer']),
+    credit: { state: 'funded', leftFen: 4650, totalFen: 5000, mode: 'enforce' } } as const
+  const page = render(<MuseAccountSection {...injected} creditSnapshot={snapshot} />)
+  await screen.findByText('编剧团队')
+  fireEvent.click(screen.getByRole('button', { name: zh.refreshUsage }))
+  page.rerender(<MuseAccountSection {...injected} creditSnapshot={{ visible: true, credit: { state: 'pending' } }} />)
+  expect(screen.getByRole('status').textContent).toBe(zh.accountChanged)
+  expect(page.container.textContent).not.toMatch(/writer|¥46.50|编剧团队|用户管理|1500|退出登录/u)
+  expect(status).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: zh.verify }))
+  page.rerender(<MuseAccountSection {...injected} creditSnapshot={snapshot} />)
+  await screen.findByText(zh.noGroups)
+  await act(async () => { pending.resolve({ ok: true, value: ACCOUNT_DETAILS }) })
+  expect(screen.queryByText('编剧团队')).toBeNull()
+  expect(status).toHaveBeenCalledTimes(2)
+})
+
 it.each([
   [undefined, 'Sign in with Feishu again to sync your departments.'],
   [{ status: 'permission-required', syncedAt: ACCOUNT_DETAILS.usage.updatedAt, departments: [] }, en.feishuDepartmentsPermission],
@@ -131,6 +199,21 @@ it('retains the last successful details on refresh failure and retries without e
   expect(details).toHaveBeenCalledTimes(3)
 })
 
+it.each([0, 1])('distinguishes no legacy usage reports from a measured zero with %i report(s)', async (reportedRequests) => {
+  const summary = { requests: 2, reportedRequests, inputTokens: 0, outputTokens: 0,
+    totalTokens: 0, cachedInputTokens: 0, reasoningTokens: 0 }
+  const value = { ...ACCOUNT_DETAILS, usage: { ...ACCOUNT_DETAILS.usage, summary, recent: [], byModel: [],
+    byDay: [{ date: '2026-11-17', ...summary }] } }
+  render(<MuseAccountSection {...props({ details: async () => ({ ok: true, value }) })} />)
+  await screen.findByText(en.usageEmptyPage)
+  expect(screen.queryByText(en.noUsage)).toBeNull()
+  const expected = reportedRequests === 0 ? en.notReported : '0'
+  expect(document.querySelector('[data-muse-usage-summary] dd')?.textContent).toBe(expected)
+  fireEvent.click(screen.getByText(en.usageRequests).closest('summary')!)
+  const table = screen.getByRole('table', { name: en.usageByDay })
+  expect(within(table).getAllByRole('cell').slice(-5).map(cell => cell.textContent)).toEqual(Array(5).fill(expected))
+})
+
 it('recovers an initial details failure and shows an empty account without inventing usage', async () => {
   const empty = { ...ACCOUNT_DETAILS,
     account: { ...ACCOUNT_DETAILS.account, feishuIdentities: [] }, groups: [],
@@ -147,6 +230,8 @@ it('recovers an initial details failure and shows an empty account without inven
   await screen.findByText(en.noFeishuIdentity)
   expect(screen.getByText(en.noGroups)).toBeDefined()
   expect(screen.getAllByText(en.noUsage)).toHaveLength(3)
+  expect(screen.getAllByText(en.noUsage)[0]!.closest('details')).toBeNull()
+  expect(document.querySelector('[data-muse-usage-summary]')).toBeNull()
   expect(screen.getByText('0–0 of 0')).toBeDefined()
   expect(screen.queryByRole('table')).toBeNull()
 })
@@ -235,12 +320,13 @@ it.each(['next', 'previous'] as const)('pages the displayed period after a faile
     await waitFor(() => { expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(false) })
   }
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '7d' } })
-  await screen.findByText(en.detailsUnavailable)
+  await screen.findByText(en.usageUpdateFailed.replace('{period}', en.periodWeek))
+  expect(screen.getByText(en.usageStillShowing.replace('{period}', en.periodMonth))).toBeDefined()
   expect(details).toHaveBeenLastCalledWith({ period: '7d', offset: 0, limit: 50 })
   expect(screen.getByText(en.usageDisplayedPeriod.replace('{period}', en.periodMonth))).toBeDefined()
   fireEvent.click(screen.getByRole('button', { name: direction === 'next' ? en.nextPage : en.previousPage }))
   await waitFor(() => { expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: direction === 'next' ? 50 : 0, limit: 50 }) })
-  await waitFor(() => { expect(screen.queryByText(en.detailsUnavailable)).toBeNull() })
+  await waitFor(() => { expect(screen.queryByText(en.usageStillShowing.replace('{period}', en.periodMonth))).toBeNull() })
   expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('30d')
 })
 
@@ -276,7 +362,7 @@ it('removes previous private details when the Host verifies a different account'
   render(<MuseAccountSection {...props({ details, status })} />)
   await screen.findByText('编剧团队')
   fireEvent.click(screen.getByRole('button', { name: en.verify }))
-  await screen.findByText('Current account: new-writer')
+  await screen.findByText('new-writer')
   expect(screen.queryByText('编剧团队')).toBeNull()
   await act(async () => { pending.resolve({ ok: true, value: { ...ACCOUNT_DETAILS,
     account: { ...ACCOUNT_DETAILS.account, username: 'new-writer', feishuIdentities: [] }, groups: [] } }) })

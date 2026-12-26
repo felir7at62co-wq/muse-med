@@ -79,8 +79,15 @@ describe.skipIf(mode === 'record')('web e2e: workspace shortcuts', () => {
     await page.keyboard.press('Meta+Shift+Comma')
     const search = page.getByPlaceholder('Search session names', { exact: true })
     await expect.poll(() => search.evaluate(element => element === document.activeElement)).toBe(true)
-    expect(await page.getByRole('button', { name: 'Search sessions', exact: true }).getAttribute('aria-keyshortcuts')).toBe('Shift+Meta+,')
+    // Muse exposes the rail entry alongside the search panel's own trigger.
+    const searchActions = page.getByRole('button', { name: 'Search sessions', exact: true })
+    const bindings = await searchActions.evaluateAll(actions => actions.map(action => action.getAttribute('aria-keyshortcuts')))
+    const muse = await page.locator('html[data-muse]').count() === 1
+    expect(bindings).toEqual(muse ? ['Shift+Meta+,', 'Shift+Meta+,'] : ['Shift+Meta+,'])
+    expect(await searchActions.and(page.locator('[aria-expanded="true"]')).count()).toBe(1)
+    expect(await search.and(page.getByRole('textbox')).isVisible()).toBe(true)
     await page.keyboard.press('Escape')
+    if (muse) await search.waitFor({ state: 'hidden' })
 
     await bind('Rename session')
     await page.keyboard.press('Meta+Shift+Comma')

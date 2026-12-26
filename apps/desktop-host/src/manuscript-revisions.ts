@@ -355,7 +355,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   })
   ctx.effect(() => () => delivery.dispose())
-  // `muse_script_hand_in` hands in without a card only what a review in this Session backs.
+  // Hand-in reports review coverage for the current bytes. Desktop approval is separate.
   ctx.effect(() => ctx.provide('museScriptReview', Object.freeze<ScriptReviewEvidence>({
     reviewedFiles: (exec, paths) => exec.agent === undefined
       ? Promise.resolve(paths.map(path => ({ path, reviewed: false, gap: 'missing' as const })))

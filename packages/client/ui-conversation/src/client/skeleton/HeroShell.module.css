@@ -129,10 +129,7 @@
   overflow: visible;
 }
 
-/* Folder + label + chevron — transparent at rest; fill only on hover / open.
-   Overflow-driven degradation, no breakpoint: the label shrinks with an
-   ellipsis down to nothing, so folder and chevron always sit snug against
-   whatever text remains — full text, ellipsized text, or none. */
+/* Preserve the folder and chevron around the flexible workspace title. */
 .workspace {
   display: inline-flex;
   align-items: center;
@@ -183,10 +180,26 @@
   color: var(--dsw-alias-label-caption);
 }
 
+:global([data-muse]) .workspaceLabel {
+  display: flex;
+  white-space: pre;
+}
+
+:global([data-muse]) .workspacePrefix {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+:global([data-muse]) .workspaceSuffix { flex: none; }
+:global([data-muse]) .folder,
+:global([data-muse]) .chevron { color: inherit; }
+
 :global([data-muse]) .workspace {
+  min-width: 0;
   padding: 0 3px;
-  gap: 6px;
-  max-width: 100%;
+  gap: 4px;
+  max-width: clamp(132px, 32cqw, 240px);
   font-size: 12px;
   color: var(--dsw-alias-muse-muted);
 }

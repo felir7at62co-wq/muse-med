@@ -87,10 +87,12 @@
   }
 }
 
+.title[data-process-activity="details"] .activityIcon,
 .title[aria-expanded="true"] .activityIcon {
   opacity: 0;
 }
 
+.title[data-process-activity="details"] .chevron,
 .title[aria-expanded="true"] .chevron {
   opacity: 1;
 }

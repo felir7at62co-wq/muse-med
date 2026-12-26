@@ -31,10 +31,10 @@ export function MuseAccountSummary({ t, account, credit }: SummaryProps): ReactN
     <div className={css.identity}>
       <CreditAvatar credit={credit} size={40} />
       <div className={css.owner}>
-        <p className={css.name}>{t('accountNamed', { username: account.username })}</p>
+        <p className={css.name}><bdi>{account.username}</bdi></p>
         <div className={css.metadata}>
-          <span>{t('verified')}</span>
           {account.workspaceLabel === undefined ? null : <span>{t('workspaceNamed', { workspace: account.workspaceLabel })}</span>}
+          <span>{t('verified')}</span>
         </div>
       </div>
     </div>

@@ -25,6 +25,23 @@ function statusHarness(startTime?: number, phase: RunningPhase = 'working') {
 }
 
 describe('RunningStatus', () => {
+  it('stops the clock and animation immediately for a decision and resumes on actual activity', () => {
+    const view = statusHarness(1_000)
+    const status = view.getByRole('status')
+    view.set(1_000, 'approval')
+    expect(view.getByRole('status')).toBe(status)
+    expect(status.textContent).toBe('等你确认')
+    expect(view.content()?.querySelector('[data-shimmer="true"]')).toBeNull()
+    expect(vi.getTimerCount()).toBe(0)
+    act(() => { vi.advanceTimersByTime(3_000) })
+    expect(view.content()?.textContent).toBe('等你确认')
+    view.set(1_000, 'question')
+    expect(status.textContent).toBe('等你回复')
+    view.set(1_000, 'responding')
+    expect(view.content()?.textContent).toBe('正在接收回复，本轮总用时 7秒 ···')
+    expect(vi.getTimerCount()).toBe(1)
+  })
+
   it('announces phase changes without resetting the Turn clock or announcing elapsed ticks', () => {
     const view = statusHarness(1_000, 'preparing')
     const status = view.getByRole('status')

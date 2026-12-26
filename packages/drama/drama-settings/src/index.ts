@@ -138,7 +138,13 @@ export function apply(ctx: Context, config?: Config): void {
         }
         if (args.action === 'read') {
           if (args.migration_from !== undefined) throw new Error('migration_from is only valid for preview/update.')
-          return await readProjectBible(toolCtx.settings, args.project_dir, budget)
+          const project = await readProjectBible(toolCtx.settings, args.project_dir, budget)
+          // A binding can predate the local bible. Only its explicit provider ID establishes a local mapping.
+          const scriptId = project.config.jubian_script_id
+          return { ...project, project_identity: {
+            source: 'local', account: 'not_checked', video_project: 'not_checked',
+            jubian: scriptId === undefined ? { status: 'unbound' } : { status: 'recorded', script_id: scriptId },
+          } }
         }
         if (!args.changes || !args.reason) throw new Error('Preview/update requires changes and reason.')
         if (local && Object.keys(args.changes).some(key => !Object.hasOwn(changeFields, key))) {

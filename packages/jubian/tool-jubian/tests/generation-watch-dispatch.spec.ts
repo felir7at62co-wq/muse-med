@@ -120,6 +120,7 @@ async function host(options: { recorded?: boolean; reasoningEffort?: ReasoningEf
   const store = new GenerationWatchStore(join(root, 'jubian', 'generation-watches'))
   const prepared = await invoke({ method: 'prepare_video', storyboard_id: 1, project_dir: root }, false)
   if (prepared.isError) throw new Error(JSON.stringify(prepared.content))
+  expect(prepared.value).not.toHaveProperty('generation_watch')
   const plan = prepared.value as { preview_path: string; idempotencyKey: string }
   const frozen = JSON.parse(await readFile(plan.preview_path, 'utf8')) as { payload: Record<string, unknown> }
   if (options.recorded !== false) {
@@ -139,6 +140,8 @@ it('keeps the original watch on replay without reviving an archived group', asyn
   const args = { method: 'submit_video_batch', video_previews: [{ preview_path: f.plan.preview_path, idempotency_key: f.plan.idempotencyKey }] }
   const first = await f.invoke(args)
   expect(first.isError, JSON.stringify(first.content)).toBe(false)
+  expect(first.value).toMatchObject({ generation_watch: { registration: 'created',
+    guidance: '同一任务无需另开 jubian_watch。受理不明时只按原 key 对账，不重提。' } })
   expect(first.value).not.toHaveProperty('generation_watch_group_exchange_id')
   const id = String((first.value as Record<string, unknown>).generation_watch_id)
   const stored = await f.store.load(id)
@@ -148,7 +151,11 @@ it('keeps the original watch on replay without reviving an archived group', asyn
     notice: { id: 'bca2396b-8df0-47bb-ae89-e70cec282371', text: 'Original result remains unknown.', deliveredAt: Date.now() } })
   const replayed = await f.invoke(args)
   expect(replayed.isError, JSON.stringify(replayed.content)).toBe(false)
-  expect(replayed.value).toMatchObject({ generation_watch_id: id })
+  expect(replayed.value).toMatchObject({ generation_watch_id: id, generation_watch: { registration: 'reused',
+    guidance: '原通知可能已送达。同一任务无需另开 jubian_watch。受理不明时只按原 key 对账，不重提。' } })
+  expect(replayed.value).not.toHaveProperty('job_id')
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(await f.store.listActive()).toEqual([])
   expect(replayed.value).not.toHaveProperty('generation_watch_group_exchange_id')
   expect((await f.store.load(id))?.notice?.text).toBe('Original result remains unknown.')
   expect(f.requests.every(row => row.method === 'GET')).toBe(true)
@@ -165,6 +172,8 @@ it('returns a no-send reconciliation receipt when another Session owns the origi
   expect(result.value).toMatchObject({ put_sent: false, status: 'reconcile_required',
     conflicting_keys: [item.idempotency_key], owner_session: 'other-producer',
     owner_run: `${'d'.repeat(12)}…`, reconcile_with: 'jubian_storyboard reconcile_video' })
+  expect(result.value).not.toHaveProperty('generation_watch')
+  expect(result.value).not.toHaveProperty('generation_watch_id')
   expect(await f.ledger.records()).toEqual([])
   expect(f.requests.filter(row => row.method !== 'GET')).toEqual([])
 })
@@ -232,12 +241,16 @@ it.each(['submit_video', 'submit_video_batch', 'generate'] as const)('fences a n
   expect(result.isError, JSON.stringify(result.content)).toBe(false)
   expect(f.requests.filter(row => row.method === 'PUT')).toEqual([{ method: 'PUT', path: '/aigc/storyboard' }])
   const [watch] = await f.store.listAll()
+  expect(result.value).toMatchObject({ generation_watch_id: watch?.id, generation_watch: { registration: 'created' } })
   expect(watch?.binding?.model).toEqual({ ...selection, ...method === 'generate' ? {} : { reasoningEffort: 'high' } })
   expect(result.meta).toMatchObject({ [TOOL_BODY_META_KEY]: { generationWatchId: watch?.id, submission: args,
     binding: { sessionId: f.agent.id, model: watch?.binding?.model } } })
   expect((await f.ledger.find(item.idempotency_key))?.outcome).toBe('accepted')
   const replay = await f.invoke(args)
   expect(replay.isError, JSON.stringify(replay.content)).toBe(false)
+  expect(replay.value).toMatchObject({ generation_watch_id: watch?.id, generation_watch: { registration: 'reused' } })
+  expect(await f.store.listAll()).toHaveLength(1)
+  expect(await f.ledger.records()).toHaveLength(1)
   expect(f.requests.filter(row => row.method === 'PUT')).toHaveLength(1)
 })
 

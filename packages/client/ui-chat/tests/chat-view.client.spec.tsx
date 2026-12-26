@@ -4,7 +4,7 @@ import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
 import { ChatViewport } from '../src/client/chat/use-chat-viewport.ts'
 import type { ProcessGroupData } from '../src/client/contract/process-groups.ts'
 import type { InboxState } from '@deepseek-ai/dsh-agent/types'
-import { MessageId } from '@deepseek-ai/dsh-llm/brand'
+import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm/brand'
 import type { GlobalStandardProps, PropsRenderFactories, PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -61,6 +61,7 @@ import { installTurnNavigatorObserver } from './turn-navigator-fixture.ts'
 import { renderReasoningSlot } from './reasoning-component-fixture.tsx'
 import { createUserContentFixture } from './user-content-component-fixture.tsx'
 import { ConversationGroupStore } from '../../ui-conversation/src/client/conversation/group-store.ts'
+import { PendingApproval } from '../../ui-approval/src/client/contract/slots.ts'
 
 function installGroupedSnapshot(
   builder: ChatSnapshotBuilder, state: ProcessState, groups: ConversationGroupStore<ProcessGroupData>, source: ChatSnapshot,
@@ -401,6 +402,7 @@ function makeHarness(
     ...(turnUsages === undefined ? {} : { turnUsages }),
   }
   const session = makeSessionSource({ ...sessionInit, ...sessionOverrides })
+  const statuses = createSnapshotStore<SessionStatusSnapshot>(new Map())
   const useTestSession = bindSnapshotSelector(session.source)
   const chatSource = makeChatSource(chatSlice, initialChat ?? chatSnapshot)
   const useChatNode = bindKeyedSnapshotSelector(
@@ -537,9 +539,7 @@ function makeHarness(
     useSessionRetainInfo: () => undefined,
     useContextMenu: contextMenuHook(),
     useResource,
-    useSessionStatus: bindSnapshotSelector(
-      createSnapshotStore<SessionStatusSnapshot>(new Map()),
-    ),
+    useSessionStatus: bindSnapshotSelector(statuses),
     useWorkspaces: emptyWorkspaces(),
     ...allowAllAccess,
     useProjection: (key: string) => {
@@ -602,7 +602,7 @@ function makeHarness(
     session.set(sessionUpdate)
   }
   return {
-    set, setSession: session.set, setChat: chatSource.set, ChatView, props,
+    set, setSession: session.set, setChat: chatSource.set, ChatView, props, statuses,
     setConnection: (state: ConnectionState) => { connection.set(state) },
     openFile, openUserFile, loadOlder, consumeOlder, prepareOlder, loadThrough, openView,
     setOutline: (value: unknown) => { outlineValue = value },
@@ -3568,7 +3568,7 @@ describe('ChatView', () => {
       .not.toContain('已完成，用时 1小时5分3秒')
   })
 
-  it('the settled footer shows usage only in Detailed mode', () => {
+  it('keeps the same exact Turn totals available after folding the inline clock and count', () => {
     const first: AssistantMessageNode = {
       kind: 'assistant', seq: 2, time: 2_000, turn: 1, step: 1, blocks: [{ kind: 'text', text: 'mid' }],
       timing: { stepStartTime: 1_000, firstTokenTime: 2_200, completedTime: 5_200 },
@@ -3607,7 +3607,12 @@ describe('ChatView', () => {
     expect(within(footer).queryByRole('button', { name: /用时/ })).toBeNull()
     expect(turnProcessControl(view.container)?.textContent).toBe('已完成，用时 19秒')
     act(() => { h.setPerformanceUsage('compact') })
-    expect(view.queryByRole('button', { name: /用量/ })).toBeNull()
+    expect(view.getByRole('button', { name: '本轮用量' })).toBe(trigger)
+    expect(footer.textContent).not.toMatch(/tok|\d+:\d+/)
+    fireEvent.click(trigger)
+    expect(view.getByRole('dialog', { name: '本轮用量' }).textContent).toContain('10,100 tok')
+    expect(view.getByText('回复时间').nextElementSibling?.textContent).toMatch(/\d+:\d+/)
+    fireEvent.keyDown(document, { key: 'Escape' })
     act(() => { h.setPerformanceUsage('detailed') })
     expect(view.getByRole('button', { name: /用量/ })).toBeTruthy()
   })
@@ -3862,6 +3867,82 @@ describe('ChatView', () => {
       h.setChat({ partial: { turn: 2, step: 1, blocks: [{ kind: 'text', text: 'chunk1 chunk2' }] } })
     })
     expect(rowRenders).toBe(afterMount)
+  })
+
+  it.each(['allowed-once', 'rejected'] as const)('tracks only this Session’s pending approval through %s', async (outcome) => {
+    const target = runningCall('change', 'internal_tool')
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const snapshot = installGroupedSnapshot(new ChatSnapshotBuilder(), new ProcessState(), groups, chatSnapshotFixture({
+      runningCalls: [target],
+      turnTimings: new Map([[2, { startTime: 0 }]]),
+    }))
+    const h = makeHarness({ chat: snapshot }, { running: true })
+    h.setGrouped(groups)
+    h.setTranscriptView('standard')
+    const view = render(<h.ChatView {...h.props} />)
+    const request = new PendingApproval(SID, { toolName: target.name, callId: ToolCallId(target.callId), reason: 'Confirm revision' })
+    const status = { running: true, completionUnread: false, pendingInteraction: request }
+    act(() => { h.statuses.set(new Map([['other' as SessionId, status]])) })
+    expect(view.getByRole('status').textContent).toBe('正在处理任务')
+    expect(view.getByRole('button', { name: /正在调用工具/ }).textContent).toContain('cmd-change')
+    act(() => { h.statuses.set(new Map([[SID, status]])) })
+    expect(view.getByRole('status').textContent).toBe('等你确认')
+    const details = view.getByRole('button', { name: '执行记录' })
+    expect(details.getAttribute('aria-expanded')).toBe('false')
+    expect(details.querySelector('[data-shimmer="true"]')).toBeNull()
+    expect(view.container.textContent).not.toMatch(/正在处理任务|正在调用工具|cmd-change/)
+    const trace = view.getByText('internal_tool:change')
+    expect(trace.closest('[hidden]')).not.toBeNull()
+    fireEvent.click(details)
+    expect(details.getAttribute('aria-expanded')).toBe('true')
+    expect(trace.closest('[hidden]')).toBeNull()
+    await request.answer(outcome)
+    await expect(request.result).resolves.toBe(outcome)
+    act(() => { h.statuses.set(new Map()) })
+    expect(view.getByRole('status').textContent).toBe('正在处理任务')
+    expect(view.container.textContent).not.toMatch(/已完成|等你确认/)
+  })
+
+  it.each(['detailed', 'verbose'] as const)('folds the open trace in %s while preserving access to its raw call', (mode) => {
+    const groups = new ConversationGroupStore<ProcessGroupData>()
+    const snapshot = installGroupedSnapshot(new ChatSnapshotBuilder(), new ProcessState(), groups, chatSnapshotFixture({
+      runningCalls: [runningCall('edit', 'internal_tool')],
+      turnTimings: new Map([[2, { startTime: 0 }]]),
+    }))
+    const h = makeHarness({ chat: snapshot }, { running: true })
+    h.setGrouped(groups)
+    h.setTranscriptView(mode)
+    const view = render(<h.ChatView {...h.props} />)
+    const trace = view.getByText('internal_tool:edit')
+    expect(trace.closest('[hidden]')).toBeNull()
+    const request = new PendingApproval(SID, { toolName: 'internal_tool', callId: ToolCallId('edit') })
+    act(() => { h.statuses.set(new Map([[SID, { running: true, completionUnread: false, pendingInteraction: request }]])) })
+    expect(trace.closest('[hidden]')).not.toBeNull()
+    expect(view.getByRole('button', { name: '执行记录' }).getAttribute('aria-expanded')).toBe('false')
+    act(() => { h.statuses.set(new Map()) })
+    expect(trace.closest('[hidden]')).toBeNull()
+  })
+
+  it('reports an independent dispatched sibling without counting a parent or a preparing or completed call', () => {
+    const target = runningCall('change')
+    const other = runningCall('independent')
+    const parent = { ...runningCall('wrapper'), subCalls: [target] }
+    const h = makeHarness({ runningCalls: [parent, other] }, { running: false })
+    const request = new PendingApproval(SID, { toolName: target.name, callId: ToolCallId(target.callId) })
+    h.statuses.set(new Map([[SID, { running: true, completionUnread: false, pendingInteraction: request }]]))
+    const view = render(<h.ChatView {...h.props} />)
+    expect(view.getByRole('status').textContent).toBe('等你确认 · 另有任务进行中')
+    act(() => { h.setChat({ runningCalls: [{ ...parent, subCalls: [target, other] }] }) })
+    expect(view.getByRole('status').textContent).toBe('等你确认 · 另有任务进行中')
+    act(() => { h.setChat({ runningCalls: [{ ...parent, subCalls: [target, toolResult(3, 'done')] }, { ...other, phase: 'preparing' }] }) })
+    expect(view.getByRole('status').textContent).toBe('等你确认')
+    act(() => { h.setChat({ runningCalls: [other] }) })
+    expect(view.getByRole('status').textContent).toBe('等你确认')
+    const noCall = new PendingApproval(SID, { toolName: 'unlinked' })
+    act(() => { h.statuses.set(new Map([[SID, { running: true, completionUnread: false, pendingInteraction: noCall }]])) })
+    expect(view.getByRole('status').textContent).toBe('等你确认')
+    act(() => { h.statuses.set(new Map()) })
+    expect(view.queryByRole('status')).toBeNull()
   })
 
   it('hands running calls to a live Tool group', withClock(2_000, () => {

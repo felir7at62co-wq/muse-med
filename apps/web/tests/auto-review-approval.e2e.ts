@@ -11,7 +11,7 @@ import {
   assertFixtureInventory, captureStableAria, compareOrRefreshGolden,
   launchWebScaffold, seedSession, watchConsole, webSnapshotMode, type WebScaffold,
 } from './scaffold.ts'
-import { expandOwningTurnProcess, newEnglishPage, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
+import { checkTrajectoryMenu, expandOwningTurnProcess, newEnglishPage, saveFailureShot, WEB_FIXTURE_TIME } from './support.ts'
 
 import { AUTO_REVIEW_FIXTURE } from './auto-review-fixture.ts'
 
@@ -30,7 +30,7 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review user rejection and
 
   beforeAll(async () => {
     const fixture = await readFile(FIXTURE, 'utf8')
-    scaffold = await launchWebScaffold(AUTO_REVIEW_FIXTURE)
+    scaffold = await launchWebScaffold({ ...AUTO_REVIEW_FIXTURE, developerTools: true })
     await seedSession(scaffold, fixture, SEED_ID, undefined, { createdAt: WEB_FIXTURE_TIME })
     browser = await chromium.launch()
     page = await newEnglishPage(browser)
@@ -66,6 +66,7 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review user rejection and
       .toBe('Access mode, current: Auto review')
     const collapsed = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(SEED_ID).join('{{seededId}}')
+    await checkTrajectoryMenu(page, 'inactive')
 
     for (const index of [0, 1]) {
       const row = calls.nth(index).locator('[data-expandable]')
@@ -75,6 +76,7 @@ describe.skipIf(MODE === 'record')('web e2e: cold Auto-review user rejection and
     await calls.nth(1).getByText(FAILURE, { exact: false }).first().waitFor({ state: 'visible' })
     const expanded = (await captureStableAria(page, '[class*="centerCol"]', scaffold.workspaceCwd))
       .split(SEED_ID).join('{{seededId}}')
+    await checkTrajectoryMenu(page, 'inactive')
 
     await compareOrRefreshGolden(UI_EXPECTED, `## Collapsed\n\n${collapsed.trim()}\n\n## Expanded\n\n${expanded.trim()}`, MODE)
     expect(tripwire.pageErrors).toEqual([])

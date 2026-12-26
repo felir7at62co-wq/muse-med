@@ -622,12 +622,12 @@ describe('ConversationRoot resident composer', () => {
     expect(b.store.store.getSnapshot().draft).toEqual({ text: 'draft in hero', references: [] })
     // Picker: open through the chip; a pick switches to the other
     // workspace's blank session (draft carry is apply-layer wiring).
-    fireEvent.click(b.view.getByRole('button', { name: '选择工作区' }))
+    fireEvent.click(b.view.getByRole('button', { name: '选择工作区，当前为one' }))
     const owner = b.pickerOwner() as { open: boolean; onPick(id: WorkspaceId): void }
     expect(owner.open).toBe(true)
     act(() => { owner.onPick(wid('second')) })
     expect(b.retargetWorkspace).toHaveBeenCalledWith(wid('second'))
-    expect(b.view.getByText('Selected Folder')).toBeTruthy()
+    expect(b.view.getByRole('button', { name: '选择工作区，当前为Selected Folder' }).textContent).toBe('Selected Folder')
   })
 
   it('keeps a rejected first prompt engaging instead of returning to the Hero', () => {
@@ -906,6 +906,22 @@ describe('ConversationRoot resident composer', () => {
     expect(more.getAttribute('aria-expanded')).toBe('false')
   })
 
+  it('preserves the workspace suffix and exposes the full name on keyboard focus if clipped', () => {
+    const title = '雾港来信联合制作组第 2 季'
+    const b = mount(sessionSnapshotOf({ blank: true }), [{ ...workspace(), title, sessionIds: [SID] }])
+    const chip = b.view.getByRole('button', { name: `选择工作区，当前为${title}` })
+    expect(chip.textContent).toBe(title)
+    expect(within(chip).getByText('第 2 季')).toBeDefined()
+    const prefix = within(chip).getByText('雾港来信联合制作组')
+    Object.defineProperty(prefix, 'scrollWidth', { value: 138 })
+    fireEvent.keyDown(document.body, { key: 'Tab' })
+    fireEvent.focus(chip)
+    expect(b.view.getByRole('tooltip', { hidden: true }).textContent).toBe(title)
+    fireEvent.click(chip)
+    expect(b.view.queryByRole('tooltip', { hidden: true })).toBeNull()
+    expect(chip.getAttribute('aria-expanded')).toBe('true')
+  })
+
   it('rolls the pending workspace label back when switching fails', async () => {
     const selectWorkspace = vi.fn(async () => { throw new Error('connect failed') })
     const b = mount(
@@ -916,17 +932,17 @@ describe('ConversationRoot resident composer', () => {
       ],
       selectWorkspace,
     )
-    fireEvent.click(b.view.getByRole('button', { name: '选择工作区' }))
+    fireEvent.click(b.view.getByRole('button', { name: '选择工作区，当前为one' }))
     const owner = b.pickerOwner() as { onPick(id: WorkspaceId): void }
     await act(async () => { owner.onPick(wid('second')); await Promise.resolve() })
     expect(selectWorkspace).toHaveBeenCalledWith(wid('second'))
-    expect(b.view.queryByText('Selected Folder')).toBeNull()
+    expect(b.view.queryByRole('button', { name: '选择工作区，当前为Selected Folder' })).toBeNull()
     expect(b.view.getByText('one')).toBeTruthy()
   })
 
   it('blank session keeps the interactive picker chip (workspace switchable until the first message)', () => {
     const b = mount(sessionSnapshotOf({ blank: true }))
-    const chip = b.view.getByRole('button', { name: '选择工作区' })
+    const chip = b.view.getByRole('button', { name: '选择工作区，当前为one' })
     expect((chip as HTMLButtonElement).disabled).toBe(false)
     expect(b.slotCalls).toContain('conversation.hero.workspace')
     // The agent-preset chip sits in the same row, for the same reason: both

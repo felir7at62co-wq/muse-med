@@ -31,6 +31,7 @@ const json = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as
 const fieldsOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {})
 const attachmentMarker = z.object({
   kind: z.literal('company-skill-attachment'), release: z.string().regex(/^[0-9a-f]{64}$/u), taskStart: z.number().int().nonnegative(),
+  roots: z.array(z.string().regex(/^[0-9a-f]{64}$/u)).optional(),
 })
 
 /**
@@ -116,7 +117,7 @@ export function mountMuseKnowledgeTool(ctx: Context, client: MuseConsoleClient, 
         const result = fieldsOf(value)
         if (args.do !== 'read' || result.state !== 'done' || result.attachment === undefined) return undefined
         const marker = attachmentMarker.safeParse(result.attachment)
-        return marker.success ? marker.data : undefined
+        return marker.success ? json(marker.data) : undefined
       },
       render: (_args, value) => {
         // The marker is replayable tool metadata, not knowledge or additional model instructions.

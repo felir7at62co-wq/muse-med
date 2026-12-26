@@ -2,7 +2,7 @@
 import { contextMenuHook } from '@deepseek-ai/dsh-client-test-runtime'
 /** Guide shell discovery, direct launch and cancellation stay within the entry lifetime. */
 import { act, cleanup, fireEvent, render } from '@testing-library/react'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, expect, it, onTestFinished, vi } from 'vitest'
 import { allowAllAccess, makeTranslate } from '@deepseek-ai/dsh-client-test-runtime'
 import type { TerminalLaunchShells } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type { GlobalStandardProps, SessionStandardProps } from '@deepseek-ai/dsh-client-ui-slots'
@@ -63,6 +63,18 @@ function mount(description: string | undefined = en.description, shortcut?: Guid
   }
   return { view, props, open, loadShells, selectShell, openTab, setShortcut }
 }
+
+it('keeps the terminal menu separate from the compact launch row', () => {
+  document.documentElement.setAttribute('data-muse', '')
+  onTestFinished(() => { document.documentElement.removeAttribute('data-muse') })
+  const h = mount(en.description, { keys: ['Ctrl', 'T'], aria: 'Control+t' })
+  expect(h.view.queryByText(en.description)).toBeNull()
+  const button = h.view.getByRole('button', { name: `${en.new} ${en.description}` })
+  expect(button.getAttribute('aria-keyshortcuts')).toBe('Control+t')
+  fireEvent.click(button)
+  expect(h.openTab).toHaveBeenCalledExactlyOnceWith('terminal', { replaceTab: true })
+  expect(h.loadShells).not.toHaveBeenCalled()
+})
 
 it('opens the default shell from the main button without querying a menu', () => {
   const h = mount()
