@@ -3076,6 +3076,29 @@ describe('required arguments', () => {
 })
 
 describe('jubian_media', () => {
+  it.each([
+    ['video', 'clip.mp4', '000000106674797069736f6d00000000'],
+    ['image', 'cover.png', '89504e470d0a1a0a'],
+  ] as const)('allows a single slow %s transfer beyond one minute', async (kind, filename, header) => {
+    // Resolve the transport at a simulated 65 seconds without sleeping or scheduling a real timer.
+    const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms =>
+      ms <= 65_000 ? AbortSignal.abort() : new AbortController().signal)
+    onTestFinished(() => { deadline.mockRestore() })
+    const bytes = Buffer.from(header, 'hex')
+    const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, init) => {
+      init?.signal?.throwIfAborted()
+      return new Response(bytes)
+    })
+    onTestFinished(() => { transport.mockRestore() })
+    const output_path = join(root, filename)
+    const result = await mediaMethod({ method: 'download', media_kind: kind, output_path,
+      media_url: `https://jubian-aigc.tos-cn-beijing.volces.com/${filename}` }, new AbortController().signal)
+    expect(deadline).toHaveBeenCalledWith(300_000)
+    expect(transport).toHaveBeenCalledTimes(1)
+    expect(await readFile(output_path)).toEqual(bytes)
+    expect(result.download_receipt_path !== undefined).toBe(kind === 'video')
+  })
+
   it('passes caller cancellation to an in-flight non-resumable download', async () => {
     const controller = new AbortController()
     const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {

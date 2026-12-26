@@ -15,7 +15,7 @@
  */
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { downloadedMediaPath, resumeMediaDownload } from './media-download.ts'
+import { downloadedMediaPath, ORIGINAL_DOWNLOAD_TIMEOUT_MS, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger, ProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
@@ -2330,7 +2330,7 @@ export async function mediaMethod(args: MethodArgs, signal?: AbortSignal, sessio
   // Videos keep a tool-issued download receipt by default: formal source review accepts only that evidence,
   // and an agent cannot reconstruct it afterwards. Explicit resume:false keeps the plain overwrite path.
   if (args.resume ?? kind === 'video') return await resumeMediaDownload(source, kind, requested, signal)
-  const downloaded = await downloadMedia(source, { kind, ...(signal ? { signal } : {}) })
+  const downloaded = await downloadMedia(source, { kind, timeoutMs: ORIGINAL_DOWNLOAD_TIMEOUT_MS, ...(signal ? { signal } : {}) })
   const target = downloadedMediaPath(requested, downloaded.media_type)
   await mkdir(dirname(target), { recursive: true })
   await writeFile(target, downloaded.bytes)

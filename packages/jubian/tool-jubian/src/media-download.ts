@@ -7,6 +7,9 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { downloadMedia, type MediaKind } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 
+/** Use the CDN transfer ceiling for full-resolution originals, with or without a download receipt. */
+export const ORIGINAL_DOWNLOAD_TIMEOUT_MS = 300_000
+
 const receiptSchema = z.object({
   version: z.literal(1),
   source_sha256: z.hash('sha256'),
@@ -109,7 +112,7 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
         break
       }
     }
-    const downloaded = await downloadMedia(source, { kind, ...(signal ? { signal } : {}) })
+    const downloaded = await downloadMedia(source, { kind, timeoutMs: ORIGINAL_DOWNLOAD_TIMEOUT_MS, ...(signal ? { signal } : {}) })
     const target = downloadedMediaPath(requested, downloaded.media_type)
     for (let attempt = 0; attempt < candidateLimit; attempt++) {
       signal?.throwIfAborted()
