@@ -13,7 +13,7 @@ Read `AGENTS.md`, [architecture](../../../docs/architecture.md) before judging p
 
 The two LLM adapters are intentional. JSONL is the sole first-party Session persistence provider, while the backend-neutral Service Definition supports out-of-tree providers. Do not propose deleting an LLM twin or the persistence seam unless the user explicitly overrides that constraint. Unused members within a protected design remain candidates when their removal preserves its purpose.
 
-For broad requests, divide independent domains among subagents: loop and persistence; model/tool assembly; Host, Client, and SDKs; subprocess and execution providers; composition, scripts, tests, and documentation. Give each agent a bounded domain and require consumer evidence and rejected alternatives. Inspect substantial production machinery as well as obvious unused symbols; do not stop after the first promising deletion.
+For broad requests, cover the independent domains in scope. Use subagents when delegation is authorized and helps separate the work. Each review needs a bounded scope, consumer evidence and rejected alternatives. Include production behavior and the relevant tests and documentation.
 
 ## Search for removable obligations
 

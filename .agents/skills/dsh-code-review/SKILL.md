@@ -1,11 +1,16 @@
 ---
 name: dsh-code-review
-description: Use when reviewing a pull request in the deepseek-harness repo — orients the reviewer to this codebase's standards (AGENTS.md conventions, defensive patterns, ADRs, quality gates) and the review-specific checks that code alone can't show
+description: Review a DeepSeek Harness change, either a fixed local candidate or a GitHub PR. Check the complete diff, affected consumers and current evidence, then report defects and gaps.
 ---
 
-# Reviewing a DeepSeek-Harness PR
+# Reviewing a DeepSeek Harness change
 
-**This skill is guidance, not a complete checklist.** Verify and fetch the PR's live base and exact head, then run `pnpm --silent run change-scope --base <verified-base-ref> --head <verified-head-ref>` before reading the diff and enough surrounding code to understand the design. The report identifies paths and dirty layers but does not replace semantic review. Re-establish the base and rerun it after a retarget or merge. Prioritize correctness, lifecycle, security, and broken required behavior over style; a short review with one substantiated blocker is better than a list of nits.
+Choose the review source before inspecting the change. Review is read-only unless the user has also authorized a fix or publication.
+
+- **Local candidate.** Resolve the supplied local target and candidate to commits and trees. For a patch set, verify its base, ordering and resulting tree. Compare both complete endpoints and identify inherited changes, unrelated edits and missing inputs. Do not infer the target from the tracking branch or contact GitHub for a local review.
+- **GitHub PR.** Verify the live base and exact head. When authorized, fetch those objects and run `pnpm --silent run change-scope --base <verified-base-ref> --head <verified-head-ref>`. Recheck after retargeting or merging. Separate dirty files from the PR diff.
+
+Prioritize correctness, lifecycle, security and required behavior. Match evidence to the reviewed version. State what remains unverified when an object, a check or a permission is missing. Static review alone does not establish that the product works.
 
 **Read the requirements before judging the diff.** Map the changed paths to the artifacts below, open each owning page from [Sources of truth](#sources-of-truth), and only then read the diff against those requirements. Judging a diff against memory of the rules is how a violation passes review.
 
@@ -54,10 +59,10 @@ description: Use when reviewing a pull request in the deepseek-harness repo — 
 - **Test strength:** assertions fail on the intended regression and verify external state, logs, events, or disposal rather than restating the implementation or trusting an agent's report. Coverage is necessary but not evidence that the scenario is correct.
 - **Test reliability:** for a resource-owning, asynchronous, platform-sensitive, or flaky test, apply [dsh-ci-test-reliability](../dsh-ci-test-reliability/SKILL.md) to the real worker/job topology, resource allocation, global-state restoration, synchronization, timeout budget, and quiescent teardown.
 - **Negative controls:** verify a deliberately invalid case fails through the real runner for each changed acceptance rule.
-- **Implemented Agent Notes match shipped reality:** when a PR implements a proposed Agent Note, move and rewrite it as present-tense shipped state in the same diff, then verify paths, names, and mechanisms against the implementation.
+- **Implemented Agent Notes match shipped reality:** when a change implements a proposed Agent Note, check that the same diff moves the note and describes the shipped state in the present tense. Verify paths, names and mechanisms against the implementation.
 - **Transcript changes:** editor-visible or model-visible changes update snapshots or explain why no snapshot applies. Review expected-output diffs as behavior changes, not formatting noise.
 - **Bilingual changes:** compare meaning and terminology on both sides; a green pairing hash does not prove translation quality.
 
 ## Reporting findings
 
-State the defect, location, impact, and evidence. Place a localized defect inline on the tightest relevant diff range; use a PR-level comment for cross-cutting architecture, scope, or review-wide synthesis. Separate blockers from suggestions and omit issues already enforced by a green gate. Use the existing GitHub review thread for replies. When receiving review, verify each claim and fix or rebut it on technical grounds without performative agreement.
+State the defect, location, impact, and evidence. Return findings to the requester. When authorized to publish a PR review, use the tightest relevant diff range for a localized defect and one PR-level comment for cross-cutting findings. Separate blockers from suggestions and omit issues already enforced by a green gate. Use the existing GitHub review thread for replies. When receiving review, verify each claim and fix or rebut it on technical grounds without performative agreement.

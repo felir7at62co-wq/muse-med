@@ -1,11 +1,11 @@
 ---
 name: dsh-merging-stacked-prs
-description: Use when landing a stack of dependent GitHub PRs (A ← B ← C, where each bases on the one below) onto master, merging a PR whose base is another open PR's branch, or whenever a request mentions "stacked PRs", "PR stack", "dependent PRs", or merging several related PRs in sequence. Requires every same-repository dependency chain to use GitHub's official stacked-PR feature before landing so GitHub owns stack-wide rules, CI, ordering, retargeting, and merge state.
+description: Land an authorized chain of dependent GitHub PRs through the native stack workflow. For questions or review only, explain or inspect the stack without changing branches, PRs or merge state.
 ---
 
 # Landing an official GitHub PR stack
 
-Land dependent PRs through GitHub's native stack object and `gh stack merge`. Do not reproduce stack semantics by merging and retargeting individual PRs with `gh pr merge` and `gh pr edit`. The root [AGENTS.md](../../../AGENTS.md) owns the allowed merge-forward and rebase histories; the [stack review guide](../../../docs/cookbook/responding-to-pr-review-on-a-stack.md) owns review-fix propagation.
+Verify the requested repository, live base, range and merge authorization. A mention of stacked PRs does not authorize a merge. Land dependent PRs through GitHub's native stack object and `gh stack merge`. Do not reproduce stack semantics by merging and retargeting individual PRs with `gh pr merge` and `gh pr edit`. Follow the [repository rules](../../../AGENTS.md) and the [history policy](../../instructions/project-reference.md#contribution-and-vendoring) for merge-forward and rebase. Use the [stack review guide](../../../docs/cookbook/responding-to-pr-review-on-a-stack.md) for review-fix propagation.
 
 ## Require native stack support
 

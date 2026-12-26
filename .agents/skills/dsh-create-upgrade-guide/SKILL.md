@@ -1,6 +1,6 @@
 ---
 name: dsh-create-upgrade-guide
-description: Use when a deepseek-harness change breaks an externally perceptible surface (CLI, profiles, cordis.yml or settings keys, persisted user data, SDK or wire APIs, published package entry points), or when changing a surface that an unreleased upgrade guide already covers, to write or update docs/upgrade-guide/v<version>/<item>/guide.md.
+description: Write or update a DeepSeek Harness upgrade guide for a breaking change to an external command, profile, configuration key, persisted data, SDK, wire API or published package entry point. Also use when modifying a surface covered by an unreleased guide.
 ---
 
 # DSH Create Upgrade Guide
@@ -29,7 +29,7 @@ Pre-stable internal APIs whose consumers are all updated in the same change need
 
 ## Maintenance
 
-While the root version is unchanged, the current version directory describes the delta from vT to current `master`. When a later change touches a surface a guide there covers, update that guide in the same change; delete the guide when the break is reverted. After the version bump, guides in older version directories are frozen; a new break goes into the new version directory. When a release lands while your pull request is open, move its guides to the new version directory: `Policy / Pre-Merge Check` runs `verify-upgrade-guides --base` on the merged tree and rejects a guide added outside the root version's directory unless the `release/dsh-<x.y.z>` branch of that guide's version line already contains it. Never write a guide spanning more than one release.
+While the root version is unchanged, the current version directory describes the delta from vT to the current release target. Resolve the actual base branch for this repository. When a later change touches a surface a guide there covers, update that guide in the same change; delete the guide when the break is reverted. After the version bump, guides in older version directories are frozen; a new break goes into the new version directory. When a release lands while your pull request is open, move its guides to the new version directory: `Policy / Pre-Merge Check` runs `verify-upgrade-guides --base` on the merged tree and rejects a guide added outside the root version's directory unless the `release/dsh-<x.y.z>` branch of that guide's version line already contains it. Never write a guide spanning more than one release.
 
 ## Format
 

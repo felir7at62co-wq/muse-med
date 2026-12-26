@@ -5,7 +5,7 @@ description: Use before pushing, force-pushing, marking ready for review, or cla
 
 # DSH Pre-Push Checks
 
-Use this skill to run relevant local evidence once before a `deepseek-harness` push. The sole ordering exception is `gh stack sync`, which may publish a cascading rebase before the rewritten layers can be validated; validate them immediately afterward and do not merge until the evidence passes. Git hooks are intentionally narrow: pre-commit fixes staged lint, checks staged whitespace, and guards vendored-source metadata; pre-push runs the incremental repository typecheck and an advisory snapshot-text check. CI owns exhaustive coverage and the platform matrix.
+Select evidence for the authorized operation. A request for local checks does not authorize a fetch, push, history rewrite, PR update or merge. For a local-only handoff compare the specified local endpoints, check the affected behavior and stop before publication. Use the remote procedure below for an authorized push. The sole ordering exception is `gh stack sync`, which may publish a cascading rebase before the rewritten layers can be validated; validate them immediately afterward and do not merge until the evidence passes. Git hooks are intentionally narrow: pre-commit fixes staged lint, checks staged whitespace, and guards vendored-source metadata; pre-push runs the incremental repository typecheck and an advisory snapshot-text check. CI owns exhaustive coverage and the platform matrix.
 
 ## Inspect the outgoing change
 
@@ -16,7 +16,7 @@ git status --short --branch
 git rev-parse --show-toplevel
 ```
 
-2. Verify the live PR base or stack parent, fetch that ref, and inspect the complete scope against it.
+2. For local review use the supplied local target and candidate, then go to [Select relevant evidence](#select-relevant-evidence). For an authorized push, verify the live PR base or stack parent, fetch that ref and inspect the complete scope against it.
 
 ```sh
 pnpm --silent run change-scope --base <verified-base-ref>
@@ -39,7 +39,7 @@ When the outgoing change adds or changes a resource-owning or asynchronous test,
 - **Profile and configuration placement:** cross-package behavior of a shipped `dsh` profile belongs under `apps/cli/tests/profiles/`; a package-specific Loader composition belongs under that package's `tests/fixtures/`. User-facing optional overlays live under `apps/cli/config/examples/` and pair with a guide under `docs/user/`.
 - **Package manifests, public exports, build configuration, worker/bin entries, or built runtime paths:** run `pnpm run build`, the relevant hygiene checks, and the owning built-artifact smoke.
 - **Repository test and script types:** `pnpm run build:artifacts` checks package projects only. Before claiming completion of TypeScript changes, run `pnpm run build:check` after the latest `build:artifacts`, or run `pnpm run build`; `build:check` reads the existing `build:artifacts` output and never rebuilds it.
-- **Real provider or agent behavior:** run the relevant `pnpm run test:e2e` target when credentials are available; never print secrets.
+- **Real provider or agent behavior:** run the relevant `pnpm run test:e2e` target when credentials and authorization for the request and its cost are available. Otherwise report the missing live verification. Never print secrets.
 
 Do not manually repeat a passing check merely because commit or push follows. In particular, do not run typecheck immediately before pushing solely to duplicate the pre-push hook.
 

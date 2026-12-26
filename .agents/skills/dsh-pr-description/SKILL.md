@@ -10,6 +10,7 @@ This skill defines what a deepseek-harness PR description contains, how to write
 
 ## Scope
 
+- For a drafting request, return the text to the requester. Create or update a PR only when authorized.
 - Write the complete description when you create the PR.
 - After the PR exists, update the affected sections when the description no longer matches the PR, at times you judge suitable.
 - Each PR in a stack has its own description, which covers only that layer's changes against its base branch.
@@ -164,7 +165,7 @@ The section starts with the AI-DECLARATION block, followed by one table row per 
 - The badge level is the level with the most AI involvement among the stage rows; ignore rows with n/a 暂不适用. This follows the [specification's rule](https://ai-declaration.md) that the global level is the highest declared level.
 - Keep the `ai-declaration` markers so an existing declaration can be replaced in place without duplicating it.
 - Write the description in the PR description's language, in one or two sentences of at most 80 Chinese characters or 40 English words. State who made which decisions: name one or two representative decisions, and give only a count for the rest.
-- State the description as settled fact, without hedges such as "not seen in the session" or "pending author confirmation".
+- Attribute decisions only when evidence supports them. If a required classification is unclear, resolve it with the author before publishing that claim. Do not convert internal instructions into human decisions.
 - Refer to people as the author or a reviewer, never by username. Leave out judgments, session times, session ids, direct quotes, and the running or handling of checks and CI (local skips, hooks, reruns, unrelated failures).
 
 ### Update timing
