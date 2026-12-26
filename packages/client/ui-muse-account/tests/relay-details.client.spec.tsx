@@ -91,6 +91,11 @@ it('shows the actual relay summary and request fields with explicit unavailable 
   expect(screen.getByText(zh.relayUsageScope)).toBeDefined()
   expect(screen.getByText('统计区间：2026-10-19 至 2026-11-17（含首尾日期，UTC）')).toBeDefined()
   expect(screen.queryByRole('option', { name: zh.periodAll })).toBeNull()
+  const period = screen.getByRole<HTMLSelectElement>('combobox')
+  expect(period.value).toBe('30d')
+  expect([...period.options].map(option => [option.value, option.text])).toEqual([
+    ['today', zh.periodToday], ['7d', zh.periodWeek], ['30d', zh.periodMonth],
+  ])
   expect(screen.queryByRole('table', { name: zh.usageByModel })).toBeNull()
   expect(screen.queryByRole('table', { name: zh.usageByDay })).toBeNull()
   const summary = document.querySelector('[data-muse-usage-summary]')!

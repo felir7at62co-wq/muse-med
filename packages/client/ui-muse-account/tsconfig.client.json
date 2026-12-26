@@ -58,6 +58,7 @@
     "src/client/MuseAccountHistory.tsx",
     "src/client/MuseAccountRelayDetails.tsx",
     "src/client/MuseAccountUsageFooter.tsx",
+    "src/client/MuseAccountUsageToolbar.tsx",
     "src/client/account-read.ts",
     "src/client/summary-count.ts",
     "src/client/MuseAccountConnections.tsx",

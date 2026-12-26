@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { setImmediate } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import { runMuseTerminal, type MuseTerminalOptions, type MuseTerminalTurn } from '../src/muse-terminal.ts'
 
 class Keyboard extends PassThrough {
@@ -165,7 +165,9 @@ describe('Muse interactive terminal', () => {
     expect(ui.read().match(/已恢复/gu)).toHaveLength(1)
   })
 
-  it('cancels one task, ignores input until cleanup, then accepts a new task with a fresh signal', async () => {
+  it.each(['dumb', 'xterm'])('cancels one task, ignores input until cleanup, then accepts a new task with a fresh signal (TERM=%s)', async (term) => {
+    vi.stubEnv('TERM', term)
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const cleanup = Promise.withResolvers<number>()
     const outer = new AbortController()
     const requests: MuseTerminalTurn[] = []
@@ -265,11 +267,17 @@ describe('Muse interactive terminal', () => {
     expect(await ui.done).toBe(0)
   })
 
-  it('discards type-ahead when cancelling, including text to the right of the cursor', async () => {
+  it.each(['dumb', 'xterm'])('discards type-ahead when cancelling, including text to the right of the cursor (TERM=%s)', async (term) => {
+    vi.stubEnv('TERM', term)
+    onTestFinished(() => { vi.unstubAllEnvs() })
     const tasks: string[] = []
     const ui = start(async ({ task, signal }) => {
       tasks.push(task)
-      if (tasks.length === 1) await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve()))
+      if (tasks.length === 1) {
+        await new Promise<void>((resolve) => {
+          signal.addEventListener('abort', () => { resolve() })
+        })
+      }
       return 130
     })
     await ui.send('上个任务')

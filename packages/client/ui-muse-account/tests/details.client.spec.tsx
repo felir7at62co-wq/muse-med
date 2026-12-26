@@ -57,6 +57,9 @@ it('shows the selected period first and expands Feishu, groups and requests with
   render(<MuseAccountSection {...props({ details }, zh)} />)
   const period = await screen.findByRole<HTMLSelectElement>('combobox')
   expect(period.value).toBe('30d')
+  expect([...period.options].map(option => [option.value, option.text])).toEqual([
+    ['today', zh.periodToday], ['7d', zh.periodWeek], ['30d', zh.periodMonth], ['all', zh.periodAll],
+  ])
   expect(screen.getByText(zh.creditUnknown)).toBeDefined()
   expect(screen.queryByText('¥0.00')).toBeNull()
   expect(document.querySelector('[data-muse-usage-summary]')?.closest('details')).toBeNull()
@@ -193,7 +196,7 @@ it('shows department names when Feishu omits its formatted path and accepts grou
   expect(screen.queryByText('负责短剧剧本创作')).toBeNull()
 })
 
-it('requests the selected period and bounded next page, then returns to its first page', async () => {
+it('requests the selected period and keeps the offset when refreshing the next page', async () => {
   const firstPage = { ...ACCOUNT_DETAILS, usage: { ...ACCOUNT_DETAILS.usage,
     pagination: { offset: 0, limit: 50, total: 51, hasMore: true } } }
   const details = vi.fn<MuseAccountInjected['details']>(async request => ({ ok: true, value: {
@@ -206,6 +209,10 @@ it('requests the selected period and bounded next page, then returns to its firs
   fireEvent.click(screen.getByText(en.usageRequests).closest('summary')!)
   fireEvent.click(screen.getByRole('button', { name: en.nextPage }))
   await waitFor(() => { expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 50, limit: 50 }) })
+  await waitFor(() => { expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(false) })
+  fireEvent.click(screen.getByRole('button', { name: en.refreshUsage }))
+  await waitFor(() => { expect(details).toHaveBeenCalledTimes(3) })
+  expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 50, limit: 50 })
   await waitFor(() => { expect(screen.getByRole('button', { name: en.previousPage }).hasAttribute('disabled')).toBe(false) })
   fireEvent.click(screen.getByRole('button', { name: en.previousPage }))
   await waitFor(() => { expect(details).toHaveBeenLastCalledWith({ period: '30d', offset: 0, limit: 50 }) })

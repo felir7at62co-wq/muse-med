@@ -23,6 +23,9 @@ async function taskText(task: string | undefined): Promise<string> {
     const chunks: Buffer[] = []
     let length = 0
     for await (const chunk of process.stdin) {
+      if (typeof chunk !== 'string' && !(chunk instanceof Uint8Array)) {
+        throw new MuseCommandError('MUSE_TASK', '请提供任务内容，或通过管道传入文本。')
+      }
       const bytes = Buffer.from(chunk)
       length += bytes.length
       if (length > maxInput) throw new MuseCommandError('MUSE_TASK_SIZE', '任务超过 1 MiB，请引用工作区文件。')
@@ -53,7 +56,7 @@ async function ownerOf(host: MuseHost): Promise<MuseTurnAccess> {
     accountKey: 'local-profile',
     defaultModel: current,
     allowsModel: (provider, model) => models.some(row => row.provider === provider && row.model === model),
-    isCurrent: async () => !existsSync(host.sessionFile),
+    isCurrent: () => Promise.resolve(!existsSync(host.sessionFile)),
   }
 }
 
@@ -117,7 +120,10 @@ export async function runMuseCommand(args: readonly string[], support: string): 
       }
       if (invocation.kind === 'run') {
         if (input === undefined || !output) throw new MuseCommandError('MUSE_TASK', '请提供任务内容。')
-        return submit(host, { ...invocation, task: input, signal, onEvent: output.onEvent, onDiagnostic: output.onDiagnostic })
+        return submit(host, {
+          ...invocation, task: input, signal,
+          onEvent: output.onEvent.bind(output), onDiagnostic: output.onDiagnostic.bind(output),
+        })
       }
       const { ctx, cwd, preset } = host
       report = invocation.kind === 'replay'

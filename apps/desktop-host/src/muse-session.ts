@@ -120,8 +120,8 @@ async function identity({ owner: verify, sessionId, signal }: MuseTurnRequest, n
     throw new TurnFailure('MUSE_CLI_ACCOUNT', cause)
   }
   signal.throwIfAborted()
-  const key = typeof owner === 'string' ? owner : owner?.accountKey
-  if (!key?.trim()) throw new TurnFailure('MUSE_CLI_ACCOUNT')
+  const key = typeof owner === 'string' ? owner : owner.accountKey
+  if (!key.trim()) throw new TurnFailure('MUSE_CLI_ACCOUNT')
   const binding = createHash('sha256').update(nonce).update(key).digest('hex').slice(0, 24)
   const id = SessionId(`muse-cli-${nonce}-${binding}`)
   if (sessionId !== undefined && id !== sessionId) throw new TurnFailure('MUSE_CLI_SESSION')
@@ -282,22 +282,22 @@ async function drive(
   ctx: Context, agent: Agent, request: MuseTurnRequest, route: ModelSelection, access?: MuseTurnAccess,
 ): Promise<string> {
   const input = createUserMessage({ content: [{ type: 'text', text: request.task }], source: { kind: 'user' } })
-  let accepted = false
-  let answer = ''
+  const delivery = { accepted: false, answer: '' }
   const work: SessionEvent[] = []
   let failure: TurnFailure | undefined
   let unsettled: TurnFailure | undefined
   const children = ctx.get('subagents')
   const owns = (subject: Agent): boolean => subject === agent
     || (subject.session.header.origin === 'subagent' && children?.rootOf(subject) === agent)
-  const stop = (problem: Problem, cause?: unknown): void => {
-    if (failure) return
+  const stop = (problem: Problem, cause?: unknown): TurnFailure => {
+    if (failure) return failure
     failure = new TurnFailure(problem, cause)
     try {
       try { children?.interruptTree(agent) } finally { agent.cancel({ kind: 'user' }) }
     } catch (error) {
       failure = new TurnFailure('MUSE_CLI_UNCONFIRMED', error)
     }
+    return failure
   }
   const abort = (): void => { stop('MUSE_CLI_CANCELLED') }
   const subscriptions = [
@@ -322,8 +322,7 @@ async function drive(
     }, { prepend: true }),
     ctx.on('user-questions/request', (ask, next) => {
       if (!ask.agent || !owns(ask.agent)) return next()
-      stop('MUSE_CLI_INPUT_REQUIRED')
-      return Promise.reject(failure)
+      return Promise.reject(stop('MUSE_CLI_INPUT_REQUIRED'))
     }, { prepend: true }),
     ctx.on('agent/error', ({ agent: subject, error }) => {
       // A provider error precedes its durable terminal. A failed append leaves no such terminal.
@@ -337,12 +336,12 @@ async function drive(
         if (event.type === 'turn/start' || event.type === 'turn/end' || event.type === 'step/start'
           || event.type === 'user/message' || event.type === 'agent/inbox/claim' || event.type === 'agent/inbox/claim-filtered'
           || event.type === 'agent/inbox/spliced') work.push(event)
-        if (event.type === 'user/message' && event.data.id === input.id) accepted = true
+        if (event.type === 'user/message' && event.data.id === input.id) delivery.accepted = true
         if (event.type === 'turn/end') unsettled = undefined
         if (event.type === 'assistant/message' && event.surfaceOp === 'append' && !event.data.interrupted && !failure) {
           const text = event.data.message.content.filter(part => part.type === 'text').map(part => part.text).join('')
           if (text) {
-            answer = text
+            delivery.answer = text
             request.onEvent({ type: 'text', text })
           }
         } else progress(event, request.onEvent)
@@ -360,8 +359,8 @@ async function drive(
     if (unsettled) throw unsettled
     if (failure) throw failure
     const { end, droppedUnrun } = foldConsumedWork(work)
-    if (!accepted || droppedUnrun || end?.data.reason.kind !== 'completed') throw terminalFailure(end?.data.reason)
-    return answer
+    if (!delivery.accepted || droppedUnrun || end?.data.reason.kind !== 'completed') throw terminalFailure(end?.data.reason)
+    return delivery.answer
   } finally {
     request.signal.removeEventListener('abort', abort)
     for (const dispose of subscriptions) dispose()

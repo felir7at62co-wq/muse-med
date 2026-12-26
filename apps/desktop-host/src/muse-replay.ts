@@ -2,6 +2,7 @@
 import { randomUUID } from 'node:crypto'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { ReadableStream } from 'node:stream/web'
 import type { Context } from '@deepseek-ai/cordis'
 import {
   type GenerateOptions, HarnessError, LlmAdapter, type LlmModelInfo, resolveRetryPolicy, type StreamChunk, ToolCallId,
@@ -50,7 +51,12 @@ class Replay extends LlmAdapter {
     throw new HarnessError(problems[code], code)
   }
 
-  override async *stream(options: GenerateOptions): AsyncIterable<StreamChunk> {
+  override stream(options: GenerateOptions<string>): AsyncIterable<StreamChunk> {
+    return ReadableStream.from(this.chunks(options))
+  }
+
+  /** Count and validate a request only when its first chunk is pulled. */
+  private *chunks(options: GenerateOptions<string>): Iterable<StreamChunk> {
     const { messages, tools, signal } = options
     signal?.throwIfAborted()
     const step = ++this.requests
@@ -106,9 +112,7 @@ export async function replayMuse(ctx: Context, request: Request): Promise<Report
   async function turn(name: 'write' | 'read'): Promise<boolean> {
     const previous = adapter.sessionId
     const id = adapter[name]
-    let called = false
-    let completed = false
-    let settled = false
+    const evidence = { called: false, completed: false, settled: false }
     const status = await runMuseTurn(ctx, {
       ...request, model: `${provider}/${model}`, owner: 'replay-isolated', sessionId: previous,
       task: name === 'write' ? `请创建 ${adapter.filename}，写入「${adapter.content}」。` : '请读回刚才创建的文件。',
@@ -120,18 +124,18 @@ export async function replayMuse(ctx: Context, request: Request): Promise<Report
           else checks.resumed = event.sessionId === previous
         }
         if (event.type === 'tool_call' && 'tool' in event && event.tool === name
-          && 'callId' in event && event.callId === id) called = true
+          && 'callId' in event && event.callId === id) evidence.called = true
         if (event.type === 'tool_result' && 'callId' in event && event.callId === id
-          && 'status' in event && event.status === 'completed') completed = called
+          && 'status' in event && event.status === 'completed') evidence.completed = evidence.called
         if (event.type === 'final' && 'sessionId' in event && event.sessionId === adapter.sessionId
-          && 'text' in event && event.text === (name === 'write' ? adapter.receipt : '读回完成')) settled = true
+          && 'text' in event && event.text === (name === 'write' ? adapter.receipt : '读回完成')) evidence.settled = true
       },
     })
     if (name === 'read') {
       checks.resumed &&= adapter.restored
       if (checks.resumed) stage = 'MUSE_REPLAY_READ'
     }
-    checks[name] = status === 0 && completed && settled && adapter.requests === (name === 'write' ? 2 : 4)
+    checks[name] = status === 0 && evidence.completed && evidence.settled && adapter.requests === (name === 'write' ? 2 : 4)
     return checks[name]
   }
   try {

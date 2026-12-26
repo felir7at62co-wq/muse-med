@@ -1,5 +1,5 @@
 /** Interactive Muse prompt. The injected driver owns execution, Session storage and approvals. */
-import { createInterface } from 'node:readline'
+import { createInterface, type Interface } from 'node:readline'
 import { stripVTControlCharacters } from 'node:util'
 
 /** One user submission. The driver settles only after the run and all cancellation work have ended. */
@@ -72,11 +72,14 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
   }
   let { sessionId, model } = options
   let confirmed = false
-  let closed = false
-  let failed = false
+  const lifecycle = { closed: false, failed: false }
+  const isOpen = (): boolean => !lifecycle.closed
   let active: AbortController | undefined
   let pending: Promise<void> | undefined
-  const terminal = createInterface({ input, output, signal: options.signal, terminal: true, prompt: '› ', removeHistoryDuplicates: true })
+  // Node's runtime interface also exposes a buffer reset omitted from the readline types.
+  const terminal: Interface & { clearLine?(): void } = createInterface({
+    input, output, signal: options.signal, terminal: true, prompt: '› ', removeHistoryDuplicates: true,
+  })
   const print = (text: string): void => { output.write(printable(text) + '\n') }
   const status = (): void => {
     print(`  工作区    ${cwd}`)
@@ -110,14 +113,13 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
 
   const submit = async (task: string, controller: AbortController): Promise<void> => {
     const { signal } = controller
-    const current = (): boolean => active === controller && !closed && !signal.aborted
+    const current = (): boolean => active === controller && isOpen() && !signal.aborted
     let answer = ''
     let message = ''
     let truncated = false
-    let final = false
-    let diagnosed = false
+    const result = { final: false, diagnosed: false }
     const onEvent = (event: unknown): void => {
-      if (!current() || final || !event || typeof event !== 'object' || !('type' in event)) return
+      if (!current() || result.final || !event || typeof event !== 'object' || !('type' in event)) return
       if ((event.type === 'session' || event.type === 'final')
           && 'sessionId' in event && typeof event.sessionId === 'string' && event.sessionId.trim()) {
         if (sessionId !== undefined && sessionId !== event.sessionId) {
@@ -157,7 +159,7 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
           if (event.text && event.text !== answer) {
             print(event.text.startsWith(message) ? event.text.slice(message.length) : event.text)
           }
-          final = true
+          result.final = true
           break
         default:
           // Reasoning, tool payloads and any future event types stay off the display.
@@ -171,29 +173,29 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
         task, sessionId, model, signal, onEvent,
         onDiagnostic: (text) => {
           if (!current() || !text.trim()) return
-          diagnosed = true
+          result.diagnosed = true
           print(text)
         },
       })
-      if (current() && !diagnosed) {
+      if (current() && !result.diagnosed) {
         if (code !== 0) print('本轮未完成。请检查会话状态和已有文件。')
-        else if (!final) print('未收到本轮结束记录。请核对会话和已有文件。')
+        else if (!result.final) print('未收到本轮结束记录。请核对会话和已有文件。')
       }
     } catch {
       // Driver exceptions can contain private details. Only explicit diagnostics are safe to display.
-      if (current() && !diagnosed) print('未能确认本轮结果。请核对会话和已有文件，任务没有自动重发。')
+      if (current() && !result.diagnosed) print('未能确认本轮结果。请核对会话和已有文件，任务没有自动重发。')
     }
   }
 
   const done = new Promise<void>((resolve) => {
     terminal.once('close', () => {
-      closed = true
+      lifecycle.closed = true
       active?.abort()
       resolve()
     })
   })
   const fail = (): void => {
-    failed = true
+    lifecycle.failed = true
     terminal.close()
   }
   terminal.on('error', fail)
@@ -203,6 +205,9 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
     if (terminal.line) {
       terminal.write(null, { ctrl: true, name: 'e' })
       terminal.write(null, { ctrl: true, name: 'u' })
+      // TERM=dumb ignores editing keys. Never submit the draft or add it to history to clear it.
+      if (terminal.line) terminal.clearLine?.()
+      if (terminal.line) { fail(); return }
     }
     if (active) {
       if (!active.signal.aborted) {
@@ -215,7 +220,7 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
     }
   })
   terminal.on('line', (line) => {
-    if (closed) return
+    if (!isOpen()) return
     if (active) {
       print('本轮仍在处理，刚才的输入未发送。按 Ctrl+C 可停止本轮。')
       return
@@ -223,13 +228,13 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
     const text = line.trim()
     if (!text || (text.startsWith('/') && !text.startsWith('//'))) {
       if (text) command(text)
-      if (!closed) terminal.prompt()
+      if (isOpen()) terminal.prompt()
       return
     }
     active = new AbortController()
     pending = submit(text.startsWith('//') ? text.slice(1) : line, active).then(() => {
       active = undefined
-      if (!closed) {
+      if (isOpen()) {
         print('')
         terminal.prompt(true)
       }
@@ -242,9 +247,9 @@ export async function runMuseTerminal(options: MuseTerminalOptions): Promise<num
     terminal.prompt()
     await done
     await pending
-    if (!failed) print('')
+    if (!lifecycle.failed) print('')
     if (options.signal?.aborted) return 130
-    return failed ? 1 : 0
+    return lifecycle.failed ? 1 : 0
   } finally {
     terminal.close()
     output.off('error', fail)

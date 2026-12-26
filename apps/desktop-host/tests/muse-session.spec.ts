@@ -16,7 +16,7 @@ async function fixture(script: ConstructorParameters<typeof MockAdapter>[0], mod
   const selection = { provider: 'mock', model: 'standard' }
   const { ctx, cwd, preset, saveDefaultModelSelection } = await museSessionFixture(mode, selection)
   const adapter = new MockAdapter(script)
-  vi.spyOn(adapter, 'listModels').mockResolvedValue(['standard', 'alt'].map(id => ({ provider: 'mock', id, name: id })))
+  const listModels = vi.spyOn(adapter, 'listModels').mockResolvedValue(['standard', 'alt'].map(id => ({ provider: 'mock', id, name: id })))
   ctx.llm.registerAdapter(['mock'], adapter)
   const run = async (extra: Partial<MuseTurnRequest> = {}) => {
     const events: unknown[] = []
@@ -35,7 +35,7 @@ async function fixture(script: ConstructorParameters<typeof MockAdapter>[0], mod
     })
     return { code, events, sessionId, diagnostics }
   }
-  return { ctx, cwd, adapter, selection, saveDefaultModelSelection, run }
+  return { ctx, cwd, adapter, listModels, selection, saveDefaultModelSelection, run }
 }
 
 it('persists and reopens the exact CLI Session with its mounted preset and per-Session model', async () => {
@@ -209,10 +209,10 @@ it('defers durable crash recovery until the owner matches and never replays an i
 })
 
 it('reads defaults without polling model catalogs and refuses to replay a parked inbox item', async () => {
-  const { ctx, adapter, run } = await fixture([textResponse('saved')])
+  const { ctx, adapter, listModels, run } = await fixture([textResponse('saved')])
   const first = await run()
   expect(first.code).toBe(0)
-  expect(adapter.listModels).not.toHaveBeenCalled()
+  expect(listModels).not.toHaveBeenCalled()
   const id = SessionId(first.sessionId)
   const handle = await ctx.agents.resume({ resumeSessionId: id })
   try {
@@ -296,7 +296,7 @@ it('cancels an active request and waits for disposal before the caller can conti
     }))
   })
   const pending = run({ signal: controller.signal })
-  await vi.waitFor(() => expect(adapter.requests).toHaveLength(1), { timeout: 5000 })
+  await vi.waitFor(() => { expect(adapter.requests).toHaveLength(1) }, { timeout: 5000 })
   const active = ctx.agents.list()[0]
   if (!active) throw new Error('expected active Agent')
   const owner = vi.fn(async () => 'fixture-member')

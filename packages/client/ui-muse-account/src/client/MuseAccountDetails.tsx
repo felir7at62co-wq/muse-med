@@ -2,25 +2,22 @@
 
 import { useState, type ReactNode } from 'react'
 import { Button, StateDot } from '@deepseek-ai/dsh-client-ui-primitives'
-import type { MuseAccountFullDetails, MuseAccountDetailsRequest } from '@deepseek-ai/dsh-muse-account/types'
+import type { MuseAccountFullDetails } from '@deepseek-ai/dsh-muse-account/types'
 import type { MuseAccountInjected, MuseAccountSectionProps } from './MuseAccountSection.tsx'
 import type { MuseAccountLocaleKey } from './locales.ts'
 import css from './MuseAccountDetails.module.css'
 import { MuseAccountRelayDetails } from './MuseAccountRelayDetails.tsx'
 import { AccountFoldSummary, MuseAccountProfileSections } from './MuseAccountProfileSections.tsx'
 import { MuseAccountUsageFooter } from './MuseAccountUsageFooter.tsx'
+import { MuseAccountUsageToolbar, periodCopy } from './MuseAccountUsageToolbar.tsx'
 import { useAccountRead, type AccountQuery } from './account-read.ts'
 import { summaryCount } from './summary-count.ts'
 
-type Period = NonNullable<MuseAccountDetailsRequest['period']>
 type DetailsProps = Pick<MuseAccountSectionProps, 't'>
   & Pick<MuseAccountInjected, 'details' | 'detailsTimeoutMs' | 'usage' | 'usageTimeoutMs'> & {
     readonly onInvalidSession: () => void
   }
-const periods: readonly Period[] = ['today', '7d', '30d', 'all']
-const periodCopy: Record<Period, MuseAccountLocaleKey> = {
-  today: 'periodToday', '7d': 'periodWeek', '30d': 'periodMonth', all: 'periodAll',
-}
+const periods: readonly AccountQuery['period'][] = ['today', '7d', '30d', 'all']
 const detailMetrics = [['cachedInputTokens', 'cachedInputTokens'], ['reasoningTokens', 'reasoningTokens']] as const
 const tokenMetrics = [
   ['inputTokens', 'inputTokens'], ['outputTokens', 'outputTokens'], ['totalTokens', 'totalTokens'],
@@ -65,22 +62,8 @@ export function MuseAccountDetails({ t, details, detailsTimeoutMs, usage, usageT
   const ledger = value.usage
   return <div className={css.details} data-muse-account-details aria-busy={busy}>
     <section className={css.card} aria-label={t('usageTitle')}>
-      <div className={css.toolbar}>
-        <div className={css.caption}>
-          <h4 className={css.heading}>{t('usageTitle')}</h4>
-          <p className={css.note}>{t('accountScope')}</p>
-        </div>
-        <div className={css.actions}>
-          <label className={css.period}>{t('usagePeriod')}
-            <select value={query.period} disabled={busy} onChange={(event) => {
-              const period = event.currentTarget.value as Period
-              setQuery(current => ({ period, offset: 0, revision: current.revision + 1,
-                cursor: undefined, range: undefined, previous: [] }))
-            }}>{periods.map(period => <option key={period} value={period}>{t(periodCopy[period])}</option>)}</select>
-          </label>
-          <Button variant="outline" size="sm" disabled={busy} onClick={reload}>{t('refreshUsage')}</Button>
-        </div>
-      </div>
+      <MuseAccountUsageToolbar t={t} title={t('usageTitle')} periods={periods} period={query.period}
+        busy={busy} setQuery={setQuery} onRefresh={reload} />
       {failed ? <p className={css.note} role="status">{t('detailsUnavailable')}</p> : null}
       <p className={css.note}>{t('usageDisplayedPeriod', { period: t(periodCopy[result.query.period]) })}</p>
       <dl className={css.overview} data-muse-usage-summary>{summaryMetrics.map(([key, label]) => {

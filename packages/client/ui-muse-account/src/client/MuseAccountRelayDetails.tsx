@@ -9,16 +9,16 @@ import css from './MuseAccountDetails.module.css'
 import { AccountFoldSummary, MuseAccountProfileSections } from './MuseAccountProfileSections.tsx'
 import { MuseAccountHistory } from './MuseAccountHistory.tsx'
 import { MuseAccountUsageFooter } from './MuseAccountUsageFooter.tsx'
+import { MuseAccountUsageToolbar } from './MuseAccountUsageToolbar.tsx'
 import { useAccountRead, type AccountQuery } from './account-read.ts'
 import { summaryCount } from './summary-count.ts'
 
-type RelayPeriod = 'today' | '7d' | '30d'
+const periods = ['today', '7d', '30d'] as const
+type RelayPeriod = typeof periods[number]
 interface RelayDetailsProps extends Pick<MuseAccountSectionProps, 't'>, Pick<MuseAccountInjected, 'usage' | 'usageTimeoutMs'> {
   readonly value: RelayDetails
   readonly onInvalidSession: () => void
 }
-const periods = ['today', '7d', '30d'] as const
-const periodCopy = { today: 'periodToday', '7d': 'periodWeek', '30d': 'periodMonth' } as const
 const summaryMetrics = [
   ['totalTokens', 'totalTokens'], ['inputTokens', 'inputTokens'], ['outputTokens', 'outputTokens'],
   ['requests', 'requestCount'], ['unreportedUsageRequests', 'unreportedUsageRequests'],
@@ -50,25 +50,8 @@ export function MuseAccountRelayDetails({ t, value, usage, usageTimeoutMs, onInv
   const title = t(value.history === undefined ? 'usageTitle' : 'relayDetailTitle')
   return <div className={css.details} data-muse-account-details>
     <section className={css.card} aria-label={title} aria-busy={busy}>
-      <div className={css.toolbar}>
-        <div className={css.caption}>
-          <h4 className={css.heading}>{title}</h4>
-          <p className={css.note}>{t('accountScope')}</p>
-        </div>
-        <div className={css.actions}>
-          <label className={css.period}>{t('usagePeriod')}
-            <select value={query.period} disabled={busy} onChange={(event) => {
-              const period = event.currentTarget.value as RelayPeriod
-              setQuery(current => ({
-                period, offset: 0, revision: current.revision + 1, cursor: undefined, range: undefined, previous: [],
-              }))
-            }}>
-              {periods.map(item => <option key={item} value={item}>{t(periodCopy[item])}</option>)}
-            </select>
-          </label>
-          <Button variant="outline" size="sm" disabled={busy} onClick={firstPage}>{t('refreshUsage')}</Button>
-        </div>
-      </div>
+      <MuseAccountUsageToolbar t={t} title={title} periods={periods} period={query.period}
+        busy={busy} setQuery={setQuery} onRefresh={firstPage} />
       {result === undefined
         ? <>
           <p className={css.note}>{t('relayUsageScope')}</p>

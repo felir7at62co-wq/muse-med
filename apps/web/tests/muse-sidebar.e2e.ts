@@ -113,7 +113,7 @@ it('keeps the Muse sheet flush through sidebar toggles and narrow drawer dismiss
             expect(visible).toBeLessThan(draggedWidth)
             expect(await rows()).toEqual(expanded)
           } finally {
-            try { await track.evaluate(animation => animation.finish()) }
+            try { await track.evaluate((animation) => { animation.finish() }) }
             finally { await track.dispose() }
           }
         } finally {

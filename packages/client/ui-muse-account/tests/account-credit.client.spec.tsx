@@ -114,8 +114,8 @@ function transport() {
       return () => { events.delete(name) }
     },
   })
-  const session = (running = false) => events.get('api-session/status')!('session', running)
-  const changed = () => events.get('muse-account/session-changed')!()
+  const session = (running = false): void => { events.get('api-session/status')!('session', running) }
+  const changed = (): void => { events.get('muse-account/session-changed')!() }
   return { ctx, credit, details, detailsResult, changed, session, events }
 }
 
@@ -287,19 +287,21 @@ it('binds both real desktop slots to one source and shows the balance before usa
     expect(container.querySelector('[data-muse-account-balance]')?.textContent).toBe('剩余金额¥80.00')
     const before = countDots(button)
     fake.credit.mockResolvedValue(balance(200))
-    await act(async () => fake.session())
+    await act(async () => { fake.session() })
     expect(countDots(button)).toBeLessThan(before)
     expect(screen.getByText('¥2.00')).toBeDefined()
     fake.credit.mockResolvedValue(balance(0))
-    await act(async () => fake.session())
+    await act(async () => { fake.session() })
     expect(button.getAttribute('aria-description')).toBe(zh.creditEmpty)
     expect(countDots(button)).toBe(0)
     expect(screen.getByText('¥0.00')).toBeDefined()
     fireEvent.click(button)
     expect(screen.getByRole('button', { name: zh.space })).toBe(button)
-    await act(async () => fake.detailsResult.resolve({
-      ok: false, error: { code: 'muse-account/invalid-credentials', message: 'private credential detail' },
-    }))
+    await act(async () => {
+      fake.detailsResult.resolve({
+        ok: false, error: { code: 'muse-account/invalid-credentials', message: 'private credential detail' },
+      })
+    })
     expect(container.querySelector('[data-muse-account-balance]')).toBeNull()
     expect(button.getAttribute('aria-description')).toBe(zh.creditSignedOut)
     expect(container.textContent).not.toContain('private credential detail')

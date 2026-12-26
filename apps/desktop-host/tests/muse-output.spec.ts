@@ -14,7 +14,7 @@ function fixture(format: 'text' | 'json' | 'jsonl') {
   const out = sink()
   const err = sink()
   const output = createMuseOutput(format, out.stream, err.stream)
-  const lines = (): unknown[] => out.read().trimEnd().split('\n').map(line => JSON.parse(line))
+  const lines = (): unknown[] => out.read().trimEnd().split('\n').map((line): unknown => JSON.parse(line))
   return { ...output, stdout: out.read, stderr: err.read, lines }
 }
 
@@ -22,15 +22,15 @@ const session = { sessionId: 'sample', preset: 'muse', provider: 'mock', model: 
 const done = { type: 'final', sessionId: session.sessionId, text: '结果\n第二行', reason: { kind: 'completed' } }
 const problem = { code: 'MUSE_CLI_INPUT_REQUIRED', message: '请在 Muse 确认操作。' }
 
-function progress({ onEvent }: MuseOutput): void {
-  onEvent({ type: 'session', ...session, cwd: '/作品', owner: 'private' })
-  onEvent({ type: 'status', phase: 'step_start', turn: 1, step: 1, details: 'private' })
-  onEvent({ type: 'thinking', text: 'private' })
-  onEvent({ type: 'text', text: '已读取', reasoning: 'private' })
-  onEvent({ type: 'tool_call', callId: 'A', tool: 'read', input: { path: 'private' } })
-  onEvent({ type: 'tool_call', callId: 'B', tool: 'save', arguments: 'private' })
-  onEvent({ type: 'tool_result', callId: 'B', status: 'error', result: 'private', error: { message: 'private' } })
-  onEvent({ type: 'tool_result', callId: 'A', status: 'completed', result: 'private' })
+function progress(output: MuseOutput): void {
+  output.onEvent({ type: 'session', ...session, cwd: '/作品', owner: 'private' })
+  output.onEvent({ type: 'status', phase: 'step_start', turn: 1, step: 1, details: 'private' })
+  output.onEvent({ type: 'thinking', text: 'private' })
+  output.onEvent({ type: 'text', text: '已读取', reasoning: 'private' })
+  output.onEvent({ type: 'tool_call', callId: 'A', tool: 'read', input: { path: 'private' } })
+  output.onEvent({ type: 'tool_call', callId: 'B', tool: 'save', arguments: 'private' })
+  output.onEvent({ type: 'tool_result', callId: 'B', status: 'error', result: 'private', error: { message: 'private' } })
+  output.onEvent({ type: 'tool_result', callId: 'A', status: 'completed', result: 'private' })
 }
 
 const tools = [{ name: 'read', status: 'completed' }, { name: 'save', status: 'error' }]
@@ -145,7 +145,9 @@ describe('Muse script output', () => {
     output.onEvent({ type: 'session', ...session })
     output.onEvent(event)
     expect(output.finish(status)).toBe(status || 1)
-    expect(output.lines()).toEqual([expect.objectContaining({ ok: false, text: '', error: expect.any(Object) })])
+    const lines = output.lines()
+    expect(lines).toEqual([expect.objectContaining({ ok: false, text: '' })])
+    expect(lines[0]).toHaveProperty('error', expect.any(Object))
     expect(output.stdout()).not.toContain('private')
   })
 })

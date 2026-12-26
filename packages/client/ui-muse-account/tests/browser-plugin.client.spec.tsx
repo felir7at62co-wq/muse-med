@@ -141,9 +141,9 @@ describe('MUSE account browser plugin', () => {
       await mountMuseAccountSettings(b.ctx, REMOTE)
       expect(b.slots.entries('settings.launcher')).toHaveLength(1)
       const entry = b.slots.entries('settings.launcher')[0]?.inject?.()
-      expect(entry).toMatchObject({ feedbackUrl, hooks: { accountCredit: {
-        subscribe: expect.any(Function), getSnapshot: expect.any(Function),
-      } } })
+      expect(entry).toMatchObject({ feedbackUrl })
+      expect(entry).toHaveProperty('hooks.accountCredit.subscribe', expect.any(Function))
+      expect(entry).toHaveProperty('hooks.accountCredit.getSnapshot', expect.any(Function))
       expect(b.slots.entries('settings.onboarding')[0]?.options).toMatchObject({ id: 'muse-account', order: -50 })
       await b.ctx.fiber.dispose()
     },

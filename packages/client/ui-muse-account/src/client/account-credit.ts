@@ -176,7 +176,7 @@ export function createAccountCredit(ctx: Context): AccountCreditBinding {
       if (!stopped) changed()
     })
     ctx.effect(() => {
-      const online = (): void => refresh()
+      const online = (): void => { refresh() }
       window.addEventListener('offline', offline)
       window.addEventListener('online', online)
       document.addEventListener('visibilitychange', visibility)

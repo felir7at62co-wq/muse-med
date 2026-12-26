@@ -166,10 +166,11 @@ it('reports missing session services and tools while keeping local login observa
   const marker = fileURLToPath(import.meta.url)
   const found = await inspectMuse(ctx, { ...request, kind: 'doctor', sessionFile: marker })
   expect(found).toMatchObject({ ok: false, data: {
-    preset: 'read', missingServices: expect.arrayContaining(['sessionController', 'workspaceRegistry']),
+    preset: 'read',
     missingTools: ['write', 'skill'], account: 'present', dialogue: 'account', tools: 1, policySupported: false,
     skills: { status: 'complete', count: 0, companyCatalog: 'unchecked' },
   } })
+  expect(found.data).toHaveProperty('missingServices', expect.arrayContaining(['sessionController', 'workspaceRegistry']))
   expect(JSON.stringify(found)).not.toContain(marker)
   await ctx.plugin(Approval, { policy: 'ask' })
   await ctx.plugin(SandboxPolicy, { mode: 'read-only', workspaceRoot: request.cwd })
@@ -185,9 +186,8 @@ it('checks native persistence and inbox projection services needed for cold resu
   const ctx = await profile()
   const isolated = ctx.isolate('sessions').isolate('sessionProjections')
   const result = await inspectMuse(isolated, { ...request, kind: 'doctor' })
-  expect(result).toMatchObject({ ok: false, data: {
-    missingServices: expect.arrayContaining(['sessions', 'sessionProjections', 'sessionPersistence']),
-  } })
+  expect(result.ok).toBe(false)
+  expect(result.data).toHaveProperty('missingServices', expect.arrayContaining(['sessions', 'sessionProjections', 'sessionPersistence']))
 })
 
 it('composes profile, home and Muse overlays in order and emits only literal IDs and enablement', async () => {
