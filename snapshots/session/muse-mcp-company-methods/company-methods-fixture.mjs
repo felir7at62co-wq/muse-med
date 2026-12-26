@@ -111,7 +111,10 @@ export async function apply(ctx) {
       let body = ''
       for await (const part of req) body += part
       const input = body ? JSON.parse(body) : undefined
-      const answer = await handle({ method: req.method, headers: req.headers, body })
+      const prepared = await handle({ method: req.method, headers: req.headers, body })
+      const answer = prepared.beforeReply?.() ?? prepared
+      // Finish this response before changing membership or the grant for the next request.
+      res.writeHead(answer.status, answer.headers).end(answer.body)
       if (input?.method === 'tools/list') {
         lists++
         const tools = JSON.parse(answer.body).result.tools
@@ -120,7 +123,7 @@ export async function apply(ctx) {
       }
       if (input?.method === 'tools/call') {
         const result = JSON.parse(answer.body)
-        calls.push({ status: answer.status, result })
+        calls.push({ status: answer.status, result, beforeReply: prepared.beforeReply })
         if (calls.length === 1) {
           assert.equal(input.params.name, 'company_knowledge_search')
           assert.deepEqual(input.params.arguments, { skills: true })
@@ -153,6 +156,11 @@ export async function apply(ctx) {
             assert.ok(!JSON.stringify(result).includes(methodBody))
             access.revokeCredential(grant.access)
             assert.equal(access.verify(grant.access, accounts), null)
+            // Simulate a delayed write of the successful read without making another request.
+            const blocked = calls[1].beforeReply()
+            assert.equal(blocked.status, 401)
+            assert.equal(JSON.parse(blocked.body).code, 'unauthorized')
+            assert.ok(!blocked.body.includes(methodBody.trim()))
           } else {
             assert.equal(calls.length, 4)
             assert.equal(answer.status, 401)
@@ -161,8 +169,6 @@ export async function apply(ctx) {
           }
         }
       }
-      const final = answer.beforeReply?.() ?? answer
-      res.writeHead(final.status, final.headers).end(final.body)
     })()
     pending.add(work)
     void work.catch(error => { requestFailure ??= error; res.destroy(error) }).finally(() => pending.delete(work))

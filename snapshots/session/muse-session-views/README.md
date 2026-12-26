@@ -2,7 +2,9 @@
 
 English | [中文](README.zh.md)
 
-This keyless artifact-consumer scene verifies ordinary Session cards through the real Deep View plugin, native tool discovery and authenticated HTTP reply route. It requires the unpacked package that the community build pipeline produces: `pnpm run test:snapshot:built` prepares it under `.artifacts/snapshot-deep-view/package`, and `MUSE_MAIN_DEEP_VIEW_PACKAGE` names another unpacked package instead. The Headless harness installs that package in its isolated profile; the native Loader checks its manifest and Host compatibility. An absent artifact is a prerequisite failure, not a skipped scene. Retained third-party source and compatibility exemptions are never changed by this test.
+This keyless replay checks that the desktop keeps `ask_user_question` resident and leaves `show_view` out of both the resident tools and search exclusions. Only the isolated Headless profile adds `show_view` to both lists to replay the recorded cards through the packaged Deep View plugin and its authenticated HTTP reply route.
+
+The replay requires the unpacked package from the community build pipeline. `pnpm run test:snapshot:built` prepares it under `.artifacts/snapshot-deep-view/package`. Set `MUSE_MAIN_DEEP_VIEW_PACKAGE` to use another unpacked package. The Headless harness installs the package in its isolated profile. The native Loader checks its manifest and Host compatibility. A missing artifact fails the replay. The test leaves third-party source and compatibility exemptions unchanged.
 
 Build the Host and the reviewed plugin, then unpack its archive before replay. Run these commands from the repository root:
 

@@ -1,4 +1,4 @@
-/** Native Session views use the real authenticated HTTP reply route. */
+/** Replay archived Session cards through the packaged Deep View plugin and its authenticated HTTP route. */
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -15,7 +15,7 @@ const { loadOverlayPatches } = await importSnapshotModule(new URL('../../../pack
 const Discovery = await importSnapshotModule(new URL('../../../packages/core/tool-discovery/src/index.ts', import.meta.url),
   new URL('../../../packages/core/tool-discovery/lib/index.js', import.meta.url))
 
-/** Loader identity for ordinary Session card acceptance. */
+/** Loader identity for the archived Session card replay. */
 export const name = 'snapshot-muse-session-views'
 /** Real transport and Session services composed by this scenario's shipped-profile patch. */
 export const inject = ['connection', 'webServer', 'agents', 'sessions', 'tools']
@@ -23,18 +23,23 @@ export const inject = ['connection', 'webServer', 'agents', 'sessions', 'tools']
 /**
  * Answer the pending view through the owner HTTP transport before the next turn.
  * @param {import('@deepseek-ai/cordis').Context} ctx - Isolated Headless Loader context.
- * @returns {Promise<void>} Completion after production tool residency is active.
+ * @returns {Promise<void>} Completion after the replay registers its tool discovery settings and listeners.
  */
 export async function apply(ctx) {
   const row = loadOverlayPatches('native-view-residency', fileURLToPath(new URL(
     '../../../apps/desktop-host/config/desktop.cordis.patch.yml', import.meta.url,
   ))).flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'tool-discovery')
   assert.ok(row)
-  assert.ok(row.config.alwaysLoad.includes('show_view'))
+  assert.ok(!row.config.alwaysLoad.includes('show_view'))
   assert.ok(row.config.alwaysLoad.includes('ask_user_question'))
-  assert.ok(row.config.excludeFromSearch.includes('show_view'))
+  assert.ok(!row.config.excludeFromSearch.includes('show_view'))
   assert.ok(row.config.excludeFromSearch.includes('ask_user_question'))
-  await ctx.plugin(Discovery, Discovery.Config(row.config))
+  // Only this isolated profile exposes the archived tool on the recording's first request.
+  await ctx.plugin(Discovery, Discovery.Config({
+    ...row.config,
+    alwaysLoad: [...row.config.alwaysLoad, 'show_view'],
+    excludeFromSearch: [...row.config.excludeFromSearch, 'show_view'],
+  }))
   let replied = false, observed = false, replyRequests = 0, unauthenticatedRejected = false
   const selection = '先优化反馈工具'
   ctx.on('llm/stream', async function* (options, next) {

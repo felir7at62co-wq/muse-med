@@ -3,5 +3,5 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write snapshots/session/muse-session-views/README.md
 /packaged-session-views:
-  en: bca91de2989d87b3
-  zh: 66641420ac57c686
+  en: 7d838f9f734e2c2e
+  zh: 49939dd64e62ad11
