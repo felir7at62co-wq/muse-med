@@ -177,6 +177,33 @@ describe('SidebarRoot shell', () => {
     expect(shell.selectPanel.mock.calls).toEqual([['schedules'], ['skill-mcp']])
   })
 
+  it('keeps the full Muse navigation and footer in place under the closing work surface', () => {
+    vi.useFakeTimers()
+    document.documentElement.dataset.muse = ''
+    document.documentElement.dataset.platform = 'darwin'
+    const shell = mountShell({ panels: [
+      { id: 'skill-mcp' as SidebarPanelMetadata['id'], order: 1, label: 'Skill / MCP' },
+      { id: 'schedules' as SidebarPanelMetadata['id'], order: 2, label: 'Automation' },
+    ] })
+    const region = screen.getByTestId('region').parentElement!
+    const root = region.closest<HTMLElement>(`.${css.root}`)!
+    const integrations = screen.getByRole('button', { name: 'Skill / MCP' })
+    const footer = screen.getByTestId('settings-seat').parentElement!
+    shell.rerender({ width: 364 })
+    shell.rerender({ collapsed: true, width: 0 })
+    for (const elapsed of [0, 151, 160, 200]) {
+      act(() => { vi.advanceTimersByTime(elapsed) })
+      expect(root.style.getPropertyValue('--dsh-sidebar-expanded-width')).toBe('364px')
+      expect(root.classList).not.toContain(css.fading)
+      expect(shell.regionOwner().wide).toBe(true)
+      expect(shell.settingsOwner().wide).toBe(true)
+      expect(footer.contains(integrations)).toBe(true)
+    }
+    shell.rerender({ collapsed: false, width: 364 })
+    expect(region.classList).not.toContain(css.wideIn)
+    expect(footer.contains(integrations)).toBe(true)
+  })
+
   it('puts navigation and workspaces in one viewport without scrolling primary controls or the footer', () => {
     mountShell({ panels: [{ id: 'notes' as SidebarPanelMetadata['id'], order: 1, label: 'Notes' }] })
     const viewport = document.querySelector('[data-sidebar-scrollport]')!

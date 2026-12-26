@@ -167,7 +167,8 @@ export function AppFrame({
     }
   }, [actions])
 
-  const narrow = viewport < sidebarGeometry().narrow
+  const geometry = sidebarGeometry()
+  const narrow = viewport < geometry.narrow
   const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
   const drawer = viewport < SIDEBAR_DRAWER_BREAKPOINT && !windowsTitlebar
   const centeredSidebar = foldedLandscape && viewport >= SIDEBAR_DRAWER_BREAKPOINT
@@ -178,9 +179,8 @@ export function AppFrame({
   if (sidebarTransition.drawer !== drawer || sidebarTransition.collapsed !== sidebarCollapsed) {
     setSidebarTransition({ drawer, collapsed: sidebarCollapsed, instant: drawer && sidebarCollapsed && sidebarTransition.collapsed })
   }
-  const sidebarPreference = sidebarCollapsed
-    ? 0
-    : layoutInfo.sidebar === 0 ? sidebarGeometry().initial : layoutInfo.sidebar
+  const expandedWidth = layoutInfo.sidebar || (geometry.rememberWidth && layoutInfo.sidebarBeforeClose) || geometry.initial
+  const sidebarPreference = sidebarCollapsed ? 0 : expandedWidth
   const rightbarPreference = layoutInfo.rightbar ?? viewport * RIGHTBAR_DEFAULT_RATIO
   // Native desktop hides a closed sidebar unless its navigation shell retains the rail.
   // A navigation shell that draws its own column hides it on every platform.
@@ -271,7 +271,7 @@ export function AppFrame({
   // the discrete decisions (track present, collapse state) and the drag base.
   const rightbarMax = cols.rightbar === 0 ? 0 : clampWidth(rightbarPreference, RIGHTBAR_MIN, viewport * RIGHTBAR_MAX_RATIO)
   const sidebarWidth = drawer
-    ? Math.min(layoutInfo.sidebar || sidebarGeometry().initial, Math.max(0, viewport - 48))
+    ? Math.min(expandedWidth, Math.max(0, viewport - 48))
     : cols.sidebar
   const sidebar = useMemo(() => renderSlot('sidebar', {
     collapsed: sidebarCollapsed,
@@ -296,6 +296,7 @@ export function AppFrame({
       style={{
         ...(windowsTitlebar
           ? { '--dsh-windows-sidebar-width': `${cols.sidebar}px` } : {}),
+        ...(drawer && muse ? { '--dsh-muse-drawer-width': `${sidebarWidth}px` } : {}),
         gridTemplateColumns:
           `${cols.sidebar}px minmax(${cols.rightbar === 0 ? 0 : CENTER_MIN}px, 1fr) minmax(0px, ${rightbarMax}px)`,
       }}

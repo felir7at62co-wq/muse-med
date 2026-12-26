@@ -63,11 +63,11 @@ export function computeColumns(
   return { sidebar: s, center: Math.max(0, viewport - s - r), rightbar: r }
 }
 
-const nativeSidebar = { min: SIDEBAR_MIN, initial: SIDEBAR_DEFAULT, narrow: SIDEBAR_AUTO_COLLAPSE }
-const museSidebar = { min: 220, initial: 244, narrow: 820 }
+const nativeSidebar = { min: SIDEBAR_MIN, initial: SIDEBAR_DEFAULT, narrow: SIDEBAR_AUTO_COLLAPSE, rememberWidth: false }
+const museSidebar = { min: 220, initial: 244, narrow: 820, rememberWidth: true }
 
 /** Read the active shell at layout time, including after brand plugin replacement.
- * @returns Minimum, initial and responsive widths in CSS pixels.
+ * @returns Minimum, initial and responsive widths in CSS pixels and the reopen policy.
  */
 export function sidebarGeometry(): Readonly<typeof nativeSidebar> {
   return typeof document !== 'undefined' && document.documentElement.hasAttribute('data-muse')

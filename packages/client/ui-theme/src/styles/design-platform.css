@@ -580,13 +580,21 @@ html[data-muse] body {
   --dsw-static-neutral-bluish-900: #1f1f1f;
   --dsw-static-neutral-bluish-90: #f2f2f2;
   --dsw-static-neutral-bluish-950: #151515;
-  /* Two translucent washes leave a white highlight between the angled reflections. */
+  /* Only the composer carries a reflection. The navigation sits on a uniform tint. */
   --dsw-alias-muse-glass:
     linear-gradient(155deg, #ffffffa6 4%, #e5e5e534 38%, #ffffff96 60%, #d9d9d93d 91%, #ffffffb3),
     linear-gradient(173deg, #f7f7f73d, #ffffff33 45%, #efefef42);
-  --dsw-alias-muse-rail:
-    linear-gradient(148deg, #ffffffbc, #ffffff44 11%, #dfdfdf43 27%, #ffffffb3 46%, #f8f8f833 58%, #dedede3d 79%, #ffffffbf 99%),
-    linear-gradient(72deg, #ececec2e, #ffffff33 37%, #e8e8e839 75%, #ffffff30);
+  --dsw-alias-muse-rail: color-mix(in srgb, #fff 27%, #eaeaea);
+  --dsw-alias-muse-rail-edge: inset 1px 0 rgb(255 255 255 / 50%);
+  --dsw-alias-muse-rail-label: #303030;
+  --dsw-alias-muse-rail-meta: #383838;
+  --dsw-alias-muse-rail-meta-active: #2b2b2b;
+  --dsw-alias-muse-sheet-shadow: 0 0 0 1px rgb(0 0 0 / 5.8%),
+    -1px 1px 4px rgb(0 0 0 / 4.7%), -5px 4px 18px rgb(0 0 0 / 4.5%);
+  --dsw-alias-muse-opener: rgb(255 255 255 / 79%);
+  --dsw-alias-muse-opener-hover: #f4f4f4;
+  --dsw-alias-muse-opener-shadow: inset 0 0 0 1px #00000018, 0 1px 3px #00000009;
+  --dsw-alias-muse-opener-frost: blur(14px);
   --dsw-alias-muse-edge: #dcdcdc;
   --dsw-alias-muse-paper: #eee;
   --dsw-alias-muse-ink: #222;
@@ -607,7 +615,15 @@ html[data-muse] body[data-ds-dark-theme] {
   --dsw-static-blue-400: #ebebeb;
   --dsw-static-blue-500: #dadada;
   --dsw-alias-muse-glass: linear-gradient(155deg, #303030ee, #232323dd, #383838ee);
-  --dsw-alias-muse-rail: var(--dsw-alias-muse-glass);
+  --dsw-alias-muse-rail: #242424;
+  --dsw-alias-muse-rail-edge: inset 1px 0 rgb(255 255 255 / 8%);
+  --dsw-alias-muse-rail-label: #dedede;
+  --dsw-alias-muse-rail-meta: #c8c8c8;
+  --dsw-alias-muse-rail-meta-active: #eee;
+  --dsw-alias-muse-sheet-shadow: 0 0 0 1px #ffffff12, -5px 4px 18px #00000026;
+  --dsw-alias-muse-opener: rgb(36 36 36 / 79%);
+  --dsw-alias-muse-opener-hover: #343434;
+  --dsw-alias-muse-opener-shadow: inset 0 0 0 1px #ffffff24, 0 1px 3px #00000018;
   --dsw-alias-muse-edge: #494949;
   --dsw-alias-muse-seam: #353535;
   --dsw-alias-muse-inset: inset 0 1px 2px #ffffff14;
@@ -618,11 +634,29 @@ html[data-muse] body[data-ds-dark-theme] {
   --dsw-specific-sidebar-fill: var(--dsw-alias-bg-base);
 }
 
+/* The desktop compositor already blurs the view behind the window. */
+html[data-muse]:where([data-platform='darwin']) body {
+  --dsw-alias-muse-rail: rgb(255 255 255 / 19%);
+}
+
+html[data-muse]:where([data-platform='darwin']) body[data-ds-dark-theme] {
+  --dsw-alias-muse-rail: rgb(18 18 18 / 32%);
+}
+
 @media (prefers-reduced-transparency: reduce), (forced-colors: active) {
   html[data-muse] body, html[data-muse] body[data-ds-dark-theme] {
     --dsw-alias-muse-inset: none;
     --dsw-alias-muse-glass: var(--dsw-alias-bg-base);
-    --dsw-alias-muse-rail: var(--dsw-alias-bg-base);
+    --dsw-alias-muse-rail: var(--dsw-static-neutral-bluish-75);
+    --dsw-alias-muse-rail-edge: none;
+    --dsw-alias-muse-sheet-shadow: none;
+    --dsw-alias-muse-opener: var(--dsw-alias-bg-base);
+    --dsw-alias-muse-opener-frost: none;
+    --dsw-alias-muse-opener-shadow: none;
     --dsw-alias-muse-frost: none;
+  }
+
+  html[data-muse] body[data-ds-dark-theme] {
+    --dsw-alias-muse-rail: #242424;
   }
 }

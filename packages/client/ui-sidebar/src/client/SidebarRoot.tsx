@@ -1,11 +1,8 @@
 /**
  * Sidebar shell: column geometry and global panel navigation.
- * Collapse is a slide plus crossfade:
- * the browsing region keeps its expanded width while the sliding column
- * clips it; controls follow the column edge throughout the transition.
- * Wide labels fade before the region switches to its compact presentation.
- * The compact controls enter with a short, visible slide; the bottom-pinned
- * settings control only fades. The workspace/session browsing region between
+ * A compact rail crossfades labels and controls as its column contracts.
+ * When the Muse work surface covers the whole sidebar, the column clips
+ * the expanded content in place. The workspace/session browsing region between
  * global panel rows and the foot is the `sidebar.workspaces` registrant's,
  * and the foot holds `sidebar.settings` plus `sidebar.footer.action`; the shell
  * hands them the wide flag (plus an expand request callback for the browser).
@@ -177,7 +174,11 @@ export function SidebarRoot({
   const registeredPanels = usePanels(snapshot => snapshot)
   // Keep library commands and Skill settings registered without extra Muse navigation rows.
   const muse = document.documentElement.hasAttribute('data-muse')
-  const integrations = muse && (!collapsed || drawer) ? registeredPanels.find(({ id }) => id === 'skill-mcp') : undefined
+  const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
+  // A fully covered column has no compact controls to reveal. Keep its slots
+  // mounted at the last expanded width, even if a second toggle reverses the slide.
+  const keepWide = drawer || (muse && width === 0 && !windowsTitlebar)
+  const integrations = muse && (!collapsed || keepWide) ? registeredPanels.find(({ id }) => id === 'skill-mcp') : undefined
   const panels = muse
     ? registeredPanels.filter(({ id }) => id !== 'character-library' && id !== 'muse-market' && id !== integrations?.id)
     : registeredPanels
@@ -191,15 +192,13 @@ export function SidebarRoot({
   const canStartSession = useRemoteAccess('session/create')
   const toggleLabel = collapsed ? t('toggle.open') : t('toggle.collapse')
   const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-  // A drawer retains its content; desktop controls follow the live column edge.
   const [settled, setSettled] = useState(collapsed)
   useEffect(() => {
-    if (drawer || !collapsed || reducedMotion) { setSettled(collapsed); return }
+    if (keepWide || !collapsed || reducedMotion) { setSettled(collapsed); return }
     const timer = window.setTimeout(() => { setSettled(true) }, COLLAPSE_SETTLE_MS)
     return () => { window.clearTimeout(timer) }
-  }, [collapsed, drawer, reducedMotion])
-  const windowsTitlebar = document.documentElement.hasAttribute('data-windows-titlebar')
-  const wide = drawer || (windowsTitlebar || reducedMotion ? !collapsed : !collapsed || !settled)
+  }, [collapsed, keepWide, reducedMotion])
+  const wide = keepWide || (windowsTitlebar || reducedMotion ? !collapsed : !collapsed || !settled)
   const [scrollHandoff] = useState(createScrollHandoff)
   const sectionHookContext = useMemo<SidebarSectionHookContext>(
     () => ({ useSectionScroller: scrollHandoff.useSectionScroller }), [scrollHandoff],
@@ -222,6 +221,7 @@ export function SidebarRoot({
   if (drawer || !collapsed) animateRail.current = !collapsed
   const everCollapsed = useRef(collapsed)
   if (collapsed) everCollapsed.current = true
+  const entering = !muse && !collapsed && everCollapsed.current
 
   // Scrollbars in the column follow the pointer (.quietBars rebinds them
   // away): drawn while it is inside, and for SCROLLBAR_LINGER_MS after it
@@ -361,7 +361,7 @@ export function SidebarRoot({
         element.style.setProperty('--dsh-sidebar-expanded-width', `${lastWideWidth.current - border}px`)
       }}
       data-desktop-rail={desktopRail || undefined}
-      data-sidebar-opening={!collapsed && everCollapsed.current || undefined}
+      data-sidebar-opening={entering || undefined}
       onFocusCapture={(event) => { sidebarFocus.current = event.target }}
       role={drawer ? 'dialog' : undefined}
       data-shortcut-modal={drawer ? 'sidebar' : undefined}
@@ -370,7 +370,7 @@ export function SidebarRoot({
       tabIndex={drawer ? -1 : undefined}
       className={clsx(
         css.root, !wide && css.collapsed, !wide && animateRail.current && css.railIn,
-        !drawer && collapsed && wide && css.fading, !pointerInside && css.quietBars,
+        !keepWide && collapsed && wide && css.fading, !pointerInside && css.quietBars,
       )}
       style={wide ? {
         '--dsh-sidebar-expanded-width': `${lastWideWidth.current}px`,
@@ -484,7 +484,7 @@ export function SidebarRoot({
               )}
             </nav>
           )}
-          <div className={clsx(css.regionArea, !collapsed && everCollapsed.current && css.wideIn)}>
+          <div className={clsx(css.regionArea, entering && css.wideIn)}>
             {hasWorkspaceEntries && newSessionControl}
             {hasWorkspaceEntries && canStartSession && renderSlot('sidebar.workspaces.entry', { wide })}
             {renderSlot('sidebar.workspaces', {

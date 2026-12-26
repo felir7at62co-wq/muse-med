@@ -1286,7 +1286,9 @@ describe('desktop main startup', () => {
     const window = harness.windows[0]!
     expect(window.urls).toEqual(['dsh-app://app/'])
     if (platform === 'darwin') {
-      expect(window.options).toMatchObject({ titleBarStyle: 'hiddenInset', vibrancy: 'sidebar', backgroundColor: '#00000000' })
+      expect(window.options).toMatchObject({
+        titleBarStyle: 'hiddenInset', vibrancy: 'popover', visualEffectState: 'active', backgroundColor: '#00000000',
+      })
     } else if (platform === 'win32') {
       expect(window.options).toMatchObject({ titleBarStyle: 'hidden', titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT } })
       expect(window.options).not.toHaveProperty('vibrancy')
@@ -1328,7 +1330,7 @@ describe('desktop main startup', () => {
       window.show.mockImplementation(() => {
         expect(harness.nativeTheme.themeSource).toBe(source)
         if (platform === 'win32') expect(window.setBackgroundColor).toHaveBeenLastCalledWith(color)
-        else expect(window.options).toMatchObject({ backgroundColor: '#00000000', vibrancy: 'sidebar' })
+        else expect(window.options).toMatchObject({ backgroundColor: '#00000000', vibrancy: 'popover' })
       })
       host.ready.resolve()
       await Promise.resolve(invoke(DESKTOP_IPC.boot))
@@ -1424,7 +1426,7 @@ describe('desktop main startup', () => {
     // Restoring re-requests the material and returns to the transparent base.
     window.minimized = false
     window.emit('restore')
-    expect(window.setVibrancy).toHaveBeenLastCalledWith('sidebar')
+    expect(window.setVibrancy).toHaveBeenLastCalledWith('popover')
     expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#00000000')
     // Hiding under the dark palette picks the dark opaque fill.
     harness.nativeTheme.shouldUseDarkColors = true
@@ -1434,6 +1436,7 @@ describe('desktop main startup', () => {
     expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#1b1b1c')
     window.visible = true
     window.emit('show')
+    expect(window.setVibrancy).toHaveBeenLastCalledWith('popover')
     expect(window.setBackgroundColor).toHaveBeenLastCalledWith('#00000000')
     // A destroyed window ends the backdrop updates.
     const applied = window.setVibrancy.mock.calls.length

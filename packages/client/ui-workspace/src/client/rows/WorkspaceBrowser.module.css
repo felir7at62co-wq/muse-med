@@ -668,7 +668,7 @@
 .searchEntry > span[aria-hidden] {
   margin-left: auto;
   font-size: 11px;
-  color: var(--dsw-alias-muse-muted);
+  color: var(--dsw-alias-muse-rail-meta);
 }
 
 @media (hover: hover) {
@@ -678,6 +678,7 @@
 :global([data-muse]) .sectionLabel:not(.sectionLabelHidden) {
   left: 0;
   margin-right: auto;
+  color: var(--dsw-alias-muse-rail-meta);
   font-size: 12px;
   font-weight: 500;
 }

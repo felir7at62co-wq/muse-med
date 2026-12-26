@@ -353,6 +353,9 @@ function platformLoginUrl(authorizeUrl: string): string {
 
 function createWindow(preload: string, show = false, primary = false): BrowserWindow {
   const studioOrigin = primary ? standaloneStudioOrigin(process.env.MUSE_LOCALMINIDRAMA_URL) : undefined
+  // The workspace exposes the native blur through its sidebar. Reuse the same
+  // material when macOS reattaches the backdrop after a hide or minimize.
+  const vibrancy = 'popover' as const
   const window = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -367,12 +370,12 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
       titleBarOverlay: { height: WINDOWS_TITLEBAR_HEIGHT, color: chromeFallbackFill(),
         symbolColor: nativeTheme.shouldUseDarkColors ? '#f9fafb' : '#0f1115' },
     } : {}),
-    // hiddenInset places traffic lights inside the sidebar; sidebar vibrancy
-    // needs a transparent window background to show through the page.
+    // hiddenInset places traffic lights inside the sidebar. A transparent
+    // window background lets the material show through the page.
     ...(process.platform === 'darwin' ? {
       titleBarStyle: 'hiddenInset' as const,
       trafficLightPosition: { x: 16, y: 18 },
-      vibrancy: 'sidebar' as const,
+      vibrancy,
       // 'active' keeps the vibrancy material stable when the window blurs;
       // 'followWindow' washes the sidebar out behind an unfocused window.
       visualEffectState: 'active' as const,
@@ -417,15 +420,14 @@ function createWindow(preload: string, show = false, primary = false): BrowserWi
     // (electron/electron#25368), so a transparent window shows the desktop
     // through the sidebar until then. Paint an opaque base while minimized or
     // hidden so the deminiaturize animation and the reattachment gap show a
-    // solid fill; restoring flips back, and the null -> 'sidebar' transition
-    // forces the material to reattach.
+    // solid fill. Restoring the material from null forces it to reattach.
     const applyBackdrop = (): void => {
       if (window.isDestroyed()) return
       if (window.isMinimized() || !window.isVisible()) {
         window.setVibrancy(null)
         window.setBackgroundColor(chromeFallbackFill())
       } else {
-        window.setVibrancy('sidebar')
+        window.setVibrancy(vibrancy)
         window.setBackgroundColor('#00000000')
       }
     }

@@ -522,7 +522,7 @@
 :global([data-muse]) .sessionRow {
   min-height: 29px;
   height: 29px;
-  color: var(--dsw-alias-label-secondary);
+  color: var(--dsw-alias-muse-rail-label);
 }
 :global([data-muse]) .sessionRow.selected {
   background-color: var(--dsw-alias-muse-selected);
@@ -534,19 +534,20 @@
 @media (hover: hover) {
   :global([data-muse]:has([data-muse-poetry])) .sessionRow[data-blank-session].selected:not(:hover) {
     background-color: transparent;
-    color: var(--dsw-alias-label-secondary);
+    color: var(--dsw-alias-muse-rail-label);
     font-weight: 400;
   }
 }
 @media (hover: none) {
   :global([data-muse]:has([data-muse-poetry])) .sessionRow[data-blank-session].selected {
     background-color: transparent;
-    color: var(--dsw-alias-label-secondary);
+    color: var(--dsw-alias-muse-rail-label);
     font-weight: 400;
   }
 }
 :global([data-muse]) .sessionRow .title { font-size: 12px; }
-:global([data-muse]) .sessionRow .time { font-size: 11px; font-weight: 400; color: var(--dsw-alias-muse-muted); }
+:global([data-muse]) .sessionRow .time { font-size: 11px; font-weight: 400; color: var(--dsw-alias-muse-rail-meta); }
+:global([data-muse]) .sessionRow.selected .time { color: var(--dsw-alias-muse-rail-meta-active); }
 
 @media (pointer: coarse) {
   :global([data-muse]) .projectRow,

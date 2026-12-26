@@ -26,12 +26,41 @@ describe('createLayoutStore', () => {
     }
   })
 
+  it('restores the Muse drag width across reversals without changing a new window or the standard shell', () => {
+    document.documentElement.setAttribute('data-muse', '')
+    try {
+      const { store, actions } = createLayoutStore().create()
+      for (const width of [220, 364, 420]) {
+        actions.setSidebar(width)
+        actions.toggleSidebar()
+        expect(store.getSnapshot().layoutInfo.sidebar).toBe(0)
+        actions.toggleSidebar()
+        expect(store.getSnapshot().layoutInfo.sidebar).toBe(width)
+      }
+      actions.toggleSidebar()
+      actions.setViewportWidth(520)
+      actions.toggleSidebar()
+      expect(store.getSnapshot().layoutInfo).toMatchObject({ sidebarBeforeClose: 420, narrowExpanded: true })
+      actions.setViewportWidth(1280)
+      actions.toggleSidebar()
+      expect(store.getSnapshot().layoutInfo.sidebar).toBe(420)
+      expect(createLayoutStore().create().store.getSnapshot().layoutInfo.sidebar).toBe(244)
+      actions.toggleSidebar()
+      document.documentElement.removeAttribute('data-muse')
+      actions.toggleSidebar()
+      expect(store.getSnapshot().layoutInfo.sidebar).toBe(280)
+    } finally {
+      document.documentElement.removeAttribute('data-muse')
+    }
+  })
+
   it('starts with the default sidebar and no right panel preference', () => {
     const { store } = createLayoutStore().create()
     expect(store.getSnapshot()).toEqual({
       panelInfo: { activePanelId: null },
       layoutInfo: {
         sidebar: 280,
+        sidebarBeforeClose: null,
         sidebarRailRetained: false,
         sidebarRailHidden: false,
         viewportWidth: 1920,

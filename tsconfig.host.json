@@ -31,6 +31,7 @@
     "apps/web/tests/home-whale.e2e.ts",
 
     "apps/web/tests/sidebar-drawer.e2e.ts",
+    "apps/web/tests/muse-sidebar.e2e.ts",
     "apps/web/tests/creation-recommendations.e2e.ts",
     "apps/web/tests/plugin-recommendations.e2e.ts",
     "apps/web/tests/japanese-plugin-metadata.e2e.ts",

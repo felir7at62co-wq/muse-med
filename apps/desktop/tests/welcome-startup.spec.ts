@@ -262,7 +262,7 @@ it.each([false, true])('opens the Muse workspace after Host startup without show
   expect(state.moveTopWorkspace).toHaveBeenCalledTimes(updated ? 1 : 0)
   expect(state.focusWorkspace).toHaveBeenCalledTimes(updated ? 1 : 0)
   expect(state.windowOptions).toMatchObject({
-    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 }, vibrancy: 'sidebar' } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset', trafficLightPosition: { x: 16, y: 18 }, vibrancy: 'popover' } : {}),
     webPreferences: { contextIsolation: true, sandbox: true },
   })
   activate()

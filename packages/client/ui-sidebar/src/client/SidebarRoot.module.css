@@ -863,15 +863,25 @@
   }
 }
 
+:global([data-muse]) .root {
+  background: transparent;
+}
+
 :global([data-muse]) .root:not(.collapsed) {
-  /* The frame's 6px gap and 1px edge leave 5px to the common 12px row inset. */
-  --dsh-sidebar-inline-padding: 5px;
+  --dsh-sidebar-inline-padding: 12px;
   --dsh-sidebar-row-padding: 11px;
   --dsh-sidebar-label-gap: 10px;
   --dsh-sidebar-paint-inset: 0px;
-  padding-block: 0;
-  background: transparent;
+  /* The frame animates the clip. Every row, including the footer, keeps
+     the last width chosen by the user until the sheet has passed it. */
+  width: var(--dsh-sidebar-expanded-width);
+  transition: none;
+  padding-block: 0 8px;
   font-size: 13px;
+}
+
+:global([data-muse]) .root:not(.collapsed) .topStrip {
+  margin-top: 0;
 }
 
 :global([data-muse]) .root:not(.collapsed) .logoRow {
@@ -920,9 +930,13 @@
 
 :global([data-muse]) .newSessionContent > svg { width: 16px; height: 16px; }
 :global([data-muse]) .root:not(.collapsed) .newSessionShortcut {
-  color: var(--dsw-alias-muse-muted);
+  color: var(--dsw-alias-muse-rail-meta);
   font-size: 11px;
   opacity: 1;
+}
+
+:global([data-muse]:has([data-muse-poetry])) .root:not(.collapsed) .newSessionShortcut {
+  color: var(--dsw-alias-muse-rail-meta-active);
 }
 
 :global([data-muse]) .scrollRegion { margin-top: 1px; }
@@ -949,10 +963,6 @@
 :global([data-muse]) .root:not(.collapsed) .scrollArea {
   grid-template-rows: 1px max-content 2px max-content;
 }
-:global([data-muse]) .root[data-sidebar-opening] .regionArea,
-:global([data-muse]) .fading .regionArea {
-  width: calc(var(--dsh-sidebar-expanded-width) - 2 * var(--dsh-sidebar-inline-padding) - 12px);
-}
 
 /* The slot host uses display: contents. Reserve a real grid column for the
    integration button so the injected full-width account row cannot displace it. */
@@ -974,7 +984,7 @@
   border: 0;
   border-radius: var(--dsw-radius-muse-row);
   background: transparent;
-  color: var(--dsw-alias-muse-muted);
+  color: var(--dsw-alias-muse-rail-meta);
   cursor: pointer;
 }
 

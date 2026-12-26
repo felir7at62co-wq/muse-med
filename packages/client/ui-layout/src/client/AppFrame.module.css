@@ -120,7 +120,7 @@
   --dsh-frame-chrome-top: 0px;
 }
 
-:global([data-platform='darwin']) .frame:not([data-sidebar-drawer]) .sidebarCol {
+:global([data-platform='darwin']:not([data-muse])) .frame:not([data-sidebar-drawer]) .sidebarCol {
   /* A blue wash over the top of the translucent tint, gone by a third of the
      column, and a faint blue-grey-violet rising through the bottom third.
      Every layer stays transparent so vibrancy shows; ui-theme sets each
@@ -141,7 +141,7 @@
    solid grey, so the thin tint and washes read washed-out over it. Replace
    them with a 90%-opaque fill of the same token in both themes. */
 @media (prefers-reduced-transparency: reduce) {
-  :global([data-platform='darwin']) .frame:not([data-sidebar-drawer]) .sidebarCol {
+  :global([data-platform='darwin']:not([data-muse])) .frame:not([data-sidebar-drawer]) .sidebarCol {
     background: color-mix(in srgb, var(--dsw-specific-sidebar-fill) 90%, transparent);
   }
 }
@@ -370,40 +370,92 @@
   pointer-events: auto;
 }
 
-:global([data-muse]) .frame:not([data-sidebar-rail]) .sidebarCol {
-  box-sizing: border-box;
-  margin: 6px;
-  border: 1px solid var(--dsw-alias-muse-edge);
-  border-radius: var(--dsw-radius-muse-panel);
+/* The navigation reveals a continuous backdrop. Only the work surface casts
+   a shadow, so closing the sidebar also removes the last visible seam. */
+:global([data-muse]) .frame {
+  --dsh-muse-sheet-radius: var(--dsw-radius-xl);
+  --dsh-muse-slide: 480ms cubic-bezier(.24, .76, .22, 1);
   background: var(--dsw-alias-muse-rail);
-  box-shadow: var(--dsw-alias-muse-inset);
-  backdrop-filter: var(--dsw-alias-muse-frost);
+  box-shadow: var(--dsw-alias-muse-rail-edge);
 }
 
-:global([data-muse]) .frame[data-sidebar-hidden]:not([data-sidebar-drawer]) .sidebarCol {
-  margin-inline: 0;
-  border-inline: 0;
+:global([data-muse]) .frame .sidebarCol {
+  overflow: clip;
+  border: 0;
+  background: transparent;
 }
 
-:global([data-muse]) .frame[data-sidebar-drawer] .sidebarCol {
-  background-color: var(--dsw-alias-bg-base);
-  background-image: var(--dsw-alias-muse-rail);
+:global([data-muse]) .frame .centerCol,
+:global([data-muse]) .frame .rightbarCol {
+  background: var(--dsw-alias-bg-base);
 }
 
 :global([data-muse]) .frame .centerCol {
   border: 0;
+  border-radius: var(--dsh-muse-sheet-radius) 0 0 var(--dsh-muse-sheet-radius);
+  corner-shape: round;
+  box-shadow: var(--dsw-alias-muse-sheet-shadow);
+}
+
+:global([data-muse]) .frame[data-sidebar-hidden] .centerCol {
   border-radius: 0;
   box-shadow: none;
 }
 
+/* Keep the conversation at its reading width while the drawer is open.
+   Moving the sheet and hit mask together keeps both clear of the glass. */
+:global([data-muse]) .frame[data-sidebar-drawer] {
+  --dsh-muse-sheet-radius: var(--dsw-radius-muse-panel);
+}
+
+:global([data-muse]) .frame[data-sidebar-drawer]:not([data-sidebar-hidden]) :is(.centerCol, .rightbarCol, .bottomRow, .drawerMask) {
+  translate: var(--dsh-muse-drawer-width) 0;
+}
+
+:global([data-muse]) .frame[data-sidebar-drawer] .drawerMask {
+  border-radius: var(--dsh-muse-sheet-radius) 0 0 var(--dsh-muse-sheet-radius);
+  corner-shape: round;
+  background: var(--dsw-alias-muse-selected);
+  backdrop-filter: none;
+}
+
+:global([data-muse]) .frame[data-sidebar-drawer]:not([data-sidebar-hidden]) .leadingSeat {
+  visibility: hidden;
+}
+
+:global([data-muse][data-platform='darwin']) .frame .leadingSeat {
+  top: 7px;
+}
+
 :global([data-muse]:not([data-platform='darwin'])) .frame .leadingSeat {
-  top: 12px;
+  top: 8px;
   left: 14px;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  :global([data-muse]) .frame[data-animating] {
-    transition: grid-template-columns 480ms cubic-bezier(.24, .76, .22, 1);
+  :global([data-muse]) .frame[data-animating]:not([data-dragging], [data-rightbar-fullscreen], [data-rightbar-instant]) {
+    transition: grid-template-columns var(--dsh-muse-slide);
+  }
+
+  :global([data-muse]) .frame[data-animating]:not([data-dragging], [data-rightbar-fullscreen], [data-rightbar-instant]) .handle {
+    transition: left var(--dsh-muse-slide);
+  }
+
+  :global([data-muse]) .frame[data-animating] .centerCol {
+    transition: border-radius var(--dsh-muse-slide), box-shadow var(--dsh-muse-slide), translate var(--dsh-muse-slide);
+  }
+
+  :global([data-muse]) .frame[data-sidebar-drawer]:not([data-sidebar-instant]) .sidebarCol {
+    transition-duration: 480ms, 0s;
+    transition-timing-function: cubic-bezier(.24, .76, .22, 1), linear;
+  }
+
+  :global([data-muse]) .frame[data-sidebar-drawer][data-sidebar-hidden]:not([data-sidebar-instant]) .sidebarCol {
+    transition-delay: 0s, 480ms;
+  }
+
+  :global([data-muse]) .frame[data-sidebar-drawer][data-animating] :is(.rightbarCol, .bottomRow, .drawerMask) {
+    transition: translate var(--dsh-muse-slide), opacity var(--dsh-muse-slide);
   }
 }
 
@@ -411,6 +463,8 @@
   --dsh-frame-leading-clearance: 61px;
 }
 
-:global([data-muse][data-platform='darwin']) .frame {
-  background: var(--dsw-alias-bg-base);
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :global([data-muse]) .frame:not([data-sidebar-hidden]) .centerCol {
+    outline: 1px solid var(--dsw-alias-muse-seam);
+  }
 }

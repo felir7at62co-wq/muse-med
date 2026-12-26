@@ -23,6 +23,8 @@ type LayoutState = {
 
 type LayoutInfo = {
   sidebar: number
+  /** Expanded width while a Muse sidebar is closed. Scoped to this frame. */
+  sidebarBeforeClose: number | null
   /** A mounted navigation shell requests the standard compact rail on desktop. */
   sidebarRailRetained: boolean
   /** A mounted navigation shell that draws its own column requests no compact rail on any platform. */
@@ -73,9 +75,9 @@ type LayoutActions = {
 }
 
 /**
- * Create the layout panel store handle. For the sidebar the preference IS the
- * width, so closing it forgets its drag width — reopening restores the contract
- * default. The right panel initializes at 45% of the frame on first opening
+ * Create the layout panel store handle. Muse restores the last sidebar width
+ * on reopen so reversing a slide keeps the same text layout. The standard
+ * sidebar reopens at its default. The right panel initializes at 45% of the frame on first opening
  * and keeps that px preference across resizes and close. Drag writes clamp to
  * the current frame's range. Narrow sidebar toggles change only the expansion
  * override; opening the right panel clears that override.
@@ -87,6 +89,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       panelInfo: { activePanelId: null },
       layoutInfo: {
         sidebar: sidebarGeometry().initial,
+        sidebarBeforeClose: null,
         sidebarRailRetained: false,
         sidebarRailHidden: false,
         viewportWidth: window.innerWidth,
@@ -111,6 +114,7 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       setSidebar: (d, px: number) => {
         d.layoutInfo.rightbarInstant = false
         d.layoutInfo.sidebar = clampWidth(px, sidebarGeometry().min, SIDEBAR_MAX)
+        d.layoutInfo.sidebarBeforeClose = null
       },
       setSidebarRailRetained: (d, retained: boolean) => {
         d.layoutInfo.sidebarRailRetained = retained
@@ -121,9 +125,18 @@ export function createLayoutStore(): EngineStoreHandle<LayoutState, LayoutAction
       // Narrow toggles flip only the override: the width preference survives
       // untouched, so re-widening restores the pre-squeeze layout.
       toggleSidebar: (d) => {
-        d.layoutInfo.rightbarInstant = false
-        if (d.layoutInfo.viewportWidth < sidebarGeometry().narrow) d.layoutInfo.narrowExpanded = !d.layoutInfo.narrowExpanded
-        else d.layoutInfo.sidebar = d.layoutInfo.sidebar === 0 ? sidebarGeometry().initial : 0
+        const layout = d.layoutInfo
+        const { initial, narrow, rememberWidth } = sidebarGeometry()
+        layout.rightbarInstant = false
+        if (layout.viewportWidth < narrow) {
+          layout.narrowExpanded = !layout.narrowExpanded
+        } else if (layout.sidebar === 0) {
+          layout.sidebar = rememberWidth ? layout.sidebarBeforeClose ?? initial : initial
+          layout.sidebarBeforeClose = null
+        } else {
+          layout.sidebarBeforeClose = rememberWidth ? layout.sidebar : null
+          layout.sidebar = 0
+        }
       },
       // Crossing the breakpoint in either direction drops the override: the
       // narrow default is auto-collapsed, the wide state is the preference.

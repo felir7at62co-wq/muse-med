@@ -34,14 +34,21 @@
   width: 36px;
   height: 36px;
   border-radius: var(--dsw-radius-muse-card);
-  border: 1px solid var(--dsw-alias-muse-edge);
-  background: var(--dsw-alias-muse-rail);
-  box-shadow: var(--dsw-alias-muse-inset);
+  background: var(--dsw-alias-muse-opener);
+  box-shadow: var(--dsw-alias-muse-opener-shadow);
+  backdrop-filter: var(--dsw-alias-muse-opener-frost);
   color: var(--dsw-alias-muse-emphasis);
 }
 
+@media (hover: hover) {
+  :global([data-muse]) .iconButton[data-sidebar-opener]:hover {
+    background: var(--dsw-alias-muse-opener-hover);
+  }
+}
+
 @media (prefers-reduced-motion: no-preference) {
-  :global([data-muse]) .iconButton[data-sidebar-opener] {
+  :global([data-muse]) .controls {
+    transform-origin: 18px center;
     animation: settle 520ms ease-out both;
   }
 }
