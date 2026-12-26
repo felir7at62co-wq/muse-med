@@ -155,6 +155,8 @@ Muse 的清单类能力分页回答。`tasks.list` 一次最多 100 行（`limit
 
 启用公司方法版本时，将 `MUSE_CONSOLE_SKILL_RELEASES` 指向 JSON 文件的绝对路径。文件中 `version` 为 1，`root` 为规范绝对路径，`current` 指定当前版本摘要，`retained` 数组列出留存的旧版摘要。`root` 下各版本目录包含 `manifest.json`、`pages/methods/<name>/SKILL.md` 及其引用文件。摘要为清单条目数组经 JSON 序列化后的 SHA-256 小写十六进制值。版本库与普通来源分开放置。先完整发布不可变目录，再切换版本选择并重启管理台。首次读取方法后，管理台将账号和任务的绑定保存到 `knowledge_task_releases`。读取留存版时仍检查当前可见范围。
 
+留存版的 `references/sources.md` 引用 `../upstream/` 时，请将该版本清单中同名方法 `SKILL.md` 条目登记的归档文件保存在该版本的 `attribution/<name>/upstream/` 下。管理台逐项核对 `evidence` 中的路径和 SHA-256，包括 `LICENSE` 和 `SOURCE.json`。缺件、符号链接、硬链接或校验不符都会阻止读取。正文保留原始引用。归档文件不对外开放，也不列入 `linkedDocs`。
+
 配置共用套接字并启用 `MUSE_MCP_DOOR=on` 后，网关为 Muse 原生登录提供 `/api/muse/desktop/knowledge/mcp`。匿名 HEAD 返回 405 并带 `x-muse-desktop-knowledge: 1`。POST 接受原生账号请求头，只提供 `company_knowledge_search` 与 `company_knowledge_read`。浏览器凭据和外部 OAuth 授权不能用于此路径。外部 Agent 继续通过自己的授权和公开 MCP 入口访问。
 
 原生登录可用带 `x-muse-knowledge-revalidate: 1` 的 HEAD 请求复核当前成员身份。成功时返回 204，有目录标识时通过 `x-muse-knowledge-epoch` 返回。网关向桌面发送查询或阅读结果前再次复核成员身份，并比对两次目录标识。标识变化、出现或消失均返回 `knowledge_changed`。桌面查询保留标识供校验缓存，桌面阅读和公开 OAuth MCP 响应均省略该字段。

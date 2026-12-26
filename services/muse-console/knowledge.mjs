@@ -105,14 +105,14 @@ export function companyPages(ctx){
  * The pages a markdown page links to that this viewer may read, by the target as written.
  * @param {object} ctx Console context.
  * @param {{source:string,path:string,body:string}} page Page.
- * @param {{from:number,until:number,requireAll?:boolean}} [range] Return links starting in this segment with versions and without exam holds. For a release, require every relative Markdown link in the entire page to resolve before serving any part.
+ * @param {{from:number,until:number,requireAll?:boolean}} [range] Return links starting in this segment with versions and without exam holds. A release requires all relative Markdown links to resolve before serving any part. Verified citations in retained source notes stay in the text only.
  * @returns {Map<string,{title:string,id:string,href:string,at?:number,path?:string,sha256?:string}>|null} Readable targets, or null if a required reference is unavailable.
  */
 export function docLinks(ctx,page,range){
  const docs=docsOf(ctx),out=new Map();
  if(!docs)return range?.requireAll?null:out;
  const held=range?pageHeldFor(ctx):null;
- let visible;
+ let visible,attribution;
  for(const match of page.body.matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,500})\)/g)){
   if(range&&!range.requireAll&&match.index<range.from)continue;
   if(range&&!range.requireAll&&match.index>=range.until)break;
@@ -121,6 +121,11 @@ export function docLinks(ctx,page,range){
   const path=linkedPath(page.path,target);
   let found;
   if(range?.requireAll){
+   if(ctx.retainedAttribution&&page.path.endsWith('/references/sources.md')&&target.startsWith('../upstream/')){
+    attribution??=ctx.retainedAttribution(page.path);
+    if(!attribution.has(target))return null;
+    continue;
+   }
    const bare=target.split('#')[0];
    if(!bare.endsWith('.md')||/^(?:\/|[a-z][a-z0-9+.-]*:)/i.test(bare))continue;
    // Check the caller's filtered edition once, including links beyond the segment or reference limit.

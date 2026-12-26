@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
-import {mkdtemp,mkdir,writeFile,readFile,rm,stat,realpath,symlink} from 'node:fs/promises';
+import {mkdtemp,mkdir,writeFile,readFile,rm,stat,realpath,symlink,link} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {createServer,request} from 'node:http';
@@ -637,13 +637,17 @@ async function releaseFixture(t){
  const root=await realpath(await mkdtemp(join(tmpdir(),'kr-')));
  t.after(()=>rm(root,{force:true,recursive:true}));
  const store=join(root,'store'),state=join(root,'test.sqlite'),name='example-method';
- async function build(label,noMethod=false,example=label,methodOverrides={}){
+ async function build(label,noMethod=false,example=label,methodOverrides={},notes){
   const method=noMethod?'replacement-method':name;
   const source='---\nprivacy: company\ntitle: Test\nskill: '+method+'\nsummary: Read this method for the example\n---\n';
   const pages=[
    ['SKILL.md',source,'Example '+example+'\n[Guidance](references/rule.md)\n'],
    ['references/rule.md','---\nprivacy: company\ntitle: Guidance\n---\n','Reference '+label],
   ];
+  if(notes!==undefined){
+   pages[0][2]+='[Sources](references/sources.md)\n';
+   pages.push(['references/sources.md','---\nprivacy: company\n---\n',notes]);
+  }
   const entries=pages.map(([file,header,body])=>({name:method,file,originalSha256:sha(header+body),bodySha256:sha(body),pageSha256:sha(header+body)}));
   Object.assign(entries[0],methodOverrides);
   const release=sha(JSON.stringify(entries)),dir=join(store,release,'pages','methods',method);
@@ -668,6 +672,88 @@ async function releaseFixture(t){
  };
  return {first,second,third,start,store,build};
 }
+
+test('retained source notes keep citations verbatim while the matching archive stays private',{skip},async t=>{
+ const {build,start,store}=await releaseFixture(t);
+ const originals={'LICENSE':'Private license','SOURCE.json':'{"license":"example"}','original.md':'ARCHIVE_TEXT_ONLY'};
+ const evidence=Object.entries(originals).map(([file,value])=>({file:'upstream/'+file,sha256:sha(value)}));
+ const body='[License](../upstream/LICENSE) [Record](../upstream/SOURCE.json)\n[Source](../upstream/original.md)';
+ const old=await build('old',false,'old',{evidence},body);
+ const current=await build('current',false,'current',{evidence},'Current sources');
+ const directory=release=>join(store,release,'attribution/example-method/upstream');
+ for(const release of [old,current]){
+  await mkdir(directory(release),{recursive:true});
+  for(const [file,value] of Object.entries(originals))await writeFile(join(directory(release),file),value);
+ }
+ const task={task_ref:'original_notes',expected_release:old};
+ const first=await start(old),writer=first.connect('member');
+ const method=(await writer.search(task)).docs[0];
+ const notes=(await writer.read(method,task)).linkedDocs[1];
+ assert.equal((await writer.read(notes,task)).code,'skill_release_unavailable');
+ await first.app.close();
+ const {app,connect}=await start(current,[old]),reader=connect('member');
+ const page=await reader.read(notes,task);
+ assert.equal(page.skillRelease,old);
+ verifyPart(page,0,body);
+ assert.deepEqual(page.linkedDocs,[]);
+ assert.doesNotMatch(JSON.stringify(page),/ARCHIVE_TEXT_ONLY|attribution\/|Private license/);
+ assert.deepEqual((await reader.search({...task,skills:false,q:'ARCHIVE_TEXT_ONLY'})).docs,[]);
+ for(const path of ['methods/example-method/upstream/original.md','attribution/example-method/upstream/original.md']){
+  const id=docId('company-methods',path);
+  assert.equal((await reader.read({id,sha256:sha(originals['original.md'])},task)).code,'not_found');
+ }
+ const file=join(directory(old),'original.md'),other=join(directory(current),'original.md');
+ const count=()=>app.state.prepare('SELECT count(*) n FROM knowledge_reads').get().n;
+ const before=count();
+ const rejected=async()=>{
+  const reply=await reader.read(notes,task);
+  assert.equal(reply.code,'skill_release_unavailable');
+  assert.doesNotMatch(JSON.stringify(reply),/upstream|attribution|linkedDocs|body/);
+  assert.equal(count(),before);
+ };
+ await writeFile(file,'changed');
+ await rejected();
+ await rm(file);
+ await rejected();
+ await symlink(other,file);
+ await rejected();
+ await rm(file);
+ await link(other,file);
+ await rejected();
+ await rm(file);
+ await writeFile(file,originals['original.md']);
+ await rm(join(directory(old),'LICENSE'));
+ await rejected();
+ const fresh={task_ref:'current_notes',expected_release:current};
+ const now=await reader.read((await reader.search(fresh)).docs[0],fresh);
+ assert.equal((await reader.read(now.linkedDocs[1],fresh)).body,'Current sources');
+});
+
+test('retained source notes reject unregistered, ambiguous and ordinary broken references',{skip},async t=>{
+ const {build,start,store}=await releaseFixture(t);
+ const evidence=['LICENSE','SOURCE.json','original.md'].map(file=>({file:'upstream/'+file,sha256:sha(file)}));
+ const current=await build('current',false,'current',{},'Current sources');
+ const citation='[Source](../upstream/original.md)';
+ for(const [label,body,records] of [
+  ['undeclared',citation,evidence.slice(0,2)],
+  ['duplicate',citation,[...evidence,evidence[2]]],
+  ['directory','[Source](../upstream/../upstream/original.md)',evidence],
+  ['fragment','[Source](../upstream/original.md#section)',evidence],
+  ['ordinary',citation+'字'.repeat(12000)+'[Missing](missing.md)',evidence],
+ ]){
+  const old=await build(label,false,label,{evidence:records},body);
+  const dir=join(store,old,'attribution/example-method/upstream');
+  await mkdir(dir,{recursive:true});
+  for(const file of ['LICENSE','SOURCE.json','original.md'])await writeFile(join(dir,file),file);
+  const task={task_ref:'original_'+label,expected_release:old};
+  const first=await start(old),writer=first.connect('member');
+  const notes=(await writer.read((await writer.search(task)).docs[0],task)).linkedDocs[1];
+  await first.app.close();
+  const second=await start(current,[old]);
+  assert.equal((await second.connect('member').read(notes,task)).code,'skill_release_unavailable',label);
+  await second.app.close();
+ }
+});
 
 test('membership sees the same active and retained selection as a pinned search without opening the library',{skip},async t=>{
  const {first,second,third,start}=await releaseFixture(t);

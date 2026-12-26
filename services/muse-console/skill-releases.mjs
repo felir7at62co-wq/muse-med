@@ -4,10 +4,10 @@
  * release directory can select another source, account or filesystem root.
  */
 import {createHash} from 'node:crypto';
-import {lstatSync,readFileSync,realpathSync} from 'node:fs';
+import {closeSync,constants,fstatSync,lstatSync,openSync,readFileSync,realpathSync} from 'node:fs';
 import {isAbsolute,join,resolve} from 'node:path';
 import {pageHeldFor} from './exams.mjs';
-import {createKnowledgePages,docTarget,parseKnowledgeSources,separateSource} from './knowledge-pages.mjs';
+import {createKnowledgePages,docTarget,PAGE_BYTES_MAX,parseKnowledgeSources,separateSource} from './knowledge-pages.mjs';
 
 /** Only this source participates in task-scoped edition selection. */
 export const METHOD_SOURCE='company-methods';
@@ -38,6 +38,11 @@ function readControl(file){
  * @returns {object} Company Markdown source with per-path integrity checks.
  */
 export function methodSource(root,release){
+ return readRelease(root,release).source;
+}
+
+// Keep the private evidence list outside the page index and its source descriptors.
+function readRelease(root,release){
  try{
   check(bounded(release,RELEASE_PATTERN)&&isAbsolute(root)&&realpathSync(root)===root);
   const dir=join(root,release),path=join(dir,'pages');
@@ -57,7 +62,32 @@ export function methodSource(root,release){
   }
   for(const {name} of entries)check(hashes.has('methods/'+name+'/SKILL.md'));
   const [source]=parseKnowledgeSources({version:1,sources:[{id:METHOD_SOURCE,title:'公司专业方法',default:'company',path,skillDirectories:['methods']}]});
-  return Object.freeze({...source,release,hashes,bodyHashes,manifestHash:hash(readFileSync(manifest))});
+  return {dir,entries,source:Object.freeze({...source,release,hashes,bodyHashes,manifestHash:hash(readFileSync(manifest))})};
+ }catch{throw unavailable();}
+}
+
+// Older sources.md pages cite the same method's archived originals. Check the complete
+// set, including license and source record, before returning only the literal link targets.
+function verifiedAttribution({dir,entries},path){
+ try{
+  const parent=entries.find(entry=>entry.file==='SKILL.md'&&path==='methods/'+entry.name+'/references/sources.md');
+  check(Array.isArray(parent?.evidence)&&parent.evidence.length<=100);
+  const targets=new Set();
+  for(const {file,sha256} of parent.evidence){
+   check(bounded(file,/^upstream\/(?:SOURCE\.json|LICENSE|[a-z0-9_-]+\.md)$/)&&bounded(sha256,RELEASE_PATTERN));
+   check(!targets.has('../'+file));
+   const archive=join(dir,'attribution',parent.name,file),stat=lstatSync(archive);
+   check(stat.isFile()&&stat.nlink===1&&stat.size<=PAGE_BYTES_MAX&&realpathSync(archive)===archive);
+   const same=other=>other.dev===stat.dev&&other.ino===stat.ino&&other.nlink===1&&other.size===stat.size&&other.ctimeMs===stat.ctimeMs;
+   const fd=openSync(archive,constants.O_RDONLY|(constants.O_NOFOLLOW??0));
+   try{
+    check(same(fstatSync(fd))&&hash(readFileSync(fd))===sha256);
+    check(same(fstatSync(fd))&&same(lstatSync(archive))&&realpathSync(archive)===archive);
+   }finally{closeSync(fd);}
+   targets.add('../'+file);
+  }
+  check(targets.has('../upstream/LICENSE')&&targets.has('../upstream/SOURCE.json'));
+  return targets;
  }catch{throw unavailable();}
 }
 
@@ -167,10 +197,12 @@ export function selectSkillRelease(ctx,args){
  let selected=present;
  if(release!==store.current){
   check(store.retained.includes(release)&&ready(live)&&live.status().every(s=>!s.error));
-  selected=methodSource(store.root,release);
+  const retained=readRelease(store.root,release);
+  selected=retained.source;
   const previous=createKnowledgePages({sources:live.sources().map(s=>s.id===METHOD_SOURCE?selected:s)});
   check(ready(previous));
   ctx.knowledgePages=intersect(live,previous,ctx);
+  ctx.retainedAttribution=path=>verifiedAttribution(retained,path);
  }else{
   if(task!==undefined||args.expected_release!==undefined)check(ready(live));
   ctx.knowledgePages=intersect(live,live,ctx);
