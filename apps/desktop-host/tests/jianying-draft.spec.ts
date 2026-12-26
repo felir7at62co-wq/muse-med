@@ -221,8 +221,8 @@ it.runIf(Boolean(mediaPython && mediaFfmpeg))('keeps the verified picture clock 
     .rejects.toThrow('帧数或时间戳')
   expect(await readdir(source.input.drafts_dir)).toEqual([])
   await writeFile(receiptPath, JSON.stringify(source.receipt))
-  // This fixture authors its SRT by hand. A picture receipt alone cannot
-  // establish subtitle provenance, even when the two files have matching hashes.
+  // This SRT was written by hand. Matching hashes do not show whether the
+  // subtitle times came from the same timeline as the picture.
   await expect(Draft.generateJianyingDraft(f.ctx.subprocess, source.input, config, f.signal))
     .rejects.toThrow('字幕缺少时钟回执')
   expect(await readdir(source.input.drafts_dir)).toEqual([])
