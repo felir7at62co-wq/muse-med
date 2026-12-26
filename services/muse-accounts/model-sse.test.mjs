@@ -5,7 +5,7 @@ import http from 'node:http';
 import https from 'node:https';
 import {Readable,Writable} from 'node:stream';
 import {pipeline} from 'node:stream/promises';
-import {heldUntilAnswer,modelSseBytes} from './model-sse.mjs';
+import {heldUntilAnswer,modelSseBytes,toolCallFinishBytes} from './model-sse.mjs';
 import {createModelRelay,accountToken} from './model-relay.mjs';
 import {createDesktopModels} from './desktop-models.mjs';
 import {createModelKeyPool} from './model-key-pool.mjs';
@@ -69,6 +69,53 @@ test('SSE iterator awaits asynchronous upstream destruction before delivering DO
  await destroying.promise;assert.equal(delivered,false);assert.equal(source.closed,false);
  release.resolve();assert.deepEqual((await pending).value,Buffer.from(done));assert.equal(source.closed,true);
  assert.equal((await iterator.next()).done,true);
+});
+
+test('coalesced SSE releases complete events during close and still waits on DONE or return',async()=>{
+ for(const cancel of [false,true])for(const eol of ['\n','\r','\r\n']){
+  const release=deferred(),prefix=Buffer.from((text+usage).replaceAll('\n',eol));
+  const terminal=Buffer.from((': terminal\n'+done).replaceAll('\n',eol));
+  const source=new Readable({read(){this.push(Buffer.concat([prefix,terminal,Buffer.from('ignored')]));},
+   destroy(error,callback){release.promise.then(()=>callback(error));}});
+  const iterator=modelSseBytes(source);
+  // Unblock teardown on regressions so the test can report the actual close state.
+  const timeout=setTimeout(release.resolve,2000);
+  try{
+   const first=await iterator.next();
+   assert.equal(source.destroyed,true);assert.equal(source.closed,false,'answer waited for upstream close');
+   assert.deepEqual(first.value,prefix);
+   const next=(cancel?iterator.return():iterator.next()).then(result=>{assert.equal(source.closed,true);return result;});
+   release.resolve();
+   const last=await next;
+   if(cancel)assert.equal(last.done,true);
+   else assert.deepEqual(last.value,terminal);
+   assert.equal((await iterator.next()).done,true);
+  }finally{clearTimeout(timeout);release.resolve();await iterator.return();}
+ }
+});
+
+test('revocation during close suppresses the pending terminal event without undoing delivered usage',async()=>{
+ for(const cancel of [false,true]){
+  const release=deferred(),controller=new AbortController(),prefix=Buffer.from(text+usage);
+  const source=new Readable({read(){this.push(Buffer.concat([prefix,Buffer.from(done)]));},
+   destroy(error,callback){release.promise.then(()=>callback(error));}});
+  const iterator=modelSseBytes(source,controller.signal);
+  const timeout=setTimeout(release.resolve,2000);
+  try{
+   assert.deepEqual((await iterator.next()).value,prefix);
+   assert.equal(source.closed,false);
+   const last=iterator.next(),reason=Error('revoked');
+   if(cancel)controller.abort(reason);
+   release.resolve();
+   if(cancel)await assert.rejects(last,error=>error===reason);
+   else{
+    assert.deepEqual((await last).value,Buffer.from(done));
+    controller.abort(reason);
+   }
+   assert.equal(source.closed,true);
+   assert.equal((await iterator.next()).done,true);
+  }finally{clearTimeout(timeout);release.resolve();await iterator.return();}
+ }
 });
 
 test('SSE relay respects writable backpressure and cancellation closes the owned input',async()=>{
@@ -210,6 +257,29 @@ test('an answer split across chunks is found and replayed byte for byte; a held-
  const empty=Readable.from([Buffer.from(role+usage+done)]);
  assert.equal(await heldUntilAnswer(empty,{stream:true}),null);assert.equal(empty.destroyed,true);
  assert.equal(await heldUntilAnswer(Readable.from([]),{stream:true}),null);
+});
+
+test('fallback releases a complete first text event without pulling a later event or EOF',async()=>{
+ for(const newline of ['\r','\r\n','\n'])for(const prefix of ['\ufeff',': heartbeat\n\n']){
+  const first=Buffer.from((prefix+text).replaceAll('\n',newline));
+  let released=false;
+  async function* source(){
+   for(const byte of first)yield Buffer.from([byte]);
+   assert.ok(released,'waited past first text: '+JSON.stringify({newline,prefix}));
+   yield Buffer.from(done);
+  }
+  const replay=await heldUntilAnswer(toolCallFinishBytes(source()),{stream:true});
+  released=true;
+  const out=[];
+  for await(const chunk of replay)out.push(chunk);
+  assert.deepEqual(Buffer.concat(out),Buffer.concat([first,Buffer.from(done)]));
+ }
+});
+
+test('CR-only role, usage and DONE without output still allow fallback',async()=>{
+ const role=event({choices:[{delta:{role:'assistant'}}]});
+ const bytes=Buffer.from((role+usage+done).replaceAll('\n','\r'));
+ assert.equal(await heldUntilAnswer(Readable.from([bytes]),{stream:true}),null);
 });
 
 test('a finish reason, an error, a tool call, reasoning, an unparseable line or too many held bytes count as an answer',async()=>{

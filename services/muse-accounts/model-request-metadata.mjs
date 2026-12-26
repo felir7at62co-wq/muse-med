@@ -23,6 +23,7 @@ const ERROR_CODES=new Set(['ABORT_ERR','ECONNRESET','ECONNREFUSED','ETIMEDOUT','
  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY','SELF_SIGNED_CERT_IN_CHAIN','DEPTH_ZERO_SELF_SIGNED_CERT']);
 const object=value=>value!==null&&typeof value==='object'&&!Array.isArray(value);
 const count=value=>Number.isSafeInteger(value)&&value>=0;
+const nonblank=value=>typeof value==='string'&&/\S/.test(value);
 const status=value=>Number.isInteger(value)&&value>=100&&value<=599?value:null;
 /** Default metadata sink: one `[muse-model-metadata]` journal line per finished request.
  * @param {object} record Finished metadata row.
@@ -85,10 +86,14 @@ function metadataParser({stream,accept,done,truncated}){
  * (剧变's `X-Oneapi-Request-Id`, the key of its per-call charge log; with supplier routing each attempt in `supplier_attempts` keeps the id its own supplier sent), and `upstream_error` after an upstream refusal:
  * the provider's own `code`, `type` and `message`, with known credentials replaced by `<redacted>` before whitespace normalization and truncation.
  * That field is provider-controlled text for the server log only. An in-band JSON or SSE error sets `upstream_answer_error`.
+ * The sink alone receives SSE timing offsets from request observation, not client rendering times.
  * @param {object} options Client header, public route, private sensitive tokens and optional synchronous metadata sink.
+ * @param {() => number} [options.now] Monotonic milliseconds for request-local diagnostics.
  * @returns {object} Observation operations; all records are built from a fixed allowlist.
  */
-export function createModelRequestMetadata({clientId,route=null,sink=defaultSink,sensitiveTokens=[]}={}){
+export function createModelRequestMetadata({clientId,route=null,sink=defaultSink,sensitiveTokens=[],now=()=>performance.now()}={}){
+ const start=now(),elapsed=()=>Math.round(now()-start);
+ let timing,firstDispatch;
  const id=validatedModelClientId(clientId),secrets=new Set(sensitiveTokens.filter(token=>typeof token==='string'&&token.length>0));
  const record={event:'model_request_metadata',version:1,server_request_id:randomUUID(),client_request_id:id,
   client_request_id_state:clientId===undefined?'absent':id===null?'invalid':'valid',route:typeof route==='string'&&/^[a-z][a-z0-9-]{0,63}$/.test(route)?route:null,
@@ -114,6 +119,15 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
   };
   record.upstream_error={code:text(detail.code,64),type:text(detail.type,64),message:text(detail.message,120),...detail.oversized===true?{oversized:true}:{}};
  }
+ function observeOutput(choice){
+  if(!timing||record.observation_truncated)return;
+  const part=object(choice.delta)?choice.delta:choice.message;
+  if(!object(part))return;
+  if(timing.first_text===undefined&&nonblank(part.content))timing.first_text=elapsed();
+  if(timing.first_reasoning===undefined&&(nonblank(part.reasoning_content)||nonblank(part.reasoning)
+   ||Array.isArray(part.reasoning_details)&&part.reasoning_details.length))timing.first_reasoning=elapsed();
+  if(timing.first_tool===undefined&&(object(part.function_call)||Array.isArray(part.tool_calls)&&part.tool_calls.length))timing.first_tool=elapsed();
+ }
  function accept(value){
   if(!object(value))return;
   if(value.error!=null)record.upstream_answer_error=true;
@@ -124,6 +138,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
   }
   if(Array.isArray(value.choices))for(const choice of value.choices){
    if(!object(choice))continue;
+   observeOutput(choice);
    if(!answerOutput&&choiceHasOutput(choice))answerOutput=true;
    const reason=safe(choice.finish_reason,FINISH);if(reason===null)continue;
    const index=count(choice.index)&&choice.index<=255?choice.index:null;
@@ -143,7 +158,13 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
  return {serverRequestId:record.server_request_id,
   ingress(bytes,complete=false){if(count(bytes))record.ingress_bytes=bytes;if(complete)record.ingress_complete=true;},
   request(model){record.requested_model=safe(model,MODEL);},
-  forwarded({model,bytes,stream,secret}){
+  forwarded({model,bytes,stream,secret,queueMs}){
+   if(stream){
+    const dispatch=elapsed();
+    firstDispatch??=dispatch;
+    timing={first_dispatch:firstDispatch,dispatch};
+    if(Number.isFinite(queueMs)&&queueMs>=0)timing.queue_wait=Math.round(queueMs);
+   }else timing=undefined;
    if(typeof secret==='string'&&secret.length)secrets.add(secret);
    record.requested_model=safe(record.requested_model,MODEL);record.forwarded_model=safe(model,MODEL);
    record.forward_bytes=count(bytes)?bytes:null;
@@ -161,11 +182,15 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(kind==='upstream_http'||kind==='connect')record.supplier_attempts.at(-1).failover=kind;
   },
   upstream(code){
+   if(timing)timing.upstream_headers=elapsed();
    record.upstream_status=status(code);
    const attempt=record.supplier_attempts?.at(-1);
    if(attempt)attempt.upstream_status=record.upstream_status;
   },
-  client(code){record.client_status=status(code);},
+  client(code){
+   if(timing&&code===200)timing.accepted??=elapsed();
+   record.client_status=status(code);
+  },
   /** Record a passed-over model with its forwarded model, request id, scrubbed refusal (`upstream_error`, why the chain moved on)
    * and usage for settlement. The next attempt supplies its own fields. */
   modelFallback({model,upstreamStatus,code}){
@@ -175,6 +200,11 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
     ...record.upstream_request_id?{upstream_request_id:record.upstream_request_id}:{},...record.upstream_error?{upstream_error:record.upstream_error}:{},...record.usage?{usage:record.usage}:{}});
    record.upstream_status=null;delete record.upstream_request_id;delete record.upstream_error;delete record.upstream_answer_error;record.error_kind=null;record.error_code=null;record.client_status=null;
    record.forwarded_model=null;record.usage=null;answerOutput=false;
+   // A replacement may never dispatch. Keep only the request-wide start.
+   if(timing)timing={first_dispatch:firstDispatch};
+   // A skipped stream's terminator cannot establish completion of the replacement response.
+   record.done=false;record.eof=false;record.response_id=null;record.response_model=null;
+   record.response_identity_changed=false;record.raw_finish_reasons=[];record.observation_truncated=false;
   },
   /** The public model that answers instead of the requested one (a later chain model, or the chain's head for a retired model). */
   answeredBy(model){record.answered_model=safe(model,MODEL);},
@@ -191,6 +221,7 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
   },
   bytes(chunk){
    record.response_bytes+=typeof chunk==='string'?Buffer.byteLength(chunk):chunk.byteLength;
+   if(timing&&chunk.length)timing.first_byte??=elapsed();
    try{parser?.push(chunk);}catch(error){record.observation_truncated=true;parser=undefined;}
   },
   eof(){record.eof=true;},
@@ -206,7 +237,9 @@ export function createModelRequestMetadata({clientId,route=null,sink=defaultSink
    if(containsSecret(record.client_request_id)){record.client_request_id=null;record.client_request_id_state='redacted';}
    if(record.upstream_answer_error&&answerOutput)record.upstream_answer_output=true;
    finalRecord=scrub(record);
-   try{sink(structuredClone(finalRecord));}catch(error){/* A failed diagnostic sink has no request authority. */}
+   const diagnostic=structuredClone(finalRecord);
+   if(timing)diagnostic.timing_ms={...timing,finished:elapsed()};
+   try{sink(diagnostic);}catch(error){/* A failed diagnostic sink has no request authority. */}
    secrets.clear();parser=undefined;
    return structuredClone(finalRecord);
   },

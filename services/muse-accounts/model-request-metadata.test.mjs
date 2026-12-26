@@ -40,6 +40,46 @@ test('client UUID validation rejects arrays, repeated values, control characters
  assert.doesNotMatch(JSON.stringify(records),/PRIVATE_/);
 });
 
+test('SSE timing separates heartbeat, reasoning, tool calls, relay acceptance and nonblank text',()=>{
+ let time=100;
+ const records=[],m=createModelRequestMetadata({now:()=>time,sink:row=>records.push(row)});
+ time=120;m.forwarded({model:'wire',bytes:80,stream:true,queueMs:12.4});
+ time=150;m.upstream(200);
+ time=155;m.bytes(': heartbeat\r\n\r\n');
+ time=160;m.bytes(event({choices:[{delta:{role:'assistant',content:' \n',tool_calls:[]}}]}));
+ time=170;m.bytes(event({choices:[],usage:{total_tokens:1}}));
+ time=180;m.bytes(event({choices:[{delta:{reasoning_content:'PRIVATE_REASON'}}]}));
+ time=182;m.client(200);
+ time=190;m.bytes(event({choices:[{delta:{tool_calls:[{id:'PRIVATE_CALL'}]}}]}));
+ const bytes=Buffer.from(event({choices:[{delta:{content:'好'}}]}));
+ time=220;m.bytes(bytes.subarray(0,-1));
+ time=250;m.bytes(bytes.subarray(-1));
+ time=290;m.bytes(frame+'data: [DONE]\n\n');m.completeBytes();
+ time=300;const result=m.finish(200);
+ assert.deepEqual(records[0].timing_ms,{first_dispatch:20,dispatch:20,queue_wait:12,upstream_headers:50,first_byte:55,
+  first_reasoning:80,accepted:82,first_tool:90,first_text:150,finished:200});
+ assert.equal(result.timing_ms,undefined,'timings stay in diagnostics, not settlement');
+ assert.doesNotMatch(JSON.stringify(records),/PRIVATE_|私人|好/);
+});
+
+test('SSE timing resets on supplier change and does not invent text after cancellation or oversized data',()=>{
+ for(const oversized of [false,true]){
+  let time=2;
+  const {metadata:m,records}=fixture({now:()=>time});
+  time=15;m.upstream(503);
+  time=20;m.forwarded({model:'second',stream:true,bytes:8});
+  time=30;m.upstream(200);m.client(200);
+  time=40;m.bytes(event({choices:[{delta:{reasoning:'thinking'}}]}));
+  if(oversized){
+   m.bytes(event({choices:[{delta:{content:'x'.repeat(70000)}}]}));
+   m.bytes(frame);
+  }else m.failed('cancelled');
+  m.completeBytes();time=50;m.finish(200);
+  assert.deepEqual(records[0].timing_ms,{first_dispatch:0,dispatch:18,upstream_headers:28,accepted:28,first_byte:38,first_reasoning:38,finished:48});
+  assert.equal(records[0].observation_truncated,oversized);
+ }
+});
+
 test('all byte splits retain raw finish reason, cache usage and exact UTF-8 SSE bytes',async()=>{
  const expected=Buffer.from('\ufeff: heartbeat\r\n\r\n'+frame+'data: [DONE]\n\n');
  for(let split=1;split<expected.length;split++){
@@ -89,6 +129,7 @@ test('nonstream JSON requires observed EOF and ignores oversized bodies while re
   for await(const chunk of observeModelResponseBytes(source,metadata))output.push(chunk);
   metadata.finish(200);assert.deepEqual(Buffer.concat(output),bytes);assert.equal(records[0].eof,true);
   assert.equal(records[0].response_id,oversized?null:'json-response');assert.equal(records[0].observation_truncated,oversized);
+  assert.equal(records[0].timing_ms,undefined);
   assert.doesNotMatch(JSON.stringify(records),/PRIVATE_TEXT/);
  }
 });
@@ -133,6 +174,11 @@ for(const mode of ['cloud','desktop'])test(mode+' ingress and actual serialized 
  assert.equal(record.client_request_id,client);assert.equal(record.ingress_bytes,Buffer.byteLength(raw));assert.equal(record.ingress_complete,true);
  assert.equal(record.forward_bytes,f.written[0].length);assert.equal(record.requested_model,'catalog-model');assert.equal(record.forwarded_model,'wire-model');
  assert.equal(record.upstream_status,200);assert.equal(record.client_status,200);assert.equal(record.done,true);assert.equal(record.eof,false);assert.equal(record.error_kind,null);
+ const timing=record.timing_ms;
+ assert.ok(timing.first_dispatch<=timing.dispatch&&timing.dispatch<=timing.upstream_headers);
+ assert.ok(timing.upstream_headers<=timing.first_byte&&timing.first_byte<=timing.first_text&&timing.first_text<=timing.finished);
+ assert.ok(timing.upstream_headers<=timing.accepted&&timing.accepted<=timing.finished);
+ assert.equal(timing.first_tool,undefined);
  assert.equal(JSON.parse(f.written[0]).max_tokens,100);assert.equal(f.written.length,1);assert.doesNotMatch(JSON.stringify(record),/PRIVATE_|🀄|Bearer/);
  const second=await f.post(raw);await second.text();assert.notEqual(second.headers.get('x-muse-server-request-id'),record.server_request_id);
 });
@@ -214,6 +260,35 @@ test('a passed-over chain model keeps its own usage in model_fallbacks, and the 
  const [record]=records;
  assert.deepEqual(record.model_fallbacks,[{model:'gemini-4-carbon',upstream_status:200,code:'empty_answer',forwarded_model:'gemini-4-carbon-wire',usage:{prompt_tokens:113439,completion_tokens:0,total_tokens:113439}}]);
  assert.deepEqual(record.usage,{prompt_tokens:113439,completion_tokens:5,total_tokens:113444});
+});
+
+test('a cancelled last attempt cannot inherit a skipped stream’s DONE, EOF or response identity',()=>{
+ const {metadata,records}=fixture();
+ metadata.upstream(200);
+ metadata.bytes(event({model:'skipped',id:'previous-id',choices:[]})+'data: [DONE]\n\n');
+ metadata.eof();metadata.completeBytes();
+ metadata.modelFallback({model:'first',upstreamStatus:200,code:'empty_answer'});
+ metadata.forwarded({model:'second',bytes:100,stream:true});
+ metadata.upstream(200);
+ metadata.bytes(event({choices:[{delta:{role:'assistant'}}]}));
+ metadata.failed('cancelled');metadata.completeBytes();metadata.finish(200);
+ const [row]=records;
+ assert.equal(row.done,false);assert.equal(row.eof,false);
+ assert.equal(row.response_id,null);assert.equal(row.response_model,null);
+ assert.equal(row.error_kind,'cancelled');
+});
+
+test('fallback without dispatch retains only request timing and skipped usage',()=>{
+ let time=0;
+ const {metadata:m,records}=fixture({now:()=>time});
+ time=10;m.upstream(200);
+ time=20;m.bytes(event({id:'old',choices:[],usage:{prompt_tokens:7}})+'data: [DONE]\n\n');m.completeBytes();
+ m.modelFallback({model:'first',upstreamStatus:200,code:'empty_answer'});
+ time=30;m.client(503);m.failed('request_rejected');
+ const result=m.finish(503);
+ assert.deepEqual(records[0].timing_ms,{first_dispatch:0,finished:30});
+ assert.equal(result.timing_ms,undefined);assert.equal(result.done,false);assert.equal(result.response_id,null);
+ assert.equal(result.usage,null);assert.deepEqual(result.model_fallbacks[0].usage,{prompt_tokens:7});
 });
 
 test('a refused chain model without usage adds no usage to its model_fallbacks entry',()=>{

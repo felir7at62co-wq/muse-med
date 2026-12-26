@@ -12,15 +12,21 @@ function doneScanner(){
   const done=blank&&doneData;
   if(blank){hasData=false;doneData=false;}
   line='';oversized=false;
-  return done;
+  return done?'done':blank?'boundary':undefined;
  }
  return chunk=>{
+  // A partial event may already be downstream. Only split the bytes still in this chunk.
+  let start=0;
   for(let index=0;index<chunk.length;index++){
    const byte=chunk[index];
    if(skipLF){skipLF=false;if(byte===10)continue;}
    if(byte===13||byte===10){
     skipLF=byte===13;
-    if(endLine())return index+1+(byte===13&&chunk[index+1]===10?1:0);
+    const event=endLine();
+    if(!event)continue;
+    const end=index+1+(byte===13&&chunk[index+1]===10?1:0);
+    if(event==='done')return {start,end};
+    start=end;
    }else if(line.length<16)line+=String.fromCharCode(byte);else oversized=true;
   }
  };
@@ -38,18 +44,24 @@ export async function closeModelUpstream(stream){
 
 /** Relay bytes through a complete, single-data-field [DONE] event or ordinary EOF.
  * @param {import('node:stream').Readable} response Owned upstream response.
- * @returns {AsyncGenerator<Buffer>} Unchanged bytes, respecting downstream backpressure.
+ * @param {AbortSignal} [signal] If supplied, revocation during close suppresses the pending terminal event.
+ * @returns {AsyncGenerator<Buffer>} Complete preceding events can flow during close. Without revocation
+ * the terminal bytes follow upstream closure. All bytes retain their order under backpressure.
+ * @throws The signal's reason if aborted before the pending terminal event is released.
  * A final CR terminates immediately; its optional LF is retained when already buffered.
  * Returning, throwing or cancelling closes the upstream before the iterator settles.
  */
-export async function* modelSseBytes(response){
+export async function* modelSseBytes(response,signal){
  const scan=doneScanner();
  try{
   for await(const chunk of response.iterator({destroyOnReturn:false})){
-   const end=scan(chunk);
-   if(end!==undefined){
-    await closeModelUpstream(response);
-    yield chunk.subarray(0,end);return;
+   const terminal=scan(chunk);
+   if(terminal){
+    const closing=closeModelUpstream(response);
+    try{if(terminal.start)yield chunk.subarray(0,terminal.start);}
+    finally{await closing;}
+    signal?.throwIfAborted();
+    yield chunk.subarray(terminal.start,terminal.end);return;
    }
    yield chunk;
   }
@@ -144,7 +156,8 @@ function startsAnswer(value){
 
 /** Hold a model answer's bytes until the answer starts, so a model of the owner's chain that answers HTTP 200 with nothing
  * (no text, reasoning, tool call, finish reason or error, as gemini-4-carbon did on very large prompts) can still be passed
- * over before the client sees a byte. Unparseable lines, a non-SSE `data` field and more than `maxHeldBytes` held count as
+ * over before the client sees a byte. The first data line can follow a UTF-8 BOM and end in CR, LF or CRLF.
+ * Unparseable lines, a non-SSE `data` field and more than `maxHeldBytes` held count as
  * an answer, so only clear emptiness is ever held back.
  * @param {AsyncIterable<Buffer>} source Answer bytes (SSE when `stream`, else one JSON body); it is read to its end when empty.
  * @param {{stream:boolean,maxHeldBytes?:number}} options Whether the answer is SSE, and the most bytes to hold.
@@ -153,11 +166,11 @@ function startsAnswer(value){
  */
 export async function heldUntilAnswer(source,{stream,maxHeldBytes=1024*1024}){
  const iterator=source[Symbol.asyncIterator]();
- const held=[];let heldBytes=0,line=Buffer.alloc(0),answered=false,ended=false;
+ const held=[];let heldBytes=0,line=Buffer.alloc(0),firstLine=true,answered=false,ended=false;
  const check=raw=>{
   let text=raw.toString('utf8');
   if(stream){
-   text=text.replace(/\r$/,'');
+   if(firstLine){text=text.replace(/^\ufeff/,'');firstLine=false;}
    if(text!=='data'&&!text.startsWith('data:'))return false;
    text=text.slice(5).trim();if(!text||text==='[DONE]')return false;
   }
@@ -172,7 +185,9 @@ export async function heldUntilAnswer(source,{stream,maxHeldBytes=1024*1024}){
    if(heldBytes>maxHeldBytes){answered=true;break;}
    if(!stream)continue;
    let from=0;
-   for(let index=chunk.indexOf(10);index>=0&&!answered;index=chunk.indexOf(10,from)){
+   // CR ends a line immediately. A following LF adds only an ignored empty line.
+   for(let index=0;index<chunk.length&&!answered;index++){
+    if(chunk[index]!==10&&chunk[index]!==13)continue;
     const piece=chunk.subarray(from,index);from=index+1;
     answered=check(line.length?Buffer.concat([line,piece]):piece);line=Buffer.alloc(0);
    }

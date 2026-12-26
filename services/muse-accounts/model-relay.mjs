@@ -150,7 +150,7 @@ const connectRetryError=new Set(['EAI_AGAIN','EAI_FAIL','ENOTFOUND','ECONNREFUSE
 export async function forwardModel({config,body,res,signal,queueMs,metadata,usage,allowSupplierFailover=false,onAccepted,transport=transportPolicy,moveOn,beforePost,singleAttempt=false}){
  const target=completionEndpoint(config.baseURL),serialized=JSON.stringify(forwardedToolSchemas(body));
  if(beforePost&&!beforePost(target.href,serialized))return;
- metadata?.forwarded({model:body.model,bytes:Buffer.byteLength(serialized),stream:body.stream,secret:config.apiKey});
+ metadata?.forwarded({model:body.model,bytes:Buffer.byteLength(serialized),stream:body.stream,secret:config.apiKey,queueMs});
  let upstream,response,connected=false;const eof=()=>metadata?.eof();
  try{
   const started=performance.now();
@@ -202,7 +202,7 @@ export async function forwardModel({config,body,res,signal,queueMs,metadata,usag
    metadata?.failed('invalid_content_type');metadata?.client(502);
    res.writeHead(502,{'content-type':'application/json','cache-control':'no-store',...timings});res.end(JSON.stringify(modelFailure(502,'')));return;
   }
-  const source=body.stream?modelSseBytes(response):response;
+  const source=body.stream?modelSseBytes(response,signal):response;
   const observed=metadata?observeModelResponseBytes(source,metadata):source;
   const metered=usage?observeModelUsageBytes(observed,usage):observed;
   // Metadata and usage observe upstream bytes; only the client copy is corrected.

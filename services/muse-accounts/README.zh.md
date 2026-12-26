@@ -447,6 +447,8 @@ HTTP 拒绝保留 `error` 并增加 `error_code`：`queue_full`、`upload_busy`�
 
 有界响应观察器保持转发字节不变，记录是否看到了 `[DONE]`、普通 EOF、取消或传输错误。元数据过大或格式无效时保持不可用，不作为语义核对成功。诊断不包含请求和响应正文、凭据、Cookie、完整标头或异常原文；例外是上游拒绝后的 `upstream_error`：提供方的 `code`、`type` 和 `message`，先将已知凭据替换为 `<redacted>`，再分别截断至 64、64 和 120 个字符，只留在服务器日志里，不进用量账本，也不回给客户端；每次拒绝还在日志里写一行 `[muse-model-relay] upstream status <状态码> for <发出的模型> (<网关判定>[/<细分原因>]; upstream code <供应商错误码>; request id <请求编号>)`，只写格式固定的值；供应商给出自己的请求编号时（剧变的 `X-Oneapi-Request-Id`，也是剧变逐条扣费记录的键），诊断记录（服务器日志里的 `[muse-model-metadata]` 行）把最后一次供应商尝试的编号记为 `upstream_request_id`，`supplier_attempts` 里每次尝试各记自己的编号；用量账本的结果把最后一次尝试的编号记为 `upstreamRequestId`；剧变出图任务完成时把它记在 `units_json` 的 `upstream_request_id` 里，剧变拒绝或回了不能用的结果时记在那次尝试的 `attempts_json` 条目里；不保存原始请求或 SSE 正文，不证明稿件质量，也不改变准入、重试与计费。网关改动的部署与桌面构建分别进行。
 
+流式请求的服务端日志中，`timing_ms` 以网关开始观察请求为起点，单位为毫秒。可比较首次和末次转发（`first_dispatch`、`dispatch`）、末次上游响应头（`upstream_headers`）、观察到的首个响应体字节（含心跳，`first_byte`）、中转放行（`accepted`）、首次推理、工具调用和非空白正文（`first_reasoning`、`first_tool`、`first_text`）以及记录结束（`finished`）。只有 `queue_wait` 是单独的耗时，表示实际测得的 Key 名额等待时间。缺值表示未知，不是零。换路后，响应标识、结束标记和输出时间只对应最后一次尝试。若换路后没有再发出请求，日志的 `timing_ms` 只保留 `first_dispatch` 和 `finished`。中转支持开头的 UTF-8 BOM 和 CR、LF、CRLF 分隔符，不必等下一个事件才放行首段回答。若同一块数据里有完整事件，后面紧跟完整的 `[DONE]` 事件，中转会在上游关闭期间先转发前面的完整事件。关闭完成后才转发结束事件，期间若请求已撤销，就不再转发结束事件。这些时间不代表屏幕显示时间或整轮对话耗时。
+
 ### 模型上游连接
 
 模型转发和接口探测只把供应商主机解析为公网 IPv4 地址，并连接第一个结果。`MUSE_MODEL_DNS_CACHE_MS`（默认 30000，范围 0–300000；0 表示不复用）按主机复用已校验的结果；解析失败和非公网结果不缓存。解析失败在诊断 `error_code` 中保留解析器错误码，如 `EAI_AGAIN` 或 `ENOTFOUND`；非公网结果报告 `ERR_MUSE_NO_PUBLIC_IPV4`，不重试。
