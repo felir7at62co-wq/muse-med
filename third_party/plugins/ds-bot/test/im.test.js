@@ -547,6 +547,13 @@ test('a pending secret request sends text without buttons', async (t) => {
   const card = s.fake.sent.at(-1)
   assert.match(card.text, /MY_KEY/)
   assert.equal(card.buttons, undefined)
+  s.rt.state.secretRequests.a = [{ id: 's2', name: 'connection:jubian', kind: 'connection', connection: 'jubian', status: 'pending', askedAt: 2 }]
+  await s.rt.save()
+  await s.flush()
+  const jubian = s.fake.sent.at(-1)
+  assert.match(jubian.text, /Jubian API key.*Settings → Jubian|剧变 API Key.*设置 → 剧变/)
+  assert.doesNotMatch(jubian.text, /token|connection:jubian/i)
+  assert.equal(jubian.buttons, undefined)
 })
 
 test('a read-only host runs no adapter; becoming writable starts it', async (t) => {

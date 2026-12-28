@@ -34,6 +34,7 @@ const load = (text, globals = {}, renderer = react) => {
 }
 const shell = load(await bundle("export * from './src/client/settings-shell.js'"))
 const { SettingsDialog } = load(await bundle("export { SettingsDialog } from './src/client/settings.js'"))
+const { searchHits } = load(await bundle("export { searchHits } from './src/client/settings-palette.js'"))
 const usagePage = await bundle("export { SpendLimit, UsagePage } from './src/client/usage-page.js'")
 const { SpendLimit } = load(usagePage)
 
@@ -472,6 +473,22 @@ test('a DSH page opens in the dialog and draws that section', () => {
   const page = dialog({ page: 'dsh', id: 'archived-sessions', sections })
   assert.ok(page.drawn.some(([name, only]) => name === 'settings.section' && only === 'archived-sessions'))
   assert.equal(textOf(walk(page.tree, node => node.type === 'h2')[0]), 'Archived sessions')
+})
+
+test('the official Jubian section is a direct destination in Bot settings and search', () => {
+  const sections = [{ id: 'jubian', order: 13, label: '剧变' }]
+  const nav = dialog({ sections })
+  const buttons = walk(nav.tree, node => node.type === 'button' && textOf(node) === '剧变')
+  assert.equal(buttons.length, 1)
+  buttons[0].props.onClick()
+  assert.deepEqual(nav.calls, [['dsh', 'jubian']])
+  const page = dialog({ page: 'dsh', id: 'jubian', sections })
+  assert.equal(page.drawn.filter(([name, only]) => name === 'settings.section' && only === 'jubian').length, 1)
+  for (const query of ['剧变', '剧变 API Key', 'Jubian MCP', '剧变密钥']) {
+    const result = searchHits(query, { roster, extra: sections }).find(hit => hit.dshId === 'jubian')
+    assert.equal(result?.page, 'dsh')
+  }
+  assert.equal(searchHits('Jubian', { roster }).length, 0)
 })
 
 const feishuSection = { id: 'xmanrui-dsh-im', order: 21, label: 'IM bots' }

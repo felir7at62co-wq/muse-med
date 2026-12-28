@@ -64,6 +64,13 @@ const waitingFor = (roster, waits) => {
   return names.length === 0 ? '' : t('Waiting for {names}', { names: names.join(t(' and ')) })
 }
 
+// Reordering Main Bots must not make the startup spider fly onto a different
+// character or a photo. The archived Muse Chief may wear the aurora gradient.
+function startupBot(roster) {
+  const spiders = mainBotsOf(roster).filter(bot => bot.avatar?.shape === MAIN_LOOK.shape && !bot.avatar.image)
+  return spiders.find(bot => bot.role === '主理人') ?? spiders[0]
+}
+
 function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, wide, marked, onDragStart }) {
   const id = bot.id
   const part = currentPart(bot)
@@ -75,6 +82,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   const main = isMainOf(roster, id)
   // Muse: every Main Bot is a tile at the top of the open column, not only the first.
   const tile = main
+  const landing = main && bot.avatar?.shape === MAIN_LOOK.shape && startupBot(roster)?.id === id
   const im = links?.get(id)
   const approval = useApproval(useWork, entry => entry.botId === id)
   const waitsRaw = useWork ? useWork(work => JSON.stringify([work.waiting?.[id] ?? null, work.userWaits?.[id] ?? []])) : '[null,[]]'
@@ -106,7 +114,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
       type: 'button', className: 'bt-tile', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
       'data-bot-id': id, title: waitPreview || preview || bot.name, onClick: () => actions.openSession(id), onContextMenu,
       // Muse: the desktop boot scene lands its spider on this tile's avatar (apps/desktop/src/preload-boot-tile.ts).
-      'data-main-bot-tile': '',
+      'data-main-bot-tile': landing ? '' : undefined,
     },
     h(BotAvatar, { bot, size: 60, state, main: true, im, rig: true }),
     h('span', { className: 'bt-tile-name' }, bot.name),
@@ -116,6 +124,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   return h('button', {
     type: 'button', className: 'bt-row', 'aria-label': label, 'aria-current': active ? 'page' : undefined,
     'data-bot-id': id, title: wide ? undefined : bot.name,
+    'data-main-bot-tile': landing ? '' : undefined,
     draggable: wide && !tile && onDragStart ? true : undefined,
     onDragStart: wide && !tile && onDragStart ? event => onDragStart(event, id) : undefined,
     onMouseEnter: wide ? nameIfCut : undefined, onClick: () => actions.openSession(id), onContextMenu,
@@ -1075,9 +1084,7 @@ export function AccountLauncher({ seat = true, settingsOpen, actions, user, look
 
 // The desktop app keeps its main window hidden until the team interface has drawn
 // the first state, and shows its failure page when that never comes. The report
-// says where the Main Bot's avatar is when it wears the start window's whale: the
-// start window hands that whale over at the top of its jump, and it glides onto
-// the avatar here.
+// tells the start window where the Muse spider can land.
 let readyReported = false
 function useReportReady(drawn, roster) {
   useEffect(() => {
@@ -1088,9 +1095,12 @@ function useReportReady(drawn, roster) {
       if (typeof app?.ready !== 'function') return undefined
       // The place is a nicety: whatever goes wrong measuring it, the report still goes.
       let place
-      try { place = mainAvatarPlace(roster) } catch { place = undefined }
+      let mainId
+      try {
+        mainId = startupBot(roster)?.id
+        place = mainAvatarPlace(mainId)
+      } catch { place = undefined }
       if (place === undefined) return app.ready()
-      const mainId = roster.mainBotId
       app.onHandoff?.((from) => { try { glideOnto(mainMarkOf(mainId), from) } catch (error) { quietly('handoff')(error) } })
       return app.ready(place)
     }).catch(quietly('app ready'))
@@ -1104,13 +1114,9 @@ function mainMarkOf(id) {
 }
 
 // The Main Bot's avatar in the team column, in CSS px of the page, with the page's size.
-// Only the default look: a photo or another character would not match the start window's whale.
-function mainAvatarPlace(roster) {
-  const main = roster?.byId?.[roster.mainBotId]
-  if (main === undefined || main.avatar?.image || typeof document === 'undefined') return undefined
-  const look = lookOf(main)
-  if (look.shape !== MAIN_LOOK.shape || look.color !== MAIN_LOOK.color) return undefined
-  const mark = mainMarkOf(main.id)
+function mainAvatarPlace(mainId) {
+  if (mainId === undefined || typeof document === 'undefined') return undefined
+  const mark = mainMarkOf(mainId)
   // Not the opacity: the column fades in as it first draws, which is when this is measured.
   if (!mark || mark.checkVisibility?.({ visibilityProperty: true }) === false) return undefined
   const box = restingBox(mark)

@@ -89,17 +89,15 @@ const NAV_GROUPS = [
 // `guide` was the landing page before Overview.
 const GROUP_ALIASES = { team: 'bots', connect: 'connectors', tools: 'computer', guide: 'overview', balance: 'usage' }
 
-// DSH sections DS Bot's own pages already hold.
-// DSH sections DS Bot's own pages already hold; Account holds the Muse account section.
-// Muse: Jubian's token form opens from its tile on the Connectors page.
+// Account holds the Muse account section. Keep the official Jubian editor directly addressable.
 const IM_ROBOT_SECTION = 'xmanrui-dsh-im'
-const MERGED_SECTIONS = new Set(['general', 'models', MUSE_ACCOUNT_SECTION, 'jubian'])
+const MERGED_SECTIONS = new Set(['general', 'models', MUSE_ACCOUNT_SECTION])
 // DSH General rows placed in Appearance, Basics, or Advanced; the rest go under Advanced.
 const LOOK_ITEMS = ['appearance', 'font-size']
 const BASIC_ITEMS = ['language', 'composer-enter']
 const lookRows = dsh => LOOK_ITEMS.filter(id => (dsh?.items ?? []).some(row => row.id === id)).map(id => dshItem(dsh, id))
 // Muse's own plugin pages each get a mark of their own, so the Engine group does not repeat the fallback gear.
-const DSH_ICONS = { account: IconUserOutlineMedium, 'archived-sessions': IconArchiveOutlineMedium, 'muse-market': SparkIcon, drama: ResumeIcon, subscriptions: UnreadIcon }
+const DSH_ICONS = { account: IconUserOutlineMedium, jubian: KeyIcon, 'archived-sessions': IconArchiveOutlineMedium, 'muse-market': SparkIcon, drama: ResumeIcon, subscriptions: UnreadIcon }
 // Muse: plugin pages the client leaves out; it keeps to what a member uses. The visualize
 // plugin's card style page goes (its cards still draw in chats), and so do the built-in
 // plugins, the Agent presets and the Agent Notes pages (they still load as configured).

@@ -1212,8 +1212,16 @@ var JA = {
   "Let {bot} use {name}?": "{bot} に {name} の使用を許可しますか？",
   "{name} needs a key": "{name} にはシークレットが必要です",
   "{name} needs the {key}": "{name} には{key}が必要です",
-  "Jubian token": "Jubian トークン",
-  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} がこの値を見ることはありません。{connection} の接続に保存され、設定 → コネクタで入力したものと同じ場所です。",
+  "Jubian API key": "Jubian の API キー",
+  "Jubian MCP": "Jubian MCP",
+  "API key saved": "API キーを保存済み",
+  "Sign in to Muse first": "まず Muse にログインしてください",
+  "Save your API key in Settings → Jubian, then return here. Never send it in chat.": "「設定 → Jubian」で API キーを保存し、ここに戻ってください。キーをチャットに送信しないでください。",
+  "Open Jubian settings": "Jubian の設定を開く",
+  "Saved, continue": "保存後に続行",
+  "Save your API key in Settings → Jubian first.": "まず「設定 → Jubian」で API キーを保存してください。",
+  "This request expired. Cancel it and ask again after signing in to Muse.": "このリクエストは無効です。キャンセルし、Muse にログインしてから再度依頼してください。",
+  "Could not confirm the key. Check Settings → Jubian.": "キーの状態を確認できません。「設定 → Jubian」を確認してください。",
   "The connection already has its key": "この接続にはすでにキーがあります",
   "This connection is not part of this Muse.": "この接続はこの Muse にはありません。",
   "The key could not be saved.": "キーを保存できませんでした。",
@@ -4319,8 +4327,16 @@ var KO = {
   "Let {bot} use {name}?": "{bot}이(가) {name}을(를) 사용하도록 허용하시겠습니까?",
   "{name} needs a key": "{name}에 시크릿이 필요합니다",
   "{name} needs the {key}": "{name}에 {key}이(가) 필요합니다",
-  "Jubian token": "Jubian 토큰",
-  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot}은(는) 이 값을 볼 수 없습니다. {connection} 연결에 저장되며, 설정 → 커넥터에서 입력한 것과 같은 곳입니다.",
+  "Jubian API key": "Jubian API 키",
+  "Jubian MCP": "Jubian MCP",
+  "API key saved": "API 키 저장됨",
+  "Sign in to Muse first": "먼저 Muse에 로그인하세요",
+  "Save your API key in Settings → Jubian, then return here. Never send it in chat.": "설정 → Jubian에서 API 키를 저장한 후 여기로 돌아오세요. 키를 채팅으로 보내지 마세요.",
+  "Open Jubian settings": "Jubian 설정 열기",
+  "Saved, continue": "저장 후 계속",
+  "Save your API key in Settings → Jubian first.": "먼저 설정 → Jubian에서 API 키를 저장하세요.",
+  "This request expired. Cancel it and ask again after signing in to Muse.": "이 요청이 만료되었습니다. 취소하고 Muse에 로그인한 후 다시 요청하세요.",
+  "Could not confirm the key. Check Settings → Jubian.": "키 상태를 확인할 수 없습니다. 설정 → Jubian을 확인하세요.",
   "The connection already has its key": "이 연결에는 이미 키가 있습니다",
   "This connection is not part of this Muse.": "이 연결은 이 Muse에 없습니다.",
   "The key could not be saved.": "키를 저장하지 못했습니다.",
@@ -7437,8 +7453,16 @@ var ES = {
   "Let {bot} use {name}?": "¿Permitir que {bot} use {name}?",
   "{name} needs a key": "{name} necesita una clave",
   "{name} needs the {key}": "{name} necesita el {key}",
-  "Jubian token": "Token de Jubian",
-  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} nunca ve el valor. Se guarda en la conexión {connection}, donde también lo guarda Ajustes → Conectores.",
+  "Jubian API key": "clave de API de Jubian",
+  "Jubian MCP": "MCP de Jubian",
+  "API key saved": "Clave de API guardada",
+  "Sign in to Muse first": "Inicia sesión en Muse",
+  "Save your API key in Settings → Jubian, then return here. Never send it in chat.": "Guarda la clave de API en Ajustes → Jubian y vuelve aquí. No la envíes por el chat.",
+  "Open Jubian settings": "Abrir ajustes de Jubian",
+  "Saved, continue": "Ya guardé, continuar",
+  "Save your API key in Settings → Jubian first.": "Primero guarda tu clave de API en Ajustes → Jubian.",
+  "This request expired. Cancel it and ask again after signing in to Muse.": "La solicitud ha caducado. Cancélala, inicia sesión en Muse y vuelve a solicitarla.",
+  "Could not confirm the key. Check Settings → Jubian.": "No se pudo confirmar la clave. Consulta Ajustes → Jubian.",
   "The connection already has its key": "La conexión ya tiene su clave",
   "This connection is not part of this Muse.": "Esta conexión no forma parte de este Muse.",
   "The key could not be saved.": "No se pudo guardar la clave.",
@@ -10525,8 +10549,16 @@ var FR = {
   "Let {bot} use {name}?": "Autoriser {bot} à utiliser {name} ?",
   "{name} needs a key": "{name} a besoin d’une clé",
   "{name} needs the {key}": "{name} a besoin du {key}",
-  "Jubian token": "Jeton Jubian",
-  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} ne voit jamais la valeur. Elle est enregistrée dans la connexion {connection}, là où Réglages → Connecteurs la garde.",
+  "Jubian API key": "clé API Jubian",
+  "Jubian MCP": "MCP Jubian",
+  "API key saved": "Clé API enregistrée",
+  "Sign in to Muse first": "Connectez-vous à Muse",
+  "Save your API key in Settings → Jubian, then return here. Never send it in chat.": "Enregistrez la clé API dans Réglages → Jubian, puis revenez ici. Ne l’envoyez jamais dans le chat.",
+  "Open Jubian settings": "Réglages de Jubian",
+  "Saved, continue": "Enregistré, continuer",
+  "Save your API key in Settings → Jubian first.": "Enregistrez d’abord votre clé API dans Réglages → Jubian.",
+  "This request expired. Cancel it and ask again after signing in to Muse.": "Cette demande a expiré. Annulez-la, connectez-vous à Muse et renouvelez votre demande.",
+  "Could not confirm the key. Check Settings → Jubian.": "Impossible de confirmer la clé. Consultez Réglages → Jubian.",
   "The connection already has its key": "La connexion a déjà sa clé",
   "This connection is not part of this Muse.": "Cette connexion ne fait pas partie de ce Muse.",
   "The key could not be saved.": "La clé n’a pas pu être enregistrée.",
@@ -13632,8 +13664,16 @@ var DE = {
   "Let {bot} use {name}?": "{bot} erlauben, {name} zu nutzen?",
   "{name} needs a key": "{name} benötigt einen Schlüssel",
   "{name} needs the {key}": "{name} benötigt das {key}",
-  "Jubian token": "Jubian-Token",
-  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} sieht den Wert nie. Er wird in der Verbindung {connection} gespeichert, wo ihn auch Einstellungen → Konnektoren ablegt.",
+  "Jubian API key": "Jubian-API-Schlüssel",
+  "Jubian MCP": "Jubian MCP",
+  "API key saved": "API-Schlüssel gespeichert",
+  "Sign in to Muse first": "Zuerst bei Muse anmelden",
+  "Save your API key in Settings → Jubian, then return here. Never send it in chat.": "Speichere den API-Schlüssel unter Einstellungen → Jubian und kehre hierher zurück. Sende ihn nie im Chat.",
+  "Open Jubian settings": "Jubian-Einstellungen öffnen",
+  "Saved, continue": "Gespeichert, weiter",
+  "Save your API key in Settings → Jubian first.": "Speichere zuerst deinen API-Schlüssel unter Einstellungen → Jubian.",
+  "This request expired. Cancel it and ask again after signing in to Muse.": "Diese Anfrage ist abgelaufen. Brich sie ab, melde dich bei Muse an und frage erneut an.",
+  "Could not confirm the key. Check Settings → Jubian.": "Der Schlüssel konnte nicht bestätigt werden. Prüfe Einstellungen → Jubian.",
   "The connection already has its key": "Die Verbindung hat ihren Schlüssel schon",
   "This connection is not part of this Muse.": "Diese Verbindung gehört nicht zu diesem Muse.",
   "The key could not be saved.": "Der Schlüssel konnte nicht gespeichert werden.",
@@ -15896,7 +15936,7 @@ var ZH = {
   "This DSH cannot set up model providers": "这个 DSH 不能设置模型服务商",
   "Model providers · {count}": "模型服务商 · {count}",
   "Add a provider": "添加服务商",
-  "Needs an API key": "需要 API key",
+  "Needs an API key": "需要 API Key",
   "Key set": "已设置 key",
   "Key set outside DS Bot": "key 在 DS Bot 之外设置",
   "No models": "没有模型",
@@ -16828,8 +16868,16 @@ var ZH = {
   "Let {bot} use {name}?": "允许 {bot} 使用 {name}？",
   "{name} needs a key": "{name} 需要一个密钥",
   "{name} needs the {key}": "{name} 需要{key}",
-  "Jubian token": "剧变 token",
-  "{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.": "{bot} 永远看不到这个值。它会存进{connection}这个连接，和「设置 → 连接器」里填的是同一处。",
+  "Jubian API key": "剧变 API Key",
+  "Jubian MCP": "剧变 MCP",
+  "API key saved": "API Key 已保存",
+  "Sign in to Muse first": "请先登录 Muse",
+  "Save your API key in Settings → Jubian, then return here. Never send it in chat.": "在「设置 → 剧变」保存 API Key，再回到这里继续。请勿把密钥发到聊天里。",
+  "Open Jubian settings": "打开剧变设置",
+  "Saved, continue": "已设置，继续",
+  "Save your API key in Settings → Jubian first.": "请先在「设置 → 剧变」保存 API Key。",
+  "This request expired. Cancel it and ask again after signing in to Muse.": "这张卡已失效。请取消请求，登录 Muse 后重新发起。",
+  "Could not confirm the key. Check Settings → Jubian.": "暂时无法确认密钥状态，请到「设置 → 剧变」刷新查看。",
   "The connection already has its key": "这个连接已经有密钥了",
   "This connection is not part of this Muse.": "这个 Muse 里没有这个连接。",
   "The key could not be saved.": "密钥没能保存。",
@@ -18478,6 +18526,15 @@ var call = async (endpoint, payload, signal) => {
   return result.value;
 };
 
+// src/shared/jubian-key.js
+function jubianKeyState(status) {
+  if (status?.state === "signed-out" || status?.state === "disabled") return status.state;
+  if (typeof status?.owner !== "string" || !status.owner.trim()) return "unavailable";
+  if (status.state === "configured" || status.state === "verified" || status.state === "missing") return status.state;
+  return "unavailable";
+}
+var isJubianKeyName = (name) => /^JUBIAN(?:AI)?(?:_OFFICIAL|_ADMIN)?(?:_MCP)?_(?:API_?KEY|KEY|(?:ACCESS_|API_)?TOKEN)$/i.test(name);
+
 // src/client/inks.js
 var INKS = {
   deepseek: ["#4D6BFE", "#6A84FF"],
@@ -18575,6 +18632,203 @@ function lruSet(map, key, value, max) {
   while (map.size > max) map.delete(map.keys().next().value);
 }
 
+// src/shared/appearance.js
+var MAIN_LOOK = Object.freeze({ shape: "muse-spider", color: "violet" });
+var THEME_KEYS = ["bg", "sidebar", "bubble", "card", "text", "user", "userText", "accent"];
+var BASE_KEYS = ["bg", "text", "sidebar", "bubble", "card", "user", "userText"];
+var MAX_USER_THEMES = 32;
+var USER_THEME = /^my-[a-z0-9-]{1,28}$/;
+var RADIUS = { min: 0, max: 200, initial: 100, step: 10 };
+var DENSITIES = ["compact", "standard", "roomy"];
+var FONT_SIZE = { min: 12, max: 20, initial: 14 };
+var LINE_HEIGHT = { min: 1.3, max: 2, initial: 1.6 };
+var BLUR = { min: 0, max: 40 };
+var DIM = { min: 0, max: 80 };
+var SURFACE = { min: 70, max: 100, initial: 88 };
+var FITS = ["cover", "contain", "tile"];
+var MODES = ["light", "dark", "system"];
+var MAX_CSS = 64 * 1024;
+var MAX_FONT = 200;
+var MAX_BACKGROUND_BYTES = 12 * 1024 * 1024;
+var IMAGE_ID = /^[0-9a-f]{64}$/;
+var IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
+var HEX = /^#[0-9a-f]{6}$/i;
+var FONT_TEXT = /^[^;{}<>\\\p{Cc}]*$/u;
+function utf8Length(text) {
+  let bytes = 0;
+  for (const char of text) {
+    const code = char.codePointAt(0);
+    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
+  }
+  return bytes;
+}
+var AppearanceError = class extends Error {
+};
+var refuse = (message) => {
+  throw new AppearanceError(message);
+};
+var isHex2 = (value) => typeof value === "string" && HEX.test(value);
+var whole = (value, { min, max }) => Number.isInteger(value) && value >= min && value <= max;
+var inRange = (value, { min, max }) => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
+function cleanTheme(theme) {
+  if (theme === null || typeof theme !== "object") refuse("A theme needs a name and its light and dark colors");
+  const label = String(theme.label ?? "").trim().slice(0, 40);
+  if (label === "") refuse("A theme needs a name");
+  const out = { label };
+  for (const mode of ["light", "dark"]) {
+    out[mode] = {};
+    for (const key of THEME_KEYS) {
+      const color = theme[mode]?.[key];
+      if (!isHex2(color)) refuse(`Theme ${mode}.${key} must be a #rrggbb color`);
+      out[mode][key] = color.toLowerCase();
+    }
+    const base = theme[mode]?.base;
+    if (base !== void 0 && base !== null && typeof base === "object" && BASE_KEYS.every((key) => isHex2(base[key]))) {
+      out[mode].base = Object.fromEntries(BASE_KEYS.map((key) => [key, base[key].toLowerCase()]));
+    }
+  }
+  return out;
+}
+function cleanBackground(value) {
+  if (value === null || typeof value !== "object") refuse("A background needs a kind");
+  const common = {};
+  if (value.blur !== void 0) {
+    if (!whole(value.blur, BLUR)) refuse(`Blur is a whole number from ${BLUR.min} to ${BLUR.max}`);
+    if (value.blur > 0) common.blur = value.blur;
+  }
+  if (value.dim !== void 0) {
+    if (!whole(value.dim, DIM)) refuse(`Dim is a whole percent from ${DIM.min} to ${DIM.max}`);
+    if (value.dim > 0) common.dim = value.dim;
+  }
+  if (value.surface !== void 0) {
+    if (!whole(value.surface, SURFACE)) refuse(`Surface opacity is a whole percent from ${SURFACE.min} to ${SURFACE.max}`);
+    common.surface = value.surface;
+  }
+  switch (value.kind) {
+    case "color":
+      if (!isHex2(value.color)) refuse("A color background needs a #rrggbb color");
+      return { kind: "color", color: value.color.toLowerCase(), ...common };
+    case "gradient":
+      if (!isHex2(value.from) || !isHex2(value.to)) refuse("A gradient needs two #rrggbb colors");
+      if (value.angle !== void 0 && !whole(value.angle, { min: 0, max: 359 })) refuse("The gradient angle is a whole number from 0 to 359");
+      return { kind: "gradient", from: value.from.toLowerCase(), to: value.to.toLowerCase(), angle: value.angle ?? 180, ...common };
+    case "image":
+      if (typeof value.image !== "string" || !IMAGE_ID.test(value.image)) refuse("An image background needs a saved picture");
+      if (value.fit !== void 0 && !FITS.includes(value.fit)) refuse(`Fit is one of ${FITS.join(", ")}`);
+      return { kind: "image", image: value.image, ...value.fit && value.fit !== "cover" ? { fit: value.fit } : {}, ...common };
+    default:
+      return refuse("A background is a color, a gradient or an image");
+  }
+}
+var fontText = (value, what) => {
+  if (typeof value !== "string" || value.length > MAX_FONT || !FONT_TEXT.test(value) || /\/\*|\*\//.test(value)) refuse(`${what} is a list of font names, separated by commas`);
+  return value.trim();
+};
+var GENERIC = /* @__PURE__ */ new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong"]);
+function fontStack(value) {
+  return String(value ?? "").split(",").map((name) => name.trim().replace(/^["']+|["']+$/g, "").trim()).filter(Boolean).map((name) => GENERIC.has(name.toLowerCase()) ? name.toLowerCase() : `"${name.replace(/[\\"]/g, "\\$&")}"`).join(",");
+}
+var FIELDS = {
+  radius: (value) => {
+    if (!whole(value, RADIUS)) refuse(`Corner size is a whole percent from ${RADIUS.min} to ${RADIUS.max}`);
+    return value === RADIUS.initial ? void 0 : value;
+  },
+  density: (value) => {
+    if (!DENSITIES.includes(value)) refuse(`Density is one of ${DENSITIES.join(", ")}`);
+    return value === "standard" ? void 0 : value;
+  },
+  background: cleanBackground,
+  css: (value) => {
+    if (typeof value !== "string") refuse("The stylesheet must be text");
+    if (utf8Length(value) > MAX_CSS) refuse(`The stylesheet holds at most ${MAX_CSS / 1024} KB`);
+    return value.trim() === "" ? void 0 : value;
+  },
+  mode: (value) => {
+    if (!MODES.includes(value)) refuse(`Appearance is one of ${MODES.join(", ")}`);
+    return value === "system" ? void 0 : value;
+  },
+  uiFont: (value) => fontText(value, "The interface font") || void 0,
+  codeFont: (value) => fontText(value, "The code font") || void 0,
+  fontSize: (value) => {
+    if (!whole(value, FONT_SIZE)) refuse(`Font size is a whole number from ${FONT_SIZE.min} to ${FONT_SIZE.max}`);
+    return value === FONT_SIZE.initial ? void 0 : value;
+  },
+  lineHeight: (value) => {
+    if (!inRange(value, LINE_HEIGHT)) refuse(`Line height is from ${LINE_HEIGHT.min} to ${LINE_HEIGHT.max}`);
+    const rounded = Math.round(value * 20) / 20;
+    return rounded === LINE_HEIGHT.initial ? void 0 : rounded;
+  },
+  material: (value) => {
+    if (typeof value !== "boolean") refuse("Window material is on or off");
+    return value ? void 0 : false;
+  }
+};
+var APPEARANCE_FIELDS = Object.keys(FIELDS);
+var COMPUTER_APPEARANCE_FIELDS = /* @__PURE__ */ new Set(["css", "mode", "uiFont", "codeFont", "fontSize", "lineHeight", "material"]);
+function patchAppearance(current2, patch) {
+  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) refuse("An appearance change names its fields");
+  const next = { ...current2 };
+  for (const [field, value] of Object.entries(patch)) {
+    const clean = FIELDS[field];
+    if (clean === void 0) refuse(`Unknown appearance field: ${field}`);
+    const kept = value === null ? void 0 : clean(value);
+    if (kept === void 0) delete next[field];
+    else next[field] = kept;
+  }
+  return next;
+}
+function readAppearance(appearance) {
+  const out = {};
+  if (appearance === null || typeof appearance !== "object") return out;
+  for (const [field, value] of Object.entries(appearance)) {
+    try {
+      const kept = FIELDS[field]?.(value);
+      if (kept !== void 0) out[field] = kept;
+    } catch {
+    }
+  }
+  return out;
+}
+function backgroundImages(...backgrounds) {
+  return backgrounds.flatMap((background) => background?.kind === "image" && IMAGE_ID.test(background.image) ? [background.image] : []);
+}
+var THEME_FILE = "ds-bot-theme";
+var NOT_CARRIED = ["mode", "material", "css"];
+var CARRIED_FIELDS = Object.keys(FIELDS).filter((field) => !NOT_CARRIED.includes(field));
+var withoutBase = (theme) => ({ ...theme, light: dropBase(theme.light), dark: dropBase(theme.dark) });
+var dropBase = ({ base: _base, ...colors }) => colors;
+function themeFile(theme, appearance = {}, image) {
+  const carried = readAppearance(appearance);
+  for (const field of NOT_CARRIED) delete carried[field];
+  return { format: THEME_FILE, version: 1, theme: withoutBase(cleanTheme(theme)), appearance: carried, ...image ? { image } : {} };
+}
+function readThemeFile(text) {
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    refuse("This file is not a DS Bot theme");
+  }
+  if (parsed?.format !== THEME_FILE || parsed.version !== 1) refuse("This file is not a DS Bot theme");
+  const theme = withoutBase(cleanTheme(parsed.theme));
+  const appearance = readAppearance(parsed.appearance);
+  for (const field of NOT_CARRIED) delete appearance[field];
+  const image = typeof parsed.image === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/i.test(parsed.image) ? parsed.image : void 0;
+  if (appearance.background?.kind === "image" && image === void 0) delete appearance.background;
+  for (const field of CARRIED_FIELDS) appearance[field] ??= null;
+  return { theme, appearance, ...image ? { image } : {} };
+}
+var channel = (value) => {
+  const c = value / 255;
+  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+};
+var luminanceOf = (hex) => 0.2126 * channel(parseInt(hex.slice(1, 3), 16)) + 0.7152 * channel(parseInt(hex.slice(3, 5), 16)) + 0.0722 * channel(parseInt(hex.slice(5, 7), 16));
+function contrast(a, b2) {
+  const [hi, lo] = [luminanceOf(a), luminanceOf(b2)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+var READABLE = 4.5;
+
 // src/client/characters.js
 var CHARACTERS = {
   whale: { label: "Whale", body: "M65.3 20.9l5.1 .1 4.8 .9 4.8 1.7 4.3 2.3 3.8 3.1 3 3.4 2.3 3.8 1.6 4.3 .9 4.3 0 4.8-.8 4.8-1.4 4.3-2.3 4.3-3.2 4.3-3.4 3.3-4.3 3.1-7.2 3.5-7.6 1.7-7.2 .1-9.6-1.6-3.3-1-2.9-1.7-8.8-8.9-6-4.7-3.3-.5-7.7 1.1-4.8-.1-4.7-1.2-1.9-1.2-1-1-.5-1.5 .4-1.4 1.1-1.3 1.9-1.3 4.7-1.5 7.7-.6 1.1-.5 .7-1 0-1.4-2.8-7.2-1.2-5.3-.1-4.3 .4-1.4 .9-1.2 1.9-.2 2 1 2.2 2.3 2.2 3.4 3.2 7.6 1.9 9.7 .5-.1 1.1-7.2 1.8-4.8 3.2-5.2 3.9-4.3 4.9-3.9 5.6-2.9 5.8-1.9z", paints: [["M93.3 55.8l1-.3 .1 1.2-2.4 5.3-3.4 4.8-3.8 3.8-4.8 3.4-5.7 2.8-4.8 1.5-4.8 .4 20.1-17.4 5.2-3.7z", "#fff", 1]], shade: "M88.6 29.5l2.4 2.9 1.9 2.8 2.4 6.3 .5 3.3 .1 5.3-1.5 6.6-1.9 4.3-2 3.3-4.8 5.4-5.7 4.3-7.2 3.3-6.2 1.5-6.7 .1-3.3-.2-9.6-1.8-3.3-1.5-2.4-1.9-8.6-8.9-5.3-3.9-3.3-.1-2.9 .2-3.3 .8-5.8 0-4.3-1-2.9-1.9 .6-.6 3.8-1.3 10.5-2.5 4.3 .9 1.4-.1 2.2-1.7 .5-1.4-.3-1.5-1.2-1.4-2.2-1.4-1.2-1.9-.6-12 .4-3.3 .5-.5 2.9 3.8 2.4 4.8 1.9 5.7 .7 5.8 .7 2.8 2.1 2.4 2.7 5.5 3.8 4.3 2.9 2.2 3.3 1 3.4-.4 6.2-3 7.1-4.5 7.3-5.6 6.6-5.9 5.9-6.5 3.7-5.3 1.7-4.2 .1-2.9z", light: "M55.6 22.8l1.9-.3 1.5 .3 .6 1 .1 .9-2 4.3-3.8 5.3-5.8 6.2-5.4 4.4-4.8 2.3-1.4 0-1.2-.5-.8-1.9 .5-3.3 2.5-4.8 3.3-4.3 2.4-2.4 5.3-3.9zM19.3 28.1l-1.4 2 .3-1.1zM21.7 49.1l.6 .5-.3 .5-.8 0zM35.8 52l1.2-.4 .9 .7 .7 1.6-.4 .9-1.2 .1-2.6-.5zM7.2 52.9l-2.9 2.9 1.2-1.6z", eyes: [[72.5, 48.4, 9.3, 23, -15.8], [85.6, 43.4, 7, 22.9, -21.2]] },
@@ -18602,7 +18856,6 @@ var PICKER_SHAPES = Object.keys(CHARACTERS);
 var PICKER_COLUMNS = 5;
 var DEFAULT_SHAPES = ["star", "moon", "gumdrop", "peanut", "bunny", "kitty", "acorn"];
 var FALLBACK_SHAPE = "gumdrop";
-var MAIN_LOOK = Object.freeze({ shape: "muse-spider", color: "violet" });
 var CHARACTER_COLORS = ["black", "brown", "red", "orange", "yellow", "green", "cyan", "blue", "violet", "magenta", "gray", "aurora"];
 var DEFAULT_COLORS = CHARACTER_COLORS.filter((color) => !["black", "gray", "brown"].includes(color) && !GRADIENTS[color]);
 var isColor = (color) => isHex(color) || Object.hasOwn(INKS, color);
@@ -19249,7 +19502,7 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     secretSet: (payload) => after(call2("secret-set", payload)),
     secretAllow: (requestId) => after(call2("secret-allow", { requestId })),
     secretCancel: (requestId) => after(call2("secret-cancel", { requestId })),
-    // Muse: the page saved a connection's key with the connection's own plugin; the Host checks that before it tells the Bot.
+    // The user returned from Settings. Send only the request ID for a same-login status check.
     secretConnectionSaved: (requestId) => after(call2("secret-connection-saved", { requestId })),
     secretUpdate: (name, { scope, purpose } = {}) => after(call2("secret-update", { name, scope, purpose })),
     secretDelete: (name) => after(call2("secret-delete", { name })),
@@ -19374,202 +19627,6 @@ function teamActions({ call: call2, after, partFor, roster, ui, live, cards, hel
     })
   };
 }
-
-// src/shared/appearance.js
-var THEME_KEYS = ["bg", "sidebar", "bubble", "card", "text", "user", "userText", "accent"];
-var BASE_KEYS = ["bg", "text", "sidebar", "bubble", "card", "user", "userText"];
-var MAX_USER_THEMES = 32;
-var USER_THEME = /^my-[a-z0-9-]{1,28}$/;
-var RADIUS = { min: 0, max: 200, initial: 100, step: 10 };
-var DENSITIES = ["compact", "standard", "roomy"];
-var FONT_SIZE = { min: 12, max: 20, initial: 14 };
-var LINE_HEIGHT = { min: 1.3, max: 2, initial: 1.6 };
-var BLUR = { min: 0, max: 40 };
-var DIM = { min: 0, max: 80 };
-var SURFACE = { min: 70, max: 100, initial: 88 };
-var FITS = ["cover", "contain", "tile"];
-var MODES = ["light", "dark", "system"];
-var MAX_CSS = 64 * 1024;
-var MAX_FONT = 200;
-var MAX_BACKGROUND_BYTES = 12 * 1024 * 1024;
-var IMAGE_ID = /^[0-9a-f]{64}$/;
-var IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp", "image/gif"];
-var HEX = /^#[0-9a-f]{6}$/i;
-var FONT_TEXT = /^[^;{}<>\\\p{Cc}]*$/u;
-function utf8Length(text) {
-  let bytes = 0;
-  for (const char of text) {
-    const code = char.codePointAt(0);
-    bytes += code < 128 ? 1 : code < 2048 ? 2 : code < 65536 ? 3 : 4;
-  }
-  return bytes;
-}
-var AppearanceError = class extends Error {
-};
-var refuse = (message) => {
-  throw new AppearanceError(message);
-};
-var isHex2 = (value) => typeof value === "string" && HEX.test(value);
-var whole = (value, { min, max }) => Number.isInteger(value) && value >= min && value <= max;
-var inRange = (value, { min, max }) => typeof value === "number" && Number.isFinite(value) && value >= min && value <= max;
-function cleanTheme(theme) {
-  if (theme === null || typeof theme !== "object") refuse("A theme needs a name and its light and dark colors");
-  const label = String(theme.label ?? "").trim().slice(0, 40);
-  if (label === "") refuse("A theme needs a name");
-  const out = { label };
-  for (const mode of ["light", "dark"]) {
-    out[mode] = {};
-    for (const key of THEME_KEYS) {
-      const color = theme[mode]?.[key];
-      if (!isHex2(color)) refuse(`Theme ${mode}.${key} must be a #rrggbb color`);
-      out[mode][key] = color.toLowerCase();
-    }
-    const base = theme[mode]?.base;
-    if (base !== void 0 && base !== null && typeof base === "object" && BASE_KEYS.every((key) => isHex2(base[key]))) {
-      out[mode].base = Object.fromEntries(BASE_KEYS.map((key) => [key, base[key].toLowerCase()]));
-    }
-  }
-  return out;
-}
-function cleanBackground(value) {
-  if (value === null || typeof value !== "object") refuse("A background needs a kind");
-  const common = {};
-  if (value.blur !== void 0) {
-    if (!whole(value.blur, BLUR)) refuse(`Blur is a whole number from ${BLUR.min} to ${BLUR.max}`);
-    if (value.blur > 0) common.blur = value.blur;
-  }
-  if (value.dim !== void 0) {
-    if (!whole(value.dim, DIM)) refuse(`Dim is a whole percent from ${DIM.min} to ${DIM.max}`);
-    if (value.dim > 0) common.dim = value.dim;
-  }
-  if (value.surface !== void 0) {
-    if (!whole(value.surface, SURFACE)) refuse(`Surface opacity is a whole percent from ${SURFACE.min} to ${SURFACE.max}`);
-    common.surface = value.surface;
-  }
-  switch (value.kind) {
-    case "color":
-      if (!isHex2(value.color)) refuse("A color background needs a #rrggbb color");
-      return { kind: "color", color: value.color.toLowerCase(), ...common };
-    case "gradient":
-      if (!isHex2(value.from) || !isHex2(value.to)) refuse("A gradient needs two #rrggbb colors");
-      if (value.angle !== void 0 && !whole(value.angle, { min: 0, max: 359 })) refuse("The gradient angle is a whole number from 0 to 359");
-      return { kind: "gradient", from: value.from.toLowerCase(), to: value.to.toLowerCase(), angle: value.angle ?? 180, ...common };
-    case "image":
-      if (typeof value.image !== "string" || !IMAGE_ID.test(value.image)) refuse("An image background needs a saved picture");
-      if (value.fit !== void 0 && !FITS.includes(value.fit)) refuse(`Fit is one of ${FITS.join(", ")}`);
-      return { kind: "image", image: value.image, ...value.fit && value.fit !== "cover" ? { fit: value.fit } : {}, ...common };
-    default:
-      return refuse("A background is a color, a gradient or an image");
-  }
-}
-var fontText = (value, what) => {
-  if (typeof value !== "string" || value.length > MAX_FONT || !FONT_TEXT.test(value) || /\/\*|\*\//.test(value)) refuse(`${what} is a list of font names, separated by commas`);
-  return value.trim();
-};
-var GENERIC = /* @__PURE__ */ new Set(["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong"]);
-function fontStack(value) {
-  return String(value ?? "").split(",").map((name) => name.trim().replace(/^["']+|["']+$/g, "").trim()).filter(Boolean).map((name) => GENERIC.has(name.toLowerCase()) ? name.toLowerCase() : `"${name.replace(/[\\"]/g, "\\$&")}"`).join(",");
-}
-var FIELDS = {
-  radius: (value) => {
-    if (!whole(value, RADIUS)) refuse(`Corner size is a whole percent from ${RADIUS.min} to ${RADIUS.max}`);
-    return value === RADIUS.initial ? void 0 : value;
-  },
-  density: (value) => {
-    if (!DENSITIES.includes(value)) refuse(`Density is one of ${DENSITIES.join(", ")}`);
-    return value === "standard" ? void 0 : value;
-  },
-  background: cleanBackground,
-  css: (value) => {
-    if (typeof value !== "string") refuse("The stylesheet must be text");
-    if (utf8Length(value) > MAX_CSS) refuse(`The stylesheet holds at most ${MAX_CSS / 1024} KB`);
-    return value.trim() === "" ? void 0 : value;
-  },
-  mode: (value) => {
-    if (!MODES.includes(value)) refuse(`Appearance is one of ${MODES.join(", ")}`);
-    return value === "system" ? void 0 : value;
-  },
-  uiFont: (value) => fontText(value, "The interface font") || void 0,
-  codeFont: (value) => fontText(value, "The code font") || void 0,
-  fontSize: (value) => {
-    if (!whole(value, FONT_SIZE)) refuse(`Font size is a whole number from ${FONT_SIZE.min} to ${FONT_SIZE.max}`);
-    return value === FONT_SIZE.initial ? void 0 : value;
-  },
-  lineHeight: (value) => {
-    if (!inRange(value, LINE_HEIGHT)) refuse(`Line height is from ${LINE_HEIGHT.min} to ${LINE_HEIGHT.max}`);
-    const rounded = Math.round(value * 20) / 20;
-    return rounded === LINE_HEIGHT.initial ? void 0 : rounded;
-  },
-  material: (value) => {
-    if (typeof value !== "boolean") refuse("Window material is on or off");
-    return value ? void 0 : false;
-  }
-};
-var APPEARANCE_FIELDS = Object.keys(FIELDS);
-var COMPUTER_APPEARANCE_FIELDS = /* @__PURE__ */ new Set(["css", "mode", "uiFont", "codeFont", "fontSize", "lineHeight", "material"]);
-function patchAppearance(current2, patch) {
-  if (patch === null || typeof patch !== "object" || Array.isArray(patch)) refuse("An appearance change names its fields");
-  const next = { ...current2 };
-  for (const [field, value] of Object.entries(patch)) {
-    const clean = FIELDS[field];
-    if (clean === void 0) refuse(`Unknown appearance field: ${field}`);
-    const kept = value === null ? void 0 : clean(value);
-    if (kept === void 0) delete next[field];
-    else next[field] = kept;
-  }
-  return next;
-}
-function readAppearance(appearance) {
-  const out = {};
-  if (appearance === null || typeof appearance !== "object") return out;
-  for (const [field, value] of Object.entries(appearance)) {
-    try {
-      const kept = FIELDS[field]?.(value);
-      if (kept !== void 0) out[field] = kept;
-    } catch {
-    }
-  }
-  return out;
-}
-function backgroundImages(...backgrounds) {
-  return backgrounds.flatMap((background) => background?.kind === "image" && IMAGE_ID.test(background.image) ? [background.image] : []);
-}
-var THEME_FILE = "ds-bot-theme";
-var NOT_CARRIED = ["mode", "material", "css"];
-var CARRIED_FIELDS = Object.keys(FIELDS).filter((field) => !NOT_CARRIED.includes(field));
-var withoutBase = (theme) => ({ ...theme, light: dropBase(theme.light), dark: dropBase(theme.dark) });
-var dropBase = ({ base: _base, ...colors }) => colors;
-function themeFile(theme, appearance = {}, image) {
-  const carried = readAppearance(appearance);
-  for (const field of NOT_CARRIED) delete carried[field];
-  return { format: THEME_FILE, version: 1, theme: withoutBase(cleanTheme(theme)), appearance: carried, ...image ? { image } : {} };
-}
-function readThemeFile(text) {
-  let parsed;
-  try {
-    parsed = JSON.parse(text);
-  } catch {
-    refuse("This file is not a DS Bot theme");
-  }
-  if (parsed?.format !== THEME_FILE || parsed.version !== 1) refuse("This file is not a DS Bot theme");
-  const theme = withoutBase(cleanTheme(parsed.theme));
-  const appearance = readAppearance(parsed.appearance);
-  for (const field of NOT_CARRIED) delete appearance[field];
-  const image = typeof parsed.image === "string" && /^data:image\/(png|jpeg|webp|gif);base64,/i.test(parsed.image) ? parsed.image : void 0;
-  if (appearance.background?.kind === "image" && image === void 0) delete appearance.background;
-  for (const field of CARRIED_FIELDS) appearance[field] ??= null;
-  return { theme, appearance, ...image ? { image } : {} };
-}
-var channel = (value) => {
-  const c = value / 255;
-  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-};
-var luminanceOf = (hex) => 0.2126 * channel(parseInt(hex.slice(1, 3), 16)) + 0.7152 * channel(parseInt(hex.slice(3, 5), 16)) + 0.0722 * channel(parseInt(hex.slice(5, 7), 16));
-function contrast(a, b2) {
-  const [hi, lo] = [luminanceOf(a), luminanceOf(b2)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-var READABLE = 4.5;
 
 // src/shared/reply-fonts.js
 var FONT_ROUTE = "api/bot/fonts";
@@ -23780,11 +23837,10 @@ function CellEmpty({ className }) {
 var import_react8 = require("react");
 var MIN_VALUE = 4;
 var NONE = {};
-var CONNECTIONS = {
-  jubian: { title: () => t("Jubian"), key: () => t("Jubian token") }
-};
-var isConnectionCard = (request) => request.kind === "connection";
-var connectionOf = (request) => isConnectionCard(request) && typeof request.connection === "string" && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : void 0;
+var isJubian = (request) => request.connection === "jubian" || isJubianKeyName(request.name);
+var isConnectionCard = (request) => request.kind === "connection" || request.connection !== void 0 || isJubian(request);
+var expiredRequest = () => t("This request expired. Cancel it and ask again after signing in to Muse.");
+var connectionError = (failure2) => failure2?.code === "bot/jubian-expired" ? expiredRequest() : failure2?.code === "bot/jubian-missing" ? t("Save your API key in Settings → Jubian first.") : t("Could not confirm the key. Check Settings → Jubian.");
 var KeyIcon = () => (0, import_react8.createElement)(
   "svg",
   { width: 15, height: 15, viewBox: "0 0 20 20", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true },
@@ -23876,7 +23932,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
   const busyRef = (0, import_react8.useRef)(false);
   const hold = useDockHold(sessionId, "secret", request.id, actions, inline);
   const noteId = (0, import_react8.useId)();
-  const connection = connectionOf(request);
+  const connection = isConnectionCard(request);
   const secret = (roster.secrets ?? []).find((entry) => entry.name === request.name);
   const run2 = (make) => {
     if (busyRef.current) return void 0;
@@ -23884,35 +23940,59 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
     busyRef.current = true;
     setBusy(true);
     setError("");
-    return Promise.resolve().then(make).then(() => setValue(""), (failure2) => setError(failure2?.message ?? String(failure2))).finally(() => {
+    return Promise.resolve().then(make).then(() => setValue(""), (failure2) => setError(connection ? connectionError(failure2) : failure2?.message ?? String(failure2))).finally(() => {
       busyRef.current = false;
       setBusy(false);
     });
   };
   const cancel = () => run2(() => actions.secretCancel(request.id));
+  if (connection) {
+    const jubian = isJubian(request);
+    const confirmable = jubian && Boolean(request.loginBinding) && Boolean(actions.secretConnectionSaved);
+    const open = () => {
+      hold();
+      actions.openSettings("dsh", "jubian");
+    };
+    const confirm = () => run2(() => actions.secretConnectionSaved(request.id));
+    return (0, import_react8.createElement)(
+      "div",
+      { className: "bt-q bt-secret", role: "group", "aria-describedby": noteId, "data-kind": "connection", onFocusCapture: hold, onPointerDownCapture: hold },
+      (0, import_react8.createElement)(SecretHead, {
+        bot,
+        title: jubian ? t("{name} needs the {key}", { name: bot.name, key: t("Jubian API key") }) : t("This connection is not part of this Muse."),
+        name: jubian ? t("Jubian MCP") : request.name,
+        detail: request.purpose,
+        onClose: busy ? void 0 : cancel
+      }),
+      (0, import_react8.createElement)("div", { className: "bt-secret-note", id: noteId }, !jubian ? t("This connection is not part of this Muse.") : confirmable ? t("Save your API key in Settings → Jubian, then return here. Never send it in chat.") : expiredRequest()),
+      error ? (0, import_react8.createElement)("div", { className: "bt-secret-error", role: "alert" }, error) : null,
+      (0, import_react8.createElement)(
+        "div",
+        { className: "bt-q-foot" },
+        (0, import_react8.createElement)("button", { type: "button", className: "bt-q-btn", disabled: busy, onClick: cancel }, t("Cancel")),
+        confirmable ? (0, import_react8.createElement)("button", { type: "button", className: "bt-q-btn", disabled: busy, onClick: confirm }, t("Saved, continue")) : null,
+        jubian && actions.openSettings ? (0, import_react8.createElement)("button", { type: "button", className: "bt-q-submit", disabled: busy, onClick: open }, t("Open Jubian settings")) : null
+      )
+    );
+  }
   const long = value.trim().length >= MIN_VALUE;
-  const saveToConnection = async () => {
-    await actions.connectionKeySet(request.connection, value.trim());
-    await actions.secretConnectionSaved(request.id);
-  };
   const save = () => {
-    if (!long || busy || isConnectionCard(request) && !connection) return;
-    void run2(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope }));
+    if (!long || busy) return;
+    void run2(() => actions.secretSet({ requestId: request.id, value, scope }));
   };
   const allow = () => {
     if (!busy) void run2(() => actions.secretAllow(request.id));
   };
-  const unknown = isConnectionCard(request) && !connection;
-  const filling = !unknown && (request.kind !== "allow" || replacing);
+  const filling = request.kind !== "allow" || replacing;
   const warn = insecure() ? (0, import_react8.createElement)("div", { className: "bt-secret-warn", role: "note" }, (0, import_react8.createElement)(WarnIcon), t("This page is not on HTTPS: the key crosses the network unencrypted.")) : null;
   return (0, import_react8.createElement)(
     "div",
     { className: "bt-q bt-secret", role: "group", "aria-describedby": noteId, "data-kind": request.kind, onFocusCapture: hold, onPointerDownCapture: hold },
     (0, import_react8.createElement)(SecretHead, {
       bot,
-      title: connection ? t("{name} needs the {key}", { name: bot.name, key: connection.key() }) : request.kind === "allow" ? t("Let {bot} use {name}?", { bot: bot.name, name: request.name }) : t("{name} needs a key", { name: bot.name }),
+      title: request.kind === "allow" ? t("Let {bot} use {name}?", { bot: bot.name, name: request.name }) : t("{name} needs a key", { name: bot.name }),
       detail: request.purpose,
-      name: connection ? connection.title() : request.name,
+      name: request.name,
       onClose: busy ? void 0 : cancel
     }),
     request.kind === "allow" ? (0, import_react8.createElement)("div", { className: "bt-secret-saved" }, (0, import_react8.createElement)(KeyIcon), t("Saved for {scope}", { scope: scopeLabel(secret?.scope, roster) })) : null,
@@ -23922,7 +24002,7 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
       (0, import_react8.createElement)("label", { className: "bt-q-field bt-secret-field" }, (0, import_react8.createElement)(MaskedInput, { value, onChange: (next) => {
         hold();
         setValue(next);
-      }, onEnter: save, label: t("Value of {name}", { name: connection ? connection.key() : request.name }), autoFocus: replacing })),
+      }, onEnter: save, label: t("Value of {name}", { name: request.name }), autoFocus: replacing })),
       request.kind === "fill" ? (0, import_react8.createElement)(ScopeSwitch, { value: scope, onChange: (next) => {
         hold();
         setScope(next);
@@ -23931,7 +24011,9 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
     (0, import_react8.createElement)(
       "div",
       { className: "bt-secret-note", id: noteId },
-      unknown ? t("This connection is not part of this Muse.") : connection ? t("{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.", { bot: bot.name, connection: connection.title() }) : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), (0, import_react8.createElement)("code", { key: "env" }, `$DSH_SECRET_${request.name}`), "."],
+      t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }),
+      (0, import_react8.createElement)("code", null, `$DSH_SECRET_${request.name}`),
+      ".",
       filling && value !== "" && !long ? t(" At least {count} characters.", { count: MIN_VALUE }) : ""
     ),
     warn,
@@ -23944,14 +24026,14 @@ function SecretCard({ sessionId, bot, request, roster, actions, inline = false }
         setReplacing(true);
       } }, t("Replace value")) : null,
       (0, import_react8.createElement)("button", { type: "button", className: "bt-q-btn", disabled: busy, onClick: cancel }, t("Cancel")),
-      unknown ? null : filling ? (0, import_react8.createElement)("button", { type: "button", className: "bt-q-submit", disabled: !long || busy, onClick: save }, busy ? t("Saving…") : t("Save")) : (0, import_react8.createElement)("button", { type: "button", className: "bt-q-submit", disabled: busy, onClick: allow }, busy ? t("Allowing…") : t("Allow"))
+      filling ? (0, import_react8.createElement)("button", { type: "button", className: "bt-q-submit", disabled: !long || busy, onClick: save }, busy ? t("Saving…") : t("Save")) : (0, import_react8.createElement)("button", { type: "button", className: "bt-q-submit", disabled: busy, onClick: allow }, busy ? t("Allowing…") : t("Allow"))
     )
   );
 }
 function SettledSecret({ bot, request, roster }) {
   const canceled = request.status === "canceled";
-  const connection = connectionOf(request);
-  const name = connection ? connection.key() : request.name;
+  const connection = request.kind === "connection";
+  const name = connection && isJubian(request) ? request.loginBinding ? t("Jubian API key") : t("Jubian") : request.name;
   const text = canceled ? t("{bot} asked for {name}", { bot: bot.name, name }) : request.status === "allowed" ? t("Allowed {bot} to use {name}", { bot: bot.name, name }) : t("Saved {name}", { name });
   return (0, import_react8.createElement)(
     "div",
@@ -40942,7 +41024,7 @@ function inboxSummary(item, t2, nameOf2 = () => void 0) {
       return item.taskTitle ? `${item.taskTitle} · ${what}` : what;
     }
     case "secret":
-      return t2("Asks for the secret {name}", { name: text });
+      return text === "connection:jubian" || isJubianKeyName(text) ? t2("Open Jubian settings") : t2("Asks for the secret {name}", { name: text });
     case "connector":
       return t2("Asks to connect {name}", { name: text });
     case "mail":
@@ -47470,6 +47552,10 @@ var waitingFor = (roster, waits) => {
   const names = [...(waits?.bots ?? []).map((id) => roster.byId[id]?.name), ...(waits?.rooms ?? []).map((id) => roster.roomsById[id]?.name)].filter(Boolean);
   return names.length === 0 ? "" : t("Waiting for {names}", { names: names.join(t(" and ")) });
 };
+function startupBot(roster) {
+  const spiders = mainBotsOf(roster).filter((bot) => bot.avatar?.shape === MAIN_LOOK.shape && !bot.avatar.image);
+  return spiders.find((bot) => bot.role === "主理人") ?? spiders[0];
+}
 function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, useSessionRetainInfo, useActivity, useWork, wide, marked: marked2, onDragStart }) {
   const id = bot.id;
   const part = currentPart(bot);
@@ -47480,6 +47566,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
   useMarkedUnread(id, active, marked2, actions);
   const main = isMainOf(roster, id);
   const tile = main;
+  const landing = main && bot.avatar?.shape === MAIN_LOOK.shape && startupBot(roster)?.id === id;
   const im = links?.get(id);
   const approval = useApproval(useWork, (entry) => entry.botId === id);
   const waitsRaw = useWork ? useWork((work) => JSON.stringify([work.waiting?.[id] ?? null, work.userWaits?.[id] ?? []])) : "[null,[]]";
@@ -47525,7 +47612,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
         onClick: () => actions.openSession(id),
         onContextMenu,
         // Muse: the desktop boot scene lands its spider on this tile's avatar (apps/desktop/src/preload-boot-tile.ts).
-        "data-main-bot-tile": ""
+        "data-main-bot-tile": landing ? "" : void 0
       },
       (0, import_react65.createElement)(BotAvatar, { bot, size: 60, state, main: true, im, rig: true }),
       (0, import_react65.createElement)("span", { className: "bt-tile-name" }, bot.name),
@@ -47542,6 +47629,7 @@ function BotRow({ bot, roster, links, actions, useSessions, useSessionStatus, us
       "aria-current": active ? "page" : void 0,
       "data-bot-id": id,
       title: wide ? void 0 : bot.name,
+      "data-main-bot-tile": landing ? "" : void 0,
       draggable: wide && !tile && onDragStart ? true : void 0,
       onDragStart: wide && !tile && onDragStart ? (event) => onDragStart(event, id) : void 0,
       onMouseEnter: wide ? nameIfCut : void 0,
@@ -48601,13 +48689,14 @@ function useReportReady(drawn2, roster) {
       const app = globalThis.dsBotApp;
       if (typeof app?.ready !== "function") return void 0;
       let place;
+      let mainId;
       try {
-        place = mainAvatarPlace(roster);
+        mainId = startupBot(roster)?.id;
+        place = mainAvatarPlace(mainId);
       } catch {
         place = void 0;
       }
       if (place === void 0) return app.ready();
-      const mainId = roster.mainBotId;
       app.onHandoff?.((from) => {
         try {
           glideOnto(mainMarkOf(mainId), from);
@@ -48624,12 +48713,9 @@ function mainMarkOf(id) {
   const key = typeof CSS !== "undefined" && CSS.escape ? CSS.escape(id) : id;
   return document.querySelector(`.bt-side [data-bot-id="${key}"] .bt-mark`);
 }
-function mainAvatarPlace(roster) {
-  const main = roster?.byId?.[roster.mainBotId];
-  if (main === void 0 || main.avatar?.image || typeof document === "undefined") return void 0;
-  const look = lookOf(main);
-  if (look.shape !== MAIN_LOOK.shape || look.color !== MAIN_LOOK.color) return void 0;
-  const mark2 = mainMarkOf(main.id);
+function mainAvatarPlace(mainId) {
+  if (mainId === void 0 || typeof document === "undefined") return void 0;
+  const mark2 = mainMarkOf(mainId);
   if (!mark2 || mark2.checkVisibility?.({ visibilityProperty: true }) === false) return void 0;
   const box = restingBox(mark2);
   const view = document.documentElement;
@@ -50497,20 +50583,39 @@ function useJustConnected(state) {
 }
 function useJubian(actions, dsh, view) {
   const present = (dsh?.sections ?? []).some((row) => row.id === JUBIAN_SECTION);
-  const [configured, setConfigured] = (0, import_react70.useState)(false);
+  const visible = present && (view === null || view === "connected");
+  const [state, setState] = (0, import_react70.useState)(null);
   (0, import_react70.useEffect)(() => {
-    if (!present || !actions.jubianStatus) return void 0;
-    let current2 = true;
-    Promise.resolve(actions.jubianStatus()).then((status) => {
-      if (current2) setConfigured(status?.configured === true);
-    }, () => {
-    });
-    return () => {
-      current2 = false;
+    if (!visible || !actions.jubianStatus) return void 0;
+    let revision2 = 0;
+    const read = async () => {
+      const current2 = ++revision2;
+      setState(null);
+      try {
+        const result = await actions.jubianStatus();
+        if (current2 === revision2) setState(result);
+      } catch {
+        if (current2 === revision2) setState("unavailable");
+      }
     };
-  }, [present, view]);
+    const stop = actions.watchJubianStatus?.(read);
+    void read();
+    return () => {
+      revision2++;
+      stop?.();
+    };
+  }, [actions, visible]);
   if (!present) return null;
-  return { id: "jubian", name: t("Jubian"), category: "work", about: t("Jubian projects, assets and generation tasks"), state: configured ? "ready" : "off", account: null };
+  const status = state === "configured" ? t("API key saved") : state === "missing" ? t("Needs an API key") : state === "signed-out" ? t("Sign in to Muse first") : state === null || state === "verified" ? null : t("Unavailable");
+  return {
+    id: JUBIAN_SECTION,
+    name: t("Jubian MCP"),
+    category: "work",
+    about: t("Jubian projects, assets and generation tasks") + " Jubian API Key",
+    state: state === "verified" ? "ready" : "off",
+    status,
+    label: state === "missing" ? t("Enter API key") : t("Settings")
+  };
 }
 function useGatewayConnectors(actions, view) {
   const [states, setStates] = (0, import_react70.useState)(() => actions.gatewayConnectorStates?.() ?? null);
@@ -50544,6 +50649,7 @@ function AppIcon({ app, size = 36 }) {
   return (0, import_react70.createElement)("span", { className: "bt-app-icon", style: { width: size, height: size } }, (0, import_react70.createElement)(ConnectorMark, { connector: app }));
 }
 function tileStatus(app) {
+  if (app.id === JUBIAN_SECTION) return app.status;
   if (app.page !== void 0 && app.state === "error") return app.error;
   if (app.state === "ready") return app.account ?? null;
   if (app.state === "connecting") return app.pending ? t("Waiting for sign-in…") : t("Connecting…");
@@ -50605,7 +50711,7 @@ function AppTile({ app, actions, onOpen, showsSignIn, onSignIn }) {
       "button",
       { type: "button", className: ready ? "bt-app-btn bt-app-btn-done" : "bt-app-btn", disabled: busy, onClick: press },
       ready ? (0, import_react70.createElement)(CheckIcon) : null,
-      label
+      app.id === JUBIAN_SECTION && !ready ? app.label : label
     ),
     signIn ? (0, import_react70.createElement)(SignInPanel, { connector: app, actions, run: run2 }) : null
   );
@@ -50683,7 +50789,7 @@ function ConnectorsPage({ roster, actions, dsh }) {
   };
   const jubian = useJubian(actions, dsh, view);
   const gateway = useGatewayConnectors(actions, view);
-  const apps = [mailbox, ...jubian ? [jubian] : [], ...gateway, ...(data.connectors ?? []).filter((c) => c.id !== "mail" && !Object.hasOwn(GATEWAY_NAMES, c.id))];
+  const apps = [mailbox, ...jubian ? [jubian] : [], ...gateway, ...(data.connectors ?? []).filter((c) => c.id !== "mail" && c.id !== JUBIAN_SECTION && !Object.hasOwn(GATEWAY_NAMES, c.id))];
   const connected = apps.filter((app) => app.state !== "off" || app.pending);
   const marks = [...accounts.map((account) => ({ id: `mail-${account.provider}`, name: account.address })), ...connected.filter((app) => app.id !== "mail")];
   const count = accounts.length + connected.filter((app) => app.id !== "mail").length;
@@ -56110,6 +56216,7 @@ var SEARCH_ENTRIES = [
   { id: "feedback", label: "Feedback", group: "About DS Bot", page: "feedback", icon: "feedback", keywords: "bug error log diagnostics issue 反馈 报错 日志 诊断" }
 ];
 var DSH_KEYWORDS = {
+  jubian: "jubian official mcp api key 剧变时代 剧变密钥 剧变mcp 剧变key 官方",
   account: "account profile login sign in sync 账户 账号 登录 个人资料",
   plugins: "plugins web search shell bash agent loop extension 插件 网页搜索 命令执行 运行 扩展",
   "agent-presets": "agent presets persona prompt template 预设 角色 提示词 模板",
@@ -56669,11 +56776,11 @@ var NAV_GROUPS = [
 ];
 var GROUP_ALIASES = { team: "bots", connect: "connectors", tools: "computer", guide: "overview", balance: "usage" };
 var IM_ROBOT_SECTION = "xmanrui-dsh-im";
-var MERGED_SECTIONS = /* @__PURE__ */ new Set(["general", "models", MUSE_ACCOUNT_SECTION, "jubian"]);
+var MERGED_SECTIONS = /* @__PURE__ */ new Set(["general", "models", MUSE_ACCOUNT_SECTION]);
 var LOOK_ITEMS = ["appearance", "font-size"];
 var BASIC_ITEMS = ["language", "composer-enter"];
 var lookRows = (dsh) => LOOK_ITEMS.filter((id) => (dsh?.items ?? []).some((row) => row.id === id)).map((id) => dshItem(dsh, id));
-var DSH_ICONS = { account: import_dsh_client_ui_primitives3.IconUserOutlineMedium, "archived-sessions": import_dsh_client_ui_primitives3.IconArchiveOutlineMedium, "muse-market": SparkIcon, drama: ResumeIcon, subscriptions: UnreadIcon };
+var DSH_ICONS = { account: import_dsh_client_ui_primitives3.IconUserOutlineMedium, jubian: KeyIcon, "archived-sessions": import_dsh_client_ui_primitives3.IconArchiveOutlineMedium, "muse-market": SparkIcon, drama: ResumeIcon, subscriptions: UnreadIcon };
 var LEFT_OUT_SECTIONS = /* @__PURE__ */ new Set(["dsh-visualize", "plugins", "agent-presets", "agent-notes"]);
 var dshPages = (dsh) => (dsh?.sections ?? []).filter((row) => row.id !== "" && !MERGED_SECTIONS.has(row.id) && !LEFT_OUT_SECTIONS.has(row.id));
 var hasSection = (dsh, id) => (dsh?.sections ?? []).some((row) => row.id === id);
@@ -66817,9 +66924,17 @@ function apply(ctx) {
   };
   actions.jubianStatus = async () => {
     const remote = ctx.get("remote.jubianToken");
-    if (remote === void 0) return null;
-    const result = await remote.describe();
-    return result.ok ? result.value : null;
+    if (typeof remote?.officialStatus !== "function") return "unavailable";
+    const result = await remote.officialStatus();
+    return jubianKeyState(result?.ok ? result.value : null);
+  };
+  actions.watchJubianStatus = (read) => {
+    const offLogin = ctx.get("remote")?.$on?.("muse-account/session-changed", read);
+    const offConnection = ctx.get("connection")?.generation?.subscribe(read);
+    return () => {
+      offLogin?.();
+      offConnection?.();
+    };
   };
   let gatewayConnectors = null;
   actions.gatewayConnectorStates = () => gatewayConnectors;
@@ -66830,13 +66945,6 @@ function apply(ctx) {
     if (!result.ok) return null;
     gatewayConnectors = result.value.connectors;
     return gatewayConnectors;
-  };
-  const KEY_NAMESPACES = { jubian: "remote.jubianToken" };
-  actions.connectionKeySet = async (connection, value) => {
-    const remote = Object.hasOwn(KEY_NAMESPACES, connection) ? ctx.get(KEY_NAMESPACES[connection]) : void 0;
-    if (remote === void 0) throw new Error(t("This connection is not part of this Muse."));
-    const result = await remote.set(value);
-    if (!result.ok) throw new Error(result.error?.message ?? t("The key could not be saved."));
   };
   actions.canDownloadLog = () => ctx.get("sessionLogDownload") !== void 0;
   actions.downloadLog = (id) => ctx.get("sessionLogDownload").download(partFor(id));

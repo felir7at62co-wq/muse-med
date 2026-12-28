@@ -2,6 +2,8 @@
 // you page (mobile/src/nav/pending.ts). No React here: each side passes its own `t`, so
 // both read the same English keys from the one dictionary.
 
+import { isJubianKeyName } from '../shared/jubian-key.js'
+
 /** The groups, in the order they are worked, with their titles. */
 export const INBOX_SECTIONS = [['decide', 'Your call'], ['fix', 'Needs a fix'], ['suggest', 'Suggestions']]
 
@@ -28,7 +30,7 @@ export function inboxSummary(item, t, nameOf = () => undefined) {
       const what = text ? `${item.tool}: ${text}` : String(item.tool ?? '')
       return item.taskTitle ? `${item.taskTitle} · ${what}` : what
     }
-    case 'secret': return t('Asks for the secret {name}', { name: text })
+    case 'secret': return text === 'connection:jubian' || isJubianKeyName(text) ? t('Open Jubian settings') : t('Asks for the secret {name}', { name: text })
     case 'connector': return t('Asks to connect {name}', { name: text })
     case 'mail': return item.to ? t('Wants to send “{subject}” to {to}', { subject: text, to: item.to }) : t('Wants to send “{subject}”', { subject: text })
     case 'computer': return t('Wants to use {app}', { app: text })

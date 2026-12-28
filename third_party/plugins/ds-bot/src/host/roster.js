@@ -6,6 +6,7 @@ import { mkdir, readdir } from 'node:fs/promises'
 import { MAX_AVATAR_IMAGE, PROGRESS_MODES, ROOM_MAX_MEMBERS, ROOM_MODES, ROOM_NAME_MAX, ROOM_NOTICE_MAX, ROOM_TODO_MAX, ROOM_TODO_TEXT_MAX, SECTION_COLORS, SECTION_NAME_MAX } from './constants.js'
 import { currentColor, isColor, normalize, unquote } from './text.js'
 import { nameProblem } from '../shared/mentions.js'
+import { MAIN_LOOK } from '../shared/appearance.js'
 
 const BROWSER_GRANT_KINDS = new Set(['post', 'upload', 'download', 'delete', '*'])
 const HOSTNAME = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))*$/
@@ -1109,7 +1110,7 @@ export function install(rt) {
     if (state.mainBotIds.some(id => rt.botOf(id))) return
     // Only the team's first Main Bot is stored as the Muse spider; other Bots get a
     // look from their id, and a Bot made Main Bot later keeps its own.
-    bootstrapping ??= createBot({ name: defaults.mainName, role: defaults.mainRole, main: true, color: 'violet', avatar: { shape: 'muse-spider' }, pickModel: !autoModelsEnabled() })
+    bootstrapping ??= createBot({ name: defaults.mainName, role: defaults.mainRole, main: true, color: MAIN_LOOK.color, avatar: { shape: MAIN_LOOK.shape }, pickModel: !autoModelsEnabled() })
       .finally(() => { bootstrapping = null })
     await bootstrapping
   }

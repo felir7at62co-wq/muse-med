@@ -40,6 +40,7 @@ export const SEARCH_ENTRIES = [
 ]
 
 const DSH_KEYWORDS = {
+  jubian: 'jubian official mcp api key 剧变时代 剧变密钥 剧变mcp 剧变key 官方',
   account: 'account profile login sign in sync 账户 账号 登录 个人资料',
   plugins: 'plugins web search shell bash agent loop extension 插件 网页搜索 命令执行 运行 扩展',
   'agent-presets': 'agent presets persona prompt template 预设 角色 提示词 模板',

@@ -434,23 +434,58 @@ const OLD_TEAM = {
   questions: {},
 }
 
-test('a team from before the whale was stored gets it once, on its first Main Bot only', async (t) => {
+test('a legacy team gets the Muse spider on its Chief only and keeps custom ink', async (t) => {
   const { call, stop, home } = start(OLD_TEAM)
   t.after(stop)
   const bots = async () => Object.fromEntries((await call('state', {})).value.bots.map(bot => [bot.id, bot]))
   let team = await bots()
-  // A color the user picked stays; the missing shape becomes the whale.
+  // Keep the chosen color when the shape was missing.
   assert.equal(team.m1.color, 'red')
-  assert.deepEqual(team.m1.avatar, { shape: 'whale' })
+  assert.deepEqual(team.m1.avatar, { shape: 'muse-spider' })
   assert.equal(team.w2.avatar, undefined)
-  assert.equal(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).whaleStored, true)
+  assert.equal(JSON.parse(readFileSync(join(home, 'state.json'), 'utf8')).museSpiderStored, true)
 
-  // The whale is now an ordinary look: it does not pass on when its Bot is deleted.
+  // The spider does not pass on when its Bot is deleted.
   assert.equal((await call('set-main', { id: 'm1', main: false })).ok, true)
   assert.equal((await call('delete-bot', { id: 'm1' })).ok, true)
   team = await bots()
   assert.equal(team.w2.avatar, undefined)
   assert.equal(team.w2.color, undefined)
+})
+
+test('the old blue whale becomes the spider once, even when the Chief is not the oldest or first tile', async (t) => {
+  const oldLook = { color: 'deepseek', avatar: { shape: 'whale' } }
+  const chief = { ...OLD_TEAM.bots.m1, name: 'Muse', role: '主理人', createdAt: 5, ...oldLook }
+  const other = { ...OLD_TEAM.bots.w2, ...oldLook }
+  const { call, stop, home } = start({ ...OLD_TEAM, whaleStored: true, mainBotIds: ['w2', 'm1'], bots: { m1: chief, w2: other } })
+  t.after(stop)
+  const team = (await call('state', {})).value
+  assert.deepEqual(team.mainBotIds, ['w2', 'm1'])
+  const byId = Object.fromEntries(team.bots.map(bot => [bot.id, bot]))
+  assert.deepEqual([byId.m1.avatar, byId.m1.color], [{ shape: 'muse-spider' }, 'violet'])
+  assert.deepEqual([byId.w2.avatar, byId.w2.color], [other.avatar, other.color])
+  assert.equal((await call('update-bot', { id: 'm1', ...oldLook })).ok, true)
+  const saved = JSON.parse(readFileSync(join(home, 'state.json'), 'utf8'))
+  assert.equal(saved.museSpiderStored, true)
+  const reopened = start(saved)
+  t.after(reopened.stop)
+  const custom = (await reopened.call('state', {})).value.bots.find(bot => bot.id === 'm1')
+  assert.deepEqual([custom.avatar, custom.color], [oldLook.avatar, oldLook.color])
+})
+
+test('a restored Chief keeps its photo, chosen character, custom whale or aurora spider', async (t) => {
+  for (const [avatar, color] of [
+    [{ shape: 'whale', image: 'data:image/png;base64,AA==' }, 'deepseek'],
+    [{ shape: 'bunny' }, 'cyan'],
+    [{ shape: 'whale' }, 'red'],
+    [{ shape: 'muse-spider' }, 'aurora'],
+  ]) {
+    const m1 = { ...OLD_TEAM.bots.m1, avatar, color }
+    const { call, stop } = start({ ...OLD_TEAM, whaleStored: true, bots: { ...OLD_TEAM.bots, m1 } })
+    t.after(stop)
+    const restored = (await call('state', {})).value.bots.find(bot => bot.id === 'm1')
+    assert.deepEqual([restored.avatar, restored.color], [avatar, color])
+  }
 })
 
 test('another Bot takes the Main Bot place in one step', async (t) => {

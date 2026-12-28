@@ -334,34 +334,49 @@ test('secret edits stay local and an in-flight save preserves value and scope fo
   assert.equal(count('chief', 'secret', 'request'), 0)
 })
 
-// Muse: a connection's key goes to the connection's own plugin, then the Host is told; the Bot's key store is never sent it.
-test('a connection card saves to the connection first, then says so, and keeps the value for a retry when either fails', async () => {
+test('Jubian opens the official editor and sends just the card ID when the user returns', async () => {
   const { actions } = lease()
   const calls = []
-  let refuse = new Error('The connection refused the key')
+  let refuse = Object.assign(new Error('synthetic-private-detail'), { code: 'bot/jubian-missing' })
   actions.secretSet = (payload) => { calls.push(['store', payload]) }
-  actions.connectionKeySet = async (connection, value) => { calls.push(['connection', connection, value]); if (refuse) throw refuse }
-  actions.secretConnectionSaved = async (id) => { calls.push(['saved', id]) }
-  const request = { id: 'request', kind: 'connection', connection: 'jubian', name: 'connection:jubian', purpose: 'To draw the poster' }
+  actions.openSettings = (...args) => { calls.push(['settings', ...args]) }
+  actions.secretConnectionSaved = async (...args) => { calls.push(['saved', ...args]); if (refuse) throw refuse }
+  const request = { id: 'request', kind: 'connection', connection: 'jubian', name: 'connection:jubian', loginBinding: 'test', purpose: 'To draw the poster' }
   const card = mount(SecretCard, { actions, sessionId: 'chief', bot: { id: 'chief', name: 'Chief' }, request, roster: { secrets: [] } })
   let out = card.render()
-  // The key is the connection's: there is no choice of which Bots may use it, and no environment variable to name.
+  const button = label => find(out, node => node.type === 'button' && String(node.props.children) === label)
   assert.equal(find(out, node => node.type?.name === 'ScopeSwitch'), undefined)
-  assert.equal(find(out, node => node.type === 'code' && String(node.props.children).startsWith('$DSH_SECRET_')), undefined)
-  find(out, node => node.type.name === 'MaskedInput').props.onChange('  synthetic-test-value ')
-  out = card.render()
-  find(out, node => node.props.className === 'bt-q-submit').props.onClick()
+  assert.equal(find(out, node => node.type?.name === 'MaskedInput' || node.type === 'input'), undefined)
+  assert.doesNotMatch(JSON.stringify(out), /DSH_SECRET|Jubian token/i)
+  assert.match(JSON.stringify(out), /Jubian API key/)
+  button('Open Jubian settings').props.onClick()
+  assert.deepEqual(calls, [['settings', 'dsh', 'jubian']])
+  button('Saved, continue').props.onClick()
+  button('Saved, continue').props.onClick()
   await tick()
   out = card.render()
-  assert.deepEqual(plain(calls), [['connection', 'jubian', 'synthetic-test-value']])
-  assert.deepEqual(plain(find(out, node => node.props.className === 'bt-secret-error').props.children), ['The connection refused the key'])
-  assert.equal(find(out, node => node.type.name === 'MaskedInput').props.value, '  synthetic-test-value ')
+  assert.deepEqual(calls.slice(1), [['saved', 'request']])
+  assert.match(JSON.stringify(out), /Save your API key in Settings/)
+  assert.doesNotMatch(JSON.stringify(out), /synthetic-private-detail/)
   refuse = null
-  find(out, node => node.props.className === 'bt-q-submit').props.onClick()
+  button('Saved, continue').props.onClick()
   await tick()
-  assert.deepEqual(plain(calls.slice(1)), [['connection', 'jubian', 'synthetic-test-value'], ['saved', 'request']])
-  assert.equal(find(card.render(), node => node.type.name === 'MaskedInput').props.value, '')
+  assert.deepEqual(calls.slice(2), [['saved', 'request']])
+  assert.equal(find(card.render(), node => node.props.className === 'bt-secret-error'), undefined)
   card.unmount()
+})
+
+test('old Jubian cards can open settings but can neither collect a key nor confirm a stale login', () => {
+  for (const old of [{ kind: 'connection', connection: 'jubian', name: 'connection:jubian' }, { kind: 'fill', name: 'JUBIANAI_ADMIN_TOKEN' }]) {
+    const { actions } = lease()
+    const card = mount(SecretCard, { actions, sessionId: 'chief', bot: { id: 'chief', name: 'Chief' }, request: { id: 'old', ...old }, roster: {} })
+    const out = card.render()
+    assert.match(JSON.stringify(out), /Open Jubian settings/)
+    assert.match(JSON.stringify(out), /request expired/)
+    assert.doesNotMatch(JSON.stringify(out), /Saved, continue|DSH_SECRET|ADMIN_TOKEN/)
+    assert.equal(find(out, node => node.type?.name === 'MaskedInput'), undefined)
+    card.unmount()
+  }
 })
 
 // Muse: the Host says a card is for a connection; one this page does not know takes no value at all, so nothing can
@@ -370,7 +385,6 @@ test('a card for a connection this page does not know offers no field and no sav
   const { actions } = lease()
   const calls = []
   actions.secretSet = (payload) => { calls.push(['store', payload]) }
-  actions.connectionKeySet = async () => { calls.push(['connection']) }
   const request = { id: 'request', kind: 'connection', connection: 'newer', name: 'connection:newer', purpose: 'x' }
   const card = mount(SecretCard, { actions, sessionId: 'chief', bot: { id: 'chief', name: 'Chief' }, request, roster: { secrets: [] } })
   const out = card.render()

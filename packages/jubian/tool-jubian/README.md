@@ -229,7 +229,7 @@ When the credential store resolves to nothing, the row falls back — only then 
 
 ### Official Jubian MCP key
 
-Sign in to Muse Desktop and open **Settings → Jubian**. Paste your official MCP key into the password field and choose **Save key**. A saved key belongs to this Muse account on this device. The field clears after submission and never displays a saved key.
+Muse Desktop includes the official Jubian MCP. Sign in to Muse and open **Settings → Jubian**. Paste your Jubian API key into the password field and choose **Save key**. No server address is needed. Never send the key in chat. A saved key belongs to this Muse account on this device. The field clears after submission and never displays a saved key.
 
 **Verify connection** reads the official MCP tool list. A successful response confirms directory access only. Check permission for a specific operation separately. To change the key, paste another and choose **Replace key**. **Clear key** requires confirmation and preserves history.
 
