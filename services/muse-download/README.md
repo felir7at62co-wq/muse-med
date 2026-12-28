@@ -48,6 +48,8 @@ In `public` mode, the service reads the official player’s declared total and o
 
 A name goes through the engine's own Hongguo App search, which signs requests with the same anonymous device as downloads. Only one drama with exactly that name downloads, and the answer says which drama it was; otherwise the answer is `title_ambiguous`, `title_not_exact` or `title_not_found` with the candidates, and nothing is downloaded. Later result pages are read only when the request asks for them and only while no exact name has turned up. Each page read is kept in the database, so the same name is not searched twice: for a day when a kept page has a drama of exactly that name, and for an hour when none has, so a drama Hongguo has just added is found soon.
 
+In public mode, when a successful search misses the title, the service checks the same member’s confirmed downloads. Only an identical full title with a requested episode still in storage can match. The result marks this as `found.source=own_catalog`. A conflict between series IDs returns candidates without starting a job. A refusal or failed search never uses this fallback. A search result cannot replace the public catalog’s episode count or title. Check the series page or use its ID if the title cannot be confirmed.
+
 ## Sharing and the gate
 
 An episode of a drama at a quality is stored once. A job counts what is stored as its own and waits only for the rest; a job whose episodes are all stored finishes at once and sends nothing to Hongguo. Jobs that want the same drama and quality share one download.

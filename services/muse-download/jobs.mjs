@@ -80,6 +80,7 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
 
   const openJobs = fetch => [...fetch.jobs].map(id => store.job(id)).filter(job => job && OPEN_STATES.includes(job.state));
   const storedOf = job => {
+    if (job.code === 'title_not_exact') return [];
     const stored = store.episodes(job.series_id, job.quality);
     return job.episodes ? stored.filter(episode => job.episodes.includes(episode.idx)) : stored;
   };
@@ -156,6 +157,10 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
     }
     store.saveSeries({seriesId: fetch.seriesId, title: info.title, episodeCount: info.episodeCount, accessibleEpisodeCount: info.accessibleEpisodeCount});
     for (const job of openJobs(fetch)) {
+      if (availability && job.found?.by === 'title' && engine.folded(info.title ?? '') !== engine.folded(job.found.requested)) {
+        end(job, 'failed', {code: 'title_not_exact', message: '官网剧名与所填剧名不一致，没有下载。请核对剧号或剧集页链接。'});
+        continue;
+      }
       const episodes = job.episodes ?? Array.from({length: info.episodeCount}, (_, index) => index + 1);
       if (episodes.some(number => number > info.episodeCount)) {
         end(job, 'failed', {code: 'episode_not_found', message: `「${info.title}」一共 ${info.episodeCount} 集，要的集号超出了。`});
@@ -381,7 +386,12 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
         return {ok: false, code: 'search_pending', retry_after_sec: 15, reason: '红果搜索还没回来（前面有别的搜索在排队，或者红果回得慢）。结果回来后会记住，过十几秒用同样的参数再要一次。'};
       }
       if (resolved.error) return resolved.error;
-      const series = store.series(resolved.seriesId);
+      const prior = store.series(resolved.seriesId);
+      const series = engine.sourceMode === 'public' && prior?.accessible_count == null ? null : prior;
+      if (engine.sourceMode === 'public' && series && resolved.found.by === 'title'
+        && engine.folded(series.title) !== engine.folded(resolved.found.requested)) {
+        return {ok: false, code: 'title_not_exact', reason: '官网记录的剧名与所填剧名不一致，没有下载。请核对剧号或剧集页链接。'};
+      }
       if (!wanted && series?.episode_count) wanted = Array.from({length: series.episode_count}, (_, index) => index + 1);
       if (wanted && series?.episode_count && wanted.at(-1) > series.episode_count) {
         return {ok: false, code: 'episode_not_found', reason: `「${series.title}」一共 ${series.episode_count} 集，要的集号超出了。`};
