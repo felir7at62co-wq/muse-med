@@ -422,7 +422,7 @@
   "packages/client/ui-chat/tests/chat-apply.client.spec.tsx": {
     "648336974da30f980a8ab53a418db017dcc9ae912cf6d18cf29a82aad4cdb70f": 1,
     "a2bdd62e58a111cb7d1f9227cb12cef1bbde4938510c158ac05c0f095912b000": 1,
-    "bfa9b3c146cb954091623aa0ceddd08e3d346a8fd1651168021397e4d7750f1d": 2,
+    "bfa9b3c146cb954091623aa0ceddd08e3d346a8fd1651168021397e4d7750f1d": 1,
     "f5a208f3ac88b7d5c0de75f72c4a4652b85e21f4ebddf397bd2ff3265a66f6e2": 2
   },
   "packages/client/ui-chat/tests/chat-view.client.spec.tsx": {
