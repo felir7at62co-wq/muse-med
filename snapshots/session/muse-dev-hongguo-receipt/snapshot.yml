@@ -1,0 +1,8 @@
+version: 1
+scenario: muse-dev-hongguo-receipt
+profile: headless
+composition: muse-dev-hongguo-receipt
+recording: authored
+header:
+  class: muse-dev-hongguo-receipt
+  pin: true
