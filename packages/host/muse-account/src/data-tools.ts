@@ -9,8 +9,10 @@ import {
 } from './data-rank.ts'
 import type { MuseDataWorks, MuseRankFilter, MuseRankOptions, MuseRankView } from './types.ts'
 
-/** Validated result size of one search. */
+/** Data-station tool selection, search size and clock. */
 export interface MuseDataToolOptions {
+  /** Omit or set true to offer the legacy rankings. False also removes the ADX cross-reference. */
+  readonly dataStationRank?: boolean
   /** Works returned per page. */
   readonly pageSize: number
   /** The current time, which dates without a year and `from` without `to` are read against. */
@@ -67,7 +69,7 @@ function listed(work: MuseDataWorks['items'][number]) {
 }
 
 /**
- * Register `data_station_rank`, which reads one rank list (数据榜), `data_station_search`, which finds
+ * Register the optional `data_station_rank`, which reads one rank list (数据榜), `data_station_search`, which finds
  * dramas and source novels in the data station's whole collection,
  * `data_station_requeue`, which puts a Hongguo drama back at the front of the transcription queue as the signed-in member,
  * `data_station_douyin_curve`, which reads one drama's daily Douyin topic play counts, and `data_station_douyin_clips`,
@@ -75,11 +77,12 @@ function listed(work: MuseDataWorks['items'][number]) {
  * `data_station_adx_board` reads the ADX heat board the station collects each day.
  * @param ctx - Context with the owning tool registry.
  * @param client - Account-token station transport owned by the plugin.
- * @param options - Validated result size and the clock.
+ * @param options - Ranking availability, validated result size and clock.
  */
 export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationClient, 'works' | 'rush' | 'douyinCurve' | 'douyinClips' | 'saveAudience' | 'adxBoard'> & MuseRankStation,
   options: MuseDataToolOptions): void {
-  mountMuseRankTool(ctx, client, options)
+  const { dataStationRank = true } = options
+  if (dataStationRank) mountMuseRankTool(ctx, client, options)
   ctx.tools.register(defineTool({
     name: 'data_station_search', deferLoading: true,
     description: '在数据站的全收录里找剧和原著：红果短剧、抖音、绿泡泡的短剧和番茄、七猫的小说，使用当前登录的 Muse 账号。'
@@ -211,7 +214,7 @@ export function mountMuseDataTools(ctx: Context, client: Pick<MuseDataStationCli
       }
     },
   }))
-  mountMuseAdxTool(ctx, client, options)
+  mountMuseAdxTool(ctx, client, options.now, dataStationRank)
 }
 
 const ADX_TOOL = 'data_station_adx_board'
@@ -225,13 +228,14 @@ const ADX_FAILURES: Record<string, string> = {
 }
 const ADX_FAILURE_UNKNOWN = '这次采集没有完成'
 
-function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adxBoard'>, { now }: MuseDataToolOptions): void {
+function mountMuseAdxTool(ctx: Context, client: Pick<MuseDataStationClient, 'adxBoard'>, now: () => Date, dataStationRank: boolean): void {
   ctx.tools.register(defineTool({
     name: ADX_TOOL, deferLoading: true,
     description: '读 ADX 短剧热力榜，使用当前登录的 Muse 账号：团队每天从 ADX 采集的短剧热力日榜，每部有名次 rank、剧名 title、标签 tags、热力值 heat 和累计热力值 totalHeat。'
       + '热力值是 ADX 给的原文数字（如 2w），不是播放量也不是金额，只在这张榜里比高低，不要和别的平台的数字相加或换算。'
       + '结果带榜单日期 date、采集时间 collectedAt、距今几天 daysOld 和整张榜的部数 covered。最近一次采集失败或读到的部数明显偏少时，仍给最后一版完整的榜，'
-      + 'lastCollection 写那次采集的结果，guidance 提醒这不是最新的。其他平台的榜用 data_station_rank，ADX 榜不在它里面。',
+      + 'lastCollection 写那次采集的结果，guidance 提醒这不是最新的。'
+      + (dataStationRank ? '其他平台的榜用 data_station_rank，ADX 榜不在它里面。' : ''),
     parameters: {
       q: { type: 'string', description: `在剧名和标签里找，最多 ${RANK_QUERY_MAX} 字；不填则从第 1 名往下看。` },
       limit: { type: 'integer', description: `每页几部，1 到 ${RANK_PAGE_MAX}，默认 ${ADX_PAGE_DEFAULT}。` },

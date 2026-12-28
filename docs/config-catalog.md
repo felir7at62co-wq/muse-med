@@ -3263,6 +3263,8 @@ export interface Config {
    * the current private Muse login.
    */
   readonly dataStation: boolean
+  /** With `dataStation` enabled, offer the legacy `data_station_rank` tool and its examples by default. */
+  readonly dataStationRank: boolean
   /** Data-station member route prefix for desktop Muse, joined to the `baseUrl` origin. */
   readonly dataStationPath: string
   /** Deadline for one data-station read or 立即转写 and its complete reply. */

@@ -147,6 +147,10 @@ Host 从内置桥接包的 remote 导出解析 `muse-desktop-bridge`，并将原
 
 ## 会话工具发现
 
+开发版客户端连接 Muse 开发站时，“数据榜”指番茄 IP 榜。搜索 `muse_data_services`，可查看本会话能用的书单、红果、ADX 和下载工具。目录只读取当前会话已登记的开发站连接，不登录、不查询业务数据，也不发起下载。查不到书单时，请核对这条连接和权限。客户端不会改用正式站连接或旧平台榜。
+
+用 `scope=all` 查全部书单，用 `scope=current` 查本轮新增。选书推荐之前，先通过同一连接阅读选材指南。能查到红果剧集详情，不代表能下载其中任何一集。
+
 常驻工具 `muse_feedback_submit` 和 `muse_feedback_status` 使用当前登录的 Muse 账号与现有中心意见箱。提交返回确认回执或明确的结果未知状态，进度查询仅限本账号的反馈。用户明确要求下载意见附件时，工具发现可加载 `muse_feedback_download`，访问范围由登录账号的权限决定。参见 [Muse 账号反馈](../../packages/host/muse-account/README.zh.md)。
 
 Desktop Host 挂载一个共享的[工具发现服务](../../packages/core/tool-discovery/README.zh.md)。新会话使用 Muse（`short-drama-v2`），提供原生提问、文件交付、后台 Jobs、子代理和网页工具。已有 `bot-coordinator` 会话通过保留的通用组合恢复；该预设不出现在新建会话选项中，也不恢复 Bot 团队。其他已注册工具仍可通过能力分组搜索。加载与固定工具保持会话作用域。工具选择改变后续声明，历史定义和结果仍取决于模型适配器的历史与缓存处理。

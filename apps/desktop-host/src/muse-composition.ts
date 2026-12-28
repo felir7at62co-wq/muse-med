@@ -13,6 +13,7 @@ import { productModuleOverrides } from './product-modules.ts'
 import { feishuGateLayer } from './feishu-gate.ts'
 import { workspaceStorageLayer } from './workspace-storage-composition.ts'
 import { generationLoopLayer } from './generation-loop-composition.ts'
+import { developmentDataDiscovery, usesDevelopmentData } from './development-data.ts'
 
 const DESKTOP_PATCH = fileURLToPath(new URL('../config/desktop.cordis.patch.yml', import.meta.url))
 
@@ -150,12 +151,18 @@ export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules:
  * @returns Desktop patches in their original order.
  */
 export function desktopProductPatches(): PatchOptions[] {
+  const developmentData = usesDevelopmentData(process.env)
   return loadOverlayPatches('muse-med', DESKTOP_PATCH)
     .filter(patch => patch.id !== 'dsh-visualize' && patch.id !== 'dsh-visualize-bridge')
     .map(patch => patch.insert === undefined ? patch : { ...patch, insert: patch.insert.map((entry) => {
+      if (developmentData && entry.id === 'tool-discovery') {
+        return { ...entry, config: developmentDataDiscovery(entry.config) }
+      }
       if (entry.id !== 'muse-account') return entry
       const config = z.record(z.string(), z.unknown()).parse(entry.config)
-      return config['generationHistory'] === 'account' ? { ...entry, config: { ...config, generationHistory: 'workspace' } } : entry
+      if (developmentData) config['dataStationRank'] = false
+      if (config['generationHistory'] === 'account') config['generationHistory'] = 'workspace'
+      return { ...entry, config }
     }) })
 }
 

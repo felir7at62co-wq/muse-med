@@ -1,0 +1,7 @@
+- id: tool-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- insert:
+    - id: snapshot-dev-data-services
+      name: './data-fixture.mjs'

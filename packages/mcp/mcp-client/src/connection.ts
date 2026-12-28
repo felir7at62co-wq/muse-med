@@ -182,9 +182,11 @@ export function startConnection(ctx: Context, config: Config, policy: ResolvedRe
     const run = syncChain.then(async () => {
       if (!isCurrent(record)) return
       await record.wire.run(async (signal) => {
+        const resolved = bindingValue?.config
         // Closure waits for this task to take ownership, even if cancellation rejects its caller first.
         disposers = await syncTools(record.wire.client, ctx, {
           serverName: config.serverName,
+          ...resolved?.transport === 'streamable-http' ? { endpoint: resolved.url } : {},
           toolCallTimeoutMs: config.toolCallTimeoutMs,
           signal,
           ...config.expandTemplates ? { redact: (text: string) => binding.redact(text) } : {},
