@@ -15,7 +15,7 @@ Host 为内置插件覆盖项提供文件 URL，使 Loader 可以从 Windows 和
 
 内置组合包加载后，Host 在保留原生会话的同时提供 DS Bot 和 Deep View。只有 `bot` 和 `deep-view` 配置项能分别启用这两个插件。Host 忽略重复的别名，不改写用户补丁。
 
-Host 按 profile 和主目录补丁合并后的配置确定设置入口。`bot` 启用时由 DS Bot 提供设置。组合包未加载或 `bot` 已停用时，由 `ui-settings-general` 提供原生设置。原有 Bot 文件和会话历史保留在原处。恢复和配置备份见[升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+Host 按 profile 和主目录补丁合并后的配置确定设置入口。`bot` 启用时由 DS Bot 提供设置。组合包未加载或 `bot` 已停用时，由 `ui-settings-general` 提供原生设置。原有 Bot 文件和会话历史保留在原处。如果没有看到 Bot 侧栏，请查看[桌面插件激活与配置备份](../desktop/README.zh.md#runtime-and-plugin-activation)。
 
 工作区存储保留独占内核所有者和单独的后继目录。迁移已有旧存储字节时，必须在来源捕获和发布前确认其他 Desktop Host 已退出。没有来源文档的新 profile 可在独立 Host 运行时初始化；实际 JSON 后端必须在发布前再次确认同一路径仍无来源。来源出现、路径变化或读取失败都会拒绝初始化。独立实例仍不支持共享同一个 home。
 

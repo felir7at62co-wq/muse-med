@@ -15,7 +15,7 @@ The Host supplies file URLs for its packaged plugin overrides so the Loader can 
 
 The Host loads DS Bot and Deep View alongside native conversations when their bundled layers are present. Only the `bot` and `deep-view` rows can activate these plugins. The Host ignores duplicate aliases without rewriting the user's patches.
 
-After applying profile and home overrides, the Host gives Settings to DS Bot when `bot` is enabled. If the bundle is skipped or `bot` is disabled, `ui-settings-general` supplies native Settings. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
+After applying profile and home overrides, the Host gives Settings to DS Bot when `bot` is enabled. If the bundle is skipped or `bot` is disabled, `ui-settings-general` supplies native Settings. Existing Bot files and Session history remain in place. See [Desktop plugin activation and profile backups](../desktop/README.md#runtime-and-plugin-activation) if the Bot sidebar is missing.
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
 

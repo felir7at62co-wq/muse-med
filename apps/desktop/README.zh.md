@@ -237,7 +237,7 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 桌面版同时提供普通会话和 [Muse Bot](../../third_party/plugins/README.zh.md#muse-bot)，两者默认都使用 `short-drama-v2`。独立云端构建使用自己的插件顺序。
 
-迁移 profile 时会从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。每个文件在改写前都会逐字节备份为独立的私有副本，Bot 依赖、数据和会话文件保持原样。备份位置及沿用原主目录的恢复方式见[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+桌面端从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。内置的 `ds-bot` 继续使用原主目录。迁移会保留 Bot 依赖、数据和会话文件。改写清单或旧 Bot 配置前，桌面端会在 profile 目录内的原文件旁逐字节保存私有副本。两种备份分别为 `package.json.<UTCstamp>-<UUID>.bak` 和 `cordis.patch.yml.bot-retired-<UUID>.bak`。如果没有看到 Bot 侧栏，请检查 profile 或主目录的补丁是否停用了 `bot`。
 
 共享 [Web 插件管理器](../../packages/client/ui-plugin-manager/README.zh.md)负责包操作和清单。Muse 产品隐藏插件管理导航，不再挂载独立原生插件窗口或第二套包写入器。
 

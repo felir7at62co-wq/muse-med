@@ -237,7 +237,7 @@ Retained CI package records bind the Muse product version from `muse-product.jso
 
 Desktop keeps ordinary conversations available alongside [Muse Bot](../../third_party/plugins/README.md#muse-bot). Both use `short-drama-v2` by default. Independent cloud builds select their own plugin order.
 
-Profile migration removes the older `muse-bot` bundle from the list and disables its activation rows. It saves a private, byte-for-byte backup of each file it changes and preserves Bot dependencies, data and Session files. See the [ordinary-session upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for backup locations and recovery with the same home.
+Desktop retires the older `muse-bot` bundle and disables its activation rows. The bundled `ds-bot` keeps using the existing home. Migration preserves Bot dependencies, data and Session files. Before changing the manifest or the old Bot patch, Desktop saves a private, byte-for-byte copy beside the original in the profile directory. Look for `package.json.<UTCstamp>-<UUID>.bak` and `cordis.patch.yml.bot-retired-<UUID>.bak` respectively. If the Bot sidebar is missing, check whether the profile or home patch disables `bot`.
 
 The shared [Web plugin manager](../../packages/client/ui-plugin-manager/README.md) owns package operations and inventory. The Muse product hides plugin-management navigation; no separate native Desktop plugin window or package writer is mounted.
 
