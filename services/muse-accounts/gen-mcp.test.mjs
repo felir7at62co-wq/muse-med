@@ -216,7 +216,9 @@ test('nothing but a usable access credential in Authorization gets past the door
 });
 
 test('a connection that was not allowed a tool\'s scope is told which scope to ask the person for',async()=>{
- const d=door(),narrow=d.connect('ann','other.scope').access;
+ const d=door();
+ assert.throws(()=>d.connect('ann','other.scope'),/Invalid agent connection/);
+ const narrow=d.connect('ann','knowledge.read').access;
  const call=modern=>({jsonrpc:'2.0',id:1,method:'tools/call',params:{name:'gen_models',arguments:{},...modern?{_meta:d.meta}:{}}});
  for(const [message,headers] of [[call(false),{}],[call(true),{'mcp-protocol-version':'2026-07-28','mcp-method':'tools/call','mcp-name':'gen_models'}]]){
   const answer=await d.post(message,headers,narrow);

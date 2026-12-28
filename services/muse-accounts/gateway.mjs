@@ -47,6 +47,7 @@ import {openLibraryTools} from './library-tools.mjs';
 import {openStationSearch} from './station-mcp-client.mjs';
 import {resolveNovelMcpOptions} from './novel-download-tools.mjs';
 import {resolveDownloadMcpOptions} from './download-tools.mjs';
+import {createFanqieTools} from './fanqie-tools.mjs';
 import {createAgentOAuth} from './agent-oauth.mjs';
 import {CONNECTIONS_PATH,createAgentConnections} from './agent-connections.mjs';
 import {loadDocumentGrants} from './kb-grants.mjs';
@@ -133,8 +134,11 @@ export function applyFeishuOrganizationSync(config,value){
  */
 export function configureAgentDoor({accountServer,env,library}){
  const socket=env.MUSE_COMPANY_KNOWLEDGE_SOCKET?.trim();
+ const catalogSocket=env.MUSE_FANQIE_SOCKET?.trim();
+ if(socket&&catalogSocket&&resolve(socket)===resolve(catalogSocket))throw Error('Company knowledge and Fanqie require separate sockets');
  const knowledge=socket?createCompanyKnowledgeTools({socket}):undefined;
- return access=>accountServer.openAgentDoor({access,knowledge,library});
+ const fanqie=catalogSocket?createFanqieTools({socket:catalogSocket}):undefined;
+ return access=>accountServer.openAgentDoor({access,knowledge,library,...fanqie&&{fanqie}});
 }
 
 /**
@@ -766,20 +770,26 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
  server.on('close',()=>{desktopRelay.close();desktopModels.close();void webSearch.close();store.off('change',changed);for(const token of activeTokens.keys())disconnect(token);});
  /**
   * Open the site sign-in and MCP together for the enabled services. Each contribution requires its own permission.
-  * @param {{access:object,knowledge?:object,library?:object}} options Connection store and enabled services.
+  * @param {{access:object,knowledge?:object,library?:object,fanqie?:object}} options Connection store and enabled services.
   * @returns {{door:boolean}} Whether any service is available.
   */
- server.openAgentDoor=({access,knowledge,library})=>{
+ server.openAgentDoor=({access,knowledge,library,fanqie})=>{
   if(genMcp)throw Error('MCP is already open');
   const contributions=knowledge?[externalKnowledgeDiscovery(knowledge)]:[];
   if(library)contributions.push(...library.contributions);
+  if(fanqie)contributions.push(...fanqie.contributions);
   const scopes=[...genRelay?.read?[DEFAULT_SCOPE]:[],...contributions.map(service=>service.scope)];
   if(!scopes.length)return {door:false};
   const mcp=createGenMcp({access,accounts:store,relay:genRelay,credit:creditHttp,publicOrigin,contributions,now,onWarn:message=>console.error('[muse-mcp]',message)});
   // A scope stays offered while any of its services has no `offered` check or its check answers true.
-  const scopeOffered=async scope=>{
-   for(const service of contributions)if(service.scope===scope&&(typeof service.offered!=='function'||await service.offered()))return true;
-   return !contributions.some(service=>service.scope===scope);
+  const scopeOffered=async(scope,checks,principal)=>{
+   if(scope===DEFAULT_SCOPE)return Boolean(genRelay?.read);
+   for(const service of contributions){
+    if(service.scope!==scope)continue;
+    if(service.oauthOffered?await service.oauthOffered(checks,principal):
+      typeof service.offered!=='function'||await service.offered())return true;
+   }
+   return false;
   };
   agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   novelControls=library?.novelControls??null;

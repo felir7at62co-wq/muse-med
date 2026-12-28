@@ -2,7 +2,7 @@
  * Agent access: what the MCP door (`/api/muse/mcp`, gen-mcp.mjs) admits an outside agent on.
  *
  * Owner, 12-11: an agent connects by signing in, with Feishu, in the browser page the agent opens; nobody copies a token.
- * The sign-in flow (agent-oauth.mjs) ends in a connection: one person allowed a registered agent specific reads. A connection
+ * The sign-in flow (agent-oauth.mjs) ends in a connection: one person allowed a registered agent specific operations. A connection
  * carries credentials the agent keeps and the person never sees: an access credential (`maa_…`, an hour) sent on every
  * request, and a refresh credential (`mar_…`) that buys the next pair and is replaced each time it is used.
  *
@@ -20,6 +20,9 @@ const SCHEMA_VERSION=1;
 export const KNOWLEDGE_SCOPE='knowledge.read';
 /** Consent text for each permission. The site advertises only the services it enabled. */
 export const AGENT_SCOPES=Object.freeze({
+ 'fanqie.read':'查询你能看到的番茄 IP 书单、来源、对标、剧版和储备进度。本项不含小说正文、剧本或写入权限。',
+ 'fanqie.publish':'维护待核线索，发布或更新已核实的番茄书目、对标和剧版，开始或结束书单批次。入储和开写需另行授权。',
+ 'fanqie.reserve':'以主人、管理员或组长身份把小说加入公司储备栏，补充对标和参考剧。',
  'dl.use':'下载红果短剧，查看和停止你自己的下载任务并领取限时链接。有效期内持链接者均可取件。',
  'novel.use':'查询书目和目录，按需向小说平台发送书名，提交、查看或停止你的小说下载，领取 TXT。有效期内持链接者均可取件。',
  'data.read':'查询你能看到的数据站收录作品的公开书目信息，不含剧本、正文或下载权限。',
@@ -28,6 +31,7 @@ export const AGENT_SCOPES=Object.freeze({
 });
 /** The scope a request that names none, or none we know, is offered. */
 export const DEFAULT_SCOPE='gen.read';
+const allowedScope=value=>typeof value==='string'&&value.split(' ').every(name=>Object.hasOwn(AGENT_SCOPES,name));
 /** An access credential lives an hour; the agent renews it with its refresh credential. */
 export const ACCESS_TTL_MS=3600000;
 /** A connection nobody used for 30 days ends; every renewal pushes this out again. */
@@ -57,7 +61,7 @@ export function mayConnectAgents(account){
  * Connection operations over an opened database.
  * @param {import('node:sqlite').DatabaseSync} db Database; the schema is created when missing.
  * @param {{now?:()=>number, random?:(bytes:number)=>Buffer, mayConnect?:(account:object)=>boolean}} [options] Clock in ms, random source, and the rule of who may connect.
- * @returns {object} `registerClient`, `client`, `touchClient`, `connect`, `renew`, `verify`, `revokeCredential`, `end`, `list`, `live`, `owned`, `disconnect`, `prune`, `close`.
+ * @returns {object} `registerClient`, `client`, `touchClient`, `connect`, `renew`, `renewChecked`, `verify`, `revokeCredential`, `end`, `list`, `live`, `owned`, `disconnect`, `prune`, `close`.
  * @throws {Error} A schema newer than this gateway.
  */
 export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayConnect=mayConnectAgents}={}){
@@ -100,8 +104,29 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
  const secret=prefix=>prefix+random(32).toString('base64url');
  const clientView=row=>row&&{id:row.id,name:row.name,redirectUris:JSON.parse(row.redirect_uris),created_at:row.created_at,last_used_at:row.last_used_at??null};
  const stateOf=(row,revision,at)=>row.revoked_at!==null?'disconnected':row.revision!==revision?'ended':row.expires_at<=at?'expired':'connected';
+ function activeAccount(grant,accounts,at){
+  if(!grant||!allowedScope(grant.scope)||grant.revoked_at!==null||grant.expires_at<=at)return null;
+  const account=accounts?.get?.(grant.account_id);
+  return mayConnect(account)&&account.id===grant.account_id&&account.revision===grant.revision?account:null;
+ }
  const view=(row,revision,at)=>({id:row.id,agent:row.client_name??NO_NAME,scope:row.scope,state:stateOf(row,revision,at),created_at:row.created_at,last_used_at:row.last_used_at??null,revoked_at:row.revoked_at??null});
  function end(grantId){const changed=q.endGrant.run(now(),grantId).changes>0;q.dropOf.run(grantId);return changed;}
+ // Inspect before an asynchronous service check and again before rotating the credential.
+ function renewable(token,clientId,accounts){
+  const row=typeof token==='string'&&REFRESH.test(token)?q.credential.get(digest(token)):undefined;
+  if(!row||row.kind!=='r')return null;
+  const grant=q.grant.get(row.grant_id),at=now();
+  if(!grant||!allowedScope(grant.scope)||grant.revoked_at!==null||grant.client_id!==clientId)return null;
+  if(row.replaced_at!==null&&at-row.replaced_at>REUSE_GRACE_MS){end(grant.id);return null;}
+  const account=row.expires_at>at&&activeAccount(grant,accounts,at);
+  return account?{at,grant,username:account.username}:null;
+ }
+ function rotate(token,current){
+  if(!current)return null;
+  const {at,grant}=current;
+  q.replace.run(at,digest(token));q.extendGrant.run(at,at+IDLE_TTL_MS,grant.id);
+  return pair(grant.id,grant.scope,at);
+ }
  /** Issue the next credential pair of a connection. */
  function pair(grantId,scope,at){
   const access=secret('maa_'),refresh=secret('mar_');
@@ -141,6 +166,7 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
    * @returns {{grantId:string, access:string, refresh:string, expiresIn:number, scope:string}} The only copy of both credentials.
    */
   connect(account,clientId,scope){
+   if(!mayConnect(account)||!q.client.get(clientId)||!allowedScope(scope))throw Error('Invalid agent connection');
    prune();const at=now();
    for(const row of q.live.all(account.id,account.revision,at).slice(MAX_CONNECTIONS-1))end(row.id);
    const id=random(6).toString('hex');
@@ -156,16 +182,25 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
    * @returns {{grantId:string, access:string, refresh:string, expiresIn:number, scope:string}|null} The next pair, or null for any credential that does not renew.
    */
   renew(token,clientId,accounts){
-   const row=typeof token==='string'&&REFRESH.test(token)?q.credential.get(digest(token)):undefined;
-   if(!row||row.kind!=='r')return null;
-   const grant=q.grant.get(row.grant_id),at=now();
-   if(!grant||grant.revoked_at!==null||grant.client_id!==clientId)return null;
-   if(row.replaced_at!==null&&at-row.replaced_at>REUSE_GRACE_MS){end(grant.id);return null;}
-   if(row.expires_at<=at||grant.expires_at<=at)return null;
-   const account=accounts?.get?.(grant.account_id);
-   if(!mayConnect(account)||account.revision!==grant.revision)return null;
-   q.replace.run(at,digest(token));q.extendGrant.run(at,at+IDLE_TTL_MS,grant.id);
-   return pair(grant.id,grant.scope,at);
+   return rotate(token,renewable(token,clientId,accounts));
+  },
+  /**
+   * Recheck service availability for a still-live grant before issuing either new credential.
+   * @param {unknown} token Presented refresh credential.
+   * @param {unknown} clientId Registered client identifier.
+   * @param {{get(id:string):object|undefined}} accounts Current accounts.
+   * @param {(scopes:string[],principal:{id:string,username:string})=>Promise<boolean>} allowed Checks only this grant's scopes and its signed-in owner.
+   * @returns {Promise<object|null>} The rotated pair, or null if the grant or account changed or renewal was denied.
+   */
+  async renewChecked(token,clientId,accounts,allowed){
+   const pending=renewable(token,clientId,accounts);
+   if(!pending)return null;
+   const {grant,username}=pending;
+   if(await allowed(grant.scope.split(' '),{id:grant.account_id,username})!==true)return null;
+   const current=renewable(token,clientId,accounts);
+   if(!current||current.grant.id!==grant.id||current.grant.scope!==grant.scope||current.grant.account_id!==grant.account_id
+    ||current.grant.revision!==grant.revision||current.username!==username)return null;
+   return rotate(token,current);
   },
   /**
    * Check the credential a request to the door carries. Records the use at most once a minute per connection.
@@ -176,10 +211,8 @@ export function createAgentAccessStore(db,{now=Date.now,random=randomBytes,mayCo
   verify(token,accounts){
    const row=typeof token==='string'&&ACCESS.test(token)?q.credential.get(digest(token)):undefined,at=now();
    if(!row||row.kind!=='a'||row.expires_at<=at)return null;
-   const grant=q.grant.get(row.grant_id);
-   if(!grant||grant.revoked_at!==null||grant.expires_at<=at)return null;
-   const account=accounts?.get?.(grant.account_id);
-   if(!mayConnect(account)||account.revision!==grant.revision)return null;
+   const grant=q.grant.get(row.grant_id),account=activeAccount(grant,accounts,at);
+   if(!account)return null;
    if(grant.last_used_at===null||at-grant.last_used_at>=USED_EVERY_MS)q.useGrant.run(at,grant.id);
    return {grantId:grant.id,clientId:grant.client_id,scopes:new Set(grant.scope.split(' ')),account};
   },

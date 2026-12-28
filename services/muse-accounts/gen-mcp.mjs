@@ -68,6 +68,22 @@ const settled=outcome=>{
  if(outcome.status===200)return outcome.value;
  throw refuse(String(outcome.value?.code??'failed'),String(outcome.value?.reason??'这次没查到，请稍后再试'));
 };
+const scalarMatches=(value,rule)=>rule.type==='string'
+ ?typeof value==='string'&&value.length>=(rule.minLength??0)&&value.length<=(rule.maxLength??Infinity)
+   &&(!rule.enum||rule.enum.includes(value))&&(!rule.pattern||new RegExp(rule.pattern).test(value))
+ :rule.type==='integer'?Number.isSafeInteger(value)&&value>=(rule.minimum??-Infinity)&&value<=(rule.maximum??Infinity)
+ :rule.type==='boolean'&&typeof value==='boolean';
+
+// The station accepts decimal string IDs; download tools use bounded integer arrays.
+function argumentMatches(value,rule){
+ if(rule.type!=='array')return scalarMatches(value,rule);
+ if(!Array.isArray(value)||value.length<(rule.minItems??0)||value.length>(rule.maxItems??Infinity))return false;
+ if(rule.items?.type==='string'){
+  if(!Number.isSafeInteger(rule.maxItems)||rule.maxItems>50)return false;
+ }else if(rule.items?.type!=='integer')return false;
+ return (!rule.uniqueItems||new Set(value).size===value.length)&&value.every(item=>scalarMatches(item,rule.items));
+}
+
 // Arguments are checked here the way the schema states them; the route behind the tool checks values again.
 function checked(args,schema){
  if(!plain(args))throw refuse('invalid_request','参数要是一个 JSON 对象');
@@ -75,14 +91,7 @@ function checked(args,schema){
  for(const key of schema.required??[])if(args[key]===undefined)throw refuse('invalid_request',`缺少参数 ${key}`);
  for(const [key,value] of Object.entries(args)){
   const rule=schema.properties[key];
-  const ok=rule.type==='string'?typeof value==='string'&&value.length>=(rule.minLength??0)&&value.length<=(rule.maxLength??Infinity)
-   &&(!rule.enum||rule.enum.includes(value))&&(!rule.pattern||new RegExp(rule.pattern).test(value))
-   :rule.type==='integer'?Number.isSafeInteger(value)&&value>=(rule.minimum??-Infinity)&&value<=(rule.maximum??Infinity)
-   :rule.type==='boolean'?typeof value==='boolean'
-   :rule.type==='array'?Array.isArray(value)&&value.length>=(rule.minItems??0)&&value.length<=(rule.maxItems??Infinity)
-    &&rule.items?.type==='integer'&&value.every(item=>Number.isSafeInteger(item)&&item>=(rule.items.minimum??-Infinity)&&item<=(rule.items.maximum??Infinity))
-    &&(!rule.uniqueItems||new Set(value).size===value.length):false;
-  if(!ok)throw refuse('invalid_request',`参数 ${key} 不对：${rule.description}`);
+  if(!argumentMatches(value,rule))throw refuse('invalid_request',`参数 ${key} 不对：${rule.description}`);
  }
  return args;
 }
@@ -152,28 +161,38 @@ const TOOLS=[
 ];
 // Discovery and dispatch share a table. A contribution cannot reuse an existing name or inherit a different scope.
 function catalog(relay,contributions){
- const groups=[],byName=new Map();
+ const groups=[],byName=new Map(),bound=new Set(['data.read']);
  if(contributions.some(group=>group.scope===DEFAULT_SCOPE))throw Error('Extra tools cannot use the default generation scope');
- for(const {scope,note,tools,available} of [...relay?.read?[{scope:DEFAULT_SCOPE,note:INSTRUCTIONS,tools:TOOLS}]:[],...contributions]){
+ for(const {scope,note,tools,available,oauthOffered,bindUsername} of [...relay?.read?[{scope:DEFAULT_SCOPE,note:INSTRUCTIONS,tools:TOOLS}]:[],...contributions]){
   if(!Object.hasOwn(AGENT_SCOPES,scope)||!tools.length)throw Error('Invalid MCP contribution');
+  const book=scope.startsWith('fanqie.');
+  if(book&&(!bindUsername||typeof available!=='function'||typeof oauthOffered!=='function'))throw Error('Invalid Fanqie MCP contribution');
+  if(bindUsername)bound.add(scope);
   const listed=tools.map(({name,title,description,inputSchema,annotations,run,scope:required=scope})=>{
    if(byName.has(name)||required!==scope)throw Error('Duplicate MCP tool or mismatched scope: '+name);
+   if(book!==name.startsWith('fanqie_')||book&&annotations?.readOnlyHint!==(scope==='fanqie.read'))
+    throw Error('Invalid Fanqie tool or mismatched scope');
    // An unannotated contribution is treated as state-changing if its authorization expires during a call.
    byName.set(name,{scope,inputSchema,run,readOnly:annotations?.readOnlyHint===true});
    return {name,title,description,inputSchema,annotations};
   });
-  groups.push({scope,note,listed,available});
+  groups.push({scope,note,listed,available,oauthOffered});
  }
  if(!groups.length)throw Error('The MCP door needs an enabled service');
  const cache=contributions.length?{ttlMs:0,cacheScope:'private'}:{ttlMs:LIST_TTL_MS,cacheScope:'public'};
- return {byName,cache,initialScope:groups[0].scope,async forCaller(scopes,context){
+ return {byName,cache,bound,initialScope:groups[0].scope,async forCaller(scopes,context){
   const visible=[];
-  for(const group of groups)if(scopes.has(group.scope)&&(!group.available||await group.available(context)))visible.push(group);
+  for(const group of groups){
+   if(!scopes.has(group.scope))continue;
+   if(bound.has(group.scope))context.requireActiveScope(group.scope);
+   if(!group.available||await group.available(context))visible.push(group);
+  }
   const knowledge=visible.find(group=>group.scope===KNOWLEDGE_SCOPE);
-  const info=knowledge?{...SERVER_INFO,title:visible.length>1?'Muse 生成服务与公司知识':'Muse 公司知识'}:SERVER_INFO;
+  const books=visible.some(group=>group.scope.startsWith('fanqie.'));
+  const info=books?{...SERVER_INFO,title:visible.every(group=>group.scope.startsWith('fanqie.'))?'Muse 番茄 IP':'Muse 管理台'}:knowledge?{...SERVER_INFO,title:visible.length>1?'Muse 生成服务与公司知识':'Muse 公司知识'}:SERVER_INFO;
   // Clients can show only the beginning of the instructions. Keep the tool list in registration order.
   const guidance=knowledge?[knowledge,...visible.filter(group=>group!==knowledge)]:visible;
-  return {info,instructions:guidance.map(group=>group.note).join('\n\n'),tools:visible.flatMap(group=>group.listed)};
+  return {info,instructions:[...new Set(guidance.map(group=>group.note))].join('\n\n'),tools:visible.flatMap(group=>group.listed)};
  }};
 }
 
@@ -218,7 +237,7 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,contribu
   };
   const {scope}=tool;
   if(!context.scopes.has(scope))throw Object.assign(Error('Insufficient scope'),{insufficientScope:scope});
-  if(scope==='data.read'&&!context.stationIdentity)return failed('identity_unavailable','无法核实当前连接对应的数据站账号，请重新登录或联系管理员。');
+  if(catalogOf.bound.has(scope)&&!context.stationIdentity)return failed('identity_unavailable','无法核实当前连接对应的数据站账号，请重新登录或联系管理员。');
   if(!admit(context.grantId))return failed('rate_limited','查得太快了，请过一分钟再试');
   try{
    const value=await tool.run(checked(args??{},tool.inputSchema),context);
@@ -299,22 +318,22 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,contribu
   if(message.id===undefined||message.id===null)return {status:202,headers:{'cache-control':'no-store'},body:null};
   if(!['string','number'].includes(typeof message.id))return out(400,fault(null,INVALID_REQUEST,'Invalid JSON-RPC request'));
   if(message.params!==undefined&&!plain(message.params))return out(400,fault(message.id,INVALID_PARAMS,'Invalid params: params must be an object'));
-  const username=holder.account.username;
+  const {id:accountId,username,revision}=holder.account;
   const authorizedFor=scope=>{
    const active=access.verify(token,accounts);
-   return !!active&&active.grantId===holder.grantId&&active.account.id===holder.account.id&&active.scopes.has(scope)
-    &&(scope!=='data.read'||active.account.username===username);
+   return !!active&&active.grantId===holder.grantId&&active.account.id===accountId&&active.scopes.has(scope)
+    &&(!catalogOf.bound.has(scope)||active.account.username===username&&active.account.revision===revision&&active.clientId===holder.clientId);
   };
   const availableScopes=new Set(holder.scopes);
-  if(!stationUsername(username))availableScopes.delete('data.read');
+  if(!stationUsername(username))for(const scope of catalogOf.bound)availableScopes.delete(scope);
   const context={grantId:holder.grantId,scopes:holder.scopes,account:{id:holder.account.id},session:{id:holder.account.id},relay,credit,
    stationIdentity:stationUsername(username)?{username}:undefined,
    requireActiveScope(scope){if(!authorizedFor(scope))throw new ConnectionEnded();},
    requireGenerationAccess:()=>{if(!authorizedFor(DEFAULT_SCOPE))throw new ConnectionEnded();}};
-  if(['initialize','tools/list','server/discover'].includes(message.method))context.discovery=await catalogOf.forCaller(availableScopes,context);
   const version=headers['mcp-protocol-version'];
   const marked=headers['mcp-method']!==undefined||message.params?._meta?.[META_VERSION]!==undefined;
   try{
+   if(['initialize','tools/list','server/discover'].includes(message.method))context.discovery=await catalogOf.forCaller(availableScopes,context);
    const current=message.method!=='initialize'&&(marked||version===MODERN);
    if(!current&&message.method!=='initialize'&&version!==undefined&&!HANDSHAKE.includes(version))return unsupported(message.id,String(version).slice(0,40));
    const answer=current?await modern({...message,params:message.params??{}},headers,context):await handshake(message,context);
@@ -322,11 +341,14 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,contribu
    const dispatched=message.method==='tools/call'&&catalogOf.byName.get(message.params?.name);
    const permission=dispatched?.scope;
    if(permission&&answer.status===200&&!authorizedFor(permission))return unauthorized(!dispatched.readOnly);
-   // A knowledge grant can expire after discovery or a read resolves and before the HTTP response is written.
-   const showsKnowledge=context.discovery?.tools.some(tool=>catalogOf.byName.get(tool.name)?.scope===KNOWLEDGE_SCOPE);
-   const replyScope=showsKnowledge?KNOWLEDGE_SCOPE:permission;
-   if((replyScope===DEFAULT_SCOPE||replyScope===KNOWLEDGE_SCOPE)&&answer.status===200){
-    return {...answer,beforeReply:()=>authorizedFor(replyScope)?answer:unauthorized()};
+   // Check each visible private scope immediately before releasing the HTTP body.
+   const checks=new Set(context.discovery?.tools.map(tool=>catalogOf.byName.get(tool.name)?.scope)
+    .filter(scope=>scope===KNOWLEDGE_SCOPE||catalogOf.bound.has(scope)));
+   if(permission===DEFAULT_SCOPE||permission===KNOWLEDGE_SCOPE||catalogOf.bound.has(permission))checks.add(permission);
+   if(checks.size&&answer.status===200){
+    const beforeReply=()=>[...checks].every(authorizedFor)?answer:unauthorized(!!dispatched&&!dispatched.readOnly);
+    const ready=beforeReply();
+    return ready===answer?{...answer,beforeReply}:ready;
    }
    return answer;
   }catch(error){

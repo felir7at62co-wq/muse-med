@@ -1,0 +1,55 @@
+{
+  "request": {
+    "source": "fanqie",
+    "bookIds": [
+      "011",
+      "022",
+      "033",
+      "044"
+    ]
+  },
+  "response": {
+    "source": "fanqie",
+    "coverage": "batch",
+    "status": "partial",
+    "complete": false,
+    "requested": 4,
+    "matched": 1,
+    "units": {
+      "words": "字",
+      "readers": "人"
+    },
+    "items": [
+      {
+        "bookId": "011",
+        "status": "ok",
+        "title": "样本011",
+        "author": "示例作者",
+        "words": 340008,
+        "readers": 0,
+        "finished": false,
+        "serialStatus": "连载中",
+        "observedAt": 1798333200000,
+        "metricsObservedAt": 1798324381234,
+        "url": "https://fanqienovel.com/page/011",
+        "metadataStatus": "verified"
+      },
+      {
+        "bookId": "022",
+        "status": "unknown",
+        "reason": "not_collected"
+      },
+      {
+        "bookId": "033",
+        "status": "unavailable",
+        "reason": "rate_limited"
+      },
+      {
+        "bookId": "044",
+        "status": "not_requested",
+        "reason": "rate_limited"
+      }
+    ],
+    "reason": "rate_limited"
+  }
+}

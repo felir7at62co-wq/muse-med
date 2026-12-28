@@ -12,6 +12,14 @@ import {pathToFileURL} from 'node:url';
 import {realpathSync,readFileSync} from 'node:fs';
 import {createHash,createHmac,randomBytes} from 'node:crypto';
 import {loadConfig} from './config.mjs';
+import {catalogSchema} from './fanqie-catalog.mjs';
+import {editionsSchema} from './fanqie-editions.mjs';
+import {fanqieReserveSchema} from './fanqie-reserve.mjs';
+import {createFanqieWeb} from './fanqie-web.mjs';
+import {rankingTransport} from './fanqie-first-page.mjs';
+import {createFanqieIntake} from './fanqie-intake.mjs';
+import {createFanqieMcpHandler} from './fanqie-mcp-handler.mjs';
+import {listenFanqie} from './fanqie-socket.mjs';
 import {createGatewayReader,cookieValue} from './gateway.mjs';
 import {loadPrices} from './prices.mjs';
 import {openRecords,exportedAt} from './records.mjs';
@@ -201,7 +209,10 @@ const ACCESS_ACTIONS=['disable','enable','signout','novel_on','novel_off'];
 const ACCESS_REFUSALS={novels_disabled:'小说服务未开启',novel_unavailable:'小说权限变更未确认，请刷新查看',forbidden:'网关不认你是管理员',administrator_protected:'只有主人能改管理员的账号',account_protected:'只有主人能改主人的账号',last_administrator:'至少要留一个启用的管理员'};
 const accessNotice=(action,count)=>({novel_on:'已恢复 '+count+' 人的小说下载权限。',novel_off:'已收回 '+count+' 人的小说下载权限。',disable:`已停用 ${count} 人，他们已经掉线。`,enable:`已启用 ${count} 人，要重新登录才能用。`,signout:`${count} 人已在所有设备上退出，重新登录就能接着用。`})[action];
 /** Schemas of the state database. */
-export const STATE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema,reserveSchema,projectTableSchema];
+const BASE_SCHEMAS=[quotaSchema,patrolSchema,scriptsSchema,originsSchema,tasksSchema,peopleSchema,releasesSchema,candidatesSchema,assetCardsSchema,assetLibrarySchema,knowledgeSchema,examsSchema,reserveSchema,projectTableSchema];
+/** Console tables for an installation with the optional Fanqie catalog enabled. */
+export const STATE_SCHEMAS=[...BASE_SCHEMAS,catalogSchema,editionsSchema,fanqieReserveSchema];
+const hasFanqie=config=>config.fanqieIP==='on'||config.fanqieIP==='read';
 
 /**
  * Who is asking and what they may see.
@@ -299,7 +310,7 @@ function navOf(ctx){
  const work=[
   item('graph','/graph','公司图'),
   // 储备栏 sits under 数据榜 (owner 12-09): its dramas are picked from that board.
-  ...ctx.sources.data?[item('data','/data','数据榜'),item('reserve','/reserve','储备栏')]:[],
+  ...(ctx.sources.data||hasFanqie(ctx.config))?[item('data','/data','数据榜'),item('reserve','/reserve','储备栏')]:[],
   ...(ctx.library||ctx.state)?[item('scripts','/scripts','剧本库')]:[],
   // 剧本库 → 任务表 → 项目 → 资产库 (owner 12-11): a drama selected in the library is a row of its group's task table,
   // and a project is made from that row or by itself.
@@ -335,7 +346,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  // `pageLog` takes one line per page with how long it took; main() writes it to the service log.
  const timing=timeGateway(gateway,{now,log:pageLog});
  gateway=timing.gateway;
- const deps={config,prices,gateway,records,state,org,secret,sources,library,production,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows};
+ const deps={config,prices,gateway,records,state,org,secret,sources,library,production,door,now,download,live,segments,feishuSchedule,knowledgePages,graphFor,buildCandidates:buildCandidatesNow,audit,assetImportRows,fanqieEditionReads:new Map()};
  const base=config.basePath,hideArchived=config.hideArchivedEntries===true;
  // The dev site can have a data origin without a running station. Start on a local page.
  const home=!hideArchived?{href:base+'/graph',label:'回公司图'}:state?{href:base+'/scripts',label:'回剧本库'}:{href:base+'/records',label:'回生成记录'};
@@ -1033,8 +1044,44 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
   });
  }
  // Pictures come from the storage host the gateway signs for, so these pages allow https images.
- const picturePage=(res,ctx,{active,title,body,live=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>send(res,200,layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body:liveBody(body,ctx),css:CSS,logo:base+'/assets/muse-logo.png',navScript,script}),undefined,
-  {'content-security-policy':HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:")});
+ const picturePage=(res,ctx,{active,title,body,live=false,ranking=false,script=live?base+'/assets/live.js?v='+LIVE_VERSION:null})=>{
+  const html=layout({embed:!!ctx.embed,banner:bannerOf(ctx),active,viewer:{id:ctx.me.id,name:ctx.me.name,role:ctx.me.role},nav:navOf(ctx),title,body:ranking?body:liveBody(body,ctx),css:ranking?ALERT_CSS:CSS,logo:base+'/assets/muse-logo.png',navScript,script});
+  const policy=ranking
+   ?HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' data: https:").replace("style-src 'unsafe-inline'","style-src 'self' 'unsafe-inline'")
+   :HEADERS['content-security-policy'].replace("img-src 'self'","img-src 'self' https:");
+  if(!ranking)return send(res,200,html,undefined,{'content-security-policy':policy});
+  // All identity, exam and book visibility checks have finished. Only compress these exact bytes.
+  return firstPage(res.req,html,policy).then(output=>{
+   if(!res.destroyed&&!res.writableEnded)send(res,200,output.html,undefined,output.headers);
+  });
+ };
+
+ // Both entry points resolve permissions from the same current directory, never from a caller-supplied role.
+ function fanqieContext(viewer){
+  const {id,name:username,disabled}=viewer?.account??{};
+  if(viewer?.state!=='signed-in'||!id||!username||disabled)return null;
+  const snapshot=org.current();
+  if(!Array.isArray(snapshot?.members))return null;
+  const matches=snapshot.members.filter(member=>member.id===id||member.username===username);
+  const [member]=matches;
+  if(matches.length!==1||member.id!==id||member.username!==username||member.disabled)return null;
+  return contextOf(viewer,{...deps,org:{...org,current:()=>snapshot}});
+ }
+ const rankingFiles=new Map();
+ if(hasFanqie(config))for(const name of ['fanqie.js','fanqie-ranking.js','fanqie-ranking.css']){
+  const body=readFileSync(new URL('./pages/'+name,import.meta.url));
+  const version=createHash('sha256').update(body).digest('hex').slice(0,12);
+  rankingFiles.set(name,{body,version,type:name.endsWith('.css')?'text/css; charset=utf-8':'text/javascript; charset=utf-8'});
+ }
+ const firstPage=rankingTransport(rankingFiles,base);
+ const fanqieWeb=hasFanqie(config)&&createFanqieWeb({
+  base,secret,send,script:base+'/assets/fanqie.js?v='+rankingFiles.get('fanqie.js').version,
+  rankingFiles,
+  page:(res,ctx,options)=>picturePage(res,ctx,{...options,active:'data'}),
+  intake:createFanqieIntake({base,secret,page,redirect}),
+  fresh:async req=>fanqieContext(await gateway.viewer(req.headers.cookie,{fresh:true})),
+ });
+
 
  // ---- 工作台 ----
  // The gateway's video projects of one drama, read and changed with the viewer's own sign-in (video-workbench.mjs). Videos
@@ -2149,8 +2196,12 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    // The installer download page is public: the installers themselves are public, and links travel through Feishu.
    if(path==='/download'||path.startsWith('/download/')){if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}await downloadPage(req,res,path,url.searchParams);return;}
    if(!['GET','HEAD','POST'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD, POST'});return;}
+   const params=url.searchParams,asset=path.startsWith('/assets/')&&rankingFiles.get(path.slice('/assets/'.length));
+   const fanqieRoute=fanqieWeb&&Boolean(asset||path.startsWith('/fanqie/')||
+    (path==='/reserve'&&(!params.has('view')||params.get('view')==='fanqie'))||
+    (path==='/data'&&(params.get('view')==='fanqie'||[...params.keys()].every(key=>['embed','bookId','fromDate','toDate'].includes(key)))));
    const knowledgePage=path==='/knowledge'||path.startsWith('/knowledge/');
-   const fresh=req.method==='POST'||knowledgePage||path==='/graph'||path==='/graph/data';
+   const fresh=req.method==='POST'||Boolean(fanqieRoute)||knowledgePage||path==='/graph'||path==='/graph/data';
    const viewer=await gateway.viewer(req.headers.cookie,{fresh});
    if(viewer.state==='anonymous'){audit.unauthorized({reason:viewer.reason,path:url.pathname,method:req.method});send(res,401,messagePage({title:'请先登录',text:SIGN_IN_TEXT[config.signIn],href:config.loginPath,label:'去登录'}));return;}
    if(path.startsWith('/asset-library/media/')){
@@ -2159,7 +2210,8 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
     if(!image){send(res,404,'','text/plain');return;}
     send(res,200,req.method==='HEAD'?null:image.bytes,image.type,{'content-length':image.bytes.length});return;
    }
-   const ctx=contextOf(viewer,deps),params=url.searchParams;
+   const ctx=fanqieRoute?fanqieContext(viewer):contextOf(viewer,deps);
+   if(!ctx||(fanqieRoute&&!viewer.session))throw status('forbidden',403);
    // 嵌入版 (Muse's page cards open console pages in a webview): `?embed=card` drops the sidebar and keeps doing so for
    // every later page of that browser session through a session cookie on the console's path, so links, forms and the
    // redirects after a post stay embedded without carrying the parameter; `?embed=off` ends it. A frame is embedded by
@@ -2167,6 +2219,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const embedAsked=params.get('embed');
    ctx.embed=framed||embedAsked==='card'||embedAsked!=='off'&&cookieValue(req.headers.cookie,EMBED_COOKIE)==='card';
    if(!framed&&(embedAsked==='card'||embedAsked==='off'))res.setHeader('set-cookie',`${EMBED_COOKIE}=${embedAsked==='card'?'card':''}; Path=${base}; SameSite=Lax; HttpOnly${config.publicOrigin.startsWith('https:')?'; Secure':''}${embedAsked==='off'?'; Max-Age=0':''}`);
+   if(fanqieRoute){
+    if(asset){
+     if(!['GET','HEAD'].includes(req.method)){send(res,405,'',undefined,{allow:'GET, HEAD'});return;}
+     send(res,200,asset.body,asset.type,{'cache-control':'private, no-store',vary:'Cookie'});return;
+    }
+    await fanqieWeb(req,res,ctx,path,params);return;
+   }
    if(feishuSchedule&&path===FEISHU_TASK_PATH){await feishuTasks(req,res,ctx,params);return;}
    if(feishuSchedule&&path===FEISHU_TASK_PATH+'/delivery'&&req.method==='POST'){await feishuDelivery(req,res,ctx);return;}
    if(knowledgePage){
@@ -2500,6 +2559,13 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  }
  // main()'s daily timer builds the candidate list through the same single-flight function.
  handle.buildCandidates=buildCandidatesNow;
+ // Only the private gateway socket can supply the verified MCP account and username.
+ handle.openFanqie=async()=>{
+  if(!hasFanqie(config)||!config.fanqieSocket)return null;
+  const handler=createFanqieMcpHandler({mode:config.fanqieIP,resolveAuthorizedContext:async(id,name)=>
+   fanqieContext({state:'signed-in',account:{id,name},session:null})});
+  return listenFanqie({socket:config.fanqieSocket,handler});
+ };
  // Only the local socket owns these reads. The public HTTP router never receives a caller-supplied identity.
  handle.openCompanyKnowledge=async()=>{
   if(!config.companyKnowledgeSocket)return null;
@@ -2527,7 +2593,7 @@ async function main(){
  }
  const feishuSchedule=feishuConfig?createFeishuSchedule({...feishuConfig,publicOrigin:config.publicOrigin,journal:feishuJournal}):null;
  const prices=loadPrices(config.pricesFile);
- const state=openState(config.stateDb,{schemas:STATE_SCHEMAS});
+ const state=openState(config.stateDb,{schemas:hasFanqie(config)?STATE_SCHEMAS:BASE_SCHEMAS});
  const org=createOrganizationStore({path:config.organizationFile});
  let db=null;
  const records=()=>db??=openRecords(config.exportDb);
@@ -2555,7 +2621,7 @@ async function main(){
  const sources={
   ...{feedback:createFeedbackSource({origin:config.gatewayOrigin,cookieName:config.cookieName})},
   // The station's socket when configured; the site's /data with the viewer's cookie otherwise (rollback).
-  ...config.dataSocket?{data:createDataSource({socketPath:config.dataSocket,cookieName:config.cookieName})}
+  ...config.dataSocket?{data:createDataSource({socketPath:config.dataSocket,cookieName:config.cookieName,selectionEvidenceRoot:config.selectionEvidenceRoot})}
    :config.dataOrigin?{data:createDataSource({origin:config.dataOrigin+'/data',cookieName:config.cookieName})}:{},
   computers:createComputersSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
   agentConnections:createAgentConnectionsSource({origin:config.gatewayOrigin,cookieName:config.cookieName}),
@@ -2591,6 +2657,9 @@ async function main(){
  const app=createConsole({config,prices,gateway,records,state,org,secret:formSecret(state),sources,library,production,door,live,segments,feishuSchedule,knowledgePages,pageLog:line=>console.log(line)});
  const server=createServer(app);
  const knowledgeSocket=await app.openCompanyKnowledge();
+ let fanqieSocket;
+ try{fanqieSocket=await app.openFanqie();}
+ catch(error){await knowledgeSocket?.close();throw error;}
  // 选题数据包 at 08:30 Beijing, checked every 10 minutes; a failed build is tried again at the next check.
  const candidates=()=>{if(config.candidates===false||!candidatesDue(state,Date.now()))return;app.buildCandidates().catch(error=>console.error(JSON.stringify({level:'error',code:'candidates_failed',reason:String(error?.message??'').slice(0,60)})));};
  const tick=()=>{try{
@@ -2617,11 +2686,11 @@ async function main(){
   stopping=true;
   for(const timer of timers)clearInterval(timer);
   live.close();collector?.stop();server.close();server.closeAllConnections();
-  if(knowledgeSocket)await knowledgeSocket.close();
+  await Promise.all([knowledgeSocket?.close(),fanqieSocket?.close()]);
   feishuJournal?.close();db?.close();state.close();
   setTimeout(()=>process.exit(process.exitCode??0),2000).unref();
  };
- if(knowledgeSocket)server.once('error',error=>{
+ if(knowledgeSocket||fanqieSocket)server.once('error',error=>{
   process.exitCode=1;
   console.error(JSON.stringify({level:'fatal',code:error.code??'listen_failed'}));
   void stop();

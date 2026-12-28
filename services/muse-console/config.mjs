@@ -1,5 +1,7 @@
 /** Validated console configuration read once at startup; any invalid value stops the process. */
-import {isAbsolute} from 'node:path';
+import {isAbsolute,resolve} from 'node:path';
+import {loadRankingArchive} from './fanqie-ranking.mjs';
+import {loadFanqieHistory} from './fanqie-history.mjs';
 import {readFileSync} from 'node:fs';
 import {loadKnowledgeSources} from './knowledge-pages.mjs';
 import {loadSkillReleases} from './skill-releases.mjs';
@@ -157,6 +159,14 @@ function services(path){
  * @returns {Readonly<object>} Port, paths, origins, cookie name, base path, login path and sign-in method, roles and watched services. Optional paths and origins are null when unset, which turns the matching page off. Only the development site hides archived navigation.
  */
 export function loadConfig(env=process.env){
+ const fanqieIP=env.MUSE_FANQIE_IP?.trim()||'off';
+ if(!['off','read','on'].includes(fanqieIP))fail('MUSE_FANQIE_IP must be off, read or on');
+ const knowledge=companyKnowledgeSocket(env),station=dataSocket(env);
+ const fanqieSocket=optionalPath(env,'MUSE_CONSOLE_FANQIE_SOCKET');
+ if(fanqieSocket){
+  if(fanqieSocket.includes('\0')||Buffer.byteLength(fanqieSocket)>100)fail('Invalid MUSE_CONSOLE_FANQIE_SOCKET');
+  if([knowledge,station].some(path=>path&&resolve(path)===resolve(fanqieSocket)))fail('Fanqie requires a separate socket');
+ }
  // The script library is open to everyone signed in (owner 11-29); a department list left in an env file is not read.
  if(env.MUSE_CONSOLE_SCRIPTS_DEPARTMENTS?.trim())console.warn(JSON.stringify({level:'warn',code:'retired_variable',name:'MUSE_CONSOLE_SCRIPTS_DEPARTMENTS'}));
  const basePath=(env.MUSE_CONSOLE_BASE_PATH??'/console').trim();
@@ -197,7 +207,11 @@ export function loadConfig(env=process.env){
   examGuardFile:optionalPath(env,'MUSE_CONSOLE_EXAM_GUARD_FILE'),
   graphExtras:graphExtras(env),
   // The git-backed markdown sources of the knowledge library (knowledge-pages.mjs); none when unset.
-  companyKnowledgeSocket:companyKnowledgeSocket(env),
+  companyKnowledgeSocket:knowledge,
+  fanqieIP,fanqieSocket,
+  fanqieArchive:fanqieIP==='off'?null:loadRankingArchive(optionalPath(env,'MUSE_FANQIE_ARCHIVE_FILE')??undefined),
+  fanqieHistory:fanqieIP==='off'?null:loadFanqieHistory(optionalPath(env,'MUSE_FANQIE_HISTORY_FILE')),
+  selectionEvidenceRoot:fanqieIP==='off'?null:optionalPath(env,'MUSE_FANQIE_EVIDENCE_ROOT'),
   ...loadSkillReleases(optionalPath(env,'MUSE_CONSOLE_SKILL_RELEASES'),loadKnowledgeSources(optionalPath(env,'MUSE_CONSOLE_KNOWLEDGE_SOURCES'))),
   knowledgeReadsDays:wholeNumber(env,'MUSE_CONSOLE_KNOWLEDGE_READS_DAYS',180,7,3650),
   patrolSocket:optionalPath(env,'MUSE_CONSOLE_PATROL_SOCKET'),
@@ -207,7 +221,7 @@ export function loadConfig(env=process.env){
   downloadRoot:optionalPath(env,'MUSE_CONSOLE_DOWNLOAD_ROOT'),
   // 受众分组 file (segments.mjs); unset uses segments.json beside the console.
   segmentsFile:optionalPath(env,'MUSE_CONSOLE_SEGMENTS_FILE'),
-  dataSocket:dataSocket(env),
+  dataSocket:station,
   dataOrigin:dataOrigin(env),
   connectors:flag(env,'MUSE_CONSOLE_CONNECTORS'),
   mediaCapacity:flag(env,'MUSE_CONSOLE_MEDIA_CAPACITY'),

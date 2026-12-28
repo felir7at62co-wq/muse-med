@@ -409,6 +409,13 @@ test('the optional socket configuration rejects relative paths and paths the Uni
   MUSE_CONSOLE_PRICES_FILE:join(root,'prices'),MUSE_CONSOLE_SERVICES_FILE:services,MUSE_CONSOLE_PUBLIC_ORIGIN:'https://fixture.invalid',
   MUSE_CONSOLE_STATE_DB:join(root,'state'),MUSE_CONSOLE_ROLES_FILE:roles,MUSE_CONSOLE_ORGANIZATION_FILE:join(root,'org')};
  assert.equal(loadConfig(env).companyKnowledgeSocket,null);
+ const socketEnv={...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:join(root,'k'),MUSE_CONSOLE_FANQIE_SOCKET:join(root,'f')};
+ assert.equal(loadConfig(env).fanqieIP,'off');
+ assert.equal(loadConfig({...socketEnv,MUSE_FANQIE_IP:'read'}).fanqieSocket,join(root,'f'));
+ assert.throws(()=>loadConfig({...socketEnv,MUSE_FANQIE_IP:'yes'}),/MUSE_FANQIE_IP/);
+ assert.throws(()=>loadConfig({...socketEnv,MUSE_CONSOLE_FANQIE_SOCKET:root+'/./k'}),/separate socket/);
+ assert.throws(()=>loadConfig({...socketEnv,MUSE_CONSOLE_DATA_SOCKET:join(root,'f')}),/separate socket/);
+ assert.throws(()=>loadConfig({...socketEnv,MUSE_FANQIE_IP:'on',MUSE_FANQIE_EVIDENCE_ROOT:'../private'}),/absolute/);
  assert.equal(loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:join(root,'s')}).companyKnowledgeSocket,join(root,'s'));
  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:'relative/s'}),/absolute/);
  assert.throws(()=>loadConfig({...env,MUSE_CONSOLE_KNOWLEDGE_SOCKET:join(root,'s'.repeat(101))}),/100 bytes/);

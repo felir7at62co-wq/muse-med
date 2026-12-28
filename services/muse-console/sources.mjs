@@ -12,6 +12,11 @@ import {adxDay,adxId} from './adx-reads.mjs';
 import {CATEGORIES} from './categories.mjs';
 import {SHORTDRAMAS_FAILURES,isShortdramasBoard} from './shortdramas.mjs';
 
+import {sourceQuery,stationIpPage} from './fanqie-sources-wire.mjs';
+import {join as joinPath} from 'node:path';
+import {readAdxSnapshot} from './fanqie-archived-adx.mjs';
+import {readCopyrightSnapshot} from './fanqie-archived-copyright.mjs';
+
 const STATUSES=['new','reviewing','planned','resolved','closed'];
 const PLATFORMS=['hongguo','lvpaopao','douyin','fanqie','qimao'];
 const PERIODS=['day','week','month'];
@@ -58,7 +63,7 @@ export function jsonCaller({origin,fetch:request,timeoutMs,headers:fixed={}}){
     const words=reason?[answer?.error,answer?.reason].find(item=>typeof item==='string'):undefined;
     if(words!==undefined)said=words.replace(/[\x00-\x1f\x7f\u200e\u200f\u202a-\u202e\u2066-\u2069]/g,'').trim().slice(0,200)||null;
    }catch{/* not a JSON error answer: the status says enough */}
-   const delay=response.status===429?response.headers.get('retry-after'):null;
+   const delay=response.status===429?response.headers?.get?.('retry-after')??null:null;
    const retryAfter=delay!==null&&/^\d+$/.test(delay)&&Number.isSafeInteger(Number(delay))?Number(delay):undefined;
    throw Object.assign(new SourceError(reasonOf(response.status),response.status,detail),said?{reason:said}:{},sourceReason?{sourceReason}:{},retryAfter===undefined?{}:{retryAfter});
   }
@@ -306,10 +311,10 @@ export function createFeedbackSource({origin,cookieName,fetch:request=globalThis
 
 /**
  * A `fetch` over one Unix socket with what `jsonCaller` uses: method, headers, a string body and `signal`; the answer
- * has `status`, `text()` and `json()`. An answer larger than `maxBytes` resolves with a `text()` and `json()` that throw.
+ * has `status`, a Retry-After header when present, `text()` and `json()`. An answer larger than `maxBytes` resolves with a `text()` and `json()` that throw.
  * @param {string} socketPath Socket path.
  * @param {{maxBytes?:number}} [options] Largest answer read, default 32 MiB.
- * @returns {(url:string,init?:{method?:string,headers?:Record<string,string>,body?:string,signal?:AbortSignal})=>Promise<{status:number,text:()=>Promise<string>,json:()=>Promise<unknown>}>} Fetch-like caller; the URL's host is ignored.
+ * @returns {(url:string,init?:{method?:string,headers?:Record<string,string>,body?:string,signal?:AbortSignal})=>Promise<{status:number,headers:Headers,text:()=>Promise<string>,json:()=>Promise<unknown>}>} Fetch-like caller; the URL's host is ignored.
  */
 export function socketFetch(socketPath,{maxBytes=32*1024*1024}={}){
  return (url,{method='GET',headers={},body,signal}={})=>new Promise((resolve,reject)=>{
@@ -317,7 +322,9 @@ export function socketFetch(socketPath,{maxBytes=32*1024*1024}={}){
   const sent=http.request({socketPath,path:target.pathname+target.search,method,headers:{...headers,host:'localhost'},signal},response=>{
    const chunks=[];let size=0,settled=false;
    const answer=over=>{if(settled)return;settled=true;const all=over?null:Buffer.concat(chunks),whole=()=>{if(all===null)throw Error('answer_too_large');return all;};
-    resolve({status:response.statusCode??0,text:async()=>whole().toString('utf8'),json:async()=>JSON.parse(whole().toString('utf8')),arrayBuffer:async()=>whole()});};
+    const retry=response.headers['retry-after'];
+    const headers=new Headers(typeof retry==='string'&&/^\d+$/.test(retry)?{'retry-after':retry}:{});
+    resolve({status:response.statusCode??0,headers,text:async()=>whole().toString('utf8'),json:async()=>JSON.parse(whole().toString('utf8')),arrayBuffer:async()=>whole()});};
    response.on('data',chunk=>{size+=chunk.length;if(size>maxBytes){answer(true);sent.destroy();return;}chunks.push(chunk);});
    response.on('end',()=>answer(false));
    response.on('error',error=>{if(!settled)reject(error);});
@@ -347,10 +354,10 @@ export const dataViewer=ctx=>({session:ctx.viewer.session,account:ctx.me.id,name
  * Each read goes to the station as the current viewer; answers and authorizations are not cached because a viewer's
  * permitted records can change without a role change. A refusal or a station that does not answer is returned as a
  * `SourceError`. The older `ttlMs` and `now` options remain accepted but do not enable caching.
- * @param {{origin?:string,socketPath?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
- * @returns {{socket:boolean,health:()=>Promise<object>,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,shortdramasStatus:Function,saveShortdramasCredentials:Function,setShortdramasPaused:Function,probeShortdramas:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,catalogThemes:Function,catalogThemeWorks:Function,adxThemes:Function,adxThemeWorks:Function,fanqieTopicWorks:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
+ * @param {{origin?:string,socketPath?:string|null,selectionEvidenceRoot?:string|null,cookieName:string,fetch?:Function,timeoutMs?:number,ttlMs?:number,now?:()=>number,headers?:Record<string,string>}} options Station origin or socket, cookie name, test seams and optional fixed headers.
+ * @returns {{socket:boolean,health:()=>Promise<object>,fanqieCopyright?:Function,selectionAdx?:Function,fanqieSnapshot?:Function,selectionArchive?:boolean,adxBoard:Function,adxCredentials:Function,saveAdxCredentials:Function,shortdramasStatus:Function,saveShortdramasCredentials:Function,setShortdramasPaused:Function,probeShortdramas:Function,rankOptions:Function,period:Function,collected:Function,douyinGain:Function,douyinCollection:Function,douyinDays:Function,boards:Function,days:Function,day:Function,work:Function,douyinLatest:Function,douyinDaily:Function,themes:Function,catalogThemes:Function,catalogThemeWorks:Function,adxThemes:Function,adxThemeWorks:Function,fanqieTopicWorks:Function,hits:Function,collectors:Function,settings:Function,saveSettings:Function,collect:Function,douyinAccounts:Function,douyinAccount:Function,lvpaopao:Function,lvpaopaoScreen:Function,lvpaopaoCommand:Function,douyinClips:Function}} Data source. Each read and write takes the viewer (`dataViewer(ctx)`) first; the methods below document the rest.
  */
-export function createDataSource({origin,socketPath=null,cookieName,fetch:request,timeoutMs=15_000,headers}){
+export function createDataSource({origin,socketPath=null,selectionEvidenceRoot=null,cookieName,fetch:request,timeoutMs=15_000,headers}){
  const socket=!!socketPath;
  const call=jsonCaller({origin:socket?'http://localhost':origin,fetch:request??(socket?socketFetch(socketPath):globalThis.fetch),timeoutMs,headers});
  // Who asks: the console's own resolution on the socket, the viewer's cookie otherwise.
@@ -362,11 +369,86 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    'x-muse-console-username':encodeURIComponent(String(viewer.username??'').slice(0,64)),'x-muse-console-role':viewer.role};
  };
  const writeHeaders=(viewer,publicOrigin)=>socket?who(viewer):{...who(viewer),origin:publicOrigin};
- async function read(viewer,path){
-  return call('GET',path,{headers:who(viewer)});
+ async function read(viewer,path,{wait}={}){
+  return call('GET',path,{headers:who(viewer),wait});
+ }
+ const selectionArchive=Boolean(socket&&selectionEvidenceRoot);
+ async function evidence(viewer,root,loadFile,params){
+  // Use only the same console principal on the station's private member route.
+  // A denial, stale permission, invalid response or timeout must prevent file access.
+  const station=await read(viewer,'/api/rank/options');
+  if(!record(station)||!Array.isArray(station.categories)||!Array.isArray(station.platforms)||
+     !station.platforms.length||!record(station.defaults)||!Number.isInteger(station.maxRangeDays)||
+     station.maxRangeDays<1)throw new SourceError('bad_response',200);
+  try{return await loadFile({...params,dir:joinPath(selectionEvidenceRoot,root)});}
+  catch(error){
+   throw new SourceError('unavailable',503,error?.code==='index_not_configured'?'index_not_configured':'snapshot_unavailable');
+  }
+ }
+ /**
+  * Read saved copyright facts without contacting the upstream platform.
+  * @param {object} viewer Current console identity.
+  * @param {object} [query] Optional book number or title and pagination. Omit for the first page.
+  * @returns {Promise<object>} Validated facts, preserving missing counts as null.
+  */
+ async function fanqieCopyright(viewer,query={}){
+  const request=record(query)&&Object.keys(query).every(key=>['bookId','q','offset','limit'].includes(key))&&sourceQuery({...query,source:'copyright'});
+  if(!request)throw new SourceError('invalid');
+  const {offset,limit,bookId,q}=request;
+  const params=new URLSearchParams({offset:String(offset),limit:String(limit),...bookId&&{bookId},...q&&{q}});
+  const page=stationIpPage(request,selectionArchive
+   ?await evidence(viewer,'copyright',readCopyrightSnapshot,{bookId,q,offset,limit})
+   :await read(viewer,'/api/fanqie/copyright?'+params));
+  if(!page)throw new SourceError('bad_response',200);
+  return page;
+ }
+ /**
+  * @param {object} viewer Current console identity.
+  * @param {{date?:string}} [query] Exact Beijing date. Omit to read the latest complete board.
+  * @returns {Promise<object>} Stored daily board and the separate collection status.
+  */
+ async function selectionAdx(viewer,query={}){
+  if(!record(query)||Object.keys(query).some(k=>k!=='date')||query.date!==undefined&&!adxDay(query.date))throw new SourceError('invalid');
+  const {date}=query;
+  let body;
+  try{body=selectionArchive?await evidence(viewer,'adx',readAdxSnapshot,{date})
+   :await read(viewer,'/api/adx/board'+(date?'?date='+date:''));}
+  catch(error){
+   // An absent day has a 200 response with latest=null. A missing endpoint is an incompatible station.
+   if(error.code==='not_found')throw new SourceError('incompatible',404);
+   throw error;
+  }
+  const snapshot=body?.latest;
+  if(!record(body)||typeof body.configured!=='boolean'||!(body.lastAttempt===null||record(body.lastAttempt))
+   ||body.requestedDate!==date||date&&snapshot!==null&&snapshot?.boardDate!==date
+   ||body.previousDate!=null&&!(adxDay(body.previousDate)&&body.previousDate<(date??snapshot?.boardDate))
+   ||!(snapshot===null||record(snapshot)&&adxDay(snapshot.boardDate)&&typeof snapshot.observedAt==='string'
+     &&record(snapshot.coverage)&&Number.isSafeInteger(snapshot.coverage.total)&&Number.isSafeInteger(snapshot.coverage.pagesRead)
+     &&Array.isArray(snapshot.entries)&&snapshot.entries.length<=1000))throw new SourceError('bad_response',200);
+  return body;
+ }
+ /**
+  * @param {object} viewer Current console identity.
+  * @param {{bookId:string,wait?:number}} query Decimal book ID. Optional remaining batch milliseconds can shorten the station timeout.
+  * @returns {Promise<{work:object}|null>} Stored metadata without the script, history or viewer selection. Unknown books return null.
+  */
+ async function fanqieSnapshot(viewer,query={}){
+  if(!record(query)||Object.keys(query).some(k=>k!=='bookId'&&k!=='wait')||typeof query.bookId!=='string'||!/^\d{1,30}$/.test(query.bookId)
+   ||query.wait!==undefined&&(!Number.isSafeInteger(query.wait)||query.wait<=0))throw new SourceError('invalid');
+  const id='fanqie:'+query.bookId,wait=Math.min(timeoutMs,query.wait??timeoutMs);
+  let body;
+  try{body=await read(viewer,'/api/works/'+encodeURIComponent(id),{wait});}
+  catch(error){if(error.code==='not_found')return null;throw error;}
+  if(!record(body?.work)||body.work.id!==id||body.work.sourceId!==query.bookId||body.work.platform!=='fanqie'||body.work.kind!=='novel'
+   ||!Array.isArray(body.observations))throw new SourceError('bad_response',200);
+  const {script,...work}=body.work;
+  return {work};
  }
  return {
   socket,
+  // Connectors keep using the live ADX route. Only selection reads can use dated evidence.
+  ...socket&&{fanqieCopyright,selectionAdx,fanqieSnapshot},
+  ...selectionArchive&&{selectionArchive:true},
   /**
    * Whether the station answers at all, without a viewer (`/api/health`); the server page shows it.
    * @returns {Promise<object>} The station's health answer; throws `SourceError` when it does not answer.
@@ -377,8 +459,9 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
    * @param {{date?:string}} query Exact Beijing board date, or the latest complete board when omitted.
    * @returns {Promise<object>} The matching board and independent collection status.
    */
-  async adxBoard(viewer,{date}={}){
-   if(date!==undefined&&!adxDay(date))throw new SourceError('invalid');
+  async adxBoard(viewer,query={}){
+   if(!record(query)||Object.keys(query).some(key=>key!=='date')||query.date!==undefined&&!adxDay(query.date))throw new SourceError('invalid');
+   const {date}=query;
    const body=await call('GET','/api/adx/board'+(date?'?date='+date:''),{headers:who(viewer)}),snapshot=body?.latest;
    const metric=value=>value===null||typeof value==='string';
    if(!record(body)||typeof body.configured!=='boolean'||!(body.lastAttempt===null||record(body.lastAttempt))
@@ -527,10 +610,11 @@ export function createDataSource({origin,socketPath=null,cookieName,fetch:reques
   /**
    * One work with its observations on one board, or null when the station does not know it there.
    * @param {{session:string,account:string,name:string,role:string}} viewer Viewer (`dataViewer(ctx)`).
-   * @param {{id:string,board:string}} query Station work id and board.
-   * @returns {Promise<{work:object,observations:{observedAt:string,rank:number|null}[]}|null>} Work and history, oldest first.
+   * @param {{id:string,board?:string}} query Station work and board. Omit the board only for a private Fanqie snapshot.
+   * @returns {Promise<{work:object,observations?:{observedAt:string,rank:number|null}[]}|null>} Work and optional board history, oldest first.
    */
   async work(viewer,{id,board}){
+   if(socket&&board===undefined&&typeof id==='string'&&id.startsWith('fanqie:'))return fanqieSnapshot(viewer,{bookId:id.slice(7)});
    if(typeof id!=='string'||!/^[A-Za-z0-9:_.-]{1,200}$/.test(id)||typeof board!=='string'||!board.trim()||board.length>200)throw new SourceError('invalid');
    try{const body=await read(viewer,'/api/works/'+encodeURIComponent(id)+'?'+new URLSearchParams({board}));if(!record(body)||!record(body.work)||!Array.isArray(body.observations))throw new SourceError('bad_response',200);return body;}
    catch(error){if(error.code==='not_found')return null;throw error;}
