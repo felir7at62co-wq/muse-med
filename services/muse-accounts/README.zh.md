@@ -106,6 +106,12 @@ kind: "package-reference"
 
 `organizationSync` 默认为 `true`：登录时申请 `contact:contact.base:readonly`、`contact:user.department:readonly` 和 `contact:user.department_path:readonly`，并通过[飞书官方 Contact v3 用户接口](https://open.feishu.cn/document/server-docs/contact-v3/user/get)读取当前用户。发布前须在飞书应用中开通并发布这些用户身份权限，或把 `organizationSync` 设为 `false`：此时登录不申请这些权限，也不保存部门记录；已有用户在下次登录后看到部门。回调只在本次请求中使用临时用户令牌，不保存令牌。身份验证完成后，部门查询单独受 `requestTimeoutMs` 限制，查询超时记录为部门不可用，登录继续。服务关闭或回调连接断开仍会取消整个登录，阻止账号或会话提交。账号记录保存部门 ID、名称、格式化部门路径、上级部门 ID 和同步时间。缺少权限及同步不可用均有明确状态，不会覆盖成功登录；旧记录未同步时提示重新登录。部门信息是上次登录的同步快照，不是实时组织目录；租户标识不等于组织名称。
 
+企业自建应用可设 `MUSE_FEISHU_DEPARTURE_POLL=on`。定时或手动同步通讯录时，确认 `status.is_resigned: true` 才会自动撤权。此开关默认关闭，登录授权范围和部门同步各自独立。要通过 `POST /auth/feishu/departure` 接收加密签名的 `contact.user.deleted_v3` 通知，请把 `MUSE_FEISHU_DEPARTURE_CONFIG` 指向包含 `appId`、`encryptKey` 和 `verificationToken` 的私有 JSON 文件。网关每次收到通知时读取该文件，配置缺失或不可用时返回 503。
+
+两条路径都要求已启用的管理员能确认唯一企业，目标账号在该应用中只有一个绑定身份，租户和 open ID 一致，账号修订号仍然有效。确认离职后，网关会停用账号，使原有登录会话、MCP 访问令牌和刷新令牌失效。所有者、最后一名可用管理员和存在歧义的绑定需人工核对。仅凭查询失败、查无此人或冻结状态不会停用账号。
+
+重新启用账号或显式重新绑定同一身份时，网关会记录新的生效时间。创建时间早于或等于该时间的通知，以及与上次已处理离职事件编号相同的通知，都不改变权限。通讯录的离职状态没有发生时间，须先明确查到该身份已在职，后续轮询才能依据再次离职停号。时间更晚且编号不同的签名离职通知仍可立即撤权。重新启用账号不会恢复原有授权。
+
 `tokenEndpointVersion` 默认为 `"v3"`；`"v2"` 显式选择固定的 v2 端点以兼容。Muse 不自动回退，也不复用换取失败的授权码；选择版本后须从全新授权开始验证。[授权码文档](https://open.feishu.cn/document/authentication-management/access-token/obtain-oauth-code) 描述了 PKCE 搭配 v2 的方式；[SDK issue #230](https://github.com/larksuite/oapi-sdk-go/issues/230) 报告了 v3 返回 `20049`、v2 对照成功的情况，这不代表官方确认。
 
 可选策略字段为 `requestTimeoutMs`（默认 15000，范围 1000–60000）、`attemptTtlMs`（300000，范围 60000–600000）、`maxAttempts`（1000，范围 1–10000）和 `requestRatePerMinute`（60，范围 1–1000）。OAuth 使用 PKCE S256、一次性 state 和绑定浏览器的临时 Cookie；换取令牌失败不会重试。仅含已启用飞书授权表单的页面在 CSP `form-action` 中加入固定的 `https://accounts.feishu.cn` Origin 以允许 OAuth 跳转；其他页面仍只允许同源。反向代理不能把回调查询参数写入访问日志，因为其中含授权码和 state。Nginx 可使用精确的 `location = /auth/feishu/callback`，配置 `access_log off` 并沿用网关代理设置。令牌和应用密钥只留在服务器，不进入账号记录、桌面凭据、模型上下文或界面。失败诊断仅含阶段、固定错误分类、HTTP 状态、数值供应商错误码和耗时，不包含响应正文、身份或凭据。

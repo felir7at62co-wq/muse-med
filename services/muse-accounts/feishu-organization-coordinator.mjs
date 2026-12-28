@@ -4,24 +4,47 @@ const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(value);
 const empty=()=>({status:'unavailable',updatedAt:null,departments:[],accounts:{}});
 
 /**
+ * Identify one enterprise and the exact administrator bindings that currently authorize it.
+ * @param {object[]} accounts Current public account records.
+ * @param {string} appId Enterprise application receiving a notification or performing a lookup.
+ * @returns {{tenantKey:string,key:string}|null} Comparison key, or null for absent or conflicting evidence.
+ */
+export function feishuOrganizationAnchor(accounts,appId){
+ const identities=accounts.filter(account=>account.admin&&!account.disabled).flatMap(admin=>
+  (admin.feishuIdentities??[]).filter(identity=>identity.appId===appId).map(identity=>({
+   adminId:admin.id,revision:admin.revision,openId:identity.openId,tenantKey:identity.tenantKey,
+  })));
+ if(!identities.length||identities.some(identity=>!id(identity.adminId)||!id(identity.openId)||!id(identity.tenantKey)))return null;
+ const tenantKey=identities[0].tenantKey;
+ if(identities.some(identity=>identity.tenantKey!==tenantKey))return null;
+ const key=JSON.stringify([tenantKey,identities.map(identity=>JSON.stringify([identity.adminId,identity.revision,identity.openId])).sort()]);
+ return {key,tenantKey};
+}
+
+/**
+ * Resolve automatic directory revocation independently of OAuth scopes and event subscription.
+ * @param {string|undefined} value Deployment value for MUSE_FEISHU_DEPARTURE_POLL.
+ * @returns {boolean} Only an explicit on enables revocation during organization refresh.
+ */
+export function resolveFeishuDeparturePoll(value){
+ if(value===undefined||value===''||value==='off')return false;
+ if(value==='on')return true;
+ throw Error('MUSE_FEISHU_DEPARTURE_POLL must be on or off');
+}
+
+/**
  * Keep organization synchronization bound to the enabled administrators' current verified Feishu identities.
  * @param {object} options Feishu app credentials, account store, optional fetch and clock, and concurrency limit.
+ * @param {boolean} [options.departurePoll] Explicitly enable departure checks. Otherwise refresh only updates the organization snapshot.
  * @returns {object} Synchronous fail-closed snapshot, serialized refresh, and async close.
  */
-export function createFeishuOrgCoordinator({config,store,fetchImpl=fetch,now=Date.now,concurrency=4}={}){
+export function createFeishuOrgCoordinator({config,store,fetchImpl=fetch,now=Date.now,concurrency=4,departurePoll=false}={}){
  if(!config||config.appType!=='custom'||!id(config.appId)||typeof config.appSecret!=='string'||config.appSecret.length<16||!store||typeof store.list!=='function')throw Error('Invalid Feishu organization coordinator configuration');
+ if(typeof departurePoll!=='boolean'||departurePoll&&[store.feishuPollSnapshot,store.disableDeparted,store.confirmFeishuActive].some(method=>typeof method!=='function'))throw Error('Invalid Feishu departure polling configuration');
  let active,pending,pendingKey,rerun=false,closed=false,closing=Promise.resolve();
  const unavailable=()=>({...empty(),syncing:Boolean(pending)});
  function anchor(){
-  try{
-   const administrators=store.list().filter(account=>account.admin&&!account.disabled);
-   const identities=administrators.flatMap(admin=>(admin.feishuIdentities??[]).filter(identity=>identity.appId===config.appId).map(identity=>({adminId:admin.id,openId:identity.openId,tenantKey:identity.tenantKey})));
-   if(!identities.length||identities.some(identity=>!id(identity.adminId)||!id(identity.openId)||!id(identity.tenantKey)))return null;
-   const tenants=new Set(identities.map(identity=>identity.tenantKey));if(tenants.size!==1)return null;
-   const tenantKey=identities[0].tenantKey;
-   const key=JSON.stringify([tenantKey,identities.map(identity=>JSON.stringify([identity.adminId,identity.openId])).sort()]);
-   return {key,tenantKey};
-  }catch{return null;}
+  try{return feishuOrganizationAnchor(store.list(),config.appId);}catch{return null;}
  }
  function getSnapshot(){
   if(closed)return unavailable();
@@ -50,7 +73,23 @@ export function createFeishuOrgCoordinator({config,store,fetchImpl=fetch,now=Dat
    if(active&&active.key!==trusted.key)await discard();
    await closing;if(closed)return unavailable();
    const latest=anchor();if(!latest||latest.key!==trusted.key)continue;
-   if(!active)active={key:trusted.key,sync:createFeishuOrgSync({config,expectedTenantKey:trusted.tenantKey,store,fetchImpl,now,concurrency})};
+   if(!active){
+    const onStatus=async (evidence,resigned)=>{
+     const stillTrusted=()=>!closed&&active?.key===trusted.key&&anchor()?.key===trusted.key;
+     if(!stillTrusted())return;
+     try{
+      const outcome=resigned?await store.disableDeparted({...evidence,stillTrusted}):await store.confirmFeishuActive({...evidence,stillTrusted});
+      if(outcome==='protected')console.error('[muse-accounts] Confirmed departure requires protected account handover');
+      else if(outcome==='revoked')console.info('[muse-accounts] Confirmed departure disabled an account and ended its grants');
+      else if(outcome==='unconfirmed'||outcome==='ambiguous'||outcome==='stale')console.warn('[muse-accounts] Feishu status requires manual membership review',outcome);
+     }catch(error){
+      // Preserve the last committed state on a storage error. Never log account details.
+      console.error('[muse-accounts] Failed to record Feishu membership status',error?.name);
+      throw error;
+     }
+    };
+    active={key:trusted.key,sync:createFeishuOrgSync({config,expectedTenantKey:trusted.tenantKey,store,fetchImpl,now,concurrency,onStatus:departurePoll?onStatus:undefined})};
+   }
    const selected=active;await selected.sync.refresh();
    const after=anchor();
    if(closed||rerun||!after||after.key!==trusted.key){if(active===selected)await discard();continue;}
