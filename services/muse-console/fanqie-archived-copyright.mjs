@@ -136,7 +136,7 @@ function rowsOf(batch) {
  * The caller supplies reviewed business records. No files, clocks, accounts or network.
  * @param {object|object[]} input A reviewed batch, batches or the centre's flat, redacted export.
  * @returns {{source:string,items:object[],insufficient?:object[]}} Facts plus review-only row numbers for missing times.
- * @throws {Error} snapshot_unavailable on ambiguity, invalid records or missing provenance.
+ * @throws {Error} snapshot_unavailable for ambiguous matches, invalid records or a missing source identifier.
  */
 export function ingestCopyright(input) {
   const flat = Array.isArray(input) && input.some(row => record(row) && Object.hasOwn(row, 'ip_id'));

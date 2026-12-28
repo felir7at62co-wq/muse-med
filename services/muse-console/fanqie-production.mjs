@@ -69,7 +69,7 @@ export function productionReason(editions) {
 
 /**
  * Unmarked counts in retained archive copies may have been rounded before import.
- * @param {object} item One drama, with the provenance of the favorites field.
+ * @param {object} item One drama with a favorites count, its source and an optional accuracy flag.
  * @returns {boolean} Whether the number may be used as a raw per-drama threshold.
  */
 export function exactFavorites(item) {
