@@ -229,14 +229,14 @@ describe('desktop external plugin profile', () => {
     seedPlugin(manager)
     const plugin = writePackage(join(profile, 'node_modules'), 'plugin', bundle,
       'export function apply(ctx, config) { ctx.provide("desktopFixture", config) }\n')
-    writeFileSync(join(plugin, 'bundle.yml'), '- insert: [{ id: bot, name: plugin }]\n')
-    const patch = '- id: bot\n  config: { preference: retained }\n'
+    writeFileSync(join(plugin, 'bundle.yml'), '- insert: [{ id: dsh-visualize, name: plugin }]\n')
+    const patch = '- id: dsh-visualize\n  config: { preference: retained }\n'
     writeFileSync(join(profile, 'cordis.patch.yml'), patch)
     const manifest = join(profile, 'package.json')
     const current = readFileSync(manifest, 'utf8')
-    const previous = ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot']
+    const previous = ['@nagi-ovo/dsh-visualize']
     const old = JSON.parse(current) as { dsh: { profile: { bundles: string[] } } }
-    old.dsh.profile.bundles.splice(DESKTOP_PROFILE_BUNDLES.length, 0, ...previous)
+    old.dsh.profile.bundles.splice(DESKTOP_PROFILE_BUNDLES.length - 2, 2, ...previous)
     writeFileSync(manifest, JSON.stringify(old))
     expect(load().skippedBundles.map(item => item.packageName)).toEqual(previous)
 
@@ -265,13 +265,13 @@ describe('desktop external plugin profile', () => {
     const profile = manager.paths.profile
     await manager.applyRelease()
     seedPlugin(manager)
-    const card = writePackage(join(profile, 'node_modules'), 'deep-view', { dsh: { bundle: { patch: './bundle.yml' } } })
-    const content = '- insert: [{ id: deep-view, name: deep-view }]\n'
+    const card = writePackage(join(profile, 'node_modules'), 'muse-cut', { dsh: { bundle: { patch: './bundle.yml' } } })
+    const content = '- insert: [{ id: muse-cut, name: muse-cut }]\n'
     writeFileSync(join(card, 'bundle.yml'), content)
     const path = join(profile, 'package.json')
     const manifest = JSON.parse(readFileSync(path, 'utf8')) as { dependencies: Record<string, string>; dsh: { profile: { bundles: string[] } } }
-    manifest.dependencies['deep-view'] = 'file:../cards.tgz'
-    manifest.dsh.profile.bundles.push('deep-view')
+    manifest.dependencies['muse-cut'] = 'file:../cards.tgz'
+    manifest.dsh.profile.bundles.push('muse-cut')
     writeFileSync(path, JSON.stringify(manifest))
     const session = Buffer.from('fixture conversation bytes')
     writeFileSync(join(profile, 'session.v4.jsonl.zstd'), session)
@@ -279,7 +279,7 @@ describe('desktop external plugin profile', () => {
     await manager.applyRelease()
     expect(plugins(manager)).toEqual([
       { name: 'plugin', version: '1.0.0', enabled: true },
-      { name: 'deep-view', version: '1.0.0', enabled: false },
+      { name: 'muse-cut', version: '1.0.0', enabled: false },
     ])
     expect(readFileSync(join(card, 'bundle.yml'), 'utf8')).toBe(content)
     expect(readFileSync(join(profile, 'session.v4.jsonl.zstd'))).toEqual(session)

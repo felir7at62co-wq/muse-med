@@ -40,7 +40,7 @@ it.each(['missing', 'already-installed'] as const)('activates independent Skill 
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
 })
 
-it.each(['shipped', 'customized', 'dependency-only'] as const)('removes archived UI selections from a %s profile, preserving user packages and settings', (layout) => {
+it.each(['shipped', 'customized', 'dependency-only'] as const)('restores Bot and Deep View once in a %s profile while preserving user packages and settings', (layout) => {
   const root = mkdtempSync(join(tmpdir(), 'muse-card-profile-upgrade-')); roots.push(root)
   const previous = ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot']
   const extra = ['muse-cut', '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-muse-video-ui', '@deepseek-ai/dsh-client-ui-muse-market']
@@ -50,7 +50,8 @@ it.each(['shipped', 'customized', 'dependency-only'] as const)('removes archived
     : [custom[0]!, ...previous.toReversed(), ...extra, ...custom.slice(1)]
   const manifest = { name: 'dsh-profile-desktop', private: true,
     dependencies: Object.fromEntries([...custom, ...previous, ...extra, ...services].map(name => [name, `file:../${name}`])),
-    dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES, ...selected], preference: 'kept' }, custom: true } }
+    dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES.slice(0, -2), ...selected], preference: 'kept' }, custom: true } }
+  expect(DESKTOP_PROFILE_BUNDLES.slice(-2)).toEqual(['deep-view', 'ds-bot'])
   const original = JSON.stringify(manifest)
   const patch = `# saved profile
 - id: deep-view
@@ -74,7 +75,7 @@ it.each(['shipped', 'customized', 'dependency-only'] as const)('removes archived
   })
   expect(readFileSync(join(root, 'cordis.patch.yml'), 'utf8')).toBe(patch)
   const backups = readdirSync(root).filter(file => file.endsWith('.bak'))
-  expect(backups).toHaveLength(layout === 'dependency-only' ? 0 : 1)
+  expect(backups).toHaveLength(1)
   expect(readFileSync(join(root, backups[0] ?? 'package.json'), 'utf8')).toBe(original)
   migrateDesktopProductProfile(root)
   expect(readdirSync(root).filter(file => file.endsWith('.bak'))).toEqual(backups)
@@ -107,8 +108,8 @@ it.each(['muse-bot'])('retires %s while retaining full state, source package spe
 it('keeps a hand-written desktop manifest minimal and leaves a disabled Bot entry untouched', () => {
   const root = mkdtempSync(join(tmpdir(), 'muse-profile-upgrade-')); roots.push(root)
   const manifest = { name: '@deepseek-ai/dsh-desktop-runtime', private: true,
-    dsh: { profile: { bundles: [...DESKTOP_PROFILE_BUNDLES, 'ds-bot'] } } }
-  const patch = '- insert:\n    - id: muse-bot\n      name: ds-bot\n      disabled: true\n'
+    dsh: { profile: { bundles: DESKTOP_PROFILE_BUNDLES.filter(name => name !== 'deep-view') } } }
+  const patch = '- id: bot\n  disabled: true\n- insert:\n    - id: muse-bot\n      name: ds-bot\n      disabled: true\n'
   writeFileSync(join(root, 'package.json'), JSON.stringify(manifest)); writeFileSync(join(root, 'cordis.patch.yml'), patch)
   migrateDesktopProductProfile(root)
   const parsed = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')) as typeof manifest

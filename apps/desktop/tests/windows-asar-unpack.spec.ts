@@ -248,11 +248,42 @@ it('keeps the Windows OCR bridge outside ASAR for direct PowerShell execution', 
   expect(config.asarUnpack).toContain('**/@deepseek-ai/dsh-tool-video-inspect/scripts/**')
 })
 
-it('keeps draft scripts available on disk without unpacking archived Bot helpers', async () => {
-  const input = await fixture(false)
-  const config = unsignedWindowsConfig('com.example.session-product', input.source)
+const botHelpers = ['ds-bot/office.js', 'ds-bot/link.js', 'ds-bot/src/host/skills/goal-grill/SKILL.md']
+
+it.each([false, true])('unpacks Bot helpers and skills but keeps clients in ASAR with external source=%s', async (external) => {
+  const input = await fixture(external)
+  const clients = ['ds-bot/client.js', 'deep-view/client.js']
+  for (const file of [...botHelpers, ...clients]) {
+    const path = join(input.source, 'node_modules', file)
+    await mkdir(dirname(path), { recursive: true })
+    await writeFile(path, file)
+  }
+  const config = unsignedWindowsConfig('com.example.bot', input.source)
   expect(config.asarUnpack).toContain('**/@deepseek-ai/dsh-drama-skills/**')
-  expect(config.asarUnpack).not.toContainEqual(expect.stringContaining('/ds-bot/'))
+  input.config.asarUnpack = [...config.asarUnpack]
+  const expected = await seal(input)
+  await packageFixture(input)
+  await expect(verifyRuntimeArchive(join(input.resources, 'app.asar'), expected)).resolves.toBeUndefined()
+  const archive = await readAsar(join(input.resources, 'app.asar'))
+  for (const file of botHelpers) {
+    const path = join('dsh', 'node_modules', file)
+    expect(archive.getFile(path, false).unpacked).toBe(true)
+    expect(await readFile(join(input.resources, 'app.asar.unpacked', path), 'utf8')).toBe(file)
+  }
+  for (const file of clients) {
+    expect(archive.getFile(join('dsh', 'node_modules', file)).unpacked).not.toBe(true)
+  }
+})
+
+it.each(botHelpers)('rejects %s inside ASAR even if its bytes match the preparation', async (file) => {
+  const input = await fixture(false)
+  const path = join(input.source, 'node_modules', file)
+  await mkdir(dirname(path), { recursive: true })
+  await writeFile(path, file)
+  const expected = await seal(input)
+  await packageFixture(input)
+  await expect(verifyRuntimeArchive(join(input.resources, 'app.asar'), expected))
+    .rejects.toThrow(`Bot file must be unpacked: node_modules/${file}`)
 })
 
 it.each([false, true])('unpacks platform ripgrep executables with external source=%s', async (external) => {

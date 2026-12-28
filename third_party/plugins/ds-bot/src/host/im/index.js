@@ -6,6 +6,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { appendFileSync } from 'node:fs'
 import { chmod, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { replaceFile } from '../files.js'
 import { viewCardText } from '../parts.js'
 import { openSessions } from '../threads.js'
@@ -354,6 +355,8 @@ export function install(rt) {
     try {
       data = JSON.parse(await readFile(join(imDir, `${id}.json`), 'utf8'))
     } catch { data = undefined }
+    // A second reader may have won, or the connection may have been removed.
+    if (runtimes.has(id)) return runtimes.get(id)
     held = {
       data: {
         runtime: data?.runtime !== null && typeof data?.runtime === 'object' ? data.runtime : {},
@@ -361,7 +364,7 @@ export function install(rt) {
       },
       timer: undefined,
     }
-    runtimes.set(id, held)
+    if (connections()[id] !== undefined) runtimes.set(id, held)
     return held
   }
   const scheduleWrite = (id) => {
@@ -373,9 +376,15 @@ export function install(rt) {
     }, RUNTIME_SAVE_MS)
     held.timer.unref?.()
   }
-  const writeRuntime = async (id) => {
+  const writeRuntime = (id) => {
     const held = runtimes.get(id)
-    if (held === undefined || rt.readOnly() !== undefined) return
+    if (held === undefined) return Promise.resolve()
+    const job = (held.writing ?? Promise.resolve()).then(() => persistRuntime(id, held))
+    held.writing = job.catch(() => {})
+    return job
+  }
+  const persistRuntime = async (id, held) => {
+    if (runtimes.get(id) !== held || connections()[id] === undefined || rt.readOnly() !== undefined) return
     await mkdir(imDir, { recursive: true })
     const temp = join(imDir, `${id}.${process.pid}.tmp`)
     try {
@@ -1850,6 +1859,7 @@ export function install(rt) {
   // bound at connect time looks the connection up again by id instead of keeping it.
   const fresh = id => connections()[id]
   const onStatus = (id) => (next) => {
+    if (fresh(id) === undefined) return
     setStatus(id, { state: next.state, error: next.error, at: Date.now() })
     if (next.state === 'ready') {
       const runner = runners.get(id)
@@ -1887,6 +1897,7 @@ export function install(rt) {
     setStatus(conn.id, { state: 'connecting', at: Date.now() })
     try {
       const env = await envFor(conn)
+      if (runners.get(conn.id) !== runner || fresh(conn.id) === undefined) return
       const handlers = {
         onMessage: (msg) => {
           const current = fresh(conn.id)
@@ -1964,10 +1975,15 @@ export function install(rt) {
       }
     }
   }
-  const stop = async (id) => {
+  const closePending = new Map()
+  const stop = async (id, { removing = false } = {}) => {
     const runner = runners.get(id)
     runners.delete(id)
     if (runner === undefined) {
+      if (removing && closePending.has(id)) {
+        await closePending.get(id).stop()
+        closePending.delete(id)
+      }
       sendStatuses.delete(id)
       if (statuses.get(id)?.state !== 'error') setStatus(id, { state: 'off', at: Date.now() })
       return
@@ -2014,7 +2030,13 @@ export function install(rt) {
       for (const job of rest) job.observe?.({ state: 'failed', reason: 'Stopped before delivery' })
     }
     await Promise.all(dropped)
-    await Promise.resolve(runner.handle?.stop?.()).catch(() => {})
+    if (removing && runner.handle?.stop) {
+      closePending.set(id, runner.handle)
+      await runner.handle.stop()
+      closePending.delete(id)
+    } else {
+      await Promise.resolve(runner.handle?.stop?.()).catch(() => {})
+    }
     if (statuses.get(id)?.state !== 'error') setStatus(id, { state: 'off', at: Date.now() })
   }
 
@@ -2031,9 +2053,10 @@ export function install(rt) {
           && rt.readOnly() === undefined && hasSecrets(conn)
         const runner = runners.get(conn.id)
         if (runner !== undefined && (!wants || (linked && runner.legacyService !== dshIm))) await stop(conn.id)
-        if (wants && !runners.has(conn.id)) await start(conn)
+        if (wants && fresh(conn.id) === conn && !runners.has(conn.id)) await start(conn)
       }
-      for (const id of [...runners.keys()]) if (conns[id] === undefined) await stop(id)
+      // A removal owns its stop so a failure can surface on the request.
+      for (const id of [...runners.keys()]) if (fresh(id) === undefined && !editing.has(id)) await stop(id)
       for (const id of [...statuses.keys()]) if (conns[id] === undefined) { statuses.delete(id); sendStatuses.delete(id) }
       for (const conn of Object.values(conns)) {
         if (conn.enabled === false || !runners.has(conn.id)) {
@@ -2095,6 +2118,79 @@ export function install(rt) {
 
   // ---------------------------------------------------------------- endpoints
   const secretName = (conn, key) => `IM_${conn.platform.toUpperCase()}_${conn.id.slice(3, 9).toUpperCase()}_${secretField(key)}`
+  // Leave a durable, non-runnable cleanup record before touching a live
+  // adapter, its credentials, or its runtime file. Publish only this id:
+  // other accounts can change while the staged snapshot is being written.
+  const pendingRemoval = id => rt.own(state.im?.pendingRemovals, id)
+  const saveRemoval = (id, conn, before, after) => rt.save({
+    required: true,
+    stage() {
+      if (!rt.ownsTeamLock() || rt.own(connections(), id) !== conn || pendingRemoval(id) !== before) {
+        throw new HarnessError('The change did not happen. Try again', 'IM_CONNECTION_CHANGED')
+      }
+      const update = (im) => {
+        delete im.connections[id]
+        if (after !== undefined) (im.pendingRemovals ??= {})[id] = after
+        else {
+          delete im.pendingRemovals[id]
+          if (Object.keys(im.pendingRemovals).length === 0) delete im.pendingRemovals
+        }
+      }
+      const im = { ...state.im, connections: { ...connections() }, pendingRemovals: { ...state.im.pendingRemovals } }
+      update(im)
+      return { patch: { im }, commit: () => update(state.im) }
+    },
+  })
+  const removeConnection = async (id) => {
+    const conn = rt.own(connections(), id)
+    const before = pendingRemoval(id)
+    if (!/^im_[a-f0-9]{8}$/.test(id) || (conn ? conn.id !== id || before !== undefined : !before)) {
+      throw new HarnessError('No such IM bot', 'IM_CONNECTION_NOT_FOUND')
+    }
+    const record = before ?? {
+      platform: conn.platform,
+      fields: Object.keys(conn.secrets ?? {}).filter(key => conn.secrets[key] === secretName(conn, key)),
+      removedAt: Date.now(),
+    }
+    try {
+      await saveRemoval(id, conn, before, record)
+    } catch (cause) {
+      throw new HarnessError('Could not save. Try again.', 'IM_REMOVE_SAVE_FAILED', { cause })
+    }
+
+    const checkOwner = () => {
+      if (stopped || !rt.ownsTeamLock() || fresh(id) !== undefined || pendingRemoval(id) !== record) {
+        throw new HarnessError('The change did not happen. Try again', 'IM_CONNECTION_CHANGED')
+      }
+    }
+    try {
+      checkOwner()
+      await stop(id, { removing: true })
+      statuses.delete(id)
+      failedSends.delete(id)
+      sendStatuses.delete(id)
+      for (const entry of pendingSends.get(id)?.values() ?? []) entry.resolve()
+      pendingSends.delete(id)
+      const held = runtimes.get(id)
+      clearTimeout(held?.timer)
+      runtimes.delete(id)
+      // An in-flight rename must finish before unlinking the runtime file.
+      await held?.writing
+      checkOwner()
+      await rm(join(imDir, `${id}.json`), { force: true })
+      for (const key of record.fields) {
+        checkOwner()
+        const name = secretName({ id, platform: record.platform }, key)
+        if (Object.values(connections()).some(other => Object.values(other.secrets ?? {}).includes(name))) continue
+        await rt.secretEndpoint('secret-delete', { name }, { removedAt: record.removedAt, checkOwner })
+      }
+      await saveRemoval(id, undefined, record, undefined)
+    } catch (cause) {
+      throw new HarnessError('IM bot removed. Retry local cleanup in Settings → IM.', 'IM_REMOVE_CLEANUP_PENDING', { cause })
+    }
+    return true
+  }
+
   const cleanFields = (platform, fields, base = {}) => {
     const given = fields !== null && typeof fields === 'object' ? fields : {}
     const out = {}
@@ -2256,24 +2352,7 @@ export function install(rt) {
       await sync()
       return viewOf(conn)
     },
-    async 'im-remove'(body) {
-      const id = String(body.id ?? '')
-      const conn = connections()[id]
-      if (conn === undefined) throw new Error('No such IM bot')
-      await stop(id)
-      for (const name of Object.values(conn.secrets ?? {})) {
-        await rt.secretEndpoint('secret-delete', { name }).catch(() => {})
-      }
-      delete connections()[id]
-      failedSends.delete(id)
-      sendStatuses.delete(id)
-      for (const entry of pendingSends.get(id)?.values() ?? []) entry.resolve()
-      pendingSends.delete(id)
-      runtimes.delete(id)
-      await rm(join(imDir, `${id}.json`), { force: true }).catch(() => {})
-      await rt.save()
-      return true
-    },
+    'im-remove': body => removeConnection(String(body.id ?? '')),
     async 'im-pair'(body) {
       const conn = connections()[String(body.id ?? '')]
       if (conn === undefined) throw new Error('No such IM bot')
@@ -2422,10 +2501,26 @@ export function install(rt) {
     },
   }
 
+  // Serialize credential changes and removal for the same connection only.
+  // A duplicate click joins the in-flight removal, never an automatic retry.
+  const editing = new Map()
+  const edit = (endpoint, body) => {
+    const id = String(body.id ?? '')
+    const previous = editing.get(id)
+    if (endpoint === 'im-remove' && previous?.endpoint === endpoint) return previous.run
+    const ready = previous ? previous.run.catch(() => {}) : Promise.resolve()
+    const run = ready.then(() => endpoints[endpoint](body)).finally(() => {
+      if (editing.get(id)?.run === run) editing.delete(id)
+    })
+    editing.set(id, { endpoint, run })
+    return run
+  }
   const imEndpoint = async (endpoint, body) => {
     // A link or a removal changes which accounts are free right away.
     if (endpoint === 'im-link' || endpoint === 'im-remove') availableAt = 0
-    const result = await endpoints[endpoint]?.(body ?? {})
+    const result = endpoint === 'im-update' || endpoint === 'im-remove' || endpoint === 'im-retry'
+      ? await edit(endpoint, body ?? {})
+      : await endpoints[endpoint]?.(body ?? {})
     if (result === undefined) throw new Error(`Unknown endpoint ${endpoint}`)
     if (endpoint !== 'im-retry') void sync()
     void diffCards()
@@ -2723,7 +2818,11 @@ export function install(rt) {
     }
   }, 'ds-bot: im')
 
-  const imView = () => ({ connections: Object.values(connections()).map(viewOf), platforms: IM_PLATFORMS.filter(platform => adaptersFor().includes(platform.id)).map(platform => platform.id) })
+  const imView = () => ({
+    connections: Object.values(connections()).map(viewOf),
+    platforms: IM_PLATFORMS.filter(platform => adaptersFor().includes(platform.id)).map(platform => platform.id),
+    pendingRemovals: Object.entries(state.im?.pendingRemovals ?? {}).map(([id, record]) => ({ id, platform: record.platform })),
+  })
   const imStatusView = () => Object.fromEntries([...new Set([...statuses.keys(), ...sendStatuses.keys()])].map((id) => {
     const status = combinedStatus(id)
     return [id, { state: status.state, ...(status.error !== undefined ? { error: status.error } : {}), at: status.at }]

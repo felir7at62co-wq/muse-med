@@ -17,7 +17,7 @@ it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one dra
   const home = mkdtempSync(join(tmpdir(), 'dsh-desktop-profile-mcp-'))
   try {
     const cloud = composition === 'cloud-bot'
-    const botBundles = ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot']
+    const botBundles = cloud ? ['deep-view', '@nagi-ovo/dsh-visualize', 'ds-bot'] : ['deep-view', 'ds-bot']
     const profileDir = join(home, 'profiles', 'desktop')
     if (!cloud) createPluginProfile(profileDir)
     const repositoryRoot = fileURLToPath(new URL('../../../', import.meta.url))
@@ -38,7 +38,7 @@ it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one dra
       writeFileSync(join(pkg, 'package.json'), JSON.stringify({ ...manifest, main: 'lib/index.js', dependencies, peerDependencies: { '@deepseek-ai/dsh': version },
         ...manifest.engines?.dsh === undefined ? {} : { engines: { ...manifest.engines, dsh: version } } }))
       writeFileSync(join(pkg, 'lib/index.js'), '')
-      if (directory === 'ds-bot') writeFileSync(join(pkg, 'client.js'), 'export {}')
+      if (directory === 'ds-bot' || directory === 'deep-view') writeFileSync(join(pkg, 'client.js'), 'export {}')
       writeFileSync(join(pkg, 'SOURCE.json'), JSON.stringify({ hostVersion: version }))
       const patch = manifest.dsh?.bundle?.patch
       if (patch) {
@@ -75,16 +75,16 @@ it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one dra
     const { profile, patches } = cloud ? { profile: source, patches: [] } : archiveDesktopUi(source, [], {})
     const overlay = fileURLToPath(new URL('../../desktop-host/config/desktop.cordis.patch.yml', import.meta.url))
     expect(profile.skippedBundles).toEqual([])
-    expect(profile.layers.map(layer => layer.packageName)).toEqual([...DESKTOP_PROFILE_BUNDLES, ...(cloud ? botBundles : [])])
+    expect(profile.layers.map(layer => layer.packageName)).toEqual([...DESKTOP_PROFILE_BUNDLES.slice(0, -2), ...botBundles])
     const modules = join(project, 'node_modules')
+    // Cloud carry-live replaces real directories. Both profiles resolve Deep View from the reviewed batch.
+    for (const name of botBundles) expect(lstatSync(join(modules, name)).isDirectory(), name).toBe(true)
+    for (const name of ['ds-bot', 'deep-view']) expect(lstatSync(join(modules, name, 'client.js')).isFile()).toBe(true)
+    expect(realpathSync(join(modules, 'ds-bot/node_modules/deep-view'))).toBe(realpathSync(join(modules, 'deep-view')))
     if (cloud) {
-      // The carry-live step replaces real directories, never links into a release or toolchain.
-      for (const name of botBundles) expect(lstatSync(join(modules, name)).isDirectory(), name).toBe(true)
-      expect(lstatSync(join(modules, 'ds-bot/client.js')).isFile()).toBe(true)
-      expect(realpathSync(join(modules, 'ds-bot/node_modules/deep-view'))).toBe(realpathSync(join(modules, 'deep-view')))
       expect(existsSync(join(modules, '@deepseek-ai/dsh-client-ui-session-video/package.json'))).toBe(true)
     } else {
-      for (const name of [...botBundles, '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-client-ui-muse-market']) {
+      for (const name of ['@nagi-ovo/dsh-visualize', '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-client-ui-muse-market']) {
         expect(existsSync(join(modules, name)), name).toBe(false)
       }
     }
@@ -96,19 +96,19 @@ it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one dra
       patches,
     ], message => warnings.push(message))
 
+    expect(rows.filter(row => row.id === 'bot')).toEqual([expect.objectContaining({ name: 'ds-bot' })])
+    expect(rows.find(row => row.id === 'bot')?.disabled).not.toBe(true)
+    expect(rows.find(row => row.id === 'deep-view')).toMatchObject({ name: 'deep-view' })
     if (cloud) {
-      expect(rows.filter(row => row.id === 'bot')).toEqual([expect.objectContaining({ name: 'ds-bot' })])
-      expect(rows.find(row => row.id === 'bot')?.disabled).not.toBe(true)
-      expect(rows.find(row => row.id === 'deep-view')).toMatchObject({ name: 'deep-view' })
       expect(rows.find(row => row.id === 'dsh-visualize')).toMatchObject({ name: '@nagi-ovo/dsh-visualize', disabled: true })
       expect(rows.find(row => row.id === 'dsh-visualize-bridge')).toMatchObject({ name: '@nagi-ovo/dsh-visualize/bridge', disabled: true })
       expect(rows.find(row => row.id === 'ui-session-video')).toMatchObject({ disabled: true, config: { pixelsPerSecond: 48 } })
     } else {
-      for (const id of ['bot', 'deep-view', 'dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
+      for (const id of ['dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
         expect(rows.find(row => row.id === id), id).toBeUndefined()
       }
     }
-    expect(rows.find(row => row.id === 'ui-settings-general')).toMatchObject({ disabled: false })
+    expect(rows.find(row => row.id === 'ui-settings-general')).toMatchObject({ disabled: !cloud })
     expect(rows.find(row => row.id === 'session-video')).toMatchObject({ name: '@deepseek-ai/dsh-session-video' })
     for (const id of ['agent-notes', 'ui-settings-agent-notes']) {
       expect(rows.find(row => row.id === id), id).toMatchObject({ disabled: true })

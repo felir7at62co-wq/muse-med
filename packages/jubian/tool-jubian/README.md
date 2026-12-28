@@ -343,7 +343,7 @@ The Agent determines the requested scope from the conversation. For an episode o
 
 ### Background operation watching
 
-Generation notices retain their text, source metadata and message identity when the producer is absent. The archived DS Bot is not activated by this plugin. Records carrying an old group assignment require review; source metadata cannot route a notification to another recipient.
+Generation notices retain their text, source metadata and message identity when the producer is absent. On Desktop, only the application configuration can enable DS Bot. The Jubian plugin never activates it. Records carrying an old group assignment require review; source metadata cannot route a notification to another recipient.
 
 With `generationWatch` enabled, native `submit_video`, `submit_video_batch`, and the native phase of `generate` register the original preview keys before dispatch. A trusted tool-body result records the original Session, configured model and reasoning effort, working directory, and versioned Workspace membership. The tool returns `generation_watch_id`. The Host observes existing provider tasks and reconciles missing receipts with their original keys. New video PUTs share the ledger writer lock and record a durable send fence before dispatch. Only a completed initial dispatch with trusted no-send evidence permits an explicitly corrected same-key successor; the old receipt remains unchanged. A new grouping of the same Session, such as a cross-episode batch, adopts each key whose current run recorded that evidence when no key has a ledger intent; the old run keeps its other keys and receipt, and a key any run fenced for sending stays bound to that run. Unknown outcomes never authorize resubmission.
 

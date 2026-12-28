@@ -17,6 +17,7 @@ import { parseArgs } from 'node:util'
 import * as yaml from 'js-yaml'
 import {
   DESKTOP_ARCHIVED_UI_PACKAGES,
+  DESKTOP_BOT_RUNTIME_FILES,
   DESKTOP_DRAMA_SKILLS_PACKAGE,
   DESKTOP_DRAMA_SKILL_RUNTIME_FILES,
   DESKTOP_CODEX_PACKAGE,
@@ -224,6 +225,11 @@ export function prepareDesktopPackageSet(
   const codex = selected.find(packed => packed.manifest.name === DESKTOP_CODEX_PACKAGE)
   if (codex === undefined) throw new Error(`desktop package set: selected closure omits ${DESKTOP_CODEX_PACKAGE}`)
   assertDesktopCodexPackageFiles(tarballFiles(codex.tarball))
+  for (const [name, required] of Object.entries(DESKTOP_BOT_RUNTIME_FILES)) {
+    const plugin = selected.find(packed => packed.manifest.name === name)
+    if (plugin === undefined) throw new Error(`desktop package set: selected closure omits ${name}`)
+    assertPackageFiles(name, required, tarballFiles(plugin.tarball))
+  }
   rmSync(output, { recursive: true, force: true })
   const packageDir = join(output, DESKTOP_PACKAGES_DIR)
   mkdirSync(packageDir, { recursive: true })

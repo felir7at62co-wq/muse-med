@@ -449,10 +449,11 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
   const hasProviders = actions.providers !== undefined
   const hasSurface = typeof actions.setSurface === 'function'
   const ownWindow = dsh?.ownWindow ?? (dsh === undefined)
-  const pageAvailable = key => (key !== 'models' || actions.providers !== undefined) && (key !== 'account' || hasSection(dsh, MUSE_ACCOUNT_SECTION)) && (key !== 'shortcuts' || ownWindow)
+  const pageAvailable = key => (key !== 'models' || hasProviders || hasSection(dsh, 'models')) && (key !== 'account' || hasSection(dsh, MUSE_ACCOUNT_SECTION)) && (key !== 'shortcuts' || ownWindow)
   const groups = useMemo(() => NAV_GROUPS.map(group => ({
     ...group,
-    pages: group.pages.filter(([key]) => pageAvailable(key)),
+    pages: group.pages.filter(([key]) => pageAvailable(key)).map(part =>
+      part[0] === 'capabilities' && dsh?.skillPanel ? ['capabilities', 'Shared capabilities'] : part),
   })).filter(group => group.pages.length > 0), [hasProviders, ownWindow, dsh])
 
   const mergedIm = hasSection(dsh, IM_ROBOT_SECTION) && (roster.im?.connections ?? []).some(conn => conn.dshImBotId)
@@ -641,7 +642,7 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
 
   // Phone width: Overview's list of pages, in the rail's order.
   const homeGroups = [
-    { key: 'main', items: mainGroups.map(group => ({ key: group.id, label: t(group.label), iconKey: group.icon, page: group.pages[0][0] })) },
+    { key: 'main', items: [...topGroups.filter(group => group.id !== 'overview'), ...mainGroups].map(group => ({ key: group.id, label: t(group.label), iconKey: group.icon, page: group.pages[0][0] })) },
     extra.length > 0 ? { key: 'engine', items: extra.map(row => ({ key: `dsh:${row.id}`, label: row.label, icon: h('span', { className: 'bt-settings-icon' }, dshIcon(row, 16, false)), page: 'dsh', id: row.id })) } : null,
     { key: 'last', items: lastGroups.map(group => ({ key: group.id, label: t(group.label), iconKey: group.icon, page: group.pages[0][0] })) },
   ].filter(Boolean)
@@ -650,7 +651,9 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
     switch (key) {
       case 'general': return h(GeneralPage, { roster, actions, run, dsh, openAdvanced: advancedToken })
       case 'shortcuts': return h(ShortcutsPage, { roster, actions, surfaceMode: dsh?.surfaceMode ?? 'bot', Section: SetSection, Row: SetRow })
-      case 'models': return h(ProvidersPage, { actions, run, roster, Section: SetSection, advanced: hasSection(dsh, 'models') ? () => actions.openSettings('models', 'advanced') : null })
+      case 'models': return hasProviders
+        ? h(ProvidersPage, { actions, run, roster, Section: SetSection, advanced: hasSection(dsh, 'models') ? () => actions.openSettings('models', 'advanced') : null })
+        : h('div', { className: 'bt-dsh-section' }, dsh.renderSlot('settings.section', { close }, { only: 'models' }))
       case 'local-agents': return h(LocalAgentsPage, { run, Section: SetSection, Row: SetRow })
       case 'bots': return h(BotsPage, { roster, actions, run, leaving })
       case 'groups': return h(GroupsPage, { roster, actions, run })
@@ -663,7 +666,7 @@ export function SettingsDialog({ page, id, roster, actions, useUpdate, leaving =
       })
       case 'computer': return h(ComputerPage, { roster, actions, run, Section: SetSection, Row: SetRow, Switch })
       case 'browser': return h(BrowserPage, { roster, actions, run, Section: SetSection, Row: SetRow })
-      case 'capabilities': return h(CapabilitiesPage, { roster, actions, run })
+      case 'capabilities': return h(CapabilitiesPage, { roster, actions, run, skillPanel: dsh?.skillPanel })
       case 'secrets': return h(SecretsPage, { roster, actions, run, Section: SetSection })
       case 'feedback': return h(FeedbackPage, { actions, run, Section: SetSection, Row: SetRow })
       case 'about': return h(AboutPage, { useUpdate, actions, run, Section: SetSection, Row: SetRow, Switch, inlineFeedback: false })

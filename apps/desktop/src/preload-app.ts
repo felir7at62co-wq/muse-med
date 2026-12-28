@@ -21,6 +21,7 @@ function createProductApi(): DshDesktopProductApi {
   return {
     protocolVersion: 1,
     productName: 'muse-med',
+    legacyCards: false,
     ...(studioOrigin === undefined ? {} : { standaloneStudioOrigin: studioOrigin }),
     fileActions: {
       save: request => ipcRenderer.invoke(DESKTOP_IPC.fileSave, request) as Promise<FileSaveResult>,

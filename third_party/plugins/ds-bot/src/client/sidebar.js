@@ -1242,7 +1242,7 @@ export function UserCapsule({ actions, user, look, wide = false, credit = null }
   const quota = quotaOf(credit)
   // The rail has no room for the amounts, so the capsule's title carries them there.
   const title = wide || quota === null ? user || undefined : [user, quota.text, quota.amounts].filter(Boolean).join('\n')
-  return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title, onClick: () => actions.openSettings('overview') },
+  return h('button', { type: 'button', className: wide ? 'bt-account bt-me' : 'bt-account', 'aria-label': label, title, onClick: () => actions.openSettings('account') },
     h('span', { className: 'bt-you', 'aria-hidden': true }, h(BotMark, { look, size: wide ? 24 : 26 }), quota === null ? null : h(QuotaRing, { quota })),
     wide ? h('span', { className: 'bt-me-name' }, label) : null)
 }

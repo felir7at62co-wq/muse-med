@@ -1164,6 +1164,15 @@ test('the account quota shows what is left beside the capsule, red with the lead
   for (const hidden of [null, undefined, { ...me, mode: 'off' }]) assert.equal(QuotaBar({ credit: hidden }), null)
 })
 
+test('the Muse avatar opens Account only when the host supplies it', () => {
+  const routes = []
+  const actions = { canOpenAccount: () => true, openSettings: page => routes.push(page) }
+  for (const wide of [true, false]) UserCapsule({ actions, wide, user: 'Test', look: {} }).props.onClick()
+  assert.deepEqual(routes, ['account', 'account'])
+  const fallback = UserCapsule({ actions: { ...actions, canOpenAccount: () => false }, look: {} })
+  assert.equal(fallback.type.name, 'AccountLauncher')
+})
+
 test('the quota is a ring round the avatar: the used share, red when used up, none when the money cannot be read', () => {
   const find = (node, match) => {
     if (Array.isArray(node)) return node.map(child => find(child, match)).find(Boolean)

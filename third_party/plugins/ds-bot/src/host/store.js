@@ -398,6 +398,9 @@ export function install(rt) {
     }
     return false
   }
+  // An asynchronous cleanup must check ownership again without reclaiming
+  // another host's lock or adopting a different team partway through.
+  const ownsTeamLock = () => !stopped && !lockBroken && stuck === undefined && holder === undefined && lock.owns()
   const writable = () => {
     if (stuck !== undefined) return warnReadOnly()
     if (lockBroken) return true
@@ -416,7 +419,10 @@ export function install(rt) {
     return warnReadOnly()
   }
 
-  const save = ({ required = false } = {}) => {
+  // A staged save computes its patch inside the write queue, after any adoption.
+  // Its synchronous commit publishes only those edits after the rename, before
+  // observers can act on them. Other callers may still edit live state during I/O.
+  const save = ({ required = false, stage } = {}) => {
     if (stopped) return required ? Promise.reject(new Error('The Bot team cannot be saved after this host stopped.')) : writing
     indexSessions()
     // A reading host keeps the file's revision, so its window does not skip the next change.
@@ -432,9 +438,11 @@ export function install(rt) {
       // The snapshot is taken here, so a save made while an adopt was pending
       // writes the adopted state, not the stale one it had.
       const epoch = lockEpoch
-      state.revision += 1
       state.exchanges = state.exchanges.slice(-MAX_EXCHANGES)
-      const snapshot = JSON.stringify(state)
+      const staged = stage?.()
+      const next = staged ? { ...state, ...staged.patch } : state
+      next.revision += 1
+      const snapshot = JSON.stringify(next)
       const temp = `${statePath}.${process.pid}.tmp`
       try {
         await mkdir(home, { recursive: true })
@@ -458,6 +466,10 @@ export function install(rt) {
         ensureLock()
         await replaceFile(temp, statePath, ensureLock)
         seen = stamp()
+        if (staged) {
+          staged.commit()
+          state.revision = next.revision
+        }
         rt.capabilitiesStateSaved?.()
         for (const listener of savedListeners) {
           try { listener() } catch (error) { warn('ds-bot: saved listener failed: %s', error) }
@@ -643,7 +655,7 @@ export function install(rt) {
   }
 
   Object.assign(rt, {
-    state, load, save, refresh, readOnly, hasLoaded, syncReadOnly, own, onSaved, closeCard,
+    state, load, save, refresh, readOnly, ownsTeamLock, hasLoaded, syncReadOnly, own, onSaved, closeCard,
     botOf, roomOf, isMain, chatOf, sessionOfRoom, selfOf, isBotSession,
     chatOwners, groupOwners, roomOwners, pastOwners,
     groupSessionsOf, dropGroupSession, retireGroupSession, findBot, findRooms, isAdminOf,

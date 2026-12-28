@@ -322,13 +322,13 @@ export function install(rt) {
     readSecretsSync({ declare: true })
   }
 
-  // Resolves once secrets.json holds the current map; rejects when the write failed.
-  const persist = () => {
+  // Deletions publish to the live map only after this snapshot is durable.
+  const persist = (entries = [...secrets.values()], beforeReplace) => {
     if (blocked !== undefined) return Promise.reject(new Error(`The secrets file ${path} could not be read (${blocked}). Muse does not change it; fix or move the file and reload.`))
     const readOnly = rt.readOnly()
     if (readOnly !== undefined) return Promise.reject(new Error(readOnly))
     if (store.mode === 'encrypted' && (store.locked || store.passphrase === null)) return Promise.reject(new Error(LOCKED))
-    const payload = { version: 1, secrets: [...secrets.values()] }
+    const payload = { version: 1, secrets: entries }
     let snapshot
     try {
       snapshot = JSON.stringify(store.mode === 'encrypted' ? encryptSecrets(payload, store.passphrase) : payload, null, 2)
@@ -341,7 +341,8 @@ export function install(rt) {
       try {
         await writeFile(temp, snapshot, { encoding: 'utf8', mode: 0o600 })
         await chmod(temp, 0o600)
-        await replaceFile(temp, path)
+        beforeReplace?.()
+        await replaceFile(temp, path, beforeReplace)
       } catch (error) {
         await unlink(temp).catch(() => {})
         throw error
@@ -647,12 +648,25 @@ export function install(rt) {
       await commit(notes)
       return secretView(secret)
     },
-    async 'secret-delete'(body) {
+    async 'secret-delete'(body, cleanup) {
       const name = normalizeName(body.name)
-      if (!secrets.delete(name)) throw new Error('No such key')
-      const notes = []
-      reconcile(name, notes)
-      await commit(notes)
+      const secret = secrets.get(name)
+      // Only an internal cleanup may resume after a partial deletion. Never
+      // treat an unreadable store as empty or remove a replacement key.
+      if (cleanup && blocked === undefined) {
+        cleanup.checkOwner()
+        if (secret === undefined) {
+          reconcile(name, [])
+          return true
+        }
+        if (secret.updatedAt > cleanup.removedAt) return true
+      }
+      if (!secret) throw new Error('No such key')
+      await persist([...secrets.values()].filter(entry => entry !== secret), cleanup?.checkOwner)
+      secrets.delete(name)
+      reconcile(name, [])
+      changed()
+      await rt.save()
       return true
     },
   }
@@ -660,11 +674,11 @@ export function install(rt) {
   // A locked store has no values to change; a write would also replace the encrypted
   // file with an empty one. Unlocking and rolling back are the exceptions.
   const LOCKED_ENDPOINTS = new Set(['secret-set', 'secret-allow', 'secret-update', 'secret-delete'])
-  function secretEndpoint(endpoint, body) {
+  function secretEndpoint(endpoint, body, cleanup) {
     return mutate(async () => {
       await loadSecrets()
       if (store.locked && LOCKED_ENDPOINTS.has(endpoint)) throw new Error(LOCKED)
-      return endpoints[endpoint](body ?? {})
+      return endpoints[endpoint](body ?? {}, cleanup)
     })
   }
 

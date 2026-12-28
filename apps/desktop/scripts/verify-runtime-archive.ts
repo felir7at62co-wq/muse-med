@@ -3,7 +3,10 @@ import { createHash } from 'node:crypto'
 import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readAsar, type Node } from 'app-builder-lib/out/asar/asar.js'
+import { DESKTOP_BOT_EXTERNAL_FILES, DESKTOP_MUSE_BOT_PACKAGE } from '../src/core-package-set.ts'
 import type { DesktopRuntimeDescriptor, DesktopRuntimeFile } from '../src/runtime-tree.ts'
+
+const externalBotFiles = new Set(DESKTOP_BOT_EXTERNAL_FILES.map(file => `node_modules/${DESKTOP_MUSE_BOT_PACKAGE}/${file}`))
 
 /**
  * Compare the complete archived dsh tree with the sealed preparation inventory.
@@ -24,6 +27,9 @@ export async function verifyRuntimeArchive(archivePath: string, expected: Deskto
     if (node.files !== undefined) {
       for (const [name, child] of Object.entries(node.files)) await visit(child, path === '' ? name : `${path}/${name}`)
       return
+    }
+    if (node.unpacked !== true && externalBotFiles.has(path)) {
+      throw new Error(`desktop runtime: Bot file must be unpacked: ${path}`)
     }
     const name = join('dsh', ...path.split('/'))
     const physical = node.unpacked === true ? await lstat(join(`${archivePath}.unpacked`, name)) : undefined

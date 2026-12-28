@@ -51,6 +51,8 @@ it('omits development artifacts while preserving executable modules, assets and 
     '@deepseek-ai/libreoffice-kit-win32-x64/licenses/MPL-2.0.txt',
     '@deepseek-ai/dsh/lib/index.js', '@deepseek-ai/dsh/lib/bin.js',
     '@deepseek-ai/dsh-session/lib/index.js',
+    'ds-bot/client.js', 'ds-bot/office.js', 'ds-bot/link.js', 'ds-bot/src/host/skills/goal-grill/SKILL.md',
+    'deep-view/client.js', 'deep-view/src/host/install.js',
     '@deepseek-ai/dsh/src/bin.ts', '@deepseek-ai/dsh/docs/architecture.md',
     '@deepseek-ai/dsh/docs/upgrade-guide/v0.2.0/example/guide.md',
     '@deepseek-ai/dsh-session/src/index.ts',

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, renameSync, rmdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -580,6 +580,25 @@ test('/stop calls rt.stopChat for a Bot target', async (t) => {
   assert.equal(called, 2)
 })
 
+const readState = async s => JSON.parse(await readFile(join(s.home, 'state.json'), 'utf8'))
+const runtimePath = (s, id) => {
+  mkdirSync(join(s.home, 'im'), { recursive: true })
+  return join(s.home, 'im', `${id}.json`)
+}
+async function reopen(s, check) {
+  await s.ctx.dispose()
+  const ctx = fakeContext()
+  const rt = createRuntime(ctx, { home: s.home })
+  try {
+    await rt.load()
+    await rt.loadSecrets()
+    await s.flush()
+    await check(rt)
+  } finally {
+    await ctx.dispose()
+  }
+}
+
 test('im-add keeps secrets out of state, im-remove deletes them and the runtime file', async (t) => {
   const s = await start()
   t.after(s.stop)
@@ -593,12 +612,226 @@ test('im-add keeps secrets out of state, im-remove deletes them and the runtime 
   const view = s.rt.imView()
   assert.equal(view.connections[0].id, conn.id)
   assert.ok(!JSON.stringify(view).includes('tok-1234'))
-  await s.rt.imEndpoint('im-remove', { id: conn.id })
+  const path = runtimePath(s, conn.id)
+  writeFileSync(path, '{"runtime":{"offset":42}}')
+  s.fake.env.runtime.set({ offset: 43 })
+  const remove = () => s.rt.imEndpoint('im-remove', { id: conn.id })
+  assert.deepEqual(await Promise.all([remove(), remove()]), [true, true])
+  assert.equal(s.fake.stopped, 1)
   assert.equal(s.rt.state.im.connections[conn.id], undefined)
+  assert.deepEqual(s.rt.imView().pendingRemovals, [])
+  assert.deepEqual((await readState(s)).im, { connections: {} })
   const after = JSON.parse((await import('node:fs')).readFileSync(join(s.home, 'secrets.json'), 'utf8'))
   assert.equal(after.secrets.length, 0)
-  const { existsSync } = await import('node:fs')
-  assert.equal(existsSync(join(s.home, 'im', `${conn.id}.json`)), false)
+  assert.equal(existsSync(path), false)
+  s.fake.env.runtime.set({ offset: 44 })
+  s.fake.handlers.onStatus({ state: 'ready' })
+  assert.equal(s.rt.imStatusView()[conn.id], undefined)
+  await reopen(s, async rt => {
+    assert.equal(existsSync(path), false)
+    assert.equal(rt.secretValue(secretNames[0]), undefined)
+    assert.deepEqual(rt.imView().connections, [])
+    assert.equal(s.fake.connects, 1)
+  })
+})
+
+test('a failed removal write preserves the live connection, credentials and file, including on restart', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { id } = await add(s)
+  const conn = s.rt.state.im.connections[id]
+  const path = runtimePath(s, id)
+  const runtime = '{"runtime":{"offset":42}}'
+  writeFileSync(path, runtime)
+  const blocker = join(s.home, `state.json.${process.pid}.tmp`)
+  const before = await readState(s)
+  mkdirSync(blocker)
+  await assert.rejects(s.rt.imEndpoint('im-remove', { id }), error => {
+    assert.equal(error.code, 'IM_REMOVE_SAVE_FAILED')
+    assert.equal(error.message, 'Could not save. Try again.')
+    assert.equal(error.cause?.code, 'EISDIR')
+    return true
+  })
+  rmdirSync(blocker)
+  assert.equal(s.rt.state.im.connections[id], conn)
+  assert.equal(s.rt.imStatusView()[id].state, 'ready')
+  assert.equal(s.fake.stopped, undefined)
+  assert.equal(s.rt.state.revision, before.revision)
+  assert.equal(s.rt.secretValue(conn.secrets.token), FIELDS.telegram.token)
+  assert.equal(await readFile(path, 'utf8'), runtime)
+  assert.deepEqual(await readState(s), before)
+  s.fake.env.runtime.set({ offset: 43 })
+  await s.rt.save()
+  await reopen(s, async rt => {
+    assert.ok(await until(() => rt.imStatusView()[id]?.state === 'ready'))
+    assert.equal(rt.secretValue(conn.secrets.token), FIELDS.telegram.token)
+    assert.equal(s.fake.env.runtime.get().offset, 43)
+    assert.deepEqual(rt.imView().pendingRemovals, [])
+    assert.equal(await rt.imEndpoint('im-remove', { id }), true)
+  })
+})
+
+test('credential write failure preserves the key and records a retry without reconnecting on restart', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { id } = await add(s)
+  const name = s.rt.state.im.connections[id].secrets.token
+  const path = join(s.home, 'secrets.json')
+  renameSync(path, path + '.backup')
+  mkdirSync(path)
+  try {
+    await assert.rejects(s.rt.imEndpoint('im-remove', { id }), {
+      code: 'IM_REMOVE_CLEANUP_PENDING', message: 'IM bot removed. Retry local cleanup in Settings → IM.',
+    })
+    assert.equal(s.rt.secretValue(name), FIELDS.telegram.token)
+    assert.ok(!s.rt.redactSecrets(FIELDS.telegram.token).includes(FIELDS.telegram.token))
+  } finally {
+    rmdirSync(path)
+    renameSync(path + '.backup', path)
+  }
+  const saved = (await readState(s)).im
+  assert.deepEqual(saved.connections, {})
+  assert.deepEqual(saved.pendingRemovals[id].fields, ['token'])
+  assert.ok(!JSON.stringify(saved).includes(name))
+  assert.ok(!JSON.stringify(saved).includes(FIELDS.telegram.token))
+  await reopen(s, async rt => {
+    assert.equal(s.fake.connects, 1)
+    assert.deepEqual(rt.imView().connections, [])
+    assert.deepEqual(rt.imView().pendingRemovals, [{ id, platform: 'telegram' }])
+    assert.equal(rt.secretValue(name), FIELDS.telegram.token)
+    assert.equal(await rt.imEndpoint('im-remove', { id }), true)
+    assert.equal(rt.secretValue(name), undefined)
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).secrets, [])
+    assert.deepEqual((await readState(s)).im, { connections: {} })
+  })
+})
+
+test('a runtime cleanup failure can be retried without deleting a replacement key', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { id } = await add(s)
+  const name = s.rt.state.im.connections[id].secrets.token
+  const path = runtimePath(s, id)
+  mkdirSync(path)
+  await assert.rejects(s.rt.imEndpoint('im-remove', { id }), { code: 'IM_REMOVE_CLEANUP_PENDING' })
+  assert.equal(s.rt.secretValue(name), FIELDS.telegram.token)
+  assert.deepEqual(s.rt.imView().pendingRemovals, [{ id, platform: 'telegram' }])
+  rmdirSync(path)
+  await s.flush()
+  await s.rt.secretEndpoint('secret-set', { name, value: 'new-fixture', scope: [] })
+  assert.equal(await s.rt.imEndpoint('im-remove', { id }), true)
+  assert.equal(s.rt.secretValue(name), 'new-fixture')
+  assert.deepEqual(s.rt.imView().pendingRemovals, [])
+})
+
+test('removal resumes after one of two keys has already been deleted', async (t) => {
+  const s = await start({ platform: 'slack' })
+  t.after(s.stop)
+  const { id } = await add(s, { appToken: 'fake-app', botToken: 'fake-bot' })
+  const { appToken, botToken } = s.rt.state.im.connections[id].secrets
+  const endpoint = s.rt.secretEndpoint
+  s.rt.secretEndpoint = async (action, body, cleanup) => {
+    if (action === 'secret-delete' && body.name === botToken) throw new Error('synthetic failure')
+    return endpoint(action, body, cleanup)
+  }
+  await assert.rejects(s.rt.imEndpoint('im-remove', { id }), { code: 'IM_REMOVE_CLEANUP_PENDING' })
+  assert.equal(s.rt.secretValue(appToken), undefined)
+  assert.equal(s.rt.secretValue(botToken), 'fake-bot')
+  await assert.rejects(endpoint('secret-delete', { name: appToken, cleanup: true }), /No such key/)
+  await reopen(s, async rt => {
+    assert.equal(await rt.imEndpoint('im-remove', { id }), true)
+    assert.equal(rt.secretValue(botToken), undefined)
+    assert.deepEqual(rt.imView().pendingRemovals, [])
+    assert.deepEqual((await readState(s)).im, { connections: {} })
+  })
+})
+
+test('a failed final cleanup save can be retried when both key and runtime are already gone', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { id } = await add(s)
+  const name = s.rt.state.im.connections[id].secrets.token
+  const file = runtimePath(s, id)
+  writeFileSync(file, '{}')
+  const blocker = join(s.home, `state.json.${process.pid}.tmp`)
+  const save = s.rt.save
+  s.rt.save = options => {
+    if (options?.stage && !s.rt.state.im.connections[id]) mkdirSync(blocker)
+    return save(options)
+  }
+  await assert.rejects(s.rt.imEndpoint('im-remove', { id }), { code: 'IM_REMOVE_CLEANUP_PENDING' })
+  rmdirSync(blocker)
+  assert.equal(s.rt.secretValue(name), undefined)
+  assert.equal(existsSync(file), false)
+  assert.deepEqual(s.rt.imView().pendingRemovals, [{ id, platform: 'telegram' }])
+  await reopen(s, async rt => {
+    assert.equal(await rt.imEndpoint('im-remove', { id }), true)
+    assert.deepEqual((await readState(s)).im, { connections: {} })
+    assert.equal(s.fake.connects, 1)
+  })
+})
+
+test('removal retries an adapter stop failure without restarting it', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  let stops = 0
+  const connect = s.fake.connect
+  s.fake.connect = (...args) => ({
+    ...connect(...args),
+    async stop() {
+      if (++stops === 1) throw new Error('synthetic failure')
+    },
+  })
+  const { id } = await add(s)
+  const name = s.rt.state.im.connections[id].secrets.token
+  await assert.rejects(s.rt.imEndpoint('im-remove', { id }), { code: 'IM_REMOVE_CLEANUP_PENDING' })
+  assert.equal(s.rt.secretValue(name), FIELDS.telegram.token)
+  assert.deepEqual(s.rt.imView().connections, [])
+  assert.equal(await s.rt.imEndpoint('im-remove', { id }), true)
+  assert.equal(s.rt.secretValue(name), undefined)
+  assert.equal(stops, 2)
+  assert.equal(s.fake.connects, 1)
+})
+
+test('removal leaves files to the new owner when the team lock changes during stop', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const connect = s.fake.connect
+  s.fake.connect = (...args) => ({
+    ...connect(...args),
+    stop: () => writeFileSync(join(s.home, 'state.lock'), JSON.stringify({ host: 'another-host', token: 'fixture' })),
+  })
+  const { id } = await add(s)
+  const file = runtimePath(s, id)
+  writeFileSync(file, '{}')
+  const name = s.rt.state.im.connections[id].secrets.token
+  await assert.rejects(s.rt.imEndpoint('im-remove', { id }), { code: 'IM_REMOVE_CLEANUP_PENDING' })
+  assert.equal(existsSync(file), true)
+  assert.equal(s.rt.secretValue(name), FIELDS.telegram.token)
+  assert.ok((await readState(s)).im.pendingRemovals[id])
+})
+
+test('removal waits for an in-flight edit and ignores arbitrary ids and other credentials', async (t) => {
+  const s = await start()
+  t.after(s.stop)
+  const { id } = await add(s)
+  const other = await add(s, { token: 'other-fixture' })
+  const name = s.rt.state.im.connections[other.id].secrets.token
+  const unknownId = ['im_00000000', 'im_00000001', 'im_00000002'].find(key => !s.rt.state.im.connections[key])
+  for (const unknown of ['__proto__', '../state', 'constructor', unknownId]) {
+    await assert.rejects(s.rt.imEndpoint('im-remove', { id: unknown }), { code: 'IM_CONNECTION_NOT_FOUND' })
+  }
+  const checking = Promise.withResolvers()
+  const checked = Promise.withResolvers()
+  s.fake.check = () => { checking.resolve(); return checked.promise }
+  const update = s.rt.imEndpoint('im-update', { id, fields: { token: 'new-token' } })
+  await checking.promise
+  const removal = s.rt.imEndpoint('im-remove', { id, fields: ['token'], name })
+  checked.resolve({ account: { id: 'bot1', name: '@fakebot' } })
+  await Promise.all([update, removal])
+  assert.deepEqual(s.rt.imView().connections.map(entry => entry.id), [other.id])
+  assert.deepEqual(s.rt.secretsView().map(secret => secret.name), [name])
+  assert.equal(s.rt.secretValue(name), 'other-fixture')
 })
 
 test('a deleted Bot target gets the unbound reply', async (t) => {

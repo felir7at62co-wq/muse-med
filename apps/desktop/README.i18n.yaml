@@ -21,8 +21,8 @@
   en: d33dfd9a920574b9
   zh: 96f0baf94b47da52
 /muse-desktop/closing-the-window-and-quitting:
-  en: 84e687d7e5533d36
-  zh: be1298cba9940d16
+  en: 13ab0c89631ca981
+  zh: 6b2162e31b8907ad
 /muse-desktop/key-technical-decisions:
   en: 66bf55af82917bb0
   zh: 04179826b361aeab
@@ -39,8 +39,8 @@
   en: 9afd050c33b669fd
   zh: 88a83df173773767
 /muse-desktop/installation-ownership/runtime-and-plugin-activation:
-  en: 7fc266b4c00e8502
-  zh: 2c378f8c39aa9b91
+  en: 2ad5ca8bde904542
+  zh: 7db3f4c58b8c8e51
 /muse-desktop/installation-ownership/host-environment:
   en: 63302fe3d9be440a
   zh: 760e4c9f482e03cf
@@ -48,8 +48,8 @@
   en: 240bb4630beda91a
   zh: 81f09f9030e80f1e
 /muse-desktop/develop/startup-onboarding:
-  en: 86b2f2515a14be07
-  zh: fdfd4bcfe5e6c9ea
+  en: f3987cb6bfff822f
+  zh: 0325e4903d7e2678
 /muse-desktop/package:
   en: 4cd8a8da6977928d
   zh: 9f624855a2edac37
@@ -60,8 +60,8 @@
   en: 548a53cda22d92c5
   zh: 062a662b6ecdb8a0
 /muse-desktop/package/runtime-file-selection:
-  en: 0327250eb2343b15
-  zh: a1ed2e42cb087ecb
+  en: 9f5e2ad3aa68373c
+  zh: f7120718e4e45162
 /muse-desktop/package/unsigned-installers:
   en: a519f3d5bf152624
   zh: 29122fcf68800506
@@ -69,8 +69,8 @@
   en: 3aeba55580d4c0d7
   zh: 2a14fd5ea472d726
 /muse-desktop/package/windows-ev-signing:
-  en: 67ce5a22d029c969
-  zh: 4129236adbe47010
+  en: 4770d4bad0ff9a5f
+  zh: 1f9ea93289f4853e
 /muse-desktop/updates:
   en: 7f2e64e12cb81428
   zh: df29f66249875018
@@ -87,8 +87,8 @@
   en: 8264b135871e8978
   zh: 0939aafb1b2961fc
 /muse-desktop/known-limitations:
-  en: 5574dd4fef5e9ed9
-  zh: b87c6fddb0b18cb0
+  en: fdab8bc906400a69
+  zh: 40635eff7016a920
 /muse-desktop/dev-note:
   en: 6ceea6338a4621ac
   zh: a95b680e3ea23a7c

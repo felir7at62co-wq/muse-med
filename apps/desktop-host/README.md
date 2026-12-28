@@ -13,7 +13,9 @@ The Host supplies file URLs for its packaged plugin overrides so the Loader can 
 
 ## Desktop sessions and retained data
 
-Desktop opens the native conversation workspace. Desktop excludes DS Bot and its cards from the package. The Host disables their legacy overrides in memory. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
+The Host loads DS Bot and Deep View alongside native conversations when their bundled layers are present. Only the `bot` and `deep-view` rows can activate these plugins. The Host ignores duplicate aliases without rewriting the user's patches.
+
+After applying profile and home overrides, the Host gives Settings to DS Bot when `bot` is enabled. If the bundle is skipped or `bot` is disabled, `ui-settings-general` supplies native Settings. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
 
@@ -23,7 +25,9 @@ After Muse sign-in, Desktop lists approved company methods in the native skill c
 
 The account plugin no longer starts a Muse knowledge-base MCP sidecar. User-configured MCP connections, Feishu and project files remain separate; the [knowledge-base removal guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.md) describes the retained account and cloud data.
 
-The bundled MCP panel owns MCP connections and their Settings page and provides the `mcpManager` service. The base `mcp-manager` row provides the same service name and is therefore not mounted.
+In DS Bot, the sidebar account button opens the Muse account page. **Models → Advanced settings** opens the native model editor. If the Bot provider API is absent, **Models** opens that editor directly.
+
+The bundled Skills/MCP panel manages MCP connections and provides the `mcpManager` service. When the panel is registered, **Settings → Skills/MCP** in DS Bot offers a link to it above the shared capabilities list. The base `mcp-manager` row provides the same service name and is therefore not mounted.
 
 Desktop includes the [Lvpaopao download plugin](../../third_party/plugins/muse-lvpaopao/README.md). One Host-owned bridge serves the unified director’s scoped `lvpaopao` tool; native setup and connection start only when requested. Missing Python dependencies or a qualified logged-in WeChat runtime return a setup result without blocking Desktop startup. The plugin README owns platform qualification and isolated-Mac restrictions.
 
@@ -37,9 +41,9 @@ The private Host supplies the Muse compositions used by the [Desktop application
 
 Desktop loads workspace storage from `lib/workspace-owned-storage.js` and project settings from `lib/product-drama-settings.js`. The project settings module applies desktop editing mode and the optional studio address while keeping saved settings editable. Other ownership and composition helpers remain in their owning bundles and also have standalone entries when declared in the publication manifest. The build configuration covers every declared standalone `lib/*.js` file. Package admission requires the independent storage entry before a profile can boot.
 
-The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed. Muse 历史生成与取回 groups read-only tools for original Muse projects, settings, batches and job receipts. Bot-only definitions and preference services are absent from the default product.
+The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed. Muse 历史生成与取回 groups read-only tools for original Muse projects, settings, batches and job receipts. DS Bot scopes team tools and Bot preferences to the conversations it manages. Ordinary sessions keep their own tools and settings.
 
-Search for 剧变项目, 写分镜卡 or 生成视频 to find the sole Jubian tool, [`jubian_official`](../../packages/jubian/tool-jubian/README.md). Sign in to Muse and enter your official MCP key under **Settings → Jubian**. Desktop stores the key locally for the current account. Legacy token references mask secrets in historical results and cannot authenticate official MCP requests. Desktop leaves legacy polling, the conversation video selector and the approved-render worker disabled. Local files and historical Sessions stay in place.
+Search for 剧变项目, 写分镜卡 or 生成视频 to find the sole Jubian tool, [`jubian_official`](../../packages/jubian/tool-jubian/README.md). Sign in to Muse and enter your official MCP key under **Settings → Connectors → Jubian** in DS Bot or **Settings → Jubian** in native Settings. Desktop stores the key locally for the current account. Legacy token references mask secrets in historical results and cannot authenticate official MCP requests. Desktop leaves legacy polling, the conversation video selector and the approved-render worker disabled. Local files and historical Sessions stay in place.
 
 Desktop enables the existing [Open In controls](../../packages/client/ui-open-in-app/README.md) with their standard compact appearance for opening files in associated applications and showing their location in the system file manager.
 
