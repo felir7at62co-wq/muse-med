@@ -8,6 +8,7 @@ server {
     location = /auth/feishu/callback { access_log off; error_log /dev/null crit; return 404; }
     # Never redirect or log an expired or misaddressed private link.
     location ^~ /novel-files/ { access_log off; error_log /dev/null crit; return 404; }
+    location ^~ /hongguo-files/ { access_log off; error_log /dev/null crit; return 404; }
     location / { return 308 https://@HOST@$request_uri; }
 }
 # @TLS@
@@ -73,6 +74,8 @@ server {
         proxy_send_timeout 3600s;
     }
     location ^~ /novel-files/ { access_log off; error_log /dev/null crit; return 404; }
+    location ^~ /hongguo-files/ { access_log off; error_log /dev/null crit; return 404; }
+    # @HONGGUO_FILES@
     # @NOVEL_FILES_BEGIN@
     location ^~ /novel-files/f/ {
         access_log off;
