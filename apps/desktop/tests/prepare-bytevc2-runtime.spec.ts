@@ -86,24 +86,68 @@ it.each(['mac-arm64', 'mac-x64', 'win-x64'] as const)('prepares only the %s help
   await expect(prepareBytevc2Runtime(options)).resolves.toBe(options.output)
 })
 
-it.each([404, 410])('only retries a removed upstream release with an independently pinned decoder (%i)', async (status) => {
-  const options = await fixture()
-  await rm(join(options.releaseCache, options.lock.targets[options.target].archive.filename))
-  const request = vi.fn().mockResolvedValueOnce(new Response(null, { status })).mockResolvedValueOnce(new Response('bad bytes'))
+it.each(['win-x64', 'mac-arm64', 'mac-x64'] as const)('prepares the original %s payload on a cold offline runner', async (target) => {
+  const root = await mkdtemp(join(tmpdir(), 'bytevc2-cold-'))
+  roots.push(root)
+  const options = { target, output: join(root, 'runtime'), cache: join(root, 'empty'), lock }
+  const request = vi.fn().mockRejectedValue(new Error('a clean checkout must work offline'))
   vi.stubGlobal('fetch', request)
-  await expect(prepareBytevc2Runtime(options)).rejects.toThrow('media size mismatch: muse-med-1.3.8-win-x64.exe')
-  expect(request).toHaveBeenCalledTimes(2)
-  expect(request.mock.calls[1]?.[0]).toBe('https://muse.tos-cn-beijing.volces.com/releases/1.3.8/win-x64/muse-med-1.3.8-win-x64.exe')
-  expect(smoke).not.toHaveBeenCalled()
+  await expect(prepareBytevc2Runtime(options)).resolves.toBe(options.output)
+  await verifyPreparedBytevc2Runtime(options.output, target, lock)
+  const expected = lock.targets[target]
+  const record = await readFile(join(options.output, 'bytevc2-runtime.json'))
+  expect(digest(record)).toBe({
+    'win-x64': 'afce571282bfb33ba9bae739695194a25f9ed5946041b879d6328eee44276c37',
+    'mac-arm64': '6b17552161ef91019be6369daacfcb8ca0a5bed415a9d15832b2f291e7516170',
+    'mac-x64': '21167d0e9bb6252debd2fb0e609ca3e369cb46233d070870eeebe6aaf08761f2',
+  }[target])
+  expect(digest(await readFile(join(options.output, expected.helper.filename)))).toBe(expected.helper.sha256)
+  expect(digest(await readFile(join(options.output, expected.source.filename)))).toBe(expected.source.sha256)
+  expect(request).not.toHaveBeenCalled()
 })
 
-it.each([403, 503])('keeps original failure for HTTP %i and never substitutes another source', async (status) => {
-  const options = await fixture()
-  await rm(join(options.releaseCache, options.lock.targets[options.target].source.filename))
-  const request = vi.fn().mockResolvedValue(new Response(null, { status }))
+it('uses the retained bundle with a valid source-only cache and leaves the cache intact', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'bytevc2-partial-'))
+  roots.push(root)
+  const target = 'win-x64'
+  const cache = join(root, 'cache')
+  const output = join(root, 'payload')
+  const release = join(cache, `v${lock.release}`)
+  const { source, archive } = lock.targets[target]
+  await mkdir(release, { recursive: true })
+  const original = new URL(`../../../third_party/bytevc2/${source.filename}`, import.meta.url)
+  await copyFile(original, join(release, source.filename))
+  const request = vi.fn().mockRejectedValue(new Error('no remote fallback'))
   vi.stubGlobal('fetch', request)
-  await expect(prepareBytevc2Runtime(options)).rejects.toThrow(`HTTP ${status}`)
-  expect(request).toHaveBeenCalledTimes(1)
+  await prepareBytevc2Runtime({ target, output, cache, lock })
+  await verifyPreparedBytevc2Runtime(output, target, lock)
+  expect(digest(await readFile(join(release, source.filename)))).toBe(source.sha256)
+  await expect(readFile(join(release, archive.filename))).rejects.toMatchObject({ code: 'ENOENT' })
+  expect(request).not.toHaveBeenCalled()
+})
+
+it.each(['archive', 'source'] as const)('rejects a corrupt lone cached %s without requesting a replacement', async (part) => {
+  const options = await fixture('win-x64')
+  const entry = options.lock.targets[options.target]
+  await rm(join(options.releaseCache, entry[part === 'archive' ? 'source' : 'archive'].filename))
+  await writeFile(join(options.releaseCache, entry[part].filename), 'changed')
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  await expect(prepareBytevc2Runtime(options)).rejects.toThrow('media size mismatch')
+  expect(request).not.toHaveBeenCalled()
+  expect(smoke).not.toHaveBeenCalled()
+  await expect(readFile(join(options.output, 'bytevc2-runtime.json'))).rejects.toMatchObject({ code: 'ENOENT' })
+})
+
+it('does not hide a corrupt recovery archive behind the retained copy', async () => {
+  const options = await fixture()
+  const { archive, source } = options.lock.targets[options.target]
+  for (const { filename } of [archive, source]) await rm(join(options.releaseCache, filename))
+  await writeFile(join(options.releaseCache, 'muse-bytevc2-v9.0-mac-arm64.zip'), 'invalid')
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  await expect(prepareBytevc2Runtime(options)).rejects.toThrow('media size mismatch: muse-bytevc2')
+  expect(request).not.toHaveBeenCalled()
   expect(smoke).not.toHaveBeenCalled()
 })
 

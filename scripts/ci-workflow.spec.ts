@@ -93,7 +93,8 @@ describe('CI workflow', () => {
       },
     } },
     pull_request: { types: ['opened', 'synchronize', 'reopened', 'ready_for_review'] },
-    push: { branches: ['main'], paths: ['.github/workflows/muse-desktop.yml', 'apps/desktop/scripts/bytevc2-runtime.lock.json'] } })
+    push: { branches: ['main'], paths: ['.github/workflows/muse-desktop.yml', 'apps/desktop/scripts/bytevc2-runtime.lock.json',
+      'apps/desktop/scripts/prepare-bytevc2-runtime.ts', 'third_party/bytevc2/**'] } })
     expect(workflow.permissions).toEqual({ contents: 'read' })
     const job = workflowJob(workflow, 'build')
     expect(job.if).toBe("github.repository == 'felir7at62co-wq/muse-med' && (github.event_name != 'pull_request' || !github.event.pull_request.draft)")
@@ -112,21 +113,25 @@ describe('CI workflow', () => {
     expect(steps).toContainEqual(expect.objectContaining({
       run: 'pnpm --dir apps/desktop run package -- ${{ matrix.target }} --unsigned',
     }))
-    const bytevc2Cache = steps.findIndex(step => step.name === 'Cache locked ByteVC2 inputs')
-    expect(bytevc2Cache).toBeGreaterThan(-1)
-    expect(bytevc2Cache).toBeLessThan(steps.findIndex(step => step.name === 'Build and verify the assembled application'))
-    expect(steps[bytevc2Cache]).toMatchObject({ uses: 'actions/cache@v6.1.0', with: {
-      key: "muse-bytevc2-v1-${{ matrix.target }}-${{ hashFiles('apps/desktop/scripts/bytevc2-runtime.lock.json') }}",
-      path: ['hongguo-downloader-*-win-x64-setup.exe', 'hongguo-downloader-*-mac-arm64.zip', 'librempeg-*-corresponding-source.tar.gz']
-        .map(name => `apps/desktop/.desktop-build/downloads/bytevc2/v*/${name}\n`).join(''),
-    } })
-    expect(steps[bytevc2Cache]?.with).not.toHaveProperty('restore-keys')
+    const bytevc2 = steps.findIndex(step => step.name === 'Verify offline ByteVC2 payload')
+    const dependencies = steps.findIndex(step => step.run === 'pnpm install --frozen-lockfile')
+    expect(dependencies).toBeGreaterThanOrEqual(0)
+    expect(bytevc2).toBeGreaterThan(dependencies)
+    expect(bytevc2).toBeLessThan(steps.findIndex(step => step.name === 'Build and verify the assembled application'))
+    expect(steps[bytevc2]?.run).toBe('pnpm exec tsx apps/desktop/scripts/prepare-bytevc2-runtime.ts --target ${{ matrix.target }} '
+      + '--output apps/desktop/.desktop-build/qualification/bytevc2-${{ matrix.target }} --cache apps/desktop/.desktop-build/qualification/bytevc2-cache')
+    expect(steps[bytevc2]).not.toHaveProperty('if')
+    expect(steps[bytevc2]).not.toHaveProperty('continue-on-error')
     const modelCheck = steps.find(step => step.name === 'Check model relay behavior')
     const voiceCheck = steps.find(step => step.name === 'Check shared voice reservation and replacement')
     const packagingCheck = steps.find(step => step.name === 'Check packaging behavior')
     const macPrewarm = steps.find(step => step.name === 'Prewarm locked Mac media sources')
     expect(modelCheck?.run).toBe('node --test services/muse-accounts/desktop-models.test.mjs services/muse-accounts/model-relay.test.mjs services/muse-accounts/global-models.test.mjs services/muse-accounts/selected-models.test.mjs services/muse-accounts/prepare-selected-models.test.mjs')
     expect(packagingCheck?.run).toMatch(/^pnpm exec vitest run /)
+    expect(packagingCheck?.run).toContain('apps/desktop/tests/prepare-bytevc2-runtime.spec.ts')
+    const hostCheck = steps.find(step => step.name === 'Check bundled Host integrations against built dependencies')
+    expect(hostCheck?.run).toContain('apps/desktop-host/tests/mcp-oauth.spec.ts')
+    expect(hostCheck).not.toHaveProperty('continue-on-error')
     expect(macPrewarm).toMatchObject({
       if: "matrix.target == 'mac-arm64'",
       env: { GH_TOKEN: '${{ github.token }}' },
