@@ -38,6 +38,10 @@ kind: "package-reference"
 
 链接的回答里每一集已存的给一项（`episode`、`url`、`expires_at`、`bytes`、`sha256`、`seconds`、`preview_suspected`），没存的集写在 `missing` 里。链接不会比这一集的保留时间更长。链接不要写进日志。
 
+通过智能体下载需要单独授予 `dl.use`。用已绑定飞书的账号连接，核对并勾选红果短剧下载，或让智能体只请求 `dl.use`。旧连接不会因刷新获得新权限。查询红果榜单的权限不含下载。
+
+省略 `episodes` 会请求全集。全站共用当日新增集数上限。遇到 `daily_limit`，先用 `dl_links` 领取已有的集，查看 `missing`。`dl_job.failed` 只列出已尝试且失败的集。原任务不会自动继续。服务器当地时间过零点后，可用相同 `series_id` 和 `quality` 新建任务，仍在缓存的集不重复下载，也不占新增名额。
+
 ## Name search
 
 剧名走引擎自带的红果 App 搜索，它用和下载同一个匿名设备给请求签名。只有恰好一部剧的名字完全一样才下载，回答里说明下的是哪一部；否则回答是 `title_ambiguous`、`title_not_exact` 或 `title_not_found`，带候选，不下载。后面的结果页只有请求里要了才读，而且只在还没出现完全同名的剧时才读。读过的每一页都记在库里，同一个剧名不搜第二遍：记下的几页里有完全同名的剧就留一天，没有就只留一小时，这样红果刚上的新剧很快能搜到。
@@ -82,6 +86,7 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 | `MUSE_DL_FILES_PORT`、`MUSE_DL_PUBLIC_BASE` | 发文件的本机端口，链接的开头部分；只用于 `local` | 必填 |
 | `MUSE_DL_TOS_PREFIX` | 存储桶里的前缀；只用于 `tos` | `muse-download` |
 | `MUSE_DL_MAX_ACTIVE`、`MUSE_DL_PER_MINUTE` | 同时下几部剧，每分钟几个请求 | `1`、`60` |
+| `MUSE_DL_HONGGUO_NETWORK` | 开发站示例设为 `off`，拒绝新任务并返回 `drama_offline`，保留已有任务的查询和取件。主机出站限制单独控制 | `on` |
 | `MUSE_DL_DAILY_EPISODES` | 每天下多少集；`0` 是不限 | `20` |
 | `MUSE_DL_PAUSE_MINUTES` | 被拒之后闸门关多久 | `30` |
 | `MUSE_DL_QUIET_SECONDS`、`MUSE_DL_BUSY_PATTERNS` | 别的下载要安静多久，认它们进程用的词；留空就不看 | `60`、`hongguo-sdk-playback,/hongguo-` |

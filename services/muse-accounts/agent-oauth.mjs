@@ -114,12 +114,13 @@ function offered(scope,enabled,clientName){
  *  minute, `form(req,max)` reads a form body, `reply(res,status,text,headers)` answers, `page(title,body,true)` renders a site
  *  page and `escape` escapes HTML. `scopes` names the enabled reads (default: generation only). `scopeOffered(scope, checks, principal)` answers whether an enabled
  *  read is offered right now (default: always); a withdrawn read leaves the discovery documents, the registration answer, new requests and
- *  the confirmation page. `feishuEnabled` says whether `/auth/feishu/start` exists.
+ *  the confirmation page. `offerDownloads` lets a gateway with a discovered drama service offer an unchecked
+ *  download choice on ordinary connections that omit scopes. `feishuEnabled` says whether `/auth/feishu/start` exists.
  * @returns {{handle(req:object,res:object,path:string):Promise<boolean>, returnPath(id:unknown):string|undefined, resource:string}}
  *  `handle` answers the routes above and returns false for any other path; `returnPath` is where a finished Feishu sign-in
  *  goes back to for a waiting request, or undefined when the id is not one.
  */
-export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,scopes=[DEFAULT_SCOPE],scopeOffered,feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
+export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,rate,form,reply,page,escape,scopes=[DEFAULT_SCOPE],scopeOffered,offerDownloads=false,feishuEnabled=false,mayConnect=mayConnectAgents,now=Date.now,random=randomBytes}){
  if(!access||!accounts||!publicOrigin)throw Error('The agent sign-in needs the connection store, the accounts and the public origin');
  const resource=publicOrigin+MCP_PATH;
  const registeredClient=id=>{
@@ -178,7 +179,11 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   if(scope===null){fail('invalid_request','scope must appear once');return;}
   const selection=offered(scope,enabled,client.name);
   if(!selection){fail('invalid_scope','ask for a supported scope');return;}
-  const {names,optional}=selection;
+  // Some clients repeat the entire discovery list. A mixed request must still opt in to downloading.
+  const {names:requested,optional}=selection;
+  const mixed=requested.length>1&&requested.includes('dl.use');
+  const names=mixed?requested.filter(name=>name!=='dl.use'):requested;
+  if(mixed||offerDownloads&&scope===undefined&&!dedicated(client.name)&&enabled.includes('dl.use'))optional.push('dl.use');
   const open=await offeredNow(names);
   if(open.length!==names.length){fail('invalid_scope','requested permission unavailable');return;}
   const permission=names.join(' ');
@@ -222,20 +227,23 @@ export function createAgentOAuth({access,accounts,publicOrigin,session,originOK,
   request.review={scope:request.scope,choices,catalog,id:current.account.id,username:current.account.username,revision:current.account.revision,login:digest(current.token),nonce:random(32).toString('base64url')};
   const review=`<input type="hidden" name="review" value="${request.review.nonce}">`;
   const allow=choices.length?'允许以上权限和已勾选的操作':
+   permissions.length===1&&permissions[0]==='dl.use'?'仅允许红果下载':
    permissions.length===1&&permissions[0]==='fanqie.read'?'仅允许查询番茄书单':
    permissions.length>2?'允许以上'+permissions.length+'项':knowledge?(permissions.length>1?'允许以上两项':'允许读取公司知识'):'允许';
   const description=name=>AGENT_SCOPES[name];
   const can=permissions.map(name=>`<li>${escape(description(name))}</li>`).join('');
   const check=(name,text)=>`<label><input type="checkbox" autocomplete="off" name="extra_scope" value="${name}">${escape(text)}</label>`;
+  const downloads=choices.includes('dl.use')?'<fieldset class="agent-options"><legend>红果短剧下载（可选）</legend>'
+   +check('dl.use',AGENT_SCOPES['dl.use'])+'<p>按需将检索条件发送至红果。只下载你有权使用的内容。</p></fieldset>':'';
   const books=choices.filter(name=>Object.hasOwn(fanqieChoices,name));
   const optional=books.length?'<fieldset class="agent-options"><legend>番茄 IP 权限（可选）</legend><p>以下操作勾选后才会授权，仍受账号权限限制。</p>'
    +books.map(name=>check(name,fanqieChoices[name])).join('')+'</fieldset>':'';
   const narrow=catalog?`<button style="min-height:42px" name="decision" value="fanqie_catalog">${grok?'仅允许维护番茄书单':'只允许番茄书单查询和发布'}</button><small>仅允许查询番茄书单、来源、对标、剧版和储备进度，发布或更新已核实的书目、对标和剧版。此按钮不授予其他权限。</small>`:'';
-  const limits=permissions.every(name=>Object.hasOwn(fanqieChoices,name))
+  const limits=!choices.includes('dl.use')&&permissions.every(name=>Object.hasOwn(fanqieChoices,name))
    ?'实际可用的工具和资料按当前账号权限决定。此次授权不含剧本、下载、生成或扣费。':'';
   // A no-referrer form POST arrives with Origin: null. Send just the origin on this same-site form, never the request URL.
   show(res,200,`<h1>允许这个智能体连接 Muse 吗？</h1><p style="overflow-wrap:anywhere">它自己报的名字：<strong>${agent}</strong></p><p style="overflow-wrap:anywhere">允许后会回到：${where}</p><p style="overflow-wrap:anywhere">允许后它能替你（${escape(current.account.username)}）：</p><ul>${can}</ul>${limits?`<p>${limits}</p>`:''}`
-   +`<form action="/oauth/authorize" method="post" class="agent-consent" style="display:grid;gap:8px"><input type="hidden" name="request" value="${id}">${review}${optional}<button style="min-height:42px" name="decision" value="allow">${allow}</button> <button style="min-height:42px" name="decision" value="deny">拒绝</button>${narrow}</form>`
+   +`<form action="/oauth/authorize" method="post" class="agent-consent" style="display:grid;gap:8px"><input type="hidden" name="request" value="${id}">${review}${downloads}${optional}<button style="min-height:42px" name="decision" value="allow">${allow}</button> <button style="min-height:42px" name="decision" value="deny">拒绝</button>${narrow}</form>`
    +(knowledge?'<small>可随时在管理台「我的电脑」里断开这个智能体。断开后它不能再通过这条连接读取资料，已读内容不会被收回。</small>':'<small>连上以后想断开：在智能体里退出 Muse 这个连接。</small>'),
    {...pageHeaders,'referrer-policy':'strict-origin'});
  }

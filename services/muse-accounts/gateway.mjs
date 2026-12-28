@@ -795,7 +795,7 @@ export function createAccountServer({store,departureKeys,connectors,runtime={},w
    }
    return false;
   };
-  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,offerDownloads:library?.dramaStatus==='enabled',session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   novelControls=library?.novelControls??null;
   if(knowledge)desktopKnowledge.open(knowledge);
   genMcp=mcp;

@@ -344,7 +344,7 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,contribu
    // Check each visible private scope immediately before releasing the HTTP body.
    const checks=new Set(context.discovery?.tools.map(tool=>catalogOf.byName.get(tool.name)?.scope)
     .filter(scope=>scope===KNOWLEDGE_SCOPE||catalogOf.bound.has(scope)));
-   if(permission===DEFAULT_SCOPE||permission===KNOWLEDGE_SCOPE||catalogOf.bound.has(permission))checks.add(permission);
+   if(permission==='dl.use'||permission===DEFAULT_SCOPE||permission===KNOWLEDGE_SCOPE||catalogOf.bound.has(permission))checks.add(permission);
    if(checks.size&&answer.status===200){
     const beforeReply=()=>[...checks].every(authorizedFor)?answer:unauthorized(!!dispatched&&!dispatched.readOnly);
     const ready=beforeReply();

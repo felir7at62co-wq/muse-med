@@ -79,7 +79,7 @@ test('each tool is one POST to the service with the arguments as given and the p
  const cases=[
   ['dl_start',{title:'爱会有天意',episodes:[1,2,3],quality:'720p',pages:2},'/v1/start'],
   ['dl_start',{series_id:'7500000000000000001'},'/v1/start'],
-  ['dl_start',{url:'https://novelquickapp.com/detail?series_id=7500000000000000001'},'/v1/start'],
+  ['dl_start',{url:'https://www.hongguoduanju.com/detail?series_id=7500000000000000001'},'/v1/start'],
   ['dl_job',{job_id:'dj_1'},'/v1/job'],
   ['dl_jobs',{},'/v1/jobs'],
   ['dl_jobs',{state:'partial',limit:50,cursor:1797000000000},'/v1/jobs'],
@@ -101,7 +101,7 @@ test('arguments are checked the way the schema states them, and cannot name a pe
  const refused=[
   ['dl_start',{title:'爱会有天意',account:{id:'bob'}}],['dl_start',{title:'爱会有天意',client:'cloud'}],['dl_start',{title:'爱会有天意',agent:'someone else'}],
   ['dl_links',{job_id:'dj_1',loopback:true}],
-  ['dl_start',{title:'爱'.repeat(201)}],['dl_start',{title:'爱会有天意',quality:'4k'}],['dl_start',{title:'爱会有天意',pages:0}],['dl_start',{title:'爱会有天意',pages:4}],
+  ['dl_start',{title:'爱'.repeat(101)}],['dl_start',{series_id:'7'.repeat(31)}],['dl_start',{title:'爱会有天意',quality:'4k'}],['dl_start',{title:'爱会有天意',pages:0}],['dl_start',{title:'爱会有天意',pages:4}],
   ['dl_start',{title:'爱会有天意',episodes:'1-3'}],['dl_start',{title:'爱会有天意',episodes:[]}],['dl_start',{title:'爱会有天意',episodes:[0]}],['dl_start',{title:'爱会有天意',episodes:[1.5]}],
   ['dl_start',{title:'爱会有天意',episodes:[2,2]}],['dl_start',{title:'爱会有天意',episodes:Array.from({length:2001},(_,index)=>index+1)}],
   ['dl_job',{}],['dl_job',{job_id:7}],['dl_jobs',{state:'finished'}],['dl_jobs',{limit:51}],['dl_jobs',{cursor:'next'}],

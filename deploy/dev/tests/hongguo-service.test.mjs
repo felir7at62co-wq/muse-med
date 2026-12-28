@@ -25,6 +25,9 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
   assert.equal(config.storage.kind, 'local');
   assert.equal(config.gate.maxActive, 1);
   assert.equal(config.jobs.dailyEpisodes, 20);
+  assert.equal(config.jobs.dramaNetwork, false);
+  assert.equal(loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'on'}).jobs.dramaNetwork, true);
+  assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'typo'}), /MUSE_DL_HONGGUO_NETWORK/u);
   assert.equal(env.MUSE_DL_DATA_DIR, '/var/lib/muse-dev-hongguo');
   assert.equal(env.MUSE_DL_PUBLIC_BASE, 'http://127.0.0.1:' + env.MUSE_DL_FILES_PORT);
   assert.ok(template.includes('# MUSE_DL_PUBLIC_BASE=https://dev.muse.aigc-pipeline.cn/hongguo-files'));
@@ -50,6 +53,10 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
 
   assert.ok(route.includes('location ^~ /hongguo-files/f/ {'));
   assert.ok(route.includes('proxy_pass http://127.0.0.1:' + env.MUSE_DL_FILES_PORT + '/f/;'));
+  for (const check of ['if ($ssl_server_name != dev.muse.aigc-pipeline.cn)', 'if ($host != dev.muse.aigc-pipeline.cn)',
+    'if ($request_uri !~ "^/hongguo-files/f/[A-Za-z0-9_-]+[.][A-Za-z0-9_-]{43}$")', 'error_log /dev/null crit;',
+    'proxy_pass_request_headers off;', 'proxy_set_header Range $http_range;', 'proxy_next_upstream off;',
+    'add_header Referrer-Policy "no-referrer" always;']) assert.ok(route.includes(check), check);
   assert.ok(route.includes('access_log off;') && route.includes('proxy_cache off;') && route.includes('limit_except GET { deny all; }'));
 });
 

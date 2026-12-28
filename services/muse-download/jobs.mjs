@@ -64,7 +64,7 @@ const startOfDay = at => { const day = new Date(at); day.setHours(0, 0, 0, 0); r
  * @param {object} options.gate The gate.
  * @param {object} options.storage Episode storage: `put`, `link`.
  * @param {object} options.titles The name resolver.
- * @param {object} options.config `quality`, `batchSize`, `retainMs`, `dailyEpisodes` (0 for no limit), `pauseMs`, `workRoot`,
+ * @param {object} options.config `dramaNetwork` (false blocks new jobs), `quality`, `batchSize`, `retainMs`, `dailyEpisodes` (0 for no limit), `pauseMs`, `workRoot`,
  *   `linkTtlSec`, `maxLinkTtlSec`, `maxEpisodes`, `resumeDelayMs`, `minFreeBytes` (0 for no check), `diskPollMs`, `searchWaitMs`.
  * @param {() => number} [options.now] Clock in milliseconds.
  * @param {(event: string, fields?: object) => void} [options.log] Operator log; it never receives a media address.
@@ -169,8 +169,11 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
     log('refused', {seriesId: fetch.seriesId, stage: refusal.stage, code: refusal.code});
   }
 
-  function failAll(fetch, code, message) {
-    for (const job of openJobs(fetch)) end(job, storedOf(job).length ? 'partial' : 'failed', {code, message});
+  // Preserve actual failures if a later batch reaches a limit. Unattempted episodes remain in links.missing only.
+  const failuresFor = (job, gaveUp) => (job.episodes ?? []).filter(number => gaveUp.has(number)).map(number => gaveUp.get(number));
+
+  function failAll(fetch, code, message, gaveUp) {
+    for (const job of openJobs(fetch)) end(job, storedOf(job).length ? 'partial' : 'failed', {code, message, ...(gaveUp ? {failed: failuresFor(job, gaveUp)} : {})});
   }
 
   async function diskLow() {
@@ -199,7 +202,7 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
         if (!missing.length) break;
         const left = config.dailyEpisodes ? config.dailyEpisodes - store.storedSince(startOfDay(now())) : Infinity;
         if (left <= 0) {
-          failAll(fetch, 'daily_limit', `服务器今天的下载上限（${config.dailyEpisodes} 集）用完了，剩下的明天再要；已下好的集都在。`);
+          failAll(fetch, 'daily_limit', `服务器今天的下载上限（${config.dailyEpisodes} 集）用完了。请先领取已有的集，次日用相同剧号和清晰度再次请求。仍在缓存的集会复用，任务不会自动续下。`, gaveUp);
           return 'finished';
         }
         while ((lowDisk = await diskLow())) await sleep(config.diskPollMs, undefined, {signal});
@@ -260,7 +263,7 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
       log('batch_failed', {seriesId: fetch.seriesId, code: failure.code ?? null, episodes: ranges(named.length ? named.map(entry => entry.episode) : batch)});
     }
     for (const job of openJobs(fetch)) {
-      const failed = (job.episodes ?? []).filter(number => gaveUp.has(number)).map(number => gaveUp.get(number));
+      const failed = failuresFor(job, gaveUp);
       if (failed.length) end(job, 'partial', {failed, code: failed[0].code, message: `第 ${ranges(failed.map(entry => entry.episode))} 集没下成：${failed[0].reason}`});
     }
     closeComplete(fetch);
@@ -327,6 +330,8 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
     async start(request) {
       const account = request?.account;
       if (typeof account?.id !== 'string' || !account.id || account.id.length > 120) return invalid('缺少 account.id（是谁要下载）。');
+      // Isolated deployments still expose status and the owner's past jobs. Refuse before search or dispatch.
+      if (config.dramaNetwork === false) return {ok: false, code: 'drama_offline', reason: '红果下载节点暂未开放联网。本次未提交任务，请勿重复提交。'};
       const quality = request.quality ?? config.quality;
       if (!QUALITIES.includes(quality)) return invalid('quality 只能是 auto、720p 或 1080p。');
       const client = request.client ?? 'mcp';
@@ -420,7 +425,7 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
 
     /** What the service is doing now, for the console page. */
     status() {
-      return {ok: true, engine: engine.revision, gate: gate.status(), halted, low_disk: lowDisk, downloading: downloading(),
+      return {ok: true, engine: engine.revision, drama_network: config.dramaNetwork !== false, gate: gate.status(), halted, low_disk: lowDisk, downloading: downloading(),
         stored: store.storedTotals(), stored_today: store.storedSince(startOfDay(now())), daily_limit: config.dailyEpisodes || null,
         refusals: store.refusals({since: now() - 7 * 86400000, limit: 20})};
     },
