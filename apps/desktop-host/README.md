@@ -147,7 +147,9 @@ The [Feishu migration helper](src/feishu-migration.ts) resolves a previous `acti
 
 ## Session tool discovery
 
-When the development client uses the Muse development gateway, “数据榜” means the Fanqie IP book list. Search for `muse_data_services` to check which book-list, Hongguo, ADX and download tools this conversation can use. The directory reads the current session's registered development connections. It does not sign in, fetch data or start downloads. If the list is unavailable, check that connection and its permissions. The client does not use a production connection or a legacy ranking as a substitute.
+In the development client, “数据榜” means the Fanqie IP book list. Connect the MCP panel to `https://dev.muse.aigc-pipeline.cn/api/muse/mcp` and review the permissions in your browser. The panel checks the resource and its authorization server on the same site. By default it requests the book-list and data reads both advertise. If available, download access requires a separate checkbox.
+
+Search for `muse_data_services` to see this session’s book-list, Hongguo, ADX and download tools. The directory only reads registered development connections. It cannot sign in, query business data or start a download. If a tool is missing, check that connection and its permissions. The client does not substitute a production connection or a legacy ranking.
 
 In that profile, search for “红果下载进度” to find the gateway tools or “本机红果下载进度” to find local tasks. To check availability, use an existing job on the same connection. The Bot receives the series total, the reported public episode count, the number requested and the episodes still on the server alongside the original job data. A request for two episodes can finish while the rest of the series remains unavailable. An unknown count stays unknown. A link does not establish that the file reached this computer. Results from the public website do not establish what OpenHongguo can download.
 

@@ -6,6 +6,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 interface OAuthStartResult {
@@ -76,7 +77,7 @@ afterEach(() => {
 })
 
 /** Isolate files and listeners; external requests never leave this process. */
-async function fixture() {
+async function fixture(url = 'https://oauth-fixture.invalid/mcp') {
   const home = await mkdtemp(join(tmpdir(), 'muse-oauth-lifecycle-'))
   const ctx = new Context()
   let gateway!: GatewayFixture
@@ -91,7 +92,7 @@ async function fixture() {
   const fiber = ctx.plugin((scope) => { gateway = new McpManagerGateway(scope) })
   await fiber
   gateway.readRows = async () => ({ path: '', raw: '', managed: [
-    { name: '@deepseek-ai/dsh-mcp-client', config: { transport: 'streamable-http', serverName: 'fixture', url: 'https://oauth-fixture.invalid/mcp' } },
+    { name: '@deepseek-ai/dsh-mcp-client', config: { transport: 'streamable-http', serverName: 'fixture', url } },
   ], external: [], foreign: { entries: [], raw: '' } })
   gateway.dshHomeOf = () => home
   let headerWrites = 0
@@ -137,6 +138,193 @@ async function fixture() {
     },
   }
 }
+
+const devOrigin = 'https://dev.muse.aigc-pipeline.cn'
+const devResource = devOrigin + '/api/muse/mcp'
+const resourcePath = '/.well-known/oauth-protected-resource/api/muse/mcp'
+const serverPath = '/.well-known/oauth-authorization-server'
+
+/** Route all development requests into the gateway's real OAuth handlers and an in-memory connection store. */
+async function developmentSite(db: DatabaseSync) {
+  const { createAgentOAuth } = await import(new URL('../../../services/muse-accounts/agent-oauth.mjs', import.meta.url).href) as {
+    createAgentOAuth: (options: object) => { handle(req: object, res: object, path: string): Promise<boolean> }
+  }
+  const { createAgentAccessStore } = await import(new URL('../../../services/muse-accounts/agent-access.mjs', import.meta.url).href) as {
+    createAgentAccessStore: (db: DatabaseSync) => object
+  }
+  const account = { id: 'fixture', username: 'fixture', revision: 1, feishuIdentities: [{}] }
+  const oauth = createAgentOAuth({
+    access: createAgentAccessStore(db), accounts: { get: () => account }, publicOrigin: devOrigin,
+    session: () => ({ account, token: 'test-session' }), rate: () => true, originOK: (req: { origin: string }) => req.origin === devOrigin,
+    scopes: ['gen.read', 'fanqie.read', 'data.read', 'dl.use', 'fanqie.reserve', 'fanqie.publish', 'novel.use', 'knowledge.read'],
+    page: (_title: string, html: string) => html, escape: (value: string) => value,
+    form: (req: { body: string }) => new URLSearchParams(req.body),
+    reply(res: { result?: Response }, status: number, body: string, headers: HeadersInit) {
+      res.result = new Response(body, { status, headers })
+    },
+  })
+  const calls: string[] = []
+  const request: typeof fetch = async (input, init = {}) => {
+    const url = new URL(fetchUrl(input), devOrigin)
+    assert.equal(url.origin, devOrigin)
+    calls.push(url.pathname)
+    const body = init.body ?? ''
+    assert.ok(typeof body === 'string')
+    if (url.pathname !== '/oauth/authorize') assert.equal(init.redirect, 'error')
+    if (url.pathname === '/oauth/token') assert.equal(new URLSearchParams(body).get('resource'), devResource)
+    const req = Object.assign([Buffer.from(body)], {
+      method: init.method ?? 'GET', url: url.href, origin: new Headers(init.headers).get('origin'), body,
+    })
+    const res: { result?: Response } = {}
+    if (!await oauth.handle(req, res, url.pathname)) return new Response('', { status: 404 })
+    assert.ok(res.result)
+    return res.result
+  }
+  return { request, calls }
+}
+
+describe('Muse development MCP connection', () => {
+  it.each([resourcePath, serverPath])('asks only for shared read access when %s offers fewer scopes', async (path) => {
+    const f = await fixture(devResource)
+    const db = new DatabaseSync(':memory:')
+    try {
+      const site = await developmentSite(db)
+      globalThis.fetch = async (input, init) => {
+        const response = await site.request(input, init)
+        if (new URL(fetchUrl(input)).pathname !== path) return response
+        const document: unknown = await response.json()
+        assert.ok(document && typeof document === 'object')
+        return Response.json({ ...document, scopes_supported: ['gen.read', 'data.read', 'knowledge.read'] })
+      }
+      const start = await f.gateway.oauthStart({ serverName: 'fixture' })
+      const query = new URL(start.authUrl).searchParams
+      expect(query.get('scope')).toBe('data.read')
+      expect(query.get('resource')).toBe(devResource)
+      expect(site.calls).toEqual([resourcePath, serverPath, '/oauth/register'])
+      expect(f.headerWrites()).toBe(0)
+    } finally { db.close(); await f.close() }
+  })
+
+  it.each(['read', 'download', 'deny'])('starts with the full resource URL and respects consent (%s)', async (choice) => {
+    const f = await fixture(devResource)
+    const db = new DatabaseSync(':memory:')
+    try {
+      const site = await developmentSite(db)
+      globalThis.fetch = site.request
+      const start = await f.gateway.oauthStart({ serverName: 'fixture' })
+      expect(site.calls).toEqual([resourcePath, serverPath, '/oauth/register'])
+      const auth = new URL(start.authUrl)
+      expect(auth.searchParams.get('resource')).toBe(devResource)
+      expect(auth.searchParams.get('scope')).toBe('fanqie.read data.read dl.use')
+      expect(auth.searchParams.get('code_challenge_method')).toBe('S256')
+      const first = await (await site.request(auth)).text()
+      const request = /url=\/oauth\/authorize\?request=([\w-]+)"/u.exec(first)?.[1]
+      assert.ok(request)
+      const consent = await (await site.request('/oauth/authorize?request=' + request)).text()
+      const checkbox = /<input [^>]*value="dl\.use"[^>]*>/u.exec(consent)?.[0]
+      assert.ok(checkbox)
+      expect(checkbox).toContain('type="checkbox"')
+      expect(checkbox).not.toContain('checked')
+      expect(consent).not.toMatch(/fanqie\.(?:reserve|publish)/u)
+      expect(f.headerWrites()).toBe(0)
+      const review = /name="review" value="([\w-]+)"/u.exec(consent)?.[1]
+      assert.ok(review)
+      const fields = new URLSearchParams({ request, review, decision: choice === 'deny' ? 'deny' : 'allow' })
+      if (choice === 'download') fields.set('extra_scope', 'dl.use')
+      const decision = await (await site.request('/oauth/authorize', {
+        method: 'POST', headers: { origin: devOrigin }, body: fields.toString(),
+      })).text()
+      const next = /content="0;url=([^"]+)"/u.exec(decision)?.[1]
+      assert.ok(next)
+      assert.match(start.redirectUri, /^http:\/\/127\.0\.0\.1:\d+\/callback$/u)
+      assert.equal(next.split('?')[0], start.redirectUri)
+      await originalFetch(next, { redirect: 'error' })
+      const result = await f.gateway.oauthPoll({ flowId: start.flowId })
+      if (choice === 'deny') {
+        expect(result).toMatchObject({ status: 'failed' })
+        expect(site.calls).not.toContain('/oauth/token')
+        expect(f.headerWrites()).toBe(0)
+        await expect(readFile(oauthFile(f.home))).rejects.toMatchObject({ code: 'ENOENT' })
+        return
+      }
+      expect(result.status).toBe('done')
+      expect(f.headerWrites()).toBe(1)
+      const scope = choice === 'download' ? 'fanqie.read data.read dl.use' : 'fanqie.read data.read'
+      const saved: unknown = JSON.parse(await readFile(oauthFile(f.home), 'utf8'))
+      expect(saved).toMatchObject({ servers: { fixture: { scope, serverUrl: devResource, tokenEndpoint: devOrigin + '/oauth/token' } } })
+      const again = await f.gateway.oauthStart({ serverName: 'fixture', scope: 'data.read' })
+      const query = new URL(again.authUrl).searchParams
+      expect(query.get('scope')).toBe('data.read')
+      expect(query.get('client_id')).toBe(auth.searchParams.get('client_id'))
+      expect(site.calls.filter(path => path === '/oauth/register')).toHaveLength(1)
+    } finally { db.close(); await f.close() }
+  })
+
+  it.each([
+    [resourcePath, { resource: devOrigin + '/other' }],
+    [resourcePath, { authorization_servers: ['https://other.invalid'] }],
+    [serverPath, { issuer: 'https://other.invalid' }],
+    [serverPath, { registration_endpoint: 'https://other.invalid/register' }],
+    [serverPath, { token_endpoint: 'http://dev.muse.aigc-pipeline.cn/oauth/token' }],
+    [serverPath, { authorization_endpoint: devOrigin + '/other' }],
+    [serverPath, { scopes_supported: ['dl.use', 'fanqie.publish'] }],
+  ] as const)('stops before registration on a mismatched %s document (%j)', async (path, replacement) => {
+    const f = await fixture(devResource + '/')
+    const db = new DatabaseSync(':memory:')
+    try {
+      const site = await developmentSite(db)
+      globalThis.fetch = async (input, init) => {
+        const response = await site.request(input, init)
+        if (new URL(fetchUrl(input)).pathname !== path) return response
+        const document: unknown = await response.json()
+        assert.ok(document && typeof document === 'object')
+        return Response.json({ ...document, ...replacement })
+      }
+      await expect(f.gateway.oauthStart({ serverName: 'fixture' })).rejects.toThrow('Muse 开发站')
+      expect(site.calls).toEqual(path === resourcePath ? [resourcePath] : [resourcePath, serverPath])
+      expect(f.servers).toHaveLength(0)
+      expect(f.headerWrites()).toBe(0)
+    } finally { db.close(); await f.close() }
+  })
+
+  it('does not start a second request when the panel unloads during discovery', async () => {
+    const f = await fixture(devResource)
+    const entered = Promise.withResolvers<AbortSignal>()
+    try {
+      const requests: string[] = []
+      globalThis.fetch = async (input, init) => {
+        const signal = init?.signal
+        assert.ok(signal)
+        requests.push(fetchUrl(input))
+        entered.resolve(signal)
+        return new Promise<Response>((_resolve, reject) => {
+          signal.addEventListener('abort', () => { reject(abortError(signal)) }, { once: true })
+        })
+      }
+      const rejected = expect(f.start()).rejects.toThrow('面板已卸载')
+      const signal = await entered.promise
+      await f.fiber.dispose()
+      await rejected
+      expect(signal.aborted).toBe(true)
+      expect(requests).toEqual([devOrigin + resourcePath])
+      expect(f.servers).toHaveLength(0)
+    } finally { await f.close() }
+  })
+
+  it('keeps unrelated servers on their configured discovery paths', async () => {
+    const url = 'https://oauth-fixture.invalid/api/muse/mcp'
+    const f = await fixture(url)
+    try {
+      const attempted: string[] = []
+      globalThis.fetch = async (input) => {
+        attempted.push(fetchUrl(input))
+        return new Response('', { status: 404 })
+      }
+      await expect(f.start()).rejects.toThrow('OAuth')
+      expect(attempted).toEqual([url + serverPath, url + '/.well-known/openid-configuration'])
+    } finally { await f.close() }
+  })
+})
 
 describe('MCP OAuth recovery', () => {
   it('closes the listener when dynamic registration rejects', async () => {

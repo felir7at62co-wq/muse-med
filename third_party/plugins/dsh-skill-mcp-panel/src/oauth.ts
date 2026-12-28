@@ -8,8 +8,8 @@
  * `Authorization` header 上——本文件负责前半段（拿令牌），落盘与热加载由调用方做。
  *
  * 支持的路径（按 RFC 顺序，能用哪步用哪步）：
- *   1. 发现：`<url>/.well-known/oauth-authorization-server`（失败再退
- *      `/.well-known/openid-configuration`；再失败就用传入的端点兜底）；
+ *   1. 发现：Muse 开发站按资源文档核实同站授权服务；其他地址沿用
+ *      `<url>/.well-known/oauth-authorization-server` 和 OpenID 发现；
  *   2. 注册客户端：有 `registration_endpoint` 就走动态注册（RFC 7591），
  *      否则用调用方提供的 client_id（很多服务器允许公共客户端 + PKCE）；
  *   3. 授权码 + PKCE：把用户送进浏览器，回调落到**本进程监听的 127.0.0.1 端口**上
@@ -26,6 +26,7 @@ import { createServer } from "node:http";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { createHash, randomBytes } from "node:crypto";
+import { z } from "zod";
 import { groupsRoot } from "./groups.js";
 
 /** OAuth 令牌与客户端信息的持久化文件。 */
@@ -83,9 +84,47 @@ export function normalizeServerUrl(url: string): string {
   return value.replace(/\/+$/, "");
 }
 
-/** 依次尝试两个标准发现路径；都失败返回 undefined，调用方取消则拒绝。 */
+const museOrigin = "https://dev.muse.aigc-pipeline.cn";
+const musePath = "/api/muse/mcp";
+const museResource = museOrigin + musePath;
+// Only the verified development resource can set this local marker. A remote JSON field cannot opt in.
+const museDataScopes = Symbol("Muse data scopes");
+
+async function discoverMuseData(fetchImpl: typeof fetch, signal?: AbortSignal) {
+  async function read(path: string): Promise<unknown> {
+    signal?.throwIfAborted();
+    const response = await fetchImpl(museOrigin + path, { headers: { accept: "application/json" }, signal, redirect: "error" });
+    if (!response.ok || response.redirected) throw new Error("无法读取 Muse 开发站授权信息，请核对连接地址和服务状态");
+    const value: unknown = await response.json();
+    signal?.throwIfAborted();
+    return value;
+  }
+  const resource = z.object({
+    resource: z.literal(museResource),
+    authorization_servers: z.tuple([z.literal(museOrigin)]),
+    scopes_supported: z.array(z.string())
+  }).safeParse(await read("/.well-known/oauth-protected-resource" + musePath));
+  if (!resource.success) throw new Error("Muse 开发站资源或授权地址不匹配，已停止登录");
+  const server = z.object({
+    issuer: z.literal(museOrigin),
+    authorization_endpoint: z.literal(museOrigin + "/oauth/authorize"),
+    registration_endpoint: z.literal(museOrigin + "/oauth/register"),
+    token_endpoint: z.literal(museOrigin + "/oauth/token"),
+    scopes_supported: z.array(z.string())
+  }).safeParse(await read("/.well-known/oauth-authorization-server"));
+  if (!server.success) throw new Error("Muse 开发站授权服务信息不匹配，已停止登录");
+  const offered = (name: string) => resource.data.scopes_supported.includes(name) && server.data.scopes_supported.includes(name);
+  const scopes = ["fanqie.read", "data.read"].filter(offered);
+  if (!scopes.length) throw new Error("Muse 开发站未开放书单或数据查询，请核对服务权限");
+  // Muse offers downloads as an unchecked choice only in a mixed request. Never request downloads alone.
+  if (offered("dl.use")) scopes.push("dl.use");
+  return { ...server.data, [museDataScopes]: scopes.join(" ") };
+}
+
+/** 开发站仅使用核实过的同站端点。其他服务器依次尝试两个发现路径，均失败返回 undefined。 */
 export async function discoverMetadata(serverUrl: string, fetchImpl: any = fetch, signal?: AbortSignal): Promise<any | undefined> {
   const base = normalizeServerUrl(serverUrl);
+  if (base === museResource) return discoverMuseData(fetchImpl, signal);
   for (const suffix of ["/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"]) {
     try {
       signal?.throwIfAborted();
@@ -114,6 +153,7 @@ export async function registerClient(metadata: any, redirectUri: string, fetchIm
   if (typeof endpoint !== "string" || endpoint === "") return undefined;
   const response = await fetchImpl(endpoint, {
     signal,
+    redirect: metadata[museDataScopes] ? "error" : "follow",
     method: "POST",
     headers: { "content-type": "application/json", accept: "application/json" },
     body: JSON.stringify({
@@ -141,7 +181,8 @@ export function buildAuthorizationUrl(metadata: any, clientId: string, redirectU
   url.searchParams.set("state", state);
   url.searchParams.set("code_challenge", challenge);
   url.searchParams.set("code_challenge_method", "S256");
-  const effectiveScope = scope ?? (Array.isArray(metadata?.scopes_supported) ? metadata.scopes_supported.join(" ") : undefined);
+  if (metadata[museDataScopes]) url.searchParams.set("resource", museResource);
+  const effectiveScope = scope ?? metadata[museDataScopes] ?? (Array.isArray(metadata?.scopes_supported) ? metadata.scopes_supported.join(" ") : undefined);
   if (typeof effectiveScope === "string" && effectiveScope !== "") url.searchParams.set("scope", effectiveScope);
   return url.toString();
 }
@@ -253,8 +294,10 @@ export async function exchangeCode(metadata: any, clientId: string, code: string
     redirect_uri: redirectUri,
     code_verifier: verifier
   });
+  if (metadata[museDataScopes]) body.set("resource", museResource);
   const response = await fetchImpl(metadata.token_endpoint, {
     signal,
+    redirect: metadata[museDataScopes] ? "error" : "follow",
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: body.toString()
@@ -266,7 +309,9 @@ export async function exchangeCode(metadata: any, clientId: string, code: string
 /** 刷新令牌。 */
 export async function refreshTokens(metadata: any, clientId: string, refreshToken: string, fetchImpl: any = fetch): Promise<any> {
   const body = new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken, client_id: clientId });
+  if (metadata[museDataScopes]) body.set("resource", museResource);
   const response = await fetchImpl(metadata.token_endpoint, {
+    redirect: metadata[museDataScopes] ? "error" : "follow",
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded", accept: "application/json" },
     body: body.toString()
