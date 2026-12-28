@@ -22,6 +22,7 @@ import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { shutdownDesktopHost } from './shutdown.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
+import { registerOfficialWorkspace } from './official-workspace.ts'
 import { installMuseConsoleSessionPublisher } from './muse-console-session.ts'
 import { attentionSoundForEvent } from './attention-sound.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
@@ -227,6 +228,7 @@ async function main(): Promise<void> {
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
+  registerOfficialWorkspace(ctx)
   installMuseConsoleSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'muse-console-session', session })
   })

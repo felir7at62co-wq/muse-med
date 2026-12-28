@@ -93,7 +93,7 @@ function cliPolicy(
     delete account.jubianConsoleTokenRef
     patches.push({ id: 'muse-account', inject: ['tools', 'llm', 'sessions', 'sessionProjections', 'agentDefaultModel'],
       config: { ...account, accountHome, runtimeHome, remoteAccess: false, refreshOnDemand: true,
-        generationTools: false, videoGeneration: false, failureTrace: false,
+        generationTools: false, videoGeneration: false, generationHistory: 'off', failureTrace: false,
         modelRetryPolicy: { mode: 'normal', maxRetries: 0 } } })
   }
   if (mode === 'replay') patches.push({ id: 'agent-default-model', config: { provider: 'muse-replay', model: 'local' } })

@@ -131,6 +131,11 @@ export function archiveDesktopUi(source: Profile, home: PatchOptions[], modules:
 export function desktopProductPatches(): PatchOptions[] {
   return loadOverlayPatches('muse-med', DESKTOP_PATCH)
     .filter(patch => patch.id !== 'dsh-visualize' && patch.id !== 'dsh-visualize-bridge')
+    .map(patch => patch.insert === undefined ? patch : { ...patch, insert: patch.insert.map((entry) => {
+      if (entry.id !== 'muse-account') return entry
+      const config = z.record(z.string(), z.unknown()).parse(entry.config)
+      return config['generationHistory'] === 'account' ? { ...entry, config: { ...config, generationHistory: 'workspace' } } : entry
+    }) })
 }
 
 /**

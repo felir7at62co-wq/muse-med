@@ -516,7 +516,7 @@ async function apply(client: JubianClient, ledger: JubianLedger, args: MethodArg
   const verified = items.every(item => item.verified_readback === true)
   return { status: !verified ? 'partial' : items.some(item => item.status === 'needs_reselect') ? 'needs_reselect' : 'applied',
     replayed: false, paid_requests: 0, items, subject_marker_review: live.review,
-    next: '卡片原地保存，不生成。用户没说生成、重生、重跑或提交时，到此把改动告诉用户并停下，等用户说提交。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。'
+    next: '卡片原地保存，不生成。只要求修改、要求先检查或叫停时，回读后报告并停下。整集或整剧制作按原范围继续核对，提交前另核本次付费授权和总费用。needs_reselect 表示保留的素材与新提示词标记不匹配，先 select_assets 再 prepare_video。unknown 先 get 对账，保留原 key。'
       + live.review.next }
 }
 

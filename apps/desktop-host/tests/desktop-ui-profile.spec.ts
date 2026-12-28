@@ -42,10 +42,20 @@ it('keeps the native shell, conversation, video data and account while retiring 
   const source = fixture(previous.map(id => ({ id, disabled: false })), bundled)
   const { rows } = check(source, [], read('apps/desktop-host/config/desktop.cordis.patch.yml'))
   for (const id of previous) expect(rows.find(row => row.id === id), id).toMatchObject({ disabled: true })
-  for (const id of ['ui-settings-general', 'ui-conversation', 'ui-workspace', 'session-video', 'muse-account', 'ui-muse-account', 'ui-muse-data']) {
+  for (const id of ['ui-settings-general', 'ui-conversation', 'ui-workspace', 'session-video', 'tool-jubian', 'muse-account', 'ui-muse-account', 'ui-muse-data']) {
     expect(rows.some(row => row.id === id && row.disabled !== true), id).toBe(true)
   }
-  expect(rows.find(row => row.id === 'muse-account')?.config).toMatchObject({ videoGeneration: true, generationTools: true })
+  const jubian: unknown = rows.find(row => row.id === 'tool-jubian')?.config
+  expect(jubian).toEqual({
+    officialMcp: true, workspaceSecrets: false, videoRecoverySettings: true,
+    promptRiskReview: {
+      terms: ['国旗', '国徽', '党旗', '党徽', '军旗', '军徽', '政治标语', '领袖画像', '共产主义红色象征', '露骨色情', '血腥伤害', '极端主义标识'],
+      contextChars: 24, maxMatches: 100,
+    },
+  })
+  const account: unknown = rows.find(row => row.id === 'muse-account')?.config
+  expect(account).toMatchObject({ generationTools: false, videoGeneration: false, generationHistory: 'account', connectors: true })
+  expect(account).not.toHaveProperty('jubianConsoleTokenRef')
 })
 
 it('blocks old Skill market aliases without disabling local Skill releases or unrelated plugins', () => {

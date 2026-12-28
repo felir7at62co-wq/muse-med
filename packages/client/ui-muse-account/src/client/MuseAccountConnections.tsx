@@ -47,8 +47,10 @@ function ConnectionsList({ value, t, openInBrowser }: Pick<Props, 't' | 'openInB
     return <p className={css.status} role="status">{t(value === 'loading' ? 'connectionsLoading' : 'connectionsFailed')}</p>
   }
   if ('connectors' in value) {
-    if (value.connectors.length === 0) return <p className={css.status} role="status">{t('connectorsEmpty')}</p>
-    return <ul className={css.connectionList}>{value.connectors.map((connector) => {
+    // The console's old direct login cannot describe this device's official MCP key.
+    const connectors = value.connectors.filter(connector => connector.id !== 'jubian')
+    if (connectors.length === 0) return <p className={css.status} role="status">{t('connectorsEmpty')}</p>
+    return <ul className={css.connectionList}>{connectors.map((connector) => {
       const name = t(connectorNames[connector.id])
       return <li key={connector.id}>
         <span className={css.connectionName}>{name}</span>

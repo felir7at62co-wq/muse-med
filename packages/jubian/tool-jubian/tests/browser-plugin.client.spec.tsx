@@ -39,14 +39,9 @@ const REMOTE: TypertRemoteContribution = { package: '@deepseek-ai/dsh-tool-jubia
 /**
  * One live client root with the real slot registry, locale runtime, and a
  * Remote service standing in for the Gateway.
- * @param face - the namespace methods the injected face calls.
  * @returns the booted bench plus its mount bookkeeping.
  */
-async function bench(face: {
-  describe?: () => Promise<unknown>
-  set?: (value: string) => Promise<unknown>
-  unset?: () => Promise<unknown>
-} = {}) {
+async function bench() {
   const ctx = new Context()
   await ctx.plugin(SlotRegistry).await()
   const locale = new LocaleRuntime(ctx)
@@ -63,9 +58,7 @@ async function bench(face: {
     },
   })
   ctx.provide('remote.jubianToken', {
-    describe: face.describe ?? (async () => ({ ok: true, value: { configured: false, writable: true } })),
-    set: face.set ?? (async () => ({ ok: true, value: { configured: true, source: 'file', writable: true } })),
-    unset: face.unset ?? (async () => ({ ok: true, value: { configured: false, writable: true } })),
+    officialStatus: async () => ({ ok: true, value: { state: 'signed-out' } }),
   })
   return { ctx, slots: ctx.get('slots') as SlotRegistry, locale, mount, disposeMount }
 }
@@ -112,50 +105,16 @@ describe('tool-jubian browser plugin', () => {
     await b.ctx.fiber.dispose()
   })
 
-  it('hands its component the namespace methods, unwrapped into value outcomes', async () => {
-    const b = await bench({
-      describe: async () => ({ ok: true, value: { configured: true, source: 'user-env', writable: true } }),
-      set: async () => ({ ok: true, value: { configured: true, source: 'file', writable: false } }),
-      unset: async () => ({ ok: false, error: { code: 'credential/rejected', message: 'shadowed' } }),
-    })
-    declare(b.slots)
-    await mountJubianTokenSettings(b.ctx, REMOTE, 1000)
-
-    const injected = injectedOf(b.slots)
-    await expect(injected.describe()).resolves.toEqual({
-      ok: true,
-      status: { configured: true, source: 'user-env', writable: true },
-    })
-    await expect(injected.set('a-token')).resolves.toEqual({
-      ok: true,
-      status: { configured: true, source: 'file', writable: false },
-    })
-    await expect(injected.unset()).resolves.toEqual({
-      ok: false,
-      code: 'credential/rejected',
-      message: 'shadowed',
-    })
-    await b.ctx.fiber.dispose()
-  })
-
-  it('reads the console copy through muse-account\'s Remote only while it is mounted and answering', async () => {
+  it('exposes only official credential actions even when a previous host publishes the console service', async () => {
     const b = await bench()
     declare(b.slots)
+    const jubianConsoleSave = vi.fn()
+    b.ctx.provide('remote.museAccount', { jubianConsoleSave })
     await mountJubianTokenSettings(b.ctx, REMOTE, 1000)
     const injected = injectedOf(b.slots)
-    await expect(injected.consoleSave()).resolves.toBeUndefined()
-
-    const jubianConsoleSave = vi.fn(async (): Promise<unknown> => ({ ok: true, value: { state: 'saved', connector: 'ready' } }))
-    const withdraw = b.ctx.provide('remote.museAccount', { jubianConsoleSave })
-    await vi.waitFor(async () => { await expect(injected.consoleSave()).resolves.toEqual({ state: 'saved', connector: 'ready' }) })
-    jubianConsoleSave.mockResolvedValueOnce({ ok: false, error: { code: 'muse-connector/unavailable', message: '' } })
-    await expect(injected.consoleSave()).resolves.toBeUndefined()
-
-    withdraw()
-    await vi.waitFor(async () => { await expect(injected.consoleSave()).resolves.toBeUndefined() })
-    const calls = jubianConsoleSave.mock.calls.length
-    await injected.consoleSave()
-    expect(jubianConsoleSave).toHaveBeenCalledTimes(calls)
+    await expect(injected.officialStatus()).resolves.toEqual({ state: 'signed-out' })
+    for (const key of ['describe', 'set', 'unset', 'consoleSave']) expect(injected).not.toHaveProperty(key)
+    expect(jubianConsoleSave).not.toHaveBeenCalled()
     await b.ctx.fiber.dispose()
   })
 
@@ -205,7 +164,7 @@ describe('recovery registration ownership', () => {
     b.ctx.provide('connection', { generation })
     const api = recoveryClient()
     let withdraw = b.ctx.provide('remote.jubianVideoRecovery', api)
-    const unsubscribe = vi.spyOn(generation, 'subscribe')
+    const subscribe = vi.spyOn(generation, 'subscribe')
     const dispose = await mountJubianTokenSettings(b.ctx, REMOTE, 1000)
     const face = injectedOf(b.slots)
     expect(face.hooks.recoveryState.getSnapshot().connected).toBe(false)
@@ -232,9 +191,13 @@ describe('recovery registration ownership', () => {
     expect(face.hooks.recoveryState.getSnapshot().status?.projectDir).toBe('/project')
     await dispose()
     const state = face.hooks.recoveryState.getSnapshot()
+    const retired = face.hooks.credentialSession.getSnapshot()
+    expect(retired.connected).toBe(false)
     generation.set({ id: 3, host: { home: '/retired' } })
     expect(face.hooks.recoveryState.getSnapshot()).toBe(state)
-    expect(unsubscribe).toHaveBeenCalledTimes(2)
+    expect(face.hooks.credentialSession.getSnapshot()).toBe(retired)
+    // One credential subscription and two consecutive recovery providers.
+    expect(subscribe).toHaveBeenCalledTimes(3)
     expect(b.slots.entries('settings.section')).toHaveLength(0)
     expect(b.slots.entries('shell.overlay')).toHaveLength(0)
     withdraw()

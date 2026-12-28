@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { remoteMethods } from '@deepseek-ai/dsh-typert-protocol'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
-import { MuseGatewayError } from '../src/gateway.ts'
+import { createMuseAccountGateway, MuseGatewayError } from '../src/gateway.ts'
 import { MuseAccountController, MuseAccountInputError } from '../src/account.ts'
 import { MuseFeedbackError } from '../src/feedback.ts'
 import { MuseAdminError } from '../src/admin-console.ts'
@@ -745,6 +745,27 @@ it('keeps voice coordination Host-only and explicitly reports a missing provider
   expect(calls).toEqual(['private-provider'])
 })
 
+it('verifies the login owner through a single identity request without Remote exposure, model or device refresh', async () => {
+  const context = new Context(), home = await mkdtemp(join(tmpdir(), 'muse-verified-login-'))
+  contexts.push(context); homes.push(home)
+  const baseUrl = 'http://127.0.0.1:4590', sessionFile = join(home, 'session.json')
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json({ username: 'writer', accountId: '0123456789abcdef' }))
+  const controller = new MuseAccountController({ baseUrl, sessionFile, gateway: createMuseAccountGateway(baseUrl, 5_000, fetcher) })
+  const refresh = vi.fn(async () => {})
+  await context.plugin(MuseAccountService, { controller, loginIdentity: () => controller.loginIdentity(),
+    models: { refresh }, remote: { refresh, pause: async () => {} } })
+  const service = context.museAccount
+  expect(remoteMethods(service).map(row => row.method)).not.toContain('verifiedLoginOwner')
+  expect(await service.verifiedLoginOwner()).toBeUndefined()
+  expect(fetcher).not.toHaveBeenCalled()
+  await writeMuseSession(sessionFile, { baseUrl, username: 'writer', cookie: '__Host-muse-dev=synthetic' })
+  expect(await service.verifiedLoginOwner()).toEqual({
+    id: '0123456789abcdef', username: 'writer', origin: baseUrl, login: await service.loginIdentity(),
+  })
+  expect(fetcher.mock.calls.map(([url]) => url instanceof Request ? url.url : String(url))).toEqual([baseUrl + '/api/muse.account'])
+  expect(refresh).not.toHaveBeenCalled()
+})
+
 it('reads the saved login identity only where the product supplies one', async () => {
   const status = async (): Promise<MuseAccountStatus> => ({ state: 'signed-out' })
   const controller = { status, logout: status, login: async () => { throw Error('Unused login') }, details: async () => { throw Error('Unused details') },
@@ -758,6 +779,7 @@ it('reads the saved login identity only where the product supplies one', async (
   contexts.push(none)
   await none.plugin(MuseAccountService, { controller })
   await expect(none.museAccount.loginIdentity()).rejects.toMatchObject({ code: 'gateway-unavailable' })
+  await expect(context.museAccount.verifiedLoginOwner()).rejects.toMatchObject({ code: 'gateway-unavailable' })
 })
 
 it('reads generations through the clients it was given, and says what failed as fixed codes with the server\'s sentence', async () => {

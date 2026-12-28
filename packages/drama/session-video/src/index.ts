@@ -2,6 +2,8 @@
 import { Service, type Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { createHash } from 'node:crypto'
+import { lstat } from 'node:fs/promises'
+import { join } from 'node:path'
 import { z } from 'zod'
 import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { HarnessError } from '@deepseek-ai/dsh-error'
@@ -19,6 +21,7 @@ import type {} from '@deepseek-ai/dsh-client-connection'
 import { currentSessionMessageProjections } from '@deepseek-ai/dsh-session-format-catalog/message-projections'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { command, facts, shotRanges } from './media.ts'
+import { matchesOfficialVideo, officialProductionSchema } from './official.ts'
 import { digest, foldVideoSources, publicJubianVideo, record, sourceStateSchema, type VideoCandidate, type VideoSourceState } from './sources.ts'
 import { productionSchema, videoBindingSchema } from './production.ts'
 import { SessionVideoError } from './errors.ts'
@@ -123,6 +126,7 @@ export default class SessionVideo extends TypertRemoteService {
   private readonly streams = new Set<AbortController>()
   private readonly analyses = new Map<string, { value: SessionVideoAnalysis; fileVersion: FsVersion }>()
   private readonly downloads = new Map<string, { version: string; attachment: FileAttachmentRef }>()
+  private readonly verifiedFiles = new Map<string, FsVersion>()
   private detecting = 0
 
   /**
@@ -140,14 +144,16 @@ export default class SessionVideo extends TypertRemoteService {
       await Promise.allSettled([...this.operations, ...this.reads])
       this.analyses.clear()
       this.downloads.clear()
+      this.verifiedFiles.clear()
     }, 'sessionVideo: cancel and drain operations')
   }
 
   protected async [Service.init](): Promise<void> {
     // Changes to recognized sources or fold limits require incompatible checkpoints to replay.
-    const stateVersion = Number.parseInt(digest(JSON.stringify([5, this.config.maxSources, this.config.maxResultBytes])).slice(0, 12), 16)
+    const stateVersion = Number.parseInt(digest(JSON.stringify([7, this.config.maxSources, this.config.maxResultBytes])).slice(0, 12), 16)
     this.sources = await this.ctx.sessionProjections.register({ key: 'sessionVideoSources', stateVersion,
-      stateSchema: sourceStateSchema, init: () => ({ sources: [], calls: [], complete: true, issues: [] }),
+      stateSchema: sourceStateSchema,
+      init: (_header, inheritedEventCount) => ({ sources: [], calls: [], complete: true, issues: [], inheritedEventCount }),
       apply: (state, event) => foldVideoSources(state, event, this.config) })
     this.installTools()
   }
@@ -200,6 +206,12 @@ export default class SessionVideo extends TypertRemoteService {
           if (args.method === 'list') return JSON.stringify(await this.list(session.id, signal))
           if (args.source_id === undefined || args.source_version === undefined) throw new ToolArgsError(['source_id and source_version are required; call muse_video list'])
           const candidate = this.candidate(session, brandString<SessionVideoSourceId>(args.source_id))
+          if (candidate.official && args.method === 'bind'
+            && (!args.production || !officialProductionSchema.safeParse(raw.production).success
+              || !matchesOfficialVideo(candidate.official, args.production))) {
+            throw new ToolArgsError(['Keep the historical official scriptId, storyboardId and taskId. '
+              + 'Respect the recorded episodeId and supply subtaskId only for an exact, safe integer match.'])
+          }
           const resolved = await this.resolve(session, candidate, signal)
           if (resolved.source.version !== args.source_version || resolved.target === null || resolved.fileVersion === null) {
             throw new SessionVideoError('Video changed or is unavailable; call muse_video list again', 'SESSION_VIDEO_SOURCE_UNAVAILABLE')
@@ -411,10 +423,40 @@ export default class SessionVideo extends TypertRemoteService {
     return found
   }
 
+  /** Hash each local file version once per Session source. The file provider supplies bytes and enforces read policy. */
+  private async verifyOfficialFile(id: SessionVideoSourceId, receipt: NonNullable<VideoCandidate['official']>,
+    target: FsTarget, version: FsVersion, signal: AbortSignal): Promise<boolean> {
+    const fs = this.ctx.fs
+    // The local-only recovery writer publishes a single link. The provider's file stat omits the link count.
+    const path = fs.processPath(target)
+    if (fs.processPathFromHostPath(path) !== path) return false
+    const entry = await lstat(path)
+    if (!entry.isFile() || entry.nlink !== 1 || entry.size !== receipt.bytes) return false
+    const key = id + ':' + receipt.sha256
+    if (this.verifiedFiles.get(key) !== version) {
+      const hash = createHash('sha256')
+      for (let offset = 0; offset < receipt.bytes;) {
+        signal.throwIfAborted()
+        const length = Math.min(receipt.bytes - offset, this.config.playbackChunkBytes)
+        const bytes = await fs.readByteRange(target, { offset, length }, signal)
+        if (bytes.length !== length) return false
+        hash.update(bytes)
+        offset += length
+      }
+      if ('sha256:' + hash.digest('hex') !== receipt.sha256) return false
+    }
+    // A directory can become a link to the same inode without changing the file version.
+    if (fs.processPath(await fs.resolve(path, { signal })) !== path || (await fs.stat(target, signal))?.version !== version) return false
+    this.verifiedFiles.set(key, version)
+    trimCache(this.verifiedFiles, this.config.maxCachedAnalyses)
+    return true
+  }
+
   private async resolve(session: Session, candidate: VideoCandidate, signal: AbortSignal): Promise<ResolvedSource> {
     const id = brandString<SessionVideoSourceId>(digest(`${session.id}:${candidate.key}`))
     const state = this.sources.stateOf(session)
-    const production = state.productionBySource?.[candidate.key]
+    const { official } = candidate
+    const production = official ? undefined : state.productionBySource?.[candidate.key]
     let source: SessionVideoSource = { id, label: candidate.label, origin: candidate.origin, path: candidate.path,
       eventSeq: candidate.eventSeq, presentedIndex: candidate.presentedIndex, callId: candidate.callId, remoteUrl: candidate.remoteUrl,
       status: 'missing', version: null, playbackUrl: null, issue: null, ...(production === undefined ? {} : { production }) }
@@ -438,17 +480,35 @@ export default class SessionVideo extends TypertRemoteService {
       if (path === null) return { source, target: null, fileVersion: null }
     }
     if (path === null) return { source: { ...source, issue: 'Stored video is unavailable in this filesystem' }, target: null, fileVersion: null }
+    const unsupported = (issue: string): ResolvedSource =>
+      ({ source: { ...source, status: 'unsupported', issue }, target: null, fileVersion: null })
     try {
-      const target = await this.ctx.fs.resolve(path, { cwd: session.header.cwd ?? this.ctx.sandboxPolicy.workspaceRoot, signal })
+      const cwd = official ? this.ctx.sandboxPolicy.resolve({ session }).workspaceRoot
+        : session.header.cwd ?? this.ctx.sandboxPolicy.workspaceRoot
+      if (official && (/^[/\\]{2}/u.test(cwd) || this.ctx.fs.processPathFromHostPath(cwd) !== cwd)) {
+        return unsupported('Historical video requires its local workspace')
+      }
+      const target = await this.ctx.fs.resolve(path, { cwd, signal })
+      if (official && this.ctx.fs.processPath(target) !== join(cwd, official.path)) {
+        return unsupported('Historical video path is linked or remapped')
+      }
       const info = await this.ctx.fs.stat(target, signal)
       if (info?.type !== 'file') {
         if (downloadedIdentity !== null) return { source, target: null, fileVersion: null }
         return { source: { ...source, status: 'missing', issue: 'Recorded video file is missing' }, target: null, fileVersion: null }
       }
-      if (info.size === undefined || info.size > this.config.maxSourceBytes) return { source: { ...source, status: 'unsupported', issue: 'Recorded video exceeds the configured byte limit' }, target: null, fileVersion: null }
+      if (info.size === undefined || info.size > this.config.maxSourceBytes) return unsupported('Recorded video exceeds the configured byte limit')
+      if (official) {
+        if (info.size !== official.bytes || !await this.verifyOfficialFile(id, official, target, info.version, signal)) {
+          return unsupported('Local video does not match the historical download')
+        }
+        downloadedIdentity = 'jubian-official-history:' + official.sha256
+      }
       const version = downloadedIdentity === null ? info.version : `${downloadedIdentity}:${info.version}`
       const binding = state.bindings?.[candidate.key]
-      if (binding?.sourceVersion === version) source = { ...source, production: binding.production }
+      if (binding?.sourceVersion === version && (!official || matchesOfficialVideo(official, binding.production))) {
+        source = { ...source, production: binding.production }
+      }
       const query = new URLSearchParams({ sessionId: session.id, sourceId: id, version })
       return { source: { ...source, path: target.displayPath, status: 'local', version, playbackUrl: `api/session-video?${query}`, issue: null }, target, fileVersion: info.version }
     } catch (error) {

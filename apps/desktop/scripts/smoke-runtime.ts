@@ -286,14 +286,14 @@ export function apply(ctx) {
   let failed = false, failure
   try {
   if (typeof ctx.museAccount.feedback !== 'function') throw new Error('desktop runtime: Muse inbox feedback method is missing')
-  const ids = ['short-drama', 'main-session', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation']
+  const ids = ['short-drama', 'short-drama-v2', 'main-session', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation']
   const reviewerId = 'muse-manuscript-continuity-reviewer'
   const roster = [...ids, reviewerId]
   const presets = await ctx.agentPresets.list()
   if (presets.length !== roster.length || roster.some(id => !presets.some(preset => preset.id === id))) {
     throw new Error('desktop runtime: product preset roster differs; expected ' + roster.join(', ') + '; found ' + presets.map(preset => preset.id).join(', '))
   }
-  if (ctx.agentPresets.defaultId !== 'short-drama') throw new Error('desktop runtime: product default preset changed')
+  if (ctx.agentPresets.defaultId !== 'short-drama-v2') throw new Error('desktop runtime: product default preset changed')
   if ((await ctx.agentPresets.resolve('editing')).id !== 'short-drama') {
     throw new Error('desktop runtime: retired editing preset must resolve to short-drama')
   }
@@ -328,7 +328,11 @@ export function apply(ctx) {
     index = handleIndex
     phase = 'tools'
     checkpoint('before-tools', id, index, phase)
-    const names = new Set(ctx.tools.schemas(handle.agent).map(tool => tool.name))
+    const authorized = ctx.tools.schemas(handle.agent)
+    const names = new Set(authorized.map(tool => tool.name))
+    for (const name of names) if (name.startsWith('jubian_') && name !== 'jubian_official') {
+      throw new Error('desktop runtime: legacy Jubian tool remains active: ' + name + ' in ' + id)
+    }
     checkpoint('after-tools', id, index, phase)
     if (id === 'main-session') {
       // The session coordinator is archived: this preset only reopens existing Main Sessions.
@@ -346,14 +350,14 @@ export function apply(ctx) {
       throw new Error('desktop runtime: retired built-in account MCP remains active: ' + name + ' in ' + id)
     }
     const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
-    const required = id === 'short-drama' ? ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
-      'jubian_media', 'jubian_watch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill', 'ask_user_question', 'todo_write', 'todo_update',
-      'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
+    const shortDrama = id === 'short-drama' || id === 'short-drama-v2'
+    const required = shortDrama ? ['jubian_official', 'generation_job', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill', 'ask_user_question', 'todo_write', 'todo_update',
+      'drama_shot', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
       process.platform === 'win32' ? 'pwsh' : 'bash']
       : id === 'minimal' ? [shell]
         : id === 'creation' ? ['read', 'skill', shell, 'present', 'video_contact_sheet', 'video_ocr',
-          'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
-          'jubian_find', 'jubian_claim', 'jubian_snatch', 'source_snapshot', 'source_report', 'work_mapping']
+          'drama_shot', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft',
+          'source_snapshot', 'source_report', 'work_mapping']
         : id === 'bot-coordinator' ? ['read', 'write', 'edit', 'glob', 'grep', 'skill', shell, 'present',
           'web_search', 'web_fetch', 'ask_user_question', 'todo_write', 'todo_update', 'subagent',
           'tool_search', 'tool_context']
@@ -377,22 +381,38 @@ export function apply(ctx) {
       const local = [...names].filter(name => !inherited.has(name))
       if (local.length !== 1 || local[0] !== shell) throw new Error('desktop runtime: minimal must add only its persistent shell; found ' + local.join(', '))
     }
-    if (id === 'short-drama') {
+    if (shortDrama) {
       if (!ctx.agentTeams.isEnabled(handle.agent)) throw new Error('desktop runtime: new short-drama Session must enable official Team tasks')
       const assembly = modelInput
       const persona = assembly.sections.find(section => section.name === 'deployment:persona-prefix')?.text
-      if (!persona?.startsWith(editingModelInput.personaPrefix)) {
-        throw new Error('desktop runtime: unified creative persona changed')
+      if (id === 'short-drama') {
+        if (!persona?.startsWith(editingModelInput.personaPrefix)) {
+          throw new Error('desktop runtime: unified creative persona changed')
+        }
+        const delivery = assembly.sections.find(section => section.name === 'editing:delivery')?.text
+        if (!delivery?.includes('默认使用 Word（.docx）') || !delivery.includes('screenplay_export_docx')) {
+          throw new Error('desktop runtime: editing Word delivery guidance is missing')
+        }
       }
-      const delivery = assembly.sections.find(section => section.name === 'editing:delivery')?.text
-      if (!delivery?.includes('默认使用 Word（.docx）') || !delivery.includes('screenplay_export_docx')) {
-        throw new Error('desktop runtime: editing Word delivery guidance is missing')
+      // Read the registered schema, then load and release it through actual discovery without executing the tool.
+      const official = authorized.find(tool => tool.name === 'jubian_official')
+      const methods = official.parameters?.properties?.method?.enum
+      if (!Array.isArray(methods) || methods.includes('retry_task')
+        || ['get_balance', 'list_storyboards', 'prepare', 'submit', 'query_task',
+          'discover_episode', 'inspect_episode', 'recover_video'].some(method => !methods.includes(method))) {
+        throw new Error('desktop runtime: official Jubian operations differ in ' + id)
       }
-      const deferredTools = Object.keys(editingModelInput.tools)
-      const authorized = ctx.tools.schemas(handle.agent)
+      const history = authorized.find(tool => tool.name === 'generation_job').parameters?.properties
+      const source = history?.source?.enum
+      const actions = history?.action?.enum
+      if (!Array.isArray(source) || source.length !== 1 || source[0] !== 'muse-history'
+        || !Array.isArray(actions) || actions.length !== 3 || ['list', 'get', 'save'].some(action => !actions.includes(action))) {
+        throw new Error('desktop runtime: Muse job history must be read-only in ' + id)
+      }
+      const deferredTools = [...Object.keys(editingModelInput.tools), 'jubian_official']
       for (const [name, description] of Object.entries(editingModelInput.tools)) {
         const tool = authorized.find(tool => tool.name === name)
-        if (!tool) throw new Error('desktop runtime: missing product tool ' + name + ' in short-drama')
+        if (!tool) throw new Error('desktop runtime: missing product tool ' + name + ' in ' + id)
         if (tool.description !== description) {
           throw new Error('desktop runtime: editing authorized tool description changed: ' + name)
         }
@@ -430,6 +450,10 @@ export function apply(ctx) {
         if (loaded.tools.find(tool => tool.name === name)?.description !== description) {
           throw new Error('desktop runtime: editing model tool description changed after loading: ' + name)
         }
+      }
+      const loadedJubian = loaded.tools.find(tool => tool.name === 'jubian_official')
+      if (!loadedJubian || loadedJubian.description !== official.description) {
+        throw new Error('desktop runtime: official Jubian tool did not load in ' + id)
       }
       await manage('release')
       phase = 'assemble-released'
@@ -541,11 +565,11 @@ export function apply(ctx) {
     if (existsSync(join(bundled, 'xiaohongshu-reference')) || skills.some(skill => skill.name === 'xiaohongshu-reference')) {
       throw new Error('desktop runtime: XHS must not ship in the product directory or skill registry')
     }
-    const requiredSkills = ['tweet-drama-core', 'tweet-drama-script-convert',
-      'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-      'tweet-drama-shot-asset-match', 'jubian-snatch',
-      'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-      'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+    const archived = skills.find(skill => skill.source === 'bundled'
+      && ['jubian-project-upload', 'jubian-snatch'].includes(skill.name))
+    if (archived) throw new Error('desktop runtime: legacy Jubian skill remains active: ' + archived.name)
+    const requiredSkills = ['tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
+      'protagonist-asset-sheet', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
     for (const name of requiredSkills) {
       if (id === 'creation' && !creationSkillNames.has(name)) continue
       const skill = skills.find(value => value.name === name)

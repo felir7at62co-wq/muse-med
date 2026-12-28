@@ -10,8 +10,9 @@ export interface ProjectBudget {
    * without one. `unconfigured`: no saved ceiling and paid calls are refused until one is saved.
    */
   source: 'project' | 'uncapped' | 'unconfigured'
-  /** Accepted spend: each request at its tasks' `real_cost` once read, otherwise at its quote or estimate. */
+  /** Direct orders settle only at actual charges. Older unbound records may include accepted estimates. */
   settled_cents: number
+  /** Includes accepted direct orders awaiting complete task charges. */
   reserved_cents: number
   remaining_cents: number | null
   revision: string

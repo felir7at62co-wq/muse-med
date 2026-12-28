@@ -146,9 +146,9 @@ it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one dra
         remoteAccess: { __jsExpr: "process.env.MUSE_DESKTOP_DEVELOPMENT !== '1' || process.env.MUSE_DEV_REMOTE_ACCESS === '1'" },
         browserLoginViaWebsite: { __jsExpr: "process.env.DSH_MUSE_DEVELOPMENT_CLIENT === '1'" },
         webSearch: true, feedbackTools: true, consoleTools: true, mediaTools: true, douyinDownloadTool: true,
-        dataStation: true, generationTools: true, videoGeneration: true, connectors: true, knowledgeTool: true,
-        knowledgeSkills: { __jsExpr: "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '0' ? undefined : { desktopMcp: true }" },
-        jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN',
+        dataStation: true, generationTools: false, videoGeneration: false, generationHistory: cloud ? 'account' : 'workspace',
+        connectors: true, knowledgeTool: true,
+        knowledgeSkills: { __jsExpr: "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '0' ? undefined : { desktopMcp: true, preferredMethods: ['muse-asset-design', 'muse-video-production', 'muse-episode-delivery', 'protagonist-asset-sheet'] }" },
         maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],
         textOnlyModels: [{ providerId: 'jubian', modelId: 'deepseek-v4.1-flash-abliterated' }],
         failureTrace: { calls: 20, summaryCalls: 5, maxFiles: 20, maxAgeDays: 14 },
@@ -183,13 +183,11 @@ it.each(['desktop', 'cloud-bot'] as const)('retains shared resources and one dra
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-tool-jubian')).toEqual([
       { id: 'tool-jubian', name: '@deepseek-ai/dsh-tool-jubian', config: {
-        imagePlatformId: 'KU_AI', imageAllowedStandardIds: [76, 66, 86],
+        officialMcp: true, workspaceSecrets: false, videoRecoverySettings: true,
         promptRiskReview: {
           terms: ['国旗', '国徽', '党旗', '党徽', '军旗', '军徽', '政治标语', '领袖画像', '共产主义红色象征', '露骨色情', '血腥伤害', '极端主义标识'],
           contextChars: 24, maxMatches: 100,
         },
-        videoRecoverySettings: true,
-        generationWatch: true,
       } },
     ])
     expect(rows.filter(row => row.name === '@deepseek-ai/dsh-tool-audio-transcribe')).toEqual([])

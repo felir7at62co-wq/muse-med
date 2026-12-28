@@ -9,6 +9,7 @@
     "src/css-modules.d.ts",
     "src/client/index.ts",
     "src/client/JubianTokenSection.tsx",
+    "src/client/OfficialKeySection.tsx",
     "src/client/locales.ts",
     "src/client/mount.ts",
     "src/client/VideoModelSelect.tsx",

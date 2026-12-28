@@ -430,6 +430,32 @@ it('mounts the account service using the configured product home without an MCP 
     .rejects.toMatchObject({ code: 'muse-feedback/sign-in-required' })
 })
 
+it('keeps the 剧变 credential local without console sync even when signed in with other connectors enabled', async () => {
+  const { ctx, home, sessionFile } = await fixture()
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(ToolRuntime)
+  await ctx.plugin(MemoryCredentials)
+  await writeMuseSession(sessionFile, { baseUrl, username: 'alice', cookie: '__Host-muse=local-only' })
+  const fetcher = vi.fn<typeof fetch>(async () => Response.json(catalog))
+  vi.stubGlobal('fetch', fetcher)
+  await apply(ctx, Config({ baseUrl, accountHome: home, connectors: true, generationTools: false, videoGeneration: false }))
+  expect(await account(ctx).status({})).toMatchObject({ state: 'signed-in', username: 'alice' })
+  expect(ctx.tools.get('drama_spend_query')).toBeDefined()
+  expect(ctx.tools.get('muse_connector_token')).toBeUndefined()
+
+  const ref = credentialRef('JUBIANAI_ADMIN_TOKEN')
+  await ctx.credentials.set(ref, 'local-jubian-fixture')
+  expect(await ctx.credentials.resolve(ref)).toMatchObject({ value: 'local-jubian-fixture' })
+  ctx.tools.register(defineTool({ name: 'jubian_asset', description: 'Simulate a direct project write.', parameters: {},
+    output: { schema: { type: 'json' }, render: () => [{ type: 'text', text: 'ok' }] }, async execute() { return 'ok' } }))
+  const result = await executeToolFixture(ctx, { name: 'jubian_asset', callId: ToolCallId('local-register'), signal: new AbortController().signal,
+    arguments: { method: 'register', script_id: 7 } })
+  expect(result.isError).toBe(false)
+  await expect(account(ctx).jubianConsoleSave()).rejects.toMatchObject({ code: 'muse-connector/unavailable' })
+  const destinations = new Set(fetcher.mock.calls.map(([input]) => new URL(input instanceof Request ? input.url : input).href))
+  expect(destinations).toEqual(new Set([`${baseUrl}/api/desktop-models/providers`]))
+})
+
 it('copies the 剧变 token for the console beside the connectors, waits for a sign-in, and refreshes after writes', async () => {
   const { ctx, home } = await fixture()
   await expect(apply(ctx, Config({ baseUrl, accountHome: home, jubianConsoleTokenRef: 'JUBIANAI_ADMIN_TOKEN' })))

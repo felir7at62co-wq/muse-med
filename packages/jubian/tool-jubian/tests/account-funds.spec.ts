@@ -26,6 +26,23 @@ const credit: MuseCreditMe = { mode: 'record', total_fen: 50_000, used_fen: 12_3
   group: 'g:lead', dept: 'd:drama', dept_name: '短剧部', by_kind: [], week_fen: 2_000, days_left: 131 }
 
 describe('account funds', () => {
+  it('queries only the connected 剧变 account in direct mode, including when that sign-in fails', async () => {
+    let signedIn = true
+    const { client, sent } = provider(path => path === '/getInfo'
+      ? signedIn ? info : { body: { code: 401, msg: '认证失败' } }
+      : { body: { code: 200, total: 1, rows: [{ userId: 91, remainingAmount: '5.10', withholdAmount: '1.05' }] } })
+    let creditReads = 0
+    const read = async () => await readAccountFunds(client, async () => { creditReads += 1; return credit }, undefined, true)
+    await expect(read()).resolves.toMatchObject({
+      jubian: { status: 'read', available_cny: 4.05 },
+      muse: { status: 'unavailable', code: 'direct-only', reason: '直连剧变，仅查询剧变余额' },
+    })
+    signedIn = false
+    await expect(read()).resolves.toMatchObject({ jubian: { status: 'unavailable', code: 'AUTHENTICATION_REQUIRED' } })
+    expect(sent).toEqual(['/getInfo', '/quota/account/listUser?userId=91&pageNum=1&pageSize=10', '/getInfo'])
+    expect(creditReads).toBe(0)
+  })
+
   it('reads the 剧变 quota row and the Muse ledger with fixed read-only requests', async () => {
     const { client, sent } = provider(path => path === '/getInfo' ? info
       : path === '/quota/account/listUser?userId=91&pageNum=1&pageSize=10'
@@ -157,5 +174,20 @@ describe('account funds', () => {
       : { body: { code: 200, total: 1, rows: [{ userId: 91, remainingAmount: 1 }] } })
     await expect(readAccountFunds(client, async () => { stop.abort(new Error('late stop')); return credit }, stop.signal))
       .rejects.toThrow('late stop')
+  })
+})
+
+it.each([403, 429])('direct funds stops at a quota refusal %i', async (code) => {
+  const { client, sent } = provider(path => path === '/getInfo' ? info : { body: { code } })
+  expect((await readAccountFunds(client, undefined, undefined, true)).jubian.status).toBe('unavailable')
+  expect(sent).toHaveLength(2)
+})
+
+it('direct funds reads explicit availability when withheld is unknown', async () => {
+  const { client } = provider(path => path === '/getInfo' ? info
+    : path.startsWith('/quota/account/listUser') ? { body: { code: 200, total: 1, rows: [{ userId: 91, remainingAmount: 12 }] } }
+      : { body: { code: 200, data: 5 } })
+  expect((await readAccountFunds(client, undefined, undefined, true)).jubian).toMatchObject({
+    source: 'available-only', available_cny: 5, withheld_cny: null,
   })
 })

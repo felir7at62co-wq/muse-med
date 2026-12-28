@@ -19,6 +19,7 @@ import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import WorkspaceRegistry from '@deepseek-ai/dsh-workspace'
 import * as WorkspaceOwned from '../../../../apps/desktop-host/src/workspace-owned-storage.ts'
 import Tools from '@deepseek-ai/dsh-tools'
+import type { UserQuestionService } from '@deepseek-ai/dsh-user-questions'
 import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { defineContentToolFixture, executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { Context } from '@deepseek-ai/cordis'
@@ -323,7 +324,9 @@ type AdapterScript = ConstructorParameters<typeof MockAdapter>[0]
 
 async function originalVideoFixture(script: AdapterScript, reasoningEffort?: ReasoningEffortId, initialDispatch = false,
   method: 'submit_video' | 'generate' = 'submit_video', omitPreviewPath = false, secondStoryboard = false,
-  loseDispatchResponse = false, leaseWaitMs = 0) {
+  loseDispatchResponse = false, leaseWaitMs = 0, continuation?: { mode: 'download' | 'submit_only' | 'episode'
+    answer: 'download' | 'episode' | 'report'
+    expected?: number }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-native-loader-')))
   let host: Context | undefined
   let finished = false
@@ -360,7 +363,8 @@ async function originalVideoFixture(script: AdapterScript, reasoningEffort?: Rea
     }
     const taskStatus = finished ? 'succeeded' : 'submit'
     const task = { id: 42, scriptId: 2708, storyboardId: 1, taskType: 1, taskStatus }
-    if (path === '/aigc/storyboard/1') return answer(board)
+    if (path === '/aigc/storyboard/1') return answer(continuation?.mode === 'episode'
+      ? { ...board, episodeId: 123, episodeCount: 43 } : board)
     if (path === '/aigc/asset/81285') return answer({ id: 81285, scriptId: 2708, assetUrl: image, name: 'Lead' })
     if (path === '/aigc/material/list') return answer({ total: 1, rows: [{ id: 1, scriptId: 2708,
       assetId: 81285, hsAssetId: 'asset-lead', assetUrl: image, assetName: 'Lead', hsAssetStatus: 'Active', isUsed: 1 }] })
@@ -412,6 +416,19 @@ async function originalVideoFixture(script: AdapterScript, reasoningEffort?: Rea
       applicationCode: 200, responseSha256: null })
     secondRequest = { preview_path: parsedSecond.preview_path, idempotency_key: parsedSecond.idempotencyKey }
   }
+  if (continuation) {
+    const { answer, expected } = continuation
+    host.provide('userQuestions', { ask: async ({ questions }: Parameters<UserQuestionService['ask']>[0]) => ({
+      answers: [{ id: questions[0]!.id, selected: [answer === 'download' ? '只取回本批结果'
+        : answer === 'episode' ? '仅本集齐包后继续' : '只提交并汇报'] }],
+    }) })
+    if (expected) {
+      await mkdir(join(root, 'episode_packages', '43'), { recursive: true })
+      await writeFile(join(root, 'episode_packages', '43', 'package.json'), JSON.stringify({
+        episode: '43', video_tasks: Array.from({ length: expected }, (_, i) => ({ shots: [i + 1] })),
+      }))
+    }
+  }
   const ledger = new JubianLedger({ root: join(root, 'ledger') })
   if (!initialDispatch) {
     await ledger.begin({ idempotencyKey, scriptId: 2708, method: 'storyboard_native_submit', requestSha256: bodyHash(payload) })
@@ -419,7 +436,7 @@ async function originalVideoFixture(script: AdapterScript, reasoningEffort?: Rea
   }
   const adapter = new MockAdapter([toolCallResponse('original-submit', 'jubian_storyboard',
     omitPreviewPath ? { method, storyboard_id: 1, project_dir: root, idempotency_key: idempotencyKey }
-      : { method, preview_path, idempotency_key: idempotencyKey }),
+      : { method, preview_path, idempotency_key: idempotencyKey, after_submission: continuation?.mode }),
   textResponse('Provider is generating the pack.'),
   ...(secondRequest === undefined ? [] : [toolCallResponse('second-submit', 'jubian_storyboard',
     { method, preview_path: secondRequest.preview_path, idempotency_key: secondRequest.idempotency_key }),
@@ -1013,12 +1030,80 @@ it('records an admitted failed continuation for review without scheduling anothe
   expect(h.calls.filter(call => call.method === 'PUT')).toHaveLength(0)
 }, 20_000)
 
+it.each(['submit-only', 'missing-scope', 'user-stopped', 'changed-plan', 'missing-pack', 'full-episode', 'declined'] as const)(
+  'checks %s at actual automatic tool execution, including the next tool step', async (scenario) => {
+    const production = ['missing-pack', 'changed-plan', 'full-episode'].includes(scenario)
+    const expecting = scenario === 'missing-pack' ? 2 : 1
+    const allow = scenario === 'full-episode'
+    const h = await originalVideoFixture([
+      ...scenario === 'user-stopped' ? [textResponse('Stopped.')] : [],
+      () => toolCallResponse('notice-download', 'jubian_media',
+        { method: 'download', media_url: video, media_kind: 'video', output_path: output, resume: true }),
+      () => toolCallResponse('notice-render', 'drama_render',
+        { method: 'render', project: h.root, episode: 43, resume: true }),
+      () => toolCallResponse('foreign-render', 'drama_render',
+        { method: 'render', project: h.root, episode: 44, resume: true }),
+      () => toolCallResponse('forbidden-resend', 'jubian_storyboard',
+        { ...h.originalRequest, resubmit_basis: 'A tool argument cannot authorize a new charge.' }),
+      textResponse('End of status report.'),
+    ], undefined, false, 'submit_video', false, false, false, 0, scenario === 'missing-scope' ? undefined : {
+      mode: scenario === 'submit-only' ? 'submit_only' : production ? 'episode' : 'download',
+      answer: production ? 'episode' : scenario === 'declined' ? 'report' : 'download', expected: expecting })
+    const output = join(h.root, 'only-this-pack.mp4')
+    const renders: number[] = []
+    const unregister = h.host.effect(() => h.host.tools.register(defineContentToolFixture({ name: 'drama_render',
+      description: 'Observe dispatch of an episode render.', parameters: {
+        method: { type: 'string' }, project: { type: 'string' }, episode: { type: 'integer' }, resume: { type: 'boolean' },
+      }, execute: async (args) => {
+        if (typeof args.episode === 'number') renders.push(args.episode)
+        return [{ type: 'text', text: 'Render entry observed.' }]
+      } })))
+    onTestFinished(async () => { await unregister() })
+    if (scenario === 'submit-only' || scenario === 'declined') {
+      const attempt = await executeToolFixture(h.host, { callId: ToolCallId('already-submitted'), name: 'jubian_media',
+        arguments: { method: 'download', media_url: video, media_kind: 'video', output_path: output, resume: true },
+        signal: new AbortController().signal, agent: h.agent })
+      expect(attempt.isError).toBe(true)
+      expect(JSON.stringify(attempt.content)).toContain('GENERATION_WATCH_SCOPE')
+    }
+    if (scenario === 'user-stopped') {
+      expect(h.run.mandate?.mode).toBe('download')
+      h.agent.followup(createUserMessage({ content: [{ type: 'text', text: '先别做了。' }], source: { kind: 'user' } }))
+      await h.agent.whenIdle()
+    }
+    if (production) expect(h.run.mandate).toMatchObject({ mode: 'episode', expected: expecting, episode: 43, episodeId: 123 })
+    if (scenario === 'changed-plan') {
+      await writeFile(join(h.root, 'episode_packages', '43', 'package.json'),
+        JSON.stringify({ episode: '43', video_tasks: [{ shots: [2] }] }))
+    }
+    if (scenario === 'submit-only' || scenario === 'declined') expect(h.run.mandate).toEqual({ mode: 'submit_only' })
+    if (scenario === 'missing-scope') expect(h.run.mandate).toBeUndefined()
+    h.complete()
+    await vi.waitFor(async () => { expect((await h.store.load(h.run.id))?.notice?.deliveredAt).toBeDefined() }, { timeout: 6000 })
+    await h.agent.whenIdle()
+    const events = h.agent.session.snapshotEvents()
+    const tool = (id: string) => events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === ToolCallId(id))
+    expect(tool('notice-download')).toMatchObject({ data: { message: { isError: !allow } } })
+    expect(tool('notice-render')).toMatchObject({ data: { message: { isError: !allow } } })
+    expect(tool('foreign-render')).toMatchObject({ data: { message: { isError: true } } })
+    expect(renders).toEqual(allow ? [43] : [])
+    expect(tool('forbidden-resend')).toMatchObject({ data: { message: { isError: true } } })
+    expect(JSON.stringify(tool('forbidden-resend'))).toContain('GENERATION_WATCH_SCOPE')
+    expect(h.calls.filter(call => call.path === video)).toHaveLength(allow ? 1 : 0)
+    expect(h.calls.some(call => call.method === 'PUT')).toBe(false)
+    if (allow) expect((await readFile(output)).equals(h.bytes)).toBe(true)
+    else await expect(readFile(output)).rejects.toMatchObject({ code: 'ENOENT' })
+    const current = await h.store.load(h.run.id)
+    if (scenario === 'missing-pack') expect(current?.notice?.text).toContain('本集清单要求 2 包，本批 1 包')
+    if (allow) expect(current?.notice?.text).toContain('drama_render render resume=true')
+  }, 20_000)
+
 it('preserves a completed download and reviews an admitted continuation interrupted by Host shutdown', async () => {
-  const outputRoot = await realpath(await mkdtemp(join(tmpdir(), 'muse-generation-downloaded-')))
-  onTestFinished(async () => { await rm(outputRoot, { recursive: true, force: true }) })
-  const output = join(outputRoot, 'pack-1.mp4')
-  const h = await originalVideoFixture([toolCallResponse('download-pack', 'jubian_media',
-    { method: 'download', media_url: video, media_kind: 'video', output_path: output, resume: true }), 'hang'])
+  const h = await originalVideoFixture([() => toolCallResponse('download-pack', 'jubian_media',
+    { method: 'download', media_url: video, media_kind: 'video', output_path: output, resume: true }), 'hang'],
+  undefined, false, 'submit_video', false, false, false, 0, { mode: 'download', answer: 'download' })
+  const output = join(h.root, 'pack-1.mp4')
+  expect(h.run.mandate?.mode).toBe('download')
   h.complete()
   await vi.waitFor(() => { expect(h.adapter.requests).toHaveLength(4) }, { timeout: 5000 })
   expect((await readFile(output)).equals(h.bytes)).toBe(true)

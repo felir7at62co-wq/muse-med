@@ -67,6 +67,7 @@
     "src/generation-notes.ts",
     "src/image-family.ts",
     "src/generation-tools.ts",
+    "src/generation-history.ts",
     "src/video-batch.ts",
     "src/video-workbench.ts",
     "src/video-project-tools.ts",

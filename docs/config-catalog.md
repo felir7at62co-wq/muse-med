@@ -3064,7 +3064,7 @@ export interface Config {
 
 - `inject`: `tools` · `llm` · `sessionProjections` · `agentDefaultModel` · `sessions`
 - `refs`: [`RetryPolicyConfig`](../packages/llm/llm/src/index.ts)
-- `source`: [`packages/host/muse-account/src/index.ts:97`](../packages/host/muse-account/src/index.ts)
+- `source`: [`packages/host/muse-account/src/index.ts:98`](../packages/host/muse-account/src/index.ts)
 
 ```ts config-catalog
 /** Product-configured gateway and optional account storage directory. */
@@ -3142,6 +3142,8 @@ export interface Config {
    * private Muse login.
    */
   readonly generationTools: boolean
+  /** Explicit read-only recovery. Account serves the Host owner, workspace also enables local desktop history tools. */
+  readonly generationHistory: 'off' | 'account' | 'workspace'
   /**
    * With `generationTools`, also register video batches by episode, each Bot's video settings and the batch query. Off by
    * default: video is made through the 剧变 connector, and the image tools say so.
@@ -3377,6 +3379,8 @@ export interface KnowledgeSkillsConfig {
   readonly desktopMcp: boolean
   /** Same-layer priority; project, custom and personal filesystem skills normally precede this source. */
   readonly rank: number
+  /** Exact published methods that take desktop priority over same-layer local names. Empty preserves normal ranks. */
+  readonly preferredMethods: string[]
   /** Maximum console pages used by one complete directory or body read. */
   readonly maxPages: number
   /** Maximum complete instruction body; an over-limit body is never partially loaded. */
@@ -4512,7 +4516,7 @@ export interface Config extends SessionTitleLlmConfig {
 ## `@deepseek-ai/dsh-session-video`
 
 - `inject`: `sessions` · `sessionQuery` · `sessionProjections` · `fs` · `attachments` · `subprocess` · `sandboxPolicy` · `connection` · `tools`
-- `source`: [`packages/drama/session-video/src/index.ts:34`](../packages/drama/session-video/src/index.ts)
+- `source`: [`packages/drama/session-video/src/index.ts:37`](../packages/drama/session-video/src/index.ts)
 
 ```ts config-catalog
 /** Deployment-controlled subprocess, source, cache and playback limits. */
@@ -5583,7 +5587,7 @@ export interface Config {
 ## `@deepseek-ai/dsh-tool-episode-render`
 
 - `inject`: `tools`
-- `source`: [`packages/drama/tool-episode-render/src/index.ts:97`](../packages/drama/tool-episode-render/src/index.ts)
+- `source`: [`packages/drama/tool-episode-render/src/index.ts:98`](../packages/drama/tool-episode-render/src/index.ts)
 
 ```ts config-catalog
 /**
@@ -5894,11 +5898,15 @@ export type CompletionDelivery = 'quiet' | 'wakeup'
 ## `@deepseek-ai/dsh-tool-jubian`
 
 - `inject`: `tools` · `credentials`
-- `source`: [`packages/jubian/tool-jubian/src/index.ts:115`](../packages/jubian/tool-jubian/src/index.ts)
+- `source`: [`packages/jubian/tool-jubian/src/index.ts:116`](../packages/jubian/tool-jubian/src/index.ts)
 
 ```ts config-catalog
 /** Where the tool row keeps its ledger and which origin it calls. */
 export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDeliveryConfig {
+  /** Use only the account-scoped official MCP tool and key editor. Desktop always uses this mode. */
+  officialMcp?: boolean
+  /** Use only the Jubian provider for production. Other hosts keep the Muse coordination adapters by default. */
+  directOnly?: boolean
   /** Opt in to recording read-only original video sources for same-Session proof. Defaults to false. */
   historicalVideoSourceVerification?: boolean
   /** Browser pending-episode polling interval; integer 100..60000ms, default 1000. */

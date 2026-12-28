@@ -400,9 +400,37 @@ Source: [`packages/credentials/deepseek-account/src/index.ts`](../../packages/cr
 
 ### `ctx.jubianToken` — `JubianToken`
 
-Host service backing the generated `ctx.remote.jubianToken` namespace: the Jubian admin token as the Web Settings page reads, writes, and clears it.
+The Remote Settings namespace returns only configuration and connectivity facts.
 
 ```ts cordis-catalog
+/**
+ * Read the official key configuration for this verified local Muse login without contacting Jubian.
+ * @returns The current configuration and an opaque identifier required for subsequent actions.
+ */
+@Remote async officialStatus(): Promise<OfficialStatus>
+
+/**
+ * Save the official key for the login that opened Settings.
+ * @param value - Official MCP key. Blank or malformed values leave the existing key in place.
+ * @param owner - Identifier returned by officialStatus for this login.
+ * @returns The configuration after saving, or an unavailable state if the result could not be confirmed.
+ */
+@Remote async officialSet(value: string, owner: string): Promise<OfficialStatus>
+
+/**
+ * List the official MCP tools once, without running any of them.
+ * @param owner - Identifier returned by officialStatus for this login.
+ * @returns A verified directory count on success. This check establishes no business permissions.
+ */
+@Remote async officialCheck(owner: string): Promise<OfficialStatus>
+
+/**
+ * Remove this login's official key while keeping the official channel selected.
+ * @param owner - Identifier returned by officialStatus for this login.
+ * @returns The configuration after removal, or an unavailable state if the result could not be confirmed.
+ */
+@Remote async officialUnset(owner: string): Promise<OfficialStatus>
+
 /**
  * Describe the stored token without reading it.
  * @returns whether a value is configured, which source supplies it, and whether this deployment can write it.

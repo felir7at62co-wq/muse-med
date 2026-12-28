@@ -7,8 +7,9 @@ import { basename, dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { storyboardEditMethod } from '../src/storyboard-edit.ts'
 import { CardReads } from '../src/card-reads.ts'
-import { storyboardMethod } from '../src/methods.ts'
-import { JubianClient, JubianError, JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { bindDirectOrder, type DirectHost } from '../src/direct-payment.ts'
+import { storyboardMethod, videoMethod } from '../src/methods.ts'
+import { JubianClient, JubianError, JubianLedger, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { stableSha256, submissionSemantics } from '@deepseek-ai/dsh-jubian-api'
 import type { NativeVideoPreview } from '@deepseek-ai/dsh-jubian-api'
 import { bodyHash } from '../src/write.ts'
@@ -224,6 +225,20 @@ async function project(scriptId = 2708, name = 'project'): Promise<string> {
 
 const putCalls = (provider: FakeProvider): typeof provider.calls =>
   provider.calls.filter(call => call.method === 'PUT')
+
+it.each(['prepare_video', 'generate'] as const)('estimates %s from its single live catalogue read outside the preview file', async (method) => {
+  const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+    rawCatalogue: { code: 200, data: [{ ...CATALOGUE[0], unitPrice: 0.15, unit: '元/秒' }] } }
+  const prepared = await storyboardMethod(clientFor(provider), ledger,
+    { method, storyboard_id: 916953, project_dir: await project() }, { directOnly: true })
+  expect(prepared.price_estimate).toMatchObject({ yuan: '1.20', seconds: 8, resolution: '720p', standard_id: 11 })
+  const saved = JSON.parse(await readFile(String(prepared.preview_path), 'utf8')) as NativeVideoPreview
+  expect(saved).not.toHaveProperty('price_estimate')
+  expect(saved.idempotencyKey).toBe(prepared.idempotencyKey)
+  expect(provider.calls.filter(call => call.path.startsWith('/model/charge/'))).toHaveLength(1)
+  expect(putCalls(provider)).toEqual([])
+  expect(await ledger.records()).toEqual([])
+})
 
 describe('selection-only save', () => {
   const selections = [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }]
@@ -3508,5 +3523,162 @@ describe('history preserves identity checks', () => {
       selections: [{ material_key: 'lead', asset_id: 81285 }, { material_key: 'guest', asset_id: 83670 }] })).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
     expect(provider.calls.every(call => call.method === 'GET')).toBe(true)
     expect(await ledger.records()).toEqual([])
+  })
+})
+
+describe('direct execution', () => {
+  it.each(['submit_video', 'generate', 'submit_video_batch'])('blocks %s without a trusted confirmation, even under a saved cap', async (method) => {
+    const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+      rawCatalogue: { code: 200, data: [{ ...CATALOGUE[0], unitPrice: 0.15, unit: '元/秒' }] } }
+    const client = clientFor(provider)
+    const prepared = await storyboardMethod(client, ledger,
+      { method: 'prepare_video', storyboard_id: 916953, project_dir: await project() }, { directOnly: true })
+    const item = { preview_path: String(prepared.preview_path), idempotency_key: String(prepared.idempotencyKey),
+      estimated_cost_cny: '0.01', estimate_basis: 'caller says so' }
+    await expect(storyboardMethod(client, ledger,
+      method === 'submit_video_batch' ? { method, video_previews: [item] } : { method, ...item },
+      { directOnly: true })).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    expect(putCalls(provider)).toEqual([])
+    expect(await ledger.records()).toEqual([])
+  })
+})
+
+async function directFixture() {
+  const actor = { userId: 91, login: 'session A', owner: 'owner A', token: 'first', available: 40 }
+  const row = { ...CATALOGUE[0], unitPrice: 0.15, unit: '元/秒' }
+  const provider: FakeProvider = { calls: [], storyboard: STORYBOARD, tasks: [], subtasks: {},
+    rawCatalogue: { code: 200, data: [row] } }
+  const remote = transportFor(provider)
+  const client = new JubianClient({ credential: async () => actor.token, fetch: async (url, init) => {
+    const path = url instanceof Request ? url.url : url.toString()
+    if (path.endsWith('/getInfo')) return Response.json({ code: 200, user: { userId: actor.userId, userName: 'payer' } })
+    if (path.includes('/quota/account/listUser')) return Response.json({ code: 200, total: 1,
+      rows: [{ userId: actor.userId, remainingAmount: actor.available, withholdAmount: 0 }] })
+    return remote(url, init)
+  } })
+  const confirm = vi.fn(async () => true)
+  const host: DirectHost = { login: async () => ({ owner: actor.owner, login: actor.login }),
+    reference: 'session/operation', previews: new Map(), confirm }
+  const deps = { directHost: host, directOnly: true }
+  const project_dir = await project()
+  ledger = new JubianLedger({ root: ledger.root, directPayer: async () => (await bindDirectOrder(client, host)).payer })
+  const prepared = await storyboardMethod(client, ledger, { method: 'prepare_video', storyboard_id: 916953, project_dir }, deps)
+  const price = prepared.price_estimate as { yuan: string; basis: string }
+  const item = { preview_path: String(prepared.preview_path), idempotency_key: String(prepared.idempotencyKey),
+    estimated_cost_cny: price.yuan, estimate_basis: price.basis }
+  const submit = (method = 'submit_video') => storyboardMethod(client, ledger, method === 'submit_video_batch'
+    ? { method, video_previews: [item] } : { method, ...item }, deps)
+  return { actor, row, provider, item, submit, confirm, client, deps, project_dir }
+}
+
+describe('direct execution with a trusted host', () => {
+  it.each(['submit_video', 'generate', 'submit_video_batch'])('confirms %s once and never repeats an accepted PUT', async (method) => {
+    const f = await directFixture()
+    await f.submit(method)
+    await f.submit(method)
+    expect(f.confirm).toHaveBeenCalledTimes(1)
+    expect(putCalls(f.provider)).toHaveLength(1)
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ settled_cents: 0, reserved_cents: 120 })
+    const record = await ledger.find(f.item.idempotency_key)
+    expect(record?.direct_payment?.approval).toMatch(/^[a-f0-9]{64}$/u)
+    expect(JSON.stringify(record)).not.toContain('owner A')
+    await ledger.linkTasks(f.item.idempotency_key, [123])
+    f.provider.tasks.push({ id: 123, scriptId: 2708, taskType: 1, taskStatus: 'succeeded', realCost: '0.66' })
+    const read = () => videoMethod(f.client, ledger, { method: 'task', task_id: 123 }, f.deps)
+    expect(await read()).toMatchObject({ budget_settled: [{ amount: '0.66', task_id: 123 }] })
+    expect(await read()).not.toHaveProperty('budget_settled')
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ settled_cents: 66, reserved_cents: 0 })
+    f.actor.userId++
+    await expect(f.submit(method)).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+    expect(putCalls(f.provider)).toHaveLength(1)
+  })
+
+  it.each(['price', 'basis', 'amount', 'missing', 'login', 'payer', 'credential', 'denied', 'budget', 'balance', 'late-price', 'late-login', 'late-project'])(
+    'stops before the first paid write on %s', async (change) => {
+      const f = await directFixture()
+      switch (change) {
+        case 'price': f.row.unitPrice = 0.2; break
+        case 'basis': f.item.estimate_basis = 'not from this catalogue'; break
+        case 'amount': f.item.estimated_cost_cny = '0.01'; break
+        case 'missing': f.row.unitPrice = 0; break
+        case 'login': f.actor.login = 'session B'; break
+        case 'payer': f.actor.userId++; break
+        case 'credential': f.actor.token = 'second'; break
+        case 'denied': f.confirm.mockResolvedValue(false); break
+        case 'budget': await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({
+          version: 1, projects: { '2708': { limit: '1.19', unit: 'CNY' } },
+        })); break
+        case 'balance': f.actor.available = 1; break
+        case 'late-price': f.confirm.mockImplementation(async () => { f.row.unitPrice = 1; return true }); break
+        case 'late-login': f.confirm.mockImplementation(async () => { f.actor.login = 'other'; return true }); break
+        case 'late-project': f.confirm.mockImplementation(async () => {
+          await writeFile(join(f.project_dir, 'project_config.json'), JSON.stringify({ jubian_script_id: 999 }))
+          return true
+        }); break
+      }
+      await expect(f.submit()).rejects.toThrow()
+      expect(putCalls(f.provider)).toEqual([])
+      expect(await ledger.records()).toEqual([])
+    })
+
+  it('keeps unknown receipt reserved and reconciles only by original identity', async () => {
+    const f = await directFixture()
+    f.provider.onPut = () => { throw new Error('answer lost') }
+    await f.submit()
+    const recover = () => storyboardMethod(f.client, ledger, { method: 'reconcile_video',
+      project_dir: f.project_dir, idempotency_key: f.item.idempotency_key }, f.deps)
+    expect(await recover()).toMatchObject({ status: 'reconcile_required' })
+    await f.submit()
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ settled_cents: 0, reserved_cents: 120 })
+    f.actor.owner = 'owner B'
+    await expect(recover()).rejects.toMatchObject({ code: 'PERMISSION_DENIED' })
+    expect(putCalls(f.provider)).toHaveLength(1)
+    expect(f.confirm).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('direct original-order reconciliation', () => {
+  it('preserves the exact approved cap and needs fresh confirmation on an explicit balance refusal', async () => {
+    const f = await directFixture()
+    await writeFile(join(ledger.root, 'authorization.json'), JSON.stringify({
+      version: 1, projects: { '2708': { limit: '1.20', unit: 'CNY' } },
+    }))
+    f.provider.putResponse = () => Response.json({ code: 500, msg: '余额不足，请充值', data: null })
+    expect(await f.submit()).toMatchObject({ status: 'balance_refused' })
+    const first = await ledger.find(f.item.idempotency_key)
+    delete f.provider.putResponse
+    const resend = () => storyboardMethod(f.client, ledger,
+      { method: 'submit_video', ...f.item, resubmit_basis: '充值后重交同一包' }, f.deps)
+    f.confirm.mockResolvedValueOnce(false)
+    await expect(resend()).rejects.toMatchObject({ code: 'BUDGET_EXCEEDED' })
+    expect(putCalls(f.provider)).toHaveLength(1)
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ reserved_cents: 120, remaining_cents: 0 })
+    await resend()
+    expect(putCalls(f.provider)).toHaveLength(2)
+    const second = await ledger.find(f.item.idempotency_key)
+    expect(first?.direct_payment?.approval).not.toEqual(second?.direct_payment?.approval)
+    expect(first?.record_id).toEqual(second?.record_id)
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ reserved_cents: 120, remaining_cents: 0 })
+  })
+
+  it('refuses a foreign project, ignores wrong-account and wrong-project charges and accepts a confirmed refund once', async () => {
+    const f = await directFixture()
+    await expect(storyboardMethod(f.client, ledger,
+      { method: 'submit_video', script_id: 999, ...f.item }, f.deps)).rejects.toMatchObject({ code: 'CONTRACT_CHANGED' })
+    expect(f.confirm).not.toHaveBeenCalled()
+    await f.submit()
+    await ledger.linkTasks(f.item.idempotency_key, [123])
+    const cost = { task_id: 123, script_id: 2708, amount: '0.89' }
+    expect(await ledger.recordTaskCharges([{ ...cost, script_id: 999 }])).toEqual([])
+    f.actor.userId++
+    expect(await ledger.recordTaskCharges([cost])).toEqual([])
+    f.actor.userId--
+    expect(await ledger.recordTaskCharges([cost])).toHaveLength(1)
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ reserved_cents: 0, settled_cents: 89 })
+    const refund = { ...cost, amount: '0.00' }
+    expect(await ledger.recordTaskCharges([refund])).toHaveLength(1)
+    expect(await ledger.recordTaskCharges([refund])).toEqual([])
+    expect(await readProjectBudget(ledger, 2708)).toMatchObject({ reserved_cents: 0, settled_cents: 0 })
+    expect(putCalls(f.provider)).toHaveLength(1)
   })
 })

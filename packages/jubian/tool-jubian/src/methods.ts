@@ -15,23 +15,25 @@
  */
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { downloadedMediaPath, ORIGINAL_DOWNLOAD_TIMEOUT_MS, resumeMediaDownload } from './media-download.ts'
+import { downloadedMediaPath, downloadOriginal, resumeMediaDownload } from './media-download.ts'
 import type { JubianClient, JubianLedger, ProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { centsOf, JubianError, readProjectBudget } from '@deepseek-ai/dsh-jubian'
 import { authenticationMethod } from './auth.ts'
 import { withEraseAttempt, type EraseAttempt, type ErasureOutcome } from './erase-attempt.ts'
 import {
   MODEL_TASK_TYPES as TASKS, FAILED_STATUSES, SUCCESS_STATUSES, buildImageRequest, buildSubtitleEraseRequest,
-  buildVideoUpscaleRequest, downloadMedia, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
+  buildVideoUpscaleRequest, readAssetListEntries, readAssetPage, readEpisodes, readGeneratedImage,
   readImageDisplayPrice, readImageGeneration, readMaterialList, readModels, readScript, readStoryboard, readStoryboardPage, readSubtaskPage,
   readTaskList, readTaskPage, readSubtitleTaskId, readUpscaleTaskId, needsUpscale, requestedImageStyle, resolveImageModel,
   resolveProjectImageStyle,
-  validateImageRequestInput, responseRecords, wireText,
+  validateImageRequestInput, responseRecords, videoDurationRange, wireText,
   withGenerationDisabled,
 } from '@deepseek-ai/dsh-jubian-api'
 import { AUTOMATIC_ERASE_MODEL, MEDIAKIT_UPSCALE_MODEL, resolvePostProcessModel, SUBTITLE_ERASE_MODELS } from '@deepseek-ai/dsh-jubian-api'
 import type { ImageAspectRatio, ImageModelSelection, ImageModelSelectors, ImageStyle, MediaKind,
   SubjectSelectionRequest } from '@deepseek-ai/dsh-jubian-api'
+import { estimatedYuan } from './gateway-video.ts'
+import { bindDirectOrder, type DirectItem, type DirectHost, type DirectOrder } from './direct-payment.ts'
 import { positiveInteger, prepareVideoMethod, recoverVideoSubmission, resolveGenerateMethod, selectAssetsMethod, submitVideoBatchMethod, submitVideoMethod, validateProjectBinding } from './native.ts'
 import type { VideoBatchItem, VideoBatchOptions } from './native.ts'
 import { createFolderMethod, moveMethod, renameMethod } from './folders.ts'
@@ -401,6 +403,12 @@ export interface MethodDeps {
   sessionDirectory?: string | undefined
   /** Bounded read-only discovery of existing sources on an original card. */
   videoSources?: VideoSourceOptions
+  /** Estimate video preparation from the same 剧变 catalogue used to resolve its model. */
+  directOnly?: boolean
+  /** Call-scoped direct authorization, never taken from model arguments. */
+  directHost?: DirectHost | undefined
+  /** The same direct operation while a batch prepares and sends each item. */
+  directOrder?: DirectOrder | undefined
   /** Bounds for the read-only per-episode download reconciliation. */
   episodeDownloads?: EpisodeDownloadOptions
   recordHistoricalVideoSources?: (rows: readonly HistoricalVideoSourceEvidence[]) => void
@@ -952,16 +960,17 @@ interface ImageBatchQuoteEntry {
  * @param catalogue - The permitted live catalogue rows this call may buy from.
  * @param selection - Model, channel and specification chosen for this item.
  * @param estimate - Caller's validated reservation, used only when the row states no usable per-image price.
+ * @param direct - Round live per-image rates up to whole cents for direct orders.
  * @returns The row's stated unit price and unit, plus the reservation or unknown amount.
  */
 function imageBatchQuoteEntry(index: number, key: string, assetName: string,
   catalogue: unknown, selection: ImageModelSelection,
-  estimate: ReturnType<typeof estimatedCostReservation>): ImageBatchQuoteEntry {
+  estimate: ReturnType<typeof estimatedCostReservation>, direct = false): ImageBatchQuoteEntry {
   const display = readImageDisplayPrice(catalogue, selection)
   const unitPrice = display.status === 'available' && typeof display.unit_price === 'number'
     ? display.unit_price : null
   const unit = display.status === 'available' && typeof display.unit === 'string' ? display.unit : null
-  const cents = unitPrice === null ? null : centsOf(String(unitPrice))
+  const cents = unitPrice === null ? null : centsOf(direct ? estimatedYuan(unitPrice, 1, 1) : String(unitPrice))
   const base = { index, idempotency_key: key, asset_name: assetName, planned_quantity: 1,
     unit_price: unitPrice, unit }
   if (unit === null || !isFixedImagePriceUnit(unit) || cents === null
@@ -1039,13 +1048,37 @@ async function storyboardWindow(client: JubianClient, scriptId: number, args: Me
   }
 }
 
+/** Planning ceilings for exact catalogue IDs whose provider limits have not been verified. */
+function planningMaximum(modelId: string): number | null {
+  switch (modelId) {
+    case 'Seedance_2.5':
+    case 'dreamina-seedance-2.5': return 30
+    case 'Seedance_2.6':
+    case 'dreamina-seedance-2.6':
+    case 'doubao-seedance-2.6': return 45
+    default: return null
+  }
+}
+
+/** Reserve duration_seconds for local guidance. Only the existing client validator sets enforceable bounds. */
+function videoCatalogueRow(row: Record<string, unknown>): Record<string, unknown> {
+  const { duration_seconds: _providerDuration, ...model } = row
+  const id = model.modelId
+  if (typeof id !== 'string') return model
+  const range = videoDurationRange(id)
+  if (range) return { ...model, duration_seconds: { ...range, source: 'client_validation' } }
+  const ceiling = planningMaximum(id)
+  if (ceiling === null) return model
+  return { ...model, duration_seconds: { minimum: null, maximum: null, planning_maximum: ceiling, source: 'planning_only' } }
+}
+
 /**
  * Read provider catalogues with an optional deployment image-channel restriction.
  * @param client - Authenticated read transport.
  * @param args - Catalogue operation and exact identifiers.
  * @param allowedImageStandards - Permitted taskType=2 catalogue row IDs.
  * @param allowedImageRoutes - Additional exact model and platform pairs with per-image pricing.
- * @returns Requested catalogue or project information.
+ * @returns Requested catalogue or project information. Video rows include known client limits or a planning ceiling.
  */
 export async function catalogMethod(client: JubianClient, args: MethodArgs,
   allowedImageStandards?: readonly number[], allowedImageRoutes?: readonly ImageRouteIdentity[]): Promise<Record<string, unknown>> {
@@ -1057,8 +1090,9 @@ export async function catalogMethod(client: JubianClient, args: MethodArgs,
         throw new JubianError('CONTRACT_CHANGED')
       }
       const result = await client.request({ method: 'GET', path: `/model/charge/getSelectList?taskType=${taskType}` })
-      return taskType === 2 ? imageCatalogueRead(result.data, allowedImageStandards, allowedImageRoutes)
-        : { models: readModels(result.data) }
+      if (taskType === TASKS.image) return imageCatalogueRead(result.data, allowedImageStandards, allowedImageRoutes)
+      const models = readModels(result.data)
+      return { models: taskType === TASKS.video ? models.map(videoCatalogueRow) : models }
     }
     case 'rate': {
       const standardId = need(args.standard_id)
@@ -1333,12 +1367,21 @@ function videoPageEvidence(data: unknown, total: number, returned: number, num: 
  */
 export async function videoMethod(client: JubianClient, ledger: JubianLedger,
   args: MethodArgs, deps: MethodDeps = {}): Promise<Record<string, unknown>> {
+  const direct = deps.directOnly || ledger.directPayer
+  if (direct && args.method === 'retry') {
+    throw new JubianError('BUDGET_EXCEEDED', '原任务重试没有可核实的本次报价，未重新提交。请按原任务核对。')
+  }
+  const order = deps.directOrder ?? (direct && ['image_generate', 'image_generate_batch', 'upscale'].includes(args.method)
+    ? await bindDirectOrder(client, deps.directHost) : undefined)
+  if (order) client = order.client
   switch (args.method) {
     case 'unresolved': {
       // Local only, no network: what a restart must reconcile before anything else
       // is sent. An open record is an intent that never settled or a provider answer
       // that was not success, and neither may be resolved by sending again.
-      const records = await ledger.unresolved(args.script_id)
+      const pending = await ledger.unresolved(args.script_id)
+      const payer = await ledger.directPayer?.()
+      const records = pending.filter(record => record.direct_payment?.payer === payer)
       return {
         unresolved: records.map(record => ({
           record_id: record.record_id,
@@ -1348,9 +1391,11 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           at: record.at,
           outcome: record.outcome ?? 'unsettled',
         })),
-        next: records.length === 0
-          ? '账本里没有未完成的写入：没有需要重新对账的收费调用。'
-          : `有 ${String(records.length)} 笔写入没有确定结果。对账方式按 method 区分：`
+        next: pending.length > 0 && records.length === 0
+          ? '存在无法核实归属的记录，请使用原账号核对，不要重新提交。'
+          : records.length === 0
+            ? '账本里没有未完成的写入：没有需要重新对账的收费调用。'
+            : `有 ${String(records.length)} 笔写入没有确定结果。对账方式按 method 区分：`
             + 'storyboard_native_submit 用同一个 idempotency_key 再调一次 submit_video（只重新对账，不会再发 PUT）；'
             + 'storyboard_generate 用原 idempotency_key 调用 generate 只读回放原账本，并核对原任务记录；'
             + 'image_generate 用 jubian_asset list/get 回读资产；'
@@ -1361,6 +1406,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
     case 'task': {
       const result = await client.request({ method: 'GET', path: `/admin/aigc/video/task/${need(args.task_id)}` })
       const task = readTaskPage(result.data)
+      if (direct && (task.task_id !== args.task_id || args.script_id !== undefined && task.script_id !== args.script_id)) {
+        throw new JubianError('CONTRACT_CHANGED', '任务或项目与原单不一致。')
+      }
       return { task, ...settledField(await settleTaskRows(ledger, [task])) }
     }
     case 'sources':
@@ -1498,10 +1546,13 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
         method: 'GET', path: `/model/charge/getSelectList?taskType=${TASKS.image}` })).data
       const image = { ...deps.image, selection: imageSelection(args, deps.image?.selection, catalogueRows, deps.image) }
       const quoteEntries: ImageBatchQuoteEntry[] = []
+      const fresh: DirectItem[] = []
       for (const [index, { item, key, assetName, assetType, style, reference }] of prepared.entries()) {
         const selection = imageSelection(item, image.selection, catalogueRows, image)
         const submissionCatalogue = imageSubmissionCatalogue(catalogueRows, image, selection)
-        quoteEntries.push(imageBatchQuoteEntry(index, key, assetName, submissionCatalogue, selection, estimate))
+        const entry = imageBatchQuoteEntry(index, key, assetName, submissionCatalogue, selection,
+          order ? undefined : estimate, !!order)
+        quoteEntries.push(entry)
         const payload = buildImageRequest({ scriptId, assetName,
           assetType, prompt: need(item.prompt), imageStyle: style,
           references: reference.references,
@@ -1509,6 +1560,9 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           ...(item.parent_asset_id === undefined ? {} : { parentAssetId: item.parent_asset_id }) },
         submissionCatalogue, selection)
         const existing = await ledger.find(key)
+        if (order && existing) await ledger.assertPayer(existing, order.payer)
+        if (order && !existing) fresh.push({ key, request: bodyHash(payload), label: `生图 ${assetName}`,
+          amount: entry.amount ?? '', basis: `剧变目录 ${entry.unit_price} ${entry.unit}` })
         if (existing !== undefined && (existing.method !== 'image_generate' || existing.script_id !== args.script_id
           || existing.request_sha256 !== bodyHash(payload))) {
           throw new JubianError('CONTRACT_CHANGED', 'Idempotency key belongs to a different image request; image batch preflight refused every fresh item before reservation or payment. Reconcile the original key and its adopted reference before preparing another request')
@@ -1517,6 +1571,11 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       // Snapshot the batch's quotation before any reservation, so the caller sees
       // the same accounting the first paid item is checked against.
       const quote = imageBatchQuote(quoteEntries, await readProjectBudget(ledger, scriptId))
+      if (order && fresh.length > 0) {
+        client.assertHistoryWritable()
+        if (fresh.length !== prepared.length) throw new JubianError('CONTRACT_CHANGED', '部分已记录，请先按原单核对整批。')
+        await order.reserveImages(ledger, scriptId, fresh, catalogueRows, TASKS.image)
+      }
       const results: Record<string, unknown>[] = Array.from({ length: prepared.length }, () => ({}))
       let nextIndex = 0
       const worker = async (): Promise<void> => {
@@ -1532,7 +1591,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
               ...item, method: 'image_generate', script_id: scriptId, image_style: current.style,
               ...(args.estimated_cost_cny === undefined ? {} : { estimated_cost_cny: args.estimated_cost_cny }),
               ...(args.estimate_basis === undefined ? {} : { estimate_basis: args.estimate_basis }),
-            }, { ...deps, image, imageCatalogue: catalogueRows, deferImageReadback: true,
+            }, { ...deps, image, directOrder: order, imageCatalogue: catalogueRows, deferImageReadback: true,
               preparedImageReference: current.reference })
             results[index] = { ...identity, status: 'returned', ...result }
           } catch (error) {
@@ -1647,6 +1706,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       }))
       // Use the same permitted catalogue rows to build the request and reserve its cost.
       let catalogueRows: unknown
+      let rawCatalogue: unknown
       let selection: ImageModelSelection
       let selectors: ImageModelSelectors | undefined
       let result: Awaited<ReturnType<typeof writeUnderLedger>>
@@ -1656,6 +1716,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             const style = imageStyle ??= await readProjectImageStyle(client, scriptId, deps.signal)
             const rows = deps.imageCatalogue !== undefined ? deps.imageCatalogue : (await client.request({
               method: 'GET', path: `/model/charge/getSelectList?taskType=${TASKS.image}` })).data
+            rawCatalogue = rows
             selection = imageSelection(args, deps.image?.selection, rows, deps.image)
             catalogueRows = imageSubmissionCatalogue(rows, deps.image, selection)
             selectors = resolveImageModel(catalogueRows, selection, args.image_aspect_ratio)
@@ -1670,6 +1731,12 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           () => {
             const price = readImageDisplayPrice(catalogueRows, selection)
             const observedAt = new Date().toISOString()
+            if (order) {
+              const amount = price.status === 'available' && typeof price.unit_price === 'number' && isFixedImagePriceUnit(price.unit)
+                ? estimatedYuan(price.unit_price, 1, 1) : undefined
+              if (!amount) throw new JubianError('BUDGET_EXCEEDED', '未核实剧变按张单价，未提交。')
+              return { amount, unit: 'CNY', observedAt }
+            }
             const cents = price.status === 'available' && isFixedImagePriceUnit(price.unit)
               ? centsOf(String(price.unit_price)) : null
             if (cents !== null && Number.isSafeInteger(cents) && cents >= 1) {
@@ -1679,7 +1746,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
             // No per-image price: reserve the caller's stated estimate, exactly as
             // video submission does, so an unpriced catalogue row is still covered.
             return estimate === undefined ? { observedAt } : { ...estimate, observedAt }
-          }, { scriptId, verifyReplayBody: true,
+          }, { scriptId, verifyReplayBody: true, directOrder: order, directLabel: `生图 ${assetName}`,
+            checkCatalogue: () => order?.checkCatalogue(TASKS.image, rawCatalogue),
             beforeReserve: async () => {
               deps.signal?.throwIfAborted()
               await managedReference?.beforeReserve()
@@ -1772,6 +1840,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
       requireKey(args.idempotency_key)
       const taskId = need(args.task_id)
       let projectId: number | undefined
+      let rawCatalogue: unknown
       let quote: ReturnType<typeof readUpscaleQuote> & { standardId: number; observedAt: string } | undefined
       const result = await writeUnderLedger(client, ledger, args.idempotency_key, 'video_upscale',
         async () => {
@@ -1782,6 +1851,7 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           projectId = media.scriptId
           const catalogue = (await client.request({ method: 'GET',
             path: '/model/charge/getSelectList?taskType=20' })).data
+          rawCatalogue = catalogue
           const platformId = args.platform_id ?? (args.model_id === undefined ? MEDIAKIT_UPSCALE_MODEL.platformId : undefined)
           const selected = resolvePostProcessModel(catalogue, {
             modelId: args.model_id ?? MEDIAKIT_UPSCALE_MODEL.modelId,
@@ -1797,7 +1867,8 @@ export async function videoMethod(client: JubianClient, ledger: JubianLedger,
           }, selected)
         },
         sent => client.request({ method: 'POST', path: '/aigc/storyboard/hdConversion', body: need(sent) }),
-        () => ({ ...quote, scriptId: projectId as number }))
+        () => ({ ...quote, scriptId: projectId as number }), { directOrder: order, directLabel: `任务 ${taskId} 高清转换`,
+          checkCatalogue: () => order?.checkCatalogue(20, rawCatalogue) })
       // Upscaling is asynchronous and was measured taking minutes, so this
       // returns the submission rather than waiting for the result.
       const acceptedTaskId = readUpscaleTaskId({ data: result.data })
@@ -1946,6 +2017,12 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     && (args.method !== 'erase_subtitle' || typeof args.only_if_verified_free !== 'boolean')) {
     throw new JubianError('INVALID_ARGUMENT', 'only_if_verified_free must be a boolean for erase_subtitle')
   }
+  const direct = deps.directOnly || ledger.directPayer
+  const submitting = ['submit_video', 'submit_video_batch', 'erase_subtitle'].includes(args.method)
+    || args.method === 'generate' && (args.preview_path !== undefined || args.idempotency_key !== undefined)
+  const order = direct && (submitting || deps.directHost && ['prepare_video', 'generate', 'reconcile_video'].includes(args.method))
+    ? await bindDirectOrder(client, deps.directHost) : undefined
+  if (order) client = order.client
   const storyboardId = (): number => need(args.storyboard_id)
   switch (args.method) {
     case 'audio_preview': case 'audio_apply':
@@ -2137,6 +2214,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       if (method === 'legacy_replay') {
         const record = await ledger.find(requireKey(args.idempotency_key))
         if (record?.method !== 'storyboard_generate') throw new JubianError('CONTRACT_CHANGED')
+        await ledger.assertPayer(record, order?.payer)
         return { canonical_method: 'legacy_generate_replay', replayed: true,
           outcome: record.outcome ?? 'unknown', response_sha256: record.response_sha256, data: null,
           budget: recordedWriteBudget(record),
@@ -2147,16 +2225,16 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       if (method === 'prepare_video') {
         const storyboard_id = need(args.storyboard_id, 'storyboard_id')
         const project_dir = need(args.project_dir, 'project_dir')
-        return { ...await prepareVideoMethod(client, ledger, { storyboard_id, project_dir,
-          content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal),
+        return { ...await prepareVideoMethod(client, ledger, { script_id: args.script_id, storyboard_id, project_dir,
+          content_duration_ms: args.content_duration_ms }, deps.promptRiskReview, deps.videoSources, deps.signal, deps.directOnly, order),
         canonical_method: method }
       }
       requireKey(args.idempotency_key)
-      return { ...await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
+      return { ...await submitVideoMethod(client, ledger, { script_id: args.script_id, preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
         estimate_basis: args.estimate_basis, resubmit_basis: args.resubmit_basis },
-      deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend),
+      deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend, order),
       canonical_method: method }
     }
     case 'select_assets': {
@@ -2166,20 +2244,21 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
     }
     case 'prepare_video':
       // Free and read-only on the provider: the only write is the local preview.
-      return await prepareVideoMethod(client, ledger, { storyboard_id: args.storyboard_id,
+      return await prepareVideoMethod(client, ledger, { script_id: args.script_id, storyboard_id: args.storyboard_id,
         project_dir: args.project_dir, content_duration_ms: args.content_duration_ms },
-      deps.promptRiskReview, deps.videoSources, deps.signal)
+      deps.promptRiskReview, deps.videoSources, deps.signal, deps.directOnly, order)
     case 'submit_video': {
       requireKey(args.idempotency_key)
-      return await submitVideoMethod(client, ledger, { preview_path: args.preview_path,
+      return await submitVideoMethod(client, ledger, { script_id: args.script_id, preview_path: args.preview_path,
         project_dir: args.project_dir, storyboard_id: args.storyboard_id,
         idempotency_key: args.idempotency_key, estimated_cost_cny: args.estimated_cost_cny,
         estimate_basis: args.estimate_basis, resubmit_basis: args.resubmit_basis },
-      deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend)
+      deps.assertVideoModel, false, deps.signal, deps.beforeVideoSend, order)
     }
     case 'submit_video_batch':
-      return { ...await submitVideoBatchMethod(client, ledger, { items: args.video_previews },
-        deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend) }
+      return { ...await submitVideoBatchMethod(client, ledger, { script_id: args.script_id,
+        project_dir: args.project_dir, items: args.video_previews },
+      deps.videoBatch, deps.assertVideoModel, deps.beforeVideoSend, order) }
     case 'reconcile_video':
       return await recoverVideoSubmission(client, ledger, need(args.project_dir, 'project_dir'),
         requireKey(args.idempotency_key), deps.signal) ?? { status: 'reconcile_required', task_id: null }
@@ -2200,6 +2279,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
       // budget gate, which cannot ask for a project the caller never states.
       let projectId: number | undefined
       let estimate: ReturnType<typeof estimatedCostReservation>
+      let rawCatalogue: unknown
       let catalogueQuote: ReturnType<typeof readSubtitleEraseQuote> | undefined
       const priorKey = await ledger.find(key)
       if (priorKey === undefined) client.assertHistoryWritable()
@@ -2215,7 +2295,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
           projectId = media.scriptId
           const modelId = need(args.model_id, 'model_id')
           const knownModel = SUBTITLE_ERASE_MODELS.some(id => id === modelId)
-          const needsCatalogue = !knownModel || args.platform_id !== undefined || !hasCallerEstimate
+          const needsCatalogue = !!order || !knownModel || args.platform_id !== undefined || !hasCallerEstimate
           let selected: ReturnType<typeof resolvePostProcessModel> | undefined
           try {
             let catalogue: unknown
@@ -2225,7 +2305,7 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
               catch (error) {
                 // A known route can retain its older operator-approved estimate when
                 // catalogue access is denied. Unknown routes still need live selectors.
-                if (onlyIfVerifiedFree || !knownModel || args.platform_id !== undefined || !(error instanceof JubianError)
+                if (order || onlyIfVerifiedFree || !knownModel || args.platform_id !== undefined || !(error instanceof JubianError)
                   || (error.code !== 'PERMISSION_DENIED' && error.code !== 'AUTHENTICATION_REQUIRED')) throw error
               }
             }
@@ -2233,7 +2313,8 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
               selected = resolvePostProcessModel(catalogue, { modelId,
                 ...(args.platform_id === undefined ? {} : { platformId: args.platform_id }),
               })
-              if (!hasCallerEstimate && knownModel) catalogueQuote = readSubtitleEraseQuote(catalogue, selected, media.duration)
+              rawCatalogue = catalogue
+              if ((order || !hasCallerEstimate) && knownModel) catalogueQuote = readSubtitleEraseQuote(catalogue, selected, media.duration)
             }
           } catch (error) {
             if (onlyIfVerifiedFree && error instanceof JubianError) {
@@ -2260,10 +2341,11 @@ export async function storyboardMethod(client: JubianClient, ledger: JubianLedge
         sent => client.request({ method: 'POST', path: '/aigc/storyboard/subtitleEraser', body: need(sent) }),
         () => {
           estimate = estimatedCostReservation(args)
-          return { ...(catalogueQuote ?? estimate), scriptId: projectId as number,
+          return { ...(catalogueQuote ?? (order ? undefined : estimate)), scriptId: projectId as number,
             ...catalogueQuote?.verifiedFreeSubtitleErase === true
               ? { standardId: 67, observedAt: new Date().toISOString() } : {} }
-        }, attempt === undefined ? undefined : { beforeReserve: () => attempt.reserve(need(platform)) })
+        }, { directOrder: order, directLabel: `任务 ${taskId} 去字幕`, checkCatalogue: () => order?.checkCatalogue(10, rawCatalogue),
+          ...(attempt === undefined ? {} : { beforeReserve: () => attempt.reserve(need(platform)) }) })
         .catch(async (error: unknown) => {
           const evidence = error instanceof JubianError ? error.responseEvidence : undefined
           if (attempt !== undefined && evidence?.definitiveRejection === 'subtitle_erase_missing_position'
@@ -2330,7 +2412,7 @@ export async function mediaMethod(args: MethodArgs, signal?: AbortSignal, sessio
   // Videos keep a tool-issued download receipt by default: formal source review accepts only that evidence,
   // and an agent cannot reconstruct it afterwards. Explicit resume:false keeps the plain overwrite path.
   if (args.resume ?? kind === 'video') return await resumeMediaDownload(source, kind, requested, signal)
-  const downloaded = await downloadMedia(source, { kind, timeoutMs: ORIGINAL_DOWNLOAD_TIMEOUT_MS, ...(signal ? { signal } : {}) })
+  const downloaded = await downloadOriginal(source, kind, signal)
   const target = downloadedMediaPath(requested, downloaded.media_type)
   await mkdir(dirname(target), { recursive: true })
   await writeFile(target, downloaded.bytes)

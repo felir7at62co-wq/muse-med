@@ -24,7 +24,7 @@ export function museGatewayStatusFailure(status: number): MuseGatewayError {
 /** Gateway fields the account UI may report. */
 export interface MuseAccountIdentity {
   readonly username: string
-  /** Stable 16-hex gateway account id; used only for the host account pin and never sent over Remote. */
+  /** Stable 16-hex gateway account id for Host pin and ownership checks. Omitted from Remote login status. */
   readonly accountId?: string
   readonly environment?: string
   readonly workspaceLabel?: string

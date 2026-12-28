@@ -1,7 +1,7 @@
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { join, sep, win32 } from 'node:path'
 import Tools from '../../../core/tools/src/index.ts'
 import SystemPrompt from '../../../core/system-prompt/src/index.ts'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
@@ -73,9 +73,10 @@ it('refuses relative, missing and file paths without saving them', async () => {
   }
 })
 
-it.runIf(process.platform === 'win32')('refuses drive-relative Windows roots without saving them', async () => {
+it('refuses drive-relative Windows roots without saving them', async () => {
   const { ctx } = await bench()
   for (const path of ['C:剪映草稿', 'D:草稿']) {
+    expect(win32.isAbsolute(path)).toBe(false)
     await expect(draftDirectory(ctx.settings, path)).rejects.toThrow('existing absolute directory')
     expect(await draftDirectory(ctx.settings)).toEqual({ status: 'unconfigured', path: '' })
   }

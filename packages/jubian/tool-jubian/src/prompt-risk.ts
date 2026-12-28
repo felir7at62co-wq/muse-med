@@ -42,6 +42,26 @@ export function resolvePromptRiskReview(config?: PromptRiskReviewConfig): Prompt
 }
 
 /**
+ * Share the same term order, UTF-16 positions and overlapping matches across both local previews.
+ * @param prompt - Complete proposed or saved text.
+ * @param terms - Validated deployment terms in declaration order.
+ * @returns Matching terms and their zero-based term indices and offsets, without surrounding text.
+ */
+export function* promptTermPositions(prompt: string, terms: readonly string[]): Generator<{
+  termIndex: number
+  term: string
+  offset: number
+}> {
+  for (const [termIndex, term] of terms.entries()) {
+    let offset = prompt.indexOf(term)
+    while (offset !== -1) {
+      yield { termIndex, term, offset }
+      offset = prompt.indexOf(term, offset + 1)
+    }
+  }
+}
+
+/**
  * Find literal terms in complete saved or proposed prompts without exempting quoted text.
  * @param cards - Addressed cards and their actual proposed or saved prompts.
  * @param options - Validated deployment settings; undefined leaves the result unchanged.
@@ -56,19 +76,14 @@ export function promptRiskReview(cards: readonly {
   const matches: { storyboard_id: number; card_name: string | null; term: string; offset: number; context: string }[] = []
   let totalMatches = 0
   for (const card of cards) {
-    for (const term of options.terms) {
-      let offset = card.prompt.indexOf(term)
-      while (offset !== -1) {
-        totalMatches++
-        if (matches.length < options.maxMatches) {
-          const before = options.contextChars === 0 ? ''
-            : Array.from(card.prompt.slice(0, offset)).slice(-options.contextChars).join('')
-          const after = Array.from(card.prompt.slice(offset + term.length)).slice(0, options.contextChars).join('')
-          matches.push({ storyboard_id: card.storyboard_id, card_name: card.card_name, term, offset,
-            context: before + term + after })
-        }
-        offset = card.prompt.indexOf(term, offset + 1)
-      }
+    for (const { term, offset } of promptTermPositions(card.prompt, options.terms)) {
+      totalMatches++
+      if (matches.length >= options.maxMatches) continue
+      const before = options.contextChars === 0 ? ''
+        : Array.from(card.prompt.slice(0, offset)).slice(-options.contextChars).join('')
+      const after = Array.from(card.prompt.slice(offset + term.length)).slice(0, options.contextChars).join('')
+      matches.push({ storyboard_id: card.storyboard_id, card_name: card.card_name, term, offset,
+        context: before + term + after })
     }
   }
   return { prompt_risk_review: { mode: 'advisory', total_matches: totalMatches,

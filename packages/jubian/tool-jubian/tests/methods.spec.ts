@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
@@ -9,7 +9,7 @@ import type { MethodArgs, MethodDeps } from '../src/methods.ts'
 import type { ExcludedImageRow } from '../src/image.ts'
 import * as Native from '../src/native.ts'
 import { bodyHash, requireArguments } from '../src/write.ts'
-import { buildImageRequest } from '@deepseek-ai/dsh-jubian-api'
+import { buildImageRequest, validateVideoDuration } from '@deepseek-ai/dsh-jubian-api'
 
 const IMAGE_CATALOGUE = [{ id: 42, standardId: 42, modelId: 'gpt-image-2', platformId: 'YU_DIAN', unitPrice: 0.5,
   unit: '张', genTypes: [{ id: 7, type: 3 }],
@@ -969,6 +969,39 @@ describe('jubian_video upscale', () => {
 })
 
 describe('jubian_catalog reads', () => {
+  it('shows client ranges per exact video ID and keeps planning guidance separate from validation', async () => {
+    const known = ['doubao-seedance-2.0', 'doubao-seedance-2-0-260128', 'doubao-seedance-2-5-260628'].map(modelId => ({ modelId }))
+    const planned25 = ['Seedance_2.5', 'dreamina-seedance-2.5'].map(modelId => ({ modelId }))
+    const planned26 = ['Seedance_2.6', 'dreamina-seedance-2.6', 'doubao-seedance-2.6'].map(modelId => ({ modelId }))
+    const unknown = ['Seedance_2.5_flash', 'dreamina-seedance-2.5-flash', 'doubao-seedance-2.5-flash', 'Seedance_2.5_test',
+      'Seedance_2.6_flash', 'doubao-seedance-2.6-flash', 'Seedance_2.6_test', 'happywan-preview'].map(modelId => ({ modelId }))
+    const { client, calls } = stubClient(() => [
+      ...known, ...planned25, ...planned26, ...unknown, { modelId: 'unknown', duration_seconds: { source: 'client_validation', maximum: 60 } }, {},
+    ])
+    const planning = { minimum: null, maximum: null, source: 'planning_only' }
+    const limited = { minimum: 4, maximum: 15, source: 'client_validation' }
+    await expect(catalogMethod(client, { method: 'models', task_type: 1 })).resolves.toEqual({ models: [
+      { ...known[0], duration_seconds: limited }, { ...known[1], duration_seconds: limited },
+      { ...known[2], duration_seconds: { ...limited, maximum: 30 } },
+      ...planned25.map(model => ({ ...model, duration_seconds: { ...planning, planning_maximum: 30 } })),
+      ...planned26.map(model => ({ ...model, duration_seconds: { ...planning, planning_maximum: 45 } })),
+      ...unknown, { modelId: 'unknown' }, {},
+    ] })
+    expect(calls.map(call => call.method)).toEqual(['GET'])
+    expect(calls[0]?.path).toMatch(/\/model\/charge\/getSelectList\?taskType=1$/u)
+    for (const { modelId } of [...planned25, ...planned26, ...unknown]) {
+      expect(validateVideoDuration(modelId, 1)).toBe(1)
+      expect(validateVideoDuration(modelId, 31)).toBe(31)
+      expect(validateVideoDuration(modelId, 46)).toBe(46)
+    }
+  })
+
+  it.each([2, 10, 20])('leaves duration fields on a non-video catalogue untouched (task_type=%i)', async (task_type) => {
+    const models = [{ modelId: 'happywan' }, { modelId: 'Seedance_2.6', duration_seconds: 7 }]
+    const { client } = stubClient(() => models)
+    await expect(catalogMethod(client, { method: 'models', task_type })).resolves.toEqual({ models })
+  })
+
   it.each([{ page_num: 0 }, { page_num: 1.5 }, { page_size: 0 }, { page_size: 1001 }])
   ('rejects invalid pagination before a provider read %j', async (pagination) => {
     const { client, calls } = stubClient(() => ({ rows: [] }))
@@ -3099,20 +3132,34 @@ describe('jubian_media', () => {
     expect(result.download_receipt_path !== undefined).toBe(kind === 'video')
   })
 
-  it('passes caller cancellation to an in-flight non-resumable download', async () => {
-    const controller = new AbortController()
+  it.each([
+    [false, 'headers'], [false, 'body'], [true, 'headers'], [true, 'body'],
+  ] as const)('propagates caller cancellation with resume=%s during %s', async (resume, phase) => {
+    const caller = new AbortController()
+    const reason = new Error('caller cancelled download')
     const transport = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_input, init) => {
-      expect(init?.signal?.aborted).toBe(false)
-      controller.abort(new Error('caller cancelled download'))
-      expect(init?.signal?.aborted).toBe(true)
-      throw new Error('cancelled in-flight transfer')
+      const signal = init?.signal
+      if (!signal) throw new Error('Missing transfer signal')
+      if (phase === 'headers') {
+        caller.abort(reason)
+        signal.throwIfAborted()
+        throw new Error('Transfer ignored cancellation')
+      }
+      return new Response(new ReadableStream<Uint8Array>({
+        start(controller) {
+          signal.addEventListener('abort', () => { controller.error(new Error('stream interrupted')) }, { once: true })
+          controller.enqueue(new Uint8Array([1]))
+        },
+        pull() { caller.abort(reason) },
+      }))
     })
-    try {
-      await expect(mediaMethod({ method: 'download', media_kind: 'video',
-        media_url: 'https://jubian-aigc.tos-cn-beijing.volces.com/fixture.mp4', output_path: join(root, 'fresh.mp4') }, controller.signal))
-        .rejects.toMatchObject({ code: 'NETWORK_ERROR' })
-      expect(transport).toHaveBeenCalledTimes(1)
-    } finally { transport.mockRestore() }
+    onTestFinished(() => { transport.mockRestore() })
+    const before = await readdir(root)
+    await expect(mediaMethod({ method: 'download', media_kind: 'video', resume,
+      media_url: 'https://jubian-aigc.tos-cn-beijing.volces.com/fixture.mp4', output_path: join(root, 'fresh.mp4') }, caller.signal))
+      .rejects.toBe(reason)
+    expect(transport).toHaveBeenCalledTimes(1)
+    expect(await readdir(root)).toEqual(before)
   })
 
   it('keeps a tool-issued receipt for video downloads unless resume is explicitly false', async () => {
@@ -3653,5 +3700,55 @@ describe('image actual charge', () => {
     expect(budget).toMatchObject({ this_submission: { provider_billing: billing } })
     expect(await ledger.find(image.idempotency_key)).toMatchObject({ task_ids: [7001],
       task_charges: [{ task_id: 7001, amount: '0.135' }] })
+  })
+})
+
+describe('direct image orders', () => {
+  const items = ['first', 'second'].map(idempotency_key => ({
+    asset_name: idempotency_key, idempotency_key, prompt: 'ready', asset_type: 1,
+  }))
+  const batch = { method: 'image_generate_batch', script_id: 2708, items }
+  const single = { method: 'image_generate', script_id: 2708, ...items[0] }
+  function fixture() {
+    const row = { ...IMAGE_CATALOGUE[0], unitPrice: 0.501 }
+    const confirm = vi.fn(async () => true)
+    const { client, calls } = stubImageClient(({ path }) => {
+      if (path.endsWith('/getInfo')) return Response.json({ code: 200, user: { userId: 10, userName: 'test' } })
+      if (path.includes('/quota/account/listUser')) return Response.json({ code: 200, total: 1,
+        rows: [{ userId: 10, remainingAmount: 30, withholdAmount: 0 }] })
+      if (path.includes('getSelectList')) return [row]
+      return null
+    }, () => ({ id: 2708, scriptStyle: 3 }))
+    const deps = { ...imageDeps(), directOnly: true, directHost: { login: async () => ({ login: 'login', owner: 'owner' }),
+      previews: new Map<string, string>(), reference: 'call', confirm } }
+    const paid = () => calls.filter(call => call.method === 'POST')
+    const run = (args: MethodArgs) => videoMethod(client, ledger, args, deps)
+    return { row, paid, confirm, run }
+  }
+  it.each([single, batch])('reserves the whole $method once at the rounded-up live price', async (args) => {
+    const f = fixture()
+    const size = args.method === 'image_generate' ? 1 : 2
+    await f.run(args)
+    await f.run(args)
+    expect(f.paid()).toHaveLength(size)
+    expect(f.confirm).toHaveBeenCalledTimes(1)
+    const records = await ledger.records()
+    expect(records).toHaveLength(size)
+    expect(records.every(record => record.quoted_amount === '0.51' && record.direct_payment && record.outcome === 'accepted')).toBe(true)
+  })
+  it.each(['partial', 'denied', 'missing', 'price', 'over', 'retry'])('stops %s before payment', async (action) => {
+    const f = fixture()
+    if (action === 'partial') await f.run(single)
+    if (action === 'denied') f.confirm.mockResolvedValue(false)
+    if (action === 'missing') f.row.unitPrice = 0
+    if (action === 'price') f.confirm.mockImplementation(async () => { f.row.unitPrice = 1; return true })
+    if (action === 'over') await writeFile(join(root, 'authorization.json'), JSON.stringify({
+      version: 1, projects: { '2708': { limit: '1.01', unit: 'CNY' } },
+    }))
+    const before = f.paid()
+    await expect(f.run(action === 'retry' ? { method: 'retry', task_id: 1, idempotency_key: 'retry' }
+      : { ...batch, estimated_cost_cny: '0.01', estimate_basis: 'unsupported' })).rejects.toThrow()
+    expect(f.paid()).toEqual(before)
+    expect(await ledger.records()).toHaveLength(before.length)
   })
 })

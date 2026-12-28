@@ -300,6 +300,23 @@ export class JubianClient {
   }
 
   /**
+   * Pin an operation to the current sign-in and refuse further requests after either login changes.
+   * @param checkLogin - Revalidate the local Host login and cancellation before each request.
+   * @returns The guarded client, its effective API root including the path, and a transient identity for comparing previews.
+   *   Never persist the identity or publish the source as a tool result.
+   */
+  async bindOperation(checkLogin: () => Promise<void>): Promise<{ client: JubianClient; source: string; identity: string }> {
+    const token = await this.resolveToken()
+    const client = new JubianClient({ credential: async () => {
+      await checkLogin()
+      if (await this.resolveToken() !== token) throw new JubianError('AUTHENTICATION_REQUIRED')
+      return token
+    }, baseUrl: this.baseUrl, timeoutMs: this.timeoutMs, maxResponseBytes: this.maximum, fetch: this.transport })
+    client.historyReadOnly ||= this.isHistoryReadOnly()
+    return { client, source: this.baseUrl, identity: createHash('sha256').update(JSON.stringify([this.baseUrl, token])).digest('hex') }
+  }
+
+  /**
    * Send one request and return its envelope `data`.
    * @param request - Method, path, optional body and cancellation.
    * @returns Transport evidence, the response hash, the envelope layout and the envelope's data.

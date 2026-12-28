@@ -95,6 +95,7 @@
     "watch": "tsdown --watch"
   },
   "dependencies": {
+    "@modelcontextprotocol/client": "2.2.0",
     "@deepseek-ai/dsh-typert-protocol": "workspace:*",
     "zod": "4.6.6",
     "@deepseek-ai/dsh-brand": "workspace:*"

@@ -49,10 +49,23 @@ export const generationWatchGroupOrigin = z.object({
   exchangeId: z.string().min(1),
 }).strict().refine(origin => origin.workerBotId !== origin.requesterBotId, 'A room assignment requires two members')
 
+// A model can narrow follow-up to a report. Expanding it requires the Host's own answer and a frozen package map.
+const mandateSchema = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('submit_only') }),
+  z.strictObject({ mode: z.enum(['download', 'episode']), userMessageId: z.string().min(1), answerId: z.uuid(),
+    project: z.string().refine(isAbsolute), scriptId: positiveId, episode: positiveId.optional(), episodeId: positiveId.optional(),
+    items: z.array(z.strictObject({ number: positiveId, key: runId, storyboardId: positiveId })).min(1),
+    expected: positiveId, manifestSha256: runId.optional() }),
+])
+
+/** Host-owned authority captured before a watched submission. Absent on historical records. */
+export type GenerationMandate = z.infer<typeof mandateSchema>
+
 const runSchema = z.object({
   id: runId,
   sessionId: z.string().min(1).transform(SessionId),
   groupOrigin: generationWatchGroupOrigin.optional(),
+  mandate: mandateSchema.optional(),
   binding: generationSessionBindingSchema.optional(),
   createdAt: instant,
   deadlineAt: instant,
@@ -74,6 +87,7 @@ const runSchema = z.object({
 const ownerSchema = z.object({ runId, sessionId: z.string().min(1), previewPath: z.string().refine(isAbsolute) }).strict()
 const ownershipSchema = z.object({ version: z.literal(1), keys: z.record(runId, ownerSchema) }).strict()
 const indexedRunSchema = z.object({
+  mandate: mandateSchema.optional(),
   sessionId: z.string().min(1),
   packs: z.array(z.object({ key: runId, previewPath: z.string().refine(isAbsolute) }).strict()).min(1),
   binding: generationSessionBindingSchema.optional(),
@@ -91,6 +105,7 @@ type OwnershipIndex = z.infer<typeof ownershipV2Schema>
 function indexedRun(run: GenerationWatchRun, dispatchFinished = false): z.infer<typeof indexedRunSchema> {
   return { sessionId: run.sessionId, packs: run.packs.map(({ key, previewPath }) => ({ key, previewPath })),
     ...(run.binding === undefined ? {} : { binding: run.binding }),
+    ...(run.mandate === undefined ? {} : { mandate: run.mandate }),
     startedKeys: [], noSend: false, dispatchFinished }
 }
 
@@ -114,6 +129,7 @@ function currentOwner(index: OwnershipIndex, start: string, key: string): string
 function sameIndexedInputs(indexed: z.infer<typeof indexedRunSchema>, run: GenerationWatchRun): boolean {
   return indexed.sessionId === run.sessionId && indexed.packs.length === run.packs.length
     && JSON.stringify(indexed.binding) === JSON.stringify(run.binding)
+    && JSON.stringify(indexed.mandate) === JSON.stringify(run.mandate)
     && indexed.packs.every(pack => run.packs.some(item => item.key === pack.key && item.previewPath === pack.previewPath))
 }
 
@@ -333,6 +349,7 @@ export interface RecordedGenerationWatchRun {
 function sameInputs(previous: GenerationWatchRun, next: GenerationWatchRun): boolean {
   return previous.sessionId === next.sessionId && previous.packs.length === next.packs.length
     && JSON.stringify(previous.binding) === JSON.stringify(next.binding)
+    && JSON.stringify(previous.mandate) === JSON.stringify(next.mandate)
     && previous.packs.every(pack => next.packs.some(candidate => candidate.key === pack.key
       && candidate.previewPath === pack.previewPath))
 }

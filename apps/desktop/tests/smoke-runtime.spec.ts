@@ -1,3 +1,4 @@
+/** Exercises the packaged smoke plugin in an offline host fixture, including tool visibility and teardown. */
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join, dirname, relative, isAbsolute } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -94,7 +95,7 @@ function primaryRuntimeFixture(root: string): string {
   return resources
 }
 
-function fixture(packaged = false) {
+function fixture(packaged = false, platform = process.platform) {
   const temporaryRoot = mkdtempSync(join(tmpdir(), 'desktop-product-smoke-test-'))
   roots.push(temporaryRoot)
   const root = packaged ? join(temporaryRoot, 'resources', 'app.asar', 'dsh') : temporaryRoot
@@ -102,7 +103,7 @@ function fixture(packaged = false) {
   const home = join(temporaryRoot, 'home')
   mkdirSync(home)
   const layout = prepareDesktopSmokeSkills(home)
-  const ids = ['short-drama', 'main-session', 'standard', 'ptc', 'minimal', 'cordis', 'bot-coordinator', 'creation']
+  const ids = ['short-drama', 'short-drama-v2', 'main-session', 'standard', 'ptc', 'minimal', 'cordis', 'bot-coordinator', 'creation']
   const reviewerId = 'muse-manuscript-continuity-reviewer'
   const presetPath = (id: string) => join(root, 'node_modules/@deepseek-ai/dsh-desktop-host/presets', id, 'agent.cordis.yml')
   for (const id of ids) {
@@ -113,11 +114,8 @@ function fixture(packaged = false) {
   mkdirSync(dirname(reviewerModule), { recursive: true })
   writeFileSync(reviewerModule, '// private reviewer fixture\n')
   const skillRoot = unpacked(join(root, 'node_modules/@deepseek-ai/dsh-drama-skills/skills'))
-  const skillNames = ['tweet-drama-core', 'tweet-drama-script-convert',
-    'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
-    'tweet-drama-shot-asset-match', 'jubian-snatch',
-    'shot-script-creator-16-9-3d', 'shot-script-creator-9-16',
-    'tweet-drama-draft-build', 'tweet-drama-background-render', 'tweet-drama-project-inspect', 'tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'tweet-drama-delivery']
+  const skillNames = ['tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check',
+    'protagonist-asset-sheet', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16']
   const skills = skillNames.map((name) => {
     const path = join(skillRoot, name, 'SKILL.md')
     mkdirSync(dirname(path), { recursive: true })
@@ -211,20 +209,25 @@ function fixture(packaged = false) {
       return { seq: 1 }
     }),
   } }
+  const currentAgent = { ...agent, preset: 'short-drama-v2', id: 'smoke-current', session: {
+    id: 'smoke-current-session', append: vi.fn(agent.session.append.getMockImplementation()),
+  } }
   const dispose = vi.fn(async () => {})
   const mount = vi.fn(async (_context: object, _id: string) => {})
-  const names = ['jubian_asset', 'jubian_catalog', 'jubian_model', 'jubian_storyboard', 'jubian_video', 'jubian_budget',
-    'jubian_media', 'jubian_watch', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill',
-    'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'read', 'present', 'audio_transcribe', 'video_inspect', 'video_ocr',
-    process.platform === 'win32' ? 'pwsh' : 'bash']
+  const methods = ['get_balance', 'list_storyboards', 'prepare', 'submit', 'query_task', 'discover_episode', 'inspect_episode', 'recover_video']
+  const actions = ['list', 'get', 'save']
+  const names = ['jubian_official', 'generation_job', 'bgm_match', 'ffmpeg_probe', 'ffmpeg_encode', 'skill',
+    'drama_shot', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision',
+    'source_recover', 'screenplay_export_docx', 'read', 'present', 'video_inspect', 'video_ocr',
+    platform === 'win32' ? 'pwsh' : 'bash']
   type SmokeResponse = { statusCode: number; end(text: string): void }
   let route: { path: string; handler(request: object, response: SmokeResponse): Promise<void> } | undefined
-  const sourceCapabilityNames = ['jubian_find', 'jubian_claim', 'jubian_snatch', ...Object.keys(editingModelInput.tools)]
+  const sourceCapabilityNames = Object.keys(editingModelInput.tools)
   const standardCapabilityNames = ['subagent', 'subagent_fork', 'send_message', 'interrupt_agent', 'list_agents', 'workflow',
-    'ask_user_question', 'todo_write', 'todo_update', 'jubian_video', 'audio_transcribe']
+    'ask_user_question', 'todo_write', 'todo_update', 'jubian_official', 'audio_transcribe']
   const coordinatorCapabilityNames = ['write', 'edit', 'glob', 'grep', 'present', 'web_search', 'web_fetch',
     'ask_user_question', 'todo_write', 'todo_update', 'subagent', 'audio_transcribe', 'tool_search', 'tool_context']
-  const editingCapabilityNames = ['ask_user_question', 'todo_write', 'todo_update', 'jubian_video', 'audio_transcribe']
+  const editingCapabilityNames = ['ask_user_question', 'todo_write', 'todo_update', 'audio_transcribe']
   const loadSkill = (catalog: typeof skills, name: string) => {
     const skill = catalog.find(value => value.name === name)
     return skill === undefined ? undefined : { ...skill, content: readFileSync(skill.path, 'utf8') }
@@ -249,10 +252,10 @@ function fixture(packaged = false) {
     }) }
     effect(acquire: () => () => void) { return acquire() }
     agentPresets = {
-      defaultId: 'short-drama',
+      defaultId: 'short-drama-v2',
       list: vi.fn(async () => [...ids, reviewerId].map(id => ({ id }))),
       resolve: vi.fn(async (id: string) => ({ id: id === 'editing' ? 'short-drama' : id })),
-      compositionInventory: vi.fn(async () => [...ids, reviewerId].map(id => ({ id, isDefault: id === 'short-drama', rows: [{ id: 'persona' }] }))),
+      compositionInventory: vi.fn(async () => [...ids, reviewerId].map(id => ({ id, isDefault: id === 'short-drama-v2', rows: [{ id: 'persona' }] }))),
       mount,
       serviceFor: vi.fn((agent: { preset: string }, name: string) => agent.preset === 'creation' && name === 'skills'
         ? { list: vi.fn(async () => creationSkills), get: vi.fn(async (name: string) => loadSkill(creationSkills, name)) } : undefined),
@@ -265,7 +268,8 @@ function fixture(packaged = false) {
       if (options.meta.agentPreset === 'short-drama') {
         for (const listener of createdListeners) listener({ agent, signal: creationController.signal })
       }
-      return { agent: options.meta.agentPreset === 'short-drama' ? agent : { preset: options.meta.agentPreset }, dispose }
+      return { agent: options.meta.agentPreset === 'short-drama' ? agent
+        : options.meta.agentPreset === 'short-drama-v2' ? currentAgent : { preset: options.meta.agentPreset }, dispose }
     }) }
     toolDiscovery = { state: vi.fn(() => ({ loaded: [...selected], pinned: [] })) }
     tools = { execute: vi.fn(async (input: Pick<ToolBatchInput, 'calls' | 'signal' | 'log'> & {
@@ -283,26 +287,30 @@ function fixture(packaged = false) {
         message: createToolResultMessage({ callId: call.id, content: result.content, isError: result.isError }),
       }, { surfaceOp: 'append', sourceEventSeqs: [event.seq] })
       return { results: [{ callId: call.id, result }], additionalContexts: [], concluded: false }
-    }), schemas: vi.fn((key?: { preset: string }): { name: string; description?: string }[] => {
+    }), schemas: vi.fn((key?: { preset: string }): { name: string; description?: string; parameters?: object }[] => {
       if (key === undefined) return []
       if (key.preset === reviewerId) return []
-      const shell = process.platform === 'win32' ? 'pwsh' : 'bash'
-      return (key.preset === 'short-drama' ? [...names.filter(name => !['jubian_video', 'ask_user_question', 'todo_write', 'todo_update'].includes(name)), ...editingCapabilityNames, ...sourceCapabilityNames, 'tool_search', 'tool_context']
+      const shell = platform === 'win32' ? 'pwsh' : 'bash'
+      return (['short-drama', 'short-drama-v2'].includes(key.preset) ? [...names, ...editingCapabilityNames, ...sourceCapabilityNames, 'tool_search', 'tool_context']
         : key.preset === 'main-session' ? []
           : key.preset === 'minimal' ? [shell]
             : key.preset === 'creation' ? ['read', 'skill', shell, 'present', 'audio_transcribe', 'video_contact_sheet', 'video_ocr',
-              'drama_assets', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', ...sourceCapabilityNames]
+              'drama_shot', 'drama_bgm', 'drama_render', 'drama_project', 'drama_draft_dir', 'jianying_draft', ...sourceCapabilityNames]
               : key.preset === 'bot-coordinator' ? ['read', 'skill', shell, ...coordinatorCapabilityNames]
                 : key.preset === 'standard' ? ['read', 'skill', shell, 'present', ...standardCapabilityNames, ...sourceCapabilityNames]
-                  : ['read', 'skill', shell, 'subagent', 'audio_transcribe', ...(key.preset === 'ptc' ? [] : ['workflow'])]).map(name => ({ name, description: editingModelInput.tools[name] ?? 'Fixture capability.' }))
+                  : ['read', 'skill', shell, 'subagent', 'audio_transcribe', ...(key.preset === 'ptc' ? [] : ['workflow'])]).map(name => ({
+        name, description: editingModelInput.tools[name] ?? 'Fixture capability.',
+        ...(name === 'jubian_official' ? { parameters: { properties: { method: { enum: methods } } } }
+          : name === 'generation_job' ? { parameters: { properties: { source: { enum: ['muse-history'] }, action: { enum: actions } } } } : {}),
+      }))
     }) }
-    agentTeams = { isEnabled: vi.fn((agent: { preset: string }) => agent.preset === 'short-drama') }
+    agentTeams = { isEnabled: vi.fn((agent: { preset: string }) => ['short-drama', 'short-drama-v2'].includes(agent.preset)) }
     systemPrompt = { assemble: vi.fn(async (context: { agent: { preset: string }; scope: { preset: string } }) => ({
       sections: context.scope.preset === 'short-drama'
         ? [{ name: 'deployment:persona-prefix', text: editingModelInput.personaPrefix },
           { name: 'editing:delivery', text: '文字稿默认使用 Word（.docx），通过 screenplay_export_docx 转换。' }]
         : [],
-      tools: context.scope.preset === 'short-drama'
+      tools: ['short-drama', 'short-drama-v2'].includes(context.scope.preset)
         ? this.tools.schemas(context.scope).filter(tool => ['read', 'skill', 'tool_search', 'tool_context'].includes(tool.name) || selected.has(tool.name))
         : ['ptc', 'creation', 'cordis'].includes(context.scope.preset)
           ? [{ name: 'run_code' }] : this.tools.schemas(context.scope),
@@ -320,7 +328,7 @@ function fixture(packaged = false) {
   }
   // Execute exactly the emitted plugin body; fixture services never impersonate a real prepared-runtime smoke.
   const collectCallSites = vi.fn((frames: number, options: { sourceMap: boolean }) => getCallSites(frames, options))
-  const rejectionEvents = Object.assign(new EventEmitter(), { platform: process.platform })
+  const rejectionEvents = Object.assign(new EventEmitter(), { platform })
   const diagnosticLog = vi.fn((_line: string) => {})
   const source = desktopSmokePluginSource(root, home)
   expect(source).toMatch(/export const inject = \[[^\]]*'credentials'/u)
@@ -340,7 +348,7 @@ function fixture(packaged = false) {
     if (response.statusCode !== 200) throw new Error(text)
   }
   const apply = async (ctx: TestContext) => { register(ctx); await request() }
-  return { ctx: new TestContext(), apply, register, request, agent, agentCtx, mount, dispose, names,
+  return { ctx: new TestContext(), apply, register, request, agent, currentAgent, agentCtx, mount, dispose, names, methods, actions,
     sourceCapabilityNames, editingCapabilityNames, selected, skills, creationSkills, cordisSkill, skillRoot, layout, home, root,
     agentFiber, ownerFiber, emitLifecycle, observerDisposers, lifecycleListeners, collectCallSites,
     creationController, createdListeners, createdDisposers, rejectionEvents, diagnosticLog, responseText: () => responseText }
@@ -352,7 +360,7 @@ it('defers preset checks until the Host-ready caller requests them', async () =>
   expect(f.ctx.agents.create).not.toHaveBeenCalled()
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
   await f.request()
-  expect(f.ctx.agents.create).toHaveBeenCalledTimes(17)
+  expect(f.ctx.agents.create).toHaveBeenCalledTimes(19)
 })
 
 it('rejects a product runtime without the Muse inbox feedback entry', async () => {
@@ -365,13 +373,15 @@ it('awaits full preset mounting and reads agent-scoped tools and bundled skills 
   const f = fixture()
   await f.apply(f.ctx)
   expect(f.mount).toHaveBeenCalledWith(f.agentCtx, 'short-drama')
+  expect(f.mount).toHaveBeenCalledWith(f.agentCtx, 'short-drama-v2')
+  expect(f.ctx.tools.schemas).toHaveBeenCalledWith(f.currentAgent)
   expect(f.ctx.tools.schemas).toHaveBeenCalledWith(f.agent)
   expect(f.ctx.systemPrompt.assemble).toHaveBeenCalledWith({ agent: f.agent, scope: f.agent })
   expect(f.ctx.skills.list).toHaveBeenCalledWith({ scope: f.agent, cwd: f.layout.cwd })
   expect(f.ctx.agentPresets.serviceFor).toHaveBeenCalledWith({ preset: 'creation' }, 'skills')
   expect(f.ctx.skills.list).not.toHaveBeenCalledWith({ scope: { preset: 'creation' }, cwd: f.layout.cwd })
-  expect(f.dispose).toHaveBeenCalledTimes(17)
-  expect(f.ctx.agents.create).toHaveBeenCalledTimes(17)
+  expect(f.dispose).toHaveBeenCalledTimes(19)
+  expect(f.ctx.agents.create).toHaveBeenCalledTimes(19)
   expect(f.mount).toHaveBeenCalledWith(f.agentCtx, 'bot-coordinator')
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(true)
 })
@@ -539,7 +549,7 @@ it('bounds lifecycle observations and isolates observer failures without changin
   expect(diagnostic.droppedRecords).toBeGreaterThan(0)
   expect(diagnostic.observerErrors.some(error => error.message.includes('observer-only getter failure'))).toBe(true)
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(true)
-  expect(f.dispose).toHaveBeenCalledTimes(17)
+  expect(f.dispose).toHaveBeenCalledTimes(19)
   for (const dispose of f.observerDisposers) expect(dispose).toHaveBeenCalledOnce()
   for (const listeners of f.lifecycleListeners.values()) expect(listeners.size).toBe(0)
 })
@@ -613,7 +623,7 @@ it('retains the disposal event when native call-site collection fails', async ()
   expect(diagnostic.observerErrors).toHaveLength(1)
   expect(diagnostic.observerErrors[0]?.event).toBe('getCallSites')
   expect(diagnostic.observerErrors[0]?.message).toContain('call-site collection unavailable')
-  expect(f.dispose).toHaveBeenCalledTimes(17)
+  expect(f.dispose).toHaveBeenCalledTimes(19)
   for (const dispose of f.observerDisposers) expect(dispose).toHaveBeenCalledOnce()
 })
 
@@ -815,7 +825,7 @@ it.each(defaultHostSkills)('rejects shared Muse skill %s missing from the packag
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it.each(['drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'jubian_budget', 'video_inspect', 'video_ocr'])('rejects a missing project tool %s', async (name) => {
+it.each(['drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revision', 'source_recover', 'screenplay_export_docx', 'jubian_official', 'generation_job', 'video_inspect', 'video_ocr'])('rejects a missing project tool %s', async (name) => {
   const f = fixture()
   const schemas = f.ctx.tools.schemas.getMockImplementation()!
   f.ctx.tools.schemas.mockImplementation(key => key?.preset === 'short-drama'
@@ -825,7 +835,7 @@ it.each(['drama_project', 'drama_draft_dir', 'jianying_draft', 'manuscript_revis
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it.each(['tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16'])('rejects a missing product skill %s', async (name) => {
+it.each(['tweet-drama-script-convert', 'tweet-drama-script-split', 'tweet-drama-asset-vision-check', 'protagonist-asset-sheet', 'shot-script-creator-16-9-3d', 'shot-script-creator-9-16'])('rejects a missing product skill %s', async (name) => {
   const f = fixture()
   const index = f.skills.findIndex(skill => skill.name === name)
   f.skills.splice(index, 1)
@@ -833,11 +843,10 @@ it.each(['tweet-drama-project-bible', 'tweet-drama-voice-continuity', 'shot-scri
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it('rejects a missing shared snatch skill', async () => {
+it.each(['jubian-snatch', 'jubian-project-upload'])('rejects retired bundled skill %s', async (name) => {
   const f = fixture()
-  const index = f.skills.findIndex(skill => skill.name === 'jubian-snatch')
-  f.skills.splice(index, 1)
-  await expect(f.apply(f.ctx)).rejects.toThrow('missing product skill jubian-snatch')
+  f.skills.push({ ...f.skills[0]!, name })
+  await expect(f.apply(f.ctx)).rejects.toThrow('legacy Jubian skill remains active: ' + name)
 })
 
 it.each([false, true])('rejects a runtime without its Word export helper (packaged=%s)', async (packaged) => {
@@ -868,8 +877,8 @@ it('rejects WeChat acquisition without its packaged Windows bridge', async () =>
   await expect(f.apply(f.ctx)).rejects.toThrow('missing WeChat helper win_bridge.ps1')
 })
 
-it.runIf(process.platform === 'win32')('rejects an installed runtime without its packaged video OCR bridge', async () => {
-  const f = fixture(true)
+it('rejects a Windows runtime without its packaged video OCR bridge', async () => {
+  const f = fixture(true, 'win32')
   const script = join(f.root, 'node_modules/@deepseek-ai/dsh-tool-video-inspect/scripts/ocr_bridge.ps1')
     .replace(/([\\/])app\.asar([\\/])/u, '$1app.asar.unpacked$2')
   rmSync(script)
@@ -886,7 +895,7 @@ it('rejects extra agent-local tools in the minimal preset', async () => {
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it.each(['short-drama', 'ptc', 'standard', 'cordis', 'bot-coordinator', 'creation'])('rejects missing transcription in %s', async (preset) => {
+it.each(['short-drama', 'short-drama-v2', 'ptc', 'standard', 'cordis', 'bot-coordinator', 'creation'])('rejects missing transcription in %s', async (preset) => {
   const f = fixture()
   const schemas = f.ctx.tools.schemas.getMockImplementation()!
   f.ctx.tools.schemas.mockImplementation(key => key?.preset === preset
@@ -896,7 +905,7 @@ it.each(['short-drama', 'ptc', 'standard', 'cordis', 'bot-coordinator', 'creatio
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it.each(['run_code', 'drama_assets', 'source_snapshot', 'video_contact_sheet', 'video_ocr'])('rejects creation without %s', async (name) => {
+it.each(['run_code', 'drama_shot', 'source_snapshot', 'video_contact_sheet', 'video_ocr'])('rejects creation without %s', async (name) => {
   const f = fixture()
   if (name === 'run_code') {
     const assemble = f.ctx.systemPrompt.assemble.getMockImplementation()!
@@ -1124,7 +1133,7 @@ it('refuses a roster with additional presets before creating an agent', async ()
   expect(f.ctx.agents.create).not.toHaveBeenCalled()
 })
 
-it.each(['short-drama', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation', 'muse-manuscript-continuity-reviewer'])
+it.each(['short-drama', 'short-drama-v2', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation', 'muse-manuscript-continuity-reviewer'])
 ('refuses a roster missing product preset %s before creating an agent', async (missing) => {
   const f = fixture()
   f.ctx.agentPresets.list.mockResolvedValue((await f.ctx.agentPresets.list()).filter(preset => preset.id !== missing))
@@ -1153,7 +1162,7 @@ it('rejects ordinary tools in the private reviewer and awaits its disposal', asy
   f.ctx.tools.schemas.mockImplementation(key => key?.preset === 'muse-manuscript-continuity-reviewer'
     ? [{ name: 'write' }] : schemas(key))
   await expect(f.apply(f.ctx)).rejects.toThrow('private continuity reviewer exposes ordinary tools')
-  expect(f.dispose).toHaveBeenCalledTimes(17)
+  expect(f.dispose).toHaveBeenCalledTimes(19)
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
@@ -1191,7 +1200,7 @@ it.each(editingModelInput.retiredAccountTools)('rejects retired built-in account
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it.each(['short-drama', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation'])
+it.each(['short-drama', 'short-drama-v2', 'ptc', 'standard', 'minimal', 'cordis', 'bot-coordinator', 'creation'])
 ('rejects an unlisted built-in account MCP in %s', async (preset) => {
   const f = fixture()
   const name = 'mcp__muse-account__unlisted_tool'
@@ -1223,10 +1232,30 @@ it('rejects a short-drama preset without its source report tool', async () => {
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it('rejects an editing mode without its script-pool reader', async () => {
+it.each([
+  ['short-drama-v2', 'jubian_video'], ['short-drama-v2', 'jubian_budget'], ['short-drama', 'jubian_watch'],
+  ['creation', 'jubian_find'], ['standard', 'jubian_snatch'], ['main-session', 'jubian_asset'],
+])('rejects a legacy tool in %s: %s', async (preset, name) => {
   const f = fixture()
-  f.sourceCapabilityNames.splice(f.sourceCapabilityNames.indexOf('jubian_find'), 1)
-  await expect(f.apply(f.ctx)).rejects.toThrow('missing product tool jubian_find')
+  const schemas = f.ctx.tools.schemas.getMockImplementation()!
+  f.ctx.tools.schemas.mockImplementation(key => key?.preset === preset ? [...schemas(key), { name }] : schemas(key))
+  await expect(f.apply(f.ctx)).rejects.toThrow('legacy Jubian tool remains active: ' + name + ' in ' + preset)
+  expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
+})
+
+it.each(['prepare', 'submit', 'discover_episode', 'inspect_episode', 'recover_video', 'retry_task'])(
+  'rejects an unsafe or incomplete official contract: %s', async (method) => {
+    const f = fixture()
+    if (method === 'retry_task') f.methods.push(method)
+    else f.methods.splice(f.methods.indexOf(method), 1)
+    await expect(f.apply(f.ctx)).rejects.toThrow('official Jubian operations differ in short-drama')
+  },
+)
+
+it('rejects a write action in Muse history', async () => {
+  const f = fixture()
+  f.actions.push('submit')
+  await expect(f.apply(f.ctx)).rejects.toThrow('Muse job history must be read-only in short-drama')
 })
 
 it('rejects an editing mode missing a standard tool', async () => {
@@ -1277,9 +1306,12 @@ it.each(['missing', 'without Word', 'without export'])('rejects editing delivery
 it('loads deferred source definitions through committed context receipts and restores initial visibility', async () => {
   const f = fixture()
   await f.apply(f.ctx)
-  expect(f.ctx.tools.execute.mock.calls.map(([call]) => contextArguments(call).operation)).toEqual(['load', 'release', 'load', 'release'])
-  for (const [batch] of f.ctx.tools.execute.mock.calls) {
-    expect(batch.agent).toBe(f.agent)
+  expect(f.ctx.tools.execute.mock.calls.map(([call]) => contextArguments(call).operation)).toEqual([
+    'load', 'release', 'load', 'release', 'load', 'release', 'load', 'release',
+  ])
+  for (const [index, [batch]] of f.ctx.tools.execute.mock.calls.entries()) {
+    expect(batch.agent).toBe(index < 4 ? f.agent : f.currentAgent)
+    expect(contextArguments(batch).tools).toContain('jubian_official')
     expect(batch.log).toEqual({ turn: 1, step: 1 })
     expect(batch.calls[0]?.type).toBe('tool-call')
   }
@@ -1288,7 +1320,7 @@ it('loads deferred source definitions through committed context receipts and res
     'tool/call', 'tool/result', 'tool/call', 'tool/result',
   ])
   expect([...f.selected]).toEqual([])
-  expect(f.dispose).toHaveBeenCalledTimes(17)
+  expect(f.dispose).toHaveBeenCalledTimes(19)
 })
 
 it.each(Object.keys(editingModelInput.tools))('rejects a missing authorized source definition %s', async (missing) => {
@@ -1305,9 +1337,9 @@ it.each(Object.keys(editingModelInput.tools))('rejects a changed authorized desc
   await expect(f.apply(f.ctx)).rejects.toThrow('editing authorized tool description changed: ' + name)
 })
 
-it('rejects source definitions exposed before discovery', async () => {
+it.each(['source_snapshot', 'jubian_official'])('rejects %s exposed before discovery', async (name) => {
   const f = fixture()
-  f.selected.add('source_snapshot')
+  f.selected.add(name)
   await expect(f.apply(f.ctx)).rejects.toThrow('source tools must remain deferred before discovery')
 })
 
@@ -1394,11 +1426,24 @@ it.each(Object.keys(editingModelInput.tools))('rejects a changed model-visible d
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
 })
 
-it('rejects an editing mode that loses a standard video tool', async () => {
+it('rejects a default preset missing the official tool despite a working historical preset', async () => {
   const f = fixture()
-  f.editingCapabilityNames.splice(f.editingCapabilityNames.indexOf('jubian_video'), 1)
-  await expect(f.apply(f.ctx)).rejects.toThrow('missing product tool jubian_video')
+  const schemas = f.ctx.tools.schemas.getMockImplementation()!
+  f.ctx.tools.schemas.mockImplementation(key => key?.preset === 'short-drama-v2'
+    ? schemas(key).filter(tool => tool.name !== 'jubian_official') : schemas(key))
+  await expect(f.apply(f.ctx)).rejects.toThrow('missing product tool jubian_official in short-drama-v2')
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
+})
+
+it('rejects an official tool absent from model input after loading', async () => {
+  const f = fixture()
+  const assemble = f.ctx.systemPrompt.assemble.getMockImplementation()!
+  f.ctx.systemPrompt.assemble.mockImplementation(async (context) => {
+    const result = await assemble(context)
+    result.tools = result.tools.filter(tool => tool.name !== 'jubian_official')
+    return result
+  })
+  await expect(f.apply(f.ctx)).rejects.toThrow('official Jubian tool did not load in short-drama')
 })
 
 it.each(['directory', 'registry'])('rejects XHS in the product %s and disposes the created agent', async (source) => {
@@ -1441,7 +1486,7 @@ it('accepts an additional model-invocable virtual skill without a filesystem pat
   }])
   await f.apply(f.ctx)
   expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(true)
-  expect(f.dispose).toHaveBeenCalledTimes(17)
+  expect(f.dispose).toHaveBeenCalledTimes(19)
 })
 
 it.each([...defaultHostSkills,
@@ -1589,7 +1634,7 @@ it('waits for Agent teardown before checking later presets or marking completion
     expect(existsSync(join(f.home, '.desktop-product-smoke-complete'))).toBe(false)
     release.resolve(undefined)
     await request
-    expect(f.dispose).toHaveBeenCalledTimes(17)
+    expect(f.dispose).toHaveBeenCalledTimes(19)
   } finally {
     release.resolve(undefined)
     await request

@@ -24,6 +24,7 @@ import { MuseMediaClient } from './media.ts'
 import { MuseMediaImporter } from './media-import.ts'
 import { mountMuseMediaTools } from './media-tools.ts'
 import { MuseGenerationClient } from './generation.ts'
+import { mountGenerationHistory } from './generation-history.ts'
 import { mountMuseGenerationTools, MuseGenerationUploads } from './generation-tools.ts'
 import { gatewayPortraits, mountMuseAssetManifest } from './asset-card.ts'
 import { assetBatchNotifier } from './asset-batch.ts'
@@ -168,6 +169,8 @@ export interface Config {
    * private Muse login.
    */
   readonly generationTools: boolean
+  /** Explicit read-only recovery. Account serves the Host owner, workspace also enables local desktop history tools. */
+  readonly generationHistory: 'off' | 'account' | 'workspace'
   /**
    * With `generationTools`, also register video batches by episode, each Bot's video settings and the batch query. Off by
    * default: video is made through the 剧变 connector, and the image tools say so.
@@ -438,6 +441,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   feedbackTools: Schema.boolean().default(false),
   mediaTools: Schema.boolean().default(false),
   generationTools: Schema.boolean().default(false),
+  generationHistory: Schema.union([Schema.const('off'), Schema.const('account'), Schema.const('workspace')]).default('off'),
   videoGeneration: Schema.boolean().default(false),
   generationRequestTimeoutMs: Schema.number().step(1).min(1_000).max(300_000).default(60_000),
   generationUploadTimeoutMs: Schema.number().step(1).min(10_000).max(3_600_000).default(1_800_000),
@@ -540,6 +544,9 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
  */
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const baseUrl = museGatewayOrigin(config.baseUrl)
+  if (config.generationHistory !== 'off' && (config.generationTools || config.videoGeneration || config.jubianConsoleTokenRef !== undefined)) {
+    throw new Error('muse-account: generationHistory cannot enable generation or connector synchronization')
+  }
   const accountHome = config.accountHome ?? dshHomePath('muse-account')
   if (!isAbsolute(accountHome)) throw new Error('muse-account: accountHome must be absolute')
   const runtimeHome = config.runtimeHome ?? accountHome
@@ -612,6 +619,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       mountMuseMediaTools(scope, media, importer)
     }).await()
   }
+  const generationAccount = { baseUrl, sessionFile: join(accountHome, 'session.json'),
+    requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
+    portraitSubmitTimeoutMs: config.generationPortraitSubmitTimeoutMs, maxReplyBytes: config.generationMaxReplyBytes,
+    maxImageBytes: config.generationMaxImageBytes, maxVideoBytes: config.generationMaxVideoBytes }
+  const history = config.generationHistory === 'off' ? undefined : await mountGenerationHistory(ctx, config.generationHistory, {
+    ...(config.accountPinFile === undefined ? {} : { pin: { file: config.accountPinFile, gateway } }),
+    account: generationAccount, folder: join(runtimeHome, 'generation', 'batches'), capFallbackPercent: config.videoCapFallbackPercent,
+    assets: config.assetCard, save: { directory: config.generationDirectory, maxDownloadBytes: config.generationMaxDownloadBytes,
+      downloadTimeoutMs: config.generationDownloadTimeoutMs, concurrency: config.generationConcurrency },
+  })
   let generation: MuseGenerationClient | undefined
   let videoBatches: MuseVideoBatches | undefined
   if (config.generationTools) {
@@ -619,10 +636,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     if (ctx.get('subprocess') === undefined || ctx.get('sandboxPolicy') === undefined) {
       throw Error('muse-account: generationTools requires subprocess and sandboxPolicy providers')
     }
-    const client = new MuseGenerationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
-      requestTimeoutMs: config.generationRequestTimeoutMs, uploadTimeoutMs: config.generationUploadTimeoutMs,
-      portraitSubmitTimeoutMs: config.generationPortraitSubmitTimeoutMs, maxReplyBytes: config.generationMaxReplyBytes,
-      maxImageBytes: config.generationMaxImageBytes, maxVideoBytes: config.generationMaxVideoBytes })
+    const client = new MuseGenerationClient(generationAccount)
     generation = client
     const uploads = new MuseGenerationUploads(client)
     // Batches run in the background of this plugin scope; a batch still running when it unloads becomes interrupted.
@@ -803,12 +817,12 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
   }
   if (config.knowledgeGuard !== undefined && examCheck !== undefined) mountKnowledgeGuard(ctx, config.knowledgeGuard.root, examCheck)
-  let generationRecords: MuseGenerationRecordsClient | undefined
+  let generationRecords: Pick<MuseGenerationRecordsClient, 'records'> | undefined
   if (config.generationRecords) {
     const reads = new MuseGenerationRecordsClient({ baseUrl, sessionFile: join(accountHome, 'session.json'),
       consolePath: config.adminConsolePath, requestTimeoutMs: config.adminRequestTimeoutMs })
     ctx.effect(() => () => { reads.dispose() }, 'muse-account: stop generation reads')
-    generationRecords = reads
+    generationRecords = history === undefined ? reads : history.guardRecords(reads)
   }
   let connectors: MuseConnectorClient | undefined
   let jubianConsole: MuseJubianConsoleSync | undefined
@@ -853,6 +867,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     browserLogin, asr, models, feedback, voiceSlots, credit,
     ...(remote === undefined ? {} : { remote }), ...(data === undefined ? {} : { data }), ...(admin === undefined ? {} : { admin }),
     ...(administrators === undefined ? {} : { administrators }), ...(generationRecords === undefined ? {} : { generationRecords }),
+    ...(history === undefined ? {} : { generation: history.generation, videoBatchHistory: history.videoBatchHistory }),
     ...(generation === undefined ? {} : { generation }), ...(videoBatches === undefined ? {} : { videoBatches }),
     ...(connectors === undefined ? {} : { connectors }), ...(jubianConsole === undefined ? {} : { jubianConsole }) })
   await service.await()

@@ -23,6 +23,7 @@ import { recordedVideoPreview, recoveryProject } from './video-recovery-project.
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises'
 import { promptRiskReview } from './prompt-risk.ts'
 import type { PromptRiskReviewOptions } from './prompt-risk.ts'
+import { voiceContinuityReview } from './prompt-speech.ts'
 import { readVideoSources, resolveVideoSourceOptions } from './video-sources.ts'
 import type { VideoSourceOptions } from './video-sources.ts'
 import type { CardCheck } from './card-reads.ts'
@@ -44,6 +45,8 @@ import type { CostEstimate, WriteBudgetReceipt } from './write.ts'
 import type { VideoModelOption } from './video-session-types.ts'
 import { atomicWriteJson } from './json-file.ts'
 import { readAccountFunds } from './account-funds.ts'
+import type { DirectItem, DirectOrder } from './direct-payment.ts'
+import { directVideoEstimate } from './gateway-video.ts'
 import { assertSelectionReady, clearReselection } from './reselection.ts'
 import { reviewAssetReferences } from './asset-reference-review.ts'
 export { atomicWriteJson } from './json-file.ts'
@@ -464,7 +467,7 @@ async function videoCatalogue(client: JubianClient): Promise<unknown> {
 
 /** Build a read-only preview, retaining the pure builder's package-authored validation details. */
 async function livePreview(client: JubianClient, storyboardId: number, createdAt: string):
-Promise<NativeVideoPreview> {
+Promise<{ preview: NativeVideoPreview; models: unknown }> {
   let inputs: Awaited<ReturnType<typeof loadLiveInputs>>
   try { inputs = await loadLiveInputs(client, storyboardId) }
   catch (error) {
@@ -475,7 +478,7 @@ Promise<NativeVideoPreview> {
   }
   const { storyboard, assets } = inputs
   const models = await preflightRead('model_catalogue_read', () => videoCatalogue(client))
-  try { return buildNativeVideoPreview({ storyboard, assets, models, createdAt }) }
+  try { return { preview: buildNativeVideoPreview({ storyboard, assets, models, createdAt }), models } }
   catch (error) {
     if (!(error instanceof JubianError) || error.code === 'INVALID_ARGUMENT'
       || error.detail?.startsWith('IMAGE_REFERENCE_CONFLICT:')) throw error
@@ -773,111 +776,6 @@ async function assertProjectNoEpisodePaidHold(projectRoot: string, preview: Nati
   }
 }
 
-/** Detect speech and off-screen thoughts, including speaker directions, outside action, visual and negative fields. */
-function hasPromptSpeech(prompt: string): boolean {
-  const names = new Set<string>()
-
-  for (const match of prompt.matchAll(/@\[([^\]]+)\]\([^)]*\)/gu)) names.add((match[1] as string).trim())
-  for (const match of prompt.matchAll(/^[ \t]*说话人\s*[：:]\s*([^\n\r；;]+)/gmu)) {
-    names.add((match[1] as string).trim())
-  }
-  for (const match of prompt.matchAll(/^[ \t]*(?:人物|角色|角色名|出镜人物)\s*[：:]\s*([^\n\r]+)/gmu)) {
-    for (const raw of (match[1] as string).split(/[、，,；;\/|]/u)) {
-      const entry = raw.trim()
-      if (/^(?:不要|不得|禁止|避免|排除|不出现)/u.test(entry)
-        || /[（(][^）)]*(?:不要|不得|禁止|避免|排除|不出现|不说话|不发声|无台词|没有台词)[^）)]*[）)]/u.test(entry)) continue
-      const name = entry.replace(/\s*[（(][^）)]*[）)]\s*$/u, '').trim()
-      if (/^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u.test(name)
-        && !/^(?:无|没有|暂无|none|null)$/iu.test(name)) names.add(name)
-    }
-  }
-  const fields = new Set(['场景', '场景名称', '核心场景', '镜头', '景别', '时长', '动作', '人物动作', '动作状态',
-    '人物', '角色', '角色名', '出镜人物', '说话人', '主体', '主体状态追踪', '道具', '关键道具',
-    '风格', '声音', '声音参考', '音色', '语气', '语速', '音量', '停顿', '音效', '配乐', '说明', '参考',
-    '字幕', '画面', '画面文字', '屏幕显示', '发声类型', '语音类型', '负面提示', '负向提示', '禁止', '规则', '提示词'])
-  const emptySpeech = /^(?:无(?:对白|台词|旁白|语音|声音)?|没有(?:台词|对白|旁白)?|暂无(?:台词|对白|旁白)?|不说话|不发声|none|null)[。.!！]?$/iu
-  const silentDirection = /(?:不说话|不发声|无(?:对白|台词|旁白|语音)|没有(?:对白|台词|旁白|语音))/u
-  const negativeField = /^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)$/iu
-  const negatedCue = /(?:不要|不得|禁止|避免|不写|无|没有|不|并未)(?:使用|通过|用)?\s*$/u
-  const speakerName = /^[\p{L}\p{N}·][\p{L}\p{N}· .]{0,29}$/u
-  const explicitSpeech = new RegExp(
-    String.raw`(?:^|[\s，,；;：:。！？.!?—–])(?:台词|对白|旁白|解说|画外音|画外声|心声|内心独白|VO|OS|dialogue)`
-      + String.raw`\s*(?:[（(]([^（）()]*)[）)]\s*)?[：:]\s*([^；;]+)`,
-    'giu',
-  )
-  const shotSpeech = new RegExp(
-    String.raw`(?:画内开口(?:说)?|(?:随即|再次)开口|(?:内心独白|内心话)(?:以画外音)?(?:响起|继续)|画外内心独白|`
-      + String.raw`画外音(?:在画外)?(?:响起|继续|说完这一句))(?:[，,]\s*语气[^：:，,；;。！？]{1,24})?\s*[：:]\s*([^；;]+)`,
-    'gu',
-  )
-  let inVoiceInstructions = false
-  for (const raw of prompt.split(/\r?\n/u)) {
-    const heading = /^(?:【([^】]+)】|#{1,6}\s+([^：:]+)|\*\*([^*]+)\*\*|配音指令|配音台词|对白台词)\s*[：:]?$/u.exec(raw.trim())
-    if (heading !== null) {
-      inVoiceInstructions = /^(?:配音指令|配音台词|对白台词)$/u.test((heading[1] ?? heading[2] ?? heading[3] ?? heading[0]).replace(/[：:]$/u, '').trim())
-      continue
-    }
-    const line = raw.trim().replace(/^(?:[-*+]\s+|\d+[.)、]\s*)/u, '')
-    if (/^(?:负面提示|负向提示|negative prompt|negative|禁止|规则)\s*[：:]/iu.test(line)) {
-      inVoiceInstructions = false
-      continue
-    }
-    const numberedShot = /^(?:镜头|分镜|shot)\s*[\d一二三四五六七八九十百零〇]+\s*(?:[（(][^）)]*[）)]\s*)?[：:]/iu.test(line)
-    if (numberedShot) inVoiceInstructions = false
-    const ignored = [...line.matchAll(
-      /(?:^|[\s：:，,；;。！？.!?])(场景|场景名称|核心场景|动作|人物动作|动作状态|主体状态追踪|字幕|画面文字|屏幕文字|屏幕显示|文字内容|负面提示|负向提示|negative prompt|negative|禁止|规则)\s*[：:]/giu,
-    )]
-    const quotes = [...line.matchAll(/“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"/gu)]
-    const outsideQuote = (index: number): boolean => !quotes.some(quote => index > quote.index
-      && index < quote.index + quote[0].length)
-    const speechAt = (index: number, explicitField = false): boolean => outsideQuote(index) && !ignored.some((field) => {
-      if (field.index > index || !outsideQuote(field.index)) return false
-      if (negativeField.test(String(field[1]))) return true
-      const action = /^(?:动作|人物动作|动作状态|主体状态追踪)$/u.test(String(field[1]))
-      if (action && explicitField) return false
-      if ([...line.slice(field.index, index + 1).matchAll(action ? /[；;。！？.!?]/gu : /[；;]/gu)]
-        .some(separator => outsideQuote(field.index + separator.index))) return false
-      if (explicitField && /\s/u.test(line[index] ?? '')
-        && line.slice(field.index + field[0].length, index).trim() !== '') return false
-      return true
-    })
-    for (const speech of line.matchAll(explicitSpeech)) {
-      if (speech[2] === undefined || silentDirection.test(speech[1] ?? '') || !speechAt(speech.index, true)) continue
-      const before = line.slice(0, speech.index).trim()
-      const content = speech[2].trim().replace(/^[^：:]{1,30}[：:]\s*/u, '').trim()
-      if (!negatedCue.test(before)
-        && content !== '' && !emptySpeech.test(content)) return true
-    }
-    if (numberedShot) {
-      // Positioned voice cues in saved shot descriptions may include prose before the actual words.
-      for (const cue of line.matchAll(shotSpeech)) {
-        if (cue[1] !== undefined && speechAt(cue.index, true) && !negatedCue.test(line.slice(0, cue.index).trim())
-          && cue[1].trim() !== '' && !emptySpeech.test(cue[1].trim())) return true
-      }
-      for (const name of names) {
-        if (name === '') continue
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
-        for (const inline of line.matchAll(new RegExp(`(?:^|[\\s：:，,；;。！？.!?])${escaped}\\s*(?:[（(]([^（）()\\r\\n]*)[）)])?\\s*[：:]\\s*([^；;]+)`, 'giu'))) {
-          if (inline[2] !== undefined && !silentDirection.test(inline[1] ?? '') && speechAt(inline.index)
-            && !/(?:不要|不得|禁止|避免|不写|无|没有)\s*$/u.test(line.slice(0, inline.index).trim())
-            && !emptySpeech.test(inline[2].trim())) return true
-        }
-      }
-    }
-    const named = /^([^：:]{1,30})\s*[：:]\s*(.+)$/u.exec(line)
-    if (named?.[1] === undefined || named[2] === undefined) continue
-    const direction = /[（(]([^（）()\r\n]*)[）)]\s*$/u.exec(named[1])
-    const speaker = named[1].trim().replace(/\s*[（(][^（）()\r\n]*[）)]\s*$/u, '')
-    const content = named[2].trim()
-    if (!silentDirection.test(direction?.[1] ?? '')
-      && !fields.has(speaker) && !/^(?:无(?:对白|台词|旁白|语音|声音|人物|角色)?$|没有|不要|禁止|避免|不得)/u.test(speaker)
-      && !emptySpeech.test(content)
-      && (names.has(speaker) || (inVoiceInstructions && speakerName.test(speaker))
-        || (/^[\p{L}\p{N}·]{1,30}$/u.test(speaker) && /^[“"「『]/u.test(content)))) return true
-  }
-  return false
-}
-
 /**
  * Prepare one storyboard-native video package without any remote write.
  * @param client - Jubian transport.
@@ -886,17 +784,21 @@ function hasPromptSpeech(prompt: string): boolean {
  * @param review - Resolved optional literal-term review settings.
  * @param sourceOptions - Optional bounded existing-video scan settings, resolved before reading history.
  * @param signal - Foreground cancellation for advisory history reads.
+ * @param order - Caller-scoped direct payment identity.
+ * @param directOnly - Include a local estimate from the exact live 剧变 catalogue row, outside the saved preview.
  * @returns The persisted preview, its path and advisory findings; existing-video evidence is not part of its fingerprint.
  * @throws {JubianError} `CONTRACT_CHANGED` when any live identity or setting fails.
  */
 export async function prepareVideoMethod(client: JubianClient, ledger: JubianLedger, args: {
+  script_id?: number | undefined
   storyboard_id?: number | undefined
   project_dir?: string | undefined
   content_duration_ms?: number | undefined
 }, review?: PromptRiskReviewOptions, sourceOptions?: VideoSourceOptions,
-signal?: AbortSignal): Promise<Record<string, unknown>> {
+signal?: AbortSignal, directOnly = false, order?: DirectOrder): Promise<Record<string, unknown>> {
   const storyboardId = positiveInteger(need(args.storyboard_id))
-  const preview = await livePreview(client, storyboardId, new Date().toISOString())
+  const { preview, models } = await livePreview(client, storyboardId, new Date().toISOString())
+  if (order && args.script_id !== undefined && args.script_id !== preview.scriptId) throw new JubianError('CONTRACT_CHANGED', '项目不匹配。')
   const binding = await validateProjectBinding(need(args.project_dir), preview.scriptId)
   const modelConfig = JSON.parse(String(preview.payload.modelConfig)) as Record<string, unknown>
   await assertSelectionReady(ledger, preview.scriptId, storyboardId, modelConfig.prompt)
@@ -910,22 +812,18 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
     + '.storyboard-native.prepared.json')
   await atomicWriteJson(destination, preview)
   const audio = storyboardMaterials(preview.payload).materials.filter(material => material.materialType === 'audio')
-  const hasDialogue = hasPromptSpeech(String(modelConfig.prompt))
+  const voiceReview = voiceContinuityReview(String(modelConfig.prompt), audio.length > 0)
   const existingVideoSources = await readVideoSources(client,
     { script_id: preview.scriptId, storyboard_id: storyboardId }, sourceOptions ?? resolveVideoSourceOptions(), signal)
-  const voiceContinuityReview = hasDialogue
-    ? audio.length === 0
-      ? { status: 'dialogue_without_voice_reference',
-        message: '本卡有对白，但未绑定任何声线参考。首包可作为取样来源；若同一角色还会在后续包说话，先核对首包实际声线并绑定同一角色的认可参考，再提交后续包。仅重复文字描述不能保证跨包同音色。' }
-      : { status: 'voice_reference_present_unverified',
-        message: '本卡有音频参考，仍须逐角色核对实际说话人、引用身份及生成后的听感；存在参考不保证同音色。' }
-    : { status: 'no_dialogue_detected', message: '未从本卡提示词识别到明确对白；如实际有对白，请人工核对。' }
   const assetReferenceReview = await reviewAssetReferences(binding.project_root, String(modelConfig.prompt),
     () => nativeEpisodeScope(preview.payload).episodeCount)
+  const price = directOnly ? directVideoEstimate(models, modelConfig) : undefined
+  if (order && price) order.remember(preview.idempotencyKey, await realpath(destination), price)
   return { ...preview, preview_path: destination, content_duration_ms: contentDurationMs,
+    ...(price ? { price_estimate: price } : {}),
     existing_video_sources: existingVideoSources,
     storyboard_duration_seconds: duration,
-    voice_continuity_review: voiceContinuityReview,
+    voice_continuity_review: voiceReview,
     asset_reference_review: assetReferenceReview,
     ...promptRiskReview([{ storyboard_id: storyboardId,
       card_name: typeof preview.payload.storyboardName === 'string' ? preview.payload.storyboardName : null,
@@ -934,7 +832,7 @@ signal?: AbortSignal): Promise<Record<string, unknown>> {
       duration_seconds: material.audioDuration ?? null,
       duration_basis: material.audioDuration === undefined || material.audioDuration === null
         ? 'unavailable' : 'saved_metadata', duration_verified: false })),
-    next: (voiceContinuityReview.status === 'dialogue_without_voice_reference'
+    next: (voiceReview.status === 'dialogue_without_voice_reference'
       ? '本卡有对白但没有声线参考；跨包角色请先核对首包声音并绑定后续包。' : '')
       + (assetReferenceReview.status === 'review' ? '提交前核对 asset_reference_review 列出的漏 @ 或非本集场景；这只是提醒，不拦截提交。' : '')
       + 'existing_video_sources 保留原卡历史成片；提取或复用时先采用已核实来源，查询未完成不等于没有成片。'
@@ -1179,6 +1077,7 @@ function assertRecordedVideo(recorded: JubianLedgerRecord, preview: NativeVideoP
 async function reconcileNativePreview(client: JubianClient, ledger: JubianLedger, recorded: JubianLedgerRecord,
   preview: NativeVideoPreview, previewPath: string, signal?: AbortSignal): Promise<RecordedVideoReconciliation> {
   assertRecordedVideo(recorded, preview)
+  await ledger.assertPayer(recorded)
   const records = await listAllVideoTasks(client, preview.scriptId, { signal })
   const hydrated = await hydrateRelated(client, records, preview.scriptId, preview.storyboardId,
     nativeEpisodeScope(preview.payload), signal)
@@ -1186,6 +1085,7 @@ async function reconcileNativePreview(client: JubianClient, ledger: JubianLedger
     ? classifyExistingNativeMatches(hydrated, expectationOf(preview, []))
     : classifyNewNativeCandidates(hydrated, expectationOf(preview, recorded.before_task_ids))
   const report = claimReport(claim)
+  if (ledger.directPayer) await ledger.assertPayer(recorded)
   await linkClaimedTask(ledger, recorded.idempotency_key, report)
   return { replayed: true, outcome: recorded.outcome ?? 'unknown', response_sha256: recorded.response_sha256,
     budget: recordedWriteBudget(recorded),
@@ -1214,6 +1114,25 @@ Promise<RecordedVideoReconciliation | undefined> {
   return reconcileNativePreview(client, ledger, recorded, frozen.preview, frozen.preview_path, signal)
 }
 
+/** Verify the complete live specification independently of the caller's reservation. */
+function videoPurchase(order: DirectOrder, path: string, preview: NativeVideoPreview,
+  args: CostEstimate, models: unknown): DirectItem {
+  const config = object(JSON.parse(String(preview.payload.modelConfig)))
+  const quote = directVideoEstimate(models, config)
+  const item = { key: preview.idempotencyKey, request: bodyHash(preview.payload), amount: args.estimated_cost_cny ?? '',
+    basis: args.estimate_basis ?? '', label: `视频分镜 ${preview.storyboardId} · ${String(quote.model)} ${String(quote.resolution)} ${String(quote.seconds)} 秒` }
+  order.match(item, path, quote)
+  return item
+}
+
+/** A person can change the card, project, or price while answering the confirmation. */
+async function recheckPurchase(order: DirectOrder, preview: NativeVideoPreview, path: string, args: CostEstimate): Promise<void> {
+  await validateProjectBinding(projectRootOfPreview(path), preview.scriptId)
+  const { preview: live, models } = await livePreview(order.client, preview.storyboardId, preview.createdAt)
+  if (live.idempotencyKey !== preview.idempotencyKey) throw stalePreview(preview, live)
+  videoPurchase(order, path, live, args, models)
+}
+
 /**
  * Reconcile a frozen native-video preview and submit at most one charged storyboard PUT for its key.
  * @param client - Authenticated transport for live reads and the optional submission.
@@ -1223,9 +1142,11 @@ Promise<RecordedVideoReconciliation | undefined> {
  * @param reconcileOnly - When true, a missing intent refuses before any live rebuild or paid request.
  * @param signal - Optional cancellation of read-only reconciliation.
  * @param beforeSend - Host watch fence persisted before the paid transport begins.
+ * @param order - Direct account and confirmation context.
  * @returns Submission or reconciliation evidence, including unresolved outcomes without automatic resubmission.
  */
 export async function submitVideoMethod(client: JubianClient, ledger: JubianLedger, args: CostEstimate & {
+  script_id?: number | undefined
   preview_path?: string | undefined
   project_dir?: string | undefined
   storyboard_id?: number | undefined
@@ -1233,7 +1154,8 @@ export async function submitVideoMethod(client: JubianClient, ledger: JubianLedg
   /** The person's own words asking to send this package again after 剧变 refused it for an insufficient balance. */
   resubmit_basis?: string | undefined
 }, assertModel?: (model: Record<string, unknown>) => void,
-reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>): Promise<Record<string, unknown>> {
+reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promise<void>,
+order?: DirectOrder): Promise<Record<string, unknown>> {
   const key = need(args.idempotency_key)
   if (!key.trim()) throw new JubianError('CONTRACT_CHANGED')
   signal?.throwIfAborted()
@@ -1249,7 +1171,11 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   // The record is consulted before the live rebuild on purpose: a key that
   // already caused a PUT may only ever be reconciled, and reconciliation must
   // still work after the operator has moved the storyboard on.
+  if (order && (args.script_id !== undefined && args.script_id !== preview.scriptId
+    || args.project_dir !== undefined && await realpath(args.project_dir) !== await realpath(projectRootOfPreview(previewPath))
+    || args.storyboard_id !== undefined && args.storyboard_id !== preview.storyboardId)) throw new JubianError('CONTRACT_CHANGED', '分镜或项目不匹配。')
   const recorded = await ledger.find(key)
+  if (recorded && order) await ledger.assertPayer(recorded, order.payer)
   const resubmit = args.resubmit_basis !== undefined && !reconcileOnly
   if (resubmit && !args.resubmit_basis?.trim()) throw new JubianError('INVALID_ARGUMENT', 'resubmit_basis needs the person\'s own words asking to send this package again')
   if (recorded !== undefined && !(resubmit && balanceRefused(recorded))) {
@@ -1269,7 +1195,8 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
   const previewEntry = await lstat(previewPath)
   if (!previewEntry.isFile() || previewEntry.isSymbolicLink()) throw new JubianError('CONTRACT_CHANGED')
   const canonicalPreview = await realpath(previewPath)
-  const live = await livePreview(client, preview.storyboardId, preview.createdAt)
+  const { preview: live, models } = await livePreview(client, preview.storyboardId, preview.createdAt)
+  if (ledger.directPayer && !order) throw new JubianError('BUDGET_EXCEEDED', '缺少直连授权。')
   await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
   if (live.idempotencyKey !== preview.idempotencyKey) throw stalePreview(preview, live)
 
@@ -1318,6 +1245,9 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
         + '保留原 preview，并用 original_idempotency_key 只读对账；旧文件缺失或远端任务暂未出现不允许换新 key 再付费。' }
   }
 
+  const payment = order && await order.authorize(ledger, preview.scriptId,
+    [videoPurchase(order, canonicalPreview, live, args, models)], recorded)
+  if (order) await recheckPurchase(order, preview, canonicalPreview, args)
   const beforeRecords = await listAllVideoTasks(client, preview.scriptId, { signal })
   const firstIds = preflightRecords.map(taskIdOf).filter((value): value is string => value !== null).sort()
   const secondIds = beforeRecords.map(taskIdOf).filter((value): value is string => value !== null).sort()
@@ -1393,8 +1323,10 @@ reconcileOnly = false, signal?: AbortSignal, beforeSend?: (key: string) => Promi
       return response
     }, () => estimatedCostReservation(args), { scriptId: preview.scriptId,
       videoRecovery: { beforeTaskIds, videoPreviewPath: canonicalPreview },
+      ...(payment ? { directPayment: payment.receipt } : {}),
       ...(refusalRecovery === undefined ? {} : { refusalRecovery }),
       async beforeReserve() {
+        await payment?.check()
         await assertNoEpisodePaidHold(previewPath, preview)
         assertModel?.(object(JSON.parse(String(preview.payload.modelConfig))))
       } })
@@ -1653,12 +1585,14 @@ function videoBatchReport(claims: Record<string, unknown>[]): VideoBatchReport {
  * @param options - Bounded deployment concurrency and batch size.
  * @param assertModel - Optional conversation choice check before reserving the complete batch.
  * @param beforeSend - Host watch fence persisted before each paid transport begins.
+ * @param order - One direct account for this complete batch.
  * @returns Ordered per-item claims and aggregate status.
  */
 export async function submitVideoBatchMethod(client: JubianClient, ledger: JubianLedger,
-  args: { items?: VideoBatchItem[] | undefined }, options = resolveVideoBatchOptions(),
+  args: { script_id?: number | undefined; project_dir?: string | undefined; items?: VideoBatchItem[] | undefined },
+  options = resolveVideoBatchOptions(),
   assertModel?: (model: Record<string, unknown>) => void,
-  beforeSend?: (key: string) => Promise<void>):
+  beforeSend?: (key: string) => Promise<void>, order?: DirectOrder):
 Promise<VideoBatchReport> {
   client.assertHistoryWritable()
   const raw = args.items
@@ -1670,6 +1604,10 @@ Promise<VideoBatchReport> {
   const boards = items.map(item => item.preview.storyboardId)
   const first = items[0] as FrozenBatchItem
   const root = projectRootOfPreview(first.preview_path)
+  if (order && (args.script_id !== undefined && args.script_id !== first.preview.scriptId
+    || args.project_dir !== undefined && await realpath(args.project_dir) !== await realpath(root))) {
+    throw new JubianError('CONTRACT_CHANGED', '批次项目不匹配。')
+  }
   if (new Set(keys).size !== items.length || new Set(boards).size !== items.length
     || items.some(item => item.preview.scriptId !== first.preview.scriptId
       || projectRootOfPreview(item.preview_path) !== root)) {
@@ -1683,6 +1621,7 @@ Promise<VideoBatchReport> {
     assertRecordedVideo(entry, item.preview)
   })
   const existing = recorded.filter(entry => entry !== undefined)
+  if (order) for (const record of existing) await ledger.assertPayer(record, order.payer)
   if (existing.length > 0) {
     if (existing.length !== items.length) {
       throw new JubianError('CONTRACT_CHANGED', 'A partially recorded batch needs read-only per-key reconciliation')
@@ -1706,10 +1645,12 @@ Promise<VideoBatchReport> {
 
   await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
 
-  await Promise.all(items.map(item => limitedRead(async () => {
-    const live = await livePreview(client, item.preview.storyboardId, item.preview.createdAt)
+  if (ledger.directPayer && !order) throw new JubianError('BUDGET_EXCEEDED', '缺少直连批量授权。')
+  const purchases = await Promise.all(items.map(item => limitedRead(async () => {
+    const { preview: live, models } = await livePreview(client, item.preview.storyboardId, item.preview.createdAt)
     await assertSelectionReady(ledger, live.scriptId, live.storyboardId, object(JSON.parse(String(live.payload.modelConfig))).prompt)
     if (live.idempotencyKey !== item.preview.idempotencyKey) throw stalePreview(item.preview, live)
+    return order && videoPurchase(order, item.preview_path, live, item, models)
   })))
   const firstRecords = await listAllVideoTasks(client, first.preview.scriptId)
   await Promise.all(items.map(item => limitedRead(async () => {
@@ -1723,6 +1664,10 @@ Promise<VideoBatchReport> {
     if (legacyRecord !== null) throw new JubianError('CONTRACT_CHANGED',
       `Storyboard ${item.preview.storyboardId} has recorded original key ${legacyRecord.key}; keep its original preview for read-only reconciliation; no new reservation or PUT sent`)
   })))
+  const payment = order && await order.authorize(ledger, first.preview.scriptId,
+    purchases.filter((item): item is DirectItem => item !== undefined))
+  if (order) await Promise.all(items.map(item => limitedRead(() =>
+    recheckPurchase(order, item.preview, item.preview_path, item))))
   const secondRecords = await listAllVideoTasks(client, first.preview.scriptId)
   const firstIds = firstRecords.map(taskIdOf).sort()
   const secondIds = secondRecords.map(taskIdOf).sort()
@@ -1736,6 +1681,7 @@ Promise<VideoBatchReport> {
   }
   const budgetReceipts: WriteBudgetReceipt[] = []
   await ledger.beginManyChecked(keys, async () => {
+    await payment?.check()
     const decisions = await Promise.all(items.map(item => checkBudget({ ledger,
       method: 'storyboard_native_submit', scriptId: item.preview.scriptId, quote: estimatedCostReservation(item) })))
     const budgets = decisions.map((budget) => {
@@ -1752,12 +1698,14 @@ Promise<VideoBatchReport> {
     if (aggregate.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', aggregate.reason)
     await Promise.all(items.map(item => assertNoEpisodePaidHold(item.preview_path, item.preview)))
     for (const item of items) assertModel?.(object(JSON.parse(String(item.preview.payload.modelConfig))))
-    budgetReceipts.push(...decisions.map(decision => checkedWriteBudget('storyboard_native_submit', decision)))
+    budgetReceipts.push(...decisions.map((decision, index) => checkedWriteBudget('storyboard_native_submit', decision,
+      purchases[index]?.basis)))
     return items.map((item, index) => {
       const budget = budgets[index] as { amount: string; unit: string }
       return { idempotencyKey: item.idempotency_key,
         method: 'storyboard_native_submit' as const, scriptId: item.preview.scriptId,
         requestSha256: bodyHash(item.preview.payload), beforeTaskIds: item.beforeTaskIds,
+        ...(payment ? { directPayment: payment.receipt } : {}),
         videoPreviewPath: item.preview_path, quotedAmount: budget.amount, quoteUnit: budget.unit }
     })
   })

@@ -9,8 +9,8 @@
   en: 8578d3ecd3382486
   zh: 1c0e6cb4ba2ed637
 /tool-schema-catalog/tool-package-map:
-  en: 333110a897649b64
-  zh: b0943ef7aa1d805d
+  en: 219bd2f666ac42cd
+  zh: f05c64cd1646d049
 /tool-schema-catalog/deepseek-ai-dsh-muse-account:
   en: 08c09d3279885ad6
   zh: 08c09d3279885ad6
@@ -163,7 +163,7 @@
   zh: 4481a680f12cf842
 /tool-schema-catalog/deepseek-ai-dsh-tool-drama-tos-upload/drama-tos-upload:
   en: f3812e940e68e970
-  zh: 7006e66e2a8c93a2
+  zh: f3812e940e68e970
 /tool-schema-catalog/deepseek-ai-dsh-tool-hit-queue:
   en: d472e2a550629ed4
   zh: d472e2a550629ed4
@@ -283,7 +283,7 @@
   zh: c6ce31ff2c195520
 /tool-schema-catalog/deepseek-ai-dsh-tool-fs-search/grep:
   en: 6e1f7da62cc9a35b
-  zh: 594817b0befeea86
+  zh: ee7f3081887f8067
 /tool-schema-catalog/deepseek-ai-dsh-tool-terminal:
   en: 77501c1b592b6a88
   zh: 77501c1b592b6a88
@@ -346,7 +346,7 @@
   zh: 32982123b1f0e5bc
 /tool-schema-catalog/deepseek-ai-dsh-tool-lsp/lsp:
   en: 877f1dc0f69e2038
-  zh: 5dda8001fb614315
+  zh: 2fa570020f87919c
 /tool-schema-catalog/deepseek-ai-dsh-tool-ralph:
   en: 45bd083870e2c92d
   zh: 45bd083870e2c92d
@@ -454,7 +454,7 @@
   zh: 7afdafad87e364b1
 /tool-schema-catalog/deepseek-ai-dsh-tool-todo/todo-write:
   en: c14f7a0ce23ff7c5
-  zh: 25bd9c6b1ce783d8
+  zh: 60f4c72d8bd5031e
 /tool-schema-catalog/deepseek-ai-dsh-tool-working-directory:
   en: 1bdc4627ca4fff29
   zh: 1bdc4627ca4fff29
@@ -518,6 +518,9 @@
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-model:
   en: 4d7003aa522a3c7c
   zh: 4d7003aa522a3c7c
+/tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-official:
+  en: e913799021b20281
+  zh: 316c0401aeee0723
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-organize:
   en: 0c0aa0c004ff0890
   zh: 0c0aa0c004ff0890
@@ -528,8 +531,8 @@
   en: ef79792a93ef7942
   zh: ef79792a93ef7942
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-storyboard:
-  en: 71d09564dc12b825
-  zh: 71d09564dc12b825
+  en: 53e6f80e45502813
+  zh: 53e6f80e45502813
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-video:
   en: 055c3b1103e7cee1
   zh: 055c3b1103e7cee1
@@ -540,8 +543,8 @@
   en: c1c04136951b5f93
   zh: c1c04136951b5f93
 /tool-schema-catalog/deepseek-ai-dsh-tool-jubian/jubian-watch:
-  en: 33cbf764c5891ccd
-  zh: e19795e3533a2ecd
+  en: f5f5176972ca7be6
+  zh: 749f2a27ba436016
 /tool-schema-catalog/deepseek-ai-dsh-drama-settings:
   en: fc842c4d7c20694d
   zh: fc842c4d7c20694d

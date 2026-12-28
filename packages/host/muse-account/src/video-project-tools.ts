@@ -113,9 +113,10 @@ export interface MuseVideoProjectReader {
 /**
  * Video-project access over the gateway client.
  * @param client - The gateway client of the current login.
+ * @param requirePages - Stop if shot pagination is unavailable instead of requesting an entire episode.
  * @returns The reader; a refusal throws `MuseGenerationError` with the gateway's reason.
  */
-export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProject'>): MuseVideoProjectReader {
+export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProject'>, requirePages = false): MuseVideoProjectReader {
   const bodyOf = (answer: { readonly status: number; readonly body: unknown }): unknown => {
     if (answer.status === 200) return answer.body
     const reason = typeof answer.body === 'object' && answer.body !== null && 'reason' in answer.body && typeof answer.body.reason === 'string'
@@ -130,7 +131,7 @@ export function videoProjectReader(client: Pick<MuseGenerationClient, 'videoProj
     let answer: unknown
     try { answer = await read(`${path}/shots`, signal) }
     catch (error) {
-      if (error instanceof MuseGenerationError && error.code === 'invalid-input' && error.reason === '没有这个地址') {
+      if (!requirePages && error instanceof MuseGenerationError && error.code === 'invalid-input' && error.reason === '没有这个地址') {
         return await read(path, signal)
       }
       throw error

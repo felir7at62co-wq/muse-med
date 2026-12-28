@@ -41,15 +41,16 @@ it('keeps the harness identity line out of every product agent prompt', () => {
   expect(patch?.config).toHaveProperty('personaPrefix')
 })
 
-it('enables video generation and includes its tools in Desktop discovery', () => {
+it('keeps the official Jubian key local and masks legacy token references without using them for production', () => {
   const entries = loadOverlayPatches('muse-med', patchPath).flatMap(patch => patch.insert ?? [])
-  expect(entries.find(row => row.id === 'muse-account')?.config).toMatchObject({ generationTools: true, videoGeneration: true })
-  const discovery: unknown = entries.find(row => row.id === 'tool-discovery')?.config
-  const tools: unknown = expect.arrayContaining(['video_project', 'video_settings', 'video_generate', 'video_batch'])
-  const capability: unknown = expect.objectContaining({ id: 'generation', tools })
-  const capabilities: unknown = expect.arrayContaining([capability])
-  expect(discovery).toMatchObject({ capabilities })
-  expect(discovery).toHaveProperty('keywords.video_generate', expect.arrayContaining(['Muse 出片']))
+  expect(entries.find(row => row.id === 'tool-jubian')?.config).toMatchObject({ officialMcp: true, workspaceSecrets: false })
+  const account: unknown = entries.find(row => row.id === 'muse-account')?.config
+  expect(account).toMatchObject({
+    connectors: true, generationTools: false, videoGeneration: false, generationHistory: 'account',
+    maskCredentialRefs: ['JUBIANAI_ADMIN_TOKEN', 'JUBIANAI_TOKEN'],
+  })
+  expect(account).not.toHaveProperty('jubianConsoleTokenRef')
+  expect(account).not.toHaveProperty('connectorTokenSave')
 })
 
 it('ships discoverable computer controls only on the qualified Windows target', () => {

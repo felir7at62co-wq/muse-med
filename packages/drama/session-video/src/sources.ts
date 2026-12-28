@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto'
 import { basename, extname, join, win32 } from 'node:path'
 import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { MEDIA_ALLOWED_ORIGINS } from '@deepseek-ai/dsh-jubian-api'
+import { TOOL_BODY_META_KEY } from '@deepseek-ai/dsh-tools/pipeline'
 import { z } from 'zod'
+import { foldOfficialVideo, matchesOfficialVideo, officialCallSchema, officialProductionSchema, officialReceiptSchema } from './official.ts'
 import { productionFacts, productionRequest, productionSchema, resolveVideoProduction, videoProduction, videoBindingSchema } from './production.ts'
 
 /** `@path` and `@"quoted path"` references in user text, after a boundary that is not part of a word, path or address. */
@@ -13,15 +15,19 @@ const TRAILING_PUNCTUATION = /[.,;:!?)\]}'"]+$/u
 
 const attachmentSchema = z.object({ attachmentId: z.string().regex(/^sha256:[a-f0-9]{64}$/),
   name: z.string(), bytes: z.number().int().nonnegative() })
+const officialBindingSchema = videoBindingSchema.extend({ production: officialProductionSchema })
 const candidateSchema = z.object({ key: z.string(), label: z.string(), origin: z.enum(['workspace', 'presented', 'attachment', 'generated']),
   path: z.string().nullable(), eventSeq: z.number().int().nonnegative(), presentedIndex: z.number().int().nonnegative().nullable(),
   callId: z.string().nullable(), remoteUrl: z.string().nullable(), attachment: attachmentSchema.nullable(),
-  production: productionSchema.optional() })
+  production: productionSchema.optional(), official: officialReceiptSchema.optional() })
+  .refine(item => item.official === undefined || (item.origin === 'generated' && item.path === item.official.path
+    && item.callId !== null && item.remoteUrl === null && item.attachment === null && item.production === undefined))
 const callSchema = z.object({ id: z.string(), name: z.string(), taskId: z.number().nullable(), mediaKind: z.string().nullable(),
   method: z.string().optional(), scriptId: z.number().int().positive().optional(), storyboardId: z.number().int().positive().optional(),
   subtaskId: z.number().int().positive().optional() })
 /** Validates the private projection cache without trusting persisted JSON. */
 export const sourceStateSchema = z.object({ sources: z.array(candidateSchema), calls: z.array(callSchema),
+  inheritedEventCount: z.int().nonnegative().optional(), officialCalls: z.array(officialCallSchema).optional(),
   complete: z.boolean(), issues: z.array(z.string()), productionFacts: z.array(productionSchema).optional(),
   productionUnavailable: z.boolean().optional(), productionBySource: z.record(z.string(), productionSchema).optional(),
   bindings: z.record(z.string(), z.object({ sourceVersion: z.string(), production: productionSchema })).optional(),
@@ -89,18 +95,11 @@ function json(value: unknown, bounds: SourceBounds): Record<string, unknown> | u
  * @param bounds - Source and tool-result parsing limits.
  * @returns The same state for irrelevant events, otherwise the next bounded state with labels derived from each recorded coordinate.
  */
-export function foldVideoSources(previous: VideoSourceState, event: { seq: number; type: string; data: unknown },
+export function foldVideoSources(previous: VideoSourceState,
+  event: { seq: number; type: string; data: unknown; sourceEventSeqs?: readonly number[] },
   bounds: SourceBounds): VideoSourceState {
   const data = record(event.data)
   if (!data) return previous
-  if (event.type === 'tool/ptc-dispatch' && typeof data.subCallId === 'string' && typeof data.name === 'string' && tools.has(data.name)) {
-    const pending = foldVideoSources(previous, { seq: event.seq, type: 'tool/call', data: {
-      callId: data.subCallId, name: data.name, arguments: data.arguments,
-    } }, bounds)
-    return foldVideoSources(pending, { seq: event.seq, type: 'tool/result', data: { meta: data.meta,
-      message: { toolCallId: data.subCallId, content: data.content, isError: data.isError },
-    } }, bounds)
-  }
   let state = previous
   let ownsSources = false
   const add = (source: Omit<VideoCandidate, 'key' | 'label' | 'eventSeq'>, labelPath: string): void => {
@@ -116,6 +115,24 @@ export function foldVideoSources(previous: VideoSourceState, event: { seq: numbe
     const index = state.sources.filter(item => item.eventSeq === event.seq).length
     const label = labelPath.includes('\\') ? win32.basename(labelPath) : basename(labelPath.replace(/\?.*$/s, ''))
     state.sources.push({ ...source, key: `${event.seq}:${index}`, eventSeq: event.seq, label })
+  }
+  const official = foldOfficialVideo(previous, event, data, bounds)
+  if (official) {
+    state = official.state
+    if (official.file) {
+      const { receipt, callId } = official.file
+      add({ origin: 'generated', path: receipt.path, callId, presentedIndex: null, remoteUrl: null, attachment: null, official: receipt },
+        `jubian-official-history-script-${receipt.scriptId}-storyboard-${receipt.storyboardId}-task-${receipt.taskId}.mp4`)
+    }
+    return state
+  }
+  if (event.type === 'tool/ptc-dispatch' && typeof data.subCallId === 'string' && typeof data.name === 'string' && tools.has(data.name)) {
+    const pending = foldVideoSources(previous, { seq: event.seq, type: 'tool/call', data: {
+      callId: data.subCallId, name: data.name, arguments: data.arguments,
+    } }, bounds)
+    return foldVideoSources(pending, { seq: event.seq, type: 'tool/result', data: { meta: data.meta,
+      message: { toolCallId: data.subCallId, content: data.content, isError: data.isError },
+    } }, bounds)
   }
   const local = (path: string, origin: VideoCandidate['origin'], callId: string | null = null, presentedIndex: number | null = null,
     production?: VideoCandidate['production']): void => {
@@ -158,7 +175,7 @@ export function foldVideoSources(previous: VideoSourceState, event: { seq: numbe
     }
     if (ownsReview) state = { ...state, reviewTargets, reviewOnly }
   } else if (event.type === 'tool/call' && typeof data.callId === 'string' && typeof data.name === 'string' && tools.has(data.name)) {
-    if (previous.calls.length >= bounds.maxSources) return { ...previous, complete: false,
+    if (previous.calls.length + (previous.officialCalls?.length ?? 0) >= bounds.maxSources) return { ...previous, complete: false,
       issues: previous.issues.includes('unsettled video call limit reached') ? previous.issues : [...previous.issues, 'unsettled video call limit reached'] }
     const args = json(data.arguments, bounds)
     state = { ...previous, calls: [...previous.calls, { id: data.callId, name: data.name,
@@ -171,8 +188,17 @@ export function foldVideoSources(previous: VideoSourceState, event: { seq: numbe
     state = { ...previous, calls: previous.calls.filter(item => item !== call) }
     if (message?.isError === true || !Array.isArray(message?.content)) return state
     if (call.name === 'muse_video') {
+      const protectedBinding = officialBindingSchema.safeParse(record(record(data.meta)?.[TOOL_BODY_META_KEY])?.museVideoBinding).data
+      if (protectedBinding) {
+        const { key, ...binding } = protectedBinding
+        const history = state.sources.find(source => source.key === key)?.official
+        if (history && call.method === 'bind' && message.isError === false && data.error === undefined
+          && matchesOfficialVideo(history, binding.production)) {
+          return { ...state, bindings: { ...state.bindings, [key]: binding } }
+        }
+      }
       const parsed = z.object({ museVideoBinding: videoBindingSchema }).safeParse(data.meta)
-      if (parsed.success && state.sources.some(source => source.key === parsed.data.museVideoBinding.key)) {
+      if (parsed.success && state.sources.some(source => !source.official && source.key === parsed.data.museVideoBinding.key)) {
         const { key, ...binding } = parsed.data.museVideoBinding
         state = { ...state, bindings: { ...state.bindings, [key]: binding } }
       }
@@ -194,7 +220,7 @@ export function foldVideoSources(previous: VideoSourceState, event: { seq: numbe
       if (!result) continue
       if (call.name === 'muse_video') {
         const parsed = z.object({ binding: videoBindingSchema }).safeParse(result)
-        if (parsed.success && state.sources.some(source => source.key === parsed.data.binding.key)) {
+        if (parsed.success && state.sources.some(source => !source.official && source.key === parsed.data.binding.key)) {
           const { key, ...binding } = parsed.data.binding
           state = { ...state, bindings: { ...state.bindings, [key]: binding } }
         }

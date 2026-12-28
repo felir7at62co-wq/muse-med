@@ -10,10 +10,7 @@
  * bypass the record of the first attempt, which is the only thing standing
  * between a timeout and a second charge.
  *
- * The row mounts {@link JubianToken} beside the tools. The same credential the
- * tools resolve is the one a person edits in Web Settings, so the page that
- * writes it belongs to the package that consumes it rather than to a generic
- * configuration surface that can write any reference.
+ * The Settings page stores official MCP keys separately from historical direct credentials.
  */
 import { homedir } from 'node:os'
 import { deletionInspectionReason } from './storyboard-delete.ts'
@@ -27,6 +24,8 @@ import { resolveAssetPublishSettings } from './asset-publish.ts'
 import { CardReads } from './card-reads.ts'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
+import { registerOfficialBinding } from './official-binding.ts'
+import { registerOfficialTool } from './official.ts'
 import type { CharacterReferenceAuthority } from '@deepseek-ai/dsh-tool-character-reference'
 import type { MuseAccountService } from '@deepseek-ai/dsh-muse-account'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
@@ -59,6 +58,7 @@ import { ASSET_SYNC_SERVICE, jubianAssetSync } from './asset-sync.ts'
 import type { Naming } from './naming.ts'
 import { organizeMethod } from './organize.ts'
 import { modelMethod } from './model-settings.ts'
+import { DirectPayments } from './direct-payment.ts'
 import { withGatewayVideoFacts, withPriceEstimate } from './gateway-video.ts'
 import { resolveVideoBatchOptions } from './native.ts'
 import { JubianToken } from './token.ts'
@@ -85,7 +85,8 @@ import { GenerationWatchRuntime } from './generation-watch.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore } from './generation-watch-store.ts'
 import { GenerationSessionBindings, GenerationWorkspaceBusy } from './generation-binding.ts'
 import type { GenerationSessionBinding } from './generation-binding.ts'
-import { registerGenerationWatchDelivery } from './generation-watch-delivery.ts'
+import { captureMandate } from './generation-mandate.ts'
+import { registerGenerationWatchDelivery, type GenerationWatchDeliveryProjection } from './generation-watch-delivery.ts'
 import { createNativeGenerationDelivery } from './generation-watch-native-delivery.ts'
 import { resolveVideoSourceOptions } from './video-sources.ts'
 import { resolveEpisodeDownloadOptions } from './episode-downloads.ts'
@@ -113,6 +114,10 @@ export const inject = ['tools', 'credentials']
 
 /** Where the tool row keeps its ledger and which origin it calls. */
 export interface Config extends ImageRouteConfig, VideoRecoveryConfig, EpisodeDeliveryConfig {
+  /** Use only the account-scoped official MCP tool and key editor. Desktop always uses this mode. */
+  officialMcp?: boolean
+  /** Use only the Jubian provider for production. Other hosts keep the Muse coordination adapters by default. */
+  directOnly?: boolean
   /** Opt in to recording read-only original video sources for same-Session proof. Defaults to false. */
   historicalVideoSourceVerification?: boolean
   /** Browser pending-episode polling interval; integer 100..60000ms, default 1000. */
@@ -293,7 +298,7 @@ const BALANCE_RESUBMIT_BASIS = 'submit_video 可选：剧变以账户余额不�
 
 /** Arguments shared by more than one tool; each tool lists only what it accepts. */
 const VIDEO_ESTIMATE_ARGS = {
-  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有剧变报价：视频按 prepare_video 回包的 price_estimate（公司网关按剧变价目算的估计，拿不到写「没有价钱」）填，实际扣费可能不同；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
+  estimated_cost_cny: { type: 'string', description: '本次/本包预计费用（人民币十进制字符串）。生图仅在目录行没有按张价格时用它预留（有按张价格时忽略）；视频按每包估算。由 Agent 按项目所选模型的实时目录价格、用量或同规格已结算费用估算；不是让用户填写。剧变视频提交前没有剧变报价：视频按 prepare_video 回包的 price_estimate（根据当前目录估算，依据不足时返回「没有价钱」）填，实际扣费可能不同；实际费用在任务生成后见 jubian_video 任务行的 real_cost。' },
   estimate_basis: { type: 'string', description: '本次/本包估价依据：模型/平台、价格单位、用量假设或同规格实际费用。提供估价时必填；估算不是实际结算金额，回执会标明这是估价。' },
   resubmit_basis: { type: 'string', description: `${BALANCE_RESUBMIT_BASIS}只用于余额不足被拒的包。` },
 } as const
@@ -735,6 +740,29 @@ function characterReferenceAuthorityFor(
  * @param config - Optional ledger location, origin, timeout and image-route values.
  */
 export async function apply(ctx: Context, config: Config = {}): Promise<void> {
+  if (config.officialMcp !== undefined && typeof config.officialMcp !== 'boolean') {
+    throw new TypeError('officialMcp must be a boolean')
+  }
+  // Retire direct transport before creating clients, watchers or Remote methods, even with an older Desktop overlay.
+  if (config.officialMcp === true || process.env.MUSE_DESKTOP_HOST === '1') {
+    const isolated = process.env.MUSE_JUBIAN_HISTORY_READ_ONLY === '1'
+      || config.characterReferenceQaAuthorizationDataRoot !== undefined
+      || config.characterReferenceQaAuthorizationDatabasePath !== undefined
+    const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+    const recovery = resolveVideoRecovery(config, resolveWatchConfig(config).watchTimeoutMs, process.env.DSH_FFMPEG_PATH)
+    if (recovery.fixed) throw new JubianError('INVALID_ARGUMENT', 'Official MCP cannot poll a direct recovery project.')
+    ctx.plugin(JubianGenerationStatus, { root: config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches') })
+    ctx.plugin(JubianToken, { officialMcp: true, isolated })
+    if (!isolated) {
+      registerOfficialBinding(ctx)
+      registerOfficialTool(ctx, recovery, home, resolvePromptRiskReview(config.promptRiskReview))
+    }
+    return
+  }
+  if (config.directOnly !== undefined && typeof config.directOnly !== 'boolean') {
+    throw new JubianError('INVALID_ARGUMENT', 'directOnly must be a boolean')
+  }
+  const directOnly = config.directOnly === true
   if (config.historicalVideoSourceVerification !== undefined && typeof config.historicalVideoSourceVerification !== 'boolean') {
     throw new TypeError('historicalVideoSourceVerification must be a boolean')
   }
@@ -818,7 +846,6 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const assetNameLimit = resolveAssetNameLimit(config)
   const videoSources = resolveVideoSourceOptions(config)
   const episodeDownloads = resolveEpisodeDownloadOptions(config)
-  ctx.plugin(JubianToken)
   const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   // Resolved once, here, so a blank separator or series label fails the mount
   // rather than composing a name no reader can split.
@@ -828,7 +855,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   ctx.on('webserver/index-inject', (table) => {
     table.push({ kind: 'global', name: EPISODE_UI_CONFIG_GLOBAL, value: episodeUi })
   })
-  const ledger = new JubianLedger({ root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
+  const payments = directOnly ? new DirectPayments(ctx, config.baseUrl) : undefined
+  const ledger = new JubianLedger({ ...(payments ? { directPayer: () => payments.payer(client) } : {}),
+    root: config.ledgerRoot ?? join(home, 'jubian', 'ledger'),
     unbudgetedProjects: () => unbudgetedProjectPolicy(ctx) })
   const qaCharacterReferenceStore = await openCharacterReferenceQaAuthorizationStore({
     ...(config.characterReferenceQaAuthorizationDataRoot === undefined
@@ -836,6 +865,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     ...(config.characterReferenceQaAuthorizationDatabasePath === undefined
       ? {} : { databasePath: config.characterReferenceQaAuthorizationDatabasePath }),
   })
+  ctx.plugin(JubianToken)
   let privateCharacterReferenceStorePromise: ReturnType<typeof openCharacterReferenceQaAuthorizationStore> | undefined
   const privateCharacterReferenceStore = async () => {
     privateCharacterReferenceStorePromise ??= openCharacterReferenceQaAuthorizationStore({
@@ -865,6 +895,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     }
   })
   const characterReferenceBridge = async (agent: { readonly ctx: Context }) => {
+    // Direct production must not skip the ownership check for private reference images.
+    if (directOnly && qaCharacterReferenceStore === undefined) {
+      throw new JubianError('INVALID_ARGUMENT', '直连模式不提供需要管理台核验身份的私有人物参考授权。')
+    }
     const authority = characterReferenceAuthorityFor(ctx, agent)
     if (authority === undefined) {
       throw new Error('Managed character-reference use is not configured in this Host.')
@@ -890,8 +924,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     name: 'jubian_budget',
     description: 'read=读取剧变项目的项目总预算（项目额度）：已结算、在途占用、剩余额度与精确 revision；未保存项目预算时 source=uncapped，不设上限。'
       + 'update=保存新的项目总预算：用户已在对话里写明该项目的新总额度就直接保存；否则工具自己向用户发一张固定确认卡（项目、新总额度、已结算、在途），用户点「同意」才保存，不同意就不改。不要自己用 ask_user_question 起草预算卡，那不算授权。写入与设置页共享同一份授权并立即生效。read/update 不访问提供方。'
-      + 'funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。'
-      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有剧变报价：estimated_cost_cny 按 prepare_video 回包的 price_estimate 填，那是公司网关按剧变价目算的估计，实际扣费可能不同；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。',
+      + (directOnly ? 'funds=只读本机剧变凭据的账号及可用余额 available_cny，带 script_id 同时读取本地项目预算。准备视频时仅用剧变目录可核实的单价和规格估算，缺少依据不提交。实际费用按原任务 real_cost 核对。'
+        : 'funds=只读当前剧变凭据对应的账号（jubian_account：user_id、登录名 user_name、昵称 nick_name，不含令牌）、该账号余额（available_cny=剩余减去运行中任务的预扣）和已登录 Muse 账号的额度，带 script_id 时同时返回该项目预算；某一项读不到时给出原因，其余照常返回。'
+      + '余额和额度只供 Agent 和用户参考，不拦截、不预留、不扣费。剧变视频提交前没有剧变报价：estimated_cost_cny 按 prepare_video 回包的 price_estimate 填，那是公司网关按剧变价目算的估计，实际扣费可能不同；实际费用在任务生成后见任务行 real_cost，读到后本地已结算按该实扣计。'),
     parameters: {
       action: { type: 'string', required: true, enum: ['read', 'update', 'funds'] },
       script_id: { type: 'integer', description: 'Exact Jubian project ID. Required by read and update; optional for funds, which then adds that project\'s budget.' },
@@ -903,9 +938,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     execute: async (args, exec) => {
       if (args.action === 'funds') {
-        const account = ctx.get('museAccount')
-        const funds = await readAccountFunds(client, account === undefined ? undefined : () => account.credit(), exec.signal)
-        return { jubian_account: { ...funds.jubian_account }, jubian: { ...funds.jubian }, muse: { ...funds.muse },
+        const account = directOnly ? undefined : ctx.get('museAccount')
+        const funds = await readAccountFunds(client, account === undefined ? undefined : () => account.credit(), exec.signal, directOnly)
+        return { jubian_account: { ...funds.jubian_account }, jubian: { ...funds.jubian },
+          ...(directOnly ? {} : { muse: { ...funds.muse } }),
           ...(args.script_id === undefined ? {} : { budget: { ...await readProjectBudget(ledger, args.script_id) } }) }
       }
       if (args.script_id === undefined) throw new Error(`Budget ${args.action} requires script_id.`)
@@ -948,12 +984,34 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
   const generationWatchRoot = config.generationWatchRoot ?? join(home, 'jubian', 'generation-watches')
   // Host views such as the cut card read package states here instead of opening the watch records themselves.
   ctx.plugin(JubianGenerationStatus, { root: generationWatchRoot })
+  const reportOnly = new WeakMap<object, { owner: string | null; feeToken?: symbol }>()
   let generationWatch: GenerationWatchRuntime | undefined
+  let generationProjection: GenerationWatchDeliveryProjection | undefined
   if (config.generationWatch !== undefined && typeof config.generationWatch !== 'boolean') {
     throw new TypeError('generationWatch must be a boolean')
   }
   if (config.generationWatch) ctx.inject(['agents', 'agentLoop', 'tools', 'sessionProjections', 'sessionController', 'sessions', 'sessionPersistence'], async (scope) => {
     const projection = await registerGenerationWatchDelivery(scope)
+    // The submit-only receipt also closes the submitting step. A later real user message owns its own work.
+    scope.effect(() => scope.tools.guard(({ agent, name, token }) => {
+      if (!agent) return
+      const since = reportOnly.get(agent)
+      if (since === undefined) return
+      const owner = projection.stateOf(agent.session).owner
+      if (owner && owner !== since.owner) {
+        reportOnly.delete(agent)
+        return
+      }
+      // The direct Host checks its fixed fee question with the submitting invocation's token.
+      // Ordinary questions, including nested calls with the same public ID, have distinct tokens.
+      if (name === 'ask_user_question' && since.feeToken !== undefined && since.feeToken === token) {
+        delete since.feeToken
+        return
+      }
+      if (projection.stateOf(agent.session).running.length === 0) {
+        return 'GENERATION_WATCH_SCOPE: 本次仅提交，保留原单，汇报已提交的范围和缺口后停下。'
+      }
+    }), 'tool-jubian: submit-only receipt')
     const deliver = createNativeGenerationDelivery(scope, projection, generationSessionBindings)
     scope.effect(() => {
       const watch = new GenerationWatchRuntime({ ...watchConfig, client, ledger,
@@ -962,15 +1020,17 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         withoutInitiator: operation => scope.agents.withoutInitiator(operation),
         warn: (message, error) => { scope.logger.warn(message, error) },
       })
+      generationProjection = projection
       generationWatch = watch
       watch.start()
       return async () => {
+        generationProjection = undefined
         generationWatch = undefined
         await watch.close()
       }
     })
   })
-  const voiceCoordinator = museVoiceCoordinator(ctx, async () => {
+  const voiceCoordinator = directOnly ? undefined : museVoiceCoordinator(ctx, async () => {
     const stored = await storedCredential()
     return stored.trim() || config.workspaceSecrets === false ? stored : await workspacePipelineToken(process.cwd())
   })
@@ -1110,14 +1170,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     description: '剧变（Jubian）目录与项目只读查询：当前登录连通性、账户视频/生图/去字幕/转高清模型目录与报价、剧本、分集。全部只读，不产生费用。登录后先用 auth 验证 Muse 实际使用的凭据；网页登录不自动更新 Muse 中保存的 Token。401 表示认证被拒，403 仅说明无权访问，网络或响应格式错误均不证明登录过期；不要反复要求重登或自动重试生成。',
     parameters: {
       method: { type: 'string', required: true, enum: ['auth', 'models', 'rate', 'script', 'episodes'],
-        description: 'auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录，视频模型（task_type=1）带公司网关的效果说明 quality、实测数 stats（enough 为 false 时单数太少，别当真）和按剧变价目算的每秒价钱 price_per_second（price_basis 列各分辨率，拿不到写「没有价钱」），选模型时看这些和状态；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
+        description: directOnly ? 'auth=只读验证本机保存的剧变凭据。models=剧变账号可用模型及规格。rate=单个计价标准。script=剧本身份。episodes=分集列表。'
+          : 'auth=免费单次读取本人项目列表并丢弃内容，只核对当前 Muse 凭据可读，不验证指定项目权限或付费生成；models=账户模型目录，视频模型（task_type=1）带公司网关的效果说明 quality、实测数 stats（enough 为 false 时单数太少，别当真）和按剧变价目算的每秒价钱 price_per_second（price_basis 列各分辨率，拿不到写「没有价钱」），选模型时看这些和状态；rate=单个计价标准；script=剧本身份；episodes=分集列表。' },
       task_type: ARGS.task_type, standard_id: ARGS.standard_id, script_id: ARGS.script_id,
       page_num: ARGS.page_num, page_size: ARGS.page_size,
     },
     output: OUTPUT,
     execute: guarded('jubian_catalog', async (args) => {
       const result = await catalogMethod(client, args, imageCataloguePolicy.allowedStandardIds, imageCataloguePolicy.allowedRoutes)
-      return args.method === 'models' && args.task_type === 1 ? await withGatewayVideoFacts(ctx, result) : result
+      return args.method === 'models' && args.task_type === 1 ? await withGatewayVideoFacts(ctx, result, directOnly) : result
     }),
   }))
 
@@ -1200,7 +1261,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     },
   }))
 
-  if (qaCharacterReferenceStore === undefined) ctx.effect(() => ctx.tools.register(defineTool({
+  if (!directOnly && qaCharacterReferenceStore === undefined) ctx.effect(() => ctx.tools.register(defineTool({
     name: 'jubian_character_reference_authorize',
     description: '仅当你本人委托生成并亲自上传一张 pending_review 人物图时使用。Host 重读当前项目、角色和图片 SHA，直接向当前 Muse 用户询问来源及一次项目内参考生图权利；Agent 的回答或提示词不构成授权。批准后返回一次性授权 ID；不批准发布、正式绑定、他人或跨项目复用。随后用 jubian_asset.upload_character_reference 托管上传，生图仍受项目预算与幂等账本限制。',
     parameters: {
@@ -1256,8 +1317,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + 'move 把材质行移进文件夹，目标文件夹不在该库里时同样只报告；'
       + 'rename 改资产的显示名称。三者都需要 idempotency_key，都不改图片、不改 id、不换类别。'
       + '**批量改名或搬家前必须先取得用户明确同意**：这些是用户已经在控制台里看到的名字和位置。'
-      + '**upload_character_reference 是受控人物库上传**：普通 Muse 用户先调用 jubian_character_reference_authorize，在界面确认本人上传与本项目生图权利；Host 再重读当前项目角色与 Catalog 原图，核对一次性授权和 SHA 后上传；'
-      + '它不接受 Agent 路径、TOS key 或 URL，返回的 managed_reference_id 只可用于同一授权的一次 image_generate；'
+      + (directOnly && qaCharacterReferenceStore === undefined ? '直连不支持需核验所有者身份的 upload_character_reference，请勿用普通上传替代私有授权。'
+        : '**upload_character_reference 是受控人物库上传**：普通 Muse 用户先调用 jubian_character_reference_authorize，在界面确认本人上传与本项目生图权利；Host 再重读当前项目角色与 Catalog 原图，核对一次性授权和 SHA 后上传；'
+      + '它不接受 Agent 路径、TOS key 或 URL，返回的 managed_reference_id 只可用于同一授权的一次 image_generate；')
       + 'pending_review 图及其衍生结果不得自动 confirm_casting、正式绑定、发布或跨项目复用。'
       + '**upload_reference 免费**：把本地参考图（jpg/jpeg/png/webp）按剧变前端自身的上传配置送到它的对象存储，'
       + '返回 HTTPS material_url —— gpt-image-2 的参考图只接受 URL。两条边必须是 16 的倍数：已合规的文件原样上传，'
@@ -1313,7 +1375,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         return await bridge.upload(exec.agent.session, characterReferenceUploadRequest(input), exec.signal)
       }
       const sessionDirectory = exec.agent && ctx.get('workingDirectory')?.get(exec.agent.session)
-      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan, voiceCoordinator,
+      return await assetMethod(client, ledger, input, { naming, audioReferenceScan, assetRegistrationScan,
+        ...(voiceCoordinator === undefined ? {} : { voiceCoordinator }),
         sessionDirectory, publish: { ...assetPublish, signal: exec.signal },
         ...(assetNameLimit === undefined ? {} : { assetNameLimit }) })
     })(args),
@@ -1378,11 +1441,12 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
 
   registerJubianTool(defineTool({
     name: 'jubian_storyboard',
-    description: '剧变（Jubian）分镜查询、原位修改与提交。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
+    description: '剧变（Jubian）短剧制作、分镜查询、原位修改与视频生成。整集或整剧委托可按剧本自行分包，无需用户逐镜点名。'
+      + '交付成片要核实每集全部片段并合成可播放视频。工具不读对话，制作要求本身不授予付费权限。'
+      + '提交前核实本次付费授权、范围和总费用，缺授权或可能超限先停下询问。单次授权不含重做或范围外的集。'
+      + '只要求修改时，edit_apply 回读后报告并停下。用户要求先检查、禁止提交或叫停后，须等用户明确重新授权。「继续」不代表同意付费。'
+      + 'submit_video、submit_video_batch 或带 preview_path 的 generate 会提交生成。list/get/create/save/edit 免费（写入强制 isGenerate=0）。'
       + STORED_GENERATION_FLAG_NOTE
-      + '**付费提交只跟用户的话走，工具不读对话：用户说了生成、重生、重跑、提交或出片，才对用户点名的卡 submit_video、submit_video_batch 或带 preview_path 的 generate；'
-      + '只要求修改（改提示词、换资产、锁脸、改时长等）时，edit_apply 回读后把改动告诉用户并停下。一次提交授权只管这一次，之后再改要用户再说；「继续」不等于同意提交。'
-      + '用户在本会话说过不要提交、改好不准提交或我检查，或叫停过，之后每次改完都停下，等用户说提交。**'
       + '返回字段：get 的已存提示词在 storyboard.model_config.prompt，分集 ID 在 storyboard.snapshot.episodeId；'
       + 'create_batch 的逐项回执在 results，data 保留供应商原值，数字 data 即新卡 ID，不要假定 data.id 存在。'
       + '写镜头脚本或视频包提示词，先按剧情、对白、表演与节奏确定内容分包，再 list/get 当前项目和分集的已有视频卡并原位填写。'
@@ -1412,7 +1476,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '随后第二次快照回读每个子项的 assetId/materialName/imageUrl 与顺序；'
       + '身份缺失是终态 subject_identity_lost，超时/5xx/连接中断/缺 task ID 只进入对账状态，绝不自动二次 PUT。'
       + '启用会话选择时，生成模型与分辨率以当前会话为准，不跟随 project_settings；未启用时沿用已存设置；已知型号按已记录范围校验，其他型号接受正整数秒、上限保持未知，不借用 15/30 秒上限，也不因上限未知自行停工或换模型。'
-      + 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有剧变报价，视频的估算取 prepare_video 回包的 price_estimate（公司网关按剧变价目算，拿不到写「没有价钱」），实际扣费可能不同，实际费用在任务生成后读任务行 real_cost，读到后本地账本按实扣结算。'
+      + (directOnly ? '按剧变模型目录和规格核对每包 estimated_cost_cny 和 estimate_basis。prepare_video 的 price_estimate 仅供估算。无可靠计费依据不提交。按原任务 real_cost 核实费用。'
+        : 'Agent 按 models 当前价格与用量提供每包 estimated_cost_cny 和 estimate_basis，不让用户手填单次估价；剧变视频提交前没有剧变报价，视频的估算取 prepare_video 回包的 price_estimate（公司网关按剧变价目算，拿不到写「没有价钱」），实际扣费可能不同，实际费用在任务生成后读任务行 real_cost，读到后本地账本按实扣结算。')
       + '项目保存了预算时须在其额度内；未保存时不设上限。'
       + 'submit_video_batch 先核查本次提交清单中的全部 preview 与总预算，任一失败则零 PUT；'
       + '全部通过后同轮有界并行提交不同分镜，按各项原 key 对账；未知结果不重投。'
@@ -1496,6 +1561,9 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       preview_path: { ...ARGS.preview_path,
         description: 'audio_apply 必填：audio_preview 返回的 preview_path；submit_video / generate 提交阶段使用 prepare_video 返回的路径。原样传入，不猜测或手写文件名；新 generate 不带此项时仅准备预览。' },
       video_previews: ARGS.video_previews,
+      ...config.generationWatch ? { after_submission: { type: 'string' as const,
+        enum: ['submit_only', 'download', 'episode'],
+        description: '仅原生提交的后台范围。未指定只核对并报告。只提交用 submit_only。仅当用户明确委托后台取回或交整集时才提议 download 或 episode，须由用户在宿主确认。整集须有编译分包清单。此项不授权生成。' } } : {},
       ...VIDEO_ESTIMATE_ARGS,
       resubmit_basis: { type: 'string', description: `${BALANCE_RESUBMIT_BASIS}submit_video 只在余额不足被拒时用它。`
         + 'erase_subtitle 带 erasure_fallback_for_key 时必填：用户要求重交的原话。用户没有开口要求，就不能换新 key 重交。' },
@@ -1503,6 +1571,16 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     output: storyboardOutput(generationBindings),
     execute: async (args, exec) => {
       requireArguments('jubian_storyboard', args)
+      // An automatic replay with the exact original arguments is always a read. Never run submit logic,
+      // even if the first ledger record disappeared between enrollment and the automatic turn.
+      if (exec.agent && generationProjection?.stateOf(exec.agent.session).running.length
+        && (args.method === 'submit_video' || args.method === 'generate')) {
+        return await guarded('jubian_storyboard', async (input) => {
+          const original = await reconcileRecordedVideo(client, ledger, { preview_path: need(input.preview_path, 'preview_path'),
+            idempotency_key: requireKey(input.idempotency_key) }, exec.signal)
+          return { ...original ?? { status: 'reconcile_required', task_id: null }, put_sent: false }
+        })(args)
+      }
       const historyReadOnly = client.isHistoryReadOnly()
       if (!historyReadOnly && config.sessionVideoSelection && ['prepare_video', 'generate', 'submit_video', 'submit_video_batch'].includes(args.method)) {
         if (!exec.agent) throw new Error('Video generation requires a conversation-owned model selection')
@@ -1522,8 +1600,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         const creationWorkspaceDir = input.method === 'create' || input.method === 'create_batch' ? sessionDirectory : undefined
         const dispatch = async (beforeVideoSend?: (key: string) => Promise<void>) => {
           const result = await storyboardMethod(client, ledger, input, {
-            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir,
-            sessionDirectory,
+            naming, videoBatch, storyboardBatch, deletionTaskScan, videoSources, signal: dispatchSignal, creationWorkspaceDir, directOnly,
+            sessionDirectory, directHost: payments?.forCall(exec),
             projectInventoryLimits: projectShare,
             ...(beforeVideoSend === undefined ? {} : { beforeVideoSend }),
             ...(promptRiskReview ? { promptRiskReview } : {}),
@@ -1534,8 +1612,8 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           // Only this Host's successful watch enrollment may issue these identities.
           const { generation_watch_id: _watchId, generation_watch: _watch,
             generation_watch_group_exchange_id: _groupId, ...safe } = result
-          // 剧变 quotes nothing before a submit, so a prepared card carries the gateway's estimate.
-          return input.method === 'prepare_video' || safe.canonical_method === 'prepare_video' ? await withPriceEstimate(ctx, safe) : safe
+          // Direct preparation already has the account-specific catalog for this card.
+          return input.method === 'prepare_video' || safe.canonical_method === 'prepare_video' ? await withPriceEstimate(ctx, safe, directOnly) : safe
         }
         // A resend after a balance refusal is not watched: the ledger lets each refusal clearance send the key once.
         if (historyReadOnly || !config.generationWatch || !agent || input.resubmit_basis !== undefined) return await dispatch()
@@ -1562,9 +1640,15 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         // attempt releases what it took, so the next one starts from the same state.
         const keyNames = packs.slice(0, 3).map(pack => pack.key.slice(0, 12)).join(', ')
         const holder = `a paid video submission for key ${keyNames}${packs.length > 3 ? ` and ${String(packs.length - 3)} more` : ''}`
+        const messageOwner = () => generationProjection?.stateOf(agent.session).owner ?? undefined
+        const initiatingOwner = messageOwner()
+        const assertOwner = () => {
+          if (messageOwner() !== initiatingOwner) throw new Error('GENERATION_WATCH_STOP: 用户已发来新指示或叫停。先核对原任务，未发送的分包不再提交。')
+        }
         const acquire = async (): Promise<{
           captured: NonNullable<Awaited<ReturnType<GenerationSessionBindings['capture']>>>
           enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+          submitOnly: boolean
         }> => {
           const captured = await generationSessionBindings.capture(agent, exec.signal, holder)
           if (captured === undefined) throw new Error('Video submission requires the original native Session, model and owned Workspace')
@@ -1573,8 +1657,19 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             captured.lease.assertCurrent()
             await assertNewNativeDispatchAllowed(ledger, packs)
             captured.lease.assertCurrent()
-            const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding)
-            return { captured, enrollment }
+            const questions: UserQuestionService | undefined = ctx.get('userQuestions')
+            const request = 'after_submission' in args ? args.after_submission : undefined
+            assertOwner()
+            const mandate = await captureMandate({ owner: messageOwner, root: captured.binding.workingDirectory,
+              packs, signal: dispatchSignal, request,
+              ask: questions === undefined || !request || ctx.tools.checkGuards({ ...exec, name: 'ask_user_question', arguments: {} })
+                ? undefined : async question => await questions.ask({ questions: [question], agent, signal: dispatchSignal }) })
+            dispatchSignal.throwIfAborted()
+            captured.lease.assertCurrent()
+            assertOwner()
+            const submitOnly = mandate?.mode === 'submit_only'
+            const enrollment = await watch.enroll(agent.session.id, packs, undefined, captured.binding, mandate)
+            return { captured, enrollment, submitOnly }
           } catch (error) {
             captured.lease.release()
             throw error
@@ -1582,12 +1677,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
         }
         let captured: Awaited<ReturnType<GenerationSessionBindings['capture']>>
         let enrollment: Awaited<ReturnType<GenerationWatchRuntime['enroll']>>
+        let submitOnly: boolean
         let leaseWaitedMs = 0
         try {
           const admitted = await withLeaseWait(acquire, leaseWait, exec.signal,
             error => error instanceof GenerationWorkspaceBusy)
           captured = admitted.value.captured
           enrollment = admitted.value.enrollment
+          submitOnly = admitted.value.submitOnly
           leaseWaitedMs = admitted.waitedMs
         } catch (error) {
           if (!(error instanceof GenerationWatchOwnershipConflict) && !(error instanceof GenerationWorkspaceBusy)) throw error
@@ -1620,9 +1717,14 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
           captured.lease.assertCurrent()
           const submit = (beforeSend: (key: string) => Promise<void>) => dispatch(async (key) => {
             captured.lease.assertCurrent()
+            assertOwner()
             await beforeSend(key)
             captured.lease.assertCurrent()
+            assertOwner()
           })
+          assertOwner()
+          if (submitOnly) reportOnly.set(agent, { owner: initiatingOwner ?? null,
+            ...(payments && enrollment.initial ? { feeToken: exec.token } : {}) })
           const report = enrollment.initial ? await watch.executeDispatch(enrollment.id, submit) : await dispatch(() =>
             Promise.reject(new Error('The original video dispatch is already owned; reconcile its original key instead of submitting again')))
           captured.lease.assertCurrent()
@@ -1633,6 +1735,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
               guidance: (enrollment.initial ? '' : '原通知可能已送达。')
                 + '同一任务无需另开 jubian_watch。受理不明时只按原 key 对账，不重提。',
             },
+            ...submitOnly ? { after_submission: 'submit_only', next: '本次只提交，汇报已提交范围和缺口后停止。' } : {},
             ...(leaseWaitedMs > 0 ? { lease_wait_ms: leaseWaitedMs } : {}), ...repairField() }
           if (enrollment.initial) {
             generationBindings.set(args, { binding: captured.binding,
@@ -1666,9 +1769,10 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       + '逐项核对 parent_task_id 等于查询 task_id、status 为 succeeded/completed 且 video_url 非空后，'
       + '把该 video_url 交 jubian_media download。运行中继续读原任务，失败则停止空轮询并报告；不能只凭 URL 判成功。'
       + '**image_generate 会真实计费且不可撤销**：生成或重生成一张主体资产图；'
-      + '使用人物库参考图时只传 upload_character_reference 返回的 managed_reference_id 及同一组授权身份；'
+      + (directOnly && qaCharacterReferenceStore === undefined ? '直连模式不接受需要私有授权的人物库参考图。'
+        : '使用人物库参考图时只传 upload_character_reference 返回的 managed_reference_id 及同一组授权身份；'
       + 'Host 会重读当前项目、角色、Catalog 原图、SHA、授权版本和一次性范围，再私下注入参考 URL。'
-      + '本人上传图的逐项目自授权只允许一次项目私有参考生图；结果仍须人工验收，不得自动 confirm_casting、正式绑定、发布或跨项目复用。'
+      + '本人上传图的逐项目自授权只允许一次项目私有参考生图；结果仍须人工验收，不得自动 confirm_casting、正式绑定、发布或跨项目复用。')
       + '仅当用户明确要求替换现有资产时给 parent_asset_id 做重生成（PUT）；否则新建候选资产（POST）。'
       + '它只在同一个 idempotency_key 下发送一次；新建后核实新父资产的生成图，才返回 material_id 与 image_url。'
       + '重生成旧资产时不以其旧 Active 状态或旧材质认领新图，回显 requested_parent_asset_id 并保持未核实，须只读核对该资产最新任务与新材质。候选图须先审图再确认出演。'
@@ -1758,7 +1862,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
       // A user message ends only the image readback wait; the accepted paid request keeps generating.
       using release = releaseOnUserMessage(ctx, exec.agent)
       return await videoMethod(client, ledger, input, { image: image(), imageBatch, imageReferenceScan, videoSources, episodeDownloads,
-        signal: exec.signal, release: release.signal, naming,
+        signal: exec.signal, release: release.signal, naming, directOnly, directHost: payments?.forCall(exec),
         ...(historicalVideoSourceVerification && input.method === 'sources'
           ? { recordHistoricalVideoSources: (rows) => { historicalVideoSources.set(args, rows) } } : {}),
         ...(characterReferenceGeneration === undefined ? {} : { characterReferenceGeneration }) })

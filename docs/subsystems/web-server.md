@@ -203,6 +203,13 @@ MUSE account Remote namespace. The Connection carrier authenticates every call.
 async loginIdentity(): Promise<string>
 
 /**
+ * Verify the account for a Host-only operation without refreshing models or reading profile or usage data.
+ * @returns The owner and login fingerprint, or undefined without a saved login for this origin.
+ * @throws MuseGatewayError if this Host lacks the verifier or verification fails.
+ */
+async verifiedLoginOwner(): ReturnType<MuseAccountController['verifiedLoginOwner']>
+
+/**
  * Verify a shared desktop login and its model catalog without writing to the desktop. Local CLI Host only.
  * A MuseCliLogin binds an opaque account key to the verified routes for this turn. Check isCurrent before each
  * dispatch and allowsModel for the selected provider and model. The binding cannot be used as a credential.

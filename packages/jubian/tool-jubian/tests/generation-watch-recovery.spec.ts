@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { afterEach, expect, it, vi } from 'vitest'
+import { permittedContinuation, watchToolDenial } from '../src/generation-mandate.ts'
 import { GenerationWatchRuntime } from '../src/generation-watch.ts'
 import { createGenerationWatchNotice } from '../src/generation-watch-delivery.ts'
 import { GenerationWatchOwnershipConflict, GenerationWatchStore, type GenerationWatchRun } from '../src/generation-watch-store.ts'
@@ -368,6 +369,91 @@ it('retains the same notice after a transient delivery failure instead of creati
   await runtime.close()
   expect(f.warn).toHaveBeenCalledWith(`Generation watch ${id} remains pending`, error)
   expect(f.deliver.mock.calls.map(call => call[1].id)).toEqual([notice.id, notice.id])
+})
+
+it.each(['complete', 'missing', 'no-grant', 'same-pack', 'same-owner-key', 'same-task', 'same-result', 'not-verified'] as const)(
+  'requires typed evidence for each member of a two-pack episode: %s', async (scenario) => {
+    const f = await fixture()
+    const items = [key, secondKey].map((value, i) => ({
+      number: scenario === 'same-pack' ? 1 : i + 1, key: scenario === 'same-owner-key' ? key : value, storyboardId: i + 11 }))
+    const run: GenerationWatchRun = {
+      ...f.run,
+      ...scenario === 'no-grant' ? {} : { mandate: {
+        mode: 'episode' as const, userMessageId: 'original', answerId: '11111111-1111-4111-8111-111111111111',
+        project: f.root, episode: 1, episodeId: 91, manifestSha256: 'd'.repeat(64), scriptId: 3, items, expected: 2,
+      } },
+      packs: items.slice(0, scenario === 'missing' ? 1 : 2).map((item, i) => ({
+        key: item.key, previewPath: join(f.root, 'video_tasks', String(i)), taskId: scenario === 'same-task' ? 31 : i + 31,
+        outcome: scenario === 'not-verified' && i === 1 ? { status: 'unverified', detail: 'missing' }
+          : { status: 'succeeded', detail: 'verified', outputs: [{
+            subtask_id: scenario === 'same-result' ? 71 : i + 71,
+            video_url: 'https://cdn.invalid/' + String(i), first_result_id: null, parent_result_id: null, resolution: null,
+          }] },
+      })),
+    }
+    const request = { method: 'render', project: f.root, episode: 1, resume: true }
+    expect(permittedContinuation(run)).toBe(scenario === 'complete' ? 'episode' : 'report')
+    expect(watchToolDenial([run], 'original', 'drama_render', request) === undefined).toBe(scenario === 'complete')
+    expect(watchToolDenial([run], null, 'drama_render', request)).toContain('GENERATION_WATCH_SCOPE')
+    expect(watchToolDenial([run], 'newer', 'drama_render', request)).toContain('GENERATION_WATCH_SCOPE')
+    expect(watchToolDenial([run], 'original', 'jubian_video', { method: 'task', task_id: 31 })).toBeUndefined()
+    expect(watchToolDenial([run], 'original', 'jubian_video', { method: 'task', task_id: 99 })).toContain('GENERATION_WATCH_SCOPE')
+    expect(f.fetch).not.toHaveBeenCalled()
+  })
+
+it.each(['failed', 'unverified', 'succeeded'] as const)(
+  'rebuilds %s recovery guidance from stored results without replaying old instructions', async (status) => {
+    const f = await fixture()
+    const notice = createGenerationWatchNotice('Obsolete directions: render first')
+    const outcome = status === 'succeeded'
+      ? { status, detail: 'Verified', outputs: [{ subtask_id: 52, video_url: 'https://cdn.invalid/result.mp4',
+        first_result_id: null, parent_result_id: null, resolution: null }] }
+      : { status, detail: 'Review the original task' }
+    await f.store.create({ ...f.run, packs: [{ ...f.packs[0]!, taskId: 42, outcome }], notice })
+    f.deliver.mockResolvedValueOnce('interrupted').mockResolvedValue('settled')
+    const runtime = f.runtime()
+    runtime.start()
+    await vi.waitFor(async () => { expect((await f.store.load(id))?.notice?.deliveredAt).toBeDefined() })
+    await runtime.close()
+    const saved = await f.store.load(id)
+    expect(saved?.notice).toMatchObject(notice)
+    expect(f.deliver).toHaveBeenCalledTimes(2)
+    const recovery = f.deliver.mock.calls[1]![1]
+    expect(saved?.recoveryNotice).toEqual(recovery)
+    expect(recovery.text).not.toContain('Obsolete directions')
+    const [scope, receipt] = recovery.text.split('\n')
+    expect(scope).toContain('宿主中断')
+    expect(scope).toContain('不授权提交或付费')
+    expect(scope).toContain('原 key')
+    expect(JSON.parse(receipt!)).toMatchObject([{ idempotency_key: key, task_id: 42, status }])
+    if (status === 'succeeded') {
+      expect(scope).toMatch(/叫停.*只提交.*仅核对.*不能认定本集已交付/)
+      expect(scope).not.toMatch(/jubian_media|drama_render|resume=true/)
+    } else {
+      expect(scope).toContain('只读对账')
+      expect(scope).not.toMatch(/jubian_media|drama_render|resume=true/)
+    }
+    expect(f.fetch).not.toHaveBeenCalled()
+  },
+)
+
+it('parks obsolete recovery instructions without changing or delivering the saved notice', async () => {
+  const f = await fixture()
+  const notice = createGenerationWatchNotice('Historical receipt')
+  const recoveryNotice = createGenerationWatchNotice('Start another render')
+  await f.store.create({ ...f.run, packs: [{ ...f.packs[0]!, outcome: { status: 'failed', detail: 'Failed' } }],
+    notice, recoveryNotice })
+  const runtime = f.runtime()
+  runtime.start()
+  await vi.waitFor(async () => {
+    const saved = await f.store.load(id)
+    expect(saved?.reviewRequired || saved?.notice?.deliveredAt !== undefined).toBe(true)
+  })
+  await runtime.close()
+  expect(await f.store.load(id)).toMatchObject({ reviewRequired: true, notice, recoveryNotice })
+  expect(f.deliver).not.toHaveBeenCalled()
+  expect(f.fetch).not.toHaveBeenCalled()
+  expect(await f.store.listActive()).toEqual([])
 })
 
 it('exhausts one interrupted recovery without scheduling a third continuation', async () => {

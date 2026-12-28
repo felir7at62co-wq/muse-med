@@ -301,7 +301,7 @@ interface ToolArgsMap {
     assets?: string;
     /** 项目根目录；compile 必填。advisory 仅创建 shot_reviews/<集号>/，无需 episodes/ 或本地素材图片。给了它就读该项目的 project_config.json（每镜有效字上限等交付要求）；validate/preview 省略时，从脚本所在目录向上找最近的 project_config.json。 */
     project?: string;
-    /** 启用会话视频选择时自动读取当前会话模型上限，此参数忽略；否则 preview/compile 必填，表示含收束的单包参考上限（至少4秒），须核实模型能力。上限不代表推荐包长；advisory 超预算仅提示，submit_seconds 需核对后再用于生成。 */
+    /** 启用会话视频选择时自动读取当前模型上限，忽略此参数。否则 preview/compile 必填，使用已核实的单包提交上限（至少4秒）。同场连续镜头尽量接近上限，含1秒收束，保留明确切点，不为凑时长拖戏。advisory 超预算仅提示，生成前核对 submit_seconds。 */
     max_submit_seconds?: number;
     /** 集号（正整数，如 3）；compile 必填，写入时补成两位，如 03。validate/preview 也接受：给了就同时判定所挂资产登记的 episodes 是否覆盖这一集。 */
     episode?: number;
@@ -1587,9 +1587,9 @@ interface ToolOutputMap {
       content_seconds: number;
       /** 本包净内容时长（整千毫秒），不含自然停留。它不一定等于卡时长减1秒，不直接透传为生成准备的同名参数；通常省略该可选输入。 */
       content_duration_ms: number;
-      /** 提交给剧变的整秒时长：max(4, 内容时长 + 1秒自然收束)；实际停留时长见 natural_hold_seconds。 */
+      /** 提交整秒数取内容加1秒收束与已识别型号最低时长中的较大值。未识别型号时按4秒下限规划。 */
       submit_seconds: number;
-      /** 自然收束秒数，至少 1；短包增加停留以达到 4 秒最低提交时长。 */
+      /** 自然收束至少1秒。只有保留完整镜头和切点后仍达不到最低时长的短包才增加停留。 */
       natural_hold_seconds: number;
       /** 写进提示词的收束要求，不新增台词。 */
       hold_instruction: string;

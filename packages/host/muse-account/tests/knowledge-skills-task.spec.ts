@@ -1,6 +1,6 @@
 /** Native task selection, desktop request history and compaction with synthetic login, gateway and model. */
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
@@ -8,6 +8,7 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import { createUserMessage, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import Skills from '@deepseek-ai/dsh-skill'
+import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { expect, it, onTestFinished } from 'vitest'
 import { installTaskSkillHistory } from '../../../../apps/desktop-host/src/task-skill-history.ts'
@@ -33,7 +34,7 @@ const fallback = 'Separate local instructions.'
 const textOf = (name: string, version = edition) => 'Method ' + name + ' ' + version.slice(0, 8) + ' ' + '章'.repeat(4096)
 const done = () => textResponse('Ready.')
 
-async function setup(script: Array<StreamChunk[] | (() => StreamChunk[])>, requireSkill = true) {
+async function setup(script: Array<StreamChunk[] | (() => StreamChunk[])>, requireSkill = true, preferredMethods: string[] = []) {
   const home = await mkdtemp(join(tmpdir(), 'knowledge-skill-task-'))
   const baseUrl = 'https://fixture.invalid'
   const sessionFile = join(home, 'session.json')
@@ -45,7 +46,7 @@ async function setup(script: Array<StreamChunk[] | (() => StreamChunk[])>, requi
   })
   await login('A')
   const state = { member: true, method: true, reference: true, linked: false, shared: false, current: edition,
-    binding: true, boundField: true, releaseField: true, stamp: true }
+    binding: true, boundField: true, releaseField: true, stamp: true, source }
   const calls = { reads: 0, searches: 0, member: 0, bytes: 0, attachments: 0, legacy: 0, runs: 0 }
   const bound = new Map<string, string>()
   const fetcher: typeof fetch = async (url, init) => {
@@ -72,7 +73,7 @@ async function setup(script: Array<StreamChunk[] | (() => StreamChunk[])>, requi
     if (args.expected_release && args.expected_release !== release) return new Response(null, { status: 409, headers })
     const methods = names.filter(name => state.method || name !== 'draft-a').map((skill) => {
       const path = 'methods/' + skill + '/SKILL.md'
-      return { id: pageId(path), skill, source, path, summary: 'Apply ' + skill, title: skill, updated: null, sha256: sha(skill + release) }
+      return { id: pageId(path), skill, source: state.source, path, summary: 'Apply ' + skill, title: skill, updated: null, sha256: sha(skill + release) }
     })
     if (params.name === 'company_knowledge_search') {
       calls.searches++
@@ -107,7 +108,7 @@ async function setup(script: Array<StreamChunk[] | (() => StreamChunk[])>, requi
   await ctx.plugin(Skills)
   ctx.skills.register({ name: 'draft-a', source: 'bundled', description: 'Local draft guidance.', content: fallback, bundledFallback: true })
   const desktop = desktopKnowledge(ctx, client)
-  mountMuseKnowledgeSkills(ctx, client, KnowledgeSkillsConfig({ desktopMcp: true }), desktop)
+  mountMuseKnowledgeSkills(ctx, client, KnowledgeSkillsConfig({ desktopMcp: true, preferredMethods }), desktop)
   mountMuseKnowledgeTool(ctx, client, desktop)
   await installTaskSkillHistory(ctx)
   ctx.tools.register(defineTool({
@@ -130,8 +131,82 @@ async function setup(script: Array<StreamChunk[] | (() => StreamChunk[])>, requi
     expect(calls.legacy).toBe(0)
     return request.messages.flatMap(message => message.content).flatMap(block => block.type === 'text' ? [block.text] : []).join('\n')
   }
-  return { ctx, agent, state, calls, turn, bound, login, adapter }
+  return { ctx, agent, state, calls, turn, bound, login, adapter, home }
 }
+
+it('prefers only configured desktop releases to same-name project methods in both loading paths', async () => {
+  const { ctx, state, calls, turn, home } = await setup([
+    toolCallResponse('load', 'skill', { name: 'draft-a' }), done(),
+  ], false, ['draft-a', 'draft-b'])
+  state.linked = true
+  const project = join(home, '.muse/skills')
+  const originals = new Map<string, string>()
+  for (const name of names) {
+    const folder = join(project, name)
+    await mkdir(folder, { recursive: true })
+    const path = join(folder, 'SKILL.md')
+    const original = `---\nname: ${name}\ndescription: Project ${name}.\n---\nProject instructions for ${name}.\n`
+    originals.set(path, original)
+    await writeFile(path, original)
+  }
+  await ctx.plugin(SkillFilesystem, { includeDefaultRoots: false, includeProjectRoots: true, watch: false,
+    bundledSkillDir: join(home, 'empty-bundled') }).await()
+  const text = await turn('/draft-b /draft-c')
+  for (const name of ['draft-a', 'draft-b']) {
+    expect(text.includes(textOf(name))).toBe(true)
+    expect(text.includes('Project instructions for ' + name)).toBe(false)
+  }
+  expect(text).toContain('Release ' + edition)
+  expect(text).toContain(link.id)
+  expect(text).toContain('[来源 project-muse，非公司版] Project draft-c.')
+  expect(text).toContain('Project instructions for draft-c.')
+  expect(text.includes(textOf('draft-c'))).toBe(false)
+  expect(calls.attachments).toBe(0)
+  for (const [path, original] of originals) expect(await readFile(path, 'utf8')).toBe(original)
+})
+
+it('leaves a scoped, user-only choice ahead of a preferred global method', async () => {
+  const { agent, turn, calls } = await setup([done()], false, ['draft-a'])
+  await agent.ctx.plugin({ inject: ['skills'], apply(ctx: Context) {
+    ctx.skills.register({ name: 'draft-a', source: 'custom', description: 'Only by request.',
+      content: 'Selected local method.', invocation: { modelInvocable: false, userInvocable: true } })
+  } }).await()
+  const text = await turn('/draft-a')
+  expect(text).toContain('Selected local method.')
+  expect(text).not.toContain('Only by request.')
+  expect(calls.reads).toBe(0)
+})
+
+it.each(['offline', 'other source'] as const)('labels a preferred local alternative on first discovery (%s)', async (failure) => {
+  const { ctx, state, calls, turn } = await setup([done()], false, ['draft-a'])
+  ctx.skills.register({ name: 'other', source: 'bundled', description: 'Ordinary work.', content: 'Independent work.' })
+  if (failure === 'offline') state.member = false
+  else state.source = 'another-directory'
+  const text = await turn('/draft-a /other')
+  expect(text).toContain('[来源 bundled，非公司版] Local draft guidance.')
+  expect(text).not.toContain('[来源 bundled，非公司版] Ordinary work.')
+  expect(text).toContain(fallback)
+  expect(text).toContain('Independent work.')
+  expect(calls.reads).toBe(0)
+})
+
+it('keeps a revoked preferred method separate from an unrelated new task using the local copy', async () => {
+  const { state, calls, turn } = await setup([
+    done(), toolCallResponse('substitute', 'skill', { name: 'draft-a' }), done(),
+    toolCallResponse('switch', 'select_skill_task', { action: 'new', task: 'B', previous: 'A' }),
+    toolCallResponse('local', 'skill', { name: 'draft-a' }), done(),
+  ], false, ['draft-a'])
+  expect((await turn('/draft-a')).includes(textOf('draft-a'))).toBe(true)
+  state.member = false
+  const held = await turn('/draft-a')
+  expect(held.includes(textOf('draft-a'))).toBe(false)
+  expect(held).not.toContain(fallback)
+  expect(held).toContain('previously loaded version')
+  const fresh = await turn()
+  expect(fresh).toContain('[来源 bundled，非公司版]')
+  expect(fresh).toContain(fallback)
+  expect(calls.reads).toBe(1)
+})
 
 it.each(['boundField', 'releaseField'] as const)('labels the local source when the first directory omits %s', async (key) => {
   const { state, turn, calls, ctx } = await setup([done()])
