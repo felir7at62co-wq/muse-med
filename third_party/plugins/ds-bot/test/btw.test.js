@@ -16,6 +16,7 @@ const team = (extra = {}) => ({
   version: 1,
   mainBotIds: ['b1'],
   whaleStored: true,
+  museSpiderStored: true,
   revision: 3,
   bots: {
     b1: {

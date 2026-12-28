@@ -473,6 +473,27 @@ test('the old blue whale becomes the spider once, even when the Chief is not the
   assert.deepEqual([custom.avatar, custom.color], [oldLook.avatar, oldLook.color])
 })
 
+test('upgrading a Chief without an avatar saves once and the next startup leaves the team alone', async (t) => {
+  // Seed the existing session row so its creation cannot add a separate save.
+  const agents = { row: { id: 'row', name: 'Muse 会话', sessions: [], createdAt: 1 } }
+  const legacy = { ...OLD_TEAM, whaleStored: true, agents }
+  const first = start(legacy)
+  t.after(first.stop)
+  assert.equal((await first.call('state', {})).ok, true)
+  const saved = JSON.parse(readFileSync(join(first.home, 'state.json'), 'utf8'))
+  assert.equal(saved.museSpiderStored, true)
+  assert.equal(saved.revision, legacy.revision + 1)
+  assert.equal(saved.bots.m1.avatar.shape, 'muse-spider')
+  assert.equal(saved.bots.m1.color, legacy.bots.m1.color)
+
+  const reopened = start(saved)
+  t.after(reopened.stop)
+  const file = join(reopened.home, 'state.json')
+  const before = readFileSync(file, 'utf8')
+  assert.equal((await reopened.call('state', {})).ok, true)
+  assert.equal(readFileSync(file, 'utf8'), before)
+})
+
 test('a restored Chief keeps its photo, chosen character, custom whale or aurora spider', async (t) => {
   for (const [avatar, color] of [
     [{ shape: 'whale', image: 'data:image/png;base64,AA==' }, 'deepseek'],
