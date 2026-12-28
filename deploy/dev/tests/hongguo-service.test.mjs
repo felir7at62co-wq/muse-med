@@ -24,7 +24,11 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
   assert.equal(config.novels, null, 'the drama service carries no novels');
   assert.equal(config.storage.kind, 'local');
   assert.equal(config.gate.maxActive, 1);
-  assert.equal(config.jobs.dailyEpisodes, 20);
+  assert.equal(config.jobs.dailyEpisodes, 0);
+  assert.equal(config.gate.perMinute, 60);
+  assert.equal(config.gate.quietMs, 60000);
+  assert.equal(config.jobs.minFreeBytes, 25 * 1024 ** 3);
+  assert.equal(loadConfig({...env, MUSE_DL_DAILY_EPISODES: '20'}).jobs.dailyEpisodes, 20);
   assert.equal(config.jobs.dramaNetwork, false);
   assert.equal(loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'on'}).jobs.dramaNetwork, true);
   assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'typo'}), /MUSE_DL_HONGGUO_NETWORK/u);

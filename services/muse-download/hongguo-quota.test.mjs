@@ -74,3 +74,31 @@ test('a later daily limit preserves actual episode failures separately from unat
   assert.deepEqual(job.failed.map(item => [item.episode, item.code]), [[2, 'source_unavailable']]);
   assert.equal((await jobs.links(member.id, job.job_id)).missing, '2、22–24');
 });
+
+test('zero daily total allows consecutive whole dramas, repeat tasks and owner-only pagination in one day', async t => {
+  let now = new Date(2026, 0, 12, 12).getTime();
+  const dramas = [45, 62, 83].map((episodes, i) => ({seriesId: String(87001 + i), title: '不限量合成片' + i, episodes}));
+  const {jobs, engine, close} = await startTestService({now: () => now, config: {dailyEpisodes: 0}, dramas});
+  t.after(close);
+  assert.equal(jobs.status().daily_limit, null);
+  for (const item of dramas) {
+    now++;
+    const job = await settle(jobs, {account: member, series_id: item.seriesId});
+    const links = await jobs.links(member.id, job.job_id);
+    assert.deepEqual([job.state, job.requested, job.fetched, job.done, job.failed, links.items.length, links.missing],
+      ['done', item.episodes, item.episodes, item.episodes, [], item.episodes, '']);
+    assert.deepEqual(links.items.map(link => link.episode), Array.from({length: item.episodes}, (_, i) => i + 1));
+  }
+  for (let i = 0; i < 22; i++) {
+    now++;
+    const repeated = await settle(jobs, {account: member, series_id: dramas[2].seriesId});
+    assert.deepEqual([repeated.state, repeated.reused, repeated.fetched], ['done', 83, 0]);
+  }
+  assert.equal(jobs.status().stored_today, 190);
+  assert.equal(engine.calls.download.flatMap(x => x.episodes).length, 190);
+  const first = jobs.list(member.id);
+  assert.equal(first.items.length, 20);
+  assert.ok(first.next);
+  assert.equal(jobs.list(member.id, {cursor: first.next}).items.length, 5);
+  assert.equal(jobs.list(other.id).items.length, 0);
+});
