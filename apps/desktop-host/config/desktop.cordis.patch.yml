@@ -14,8 +14,7 @@
   config:
     transientErrorResume: { maxAttempts: 3, delayMs: 120000, codes: [SERVER, TIMEOUT, TRANSPORT, STREAM_CLOSED] }
 
-# The archived Bot bundle used to reserve the settings seat. Desktop now
-# loads DSH's session browser and the original Settings shell.
+# The native shell is the fallback. Desktop selects the Bot shell after user overrides.
 - id: ui-settings-general
   disabled: false
 
@@ -39,7 +38,7 @@
 - id: mcp-manager
   disabled: true
 
-# The former generative-card tool stays archived along with the separate Bot and view plugins.
+# The former generative-card tool stays archived.
 - id: dsh-visualize
   disabled: true
 - id: dsh-visualize-bridge

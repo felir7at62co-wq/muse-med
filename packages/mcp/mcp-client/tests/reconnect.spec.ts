@@ -8,6 +8,7 @@ import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import * as NativeToolExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { describe, expect, it, vi, beforeEach, onTestFinished } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
+import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { Transport } from '@modelcontextprotocol/client'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime from '@deepseek-ai/dsh-tools'
@@ -85,7 +86,8 @@ vi.mock('@modelcontextprotocol/client/stdio', () => ({
 
 // vi.mock is hoisted above static imports, so the modules under test see the
 // mocked SDK even through a static import.
-import { Config as ConfigSchema, apply, connectionStatusOf } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
+import { Config as ConfigSchema, apply, connectionStatusOf, mcpToolSourceAt } from '@deepseek-ai/dsh-mcp-client/src/index.ts'
+import { publicToolName } from '@deepseek-ai/dsh-mcp-client/src/tools.ts'
 import { RECONNECT_DEFAULTS, resolveReconnectPolicy, startConnection } from '@deepseek-ai/dsh-mcp-client/src/connection.ts'
 import { McpStatusCell } from '@deepseek-ai/dsh-mcp-client/src/status.ts'
 import { McpGeneration } from '@deepseek-ai/dsh-mcp-client/src/generation.ts'
@@ -167,6 +169,88 @@ describe('reconnect supervisor', () => {
     mockListTools.mockResolvedValue(listing('remote'))
     mockCallTool.mockResolvedValue({ content: [{ type: 'text', text: 'ok' }] })
     ctx = await mountRegistry()
+  })
+
+  describe('mcpToolSourceAt', () => {
+    const url = 'https://first.invalid/mcp'
+    const config = ConfigSchema({ transport: 'streamable-http', serverName: 'srv', url, reconnect: { enabled: false } })
+
+    it('distinguishes HTTP registrations by exact endpoint and returns both original names after truncation', async () => {
+      const rawName = 'search__records_with_long_names'.repeat(3)
+      const serverName = 'a'.repeat(32)
+      const other = 'https://second.invalid/mcp'
+      mockListTools.mockResolvedValue(listing(rawName))
+      for (const connection of [
+        { ...config, serverName },
+        config,
+        ConfigSchema({ transport: 'streamable-http', serverName: 'other', url: other }),
+        { ...stdioConfig(), serverName: 'local' },
+      ]) {
+        await ctx.plugin({ name: 'mcp-client', inject: ['tools'], apply }, connection)
+      }
+
+      const tool = ctx.tools.get(publicToolName(serverName, rawName))!
+      expect(tool.name).not.toContain(rawName)
+      const source = mcpToolSourceAt(tool, url)
+      expect(source).toStrictEqual({ serverName, rawName })
+      expect(Object.isFrozen(source)).toBe(true)
+      expect(mcpToolSourceAt(ctx.tools.get(publicToolName('srv', rawName))!, url)).toStrictEqual({ serverName: 'srv', rawName })
+      for (const mismatch of [other, url + '/', url + '?q=1', url + '#tool', url.toUpperCase()]) {
+        expect(mcpToolSourceAt(tool, mismatch)).toBeUndefined()
+      }
+      expect(mcpToolSourceAt({ ...tool }, url)).toBeUndefined()
+      expect(mcpToolSourceAt(ctx.tools.get(publicToolName('other', rawName))!, url)).toBeUndefined()
+      expect(mcpToolSourceAt(ctx.tools.get(publicToolName('local', rawName))!, url)).toBeUndefined()
+      expect(mockCallTool).not.toHaveBeenCalled()
+    })
+
+    it('invalidates the previous definition on same-name refresh and the current one on disposal', async () => {
+      const fiber = ctx.plugin({ name: 'mcp-client', inject: ['tools'], apply }, config)
+      await fiber
+      const first = ctx.tools.get('mcp__srv__remote')!
+      expect(mcpToolSourceAt(first, url)).toBeDefined()
+      const notify = mockSetNotificationHandler.mock.calls[0]![1] as () => void
+      notify()
+      await vi.waitFor(() => { expect(ctx.tools.get(first.name)).not.toBe(first) })
+      const current = ctx.tools.get(first.name)!
+      expect(mcpToolSourceAt(first, url)).toBeUndefined()
+      expect(mcpToolSourceAt(current, url)).toStrictEqual({ serverName: 'srv', rawName: 'remote' })
+      await fiber.dispose()
+      expect(mcpToolSourceAt(current, url)).toBeUndefined()
+      ctx.tools.register({ ...current, execute: async () => 'local' })
+      expect(mcpToolSourceAt(ctx.tools.get(current.name)!, url)).toBeUndefined()
+    })
+
+    it('invalidates a disconnected tool immediately even while the registry retains it', async () => {
+      await apply(ctx, config)
+      const tool = ctx.tools.get('mcp__srv__remote')!
+      expect(mcpToolSourceAt(tool, url)).toBeDefined()
+      instances[0]!.transport?.onclose?.()
+      expect(ctx.tools.get(tool.name)).toBe(tool)
+      expect(mcpToolSourceAt(tool, url)).toBeUndefined()
+    })
+
+    it('matches only the resolved URL, keeps credentials private and invalidates revoked registrations', async () => {
+      await ctx.plugin(TestCredentials)
+      const provider = ctx.credentials as TestCredentials
+      const ref = credentialRef('MCP_URL')
+      provider.values.set(ref, url)
+      const template = '${credential:MCP_URL}'
+      await apply(ctx, ConfigSchema({
+        transport: 'streamable-http', serverName: 'srv', url: template, expandTemplates: true,
+        headers: { Authorization: 'Bearer fixture-value' },
+      }))
+      const tool = ctx.tools.get('mcp__srv__remote')!
+      expect(mcpToolSourceAt(tool, template)).toBeUndefined()
+      expect(mcpToolSourceAt(tool, url)).toStrictEqual({ serverName: 'srv', rawName: 'remote' })
+      const visible = JSON.stringify([tool, ctx.tools.schemas()])
+      expect(visible).not.toContain(url)
+      expect(visible).not.toContain('fixture-value')
+      provider.values.delete(ref)
+      ctx.emit('credentials/reference-updated', ref)
+      await vi.waitFor(() => { expect(ctx.tools.get(tool.name)).toBeUndefined() })
+      expect(mcpToolSourceAt(tool, url)).toBeUndefined()
+    })
   })
 
   it('keeps instructions withdrawn when disposal interrupts initial discovery', async () => {

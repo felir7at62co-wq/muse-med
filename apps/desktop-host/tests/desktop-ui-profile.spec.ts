@@ -31,18 +31,27 @@ function check(source: Profile, home: PatchOptions[] = [], product: PatchOptions
   return { rows, patches, moduleOverrides }
 }
 
-it('keeps the native shell, conversation, video data and account while retiring shipped UI plugins', () => {
+it('restores the Bot and viewer alongside native conversations, video data and account services', () => {
   const read = (path: string) => loadOverlayPatches('desktop-test', join(import.meta.dirname, '../../..', path))
   const bundled = [
     'packages/bundle/base/cordis.patch.yml', 'packages/bundle/web-app/cordis.patch.yml',
-    'apps/desktop-host/config/defaults.cordis.patch.yml', 'third_party/plugins/ds-bot/cordis.patch.yml',
-    'third_party/plugins/deep-view/cordis.patch.yml', 'third_party/plugins/dsh-visualize/cordis.patch.yml',
+    'apps/desktop-host/config/defaults.cordis.patch.yml', 'third_party/plugins/dsh-visualize/cordis.patch.yml',
   ].flatMap(read)
-  const previous = ['bot', 'ui-session-video', 'deep-view', 'dsh-visualize', 'dsh-visualize-bridge']
+  const previous = ['ui-session-video', 'dsh-visualize', 'dsh-visualize-bridge']
   const source = fixture(previous.map(id => ({ id, disabled: false })), bundled)
-  const { rows } = check(source, [], read('apps/desktop-host/config/desktop.cordis.patch.yml'))
+  for (const packageName of ['deep-view', 'ds-bot']) {
+    const dir = `third_party/plugins/${packageName}`
+    source.layers.push({ packageName, packageDir: dir, patchPaths: [], patches: read(`${dir}/cordis.patch.yml`) })
+  }
+  const { rows, moduleOverrides } = check(source, [], read('apps/desktop-host/config/desktop.cordis.patch.yml'))
+  expect(moduleOverrides).not.toHaveProperty('ds-bot')
+  expect(moduleOverrides).not.toHaveProperty('deep-view')
+  expect(rows.find(row => row.id === 'bot')).toMatchObject({
+    name: 'ds-bot', config: { agentPreset: 'short-drama-v2', mainName: 'Muse', updateCheck: false },
+  })
+  expect(rows.find(row => row.id === 'ui-settings-general')?.disabled).toBe(true)
   for (const id of previous) expect(rows.find(row => row.id === id), id).toMatchObject({ disabled: true })
-  for (const id of ['ui-settings-general', 'ui-conversation', 'ui-workspace', 'session-video', 'tool-jubian', 'muse-account', 'ui-muse-account', 'ui-muse-data']) {
+  for (const id of ['bot', 'deep-view', 'ui-conversation', 'ui-workspace', 'session-video', 'tool-jubian', 'muse-account', 'ui-muse-account', 'ui-muse-data']) {
     expect(rows.some(row => row.id === id && row.disabled !== true), id).toBe(true)
   }
   const jubian: unknown = rows.find(row => row.id === 'tool-jubian')?.config
@@ -56,6 +65,48 @@ it('keeps the native shell, conversation, video data and account while retiring 
   const account: unknown = rows.find(row => row.id === 'muse-account')?.config
   expect(account).toMatchObject({ generationTools: false, videoGeneration: false, generationHistory: 'account', connectors: true })
   expect(account).not.toHaveProperty('jubianConsoleTokenRef')
+})
+
+function withBot(patches: PatchOptions[]): Profile {
+  const source = fixture(patches, [{ insert: [{ id: 'ui-settings-general', name: '@deepseek-ai/dsh-client-ui-settings-general' }] }])
+  source.layers.push({ packageName: 'ds-bot', packageDir: '/test/bot', patchPaths: [],
+    patches: [{ insert: [{ id: 'bot', name: 'ds-bot' }] }, { id: 'ui-settings-general', disabled: true }] })
+  return source
+}
+
+it.each([
+  [true, undefined, true],
+  [false, true, true],
+  [true, false, false],
+  [undefined, undefined, false],
+] as const)('gives settings to exactly one shell for profile %s and home %s', (local, global, disabled) => {
+  const toggle = (value: boolean | undefined): PatchOptions[] => value === undefined ? [] : [{ id: 'bot', disabled: value }]
+  const { rows } = check(withBot(toggle(local)), toggle(global), [{ id: 'ui-settings-general', disabled: false }])
+  expect(rows.find(row => row.id === 'bot')?.disabled === true).toBe(disabled)
+  expect(rows.find(row => row.id === 'ui-settings-general')?.disabled).toBe(!disabled)
+})
+
+it('retains a conditional opt-out and prevents a second Bot from an old alias', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'muse-bot-overrides-'))
+  onTestFinished(() => { rmSync(dir, { recursive: true, force: true }) })
+  const local = join(dir, 'profile.yml')
+  const home = join(dir, 'home.yml')
+  writeFileSync(local, '- insert:\n    - name: ds-bot\n    - name: ds-bot\n      id: legacy\n')
+  writeFileSync(home, '- id: bot\n  disabled: !!js process.platform === "win32"\n- id: legacy\n  disabled: false\n')
+  const source = withBot(loadOverlayPatches('desktop-test', local))
+  const { rows } = check(source, loadOverlayPatches('desktop-test', home))
+  expect(rows.filter(row => row.name === 'ds-bot' && row.disabled !== true).map(row => row.id)).toEqual(['bot'])
+  expect(rows.find(row => row.id === 'ui-settings-general')?.disabled).toEqual({ __jsExpr: '!(process.platform === "win32")' })
+})
+
+it('retains native settings if Bot was skipped even with an old home override', () => {
+  const source = withBot([])
+  source.layers.pop()
+  source.skippedBundles.push({ packageName: 'ds-bot', reason: 'Unavailable fixture' })
+  const { rows, moduleOverrides } = check(source, [{ id: 'bot', disabled: false }], [{ id: 'ui-settings-general', disabled: false }])
+  expect(rows.find(row => row.id === 'bot')?.disabled).toBe(true)
+  expect(rows.find(row => row.id === 'ui-settings-general')?.disabled).toBe(false)
+  expect(moduleOverrides['ds-bot']).toMatch(/\/retired-bot\.js$/u)
 })
 
 it('blocks old Skill market aliases without disabling local Skill releases or unrelated plugins', () => {

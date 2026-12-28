@@ -3,6 +3,9 @@
 // the windows read saved values with the same rules, so a value the host would refuse
 // never reaches the page (docs/plans/2026-11-21-appearance.md).
 
+// Shared by team creation, legacy team migration and the client brand mark.
+export const MAIN_LOOK = Object.freeze({ shape: 'muse-spider', color: 'violet' })
+
 export const THEME_KEYS = ['bg', 'sidebar', 'bubble', 'card', 'text', 'user', 'userText', 'accent']
 // The colors a new background or text color moves; the accent stays.
 export const BASE_KEYS = ['bg', 'text', 'sidebar', 'bubble', 'card', 'user', 'userText']

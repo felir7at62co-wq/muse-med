@@ -125,6 +125,9 @@ Windows 在整个运行期间常驻托盘图标。悬停提示为产品名，单
 Windows 更新确认说明 Muse 会暂时关闭，安装器显示进度窗口，安装成功后自动重新打开。更新器通过可见安装器执行这次已授权的安装；只有要求自动重新打开的更新跳过手动完成页，启动应用失败时恢复完成页供重试。旧版更新器即使传入静默参数，自动重启更新仍显示安装进度；其他静默安装保持原行为。若前置运行库要求重启 Windows，完成页会显示该要求并禁用应用启动，用户应先重启系统。强制更新使用同一提示，macOS 使用对应平台的安装说明。
 
 以下情况跳过确认：安装更新的重启已确认过任务中断、致命错误恢复对话框中的退出或重启、开发版"重启应用与 Host"命令，以及操作系统关机、重启或注销：Windows 在确定性的会话结束消息上设置该状态；macOS 在关机通知上设置，而其他应用仍可能取消这次关机，因此主窗口下一次获得焦点或显示时会清除它。安装器接管退出时会取消尚未结束的普通退出决策；晚到的查询结果和弹框答复不会再次打开确认框或重复清理。窗口隐藏期间完成的用户主动发起的更新下载，把"安装并重启"确认推迟到窗口再次显示时；强制更新流程沿用其任务栏和 Dock 提醒。Windows 安装程序和卸载程序在应用仍在运行时提示用户先在系统托盘中退出。Desktop 默认开启 Host 定时任务服务；提醒只在已加载的会话中触发，未加载的会话既不计入，也要等到打开后才会继续。
+
+<a id="key-technical-decisions"></a>
+
 ## 关键技术决策
 
 [render-tray-icon.ts](scripts/render-tray-icon.ts) 为 `resources/muse-app-source.png` 添加圆角遮罩，生成 `renderer/icon.png` 与 Windows 可执行文件使用的 `renderer/icon.ico`，保留原图案。它还将高分辨率的[透明 Muse 蜘蛛](../web/public/muse-med-logo-white.webp)转为 `renderer/window-icon.png` 与 Windows 托盘 ICO，使用黑色轮廓且无底板。Windows 主窗口、插件窗口、欢迎窗口和策略登录窗口明确选用该透明 PNG 作为任务栏图标，独立于可执行文件和快捷方式图标。任一源图变化后运行 `pnpm run render:tray-icon`。安装、欢迎和启动界面共用 [muse-mark.svg](renderer/assets/muse-mark.svg) 的点阵。修改首页点阵后运行 `node apps/desktop/scripts/render-muse-mark.mjs` 更新图案。Windows 准备阶段通过 [render-brand-assets.ps1](scripts/render-brand-assets.ps1) 在构建目录中生成明暗主题安装图与卸载图。
@@ -228,17 +231,19 @@ macOS 上自定义菜单保留 Electron 的标准 Window 菜单及应用隐藏�
 
 ### 运行时与插件激活
 
-[社区源码构建器](../../third_party/plugins/README.zh.md)提供必需的本地 tarball 根包。缺少输入会停止打包准备，不回退到 registry 二进制。内置 profile bundle 包括 FFmpeg 工具、技能/MCP 面板、`@wenbin_wb/dsh-bridge`、`@xmanrui/dsh-im` 和红果数据工具。桌面安装包不再包含 DS Bot、Deep View、Visualize、可选视频工作区和技能市场界面。升级时从内置列表移除这些选项，保留其他自装插件。启动时在 profile 清单中替换旧飞书 bundle，保留其依赖记录、凭证设置、会话日志、聊天映射及无关插件的顺序。每次重写前都会单独备份。Host 负责[旧配置项名称迁移](../desktop-host/README.zh.md)。启动时先备份 profile 清单，再从内置列表移除已退役的 Ponytail bundle。个人组合条目按[升级步骤](../../docs/upgrade-guide/v0.2.1-alpha.1/desktop-ponytail-removal/guide.zh.md)处理。
+[社区源码构建器](../../third_party/plugins/README.zh.md)提供必需的本地 tarball 根包。缺少输入会停止打包准备，不回退到 registry 二进制。内置 profile bundle 包括 FFmpeg 工具、技能/MCP 面板、`@wenbin_wb/dsh-bridge`、`@xmanrui/dsh-im` 和红果数据工具。新建和升级后的桌面配置都先加载 `deep-view`，再加载 `ds-bot`。用户在 `bot` 配置项中明确停用 Bot 的选择和其他自装插件都会保留。桌面安装包不包含 Visualize、可选视频工作区和技能市场界面，升级时会从内置列表移除这几项。启动时在 profile 清单中替换旧飞书 bundle，保留其依赖记录、凭证设置、会话日志、聊天映射及无关插件的顺序。每次重写前都会单独备份。Host 负责[旧配置项名称迁移](../desktop-host/README.zh.md)。启动时先备份 profile 清单，再从内置列表移除已退役的 Ponytail bundle。个人组合条目按[升级步骤](../../docs/upgrade-guide/v0.2.1-alpha.1/desktop-ponytail-removal/guide.zh.md)处理。
 
 保留的 CI 包记录绑定同一来源树中 `muse-product.json` 的 Muse 产品版本与独立的 DSH Core 版本。发布验证这两个原始版本；缺少已验证 Core 身份的旧记录会被拒绝，须从已验证来源恢复证据或重新构建。
 
-桌面版打开原生会话工作区。独立云端 Bot 使用[云端构建配置](../../docs/upgrade-guide/v0.2.2-rc.2/muse-desktop-packages/guide.zh.md)。迁移 profile 时会从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。每个文件在改写前都会逐字节备份为独立的私有副本，Bot 依赖、数据和会话文件保持原样。备份位置及沿用原主目录的恢复方式见[普通会话升级指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.zh.md)。
+桌面版同时提供普通会话和 [Muse Bot](../../third_party/plugins/README.zh.md#muse-bot)，两者默认都使用 `short-drama-v2`。独立云端构建使用自己的插件顺序。
+
+桌面端从列表中移除旧版 `muse-bot` 组合包，停用它的激活配置项。内置的 `ds-bot` 继续使用原主目录。迁移会保留 Bot 依赖、数据和会话文件。改写清单或旧 Bot 配置前，桌面端会在 profile 目录内的原文件旁逐字节保存私有副本。两种备份分别为 `package.json.<UTCstamp>-<UUID>.bak` 和 `cordis.patch.yml.bot-retired-<UUID>.bak`。如果没有看到 Bot 侧栏，请检查 profile 或主目录的补丁是否停用了 `bot`。
 
 共享 [Web 插件管理器](../../packages/client/ui-plugin-manager/README.zh.md)负责包操作和清单。Muse 产品隐藏插件管理导航，不再挂载独立原生插件窗口或第二套包写入器。
 
 除极简模式外，各预设提供 `hongguo_search`、`hongguo_detail`、`hongguo_rankings` 和 `hongguo_collections`，无需登录、key 或初始配置。工具检索红果公开数据，分别保留收藏、点赞、热度、来源链接及未完整覆盖的情况。搜索覆盖首屏窗口，榜单覆盖所选公开榜单；工具不下载视频。源码构建器保留恢复的原发行包，在各预设自己的工具作用域启用 provider 前核对源码清单。
 
-Desktop 产品补丁停用 `feishu-channel` 和 `feishu`，因此原生 IM 提供方和飞书设置页不挂载。已保存的机器人、凭据和聊天绑定保留在磁盘上。Muse 账号仍可使用独立的远程访问提供方。使用原生 IM 的 profile 可查阅 [IM 迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)，了解凭据导入、工作区绑定和已有文件的处理方式。[IM 机器人说明](../../docs/upgrade-guide/v0.2.2-rc.2/muse-im-robot-off/guide.zh.md)介绍的是已归档的 Bot 工作区。
+Desktop 产品补丁停用 `feishu-channel` 和 `feishu`，因此原生 IM 提供方和飞书设置页不挂载。已保存的机器人、凭据和聊天绑定保留在磁盘上。Muse 账号仍可使用独立的远程访问提供方。使用原生 IM 的 profile 可查阅 [IM 迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)，了解凭据导入、工作区绑定和已有文件的处理方式。启用 DS Bot 后，可在**设置 → IM** 管理它的连接。重新连接已有账号的步骤见 [IM 机器人说明](../../docs/upgrade-guide/v0.2.2-rc.2/muse-im-robot-off/guide.zh.md)。
 
 桥接的独立 `./remote` provider 为 Muse 账号访问提供私有出站桌面连接。账号认证与设备绑定选择该账号自己的 Host；本地 HTTP 转发与原生 `/api/remote.mux` WebSocket 帧保留应用既有路由。审核后的产物不启动局域网代理、公共 Cloudflare 隧道或上游独立服务端。复用模块与已测传输行为见[源码与兼容性审核](../../third_party/plugins/README.zh.md)。
 
@@ -312,9 +317,11 @@ Web 侧的对应命令是 `pnpm run dev:web` 与 `pnpm run start:web`，见[开�
 
 ### 启动引导
 
-Muse 在 Host 就绪后打开工作区。空白首启时，Web 客户端先提供 MUSE 账号登录，再检查是否有可用的模型提供方。登录成功后加载网关的共享模型目录，并授权模型调用、知识库和云端语音服务，无需填写供应商 API Key。服务器部署时准备[指定的官方 DeepSeek 和云映模型目录](../../services/muse-accounts/README.zh.md)，统一供应商密钥由服务器保管。桌面端显示账号供应的全部模型，不设置产品模型前缀过滤；自定义提供方和 Codex 仍可使用。产品预设默认值来自低于用户配置的 bundle 层，因此默认预设修改后会持久保存并在重启后生效。选择“稍后登录”或“稍后配置”后，仍可从侧栏进入对应设置。没有可用模型时，提示弹窗可直接打开模型设置；已有可用凭据则自动完成检查。
+Muse 在 Host 就绪后打开工作区。空白首启时，Web 客户端先提供 MUSE 账号登录，再检查是否有可用的模型提供方。登录成功后加载网关的共享模型目录，并授权模型调用、知识库和云端语音服务，无需填写供应商 API Key。服务器部署时准备[指定的官方 DeepSeek 和云映模型目录](../../services/muse-accounts/README.zh.md)，统一供应商密钥由服务器保管。桌面端显示账号供应的全部模型，不设置产品模型前缀过滤；自定义提供方和 Codex 仍可使用。Bot 工作区保留普通会话的默认预设。选择“稍后登录”或“稍后配置”后，仍可从侧栏进入对应设置。没有可用模型时，提示弹窗可直接打开模型设置；已有可用凭据则自动完成检查。
 
-冷启动时，独立的 `dsh-app://shell/boot.html` 视图展示 Muse 点阵和当前启动步骤。七段指示器按 Host 的实际进度点亮。某一步持续八秒后显示等待提示。预加载脚本在首页就绪时上报蜘蛛画布位置，启动图案平滑移到该位置。恢复会话时原地淡出，开启减少动态效果时跳过移动。启动失败或显示欢迎窗口时，启动页关闭。
+冷启动时，独立的 `dsh-app://shell/boot.html` 视图播放 [Muse Bot 启动动画](renderer/boot.js)。七个 Bot 代表从改编到交付的七个制作阶段。每完成一个启动步骤，对应的 Bot 就会亮起。Muse 小蜘蛛悬在第一个未完成的步骤上方。若该步骤持续八秒没有变化，启动页会显示等待提示。
+
+工作区打开后，[预加载脚本](src/preload-boot-tile.ts)找到主 Bot 的头像位置，小蜘蛛随即飞向头像。若用户已停用 Bot，小蜘蛛可落到普通会话首页的问候图案上。没有可见落点或系统开启了“减少动态效果”时，启动页原地淡出。若启动失败或显示欢迎窗口，启动页会关闭。
 
 侧栏主账号入口打开 MUSE 账号设置。Muse 不显示 DeepSeek Platform 的账号与余额入口、旧插画首启弹窗或原生 DeepSeek 凭据欢迎窗。DeepSeek 退出登录或会话失效不会隐藏工作区。原生 DeepSeek 的预置模型目录默认为空。用户仍可在模型设置中添加自己的原生 DeepSeek 模型和 API Key 引用；这些模型配置会持久保存并在重启后恢复。
 
@@ -412,7 +419,7 @@ Desktop 在本地打包工作区包，并通过目标捆绑的 Node 和 pnpm 安
 
 [Office 转换提供方](../../packages/document/office-kit/README.zh.md)携带目标已声明的原生引擎；kit 未声明匹配原生目标时携带 WASM 引擎。准备阶段在打包前拒绝缺少目标引擎的情况。完整 Office 依赖（CLI、JavaScript 库和选定引擎的可执行文件、数据、许可证及 notices）解包到 `resources/app.asar.unpacked/dsh/node_modules/` 下。Desktop Host 将引擎清单解析到这些物理目录，并向加载的技能提供独立 Node 和解包后 CLI 的绝对路径。Node 位于 `resources/runtime/primary-runtime/dependencies/node/bin/`；CLI 位于解包后的 `@deepseek-ai/libreoffice-kit/lib/cli.js`。macOS 上的原生辅助程序获得 [LibreOffice UNO 桥](https://github.com/LibreOffice/core/blob/master/sysui/desktop/macosx/hardened_runtime.xcent.in)所需的 JIT entitlement。
 
-[Host 冒烟检查](scripts/smoke-runtime.ts) 在隔离 home 中启动，等待 credentials Service 就绪但不提供凭据，并先挂载完整产品预设再转换输入，因此同时检查该预设的工具和随包技能。注册清单包含隐藏且仅供恢复的 `bot-coordinator`；检查其通用工具，拒绝任何组合中出现已归档的 Bot 工具，并对每个预设挂载和释放两次。账号和知识库工具保留完整授权定义，初始时延迟加载；记录到会话中的 `tool_context` 加载与收起调用会核对模型可见定义的原始描述，并还原初始工具集，不请求模型或账号 API。检查将产品 home 与带仓库标记的工作区分开，验证三类项目技能源及其优先级，并拒绝发现共享用户技能源。创作预设转发自定义和项目技能，同时排除未审核的运行时贡献。它要求统一的短剧编导身份、Word 交付指导及本地记忆工具，并检查已退役的编辑模式别名解析到短剧模式。启用的专业技能和镜头脚本技能必须能通过作用域内 registry 从打包路径读取非空正文；对白精修与分集设计还必须随包携带对应方法文档。已退役的 Host 技能保持停用。准备阶段必须读到 Agent 释放后的完成记录，不能仅凭 Host 就绪判定成功；启动 60 秒后仍未就绪即失败。运行时根清单提供预设发现所用的完整 CLI、Desktop Host 和源码插件依赖图。失败报告在 inspect 生成的 cause 详情之外保留原始完整栈，避免共享栈帧被折叠。
+[Host 冒烟检查](scripts/smoke-runtime.ts) 在隔离 home 中启动，等待 credentials Service 就绪但不提供凭据，并先挂载完整产品预设再转换输入，因此同时检查该预设的工具和随包技能。检查会对每个预设挂载和释放两次，包括隐藏且仅供恢复的 `bot-coordinator`。它会核对该预设的通用工具，并确认各预设的普通会话都没有 Bot 团队工具。账号和知识库工具保留完整授权定义，初始时延迟加载；记录到会话中的 `tool_context` 加载与收起调用会核对模型可见定义的原始描述，并还原初始工具集，不请求模型或账号 API。检查将产品 home 与带仓库标记的工作区分开，验证三类项目技能源及其优先级，并拒绝发现共享用户技能源。创作预设转发自定义和项目技能，同时排除未审核的运行时贡献。它要求统一的短剧编导身份、Word 交付指导及本地记忆工具，并检查已退役的编辑模式别名解析到短剧模式。启用的专业技能和镜头脚本技能必须能通过作用域内 registry 从打包路径读取非空正文；对白精修与分集设计还必须随包携带对应方法文档。已退役的 Host 技能保持停用。准备阶段必须读到 Agent 释放后的完成记录，不能仅凭 Host 就绪判定成功；启动 60 秒后仍未就绪即失败。运行时根清单提供预设发现所用的完整 CLI、Desktop Host 和源码插件依赖图。失败报告在 inspect 生成的 cause 详情之外保留原始完整栈，避免共享栈帧被折叠。
 
 打包应用运行编译后的 JavaScript 和预生成的 Typert 元数据，不编译 TypeScript 插件。打包要求包含转写技能、五类默认写作技能（剧本精修、小说转剧本、对白打磨、分集设计和剧本格式）与独立 Word 导出辅助程序；其他已退役的 Host 技能仍被排除。源码级调试导航和编辑器声明仍可从开发包中获取。[复制规则测试](tests/runtime-file-policy.spec.ts)覆盖排除项和保留资源；[产物 smoke](tests/fixtures/runtime-payload-smoke.mjs) 在 Host smoke 和最终清单验证之前，使用内置 Node 执行。产物 smoke 解析搜索工具使用的 ripgrep 可执行文件，并验证文本搜索和文件枚举。本地红果检查加载内置开源引擎，并核对 FFmpeg 与 FFprobe 版本，不访问视频平台。它等待所有托管子进程退出并删除私有主目录，不访问视频平台。Windows 签名构建在依赖签名后运行这些检查；其他构建在 `prepare:dsh` 中运行。 经过验证的包集合选中 Codex provider 时，[Codex 检查](scripts/verify-codex-runtime.ts)要求源码固定的 provider、CLI 及声明的目标平台包全部位于产物内部，再使用内置 Node 在隔离主目录中执行 `--version`。已选中 provider 的可选下载缺失或可执行文件版本不符都会使准备失败。不含 Codex 的包集合不要求其源码清单或运行时。冻结的生产安装阶段为 pnpm 的完整 tarball 响应体设置有界的 30 分钟 `fetch-timeout`。锁文件元数据解析保留 pnpm 的默认截止时间和重试。构建者可将 `DSH_DESKTOP_FETCH_TIMEOUT_MS` 设为不超过 2,147,483,647 的正整数毫秒数；其他继承的 npm 配置仍被排除。[Host smoke](scripts/smoke-runtime.ts) 使用捆绑的 Python 创建 DOCX、XLSX 和 PPTX 输入，通过真实 Office 提供方逐一转换并检查 PDF 输出。每个组装后的应用（包括目录包和 Windows 未签名构建）都会针对 ASAR 重复产物和 Host 检查。归档完整性检查将归档内完整描述符与准备结果比对，并核对归档和解包目录中的文件内容与清单、归档内文件记录的执行标志，以及解包文件的物理权限。转换失败会在写入发布记录前终止打包；macOS DMG/ZIP 构建在公证前执行这些检查。
 
@@ -431,11 +438,17 @@ Windows 安装器在启动时和选定目标目录后检查应用是否正在运
 解压失败时，安装器会把 7-Zip 的结果和完整错误输出写入更新缓存目录 `%LOCALAPPDATA%\<按包名派生>-updater\installer-logs\extract-failure-<时间戳>.log`（当前为 `@deepseek-aidsh-desktop-updater`），并在弹窗中显示首条错误行和 **复制错误信息** 按钮；静默安装只写入报告。未签名的 Windows 构建（`DSH_DESKTOP_UNSIGNED=1`）将 `muse-med-<版本>-win-x64.exe` 写入该 target 的 `unsigned-artifacts/` 目录而非发布目录，因此未签名构建不会被误当作发布产物。
 
 <a id="upload-updates"></a>
+
 <a id="windows-ev-signing"></a>
+
 <a id="desktop-runtime-preparation"></a>
+
 <a id="runtime-file-selection"></a>
+
 <a id="unsigned-windows-test-installer"></a>
+
 <a id="local-macos-dmg-without-release-signing"></a>
+
 <a id="local-official-bundles-from-a-loopback-registry"></a>
 
 构建与发布操作请使用独立指南。共享 Windows runner 存在已接受的凭据和设备隔离限制；签名或执行分支代码前必须阅读。
@@ -600,6 +613,8 @@ macOS 打包在组装 App 时、代码签名前写入 `Contents/Resources/app-up
 
 未压缩产物包含 Electron、物化后的 dsh 生产依赖树、pnpm，以及壳应用。安装包大小与文件系统占用不同；发布验收需要测量两者，以及 profile 插件存储和首次启动耗时。此布局用更多应用内文件换取消除用户机器上的核心包安装过程。
 
+<a id="updates"></a>
+
 ## 更新
 
 在 macOS 上，安装准备先等待产品窗口退出全屏，再请求确认或停止 Host。五秒内未收到切换完成事件时，显示本地化重试提示并保留 Host 运行；窗口关闭则取消准备。Windows 的全屏状态保持不变。
@@ -729,6 +744,8 @@ node apps/desktop/node_modules/pnpm/bin/pnpm.mjs --dir apps/desktop run test:upd
 - 依赖包含 lifecycle script 的桌面插件，只有其包名进入桌面项目经过评审的 `allowBuilds` 策略后才能安装。私有生产安装明确禁用精确版本 `tos-crc64-js@0.0.1` 的构建脚本，因为其发布包已包含编译好的 JavaScript 运行时。它还跳过精确版本 `@whiskeysockets/baileys@7.0.0-rc14` 的 preinstall：该脚本只检查 Node ≥20，桌面版固定的 Node 运行时已满足要求，且包内带有编译好的 JavaScript。其他 TOS CRC 和 Baileys 版本仍须重新评审。开发和用户 profile 保留既有插件构建策略；生产安装的决定不会授予插件执行脚本的权限。
 - 独立产品不迁移现有 DSH 会话或凭据，用户在产品内配置自己的账号。显式把 `MUSE_MED_HOME` 指向已有 DSH home 会退出数据隔离，这不构成数据迁移。
 - 在 Electron win32-arm64 宿主上，未打包启动现在可以成功，但载荷仍为 x64：`packages/skill/tool-workspace-dependencies/src/index.ts` 的架构校验会把载荷记录的架构与宿主 `process.arch` 比较，因此 `load_workspace_dependencies` 工具仍可能拒绝 primary runtime。
+
+<a id="dev-note"></a>
 
 ## 开发备注
 

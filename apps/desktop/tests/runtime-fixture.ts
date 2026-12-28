@@ -2,7 +2,7 @@
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { DESKTOP_HOST_RUNTIME_FILES } from '../src/core-package-set.ts'
+import { DESKTOP_BOT_RUNTIME_FILES, DESKTOP_HOST_RUNTIME_FILES } from '../src/core-package-set.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION } from '../src/host-protocol.ts'
 import { writeDesktopRuntime, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
 
@@ -23,7 +23,7 @@ export function writePackage(modules: string, name: string, fields: Record<strin
 }
 
 /**
- * Seal a minimal release containing Host entry files and a shared Cordis package.
+ * Seal a minimal release containing Host and Bot entry files and a shared Cordis package.
  * @param root - New runtime directory.
  * @param version - Shell and dsh version.
  * @param nodeVersion - Bundled Node version recorded in resource metadata.
@@ -44,6 +44,15 @@ export function runtimeFixture(root: string, version = '1.0.0', nodeVersion = '2
     const path = join(root, 'node_modules', '@deepseek-ai/dsh-desktop-host', file)
     mkdirSync(join(path, '..'), { recursive: true })
     writeFileSync(path, '')
+  }
+  for (const [name, files] of Object.entries(DESKTOP_BOT_RUNTIME_FILES)) {
+    names.push(name)
+    const directory = writePackage(join(root, 'node_modules'), name)
+    for (const file of files) {
+      const path = join(directory, file)
+      mkdirSync(join(path, '..'), { recursive: true })
+      writeFileSync(path, '')
+    }
   }
   writeFileSync(join(root, 'package.json'), '{"type":"module"}\n')
   return writeDesktopRuntime(root, { schemaVersion: 1, version, nodeVersion, pnpmVersion: '11.7.0', hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION }, names)

@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-dev-data-services
+profile: headless
+composition: muse-dev-data-services
+recording: authored
+header:
+  class: muse-dev-data-services
+  pin: true
+  systemPromptSource: muse-bot-console-tools

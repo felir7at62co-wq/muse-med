@@ -13,7 +13,9 @@ The Host supplies file URLs for its packaged plugin overrides so the Loader can 
 
 ## Desktop sessions and retained data
 
-Desktop opens the native conversation workspace. Desktop excludes DS Bot and its cards from the package. The Host disables their legacy overrides in memory. Existing Bot files and Session history remain in place. See the [upgrade guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-session-product/guide.md) for recovery and profile backups.
+The Host loads DS Bot and Deep View alongside native conversations when their bundled layers are present. Only the `bot` and `deep-view` rows can activate these plugins. The Host ignores duplicate aliases without rewriting the user's patches.
+
+After applying profile and home overrides, the Host gives Settings to DS Bot when `bot` is enabled. If the bundle is skipped or `bot` is disabled, `ui-settings-general` supplies native Settings. Existing Bot files and Session history remain in place. See [Desktop plugin activation and profile backups](../desktop/README.md#runtime-and-plugin-activation) if the Bot sidebar is missing.
 
 Workspace storage retains an exclusive kernel owner and a separate successor directory. Migrating existing legacy bytes requires other Desktop Hosts to exit before source capture and publication. A fresh profile with no source document can initialize while an independent Host runs; the actual JSON backend must confirm the same source path is still absent immediately before publication. An appearing source, changed path or failed read rejects initialization. Sharing one home across independent instances remains unsupported.
 
@@ -23,7 +25,9 @@ After Muse sign-in, Desktop lists approved company methods in the native skill c
 
 The account plugin no longer starts a Muse knowledge-base MCP sidecar. User-configured MCP connections, Feishu and project files remain separate; the [knowledge-base removal guide](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-account-kb-removal/guide.md) describes the retained account and cloud data.
 
-The bundled MCP panel owns MCP connections and their Settings page and provides the `mcpManager` service. The base `mcp-manager` row provides the same service name and is therefore not mounted.
+In DS Bot, the sidebar account button opens the Muse account page. **Models → Advanced settings** opens the native model editor. If the Bot provider API is absent, **Models** opens that editor directly.
+
+The bundled Skills/MCP panel manages MCP connections and provides the `mcpManager` service. When the panel is registered, **Settings → Skills/MCP** in DS Bot offers a link to it above the shared capabilities list. The base `mcp-manager` row provides the same service name and is therefore not mounted.
 
 Desktop includes the [Lvpaopao download plugin](../../third_party/plugins/muse-lvpaopao/README.md). One Host-owned bridge serves the unified director’s scoped `lvpaopao` tool; native setup and connection start only when requested. Missing Python dependencies or a qualified logged-in WeChat runtime return a setup result without blocking Desktop startup. The plugin README owns platform qualification and isolated-Mac restrictions.
 
@@ -37,9 +41,9 @@ The private Host supplies the Muse compositions used by the [Desktop application
 
 Desktop loads workspace storage from `lib/workspace-owned-storage.js` and project settings from `lib/product-drama-settings.js`. The project settings module applies desktop editing mode and the optional studio address while keeping saved settings editable. Other ownership and composition helpers remain in their owning bundles and also have standalone entries when declared in the publication manifest. The build configuration covers every declared standalone `lib/*.js` file. Package admission requires the independent storage entry before a profile can boot.
 
-The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed. Muse 历史生成与取回 groups read-only tools for original Muse projects, settings, batches and job receipts. Bot-only definitions and preference services are absent from the default product.
+The Desktop tool-discovery policy keeps routine file, command, image, video-inspection, search, interaction and task tools resident, together with the Hongguo series downloader. Specialized screenplay, asset, production, collection and delivery tools load through tool search when needed. Muse 历史生成与取回 groups read-only tools for original Muse projects, settings, batches and job receipts. DS Bot scopes team tools and Bot preferences to the conversations it manages. Ordinary sessions keep their own tools and settings.
 
-Search for 剧变项目, 写分镜卡 or 生成视频 to find the sole Jubian tool, [`jubian_official`](../../packages/jubian/tool-jubian/README.md). Sign in to Muse and enter your official MCP key under **Settings → Jubian**. Desktop stores the key locally for the current account. Legacy token references mask secrets in historical results and cannot authenticate official MCP requests. Desktop leaves legacy polling, the conversation video selector and the approved-render worker disabled. Local files and historical Sessions stay in place.
+Search for 剧变项目, 写分镜卡 or 生成视频 to find the sole Jubian tool, [`jubian_official`](../../packages/jubian/tool-jubian/README.md). Muse Desktop includes the official Jubian MCP. Sign in to Muse and save your Jubian API key under **Settings → Jubian**. DS Bot opens the same editor from **Settings → Connect → Connectors → Jubian MCP** and from chat cards. Never send the key in chat. Desktop stores it locally for the current Muse account. Legacy token references mask secrets in historical results and cannot authenticate official MCP requests. Desktop leaves legacy polling, the conversation video selector and the approved-render worker disabled. Local files and historical Sessions stay in place.
 
 Desktop enables the existing [Open In controls](../../packages/client/ui-open-in-app/README.md) with their standard compact appearance for opening files in associated applications and showing their location in the system file manager.
 
@@ -143,6 +147,12 @@ The [Feishu migration helper](src/feishu-migration.ts) resolves a previous `acti
 
 ## Session tool discovery
 
+When the development client uses the Muse development gateway, “数据榜” means the Fanqie IP book list. Search for `muse_data_services` to check which book-list, Hongguo, ADX and download tools this conversation can use. The directory reads the current session's registered development connections. It does not sign in, fetch data or start downloads. If the list is unavailable, check that connection and its permissions. The client does not use a production connection or a legacy ranking as a substitute.
+
+In that profile, search for “红果下载进度” to find the gateway tools or “本机红果下载进度” to find local tasks. To check availability, use an existing job on the same connection. The Bot receives the series total, the reported public episode count, the number requested and the episodes still on the server alongside the original job data. A request for two episodes can finish while the rest of the series remains unavailable. An unknown count stays unknown. A link does not establish that the file reached this computer. Results from the public website do not establish what OpenHongguo can download.
+
+For a book list, use `scope=all` for the full list and `scope=current` for new entries this round. Use the same connection to read the selection guide before recommending books. A Hongguo detail result gives no assurance that any episode can be downloaded.
+
 The resident `muse_feedback_submit` and `muse_feedback_status` tools use the signed-in Muse account and existing central inbox. Submission returns a confirmed receipt or an explicit uncertain outcome. Status queries apply to the account’s own feedback. Tool discovery makes `muse_feedback_download` available for an explicitly requested, authorized inbox attachment. See [Muse account feedback](../../packages/host/muse-account/README.md).
 
 The Desktop Host mounts one shared [tool discovery service](../../packages/core/tool-discovery/README.md). New Sessions use Muse (`short-drama-v2`) with native questions, file delivery, background Jobs, subagents and web tools. Existing `bot-coordinator` Sessions can recover through their retained general composition; that preset is hidden from new-conversation choices and does not restore Bot teams. Other registered tools remain searchable through capability groups. Session loading and pins remain scoped to the Session. Tool selection changes future declarations, while historical definitions and results remain subject to provider-specific history and cache handling.
@@ -151,7 +161,7 @@ The session coordinator is archived: the product no longer mounts it, opens no M
 
 The product directory includes project settings, image overviews, native Jianying drafts, draft-root lookup, manuscript comparisons, Office delivery and connected knowledge sources. The knowledge group includes skill search and read-only company knowledge. The console group covers permitted queries, changes and script transfers. The assets group covers local character references, saved versions and asset history. The Jubian group covers official MCP production and original video recovery. Chinese aliases cover common production requests without retaining every tool schema. Authorized deferred tools outside configured groups appear under the runtime's uncategorized group. Keyless tests compare shipped preset declarations with registered schemas; connected MCP tools, user overlays and dynamic registrations still depend on the active runtime.
 
-Specialized project, manuscript, production, delivery, model-catalog and asset tools remain discoverable when registered in the current preset; `video_inspect` and `hongguo_download` stay resident. Hongguo title search, episode-catalog and download-task tools stay deferred; their Chinese search aliases also match requests for complete short dramas seen on Douyin.
+Specialized project, manuscript, production, delivery, model-catalog and asset tools remain discoverable when registered in the current preset. `video_inspect` stays resident. The development profile above loads `hongguo_download` on demand. Other profiles keep it resident. Hongguo title search, episode-catalog and download-task tools load on demand. Chinese search aliases also cover complete short dramas seen on Douyin.
 
 Use `muse_console_read` with `do` set to `abilities` to check available actions and `muse_console_change` for permitted changes. The console receives no copy of the Jubian key. Account history tools cannot submit generation jobs. A Jubian search result helps locate an operation. Check the current account, project, supported operations and spending authorization. Stop when an operation or permission is missing and keep the selected channel.
 

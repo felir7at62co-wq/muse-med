@@ -54,7 +54,11 @@ describe('independent Bot profiles', () => {
     }
   })
 
-  it.each(['archive', 'client'])('rejects a missing Bot %s before replacing an existing project', (missing) => {
+  it.each([
+    ['cloud-bot', 'ds-bot-1.0.0.tgz'], ['cloud-bot', 'ds-bot/client.js'], ['cloud-bot', 'deep-view/client.js'],
+    ['desktop', 'ds-bot-1.0.0.tgz'], ['desktop', 'ds-bot/client.js'], ['desktop', 'deep-view/client.js'],
+    ['desktop', 'deep-view-1.0.0.tgz'], ['desktop', 'same pinned batch'],
+  ] as const)('%s rejects a missing Bot resource (%s) before replacing an existing project', (composition, missing) => {
     const root = temporaryRoot()
     const { repositoryRoot, communityArtifactsDir } = communityFixture(root)
     const source = join(repositoryRoot, 'third_party/plugins')
@@ -68,23 +72,25 @@ describe('independent Bot profiles', () => {
     writeFileSync(join(projectDir, 'marker'), 'existing')
     const sources = { 'deep-view': 'deep-view', 'dsh-visualize': '@nagi-ovo/dsh-visualize', 'ds-bot': 'ds-bot' }
     writeFileSync(join(source, 'sources.json'), JSON.stringify(Object.fromEntries(
-      Object.keys(sources).map(directory => [directory, { version: '1.0.0', desktop: false }]),
+      Object.keys(sources).map(directory => [directory, {
+        version: '1.0.0', desktop: directory !== 'dsh-visualize' && !(directory === 'deep-view' && missing === 'same pinned batch'),
+      }]),
     )))
     for (const [directory, name] of Object.entries(sources)) {
       const manifest = JSON.stringify({ name, version: '1.0.0', main: 'index.js' })
       mkdirSync(join(source, directory))
       writeFileSync(join(source, directory, 'package.json'), manifest)
-      if (directory === 'ds-bot' && missing === 'archive') continue
+      if (missing === `${name}-1.0.0.tgz`) continue
       const cwd = join(root, directory)
       mkdirSync(join(cwd, 'package'), { recursive: true })
       writeFileSync(join(cwd, 'package/package.json'), manifest)
       writeFileSync(join(cwd, 'package/index.js'), '')
+      if (missing !== `${name}/client.js`) writeFileSync(join(cwd, 'package/client.js'), 'export {}')
       writeFileSync(join(cwd, 'package/SOURCE.json'), JSON.stringify({ hostVersion: '1.2.3' }))
       c({ sync: true, gzip: true, cwd, file: join(communityArtifactsDir, `${name.replace('@', '').replace('/', '-')}-1.0.0.tgz`) }, ['package'])
     }
     expect(() => prepareDevelopmentProject({ repositoryRoot, communityArtifactsDir, projectDir, cliDir, hostDir, dependencyDir,
-      composition: 'cloud-bot', release: release(), target: 'mac-x64' }))
-      .toThrow(missing === 'archive' ? 'ds-bot-1.0.0.tgz' : 'ds-bot/client.js')
+      composition, release: release(), target: 'mac-x64' })).toThrow(missing)
     expect(readFileSync(join(projectDir, 'marker'), 'utf8')).toBe('existing')
     expect(readFileSync(join(dependencyDir, 'ds-bot/client.js'), 'utf8')).toBe('stale hoist')
   })
@@ -167,8 +173,8 @@ describe('desktop development project', () => {
     mkdirSync(join(host, 'lib'), { recursive: true })
     mkdirSync(dependency)
     mkdirSync(hoisted)
-    const archived = ['ds-bot', 'deep-view', '@nagi-ovo/dsh-visualize', '@deepseek-ai/dsh-client-ui-session-video']
-    for (const name of archived) mkdirSync(join(hoisted, name), { recursive: true })
+    const excludedHoists = ['ds-bot', 'deep-view', 'muse-bot', '@nagi-ovo/dsh-visualize', '@deepseek-ai/dsh-client-ui-session-video']
+    for (const name of excludedHoists) mkdirSync(join(hoisted, name), { recursive: true })
     writeFileSync(join(cli, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '1.2.3', dependencies: { unhoisted: 'workspace:^' } }))
     writeFileSync(join(host, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-desktop-host', version: '1.2.3' }))
     writeFileSync(join(host, 'lib/index.js'), '')
@@ -177,7 +183,7 @@ describe('desktop development project', () => {
     const project = prepareDevelopmentProject({ ...communityFixture(root),
       projectDir: join(root, 'runtime'), cliDir: cli, hostDir: host, dependencyDir: hoisted, release: release(), target: 'mac-arm64' })
     expect(realpathSync(join(project, 'node_modules/unhoisted'))).toBe(realpathSync(dependency))
-    for (const name of archived) expect(existsSync(join(project, 'node_modules', name))).toBe(false)
+    for (const name of excludedHoists) expect(existsSync(join(project, 'node_modules', name))).toBe(false)
     const descriptor = JSON.parse(readFileSync(join(project, 'desktop-runtime.json'), 'utf8')) as { platform: string; arch: string; sharedPackages: unknown[] }
     expect(descriptor).toMatchObject({ platform: 'darwin', arch: 'arm64' })
     expect(descriptor.sharedPackages).toContainEqual({ name: 'unhoisted', version: '1.2.3', path: 'node_modules/unhoisted' })

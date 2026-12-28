@@ -81,6 +81,7 @@ describe('desktop macOS release signature', () => {
       '**/@deepseek-ai/dsh-drama-skills/**',
       '**/@deepseek-ai/dsh-desktop-host/skills/**',
       '**/@deepseek-ai/dsh-desktop-host/presets/cordis/skills/**',
+      '**/ds-bot/office.js', '**/ds-bot/link.js', '**/ds-bot/src/host/skills/**',
       '**/muse-douyin-download/python/**',
       '**/muse-hongguo-download/**',
       '**/muse-lvpaopao/native/**',

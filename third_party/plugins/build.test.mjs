@@ -217,7 +217,7 @@ test('builds every desktop plugin with its declared runtime entries and notices'
 })
 
 for (const [option, value, sources] of [
-  ['--target', 'cloud-bot', [...selectCommunitySources(pins), 'deep-view', 'dsh-visualize', 'ds-bot']],
+  ['--target', 'cloud-bot', selectCommunitySources(pins, undefined, 'cloud-bot')],
   ['--only', 'deep-view', ['deep-view']],
   ['--only', 'dsh-visualize', ['dsh-visualize']],
 ]) {

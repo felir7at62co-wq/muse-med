@@ -28,6 +28,7 @@ import { attentionSoundForEvent } from './attention-sound.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { desktopDownloadEnvironment } from './download-runtime.ts'
 import { installDesktopDouyinBrowser } from './douyin-browser.ts'
+import { installDevelopmentDataDirectory, usesDevelopmentData } from './development-data.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION, DESKTOP_HOST_SHUTDOWN_GRACE_MS } from './host-protocol.ts'
 
 export { archiveDesktopUi, desktopProductPatches } from './muse-composition.ts'
@@ -195,6 +196,7 @@ async function main(): Promise<void> {
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
   await disableArchivedClients(ctx.loader)
+  if (usesDevelopmentData(process.env)) installDevelopmentDataDirectory(ctx)
   installDesktopDouyinBrowser(ctx)
   ctx.on('session/event', (session, event) => {
     const kind = attentionSoundForEvent(session.header, event)

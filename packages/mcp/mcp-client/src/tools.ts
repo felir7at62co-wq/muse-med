@@ -28,6 +28,8 @@ import { describeError, McpLocalError } from './diagnostic.ts'
 /** Resolved options relevant to tool bridging. */
 export interface ToolBridgeOptions {
   serverName: string
+  /** Exact resolved endpoint of this Streamable HTTP connection. Absent for stdio. */
+  endpoint?: string
   toolCallTimeoutMs: number
   /** Generation cancellation combined with each tool execution's signal. */
   signal: AbortSignal
@@ -44,6 +46,46 @@ export class McpToolRegistrationError extends McpLocalError {}
 
 /** State for one sync generation: the current set of disposers keyed by public name. */
 export type ToolDisposers = Map<string, () => void>
+
+type McpToolSource = { readonly serverName: string; readonly rawName: string }
+
+/** Keep the binding private to the registered object, including during synchronous registry notifications. */
+class HttpToolRegistration {
+  #binding: { endpoint: string; signal: AbortSignal; source: McpToolSource } | undefined
+
+  static register(ctx: Context, definition: ToolDefinition, rawName: string, opts: ToolBridgeOptions): () => void {
+    const { endpoint, serverName, signal } = opts
+    if (endpoint === undefined) return ctx.tools.register(definition)
+    const tool = Object.assign(new HttpToolRegistration(), definition)
+    tool.#binding = { endpoint, signal, source: Object.freeze({ serverName, rawName }) }
+    let unregister: () => void
+    try {
+      unregister = ctx.tools.register(tool)
+    } catch (error) {
+      tool.#binding = undefined
+      throw error
+    }
+    return () => {
+      tool.#binding = undefined
+      unregister()
+    }
+  }
+
+  static sourceAt(definition: ToolDefinition, endpoint: string): McpToolSource | undefined {
+    const binding = #binding in definition ? definition.#binding : undefined
+    return binding && binding.endpoint === endpoint && !binding.signal.aborted ? binding.source : undefined
+  }
+}
+
+/**
+ * Identify a live Streamable HTTP tool without parsing its model-facing name.
+ * @param definition - original definition from the tool registry.
+ * @param endpoint - exact endpoint URL after template resolution.
+ * @returns the configured server name and original tool name, or undefined for other or inactive registrations.
+ */
+export function mcpToolSourceAt(definition: ToolDefinition, endpoint: string): McpToolSource | undefined {
+  return HttpToolRegistration.sourceAt(definition, endpoint)
+}
 
 /** Canonical MCP result exposed to PTC mode without discarding protocol blocks. */
 export type McpResult<Structured extends JsonValue = JsonValue> = {
@@ -113,7 +155,7 @@ export function publicToolName(serverName: string, rawName: string): string {
  *
  * @param client - Connected MCP Client instance used to list and call tools.
  * @param ctx - Cordis context providing the `tools` service for registration.
- * @param opts - server namespace, call timeout, generation signal, and optional error formatter.
+ * @param opts - server namespace, optional HTTP endpoint, call timeout, generation signal, and optional error formatter.
  * @param previous - Disposer map from the prior sync generation; disposed
  *   during the swap phase (only after the fetch phase succeeded).
  * @param eligible - Judged again at the commit point, after the listing
@@ -131,7 +173,7 @@ export async function syncTools(
   eligible: () => boolean = () => true,
 ): Promise<ToolDisposers> {
   // Phase 1: fetch and build the next generation without touching the registry.
-  const definitions = new Map<string, ToolDefinition>()
+  const definitions = new Map<string, { definition: ToolDefinition; rawName: string }>()
   const response = client.getServerCapabilities()?.tools === undefined
     ? { tools: [] }
     : await client.listTools(undefined, { cacheMode: 'refresh', signal: opts.signal })
@@ -142,7 +184,7 @@ export async function syncTools(
         `mcp-client(${opts.serverName}): server listed tool "${tool.name}" more than once — invalid tool list`,
       )
     }
-    definitions.set(publicName, createMcpToolDefinition(ctx, {
+    const definition = createMcpToolDefinition(ctx, {
       name: publicName,
       rawName: tool.name,
       description: tool.description ?? '',
@@ -163,7 +205,8 @@ export async function syncTools(
           throw new Error(opts.redact(describeError(error)))
         }
       },
-    }))
+    })
+    definitions.set(publicName, { definition, rawName: tool.name })
   }
 
   // Phase 2: swap generations — but only for a generation still entitled to
@@ -173,8 +216,8 @@ export async function syncTools(
   for (const dispose of previous.values()) dispose()
   const disposers: ToolDisposers = new Map()
   try {
-    for (const [publicName, definition] of definitions) {
-      disposers.set(publicName, ctx.tools.register(definition))
+    for (const [publicName, { definition, rawName }] of definitions) {
+      disposers.set(publicName, HttpToolRegistration.register(ctx, definition, rawName, opts))
     }
   } catch (error) {
     // A conflict on an `mcp__<serverName>__`-qualified name means a foreign

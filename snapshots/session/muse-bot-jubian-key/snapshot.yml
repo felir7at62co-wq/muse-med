@@ -1,0 +1,9 @@
+version: 1
+scenario: muse-bot-jubian-key
+profile: headless
+composition: muse-bot-jubian-key
+recording: authored
+header:
+  class: muse-bot-jubian-key
+  pin: true
+  systemPromptSource: muse-bot-console-tools

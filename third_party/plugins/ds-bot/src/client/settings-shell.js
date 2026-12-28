@@ -13,6 +13,7 @@ import {
   IconDownloadOutlineRegular, IconLoadingOutlineRegular,
 } from './dsh-primitives.js'
 import { SettingsDialog } from './settings.js'
+import { MUSE_ACCOUNT_SECTION } from './account-page.js'
 import { Switch } from './bot-settings.js'
 import { NotificationsRow } from './notifications.js'
 import { GearIcon } from './icons.js'
@@ -87,6 +88,53 @@ const byOrder = (a, b) => a.order - b.order
 export const sectionRows = entries => entries.map(entry => ({ id: entry.options.id ?? '', order: entry.options.order ?? 0, label: labelOf(entry.options.label) })).sort(byOrder)
 export const itemRows = entries => entries.map(entry => ({ id: entry.options.id ?? '', order: entry.options.order ?? 0 })).sort(byOrder)
 export const stepRows = entries => itemRows(entries).filter(step => !SKIPPED_STEPS.has(step.id))
+
+/**
+ * The Bot column covers the host sidebar. Offer its Skills/MCP destination inside
+ * Settings only while both the localized sidebar entry and its main view are live.
+ * @param slots Host slot registry.
+ * @param localeOf Current language service.
+ * @param actions Bot navigation actions.
+ * @returns An observable label and a navigation action that rechecks the live slots.
+ */
+function skillPanelSource(slots, localeOf, actions) {
+  const id = 'skill-mcp'
+  let requested = false
+  const entries = name => slots.entriesOfSlot?.(name) ?? slots.entries(name)
+  const getSnapshot = () => {
+    if (!actions.selectPanel || !entries('main').some(entry => entry.options.key === id)) return null
+    const row = entries('sidebar.panellist').find(entry => entry.options.id === id)
+    return row ? labelOf(row.options.label) || t('Skills/MCP') : null
+  }
+  return {
+    getSnapshot,
+    subscribe: (listener) => {
+      const offs = [slots.subscribe('main', listener), slots.subscribe('sidebar.panellist', listener)]
+      const locale = localeOf()
+      if (typeof locale?.subscribe === 'function') offs.push(locale.subscribe(listener))
+      return () => { for (const off of offs) off() }
+    },
+    open: (event) => {
+      // A portal click also bubbles up through the sidebar that owns this dialog.
+      event?.stopPropagation()
+      if (requested || !getSnapshot()) return
+      requested = true
+      actions.closeSettings()
+    },
+    afterDialog: (open, showing) => {
+      // Finish the handoff only after the modal (including its exit animation)
+      // has left the DOM. A newly opened dialog supersedes the pending request.
+      if (open) requested = false
+      if (showing || !requested) return
+      requested = false
+      if (!getSnapshot()) return
+      actions.closePanel?.()
+      actions.closeInbox?.()
+      actions.setLeftDrawer?.(false)
+      actions.selectPanel(id)
+    },
+  }
+}
 
 // DSH Desktop's update carrier: status in, one user action out. Other windows have none.
 export function desktopUpdateSource(bridge) {
@@ -202,7 +250,7 @@ export function SettingsShell(props) {
   const {
     wide, renderSlot, actions, useUi, useRoster, useUpdate, useSessions,
     useSections, useGeneralItems, useOnboardingSteps, useOnboardingRequest,
-    useConnectionState, useDesktopUpdate, useSettingsShortcut,
+    useConnectionState, useDesktopUpdate, useSettingsShortcut, useSkillPanelLabel, openSkillPanel, afterDialog,
     reconnect, openDesktopUpdate, openOnboarding, finishOnboarding, holdSeat,
     preferences,
   } = props
@@ -215,6 +263,7 @@ export function SettingsShell(props) {
   const connection = useConnectionState(value => value)
   const update = useDesktopUpdate(value => value)
   const shortcut = useSettingsShortcut(value => value)
+  const panelLabel = useSkillPanelLabel(value => value)
   const active = useSessions(onboardingActive)
   const [completed, setCompleted] = useState(() => new Set())
   useEffect(() => { if (!active) setCompleted(new Set()) }, [active])
@@ -242,11 +291,13 @@ export function SettingsShell(props) {
   // A layout effect, so the Settings dialog changes hands before the next paint.
   useLayoutEffect(() => holdSeat?.(), [])
   const open = settings !== null && settings !== undefined
-  const openSettings = () => actions.openSettings('overview')
+  useLayoutEffect(() => { afterDialog?.(open, showing) }, [afterDialog, open, showing])
+  const openSection = id => actions.openSettings(...settingsPlace(id))
+  const openSettings = id => typeof id === 'string' ? openSection(id) : actions.openSettings('overview')
   return h(Fragment, null,
     h('div', { className: 'bt-settings-row', 'data-rail': wide ? undefined : '' },
       renderSlot('settings.launcher', {
-        wide, settingsOpen: open, openSettings, openOnboarding,
+        wide, settingsOpen: open, openSettings, openSection, openOnboarding,
         ...(shortcut?.keys?.length ? { settingsShortcut: { keys: shortcut.keys, aria: shortcut.aria } } : {}),
       }, {
         fallback: h(Tooltip, { disabled: open, label: t('Settings'), shortcutKeys: shortcut?.keys },
@@ -267,11 +318,11 @@ export function SettingsShell(props) {
       wide ? h(DesktopUpdatePill, { view: update, hidden: indicator !== undefined && !installing, onOpen: openDesktopUpdate }) : null),
     kept ? createPortal(h(SettingsDialog, {
       page: kept.page, id: kept.id, roster, actions, useUi, useUpdate, leaving,
-      dsh: { sections, items, renderSlot },
+      dsh: { sections, items, renderSlot, skillPanel: panelLabel ? { label: panelLabel, open: openSkillPanel } : null },
     }), document.body) : null,
     step !== undefined ? renderSlot('settings.onboarding', {
       stepId: step.id, explicit: requested !== undefined, complete: () => complete(step.id), onVisible: closeForStep,
-      openSection: (id) => { finishOnboarding(); actions.openSettings(...settingsPlace(id)) },
+      openSection: (id) => { finishOnboarding(); openSection(id) },
     }, { only: step.id }) : null)
 }
 
@@ -279,6 +330,7 @@ export function SettingsShell(props) {
 export function settingsPlace(id) {
   if (id === 'general') return ['general']
   if (id === 'models') return ['models']
+  if (id === MUSE_ACCOUNT_SECTION) return ['account']
   return ['dsh', id]
 }
 
@@ -421,6 +473,7 @@ export function installSettingsShell(ctx, { face, actions, ui, held }) {
   const sections = ledgerSource(slots, locale, 'settings.section', sectionRows)
   const items = ledgerSource(slots, locale, 'settings.general.item', itemRows)
   const steps = ledgerSource(slots, locale, 'settings.onboarding', stepRows)
+  const skillPanel = skillPanelSource(slots, locale, actions)
   const seat = seatHold(held)
   const shellFace = () => {
     const base = face()
@@ -429,13 +482,15 @@ export function installSettingsShell(ctx, { face, actions, ui, held }) {
       preferences: settingsPreferences(ctx),
       reconnect: () => callServiceMethod(ctx, 'connection', 'reconnect'),
       openDesktopUpdate: () => update.open(),
+      openSkillPanel: skillPanel.open,
+      afterDialog: skillPanel.afterDialog,
       openOnboarding,
       finishOnboarding,
       holdSeat: seat.hold,
       hooks: {
         ...base.hooks,
         sections, generalItems: items, onboardingSteps: steps, onboardingRequest: request,
-        connectionState, desktopUpdate: update.store, settingsShortcut,
+        connectionState, desktopUpdate: update.store, settingsShortcut, skillPanelLabel: skillPanel,
       },
     }
   }
@@ -452,90 +507,108 @@ export function installSettingsShell(ctx, { face, actions, ui, held }) {
         console.warn('[ds-bot] DSH settings shell is on; DS Bot settings show its own pages only', error)
         return () => {}
       }
-      const trigger = slots.inject('settings.trigger', () => slots.register({ name: 'settings.trigger' }, TriggerContent))
-      return () => { trigger(); off() }
-    }),
-  ]
-  if (carrier?.protocolVersion === 1) {
-    disposers.push(slots.inject('sidebar.toggle.badge', () => slots.register({
-      name: 'sidebar.toggle.badge', inject: () => ({ hooks: { desktopUpdate: update.store, connectionState } }),
-    }, DesktopUpdateBadge)))
-  }
-  const fibers = [
-    ctx.inject(['shortcuts'], (scope) => {
-      scope.effect(() => scope.shortcuts.register({
-        id: 'settings.open',
-        label: () => t('Open settings'),
-        aliases: ['settings', 'preferences'],
-        defaults: {
-          'desktop:macos': { code: 'Comma', modifiers: ['primary'] },
-          'desktop:windows': { code: 'Comma', modifiers: ['primary'] },
-          'desktop:linux': { code: 'Comma', modifiers: ['primary'] },
-          'web:macos': { code: 'Comma', modifiers: ['primary', 'alt'] },
-          'web:windows': { code: 'Comma', modifiers: ['primary', 'alt'] },
-        },
-        regions: ['page', 'editable', 'terminal'],
-        modals: ['settings'],
-        resolve: ({ modal }) => {
-          if (ui.getSnapshot().settings) return { status: 'handled', run: () => actions.closeSettings() }
-          if (modal !== null && modal !== 'settings') return { status: 'blocked', reason: 'modal' }
-          return { status: 'handled', run: () => actions.openSettings('overview') }
-        },
-      }), 'ds-bot: settings command')
-    }),
-    ctx.inject(['modules'], (scope) => {
-      scope.effect(() => slots.inject('shell.overlay', () => slots.register({
-        name: 'shell.overlay', id: 'host-release-change',
-        inject: () => ({
-          dismissRelease: () => scope.modules.entries.dismissRelease(),
-          reloadPage: () => globalThis.location.reload(),
-          hooks: { releaseChange: scope.modules.entries.releaseChange },
-        }),
-      }, HostReleasePrompt)), 'ds-bot: host release prompt')
-    }),
-    // Notifications are this window's own switches, so the row registers without a form.
-    ctx.effect(() => slots.inject('settings.general.item', () => slots.register({
-      name: 'settings.general.item', id: 'notifications', order: 5,
-    }, NotificationsRow)), 'ds-bot: notifications row'),
-    ctx.inject(['configForms'], (scope) => {
-      scope.effect(() => slots.inject('settings.general.item', () => slots.register({
-        name: 'settings.general.item', id: 'developer-tools', order: 15,
-        inject: () => ({
-          hooks: { developerTools: scope.configForms.developerTools.enabled },
-          setEnabled: async (enabled) => {
-            const form = scope.configForms.get('ui-settings')
-            const previous = form.getSnapshot().value?.enabled
-            const timestamp = Date.now()
-            await scope.configForms.developerTools.setEnabled(enabled)
-            if (previous !== undefined && previous !== enabled && form.getSnapshot().value?.enabled === enabled) {
-              callServiceMethod(ctx, 'productAnalytics', 'track', 'code_work_view_toggle', { is_enabled: enabled }, timestamp)
-            }
-          },
-        }),
-      }, DeveloperToolsRow)), 'ds-bot: code work view row')
-    }),
-    ctx.inject(['remote', 'remote.settings', 'configForms'], (scope) => {
-      if (!scope.remote.$host?.isLoopback) return
-      scope.effect(() => {
-        const doc = documentSource(scope.configForms.describe(), () => scope.remote.settings.openSettingsDocument())
-        const off = slots.inject('settings.action', () => slots.register({
-          name: 'settings.action', id: 'open-document', order: 0,
-          inject: () => ({ hooks: { document: doc.store }, openDocument: () => { void doc.open() }, loadDocument: () => { void doc.load() } }),
-        }, OpenDocumentAction))
-        return () => { off(); doc.dispose() }
-      }, 'ds-bot: settings file action')
+      // Keep the command and all shared entries on exactly the same lifetime as
+      // the seat. In particular, another shell may already own these on older hosts.
+      const handles = [off]
+      const release = () => {
+        for (const handle of handles.splice(0).reverse()) {
+          if (typeof handle === 'function') handle()
+          else handle?.dispose?.()
+        }
+      }
+      try {
+        handles.push(slots.inject('settings.trigger', () => slots.register({ name: 'settings.trigger' }, TriggerContent)))
+        if (carrier?.protocolVersion === 1) {
+          handles.push(slots.inject('sidebar.toggle.badge', () => slots.register({
+            name: 'sidebar.toggle.badge', inject: () => ({ hooks: { desktopUpdate: update.store, connectionState } }),
+          }, DesktopUpdateBadge)))
+        }
+        for (const handle of settingsContributions(ctx, actions, ui)) handles.push(handle)
+      } catch (error) {
+        release()
+        throw error
+      }
+      return release
     }),
   ]
   return {
     openOnboarding,
-    dispose: () => {
-      for (const handle of fibers) {
-        if (typeof handle === 'function') handle()
-        else handle?.dispose?.()
-      }
-      for (const off of disposers) off()
-    },
+    dispose: () => { for (const off of disposers) off() },
   }
+}
+
+/**
+ * Install one companion at a time so the seat owner can unwind a partial install.
+ * @param ctx Host context.
+ * @param actions Bot navigation actions.
+ * @param ui Bot window state.
+ * @yields A registration handle or disposer.
+ */
+function* settingsContributions(ctx, actions, ui) {
+  const slots = ctx.slots
+  yield ctx.inject(['shortcuts'], (scope) => {
+    scope.effect(() => scope.shortcuts.register({
+      id: 'settings.open',
+      label: () => t('Open settings'),
+      aliases: ['settings', 'preferences'],
+      defaults: {
+        'desktop:macos': { code: 'Comma', modifiers: ['primary'] },
+        'desktop:windows': { code: 'Comma', modifiers: ['primary'] },
+        'desktop:linux': { code: 'Comma', modifiers: ['primary'] },
+        'web:macos': { code: 'Comma', modifiers: ['primary', 'alt'] },
+        'web:windows': { code: 'Comma', modifiers: ['primary', 'alt'] },
+      },
+      regions: ['page', 'editable', 'terminal'],
+      modals: ['settings'],
+      resolve: ({ modal }) => {
+        if (modal !== null && modal !== 'settings') return { status: 'blocked', reason: 'modal' }
+        if (ui.getSnapshot().settings) return { status: 'handled', run: () => actions.closeSettings() }
+        return { status: 'handled', run: () => actions.openSettings('overview') }
+      },
+    }), 'ds-bot: settings command')
+  })
+  yield ctx.inject(['modules'], (scope) => {
+    scope.effect(() => slots.inject('shell.overlay', () => slots.register({
+      name: 'shell.overlay', id: 'host-release-change',
+      inject: () => ({
+        dismissRelease: () => scope.modules.entries.dismissRelease(),
+        reloadPage: () => globalThis.location.reload(),
+        hooks: { releaseChange: scope.modules.entries.releaseChange },
+      }),
+    }, HostReleasePrompt)), 'ds-bot: host release prompt')
+  })
+  // Notifications are this window's own switches, so the row registers without a form.
+  yield ctx.effect(() => slots.inject('settings.general.item', () => slots.register({
+    name: 'settings.general.item', id: 'notifications', order: 5,
+  }, NotificationsRow)), 'ds-bot: notifications row')
+  yield ctx.inject(['configForms'], (scope) => {
+    scope.effect(() => slots.inject('settings.general.item', () => slots.register({
+      name: 'settings.general.item', id: 'developer-tools', order: 15,
+      inject: () => ({
+        hooks: { developerTools: scope.configForms.developerTools.enabled },
+        setEnabled: async (enabled) => {
+          const form = scope.configForms.get('ui-settings')
+          const previous = form.getSnapshot().value?.enabled
+          const timestamp = Date.now()
+          await scope.configForms.developerTools.setEnabled(enabled)
+          if (previous !== undefined && previous !== enabled && form.getSnapshot().value?.enabled === enabled) {
+            callServiceMethod(ctx, 'productAnalytics', 'track', 'code_work_view_toggle', { is_enabled: enabled }, timestamp)
+          }
+        },
+      }),
+    }, DeveloperToolsRow)), 'ds-bot: code work view row')
+  })
+  yield ctx.inject(['remote', 'remote.settings', 'configForms'], (scope) => {
+    if (!scope.remote.$host?.isLoopback) return
+    scope.effect(() => {
+      const doc = documentSource(scope.configForms.describe(), () => scope.remote.settings.openSettingsDocument())
+      const off = slots.inject('settings.action', () => slots.register({
+        name: 'settings.action', id: 'open-document', order: 0,
+        inject: () => ({ hooks: { document: doc.store }, openDocument: () => { void doc.open() }, loadDocument: () => { void doc.load() } }),
+      }, OpenDocumentAction))
+      return () => { off(); doc.dispose() }
+    }, 'ds-bot: settings file action')
+  })
 }
 
 export const SETTINGS_SHELL_CSS = `

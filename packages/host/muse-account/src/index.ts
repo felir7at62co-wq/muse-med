@@ -290,6 +290,8 @@ export interface Config {
    * the current private Muse login.
    */
   readonly dataStation: boolean
+  /** With `dataStation` enabled, offer the legacy `data_station_rank` tool and its examples by default. */
+  readonly dataStationRank: boolean
   /** Data-station member route prefix for desktop Muse, joined to the `baseUrl` origin. */
   readonly dataStationPath: string
   /** Deadline for one data-station read or 立即转写 and its complete reply. */
@@ -492,6 +494,7 @@ export const Config: Schema<Pick<Config, 'baseUrl'> & Partial<Omit<Config, 'base
   douyinPollIntervalMs: Schema.number().step(1).min(1_000).max(60_000).default(5_000),
   douyinListLimit: Schema.number().step(1).min(1).max(500).default(300),
   dataStation: Schema.boolean().default(false),
+  dataStationRank: Schema.boolean().default(true),
   dataStationPath: Schema.string().pattern(/^(?:\/(?!\.\.?(?:\/|$))[A-Za-z0-9._~-]+)+$/u).default('/data/api/muse-client/data'),
   dataRequestTimeoutMs: Schema.number().step(1).min(1_000).max(120_000).default(20_000),
   dataMaxReplyBytes: Schema.number().step(1).min(1024).max(33_554_432).default(8_388_608),
@@ -777,7 +780,9 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     const station = new MuseDataStationClient({ baseUrl, sessionFile: join(accountHome, 'session.json'), path: config.dataStationPath,
       requestTimeoutMs: config.dataRequestTimeoutMs, maxReplyBytes: config.dataMaxReplyBytes })
     ctx.effect(() => () => { station.dispose() }, 'muse-account: stop data-station reads')
-    mountMuseDataTools(ctx, station, { pageSize: config.dataSearchPageSize, now: () => new Date() })
+    mountMuseDataTools(ctx, station, {
+      pageSize: config.dataSearchPageSize, now: () => new Date(), dataStationRank: config.dataStationRank,
+    })
     mountMuseNovelTool(ctx, station, NOVEL_WAIT)
     provideMuseHongguoTitles(ctx, station, config.dataSearchPageSize)
     data = station
@@ -802,7 +807,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     }
     ctx.effect(() => () => { console_.dispose() }, 'muse-account: stop console ability calls')
     if (config.consoleTools) {
-      mountMuseConsoleTools(ctx, console_)
+      mountMuseConsoleTools(ctx, console_, !config.dataStation || config.dataStationRank)
       mountMuseCliTurns(ctx, console_, { directory: join(runtimeHome, 'cli') })
       mountMuseScriptHandIn(ctx, console_, { roots: config.scriptHandInRoots, examCheck })
       mountMuseScriptFetch(ctx, console_)

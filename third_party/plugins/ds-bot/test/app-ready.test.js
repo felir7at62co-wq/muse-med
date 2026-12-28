@@ -126,12 +126,23 @@ const avatarPage = app => page(app, {
   documentElement: { clientWidth: 1280, clientHeight: 800, setAttribute() {}, removeAttribute() {} },
 })
 
-test('the report says where the Main Bot\'s whale is drawn', async () => {
+test('the report says where the Main Bot\'s spider is drawn', async () => {
   const { calls, app } = readyCalls()
   mount(avatarPage(app).TeamSidebar)(sidebarProps(whaleTeam))
   await setImmediate()
   // The place was made in the page's own realm: compared by value.
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [[{ x: 98, y: 70, width: 60, height: 60, viewportWidth: 1280, viewportHeight: 800 }]])
+})
+
+test('the bridge finds the restored aurora spider after another Main Bot moves to the front', async () => {
+  const { calls, app } = readyCalls()
+  const chief = { ...whaleTeam.byId.main, role: '主理人', color: 'aurora' }
+  const writer = { id: 'writer', name: 'Writer', avatar: { shape: 'bunny' } }
+  const roster = { ...TEAM, mainBotIds: ['writer', 'main'], mainBotId: 'writer', bots: [writer, chief], byId: { writer, main: chief } }
+  mount(avatarPage(app).TeamSidebar)(sidebarProps(roster))
+  await setImmediate()
+  assert.equal(calls[0][0].x, 98)
+  assert.equal(calls[0][0].width, 60)
 })
 
 test('the place is where the team column comes to rest, not where its slide-in has it', async () => {

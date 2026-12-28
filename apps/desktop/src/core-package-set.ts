@@ -22,9 +22,15 @@ export const DESKTOP_FEISHU_PACKAGE = '@xmanrui/dsh-im'
 /** Reviewed subscription providers and their local account settings. */
 export const DESKTOP_CODEX_PACKAGE = 'dsh-plugin-subscriptions'
 
+/** Reviewed interactive card renderer mounted before the Bot client. */
+export const DESKTOP_DEEP_VIEW_PACKAGE = 'deep-view'
+
+/** Source-built Muse Bot, distinct from the retired muse-bot package. */
+export const DESKTOP_MUSE_BOT_PACKAGE = 'ds-bot'
+
 /** Independently retained interfaces excluded from new Desktop runtimes. */
 export const DESKTOP_ARCHIVED_UI_PACKAGES: readonly string[] = [
-  'muse-bot', 'ds-bot', 'deep-view', '@nagi-ovo/dsh-visualize', 'muse-cut',
+  'muse-bot', '@nagi-ovo/dsh-visualize', 'muse-cut',
   '@deepseek-ai/dsh-muse-video-ui', '@deepseek-ai/dsh-client-ui-session-video', '@deepseek-ai/dsh-client-ui-muse-market',
 ]
 
@@ -95,12 +101,29 @@ export const DESKTOP_CODEX_RUNTIME_FILES = [
   'cordis.patch.yml', 'SOURCE.json', 'LICENSE',
 ] as const
 
+/** Files that Muse Bot opens through real filesystem paths, outside Electron's ASAR reader. */
+export const DESKTOP_BOT_EXTERNAL_FILES = ['link.js', 'office.js', 'src/host/skills/goal-grill/SKILL.md'] as const
+
+/** Bot and card entry points, external scripts, bundled skills and notices required in production. */
+export const DESKTOP_BOT_RUNTIME_FILES = {
+  [DESKTOP_DEEP_VIEW_PACKAGE]: [
+    'index.js', 'src/host/install.js', 'client.js', 'cordis.patch.yml', 'SOURCE.json', 'LICENSE',
+  ],
+  [DESKTOP_MUSE_BOT_PACKAGE]: [
+    'plugin.js', 'index.js', 'src/host/entry.js', 'src/host/agents.js', 'src/host/roster.js', 'src/host/parts.js',
+    'client.js', 'cordis.patch.yml', ...DESKTOP_BOT_EXTERNAL_FILES,
+    'src/office/skills/office/SKILL.md', 'src/office/skills/office-tools/SKILL.md',
+    'MUSE_SOURCE.json', 'SOURCE.json', 'LICENSE', 'NOTICE', 'BUNDLED_LICENSES.md',
+  ],
+} as const
+
 /** Source-built community plugins and Muse tools, with no registry substitution. */
 export const DESKTOP_SOURCE_PLUGINS = [
   'dshmarket', 'dsh-ffmpeg', DESKTOP_CODEX_PACKAGE,
   '@wenbin_wb/dsh-bridge', DESKTOP_FEISHU_PACKAGE, 'dsh-skill-mcp-panel',
   'muse-hongguo-search',
   'muse-hongguo-download', 'muse-douyin-download', 'muse-reverse-tools', 'muse-fanqie-download', 'muse-qimao-data', 'muse-source-research', 'muse-skill-evolution', 'muse-lvpaopao',
+  DESKTOP_DEEP_VIEW_PACKAGE, DESKTOP_MUSE_BOT_PACKAGE,
 ] as const
 
 /** One immutable npm tarball in the Desktop core package set. */

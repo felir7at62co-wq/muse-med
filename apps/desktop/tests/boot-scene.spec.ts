@@ -92,13 +92,13 @@ it('shows only after its own document loads and lights steps in any completion o
   f.scene.complete('environment')
   const view = f.status()!
   expect(view.done).toEqual([true, true, false, false, false, false, false])
-  expect(view.brand).toBe('Muse')
+  expect(view.stages).toEqual(['改编', '分镜', '资产', '出片', '配音', '剪辑', '交付'])
   expect(view.captions[3]).toBe('正在启动 Muse 服务')
   expect(view).not.toHaveProperty('landing')
   expect(f.sent().map(item => item.revision)).toEqual([1, 2])
 })
 
-it('lands on the reported greeting mark and closes when the document finishes its exit', async () => {
+it('lands on the reported Main Bot tile and closes when the document finishes its exit', async () => {
   vi.spyOn(process, 'platform', 'get').mockReturnValue('darwin')
   const f = setup()
   await f.scene.show(f.parent)

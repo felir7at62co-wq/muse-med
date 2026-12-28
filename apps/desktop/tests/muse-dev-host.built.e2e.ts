@@ -1,4 +1,4 @@
-/** Built native-session Host, loopback device authorization, and optional company knowledge discovery. */
+/** Built Desktop Host, Bot opt-out, loopback device authorization, and optional company knowledge discovery. */
 import { createServer, type Server } from 'node:http'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -19,7 +19,7 @@ const electronPackage = createRequire(join(repository, 'apps/desktop/package.jso
 const accountModules = new URL('../../../services/muse-accounts/', import.meta.url)
 const version = (file: string): string => (JSON.parse(readFileSync(file, 'utf8')) as { version: string }).version
 
-it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale'] as const)(
+it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale', 'disabled'] as const)(
   'boots the built Dev Host, authorizes a synthetic device, and restores it (%s)', async (homeState) => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), 'muse-dev-desktop-host-')))
     let server: Server | undefined
@@ -57,12 +57,18 @@ it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale'] as const)(
           pnpmVersion: version(join(repository, 'apps/desktop/node_modules/pnpm/package.json')),
           nodeVersion: process.versions.node, hostProtocolVersion: DESKTOP_HOST_PROTOCOL_VERSION },
       })
+      const disabled = homeState === 'disabled'
+      if (disabled) writeFileSync(join(project, 'cordis.patch.yml'), '- id: bot\n  disabled: true\n')
       const source = loadProfileDirectory('muse-med', project, join(project, 'package.json'))
       expect(source.skippedBundles).toEqual([])
       // The shared bundle retains a disabled viewer for other profiles. Apply the same filters as Desktop before inspecting it.
       const { profile, patches } = archiveDesktopUi(source, [], {})
       const rows = composeEntries([...profile.layers.map(layer => layer.patches), profile.patches, desktopProductPatches(), patches])
-      for (const id of ['bot', 'deep-view', 'dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
+      expect(rows.find(row => row.id === 'bot')).toMatchObject({ name: 'ds-bot', config: { agentPreset: 'short-drama-v2' } })
+      expect(rows.find(row => row.id === 'bot')?.disabled === true).toBe(disabled)
+      expect(rows.find(row => row.id === 'ui-settings-general')?.disabled).toBe(!disabled)
+      expect(rows.find(row => row.id === 'deep-view')).toMatchObject({ name: 'deep-view' })
+      for (const id of ['dsh-visualize', 'dsh-visualize-bridge', 'ui-session-video', 'ui-muse-market']) {
         expect(rows.find(row => row.id === id), id).toBeUndefined()
       }
       expect(rows.find(row => row.id === 'session-video')).toMatchObject({ name: '@deepseek-ai/dsh-session-video' })
@@ -120,9 +126,21 @@ it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale'] as const)(
       }
       expect(await rpc(client, 'museAccount/status', { request: { verify: true } })).toMatchObject({ state: 'signed-out' })
       if (homeState === 'stale') expect(readFileSync(join(home, 'muse-account/session.json'), 'utf8')).toBe(oldSession)
-      await expect(rpc(client, 'dsBot/call', {
-        endpoint: 'state', payload: { avatars: 'ref', locale: 'zh-CN' },
-      })).rejects.toThrow('Desktop Host returned HTTP 404 for dsBot/call')
+      const readBot = async () => {
+        const state = rpc<{ ok: boolean; value: { bots: { id: string; name: string }[] } }>(client, 'dsBot/call', {
+          endpoint: 'state', payload: { avatars: 'ref', locale: 'zh-CN' },
+        })
+        if (disabled) {
+          await expect(state).rejects.toThrow('Desktop Host returned HTTP 404 for dsBot/call')
+          return undefined
+        }
+        const answer = await state
+        expect(answer.ok).toBe(true)
+        const main = answer.value.bots.find(item => item.name === 'Muse')
+        expect(main?.id).toBeTruthy()
+        return main?.id
+      }
+      const mainBot = await readBot()
       await checkSession(false)
       expect(catalogReads).toBe(0)
       const attempt = await rpc<{ id: string; authorizeUrl: string }>(client, 'museAccount/startBrowserLogin', {})
@@ -146,6 +164,7 @@ it.skipIf(!existsSync(artifacts)).each(['fresh', 'stale'] as const)(
       await checkSession(true)
       await host!.stop()
       client = await boot()
+      expect(await readBot()).toBe(mainBot)
       const restored = await rpc<{ state: string; username: string; verified: boolean }>(client, 'museAccount/status', { request: { verify: true } })
       expect(restored).toMatchObject({ state: 'signed-in', username: 'dev-review', verified: true })
       await checkSession(true)

@@ -1,4 +1,4 @@
-/** Cold-start boot scene: an isolated shell document over the main window until the workspace appears. */
+/** Cold-start boot scene: an isolated shell document over the main window until Muse lands on the Bot page. */
 import { ipcMain, type BrowserWindow, type IpcMainEvent, type IpcMainInvokeEvent, type WebContents } from 'electron'
 import { DESKTOP_IPC } from './ipc.ts'
 import type { DesktopLocale } from './locale.ts'
@@ -11,13 +11,13 @@ export const BOOT_SCENE_IPC = {
   status: 'dsh-boot-scene:status', changed: 'dsh-boot-scene:changed', finished: 'dsh-boot-scene:finished',
 } as const
 
-/** Startup milestones in startup order; each one lights one progress segment, in whatever order they complete. */
+/** Startup milestones in startup order; each one lights one production stage, in whatever order they complete. */
 export const BOOT_SCENE_STEPS = ['environment', 'profile', 'tools', 'host', 'connect', 'settings', 'open'] as const
 
 /** One startup milestone shown by the boot scene. */
 export type BootSceneStep = (typeof BOOT_SCENE_STEPS)[number]
 
-/** Greeting mark box in boot-scene document pixels: centre and edge length. */
+/** Main Bot avatar box in boot-scene document pixels: centre and edge length. */
 export interface BootSceneLanding { readonly x: number; readonly y: number; readonly size: number }
 
 /** Main-owned copy and progress; the document shows nothing it did not receive here. */
@@ -27,8 +27,8 @@ export interface BootSceneView {
   readonly locale: string
   /** Accessible name of the scene. */
   readonly label: string
-  /** Localized wordmark shared with the welcome window. */
-  readonly brand: string
+  /** Production-stage names, one per stage Bot, in `BOOT_SCENE_STEPS` order. */
+  readonly stages: readonly string[]
   /** Caption shown while each step is the earliest unfinished one. */
   readonly captions: readonly string[]
   readonly readyCaption: string
@@ -57,16 +57,16 @@ type BootSceneWorkspace = Pick<BrowserWindow, 'isDestroyed' | 'getContentBounds'
 
 // main.ts's protocol.handle shell route serves this document and its renderer assets.
 const page = 'dsh-app://shell/boot.html'
-// The application document draws the greeting only after the boot IPC resolves and its client plugins load.
+// The application document draws the Bot page only after the boot IPC resolves and its client plugins load.
 const TILE_TIMEOUT_MS = 6000
 // The document's own exit takes under a second; a document that never reports it still leaves.
 const EXIT_TIMEOUT_MS = 3000
-// Allow zoomed greeting marks within a bounded range.
+// Allow for zoom and for the native greeting when the Bot sidebar is disabled.
 const TILE_SIZE = { min: 8, max: 256 } as const
 
 /**
  * @param value - Untrusted renderer report.
- * @returns The greeting mark box when every field is a finite number in range, otherwise null.
+ * @returns The avatar box when every field is a finite number in range, otherwise null.
  */
 export function parseMainTile(value: unknown): MainTileRect | null {
   if (typeof value !== 'object' || value === null) return null
@@ -136,7 +136,7 @@ export class DesktopBootScene {
   }
 
   /**
-   * Land Muse on the greeting mark, or fade out when returning to an existing conversation.
+   * Land Muse on the main Bot avatar or native greeting. Fade out if neither is visible.
    * @param window - Main window, now showing the application document.
    * @returns Completion once the landing is published; the scene closes when the document reports its exit.
    */
@@ -200,7 +200,10 @@ export class DesktopBootScene {
     const { id, messages: m } = this.locale()
     return {
       revision: this.revision, locale: id, label: m.bootSceneLabel,
-      brand: m.welcomeBrand,
+      stages: [
+        m.bootStageAdapt, m.bootStageStoryboard, m.bootStageAssets, m.bootStageRender,
+        m.bootStageVoice, m.bootStageEdit, m.bootStageDeliver,
+      ],
       captions: [
         m.bootStepEnvironment, m.bootStepProfile, m.bootStepTools, m.bootStepHost,
         m.bootStepConnect, m.bootStepSettings, m.bootStepOpen,
@@ -228,7 +231,7 @@ export class DesktopBootScene {
 }
 
 /**
- * @param rect - Greeting mark in product-document pixels; on Windows that document also spans the caption strip.
+ * @param rect - Avatar box in product-document pixels; on Windows that document also spans the caption strip.
  * @param bounds - Main window content size.
  * @returns The box in boot-scene pixels, or null when it lies outside the scene.
  */

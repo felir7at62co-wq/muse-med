@@ -150,6 +150,8 @@ export interface DshDesktopProductApi {
   readonly protocolVersion: 1
   /** Product identity for first-run and primary-account browser surfaces. */
   readonly productName: 'muse-med'
+  /** This Host has no legacy asset or editing card routes. Older Hosts omit this capability. */
+  readonly legacyCards: false
   /** Explicit loopback origin for the optional standalone production studio. */
   readonly standaloneStudioOrigin?: string
   readonly browser: DesktopBrowserBridge

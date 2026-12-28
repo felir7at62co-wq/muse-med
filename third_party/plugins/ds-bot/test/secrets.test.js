@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -247,6 +247,29 @@ test('a Bot outside the scope gets an allow card, and allowing resolves it', asy
   assert.equal(team.secretRequests.c3.at(-1).kind, 'fill')
   assert.equal(bench.contributors.filter(entry => entry.live).length, 0)
   assert.deepEqual(JSON.parse(readFileSync(join(bench.home, 'secrets.json'), 'utf8')).secrets, [])
+})
+
+test('a failed key deletion leaves the shell scope, redactor and pending access request intact', async (t) => {
+  const bench = start()
+  t.after(bench.stop)
+  const value = fresh()
+  const name = 'DEMO_TOKEN'
+  assert.equal((await bench.call('secret-set', { name, value, scope: ['b2'] })).ok, true)
+  await bench.tool('request_secret', { name, purpose: 'build' }, 'c3')
+  const path = join(bench.home, 'secrets.json')
+  renameSync(path, path + '.backup')
+  mkdirSync(path)
+  try {
+    assert.equal((await bench.call('secret-delete', { name })).ok, false)
+  } finally {
+    rmdirSync(path)
+    renameSync(path + '.backup', path)
+  }
+  assert.deepEqual(bench.env('b2'), { DSH_SECRET_DEMO_TOKEN: value })
+  assert.equal(rt.redactSecrets(value), '[secret:DEMO_TOKEN]')
+  assert.equal((await bench.view()).secretRequests.c3.at(-1).kind, 'allow')
+  assert.equal((await bench.call('secret-delete', { name })).ok, true)
+  assert.equal((await bench.view()).secretRequests.c3.at(-1).kind, 'fill')
 })
 
 test('a key\'s purpose can be changed or cleared on its own', async (t) => {

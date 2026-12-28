@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { Context, Service } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import LocalAttachmentStore from '@deepseek-ai/dsh-attachment-local'
-import LlmRuntime, { createUserMessage } from '@deepseek-ai/dsh-llm'
+import LlmRuntime, { createToolResultMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import SessionStore, { SessionId } from '@deepseek-ai/dsh-session'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { HostConnectionService, type ConnectionFetchRoute } from '@deepseek-ai/dsh-client-connection'
@@ -800,7 +800,7 @@ it('loads explicit feedback tools through Loader, submits one authenticated rece
 }, 30_000)
 
 it('keeps the 数据 tab data-station reads opt-in and validates their route prefix and bounds', () => {
-  expect(Config({ baseUrl })).toMatchObject({ dataStation: false, dataSearchPageSize: 10, dataStationPath: '/data/api/muse-client/data',
+  expect(Config({ baseUrl })).toMatchObject({ dataStation: false, dataStationRank: true, dataSearchPageSize: 10, dataStationPath: '/data/api/muse-client/data',
     dataRequestTimeoutMs: 20_000, dataMaxReplyBytes: 8_388_608 })
   for (const dataStationPath of ['data/api', '/data/', '/data/../api', '/data api']) {
     expect(() => Config({ baseUrl, dataStationPath }), dataStationPath).toThrow()
@@ -810,6 +810,56 @@ it('keeps the 数据 tab data-station reads opt-in and validates their route pre
   for (const bound of bounds) {
     expect(() => Config({ baseUrl, ...bound }), JSON.stringify(bound)).toThrow()
   }
+})
+
+it.each([
+  { dataStation: false, dataStationRank: false },
+  { dataStation: true, dataStationRank: true },
+])('keeps the console ranking examples with dataStation=$dataStation and dataStationRank=$dataStationRank', async (config) => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-rank-config-')); homes.push(home)
+  const { ctx } = await oldSessionFixture(false, home)
+  contexts.push(ctx)
+  await apply(ctx, Config({ baseUrl, accountHome: home, consoleTools: true, refreshOnDemand: true, ...config }))
+  expect(ctx.tools.get('data_station_rank') !== undefined).toBe(config.dataStation)
+  const read = ctx.tools.schemas().find(tool => tool.name === 'muse_console_read')
+  expect(read?.description).toContain('数据榜')
+  expect(JSON.stringify(read?.parameters)).toContain('data.boards')
+})
+
+it('hides legacy rankings and their examples while keeping saved results, search, ADX and connectors', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'muse-rank-disabled-')); homes.push(home)
+  const { ctx, agent } = await oldSessionFixture(false, home)
+  contexts.push(ctx)
+  const callId = ToolCallId('previous-ranking')
+  const message = createToolResultMessage({ callId, content: [{ type: 'text', text: '历史榜单结果' }], isError: false })
+  agent.session.append('tool/call', { turn: 1, step: 1, callId, name: 'data_station_rank', arguments: '{}' })
+  agent.session.append('tool/result', { turn: 1, step: 1, message }, { surfaceOp: 'append' })
+  await writeMuseSession(join(home, 'session.json'), { baseUrl, username: 'alice', cookie: '__Host-muse=data-search-fixture' })
+  const requests: string[] = []
+  vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+    requests.push(new URL(input instanceof Request ? input.url : input).pathname)
+    return Response.json({ items: [], total: 0, page: 1, limit: 10 })
+  }))
+  await apply(ctx, Config({ baseUrl, accountHome: home, dataStation: true, dataStationRank: false, consoleTools: true,
+    connectors: true, refreshOnDemand: true }))
+  expect(agent.session.deriveMessages()).toContainEqual(message)
+  expect(ctx.tools.get('data_station_rank')).toBeUndefined()
+  const schemas = ctx.tools.schemas()
+  const read = schemas.find(tool => tool.name === 'muse_console_read')
+  expect(read?.description).toContain('连接器')
+  expect(read?.description).not.toContain('数据榜')
+  expect(JSON.stringify(read?.parameters)).toContain('tasks.list')
+  expect(JSON.stringify(read?.parameters)).not.toContain('data.boards')
+  expect(schemas.find(tool => tool.name === 'data_station_adx_board')?.description).not.toContain('data_station_rank')
+  for (const name of ['data_station_search', 'data_station_requeue', 'data_station_novel', 'data_station_adx_board',
+    'data_station_douyin_curve', 'data_station_douyin_clips', 'drama_spend_query', 'drama_script_search']) {
+    expect(ctx.tools.get(name)?.deferLoading, name).toBe(true)
+  }
+  expect(ctx.get('museHongguoTitles')).toBeDefined()
+  const search = await executeToolFixture(ctx, { agent, name: 'data_station_search', arguments: { platform: 'fanqie', query: '书名' },
+    callId: ToolCallId('collection-search'), signal: new AbortController().signal })
+  expect(search.value).toMatchObject({ state: 'ok', total: 0, works: [] })
+  expect(requests).toEqual(['/data/api/muse-client/data/works'])
 })
 
 it('loads the 数据 tab data-station reads through Loader and sends only the account token', async () => {
@@ -838,6 +888,7 @@ it('loads the 数据 tab data-station reads through Loader and sends only the ac
   expect(requests[0]?.headers.get('x-muse-account-token')).toBe(token)
   expect(requests[0]?.headers.has('origin')).toBe(false)
   expect(ctx.tools.get('data_station_rank')?.deferLoading).toBe(true)
+  expect(ctx.tools.schemas().find(tool => tool.name === 'data_station_adx_board')?.description).toContain('data_station_rank')
   expect(ctx.tools.get('data_station_search')?.deferLoading).toBe(true)
   expect(ctx.tools.get('data_station_requeue')?.deferLoading).toBe(true)
   for (const name of ['drama_spend_query', 'drama_script_search', 'drama_script_download', 'drama_shell_upload']) expect(ctx.tools.get(name)?.deferLoading).toBe(true)

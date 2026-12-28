@@ -9,6 +9,7 @@ import { replaceFile } from './files.js'
 import { homeLock } from './home-lock.js'
 import { currentColor, headOf, normalize, unquote } from './text.js'
 import { AMBIGUOUS_OLD_ROUTES, legacyRoute } from './local-agents/engines.js'
+import { MAIN_LOOK } from '../shared/appearance.js'
 
 // A table read that sees only the keys the table holds itself. Ids that come from
 // outside (a request body, a tool argument, a name a model gives) go through this, so
@@ -194,17 +195,25 @@ export function install(rt) {
         delete entry.sectionId
       }
     }
-    // Teams from before the whale was stored at setup: their first Bot, while still a
-    // Main Bot, gets it once wherever it has no look of its own. After that the whale is
-    // an ordinary look the user can change, and it never passes to another Bot.
-    if (state.whaleStored !== true) {
+    // Give the original Chief the Muse look once. Older hosts stored a blue whale
+    // or left the avatar unset. Preserve photos, chosen characters and custom ink.
+    // Changing the Main Bot order later must never reassign the spider.
+    if (state.museSpiderStored !== true) {
       const first = Object.values(state.bots).reduce((best, bot) => (best === undefined || (bot.createdAt ?? 0) < (best.createdAt ?? 0) ? bot : best), undefined)
-      if (first !== undefined && state.mainBotIds.includes(first.id)) {
-        if (!first.avatar?.shape && !first.avatar?.image) first.avatar = { ...first.avatar, shape: 'whale' }
-        if (!first.color) first.color = 'deepseek'
+      const mains = state.mainBotIds.map(id => own(state.bots, id)).filter(Boolean)
+      const chief = mains.find(bot => bot.role === '主理人' || (bot.role && bot.role === rt.defaults?.mainRole))
+        ?? mains.find(bot => bot.name && bot.name === rt.defaults?.mainName)
+        ?? (mains.includes(first) ? first : undefined)
+      if (chief && !chief.avatar?.image) {
+        const legacyInk = !chief.color || chief.color === 'deepseek'
+        if (!chief.avatar?.shape || (chief.avatar.shape === 'whale' && legacyInk)) {
+          chief.avatar = { ...chief.avatar, shape: MAIN_LOOK.shape }
+          if (legacyInk) chief.color = MAIN_LOOK.color
+          migrated = true
+        }
       }
       state.whaleStored = true
-      if (first !== undefined) migrated = true
+      state.museSpiderStored = true
     }
     if (Object.hasOwn(LEGACY_THEMES, state.prefs.theme ?? '')) {
       state.prefs.theme = LEGACY_THEMES[state.prefs.theme]
@@ -398,6 +407,9 @@ export function install(rt) {
     }
     return false
   }
+  // An asynchronous cleanup must check ownership again without reclaiming
+  // another host's lock or adopting a different team partway through.
+  const ownsTeamLock = () => !stopped && !lockBroken && stuck === undefined && holder === undefined && lock.owns()
   const writable = () => {
     if (stuck !== undefined) return warnReadOnly()
     if (lockBroken) return true
@@ -416,7 +428,10 @@ export function install(rt) {
     return warnReadOnly()
   }
 
-  const save = ({ required = false } = {}) => {
+  // A staged save computes its patch inside the write queue, after any adoption.
+  // Its synchronous commit publishes only those edits after the rename, before
+  // observers can act on them. Other callers may still edit live state during I/O.
+  const save = ({ required = false, stage } = {}) => {
     if (stopped) return required ? Promise.reject(new Error('The Bot team cannot be saved after this host stopped.')) : writing
     indexSessions()
     // A reading host keeps the file's revision, so its window does not skip the next change.
@@ -432,9 +447,11 @@ export function install(rt) {
       // The snapshot is taken here, so a save made while an adopt was pending
       // writes the adopted state, not the stale one it had.
       const epoch = lockEpoch
-      state.revision += 1
       state.exchanges = state.exchanges.slice(-MAX_EXCHANGES)
-      const snapshot = JSON.stringify(state)
+      const staged = stage?.()
+      const next = staged ? { ...state, ...staged.patch } : state
+      next.revision += 1
+      const snapshot = JSON.stringify(next)
       const temp = `${statePath}.${process.pid}.tmp`
       try {
         await mkdir(home, { recursive: true })
@@ -458,6 +475,10 @@ export function install(rt) {
         ensureLock()
         await replaceFile(temp, statePath, ensureLock)
         seen = stamp()
+        if (staged) {
+          staged.commit()
+          state.revision = next.revision
+        }
         rt.capabilitiesStateSaved?.()
         for (const listener of savedListeners) {
           try { listener() } catch (error) { warn('ds-bot: saved listener failed: %s', error) }
@@ -643,7 +664,7 @@ export function install(rt) {
   }
 
   Object.assign(rt, {
-    state, load, save, refresh, readOnly, hasLoaded, syncReadOnly, own, onSaved, closeCard,
+    state, load, save, refresh, readOnly, ownsTeamLock, hasLoaded, syncReadOnly, own, onSaved, closeCard,
     botOf, roomOf, isMain, chatOf, sessionOfRoom, selfOf, isBotSession,
     chatOwners, groupOwners, roomOwners, pastOwners,
     groupSessionsOf, dropGroupSession, retireGroupSession, findBot, findRooms, isAdminOf,

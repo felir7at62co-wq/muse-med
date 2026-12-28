@@ -37,9 +37,7 @@ export const PICKER_SHAPES = Object.keys(CHARACTERS)
 export const PICKER_COLUMNS = 5
 export const DEFAULT_SHAPES = ['star', 'moon', 'gumdrop', 'peanut', 'bunny', 'kitty', 'acorn']
 export const FALLBACK_SHAPE = 'gumdrop'
-// The team's first Main Bot, and the plugin's own mark in the sidebar.
-// Muse: the product's mark is its spider, so the first Main Bot and every brand mark use it.
-export const MAIN_LOOK = Object.freeze({ shape: 'muse-spider', color: 'violet' })
+export { MAIN_LOOK } from '../shared/appearance.js'
 // Character colors in picker order. Black, the gradients, and the dull gray and brown
 // are never defaults; the user must pick them.
 export const CHARACTER_COLORS = ['black', 'brown', 'red', 'orange', 'yellow', 'green', 'cyan', 'blue', 'violet', 'magenta', 'gray', 'aurora']

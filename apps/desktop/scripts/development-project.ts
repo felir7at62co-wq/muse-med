@@ -21,7 +21,7 @@ import { dirname, join, resolve, relative, isAbsolute } from 'node:path'
 import { extract } from 'tar'
 import { satisfies } from 'semver'
 import { CLOUD_BOT_SOURCES, selectCommunitySources } from '../../../third_party/plugins/source-selection.mjs'
-import { DESKTOP_ARCHIVED_UI_PACKAGES } from '../src/core-package-set.ts'
+import { DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_DEEP_VIEW_PACKAGE, DESKTOP_MUSE_BOT_PACKAGE } from '../src/core-package-set.ts'
 import { createDevelopmentProjectMetadata } from '../src/project-manager.ts'
 import type { DesktopRelease } from '../src/release.ts'
 import { DESKTOP_RUNTIME_FILE, type DesktopRuntimeDescriptor } from '../src/runtime-tree.ts'
@@ -70,7 +70,7 @@ export function copyDevelopmentUserPatch(projectDir: string, sourceFile: string 
 
 /** Inputs whose locations differ between the launcher and isolated tests. */
 export interface DevelopmentProjectOptions {
-  /** Independent cloud and personal profiles opt into the Bot bundles. Desktop is the default. */
+  /** Independent cloud and personal profiles also load the visualization bundle. Desktop is the default. */
   readonly composition?: 'desktop' | 'cloud-bot'
   /** Checkout owning the pinned community source and frozen toolchain. */
   readonly repositoryRoot: string
@@ -256,16 +256,20 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
         if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/u.test(dependency)) throw new Error('desktop development: invalid community dependency')
       }
       if (packages.some(pkg => pkg.name === name)) throw new Error(`desktop development: duplicate community package ${name}`)
+      // Check the actual staged clients before replacing the project. A stale dependency hoist cannot supply them.
+      if ((source === DESKTOP_MUSE_BOT_PACKAGE || source === DESKTOP_DEEP_VIEW_PACKAGE)
+        && (name !== source || !statSync(join(directory, 'client.js'), { throwIfNoEntry: false })?.isFile())) {
+        throw new Error(`${composition}: missing ${source}/client.js in the pinned Bot archive`)
+      }
       if (composition === 'cloud-bot' && CLOUD_BOT_SOURCES.some(candidate => candidate === source)) {
-        // Cloud release checks and carry-live need this exact unpacked client before replacing any project.
-        if (source === 'ds-bot' && (name !== 'ds-bot' || !statSync(join(directory, 'client.js'), { throwIfNoEntry: false })?.isFile())) {
-          throw new Error('cloud-bot: missing ds-bot/client.js in the pinned Bot archive')
-        }
         additionalBundles.push(name)
       }
       packages.push({ directory, name, version: pin.version, dependencySpecs, dependencies: [] })
     }
     const community = new Map(packages.map(pkg => [pkg.name, pkg]))
+    if (community.has(DESKTOP_MUSE_BOT_PACKAGE) !== community.has(DESKTOP_DEEP_VIEW_PACKAGE)) {
+      throw new Error(`${composition}: ds-bot and deep-view must come from the same pinned batch`)
+    }
     for (const pkg of packages) {
       for (const [dependency, version] of pkg.dependencySpecs) {
         const sibling = community.get(dependency)
@@ -300,7 +304,10 @@ export function prepareDevelopmentProject(options: DevelopmentProjectOptions): s
     chmodSync(options.projectDir, 0o700)
     mkdirSync(destinationModules, { recursive: true })
     const names = [
-      ...mirrorDependencyLinks(options.dependencyDir, destinationModules, composition === 'desktop' ? DESKTOP_ARCHIVED_UI_PACKAGES : []),
+      ...mirrorDependencyLinks(options.dependencyDir, destinationModules, [
+        ...(composition === 'desktop' ? DESKTOP_ARCHIVED_UI_PACKAGES : []),
+        DESKTOP_MUSE_BOT_PACKAGE, DESKTOP_DEEP_VIEW_PACKAGE,
+      ]),
       ...mirrorWorkspaceDependencies([options.cliDir, options.hostDir], destinationModules),
     ]
     const dshLink = join(destinationModules, '@deepseek-ai', 'dsh')

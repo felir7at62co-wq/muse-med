@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
 import { build } from 'esbuild'
+import { makeStatefulReact } from './stateful-react.js'
 
 // jsdom comes from the harness that test/harness-resolve.mjs found, like the dsh packages.
 const PLUGIN = dirname(dirname(fileURLToPath(import.meta.url)))
@@ -339,8 +340,7 @@ test('a sign-in found after a reload is drawn once, and a browser sign-in says w
   assert.equal(pageText().split('Finish signing in in your browser.').length - 1, 1)
 })
 
-// Muse: Jubian is a production channel, not an MCP server. Its tile opens the connection form the
-// Jubian plugin registers as a DSH settings section, and shows only where that plugin runs.
+// The built-in MCP editor comes from the Jubian plugin wherever its section is registered.
 test('the Jubian tile leads the page where its plugin runs and opens the plugin\'s own form', () => {
   const tiles = () => has('bt-app').filter(node => flatten(node).join(' ').includes('Jubian'))
   slots.length = 0
@@ -353,7 +353,7 @@ test('the Jubian tile leads the page where its plugin runs and opens the plugin\
   const [first] = tiles()
   assert.equal(sectionOf(first), 'Recommended')
   assert.equal(has('bt-app')[0], first, 'Jubian is the first tile')
-  // Not connected yet: the tile offers Connect, which opens the plugin's form instead of an MCP sign-in.
+  // The initial state links to Settings without claiming that the key is missing.
   const within = (root, match, out = []) => {
     const walk = (node) => {
       if (Array.isArray(node)) { node.forEach(walk); return }
@@ -364,12 +364,56 @@ test('the Jubian tile leads the page where its plugin runs and opens the plugin\
     walk(root)
     return out
   }
-  const [connect] = within(first, node => node.type === 'button' && flatten(node).join('') === 'Connect')
-  assert.ok(connect, 'the Jubian tile has a Connect button')
+  const [connect] = within(first, node => node.type === 'button' && flatten(node).join('') === 'Settings')
+  assert.ok(connect, 'the Jubian tile opens Settings')
+  assert.match(flatten(first).join(' '), /Jubian MCP/)
   connect.props.onClick()
   assert.deepEqual(drawn, [['settings.section', 'jubian', 'function']])
   assert.ok(pageText().includes('jubian form'))
   assert.equal(tiles().length, 0, 'the form replaces the catalog')
+})
+
+test('the Jubian tile drops stale login replies, distinguishes saved keys and unsubscribes on close', async (t) => {
+  const { React, render, unmount } = makeStatefulReact()
+  t.after(unmount)
+  const target = { exports: {} }
+  runInNewContext(outputFiles[0].text, {
+    module: target, exports: target.exports, document: dom.window.document, window: dom.window,
+    setTimeout, clearTimeout, navigator: { clipboard },
+    require: name => name === 'react' ? React : name === 'react-dom' ? { createPortal: node => node } : {},
+  })
+  const reads = []
+  let refresh
+  let off = 0
+  const actions = {
+    jubianStatus: () => new Promise(resolve => reads.push(resolve)),
+    watchJubianStatus(listener) { refresh = listener; return () => { off++ } },
+  }
+  const element = React.createElement(target.exports.ConnectorsPage, {
+    ...pageWith(github({}), actions), dsh: { sections: [{ id: 'jubian' }] },
+  })
+  const content = () => {
+    const words = node => Array.isArray(node) ? node.map(words).join(' ') : typeof node === 'string' ? node : node?.children ? words(node.children) : ''
+    return words(render(element))
+  }
+  assert.match(content(), /Jubian MCP/)
+  assert.equal(reads.length, 1)
+  const changed = refresh()
+  reads[1]('missing')
+  await changed
+  assert.match(content(), /Enter API key/)
+  reads[0]('configured')
+  await flush()
+  assert.doesNotMatch(content(), /API key saved/)
+  for (const [state, label] of [['configured', 'API key saved'], ['signed-out', 'Sign in to Muse first'], ['unavailable', 'Unavailable']]) {
+    const next = refresh()
+    assert.doesNotMatch(content(), /API key saved/)
+    reads.at(-1)(state)
+    await next
+    assert.ok(content().includes(label))
+  }
+  unmount()
+  assert.equal(off, 1)
 })
 
 // Muse: the gateway's connectors keep their tokens on the gateway. Their tiles show only the state and open the web

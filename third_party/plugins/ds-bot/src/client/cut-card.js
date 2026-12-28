@@ -9,6 +9,7 @@ import { createElement as h, useEffect, useLayoutEffect, useRef, useState } from
 import { CUT_TOOL, citation, episodeOf, exportFailure, exportState, hostUrl, needsNewFrame, packagesOf, pathOfVideo, regenerateText, regenerationQuote, videoUrl, wireCut, withOwnCuts } from './cut-card-model.js'
 import { language, t } from './i18n.js'
 import { quoteToInput } from './card-quote.js'
+import { canReadLegacyCard, LegacyCardSummary, missingCardRoute } from './legacy-card.js'
 
 export { CUT_TOOL }
 
@@ -29,13 +30,15 @@ const post = async (path, body) => {
  * Put the card into an element.
  * @param {HTMLElement} element - Where the frame goes.
  * @param {{ sessionId: string, project: string, send?: (text: string) => unknown, quote?: (citation: object) => unknown, note?: (text: string) => void,
- *   leaveFull?: () => void }} options - `leaveFull` takes the card out of full screen when Esc is pressed inside it.
+ *   leaveFull?: () => void, unavailable?: () => void, ready?: () => void }} options - `unavailable` replaces a missing editor
+ *   with the saved tool metadata. An active edit stays mounted if the host stops serving episodes.
  * @returns {(() => void) & { setFull: (full: boolean) => void }} Takes the card away; `setFull` tells the card it fills the window or not.
  */
-export function mountCard(element, { sessionId, project, send, quote, note = () => undefined, leaveFull }) {
+export function mountCard(element, { sessionId, project, send, quote, note = () => undefined, leaveFull, unavailable, ready }) {
   let frame
-  let started = false
+  let observer
   let polling = false
+  const controller = new AbortController()
   // The document the card wrote the editor into; a move of the card in the page replaces it, and the editor never loads there.
   let view
   const busy = new Map()
@@ -121,12 +124,16 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
         const response = await fetch(hostUrl('api/muse-cut/versions', { sessionId, project, episodeId, shotId }), { credentials: 'same-origin', signal })
         const answer = await response.json().catch(() => ({}))
         if (!response.ok) throw new Error(answer.error ?? `${response.status}`)
+        if (answer?.shotId !== shotId || !Array.isArray(answer.versions)) throw new Error(t('Connection lost. Refresh to retry'))
         return answer
       },
       versionPreview: (episodeId, shotId, clipId) => hostUrl('api/muse-cut/version-preview', { sessionId, project, episodeId, shotId, clipId }),
       chooseVersion: async (episodeId, shotId, clipId, expectedClipId) => {
         const answer = await post('api/muse-cut/version-choose', sessionBody({ episodeId, shotId, clipId, expectedClipId }))
-        if (answer.error !== undefined) throw new Error(answer.error)
+        if (answer?.error !== undefined) throw new Error(answer.error)
+        if (typeof answer?.changed !== 'boolean' || (answer.previousId !== undefined && answer.previousId !== expectedClipId)) {
+          throw new Error(t('Version not confirmed. Refresh before quoting.'))
+        }
         return answer
       },
     },
@@ -190,39 +197,56 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
   }
   const load = async () => {
     try {
-      const response = await fetch(hostUrl('api/muse-cut/episodes', { sessionId, project }), { credentials: 'same-origin' })
-      if (!response.ok) throw new Error(`${response.status}`)
+      const response = await fetch(hostUrl('api/muse-cut/episodes', { sessionId, project }), {
+        credentials: 'same-origin', signal: controller.signal, cache: 'no-store',
+      })
+      if (stopped) return
+      if (!response.ok) return pause(missingCardRoute(response.status))
       const body = await response.json()
+      if (stopped) return
+      if (!Array.isArray(body?.episodes) || (body.project !== undefined && body.project !== project)) return pause(true)
       machine = { draft: body.draft === true, canOpen: body.desktop?.open === true, fileManager: body.desktop?.fileManager ?? null,
         library: Array.isArray(body.library) ? body.library.filter(kind => kind === 'bgm' || kind === 'sfx') : [] }
       for (const episode of body.episodes) if (episode.state === 'done' && !known.has(episode.number)) known.set(episode.number, episode.cut?.revision ?? 0)
       const merged = withOwnCuts(body.episodes, own, known)
       for (const number of merged.superseded) own.delete(number)
       latest = merged.episodes
-      if (!stopped) show()
-    } catch (error) {
-      if (!stopped) note(t('The episodes could not be read: {reason}', { reason: error instanceof Error ? error.message : String(error) }))
+      // Probe the real episodes route before loading the frame's script and stylesheet.
+      if (!polling) return keep()
+      show()
+    } catch {
+      if (!stopped) pause(false)
+      return
     }
     if (!stopped) timer = setTimeout(load, POLL_MS)
   }
   const start = () => {
     const win = frame?.contentWindow
-    if (stopped || win?.EditCard === undefined) { note(t('The edit card is not installed')); return }
+    if (typeof win?.EditCard?.mount !== 'function') return pause(true)
     // The timeline asks this for the frames and the sound of a clip; only pictures the host plays can have them.
     const preview = kind => src => hostUrl(`api/muse-cut/${kind}`, { sessionId, project, path: pathOfVideo(src) })
     win.museClipPreview = { previewable: src => typeof src === 'string' && src.includes('/api/video?'), filmstrip: preview('filmstrip'), waveform: preview('waveform') }
     card = win.EditCard.mount(win.document.getElementById('root'), { episodes: [], host, setting: setting() })
-    started = true
     const mine = frame
     // The frame takes the height the card needs: an episode with many subtitle lines makes it taller, and a shorter one makes it shorter
     // again. Only the card's own content counts, so the frame cannot grow by its own height.
     const fit = () => { mine.style.height = `${Math.max(MIN_HEIGHT, win.document.body.getBoundingClientRect().height)}px` }
-    view.defaultView?.ResizeObserver === undefined ? fit() : new win.ResizeObserver(fit).observe(win.document.body)
+    if (win.ResizeObserver === undefined) fit()
+    else {
+      observer = new win.ResizeObserver(fit)
+      observer.observe(win.document.body)
+    }
     show()
-    if (!polling) { polling = true; void load() }
+    if (!polling) {
+      polling = true
+      ready?.()
+      timer = setTimeout(load, POLL_MS)
+    }
   }
   const takeDown = () => {
-    started = false
+    observer?.disconnect()
+    observer = undefined
+    view = undefined
     try { card?.destroy() } catch (error) { note(t('The edit card did not close cleanly: {reason}', { reason: error instanceof Error ? error.message : String(error) })) }
     card = undefined
     frame?.remove()
@@ -243,8 +267,13 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
     doc.close()
     const script = doc.createElement('script')
     script.src = hostUrl('api/muse-cut/asset', { name: `${CARD}.js` })
-    script.onload = start
-    script.onerror = () => note(t('The edit card is not installed'))
+    // A detached frame can finish after a newer frame has replaced it.
+    const current = () => !stopped && view === doc && frame?.contentDocument === doc
+    script.onload = () => {
+      if (!current()) return
+      try { start() } catch { pause(true) }
+    }
+    script.onerror = () => { if (current()) pause(true) }
     doc.head.append(script)
   }
   let watch
@@ -257,50 +286,79 @@ export function mountCard(element, { sessionId, project, send, quote, note = () 
       takeDown()
       setup()
     }
-    watch = setTimeout(keep, 250)
+    if (!stopped) watch = setTimeout(keep, 250)
   }
-  keep()
   const stop = () => {
+    if (stopped) return
     stopped = true
+    controller.abort()
     clearTimeout(timer)
     clearTimeout(watch)
     takeDown()
+  }
+  const pause = (missing) => {
+    if (polling && (own.size > 0 || !missing)) {
+      // Preserve edits if the connection fails, but never retry a dead route in the background.
+      clearTimeout(timer)
+      clearTimeout(watch)
+      note(t('Connection lost. Refresh to retry'))
+      return
+    }
+    stop()
+    if (unavailable) unavailable()
+    else note(t('The edit card is not installed'))
   }
   stop.setFull = (value) => {
     full = value === true
     show()
   }
+  if (canReadLegacyCard(sessionId)) void load()
+  else pause(true)
   return stop
 }
 
-/** The card of a `muse_cut_card` call, drawn as its own conversation block. */
+/**
+ * @param {object} props - The tool result and its conversation's actions.
+ * @returns {object | null} The editor or a summary of the saved project and episode.
+ */
 export function CutCard({ block, hold, cutSession, cutSend, inputActions, full = false, setFull }) {
   const meta = block?.meta
   const project = meta?.kind === CUT_TOOL && typeof meta.project === 'string' ? meta.project : undefined
-  const box = useRef(null)
-  const [text, setText] = useState('')
-  const mounted = useRef(null)
-  const leave = useRef(setFull)
-  const input = useRef(inputActions)
-  leave.current = setFull
-  input.current = inputActions
   useLayoutEffect(() => {
     hold(project !== undefined)
     return () => hold(false)
   }, [hold, project])
+  if (project === undefined) return null
+  const episode = meta.episode
+  if (!canReadLegacyCard(cutSession)) return h(LegacyCardSummary, { title: t('Edit card'), project, episode })
+  return h(LiveCutCard, { key: JSON.stringify([cutSession, project]), project, episode, cutSession, cutSend, inputActions, full, setFull })
+}
+
+function LiveCutCard({ project, episode, cutSession, cutSend, inputActions, full, setFull }) {
+  const box = useRef(null)
+  const [text, setText] = useState('')
+  const [phase, setPhase] = useState('loading')
+  const mounted = useRef(null)
+  const leave = useRef(setFull)
+  const input = useRef(inputActions)
+  useLayoutEffect(() => {
+    leave.current = setFull
+    input.current = inputActions
+  }, [setFull, inputActions])
   useEffect(() => {
-    if (project === undefined || box.current === null || typeof cutSession !== 'string') return undefined
+    if (box.current === null) return undefined
     const stop = mountCard(box.current, { sessionId: cutSession, project, send: cutSend, quote: citation => {
       if (!quoteToInput(input.current, citation)) throw new Error(t('Message box is not available'))
-    }, note: setText, leaveFull: () => leave.current?.(false) })
+    }, note: setText, leaveFull: () => leave.current?.(false), ready: () => setPhase('ready'), unavailable: () => setPhase('history') })
     mounted.current = stop
     return () => { mounted.current = null; stop() }
   }, [project, cutSession])
   // Full screen is the block's style; the card inside its frame is told, so it lays itself out over the window.
   useEffect(() => { mounted.current?.setFull(full) }, [full])
-  if (project === undefined) return null
+  if (phase === 'history') return h(LegacyCardSummary, { title: t('Edit card'), project, episode })
   // In full screen the frame fills the block, so the card's own wrappers take its whole height.
   return h('div', { className: 'bt-cut-card', style: full ? { height: '100%', display: 'flex', flexDirection: 'column' } : undefined },
+    phase === 'loading' ? h('div', { className: 'bt-ac-empty', role: 'status' }, t('Edit card'), ' · ', t('Refreshing…')) : null,
     h('div', { ref: box, style: full ? { flex: 1, minHeight: 0 } : undefined }),
     text === '' ? null : h('div', { className: 'bt-cut-note', style: { fontSize: 12, opacity: 0.8, padding: '6px 2px 0' } }, text))
 }

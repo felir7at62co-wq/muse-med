@@ -6,7 +6,7 @@
 
 [owned-downloads.json](owned-downloads.json) 单独固定 Muse 红果和抖音下载 bundle 的版本。清单还包含本地[逆向工具](muse-reverse-tools/README.zh.md)和独立[番茄下载器](muse-fanqie-download/README.zh.md)及[绿泡泡下载器](muse-lvpaopao/README.zh.md)。各包 README 说明配置与验证限制；它们不改变保留的上游清单。
 
-默认社区插件构建（`--target desktop`）跳过所有标为 `desktop: false` 的条目，包括 `ds-bot`、`deep-view` 和 `dsh-visualize`。独立云端 Bot 构建保留这三个插件。桌面打包会另行选择依赖，独立生成的插件压缩包不会自动进入新安装包。
+默认社区插件构建（`--target desktop`）包含 `ds-bot` 和 `deep-view`，跳过标有 `desktop: false` 的条目，包括 `dsh-visualize`。独立云端 Bot 构建包含这三个插件。桌面打包会另行选择依赖，独立生成的插件压缩包不会自动进入新安装包。
 
 unknown 断言门禁通过[文件来源锁](../../scripts/retained-plugin-origins.json)核验已审阅的上游文件，不采用目录豁免。未修改的文件必须匹配固定内容哈希。维护过的文件还须匹配已登记哈希与精确原文；只有断言操作符和类型能通过未改行一对一映回原文时，才保留上游归属。新增或改动的断言行、未登记文件和自有适配器仍接受检查。七份原文样本保留固定 Visualize 源码的 [BSD-3-Clause 许可证](dsh-visualize/LICENSE)；更新 pin 时须一并审阅源哈希与原文。源文件、pin、锁、原文及许可证路径逐组件校验；即使内容哈希相同，祖先符号链接或 junction、非普通文件及超出 canonical 仓库的路径仍会被拒绝。
 
@@ -23,7 +23,7 @@ pnpm --dir third_party/plugins/toolchain run test:build
 pnpm --dir third_party/plugins/toolchain run test:im
 ```
 
-准备独立云端 Bot 配置时，在社区插件构建命令后加 `--target cloud-bot`。[共用选包逻辑](source-selection.mjs)在桌面默认源码之后依次追加 `deep-view`、`dsh-visualize`（包名 `@nagi-ovo/dsh-visualize`）和 `ds-bot`，一次完成构建。缺少其中任何一个插件的固定版本记录都会中止选包。[开发配置准备脚本](../../apps/desktop/scripts/development-project.ts)在指定 `composition: 'cloud-bot'` 时使用相同的顺序。Muse 自有工具仍由[独立脚本](build-downloads.mjs)打包。
+准备独立云端 Bot 配置时，在社区插件构建命令后加 `--target cloud-bot`。[共用选包逻辑](source-selection.mjs)先保留其他桌面源码，在末尾依次放入 `deep-view`、`dsh-visualize`（包名 `@nagi-ovo/dsh-visualize`）和 `ds-bot`，每个插件只出现一次。缺少其中任何一个插件的固定版本记录都会中止选包。[开发配置准备脚本](../../apps/desktop/scripts/development-project.ts)在指定 `composition: 'cloud-bot'` 时使用相同的顺序。Muse 自有工具仍由[独立脚本](build-downloads.mjs)打包。
 
 单独构建一个插件时，在 `--only` 后指定 [sources.json](sources.json) 中的源码目录，如 `--only deep-view`、`--only dsh-visualize` 或 `--only ds-bot`。当前订阅插件用 `--only dsh-plugin-subscriptions`，归档订阅插件用 `--only dsh-codex-subscription`。构建器在安装工具链前拒绝未知名称、重复指定的 `--only` 或 `--target`，也拒绝同时指定这两个选项。构建器会保留已有压缩包，核对选包结果时请用 `--out` 指定一个空目录。
 
@@ -39,7 +39,7 @@ hygiene、静态 CI 和 check-all 均运行 `pnpm run verify-community-source-re
 
 每个压缩包保留上游许可证和 Codex 声明，按需添加所内嵌 Heroicons 的许可证，并在 `SOURCE.json` 记录上游固定版本、已审核的 Host/vendor 版本及工具链锁文件摘要。[Host 版本审核](compatibility/host-runtime.mjs)拒绝未审核的 Host 或 vendor 版本。产物清单禁用生命周期脚本、固定运行时依赖，并在 peer 候选中显式允许已审核的 Host 和 vendor 预发行版本。产物移除已退役的 `dsh-invariants` 依赖。构建覆盖不修改保留的清单与源码文件。
 
-当前审核面向 Host `0.2.2-rc.2`，保留上游版本与固定修订。默认构建使用已构建的 Host 和 Client 检查订阅 RPC 与图片流、账号传输、原生 IM 会话恢复与权限控制、公开数据工具、FFmpeg 和技能管理。云端 Bot 和单插件构建会检查各自选中的卡片插件。模拟响应不能证明真实账号可用或在线下载服务可用。
+当前审核面向 Host `0.2.2-rc.2`，保留上游版本与固定修订。默认构建使用已构建的 Host 和 Client 检查订阅 RPC 与图片流、账号传输、原生 IM 会话恢复与权限控制、公开数据工具、FFmpeg 和技能管理。桌面、云端 Bot 和单插件构建都会检查各自选中的卡片插件。模拟响应不能证明真实账号可用或在线下载服务可用。
 
 归档的 Codex 兼容构建在 `SOURCE.json` 记录修改：子任务检查与准备仅接受已审核的 Host provider 版本，CLI 仍固定为 `0.153.4`。provider 与 Host adapter 共用 Host 安装的 pi-ai `1.3.0`；复制后的运行时与产物 peer 仅接受该精确版本。覆盖检查保留的 provider 模块和目录测试的 SHA-256。复制后的检查使用当前模型目录，并通过 GPT-5.6 Luna 验证自定义上下文；不会给已移除的离线模型虚构别名。打包后从 `app.asar.unpacked` 解析 CLI 清单和启动文件。保留的上游文件不变；源码文本不符合预期时，补丁失败，而非静默跳过。
 
@@ -85,11 +85,11 @@ Market 的 HTTP 界面不适用于无端口的桌面传输。归档的 Codex 构
 
 远程 provider 复用 `CustomTunnelClient` 的连接建立和原生 WebSocket 升级处理。Muse 适配器直接流式转发原生字节，不积累完整数据帧，包含 Host Ping 和浏览器 Pong；同时提供账号/设备认证、流式 HTTP 上传与下载、逐块确认、取消、按配置间隔持续重连和等待完成的关闭。本地传输测试覆盖二进制上传、Range 响应、不完整原生数据帧、`/api/remote.mux` 心跳往返、取消及凭证拒绝。握手在安装 UUID 之外增加电脑名称和操作系统。云端 relay 验证账号，把每个浏览器标签页路由到其选择的安装，并保持其他电脑连接；桌面仅转发至自身回环 Host。这是一条私有出站连接，不创建公共隧道域名。
 
-`@xmanrui/dsh-im` 提供原生 IM机器人设置、飞书实时过程卡和通道管理。[sources.json](sources.json) 固定其 MIT 源码。[IM 适配层](compatibility/im-desktop.mjs) 在私有暂存区构建上游 Host 和 Client，并在根入口放置 Muse 导入器。空 bundle patch 避免建立第二个 Host 连接。旧 PGZXB 源码以 `desktop: false` 保留，不再激活。账号远程访问继续使用桥接包独立的 `./remote` 提供方。Muse Desktop 产品补丁停用 `feishu-channel` 行，因此该提供方因打包需要保持安装，但不会启动任何 IM 机器人，也不显示其设置页。嵌入的飞书设置页以单列显示状态错误与诊断，管理接口提示使用 Muse 名称。
+`@xmanrui/dsh-im` 提供原生 IM机器人设置、飞书实时过程卡和通道管理。[sources.json](sources.json) 固定其 MIT 源码。[IM 适配层](compatibility/im-desktop.mjs) 在私有暂存区构建上游 Host 和 Client，并在根入口放置 Muse 导入器。空 bundle patch 避免建立第二个 Host 连接。旧 PGZXB 源码以 `desktop: false` 保留，不再激活。账号远程访问继续使用桥接包独立的 `./remote` 提供方。Muse Desktop 产品补丁停用 `feishu-channel` 和 `feishu`。原生 IM 提供方保留在安装包中，不启动，也不显示其设置页。DS Bot 单独管理自己的 IM 连接。嵌入的飞书设置页以单列显示状态错误与诊断，管理接口提示使用 Muse 名称。
 
-自定义桌面构建如需使用原生飞书，请启用 `feishu-channel` 并保持旧的 `feishu` 设置条目停用。将 `feishu-channel.config.deliveryHttp` 设为 `false` 可关闭主动投递的 HTTP 路由，同时保留飞书连接与回复。只有另行加载 DS Bot 的自定义配置才需要设置 [Bot 的飞书绑定](ds-bot/README.md#use-dsh-im-for-im)。
+自定义桌面构建如需使用原生飞书，请启用 `feishu-channel` 并保持旧的 `feishu` 设置条目停用。将 `feishu-channel.config.deliveryHttp` 设为 `false` 可关闭主动投递的 HTTP 路由，同时保留飞书连接与回复。要把原生 IM 的聊天转给 DS Bot，请配置 [Bot 的飞书绑定](ds-bot/README.md#use-dsh-im-for-im)。
 
-导入器通过 Host 凭据服务迁移已启用的旧凭证；只有真实已授权消息证明旧聊天对应的发送者后才导入私聊绑定。原文件和完整旧消息认领记录保留。只有原生 `dsh-im` 接收飞书消息和卡片回调，旧数据迁移不参与这些事件的授权。消息和卡片操作使用原生 IM 设置中保存的访问策略，不再叠加旧群名单或私聊名单限制。群消息仍须精确 @ 当前机器人，已登记的主人保留原生特权访问。已有原生 IM 机器人不会被覆盖。没有旧凭证时仍可使用原生 IM 设置。飞书消息由普通 Muse Session 处理，无需已归档的 Muse Bot 服务。现有聊天键、Session ID、模型选择、工作区绑定，以及持久化的消息认领和话题回复记录继续使用。详见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)。
+导入器通过 Host 凭据服务迁移已启用的旧凭证；只有真实已授权消息证明旧聊天对应的发送者后才导入私聊绑定。原文件和完整旧消息认领记录保留。只有原生 `dsh-im` 接收飞书消息和卡片回调，旧数据迁移不参与这些事件的授权。消息和卡片操作使用原生 IM 设置中保存的访问策略，不再叠加旧群名单或私聊名单限制。群消息仍须精确 @ 当前机器人，已登记的主人保留原生特权访问。已有原生 IM 机器人不会被覆盖。没有旧凭证时仍可使用原生 IM 设置。未绑定 Bot 时，普通 Muse 会话处理收到的消息。现有聊天键、Session ID、模型选择、工作区绑定，以及持久化的消息认领和话题回复记录继续使用。详见[迁移指南](../../docs/upgrade-guide/v0.2.1-alpha.1/muse-im-channel/guide.zh.md)。
 
 获准发送消息的成员无需命令权限，即可回答自己发起任务的提问，包括自定义答案。其他用户会收到明确提示，不能代答该问题。管理按钮仍要求命令权限。群访问策略设为开放只允许消息接入，不改变 Agent 的工具权限或沙箱设置。
 
@@ -99,17 +99,21 @@ Muse 包装层和原生飞书插件显式声明 `sessions`、`sessionPersistence
 
 ### 普通会话卡片
 
-桌面默认配置常驻原生 `ask_user_question`，无需通过 Tool Search 查找。自定义配置可加载 [Deep View](deep-view/README.md)，通过 `show_view` 展示表格、图表、选项和表单。交互回答通过所属会话返回。源码记录保留公开 fork 和上游修订。独立构建使用当前运行时检查 Host 和浏览器入口。
+桌面默认配置常驻原生 `ask_user_question`，无需通过 Tool Search 查找。内置的 [Deep View](deep-view/README.md) 插件提供 `show_view`，用于展示表格、图表、选项和表单。交互回答通过所属会话返回。源码记录保留公开 fork 和上游修订。独立构建使用当前运行时检查 Host 和浏览器入口。
 
 [私有 Host 覆盖](compatibility/deep-view-host.mjs)将 Deep View 适配到已审阅 Host 的 Agent Registry API。只有 Registry 中确切的活跃根 Agent 可以创建交互卡片；回答投递前还会确认解析出的 Agent 对应请求中的 Session。暂存清单保留原有 DSH engine 范围，并显式接受已审阅的 Host 版本；原生兼容检查无需豁免。覆盖层已审阅的输入摘要必须与维护中的源码清单一致。构建使用真实 Agent Registry 和 AgentLoop、隔离数据且不请求外部模型来验证这些检查；保留的上游文件及源码哈希保持不变。
 
 独立的 [Skill 进化插件](muse-skill-evolution/README.zh.md)复盘新完成的工具任务，创建自有技能并保留提案及回退版本。原生持久化复盘会话使用任务所选模型。其 README 说明复盘限制、正常模型用量及文件权限。
 
-自定义配置可加载 [Visualize](dsh-visualize/README.md)，通过 `visualize` 展示交互式 HTML 卡片及独立页面。桌面应用不允许 Blob 弹窗，因此页面在对话内展开。Web 可另开标签页。卡片按钮可以填入所属会话的输入框，由用户发送草稿；已有草稿和附件会保留。卡片更新限制在所属 Session 内。操作系统主目录下的存储路径使用可跨平台解析的 `~/` 别名。Windows 原子保存仅对 `EPERM` 或 `EBUSY` 重命名错误重试，最多尝试五次，耗尽次数后保留原始错误。若文件提交后保存中断，错误回执分别说明片段和图片清单的状态；再次修改前应读取回执路径，不盲目重复旧替换。
+云端 Bot 包含 [Visualize](dsh-visualize/README.md)，可通过 `visualize` 展示交互式 HTML 卡片及独立页面。默认桌面安装包不包含该插件。若自定义配置在桌面应用中加载该插件，页面会在对话内展开，因为桌面应用禁止 Blob 弹窗。Web 可另开标签页。卡片按钮可以填入所属会话的输入框，由用户发送草稿；已有草稿和附件会保留。卡片更新限制在所属 Session 内。操作系统主目录下的存储路径使用可跨平台解析的 `~/` 别名。Windows 原子保存仅对 `EPERM` 或 `EBUSY` 重命名错误重试，最多尝试五次，耗尽次数后保留原始错误。若文件提交后保存中断，错误回执分别说明片段和图片清单的状态；再次修改前应读取回执路径，不盲目重复旧替换。
 
 ### Muse Bot
 
-独立云端 Bot 配置使用 DS Bot 工作区。[桌面兼容层](compatibility/muse-bot-desktop.mjs)只接受已评审的版本和 Muse 的组合补丁，排除上游的网页搜索组件、`bin/` 诊断脚本和 `@deepseek-ai/dsh-web` 对等依赖。[`MUSE_SOURCE.json`](ds-bot/MUSE_SOURCE.json) 列出 Muse 改动的文件及原因。
+桌面和独立云端 Bot 配置都包含 DS Bot 工作区。[桌面兼容层](compatibility/muse-bot-desktop.mjs)只接受已评审的版本和 Muse 的组合补丁，排除上游的网页搜索组件、`bin/` 诊断脚本和 `@deepseek-ai/dsh-web` 对等依赖。[`MUSE_SOURCE.json`](ds-bot/MUSE_SOURCE.json) 列出 Muse 改动的文件及原因。
+
+桌面端将历史资产卡和剪辑卡显示为只读摘要，列出项目文件夹名和已记录的集号。客户端不调用旧版接口、不请求媒体，也不加载编辑器。在仍支持这两类卡片的 Host 上，若相应接口不存在，卡片也会转为只读摘要。资产选择未确认时，须重新读取已保存的结果才能引用图片。
+
+移除 IM 连接时，DS Bot 先保存移除结果，再停止适配器、清理本地状态和凭据。保存失败时，原连接和凭据都保留。保存成功后即使清理失败，连接也不会恢复。可在**设置 → IM** 中选择**重试**继续清理。DS Bot 会保留其他 IM 连接仍在使用的密钥，以及移除连接后更新过的密钥。
 
 停止主会话时，同时中断关联工作，无需等待子任务确认取消。查看运行中的分段时，聚焦停止按钮后按回车或用鼠标点击都能停止，在输入框按回车不会追加消息。工具调用出错、整轮失败或取消都会打断定时任务的连续空转计数。
 
