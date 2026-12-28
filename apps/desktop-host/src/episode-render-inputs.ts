@@ -42,7 +42,7 @@ export async function stageEpisodeFile(source: EpisodeFileFact, target: string, 
 async function transfer(path: string, signal: AbortSignal,
   copy?: { readonly target: string; readonly expected: EpisodeFileFact }): Promise<EpisodeFileFact> {
   signal.throwIfAborted()
-  const before = await lstat(path)
+  const before = await lstat(path, { bigint: true })
   if (!before.isFile() || before.isSymbolicLink() || await realpath(path) !== path) {
     throw new Error('Episode input must be a canonical regular file')
   }
@@ -50,31 +50,33 @@ async function transfer(path: string, signal: AbortSignal,
   let output: Awaited<ReturnType<typeof open>> | undefined
   let complete = false
   try {
-    const opened = await input.stat()
+    const opened = await input.stat({ bigint: true })
     if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino) throw new Error('Episode input changed while opening')
+    if (opened.size > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Episode input byte count exceeds the safe integer range')
     if (copy !== undefined) output = await open(copy.target, 'wx', 0o600)
     const hash = createHash('sha256'), buffer = Buffer.alloc(65536)
-    let bytes = 0
+    let bytes = 0n
     for (;;) {
       signal.throwIfAborted()
       const part = await input.read(buffer, 0, buffer.length, null)
       if (part.bytesRead === 0) break
       const chunk = buffer.subarray(0, part.bytesRead)
-      hash.update(chunk); bytes += chunk.length
+      hash.update(chunk); bytes += BigInt(chunk.length)
       if (output !== undefined) await output.writeFile(chunk)
     }
-    const after = await input.stat(), current = await lstat(path)
-    if (bytes !== opened.size || after.size !== opened.size || after.mtimeMs !== opened.mtimeMs || after.ctimeMs !== opened.ctimeMs
+    const after = await input.stat({ bigint: true }), current = await lstat(path, { bigint: true })
+    if (bytes !== opened.size || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs
       || !current.isFile() || current.dev !== opened.dev || current.ino !== opened.ino
-      || current.size !== opened.size || current.mtimeMs !== opened.mtimeMs || current.ctimeMs !== opened.ctimeMs) {
+      || current.size !== opened.size || current.mtimeNs !== opened.mtimeNs || current.ctimeNs !== opened.ctimeNs) {
       throw new Error('Episode input changed while reading')
     }
+    const measuredBytes = Number(bytes)
     const sha256 = brandString<Sha256>(hash.digest('hex'))
-    if (copy !== undefined && (sha256 !== copy.expected.sha256 || bytes !== copy.expected.bytes)) {
+    if (copy !== undefined && (sha256 !== copy.expected.sha256 || measuredBytes !== copy.expected.bytes)) {
       throw new Error('Episode input differs from its captured facts')
     }
     complete = true
-    return { path: copy?.target ?? path, sha256, bytes }
+    return { path: copy?.target ?? path, sha256, bytes: measuredBytes }
   } finally {
     await input.close()
     if (output !== undefined) {
@@ -96,17 +98,17 @@ export async function captureEpisodeDirectory(root: string, maxEntries: number, 
   let entries = 0
   const visit = async (path: string): Promise<void> => {
     signal.throwIfAborted()
-    const before = await lstat(path)
+    const before = await lstat(path, { bigint: true })
     if (!before.isDirectory() || before.isSymbolicLink() || await realpath(path) !== path) throw new Error('Episode runtime directory must be canonical')
     const names = (await readdir(path)).sort()
     for (const name of names) {
       if (++entries > maxEntries) throw new Error('Episode runtime directory exceeds the configured entry limit')
-      const child = join(path, name), info = await lstat(child)
+      const child = join(path, name), info = await lstat(child, { bigint: true })
       if (info.isDirectory() && !info.isSymbolicLink()) await visit(child)
       else facts.push(await inspectEpisodeFile(child, signal))
     }
-    const after = await lstat(path)
-    if (after.dev !== before.dev || after.ino !== before.ino || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) {
+    const after = await lstat(path, { bigint: true })
+    if (after.dev !== before.dev || after.ino !== before.ino || after.mtimeNs !== before.mtimeNs || after.ctimeNs !== before.ctimeNs) {
       throw new Error('Episode runtime directory changed while reading')
     }
   }
