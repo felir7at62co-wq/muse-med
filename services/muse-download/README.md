@@ -40,7 +40,9 @@ A link answer lists one item per stored episode (`episode`, `url`, `expires_at`,
 
 For agent downloads, use an account linked to Feishu. Select Hongguo downloads on the consent page or request only `dl.use`. Refreshing an existing connection cannot add this permission. Reading Hongguo charts does not grant downloads.
 
-Omit `episodes` to request the entire series. All members share one daily limit on new episodes. On `daily_limit`, collect stored episodes through `dl_links` and check `missing`. The `failed` field of `dl_job` lists only attempted episodes that failed. The job does not restart automatically. After midnight on the server, make a new request with the same `series_id` and `quality`. Reusing unexpired episodes costs no additional slots.
+Omit `episodes` to request the entire series. Development sets `MUSE_DL_DAILY_EPISODES=0`. There is no daily or per-member download count cap. The default page size of 20 in `dl_jobs` only affects listing. On hosts configured with a positive daily limit, all members share that allowance. If `daily_limit` stops the job, collect the available links and check `missing`. After local midnight, submit a new job with the same series ID and quality to reuse unexpired episodes.
+
+In `public` mode, the service reads the official player’s declared total and open episode count. If only the first three of 83 episodes are open, it requests only those three. A whole-series request reports `partial` with `public_preview_only` and lists episodes 4–83 as missing. `dl_job.failed` identifies attempted episodes that failed. An error stops the job without trying a different source.
 
 ## Name search
 
@@ -87,6 +89,7 @@ The following engine and media settings apply to the default combined deployment
 | `MUSE_DL_TOS_PREFIX` | Bucket prefix; `tos` only | `muse-download` |
 | `MUSE_DL_MAX_ACTIVE`, `MUSE_DL_PER_MINUTE` | Dramas at once, requests per minute | `1`, `60` |
 | `MUSE_DL_HONGGUO_NETWORK` | The development example sets `off` to reject new jobs with `drama_offline` while allowing retrieval of existing jobs and files. Host egress rules are separate. | `on` |
+| `MUSE_DL_HONGGUO_SOURCE` | `public` uses the official player’s open episodes only. Development selects this mode. `legacy` uses the bundled engine. | `legacy` |
 | `MUSE_DL_DAILY_EPISODES` | Episodes downloaded per day; `0` is no limit | `20` |
 | `MUSE_DL_PAUSE_MINUTES` | How long the gate stays closed after a refusal | `30` |
 | `MUSE_DL_QUIET_SECONDS`, `MUSE_DL_BUSY_PATTERNS` | How long other downloads must be quiet, and the words that mark their processes; empty turns the watch off | `60`, `hongguo-sdk-playback,/hongguo-` |

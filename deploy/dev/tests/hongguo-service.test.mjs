@@ -30,6 +30,10 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
   assert.equal(config.jobs.minFreeBytes, 25 * 1024 ** 3);
   assert.equal(loadConfig({...env, MUSE_DL_DAILY_EPISODES: '20'}).jobs.dailyEpisodes, 20);
   assert.equal(config.jobs.dramaNetwork, false);
+  assert.equal(config.engine.plugin.sourceMode, 'public');
+  assert.deepEqual(loadConfig({...env, MUSE_DL_HONGGUO_SOURCE: undefined}).engine.plugin,
+    {ffmpegExecutable: env.MUSE_DL_FFMPEG, ffprobeExecutable: env.MUSE_DL_FFPROBE});
+  assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_SOURCE: 'any'}), /MUSE_DL_HONGGUO_SOURCE/u);
   assert.equal(loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'on'}).jobs.dramaNetwork, true);
   assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'typo'}), /MUSE_DL_HONGGUO_NETWORK/u);
   assert.equal(env.MUSE_DL_DATA_DIR, '/var/lib/muse-dev-hongguo');

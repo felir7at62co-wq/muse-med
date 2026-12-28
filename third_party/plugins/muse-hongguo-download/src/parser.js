@@ -38,8 +38,11 @@ export function routerData(html) {
   throw new Error('官网播放器 JSON 未完整返回');
 }
 
-/** Validate the declared directory; metadata-only reads never require or resolve a media model. */
-export function parsePlayer(html, requestedSeriesId, episode, { metadataOnly = false } = {}) {
+/**
+ * A service may explicitly accept a list containing exactly the announced open prefix. Keep the actual total separate
+ * from that list. No other incomplete list is usable, and ordinary plugin callers still require the entire directory.
+ */
+export function parsePlayer(html, requestedSeriesId, episode, { metadataOnly = false, allowOpenPrefix = false } = {}) {
   seriesId(requestedSeriesId);
   episodeNumber(episode);
   const loaders = routerData(html)?.loaderData;
@@ -53,9 +56,12 @@ export function parsePlayer(html, requestedSeriesId, episode, { metadataOnly = f
     throw new Error('官网没有返回请求的剧集；页面可能已改变或访问受限');
   }
   const count = detail.episode_cnt, accessible = detail.accessible_episode_cnt;
+  const prefix = allowOpenPrefix === true && Array.isArray(detail.vid_list) && accessible < count
+    && count <= 10000 && accessible === detail.vid_list.length && (accessible === 0 && metadataOnly
+      || episode <= accessible && data.vid === detail.vid_list[episode - 1]);
   if (!Number.isSafeInteger(count) || count < 1 || !Number.isSafeInteger(accessible) || accessible < 0 || accessible > count
     || typeof detail.series_name !== 'string' || !detail.series_name.trim() || !Array.isArray(detail.vid_list)
-    || detail.vid_list.length !== count || detail.vid_list.some(vid => typeof vid !== 'string' || !vid
+    || (!prefix && detail.vid_list.length !== count) || detail.vid_list.some(vid => typeof vid !== 'string' || !vid
       || vid.trim() !== vid || /[\u0000-\u001f\u007f]/.test(vid))
     || new Set(detail.vid_list).size !== detail.vid_list.length) {
     throw new Error('官网剧集数据字段无效');

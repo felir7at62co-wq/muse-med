@@ -141,11 +141,19 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
     await rm(path, {recursive: true, force: true});
   }
 
-  /** Read the catalog once for jobs that asked for every episode before the drama's episode count was known. */
-  async function catalog(fetch, signal) {
-    if (openJobs(fetch).every(job => job.episodes)) return null;
+  /** Refresh public availability for each download, even when a prior search or explicit selection supplied a count. */
+  async function catalog(fetch, signal, availability) {
+    if ((!availability || availability.open !== null) && openJobs(fetch).every(job => job.episodes)) return null;
     const info = await engine.info(fetch.seriesId, signal);
     if (!info.ok) return info;
+    if (availability) {
+      const {episodeCount: total, accessibleEpisodeCount: open} = info;
+      if (info.seriesId !== fetch.seriesId || !Number.isSafeInteger(total) || total < 1 || total > 10000
+        || !Number.isSafeInteger(open) || open < 0 || open > total) {
+        return {ok: false, code: 'invalid_catalog', message: '未能核实官网开放的集数，没有请求视频。'};
+      }
+      Object.assign(availability, {total, open});
+    }
     store.saveSeries({seriesId: fetch.seriesId, title: info.title, episodeCount: info.episodeCount, accessibleEpisodeCount: info.accessibleEpisodeCount});
     for (const job of openJobs(fetch)) {
       const episodes = job.episodes ?? Array.from({length: info.episodeCount}, (_, index) => index + 1);
@@ -189,16 +197,18 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
    */
   async function work(fetch, signal) {
     const tried = new Map(), gaveUp = new Map();
+    const availability = engine.sourceMode === 'public' ? {open: null} : null;
     let resumed = false;
     const outputDir = `${fetch.seriesId}-${fetch.quality}`;
     for (;;) {
       if (!openJobs(fetch).length) return 'finished';
       if (halted) { failAll(fetch, 'cleanup_unconfirmed', halted); return 'finished'; }
-      let failure = await catalog(fetch, signal);
+      let failure = await catalog(fetch, signal, availability);
       let batch = [];
       if (!failure) {
         const have = new Set(store.episodes(fetch.seriesId, fetch.quality).map(episode => episode.idx));
-        const missing = [...new Set(openJobs(fetch).flatMap(job => job.episodes ?? []))].filter(number => !have.has(number) && !gaveUp.has(number)).sort((a, b) => a - b);
+        const missing = [...new Set(openJobs(fetch).flatMap(job => job.episodes ?? []))].filter(number => !have.has(number) && !gaveUp.has(number)
+          && (!availability || number <= availability.open)).sort((a, b) => a - b);
         if (!missing.length) break;
         const left = config.dailyEpisodes ? config.dailyEpisodes - store.storedSince(startOfDay(now())) : Infinity;
         if (left <= 0) {
@@ -207,7 +217,8 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
         }
         while ((lowDisk = await diskLow())) await sleep(config.diskPollMs, undefined, {signal});
         await gate.quiet(signal);
-        batch = missing.slice(0, Math.min(config.batchSize, left));
+        // Do not prepare another episode until the official player has accepted and delivered this one.
+        batch = missing.slice(0, availability ? 1 : Math.min(config.batchSize, left));
         const result = await engine.download({seriesId: fetch.seriesId, quality: fetch.quality, episodes: batch, outputDir}, signal);
         if (result.ok) {
           const item = result.items[0];
@@ -245,6 +256,14 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
       }
       // Hongguo no longer offers the drama: nothing about it can be tried again, whichever step found out.
       if (failure.code === 'series_unavailable') { failAll(fetch, failure.code, interfaceWords(failure.message)); return 'finished'; }
+      // Never repeat public requests after a failure. An unnamed, unexplained error cannot establish safe retry either.
+      if (availability || (failure.code === 'operation_failed' && !networkFailure(failure))) {
+        const code = failure.code ?? 'operation_failed';
+        const message = interfaceWords(failure.message ?? '未能确认下载结果，任务已停止。');
+        for (const number of batch) gaveUp.set(number, {episode: number, code, reason: message});
+        failAll(fetch, code, message, gaveUp);
+        return 'finished';
+      }
       if (networkFailure(failure) && !resumed) {
         resumed = true;
         await sleep(config.resumeDelayMs, undefined, {signal});
@@ -264,6 +283,16 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
     }
     for (const job of openJobs(fetch)) {
       const failed = failuresFor(job, gaveUp);
+      if (availability && !failed.length) {
+        const stored = new Set(storedOf(job).map(item => item.idx));
+        const unavailable = job.episodes.filter(number => number > availability.open && !stored.has(number));
+        if (unavailable.length) {
+          const open = availability.open ? `仅开放前${availability.open}集` : '暂未开放视频';
+          end(job, stored.size ? 'partial' : 'failed', {code: 'public_preview_only',
+            message: `官网列出 ${availability.total} 集，${open}。第 ${ranges(unavailable)} 集未开放，未请求这些视频。`});
+          continue;
+        }
+      }
       if (failed.length) end(job, 'partial', {failed, code: failed[0].code, message: `第 ${ranges(failed.map(entry => entry.episode))} 集没下成：${failed[0].reason}`});
     }
     closeComplete(fetch);
@@ -425,7 +454,7 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
 
     /** What the service is doing now, for the console page. */
     status() {
-      return {ok: true, engine: engine.revision, drama_network: config.dramaNetwork !== false, gate: gate.status(), halted, low_disk: lowDisk, downloading: downloading(),
+      return {ok: true, engine: engine.revision, source_mode: engine.sourceMode ?? 'legacy', drama_network: config.dramaNetwork !== false, gate: gate.status(), halted, low_disk: lowDisk, downloading: downloading(),
         stored: store.storedTotals(), stored_today: store.storedSince(startOfDay(now())), daily_limit: config.dailyEpisodes || null,
         refusals: store.refusals({since: now() - 7 * 86400000, limit: 20})};
     },

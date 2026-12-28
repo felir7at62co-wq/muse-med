@@ -40,7 +40,9 @@ kind: "package-reference"
 
 通过智能体下载需要单独授予 `dl.use`。用已绑定飞书的账号连接，核对并勾选红果短剧下载，或让智能体只请求 `dl.use`。旧连接不会因刷新获得新权限。查询红果榜单的权限不含下载。
 
-省略 `episodes` 会请求全集。全站共用当日新增集数上限。遇到 `daily_limit`，先用 `dl_links` 领取已有的集，查看 `missing`。`dl_job.failed` 只列出已尝试且失败的集。原任务不会自动继续。服务器当地时间过零点后，可用相同 `series_id` 和 `quality` 新建任务，仍在缓存的集不重复下载，也不占新增名额。
+省略 `episodes` 会请求全集。开发站设置 `MUSE_DL_DAILY_EPISODES=0`，不限每天新增集数和每人下载次数。`dl_jobs` 默认每页显示 20 条。其他站点若设置了正数上限，全站共用当日名额。收到 `daily_limit` 后，先取回已下载的集，核对 `missing`。服务器当地时间过零点后，用相同剧号和清晰度新建任务，会复用还在缓存的集。
+
+在 `public` 模式下，服务分别读取官网标明的总集数和开放集数。假如全剧 83 集，官网只开放前 3 集，服务只请求这 3 集的视频。全集任务会返回 `partial` 和 `public_preview_only`，`missing` 列出第 4–83 集。`dl_job.failed` 单列已尝试但失败的集。出错时停止任务，不切换来源。
 
 ## Name search
 
@@ -87,6 +89,7 @@ HTTP 403、429、444，或者引擎报告签名、匿名设备被拒，都算拒
 | `MUSE_DL_TOS_PREFIX` | 存储桶里的前缀；只用于 `tos` | `muse-download` |
 | `MUSE_DL_MAX_ACTIVE`、`MUSE_DL_PER_MINUTE` | 同时下几部剧，每分钟几个请求 | `1`、`60` |
 | `MUSE_DL_HONGGUO_NETWORK` | 开发站示例设为 `off`，拒绝新任务并返回 `drama_offline`，保留已有任务的查询和取件。主机出站限制单独控制 | `on` |
+| `MUSE_DL_HONGGUO_SOURCE` | 开发站选用 `public`，只取官网播放器明确开放的集。`legacy` 使用随包引擎 | `legacy` |
 | `MUSE_DL_DAILY_EPISODES` | 每天下多少集；`0` 是不限 | `20` |
 | `MUSE_DL_PAUSE_MINUTES` | 被拒之后闸门关多久 | `30` |
 | `MUSE_DL_QUIET_SECONDS`、`MUSE_DL_BUSY_PATTERNS` | 别的下载要安静多久，认它们进程用的词；留空就不看 | `60`、`hongguo-sdk-playback,/hongguo-` |

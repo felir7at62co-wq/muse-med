@@ -48,6 +48,20 @@ function gatedSource(source, gate) {
 }
 
 /**
+ * Enable the service's open-prefix catalog format only for the official public player. All item, playback, host, DNS
+ * and file checks still run in the plugin. The queue submits explicit episode numbers and never asks for a closed one.
+ * @param {typeof import('../../third_party/plugins/muse-hongguo-download/src/client.js').HongguoDownloadClient} Client Base plugin.
+ * @returns The official-player client for the server.
+ */
+export function officialPlayerClient(Client) {
+  return class extends Client {
+    player(id, episode, signal, options) {
+      return super.player(id, episode, signal, {...options, allowOpenPrefix: true});
+    }
+  };
+}
+
+/**
  * Load the engine.
  * @param {object} options
  * @param {string} options.directory The plugin copy to load.
@@ -75,15 +89,18 @@ export async function loadEngine({directory, subprocessModule, cordisModule, gat
     return officialRequest(value, kind, signal, options);
   };
   // No waiting retry after a refusal: `retries: 0` makes an HTTP 429 or 5xx end the batch, and the job manager decides.
-  const config = resolveConfig({sourceMode: 'legacy', outputRoot: workRoot, maxSeries: 1, retries: 0, sourceRetries: 1, requestTimeoutMs: 60000, ...settings});
+  const official = settings?.sourceMode === 'public';
+  const config = resolveConfig({sourceMode: 'legacy', outputRoot: workRoot, maxSeries: 1, sourceRetries: 1, requestTimeoutMs: 60000,
+    ...settings, retries: 0, ...(official ? {sourceRetries: 0, rateLimitResumes: 0, concurrency: 1, mediaBatchSize: 1} : {})});
   // One source for the whole process. Its engine holds the anonymous device, so every batch and every search reuses one
   // registration; a source per batch would register a new device with Hongguo each time.
   const source = gatedSource(new JackotomSource(config, undefined, ctx.subprocess), gate);
-  const client = new HongguoDownloadClient(config, {subprocess: ctx.subprocess, request, source});
+  const Client = official ? officialPlayerClient(HongguoDownloadClient) : HongguoDownloadClient;
+  const client = new Client(config, {subprocess: ctx.subprocess, request, source});
   const appSearch = new HongguoAppSearch(client.config, () => source.load());
 
   return {
-    ...parts,
+    ...parts, sourceMode: config.sourceMode,
     /** One page of Hongguo App search results for a drama name, with whether Hongguo has a later page. */
     search: (name, page, signal) => appSearch.find(name, signal, {page}),
     /** A drama's title and episode counts, or the plugin's failure result. */
