@@ -9,7 +9,7 @@ kind: "package-reference"
 
 ## 概述
 
-使用 `drama_shot` 检查导演格式脚本并预演分包时长。默认 `strict` 模式仅在内容检查通过后编译 matched JSON 和单集文件。Muse 短剧模式使用 `advisory` 及当前会话的视频模型时长上限：内容问题作为警告返回，编译仅保存独立检查草稿。输入、配置及文件系统错误仍会失败。工具保留台词原文与说话人身份，不提交生成请求，也不代表生成质量达标。
+使用 `drama_shot` 检查导演格式脚本并预演分包时长。默认 `strict` 模式仅在内容检查通过后编译 matched JSON 和单集文件。Muse 短剧模式使用 `advisory`，由调用方传入经核实的时长上限。内容问题作为警告返回，编译仅保存独立检查草稿。输入、配置及文件系统错误仍会失败。工具保留台词原文与说话人身份，不提交生成请求，也不代表生成质量达标。
 
 ## 目录
 
@@ -24,13 +24,13 @@ kind: "package-reference"
 <a id="use-this-package"></a>
 ## 使用本包
 
-在短剧预设中把插件挂载到工具注册表旁。`actionShotSeconds` 默认 2，接受 1–4 整数秒；它用于估算没有明确时长或复杂度的无声镜，不是镜头时长上限。`speechCharsPerSecond` 接受至少1的数值，默认7；Muse短剧与创作预设同样采用7，编译与制作分包共用。`reviewMode` 接受 `strict` 和 `advisory`，默认 `strict`。`sessionVideoSelection` 默认 `false`；启用后读取调用 Agent 的剧变视频选择服务，不采用调用方传入的分包上限。`selectionReviewMaxChars` 限制完整追加选择复核文字，默认 2000 字符，至少 400；始终保留计数，并注明省略的细节。Muse 短剧预设采用 `advisory` 并启用会话选择。这些是部署配置，不是模型可选择的工具参数。
+在短剧预设中把插件挂载到工具注册表旁。`actionShotSeconds` 默认 2，接受 1–4 整数秒；它用于估算没有明确时长或复杂度的无声镜，不是镜头时长上限。`speechCharsPerSecond` 接受至少1的数值，默认7；Muse短剧与创作预设同样采用7，编译与制作分包共用。`reviewMode` 接受 `strict` 和 `advisory`，默认 `strict`。`sessionVideoSelection` 默认 `false`；启用后读取调用 Agent 的剧变视频选择服务，不采用调用方传入的分包上限。`selectionReviewMaxChars` 限制完整追加选择复核文字，默认 2000 字符，至少 400；始终保留计数，并注明省略的细节。Muse 短剧预设采用 `advisory`，未启用会话选择。这些是部署配置，不是模型可选择的工具参数。
 
 <a id="muse-batch-production"></a>
 
 ### Muse 批量制作
 
-`productionPackaging: true` 额外注册 `muse_production`，Muse 编导预设已启用。`production` 配置原生传输、共享分镜账本及库存读取上限。库存默认每页读取50条、最多100页，按服务端总数读完；不完整或超过页数上限时明确失败，不截断库存。传输响应字节上限保持不变。工具需要凭证和会话视频选择服务。`preview` 读取已有 `project_dir`、完整单集 `script`、显示集号 `episode`、项目 `ratio` 和支持的 `gen_type`，查询完整远端库存，返回逐镜妆造候选，并在 `.muse/production/` 保存本地方案。要求可注明服装、场景条件及声音时期；本地别名只补充 URL 一致的真实资产。候选不证明视觉或声音身份已验收。
+`productionPackaging: true` 额外注册 `muse_production`。`production` 配置原生传输、共享分镜账本及库存读取上限。库存默认每页读取50条、最多100页，按服务端总数读完；不完整或超过页数上限时明确失败，不截断库存。传输响应字节上限保持不变。工具需要凭证和会话视频选择服务。`preview` 读取已有 `project_dir`、完整单集 `script`、显示集号 `episode`、项目 `ratio` 和支持的 `gen_type`，查询完整远端库存，返回逐镜妆造候选，并在 `.muse/production/` 保存本地方案。要求可注明服装、场景条件及声音时期；本地别名只补充 URL 一致的真实资产。候选不证明视觉或声音身份已验收。
 
 `read` 分页读取 `matches`、`packages`、`warnings` 或完整 `assets`，保留总数与截断信息。`update` 刷新原稿、库存及模型，合并逐项选择和要求。选择关联镜号、类别及故事身份。`targets` 在重名时指定实际原卡 ID。卡名为 `{name_prefix}-P{n}`，排在本集其他卡之后：以前 apply 保存过的卡（记录在 `.muse/production/*.receipts.json`）保留名字并原位更新；新包的编号和排序接在本集所有其他卡之后，那些卡绝不覆盖。update 沿用方案原来的编号；`name_prefix`（默认 `EP{nn}`）和 `start_index` 可以改；名字已被另一张卡占用时报告 `card_name_taken`，不拿它复用。记录编号之前保存的方案仍按 `EP{nn}-P{index}`、从 0 排序。各包显示当前绑定与建议图片／音频 ID。模型上限未知时保留完整单镜草稿包，不声称其时长已受支持。内容警告不阻止发布草稿，也不要求用户审批。
 
@@ -66,7 +66,7 @@ kind: "package-reference"
 
 `sessionVideoSelection: true` 时，当前会话选择的模型及已核实的时长上限决定分包建议，项目默认值不会覆盖它们。传入的 `max_submit_seconds` 会被忽略；与会话上限冲突时返回警告。结果的 `duration_budget` 标明 `source`（`session` 或 `argument`）、实际采用的 `max_submit_seconds` 或 `null`，以及 `selection` 或 `null`。选择包含 `model_id`、`model_name`、`platform_id`、`standard_id`、`resolution`、`max_duration_seconds` 和 `revision`。选择不可用或时长未知时返回警告，不给分包建议，保留原脚本；工具不会借用其他模型的 15 秒或 30 秒上限。
 
-切换选择时，同步检查器把最近一次实际 advisory `preview` 或 `compile` 分包的 `submit_seconds` 与新上限比较，在既有已记录的选择上下文消息中点名超限包与镜头，不修改系统提示词，也不另发模型请求。仅 Host 使用的 `dramaShotReview` 投影从已记录工具结果恢复最近检查，在重载和上下文压缩后仍可使用。工具结果完成时若模型 revision 已过期，也会追加警告上下文。此比较不会重读修改后的源稿、检查图片、重新分包、写文件或改卡；需要针对新选择重算方案时应重新调用 `preview`。没有发现超限不代表创作质量验收通过。
+切换选择时，同步检查器把最近一次实际 advisory `preview` 或 `compile` 分包的 `submit_seconds` 与新上限和已核实的下限比较，在既有已记录的选择上下文消息中点名超出范围的包与镜头，不修改系统提示词，也不另发模型请求。仅 Host 使用的 `dramaShotReview` 投影从已记录工具结果恢复最近检查，在重载和上下文压缩后仍可使用。工具结果完成时若模型 revision 已过期，也会追加警告上下文。此比较不会重读修改后的源稿、检查图片、重新分包、写文件或改卡；需要针对新选择重算方案时应重新调用 `preview`。没有发现超限不代表创作质量验收通过。
 
 | 警告代码 | 含义与后续操作 |
 |---|---|
@@ -118,7 +118,7 @@ kind: "package-reference"
 
 准备回读还保留可选的`镜头类型`、`景别`、`主运镜`、`视线目标`、`情绪触发`、`空镜用途`、`空镜超时依据`、`眼部特效依据`和`镜头设计依据`及原文行号；未写或重复字段保持未知。接受末尾分号和一对`【】`，不修改提示词。`emptyShotMaxSeconds`默认2秒，仅对明确无正式发声的环境空镜超过解析内容预算给建议，不限制无声表演或改变模型最低提交时长。`repetitiveShotThreshold`默认3镜，仅在已知同场、明确连续特写或固定机位且无设计依据时提示。画面指令中的眼部肯定发光描述会产生问题项，区分否定、普通反射及实质的`原文：…`或`剧本：…`特效引用；引用只是调用方声明，未验证原文真伪。`declared_shots`记录`duration_source`，因为编译会去掉原时长字段，估算不证明实际镜头秒数。问题项含原文行号，保留`evidence_kind: plan_text_only`和`media_acceptance: false`，不改提示词、不编造运镜、不拦截付费，也不检测生成画面。
 
-分包报告区分净内容与结尾停留：`content_duration_ms = content_seconds * 1000`、`submit_seconds = max(4, content_seconds + 1)`，`natural_hold_seconds` 为两者的秒数之差。因此，一秒内容会报告 1000 毫秒、四秒提交和三秒停留。准备生成时通常省略可选输入 `content_duration_ms`，不直接透传报告中的同名字段：原生准备核对的是已存卡总时长减一秒，短包补足停留时它与净内容时长不同。
+净内容时长为 `content_duration_ms = content_seconds * 1000`，提交时长为 `submit_seconds = max(最低请求秒数, content_seconds + 1)`，两者相差的秒数记作 `natural_hold_seconds`。按确切型号取已核实的请求下限。明确切点后只有一秒内容时，`happywan` 申请两秒，Seedance 2.5 申请四秒。仅凭上限无法确定型号，仍按四秒下限规划。准备生成时通常省略可选输入 `content_duration_ms`，因为原生准备核对的是已存卡总时长减一秒，可能包含额外停留。
 
 镜头使用连续编号的 `【镜头N】` 块。可选 `时长：N秒` 声明安全正整数时长，优先于估算。未声明时长或完整表演预算时，有发声镜按 `max(1, ceil(有效字 / speechCharsPerSecond))`，且至少满足已声明动作复杂度的估算；无声镜按 `动作复杂度：简单/一般/较复杂/复杂`（1/2/3/4 秒），再回退到配置默认值。复杂度估算不是动作时长上限。发声镜与无声镜都不接受未知复杂度。有效字数汉字、拉丁字母与数字，不数标点与空格。
 
@@ -158,7 +158,7 @@ kind: "package-reference"
 | 未绑定场景 | 警告 |
 | 单个不可拆镜头超过 `max_submit_seconds - 1` | 失败（`shot_exceeds_package_budget`），绝不截断镜头 |
 
-打包保留完整连续镜头，在场景变化或 `子任务边界：是` 时切包，并确保内容加至少一秒收束不超过实际采用的预算。短包增加自然停留至四秒请求下限，不新增台词。提交前用实际分镜核对 `submit_seconds`；编译不会修改分镜已存时长。
+编译器预留一秒收束。场景、时段变化或 `子任务边界：是` 会切包。在每段连续表演中，编译器按顺序将完整镜头排进尽可能少的包，每包遵守已核实的时长上限。包数相同时先减少额外停留，再让前面的包尽量接近上限。只有无法调整切点的短包才补足最低请求时长。提交前用实际分镜核对 `submit_seconds`。编译不会修改分镜已存时长。
 
 ### 文件
 
@@ -206,7 +206,7 @@ strict 编译写入 `prompts/<episode>.txt`、`matches/<episode>.matched.json`�
 - 场景与已声明来源时空段共同决定分包边界；省略时空段时沿用该场景前一个声明。同一时空段内换装如需独立生成，仍须显式声明子任务边界。
 - 写入前会预检，但不是跨并发进程的事务。
 
-分包保留原文顺序，不输出空包。strict 打包在镜头边界使包数超过理论最少值时增加包数。每个 strict 输出包均复核内容时长上限；单个不可拆镜头超限时失败并指出镜号。advisory 建议可能超过上限，使用前必须按实际所选生成模型复核。
+分包保留全部镜头和原文顺序，不输出空包。单镜超限时，strict 拒绝分包，advisory 保留完整草稿。两者均报告镜号、计入收束后所需的时长和本次上限。若只有台词估时超限，保留声明时长并提示先试读核对。可在自然停顿处另标分镜，保留说话人和每个字。整句不能拆时，换用已核实时长足够的模型，或取得用户同意再改台词。
 
 <a id="dev-note"></a>
 ### 开发备注

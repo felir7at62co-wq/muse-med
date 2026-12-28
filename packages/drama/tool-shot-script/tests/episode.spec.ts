@@ -178,35 +178,22 @@ describe('packing an episode', () => {
     expect(packEpisode(shots, 14).map(task => task.shots)).toEqual([[1, 2], [3]])
   })
 
-  it('splits a long run evenly instead of leaving a short tail', () => {
-    const shots = fixture([
-      actionShot(1, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(2, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(3, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(4, ['核心场景：后厨', '动作复杂度：复杂']),
-    ], DEFAULT_ASSETS)
-    // Sixteen seconds over a fourteen-second ceiling is two packages either way;
-    // filling greedily would leave 12+4, and that four-second tail sits exactly on
-    // the provider floor. The split is 8+8 instead.
-    const tasks = packEpisode(shots, 14)
-    expect(tasks.map(task => task.contentSeconds)).toEqual([8, 8])
-    expect(tasks.map(task => task.shots)).toEqual([[1, 2], [3, 4]])
-  })
-
-  it('explores cuts that leave a suffix too long for the packs that remain', () => {
-    const shots = fixture([
-      actionShot(1, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(2, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(3, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(4, ['核心场景：后厨', '动作复杂度：复杂']),
-      actionShot(5, ['核心场景：后厨', '动作复杂度：复杂']),
-    ], DEFAULT_ASSETS)
-    // Twenty seconds over a fourteen-second ceiling is two packages. Cutting after
-    // the first shot would leave sixteen seconds for one package, which does not
-    // fit, so that candidate is dropped and 8+12 wins.
-    const tasks = packEpisode(shots, 14)
-    expect(tasks.map(task => task.contentSeconds)).toEqual([8, 12])
-    expect(tasks.map(task => task.shots)).toEqual([[1, 2], [3, 4, 5]])
+  it.each([
+    { durations: [4, 4, 4, 4], ceiling: 14, content: [12, 4] },
+    { durations: [4, 4, 4, 4, 4], ceiling: 14, content: [12, 8] },
+    { durations: [4, 4, 4, 2, 1], ceiling: 14, content: [12, 3] },
+    { durations: [4, 4, 4, 1, 1, 1], ceiling: 14, content: [12, 3] },
+    { durations: [4, 4, 4, 1, 1], ceiling: 14, content: [14] },
+    { durations: [14, 1], ceiling: 14, content: [14, 1] },
+    { durations: [28, 1, 1], ceiling: 29, content: [28, 2] },
+    { durations: [24, 4, 2, 28], ceiling: 29, content: [24, 6, 28] },
+    { durations: [40, 3, 2, 43], ceiling: 44, content: [40, 5, 43] },
+    { durations: [4, 25, 2, 27], ceiling: 29, content: [29, 29] },
+  ])('fills in order and avoids extra hold where possible for $durations', ({ durations, ceiling, content }) => {
+    const shots = fixture(durations.map((seconds, i) => actionShot(i + 1, ['核心场景：后厨', `时长：${seconds}秒`])), DEFAULT_ASSETS)
+    const tasks = packEpisode(shots, ceiling)
+    expect(tasks.map(task => task.contentSeconds)).toEqual(content)
+    expect(tasks.flatMap(task => task.shots)).toEqual(shots.map(item => item.shot.shot))
   })
 
   it('leaves the smallest request the provider accepts exactly at the floor', () => {

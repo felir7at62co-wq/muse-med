@@ -65,11 +65,12 @@ describe('registration', () => {
 
   it('exposes the method enum and the four path arguments', () => {
     const parameters = dramaShot().parameters as {
-      properties: Record<string, { enum?: string[] }>
+      properties: Record<string, { enum?: string[]; description?: string }>
       required: string[]
     }
     expect(Object.keys(parameters.properties).sort()).toEqual(['assets', 'episode', 'max_submit_seconds', 'method', 'project', 'script'])
     expect(parameters.properties.method?.enum).toEqual(['validate', 'preview', 'compile'])
+    expect(parameters.properties.max_submit_seconds?.description).toContain('同场连续镜头尽量接近上限，含1秒收束，保留明确切点，不为凑时长拖戏。')
     expect(parameters.required.sort()).toEqual(['method', 'script'])
   })
 
@@ -248,7 +249,7 @@ describe('creative guidance and explicit provider budget', () => {
   it('requires an explicit provider budget and rejects an oversized indivisible shot', async () => {
     const files = await project({ script: scriptOf(actionShot(1, ['时长：20秒', '核心场景：后厨'])) })
     const args = { method: 'preview', script: files.scriptPath, assets: files.manifestPath }
-    await expect(run(args)).rejects.toThrow('max_submit_seconds')
+    await expect(run(args)).rejects.toThrow(/max_submit_seconds.*请核实当前模型可用的单包提交上限.*同场连续镜头尽量接近上限/u)
     const report = await run({ ...args, max_submit_seconds: 15 })
     expect(report.ok).toBe(false)
     expect(report.failures.map(issue => issue.code)).toContain('shot_exceeds_package_budget')
