@@ -2,6 +2,7 @@
 
 import type { MessageBoxOptions, MessageBoxReturnValue } from 'electron'
 import type { CrashReportSource } from './crash-report.ts'
+import type { DesktopCredentialsRecovery } from './credentials-recovery.ts'
 import { formatDesktopMessage, type DesktopMessages } from './locale.ts'
 import { desktopErrorState } from './startup-error.ts'
 
@@ -10,6 +11,7 @@ interface RecoveryOperations {
   show(options: MessageBoxOptions): Promise<MessageBoxReturnValue>
   stop(): Promise<void>
   disablePlugins(): Promise<void>
+  inspectCredentials?(error: unknown, source: CrashReportSource): Promise<DesktopCredentialsRecovery | undefined> | undefined
   exit(): void
   restart(): void
   /** Reveal an existing report in the system file manager; reject if it is no longer available. */
@@ -47,6 +49,14 @@ function reportLine(messages: DesktopMessages, state: ReportState): string {
   return `\n${formatDesktopMessage(messages.reportWrittenTo, { path: state.path })}`
 }
 
+function credentialsDetail(recovery: DesktopCredentialsRecovery, messages: DesktopMessages, state: ReportState): string {
+  const path = formatDesktopMessage(messages.credentialsRecoveryPath, { path: recovery.path })
+  const position = recovery.position === undefined ? '' : '\n' + formatDesktopMessage(messages.credentialsRecoveryPosition, {
+    line: String(recovery.position.line), column: String(recovery.position.column),
+  })
+  return path + position + '\n\n' + messages.credentialsRecoveryAdvice + reportLine(messages, state)
+}
+
 /** Deduplicates fatal reports while keeping explicit recovery-operation failures actionable. */
 export class DesktopFatalRecovery {
   private reported = false
@@ -71,25 +81,31 @@ export class DesktopFatalRecovery {
     this.reported = true
     const messages = this.operations.messages()
     const report = this.persist(error, source)
+    const inspection = this.operations.inspectCredentials?.(error, source)
     await this.waitForReport(report)
+    const credentials = inspection === undefined ? undefined : await inspection
     let detail = desktopErrorState(error).message
-    let message = messages.fatalSummary
+    let message = credentials === undefined ? messages.fatalSummary : messages.credentialsRecoverySummary
+    let credentialsFailed = false
     for (;;) {
-      const addressInUse = /\blisten EADDRINUSE\b/u.test(detail)
+      const addressInUse = credentials === undefined && /\blisten EADDRINUSE\b/u.test(detail)
       const buttons = addressInUse
         ? [messages.exitApplication, messages.restartApplication]
-        : [messages.exitApplication, messages.restartApplication, messages.disableThirdPartyPlugins]
+        : [messages.exitApplication, messages.restartApplication, credentials === undefined
+          ? messages.disableThirdPartyPlugins : messages.credentialsRecoveryAction]
       const reportButton = this.reportState.kind === 'failed' ? undefined : buttons.length
       if (reportButton !== undefined) buttons.push(messages.getDiagnosticReport)
       const { response } = await this.operations.show({
         type: 'error',
         title: messages.startupFailed,
         message,
-        detail: addressInUse
-          ? `${messages.startupAddressInUse}${reportLine(messages, this.reportState)}`
-          : dialogDetail(detail, messages, this.reportState),
+        detail: credentials !== undefined && !credentialsFailed
+          ? credentialsDetail(credentials, messages, this.reportState)
+          : addressInUse
+            ? `${messages.startupAddressInUse}${reportLine(messages, this.reportState)}`
+            : dialogDetail(detail, messages, this.reportState),
         buttons,
-        defaultId: 1,
+        defaultId: credentials === undefined ? 1 : 0,
         cancelId: 0,
         noLink: true,
       })
@@ -113,13 +129,17 @@ export class DesktopFatalRecovery {
       }
       try {
         await this.operations.stop()
-        if (response === 2) await this.operations.disablePlugins()
+        if (response === 2) {
+          if (credentials === undefined) await this.operations.disablePlugins()
+          else await credentials.backUp()
+        }
         this.operations.restart()
         return
       } catch (failure) {
         console.error(failure)
         message = messages.recoveryOperationFailed
         detail = desktopErrorState(failure).message
+        credentialsFailed = true
       }
     }
   }
