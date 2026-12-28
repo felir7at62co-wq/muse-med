@@ -107,8 +107,8 @@ The project owns one `video-bans.json`: `{version:1,videos:[{sha256,labels,reaso
 | `start_seconds`, `duration_seconds` | `audio_preview` | Nonnegative body offset and positive audition duration of at most 60 seconds, without crossing body end |
 | `bgm_generation` | strict `render` with music; optional, `audio_preview` | Project-owned composer receipt. Its media SHA-256 must match the actual BGM bed |
 | `intended_use` | optional, `audio_preview` | `commercial`, `non_commercial`, or `unknown`; overrides the plan's declared use for advisory license-risk reporting |
-| `ending_audio` | marked `render` | The ending sound; only the shipped `tweet-drama-background-render/assets/ending_audio.mp3` is accepted. The ending plays its first 2 seconds, delayed to the body end |
-| `ending_effect` | marked `render` | The shipped `tweet-drama-background-render/assets/ending_effect.mp4`; default `source_once` plays it at original speed, while explicit timeline `stretch_to_window` fits the complete source across the 2-second ending |
+| `ending_audio` | Ending required and no automatic path | Only the shipped `tweet-drama-background-render/assets/ending_audio.mp3` is accepted. Its first two seconds play at original speed from the body end |
+| `ending_effect` | Ending required and no automatic path | Only the shipped `tweet-drama-background-render/assets/ending_effect.mp4` is accepted. The timeline overrides the deployment setting. Without either, the effect plays once at original speed |
 | `output` | `verify`, `stage_delivery` (`render` and `subtitle_overlay` optional) | The delivered file, or a new project-local overlay SRT; explicit overlay exports use `<output>.decision-report.json` and never replace either file |
 | `force` | optional | `render` ignores its per-shot cache and re-encodes every clip |
 | `resume` | optional, full-episode `render` | Reuse a verified delivery for the exact current inputs, or publish a new candidate under the project |
@@ -125,7 +125,7 @@ Staging rejects symbolic links and junctions in a file or directory path, includ
 
 Every relative project input and output path resolves from `project`, including manifests, subtitle plans, alignment, subtitles, BGM, ending files, and explicit output. Absolute paths remain unchanged. Pass an absolute `project` across tools; a relative project root is resolved once from the process working directory. Ending assets outside the project use their installed absolute paths. Binary and font deployment configuration is unchanged.
 
-Tool calls use the snake_case parameter names above; the registered executor maps them to the renderer's internal camelCase arguments. Common required arguments are checked before opening files; ending arguments are required only after the asynchronous medium resolution selects a marked delivery. Missing inputs, failed required encoding commands, an ending file whose bytes are not the shipped asset's, a `source_once` effect longer than the ending window, or an unverified tail frame throw with a Chinese repair instruction. The delivered file's own properties remain check results, so an encoded delivery reports its measured defects together. Active visual failures return checks before body encoding and publish no new MP4.
+Tool calls use the snake_case parameter names above. The registered executor maps them to the renderer's internal camelCase arguments. It checks common required arguments before opening files and resolves ending requirements from the current project and timeline. Missing inputs, failed encoding commands, a mismatched asset digest, a `source_once` effect longer than the ending window or an unverified tail frame produce a Chinese repair instruction. An encoded delivery reports measured defects together. Active visual failures return checks before body encoding and publish no new MP4.
 
 Project-root aliases are accepted for audio paths; inputs and existing output parents must still resolve inside the real project. Explicit audio-profile gains in auditions and renders override project gains, which override deployment defaults; the render preview reports these same effective gains.
 
@@ -153,7 +153,7 @@ Set the optional `project_bible.delivery.min_source_short_edge_px` to the produc
 
 `render` and `verify` preserve snapshot geometry. An explicit snapshot medium wins when the project omits it; an explicit project medium supplies a missing snapshot medium. If both explicitly disagree, the operation requires a new `prepare` rather than silently changing the timeline. Old timelines without delivery metadata retain legacy geometry. When neither source declares a medium, reports warn and retain the legacy marked output. An explicit `canvas` conflicting with snapshot dimensions is rejected; animation also rejects a declared `body_end` differing from the clip end, requiring a body-only timeline to be prepared again.
 
-`animation_3d` outputs only the body duration, adds no watermark style or event, mixes only master and BGM, and never opens ending assets, extracts a tail frame or concatenates a stale ending. Body subtitles remain enabled. `photorealistic` and unclassified legacy projects keep the following marked delivery behavior. Every method's `expected_duration_seconds` includes only its selected ending length.
+An `animation_3d` delivery keeps body subtitles, original audio and music without a watermark. A `photorealistic` or unclassified legacy project normally retains the watermark and two-second ending. Only a photorealistic project whose current positive safe integer `jubian_script_id` exactly matches the Host's `MUSE_REFERENCE_BODY_ONLY_PROJECT_ID` keeps the watermark but omits the ending. A saved body-only flag alone has no effect. Both body-only modes skip ending files, tail extraction and cached endings. Their `expected_duration_seconds` equals the body duration.
 
 ### Project subtitle and audio settings
 
@@ -203,16 +203,16 @@ If text still disagrees within a cue, two or more complete words attributed only
 
 Optional `speech_decisions` binds caller-declared listening decisions to the complete evidence hash. A changed source, transcript, timeline, subtitle or mapping invalidates that binding. Listen before adding, adjusting or explicitly retaining an omission, and use the same final displayed SRT for MP4 and draft checks. Retained source-embedded text belongs in this full SRT even when the overlay-only SRT omits it. Findings remain advice; `listening_verified: false` never becomes a Host-issued human acceptance claim.
 
-### Marked delivery prerequisites: the two ending files
+### How to supply the two files for a delivery with an ending
 
-Marked `render` requires both shipped ending assets and validates their bytes before media commands. Missing or substituted files block only that delivery mode; the diagnostic identifies an incomplete installation when the correctly hashed sibling proves the asset directory arrived.
+Both shipped originals must be readable when the delivery includes an ending. The Muse Desktop single-episode `drama_render` tool fills each omitted path from the active `skill-filesystem` provider's absolute `bundledSkillDir`. An explicit path takes priority, even if invalid. Supply both paths outside Desktop, without a valid mount or when calling the library directly. Before checking video bans, the renderer checks both files and their SHA-256 digests. If one file is missing and the other file in the same directory matches its digest, restore the missing original. Otherwise check the paths and installed files. Failed validation publishes no new MP4.
 
 | Asset | Path inside the skill package (`packages/drama/skills/skills/`) | Bytes | SHA-256 |
 |---|---|---|---|
 | Ending effect | `tweet-drama-background-render/assets/ending_effect.mp4` | 904,502 | `49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010` |
 | Ending sound | `tweet-drama-background-render/assets/ending_audio.mp3` | 83,432 | `d1649e9c9231283a93ee3d28816c741ac3d389528654fca5ac69d75139943c0f` |
 
-The marked ending lasts exactly two seconds (`ENDING_SECONDS = 2`). Its sound contributes only its first two seconds, delayed to body end. An omitted timeline `ending_effect_fit` retains `source_once`: the effect plays once at its own speed and an effect longer than the window fails. Explicit `stretch_to_window` fits the complete source into the two-second window without looping or black padding. With the shipped 1.020-second effect, the measured speed is 0.51; explicit fits return `ending_effect` source duration, target coverage and speed. Neither strategy changes the body boundary, ending audio or shipped-byte checks. Both ending arguments remain required.
+The ending lasts two seconds (`ENDING_SECONDS = 2`). The renderer uses the timeline's `ending_effect_fit`, then the deployment's `defaultEndingEffectFit`, then `source_once`. Original-speed playback runs once and holds the frozen frame for the remainder. It rejects an effect longer than the window. Desktop presets default to `stretch_to_window`, fitting the 1.020-second source into two seconds at 0.51× without looping or black padding. Without an explicit fit, the report may omit `ending_effect`. Neither mode changes the ending sound or the body boundary.
 
 ### What subtitles does
 
@@ -305,9 +305,9 @@ Before publication, the resolver rechecks the original SRT, plan and selected vi
 | Picture | Snapshot width, height and fps; legacy 1440x2560 at 60 fps; H.264 high@5.1, `yuv420p` |
 | Rate control | 24M target, 30M peak, 48M buffer, two-second GOP |
 | Overall bitrate floor | 4.6 Mbps over the delivered file |
-| Endings | None for 3D animation. Marked delivery: 2.000 seconds frozen from the last body shot's real tail frame. Default `source_once` screen-blends the effect at 0.90 over the opening 1.020 seconds; explicit timeline `stretch_to_window` fits its complete motion across both seconds |
+| Endings | Omitted for 3D animation and matching body-only photorealistic projects. Other deliveries freeze the final shot's real tail frame for 2.000 seconds and screen-blend the effect once at the selected speed and 0.90 opacity |
 | Subtitles | Legacy styling uses the configured family, size 40 on a 1080px-wide ASS canvas, a 140/1920-height bottom margin, spacing -2 and width-scaled black outline; `subtitle` overrides its body family, size and margin. Explicit `subtitle_visual` instead selects reference-height-scaled size and outline, zero spacing, centred positioning and no wrapping. Both retain the single marked-delivery `内容由AI生成` watermark and `ScaledBorderAndShadow: yes`; the burn chain ends on `fps` at the snapshot rate and preserves concatenated timestamps |
-| Audio | Effective mix gains apply to the body end. Marked delivery retains the ending sound's first 2 seconds delayed to the body end, `amix` normalised off and `alimiter=0.95` |
+| Audio | Effective mix gains apply to the body end. Delivery with an ending retains the ending sound's first 2 seconds delayed to the body end, `amix` normalised off and `alimiter=0.95` |
 | Container | AAC 192k at 48 kHz, `+faststart` |
 
 ### The three known traps

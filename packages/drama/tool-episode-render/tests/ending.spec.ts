@@ -1,6 +1,6 @@
 /** Tail-frame extraction, its proof against a sequential decode, and the ending clip. */
 
-import { copyFile, readdir } from 'node:fs/promises'
+import { copyFile, mkdir, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import { ENDING_AUDIO_ASSET, ENDING_EFFECT_ASSET, ENDING_SECONDS } from '../src/delivery.ts'
@@ -242,7 +242,6 @@ describe('requireEndingAssetFile', () => {
   it('does not classify an unreadable sibling as a verified installed asset', async () => {
     const project = await tempProject()
     temporary.push(project)
-    const { mkdir } = await import('node:fs/promises')
     await mkdir(join(project, 'ending_audio.mp3'))
     await expect(requireEndingAssetFile(join(project, 'ending_effect.mp4'), ENDING_EFFECT_ASSET, ENDING_AUDIO_ASSET))
       .rejects.toThrow('不是随包 assets 目录')
@@ -285,9 +284,29 @@ describe('requireEndingAssetFile', () => {
     await expect(requireEndingAssetFile(empty, ENDING_EFFECT_ASSET, ENDING_AUDIO_ASSET))
       .rejects.toThrow('片尾特效是空文件')
   })
+
+  it('rejects a directory before any digest reader treats it as a video', async () => {
+    const project = await tempProject()
+    temporary.push(project)
+    const effect = join(project, 'ending_effect.mp4')
+    await mkdir(effect)
+    const failure = requireEndingAssetFile(effect, ENDING_EFFECT_ASSET, ENDING_AUDIO_ASSET)
+    await expect(failure).rejects.toHaveProperty('code', 'RENDER_ENDING_ASSET_UNAVAILABLE')
+    await expect(failure).rejects.toThrow('片尾特效路径不是普通文件')
+  })
 })
 
 describe('requireShippedEndingAsset', () => {
+  it('reports the affected asset and retains a late read failure as the cause', async () => {
+    const project = await tempProject()
+    temporary.push(project)
+    const failure = requireShippedEndingAsset(join(project, 'missing.mp3'), ENDING_AUDIO_ASSET)
+    await expect(failure).rejects.toMatchObject({
+      code: 'RENDER_ENDING_ASSET_UNAVAILABLE', cause: { code: 'ENOENT' },
+    })
+    await expect(failure).rejects.toThrow('ending_audio.mp3')
+    await expect(failure).rejects.not.toThrow(project)
+  })
   it('accepts the shipped ending effect and the shipped ending sound', async () => {
     await expect(requireShippedEndingAsset(shippedEndingAsset('ending_effect.mp4'), ENDING_EFFECT_ASSET))
       .resolves.toBeUndefined()

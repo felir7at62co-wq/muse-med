@@ -118,13 +118,15 @@ export interface RenderInput {
   readonly stagedSubtitleAudio?: (sourceAudio: string) => string
 }
 
-/** Demand ending paths only after the explicit medium has selected a marked delivery. */
+/** Require the resolved paths only when the current delivery includes an ending. */
 function requiredEndingPaths(input: RenderInput): { audio: string; effect: string } {
   if (input.endingAudio === undefined) {
-    throw new Error('drama_render render 需要 endingAudio：写实或旧版交付需要随包片尾音 assets/ending_audio.mp3。')
+    throw new HarnessError('drama_render render 需要 endingAudio。请用 ending_audio 指定随包片尾音 '
+      + ENDING_AUDIO_ASSET.file + ' 的完整路径。', 'RENDER_ENDING_ASSET_REQUIRED')
   }
   if (input.endingEffect === undefined) {
-    throw new Error('drama_render render 需要 endingEffect：写实或旧版交付需要随包片尾特效 assets/ending_effect.mp4。')
+    throw new HarnessError('drama_render render 需要 endingEffect。请用 ending_effect 指定随包片尾特效 '
+      + ENDING_EFFECT_ASSET.file + ' 的完整路径。', 'RENDER_ENDING_ASSET_REQUIRED')
   }
   return { audio: input.endingAudio, effect: input.endingEffect }
 }
@@ -250,6 +252,13 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
   if (input.sourceQaExpectedSha !== undefined && sourceQa === undefined) {
     throw new Error('Host 指定的源片审核未在严格交付策略下核验。')
   }
+  // A nonempty ban list hashes the effect. Diagnose missing or invalid originals before that read.
+  if (endingAssets !== undefined) {
+    await requireEndingAssetFile(endingAssets.audio, ENDING_AUDIO_ASSET, ENDING_EFFECT_ASSET)
+    await requireEndingAssetFile(endingAssets.effect, ENDING_EFFECT_ASSET, ENDING_AUDIO_ASSET)
+    await requireShippedEndingAsset(endingAssets.audio, ENDING_AUDIO_ASSET)
+    await requireShippedEndingAsset(endingAssets.effect, ENDING_EFFECT_ASSET)
+  }
   await assertVideosAllowed(input.project, [...selectedVideos, ...(endingAssets === undefined ? [] : [endingAssets.effect])])
   const bodyEndSeconds = bodyEndSecondsOf(clips)
   const totalSeconds = bodyEndSeconds + policy.endingSeconds
@@ -267,12 +276,6 @@ export async function renderEpisode(input: RenderInput): Promise<DramaRenderRepo
 
   await requireFile(paths.masterAudio, '整集原声 master', '请先跑 prepare 生成 audio/<集>.wav。')
   if (bgm !== undefined) await requireFile(bgm, 'BGM', '请给出这部剧实际使用的 BGM 文件路径。')
-  if (endingAssets !== undefined) {
-    await requireEndingAssetFile(endingAssets.audio, ENDING_AUDIO_ASSET, ENDING_EFFECT_ASSET)
-    await requireEndingAssetFile(endingAssets.effect, ENDING_EFFECT_ASSET, ENDING_AUDIO_ASSET)
-    await requireShippedEndingAsset(endingAssets.audio, ENDING_AUDIO_ASSET)
-    await requireShippedEndingAsset(endingAssets.effect, ENDING_EFFECT_ASSET)
-  }
 
   const bgmPlan = await readBgmPlan(bgm === undefined ? undefined : input.bgmPlan,
     input.episode, bodyEndSeconds, bgm ?? '', input.project)
