@@ -169,9 +169,11 @@ function catalog(relay,contributions){
  return {byName,cache,initialScope:groups[0].scope,async forCaller(scopes,context){
   const visible=[];
   for(const group of groups)if(scopes.has(group.scope)&&(!group.available||await group.available(context)))visible.push(group);
-  const showKnowledge=visible.some(group=>group.scope===KNOWLEDGE_SCOPE);
-  const info=showKnowledge?{...SERVER_INFO,title:visible.length>1?'Muse 生成服务与公司知识':'Muse 公司知识'}:SERVER_INFO;
-  return {info,instructions:visible.map(group=>group.note).join('\n\n'),tools:visible.flatMap(group=>group.listed)};
+  const knowledge=visible.find(group=>group.scope===KNOWLEDGE_SCOPE);
+  const info=knowledge?{...SERVER_INFO,title:visible.length>1?'Muse 生成服务与公司知识':'Muse 公司知识'}:SERVER_INFO;
+  // Clients can show only the beginning of the instructions. Keep the tool list in registration order.
+  const guidance=knowledge?[knowledge,...visible.filter(group=>group!==knowledge)]:visible;
+  return {info,instructions:guidance.map(group=>group.note).join('\n\n'),tools:visible.flatMap(group=>group.listed)};
  }};
 }
 
@@ -307,6 +309,7 @@ export function createGenMcp({access,accounts,relay,credit,publicOrigin,contribu
   if(!stationUsername(username))availableScopes.delete('data.read');
   const context={grantId:holder.grantId,scopes:holder.scopes,account:{id:holder.account.id},session:{id:holder.account.id},relay,credit,
    stationIdentity:stationUsername(username)?{username}:undefined,
+   requireActiveScope(scope){if(!authorizedFor(scope))throw new ConnectionEnded();},
    requireGenerationAccess:()=>{if(!authorizedFor(DEFAULT_SCOPE))throw new ConnectionEnded();}};
   if(['initialize','tools/list','server/discover'].includes(message.method))context.discovery=await catalogOf.forCaller(availableScopes,context);
   const version=headers['mcp-protocol-version'];

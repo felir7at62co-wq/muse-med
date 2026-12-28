@@ -155,6 +155,8 @@ Muse 的清单类能力分页回答。`tasks.list` 一次最多 100 行（`limit
 
 `POST /v1/read` 返回可见正文时，`bodyChars` 为完整正文的 UTF-16 代码单元数，`bodySha256` 为去除页头后的完整正文按 UTF-8 编码计算的 SHA-256，`segmentSha256` 为 `JSON.stringify([id, sha256, skillRelease ?? null, from, more, body, links])` 按 UTF-8 编码计算的 SHA-256。起始偏移量默认为零。将 `linkedDocs` 中每项按顺序转换为 `[target, id, source, path, sha256]` 得到 `links`，没有链接时为空数组。考试扣留的页面不返回正文和链接。普通页只返回同一来源中有权读取的链接。正式 `company-methods` 版本页的相对 Markdown 引用无法解析或无权读取时，整页拒读并返回 `skill_release_unavailable`，即使该引用位于所请求的片段之外。
 
+已发布的 `company-methods` 方法和附页每段最多返回 3,800 个 UTF-16 代码单元。普通页面仍以 12,000 个为限。即使某段较短，也要按 `more` 继续，直到其值为 `null`。保留每段的 `linkedDocs`，按 `target` 去重。方法或附页的引用目标不超过 50 个时，末段会再次给出完整目录。超过 50 个时，需汇总各段的引用。用到的附页仍要逐篇读取。
+
 启用公司方法版本时，将 `MUSE_CONSOLE_SKILL_RELEASES` 指向 JSON 文件的绝对路径。文件中 `version` 为 1，`root` 为规范绝对路径，`current` 指定当前版本摘要，`retained` 数组列出留存的旧版摘要。`root` 下各版本目录包含 `manifest.json`、`pages/methods/<name>/SKILL.md` 及其引用文件。摘要为清单条目数组经 JSON 序列化后的 SHA-256 小写十六进制值。版本库与普通来源分开放置。先完整发布不可变目录，再切换版本选择并重启管理台。首次读取方法后，管理台将账号和任务的绑定保存到 `knowledge_task_releases`。读取留存版时仍检查当前可见范围。
 
 留存版的 `references/sources.md` 引用 `../upstream/` 时，请将该版本清单中同名方法 `SKILL.md` 条目登记的归档文件保存在该版本的 `attribution/<name>/upstream/` 下。管理台逐项核对 `evidence` 中的路径和 SHA-256，包括 `LICENSE` 和 `SOURCE.json`。缺件、符号链接、硬链接或校验不符都会阻止读取。正文保留原始引用。归档文件不对外开放，也不列入 `linkedDocs`。

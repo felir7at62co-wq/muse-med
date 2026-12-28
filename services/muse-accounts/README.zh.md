@@ -286,6 +286,14 @@ token 用 AES-256-GCM 封存在 `tokens.sqlite`，并绑定账号和连接器；
 
 四个 `gen.read` 工具按连接所属账号调用原有读取接口（`gen-relay.mjs` 的 `read`、`credit-http.mjs` 的 `me`）。要开启两个 `knowledge.read` 工具，把 `MUSE_COMPANY_KNOWLEDGE_SOCKET` 指向[管理台私有套接字](../muse-console/README.zh.md)。网关传入已核实的账号和连接，收到答复时核对两者，交付前再查授权。私有连接不可用时返回 `knowledge_unavailable`，不返回文档。
 
+外部连接获准读取公司知识后，`initialize` 和 `server/discover` 把查库指引放在说明开头。搜索工具也提示 Agent 开始新工作先用 `skills:true` 列目录，省略 `q`，等返回后再读文件或用其他工具。Agent 按用途选读正文和附页。握手不会代查，执行顺序由客户端决定。
+
+接入说明只介绍工作类型，接入时不取页面。外部智能体用 `company_knowledge_search({skills:true})` 查本人可见的方法。`stages` 按阶段分组，和 `index` 一样用序号指向 `docs`。先看发布的简介 `summary`。核过的页面版本另有用途短语 `use` 和核稿提示 `check`。完整且未筛选的目录还可列出按需另选的方法 `related` 和整组读取成功时随组返回的方法 `withGuide`。先看实际返回的 `pages` 再决定是否补读。页面更新后，在重新核对前沿用该页自己的简介。
+
+调用 `company_knowledge_read` 时，把条目的 `id` 和 `sha256` 分别填入 `page` 和 `expected_sha256`。方法主页另传 `expected_skill`，附页省略。读取有发布版的公司方法时，还要传 `expected_release` 和稳定的任务代号 `task_ref`。
+
+已发布的 `company-methods` 页面可以传 `guide:true` 从头整组读取。网关在同一授权与发布版内逐段核对，按方法组读取对应的直接附页。小说改编同时带回分集和分场格式，镜头稿带回匹配方法，草稿剪辑和后期渲染带回成片交付要求。配套方法只从本人同版可读目录核实，不递归扩展。`review` 摘录正文中的验收项，不能代替逐页检查。按顺序查看每段 `parts[i].body`，情境附页按需另选。版本变化、配套缺失或校验失败时不返回半组材料。第一页成功后可能已绑定任务，须保留原代号。默认单段读取时，`from` 可取上一段的 `more` 或 `pages` 中缺失段的起点。其他来源及超过 12 段或 36,000 个 UTF-16 码元的材料用单段模式。后续阶段的提示不会强制智能体执行或验证作品。
+
 桌面端通过同源 `POST /api/muse/desktop/knowledge/mcp` 使用当前登录的 `x-muse-account-token`。此入口只提供 `company_knowledge_search` 和 `company_knowledge_read`。网关拒绝浏览器来源、Cookie 和其他认证头，公共 OAuth 入口保持独立。网关收到完整的私有响应后，再经 `/v1/member` 核对当前组织成员资格，发出结果前复核账号和登录。验证失败时不交付内容。
 
 无凭据的 `HEAD` 探测返回 405 和 `x-muse-desktop-knowledge: 1`。携带当前登录和 `x-muse-knowledge-revalidate: 1` 的 `HEAD` 会复核成员资格。204 表示通过，401 要求重新登录，403 表示未授权，503 表示服务不可用。这项检查不读取目录或正文，也不绑定任务。

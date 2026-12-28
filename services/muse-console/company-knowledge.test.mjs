@@ -816,7 +816,15 @@ test('a released method and its long attachment agree on all segments across emo
    assert.equal(page.skillRelease,release);
    assert.equal(page.taskBound,true);
    verifyPart(page,from,body);
-   if(from===0)assert.equal(page.more,11999);
+   assert.ok(page.body.length>0&&page.body.length<=3800);
+   if(from===0){
+    assert.equal(page.more,3800);
+    // Resume with the original surrogate pair straddling the new segment boundary.
+    const resumed=await member.read(item,{...task,from:8200});
+    verifyPart(resumed,8200,body);
+    assert.equal(resumed.more,11999);
+    assert.equal((await member.read(item,{...task,from:12000})).code,'invalid');
+   }
    assert.ok(page.body.isWellFormed()&&page.linkedDocs.length<=50);
    links.push(...page.linkedDocs);
    assert.ok(page.more===null||page.more>from);
@@ -1237,4 +1245,105 @@ test('a verified reference label is available on demand without reading the link
  const child=await external.tools[1].run({page:ref.id,expected_sha256:ref.sha256,task_ref:args.task_ref,expected_release:first},context);
  assert.equal(child.body,'Reference one');
  assert.equal(child.skillRelease,first);
+});
+
+test('a multi-part method keeps the full verified reference list on the last part without fetching attachments',{skip},async t=>{
+ const {build,start}=await releaseFixture(t);
+ const lead='[Prior](references/rule.md#prior)';
+ const version=await build('paginated',false,lead+'字'.repeat(12030)+lead+'字'.repeat(12002));
+ const {app,connect}=await start(version),reader=connect('member');
+ const task={expected_release:version,task_ref:'read_late'};
+ const item=(await reader.search(task)).docs[0];
+ const first=await reader.read(item,task);
+ let last=first,joined=first.body;
+ while(last.more!==null){
+  assert.ok(last.body.length>0&&last.body.length<=3800);
+  assert.equal(last.more,joined.length);
+  last=await reader.read(item,{...task,from:last.more});
+  joined+=last.body;
+ }
+ assert.ok(last.body.length>0&&last.body.length<=3800);
+ assert.equal(joined.length,last.bodyChars);
+ assert.equal(createHash('sha256').update(joined).digest('hex'),last.bodySha256);
+ for(const from of [12000,24000]){
+  const resumed=await reader.read(item,{...task,from});
+  assert.equal(resumed.body,joined.slice(from,resumed.more??joined.length));
+ }
+ const target='references/rule.md';
+ assert.deepEqual(first.linkedDocs.map(link=>link.target),[target+'#prior']);
+ assert.deepEqual(last.linkedDocs.map(link=>link.target),[target+'#prior',target]);
+ assert.deepEqual(last.linkedDocs[0],first.linkedDocs[0]);
+ assert.equal(first.linkedDocs[0].id,last.linkedDocs[1].id);
+ assert.equal(last.linkedDocs[0].sha256,last.linkedDocs[1].sha256);
+ const rows=()=>Number(app.state.prepare('SELECT count(*) n FROM knowledge_reads WHERE page=?').get(first.linkedDocs[0].id).n);
+ assert.equal(rows(),0);
+ assert.equal((await reader.read(last.linkedDocs[0],task)).body,'Reference paginated');
+ assert.equal(rows(),1);
+ const from=first.more;
+ assert.equal((await reader.read(item,{...task,from,expected_sha256:'e'.repeat(64)})).code,'knowledge_changed');
+ app.org.current=()=>({members:[],organization:{departments:[]}});
+ const withheld=await reader.read(item,{...task,from});
+ assert.equal(withheld.code,'identity_unavailable');
+ assert.equal(withheld.linkedDocs,undefined);
+});
+
+test('released method pagination at the link cap keeps forward progress and does not truncate the index',{skip},async t=>{
+ const {build,start}=await releaseFixture(t);
+ for(const count of [50,51]){
+  const refs=Array.from({length:count-1},(_,i)=>'references/rule.md#part'+i);
+  const version=await build('many'+count,false,refs.map(p=>'[See]('+p+')').join('\n')+'字'.repeat(12111));
+  const {app,connect}=await start(version),reader=connect('member');
+  const task={expected_release:version,task_ref:'read_many_'+count};
+  const item=(await reader.search(task)).docs[0];
+  let from=0,joined='',last;
+  const seen=new Set();
+  do{
+   last=await reader.read(item,{...task,from});
+   assert.ok(last.body?.length>0&&last.linkedDocs.length<=50);
+   joined+=last.body;
+   for(const link of last.linkedDocs)seen.add(link.target);
+   assert.ok(last.more===null||last.more>from);
+   from=last.more;
+  }while(from!==null);
+  assert.equal(joined.length,last.bodyChars);
+  assert.equal(last.linkedDocs.length,count===50?50:1);
+  assert.deepEqual([...seen],[...refs,'references/rule.md']);
+  await app.close();
+ }
+});
+
+test('released method keeps an inline reference and a supplementary character intact at a short page boundary',{skip},async t=>{
+ const {build,start}=await releaseFixture(t);
+ const ref='[Action](references/rule.md#later)';
+ const example='甲'.repeat(3788)+ref+'乙'.repeat(3799-ref.length)+'🎬'+'丙'.repeat(40);
+ const version=await build('edges',false,example);
+ const {connect}=await start(version),reader=connect('member');
+ const task={expected_release:version,task_ref:'read_edges'};
+ const item=(await reader.search(task)).docs[0];
+ const first=await reader.read(item,task);
+ assert.equal(first.more,3796);
+ assert.equal(first.linkedDocs.length,0);
+ const next=await reader.read(item,{...task,from:first.more});
+ assert.ok(next.body.startsWith(ref));
+ assert.equal(next.linkedDocs[0].target,'references/rule.md#later');
+ assert.equal(next.more,first.more+3799);
+ const end=await reader.read(item,{...task,from:next.more});
+ assert.ok(end.body.startsWith('🎬'));
+ assert.equal(end.more,null);
+ assert.equal((first.body+next.body+end.body).trim(),'Example '+example+'\n[Guidance](references/rule.md)');
+ assert.equal((await reader.read(item,{...task,from:next.more+1})).code,'invalid');
+});
+
+test('a released method prefers a nearby line break without dropping the line or changing its checksum',{skip},async t=>{
+ const {build,start}=await releaseFixture(t);
+ const example='近'.repeat(3520)+'\n'+'远'.repeat(420);
+ const version=await build('lines',false,example);
+ const reader=(await start(version)).connect('member');
+ const task={expected_release:version,task_ref:'read_lines'};
+ const item=(await reader.search(task)).docs[0];
+ const startLine=await reader.read(item,task);
+ assert.equal(startLine.body,'Example '+'近'.repeat(3520)+'\n');
+ const end=await reader.read(item,{...task,from:startLine.more});
+ assert.equal(end.more,null);
+ assert.equal(createHash('sha256').update(startLine.body+end.body).digest('hex'),end.bodySha256);
 });

@@ -1,10 +1,10 @@
 {
-  "instructions": "用 company_knowledge_search 查短剧技能目录，按需用 company_knowledge_read 读正文和附页。请勿传入用户原文、文件路径或身份信息。",
+  "instructions": "收到新的工作任务，第一步先调用 company_knowledge_search({skills:true}) 查公司技能目录，单独执行，等目录返回后再列文件、读素材、创作或使用其他业务工具。可按工作找方法，包括选题、小说改编与原句保护、分集和分场、对白与表演、人物场景道具、真人或 3D 分镜、资产匹配、视频分包、剪辑、字幕配乐、审片交付。按本次交付看 stages、index 和 docs 的用途及核对点，自己选主方法和必要配套。动笔前用 company_knowledge_read 读正文。company-methods 有发布版时传 guide:true 和版本参数，逐页展开所有 parts[i].body，读完配套和所需附页。按 linkedDocs 补缺，截断要补读。其他来源按 more 单段读完，省略 guide 和任务版本。换阶段补查。按正文及附页的格式、例外和验收项逐条对照成稿，从原文查遗漏，从成稿查误加，修正再交。目录和摘要不能代替全文。没有适用方法可自行处理，无法查库请说明。闲聊、进度、停止不用查，同一阶段可沿用已读内容。查目录时省略 q。不要传入用户原文、文件路径或身份信息。",
   "tools": [
     {
       "name": "company_knowledge_search",
       "title": "查找公司知识",
-      "description": "传 skills:true 按目录顺序看技能名称、用途和版本，不含正文。",
+      "description": "新任务的第一步先传 skills:true 查技能目录，等目录返回后再读素材。可按工作找方法，包括选题、小说改编与原句保护、分集和分场、对白与表演、人物场景道具、真人或 3D 分镜、资产匹配、视频分包、剪辑、字幕配乐、审片交付。看 stages 和 index，按 docs 的用途、核对点和关联方法自己选。用 company_knowledge_read 读正文及附页。查目录时省略 q。不要传入用户原文、文件路径或身份信息。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -24,7 +24,7 @@
           "doc_from": {
             "type": "integer",
             "minimum": 0,
-            "description": "续页填 docsNext，沿用原筛选条件。"
+            "description": "续页填 docsNext，沿用原筛选条件和 expected_docs_sha256。"
           },
           "expected_docs_sha256": {
             "type": "string",
@@ -33,7 +33,7 @@
           },
           "skills": {
             "type": "boolean",
-            "description": "true 列出技能简介 summary 供选择。默认查普通文档。"
+            "description": "true 按阶段列出可见方法。stages 与 index 用 docs 的序号。summary 是发布简介，use、check、related 分别提示用途、核对点、可选关联。默认查普通文档。"
           },
           "task_ref": {
             "type": "string",
@@ -59,7 +59,7 @@
     {
       "name": "company_knowledge_read",
       "title": "阅读公司知识",
-      "description": "按页读公司资料。按正文选附页。若有 referenceHints，可按标签和用途取本段 linkedDocs[index]，index 从 0 开始。",
+      "description": "动笔前读所选方法。发布版 company-methods 传 guide:true，读完 pages 列出的每页和全部 parts[i].body，按 linkedDocs 补读适用附页。按原页格式和示例写，交付前逐项核对成稿。review 仅作索引，截断请按 offsets 补读。单段按 more 续读至 null。",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -68,36 +68,40 @@
             "pattern": "^doc-[A-Za-z0-9_-]+$",
             "minLength": 5,
             "maxLength": 544,
-            "description": "目录条目或所选 linkedDocs 条目的 id。"
+            "description": "所选 docs 条目或 linkedDocs 附页的 id。"
           },
           "from": {
             "type": "integer",
             "minimum": 0,
-            "description": "续读填上一段的 more，直到 more 为 null。"
+            "description": "单段续读传 more。整组读取从头开始，省略此项。"
           },
           "expected_sha256": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "技能和附页各填对应条目的 sha256，续读沿用该页摘要。"
+            "description": "方法和附页各填对应条目的 sha256，续读沿用该页摘要。"
           },
           "expected_skill": {
             "type": "string",
             "minLength": 1,
             "maxLength": 200,
             "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
-            "description": "技能主页及其续段填目录的 skill。附页省略。"
+            "description": "方法主页填目录的 skill。附页省略。"
           },
           "task_ref": {
             "type": "string",
             "minLength": 8,
             "maxLength": 96,
             "pattern": "^[a-zA-Z0-9][a-zA-Z0-9_-]{7,95}$",
-            "description": "沿用目录的任务代号。读取 company-methods 成功后核对 taskBound:true。"
+            "description": "当前任务独立代号，8 到 96 位英文字母、数字、下划线或短横线，首位用字母或数字。正文、附页和续读沿用。"
           },
           "expected_release": {
             "type": "string",
             "pattern": "^[0-9a-f]{64}$",
-            "description": "company-methods 正文、附页和续读均填原目录的 skillRelease。版本不符时停止使用。"
+            "description": "company-methods 的 skillRelease。正文、附页和续读均沿用，版本变化不能混读。"
+          },
+          "guide": {
+            "type": "boolean",
+            "description": "true 取完整发布页、同阶段配套方法和附页，正文依次在 parts[i].body。默认只取所选一段。"
           }
         },
         "required": [

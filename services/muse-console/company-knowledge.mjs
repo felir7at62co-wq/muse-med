@@ -73,6 +73,23 @@ function checkList(pending,{account,connection,args},result){
  pending.set(key,{version:prior&&prior.version!==version?null:version,next:result.docsNext});
 }
 
+// Leave room for references in a tool response. Keep offsets in UTF-16 code units
+// so a reader holding a cursor from an earlier edition can continue at that offset.
+const METHOD_TEXT_LIMIT=3800;
+function methodTextEnd(body,from){
+ const end=from+METHOD_TEXT_LIMIT;
+ if(end>=body.length)return body.length;
+ const line=body.lastIndexOf('\n',end-1);
+ if(line>=end-500)return line+1;
+ // docLinks accepts up to 200 label and 500 target characters plus four delimiters.
+ const start=end-704;
+ for(const link of body.slice(start,end+704).matchAll(/\[([^\]\n]{1,200})\]\(([^)\s]{1,500})\)/g)){
+  const at=start+link.index;
+  if(at<end&&at+link[0].length>end)return at;
+ }
+ return end;
+}
+
 // A released method needs its complete set of references before the first audit or task binding.
 function prepareDocument(ctx,{id,doc,body},args){
  if(id!==args.page||doc.narrow)throw fail('not_found',404);
@@ -80,11 +97,17 @@ function prepareDocument(ctx,{id,doc,body},args){
  if(args.expected_skill!==undefined&&(args.expected_skill!==doc.skill||!doc.summary?.trim()))throw fail('skill_unavailable',409);
  const from=args.from??0;
  if(from>0&&(from>=body.length||body.codePointAt(from-1)>0xffff))throw fail('invalid');
- let until=Math.min(body.length,from+DOC_READ_MAX);
- if(until<body.length&&body.codePointAt(until-1)>0xffff)until--;
  const bodySha256=digest(body),requireAll=doc.source===METHOD_SOURCE&&!!ctx.config?.skillReleases;
+ let until=requireAll?methodTextEnd(body,from):Math.min(body.length,from+DOC_READ_MAX);
+ if(until<body.length&&body.codePointAt(until-1)>0xffff)until--;
  if(requireAll&&ctx.methodBodyHashes?.get(doc.path)!==bodySha256)throw fail('skill_release_unavailable',503);
- const links=docLinks(ctx,{source:doc.source,path:doc.path,body},{from,until,requireAll});
+ // Some MCP readers join the text and keep only the final part's metadata. Include the
+ // complete, freshly authorized method index there when it fits. A larger index must
+ // use the original slice: its 51st target may precede this cursor and cannot set more.
+ const page={source:doc.source,path:doc.path,body};
+ const collect=requireAll&&from>0&&until===body.length;
+ let links=docLinks(ctx,page,{from:collect?0:from,until,requireAll});
+ if(collect&&links?.size>DOCS_PAGE)links=docLinks(ctx,page,{from,until,requireAll});
  if(!links)throw fail('skill_release_unavailable',503);
  const linkedDocs=[];
  for(const [target,entry] of links){
