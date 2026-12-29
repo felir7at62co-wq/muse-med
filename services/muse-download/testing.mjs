@@ -2,8 +2,8 @@
  * Test support: a stand-in for Hongguo, and the whole service on top of it, with no network.
  *
  * The stand-in answers searches, catalogs and downloads from a list of made-up dramas and writes small files where the
- * real engine writes validated episodes. Name matching and preview verdicts are the real plugin functions, read from
- * the plugin copy in this repository. The gateway's tests for its download tools can start the service with
+ * real engine writes validated episodes. Name matching and preview verdicts are the engine's pure functions. The
+ * gateway's tests for its download tools can start the service with
  * `startTestService` and talk to its socket.
  */
 import {createHash} from 'node:crypto';
@@ -11,16 +11,11 @@ import {mkdir, mkdtemp, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {fileURLToPath} from 'node:url';
-import {pluginParts} from './engine.mjs';
+import {folded, previewFacts, resolveTitle} from './engine.mjs';
 import {createGate} from './gate.mjs';
 import {assemble} from './service.mjs';
 import {openLocalStorage} from './storage-local.mjs';
 import {openStore} from './store.mjs';
-
-/** The plugin copy tests read: `MUSE_DL_TEST_PLUGIN_DIR`, or the one in this repository. */
-export const PLUGIN_DIR = process.env.MUSE_DL_TEST_PLUGIN_DIR
-  || fileURLToPath(new URL('../../third_party/plugins/muse-hongguo-download/', import.meta.url));
 
 /**
  * A stand-in engine.
@@ -34,7 +29,7 @@ export const PLUGIN_DIR = process.env.MUSE_DL_TEST_PLUGIN_DIR
  *   `failNext(result)` to make the next search, catalog read or download return a failure result, and `slowSearch(ms)`.
  */
 export async function fakeEngine({dramas, workRoot, gate, pageSize = 10}) {
-  const parts = await pluginParts(PLUGIN_DIR);
+  const parts = {folded, resolveTitle, preview: previewFacts};
   const calls = {search: [], info: [], download: []};
   const failures = [];
   const delays = {search: 0};

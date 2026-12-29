@@ -30,7 +30,7 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
   assert.equal(config.jobs.minFreeBytes, 25 * 1024 ** 3);
   assert.equal(loadConfig({...env, MUSE_DL_DAILY_EPISODES: '20'}).jobs.dailyEpisodes, 20);
   assert.equal(config.jobs.dramaNetwork, false);
-  assert.equal(config.engine.plugin.sourceMode, 'public');
+  assert.equal(config.engine.plugin.sourceMode, 'legacy');
   assert.deepEqual(loadConfig({...env, MUSE_DL_HONGGUO_SOURCE: undefined}).engine.plugin,
     {ffmpegExecutable: env.MUSE_DL_FFMPEG, ffprobeExecutable: env.MUSE_DL_FFPROBE});
   assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_SOURCE: 'any'}), /MUSE_DL_HONGGUO_SOURCE/u);
@@ -39,8 +39,8 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
   assert.equal(env.MUSE_DL_DATA_DIR, '/var/lib/muse-dev-hongguo');
   assert.equal(env.MUSE_DL_PUBLIC_BASE, 'http://127.0.0.1:' + env.MUSE_DL_FILES_PORT);
   assert.ok(template.includes('# MUSE_DL_PUBLIC_BASE=https://dev.muse.aigc-pipeline.cn/hongguo-files'));
-  assert.equal(env.MUSE_DL_ENGINE_DIR, '/opt/muse/dev/hongguo/runtime/muse-hongguo-download');
-  assert.equal(env.MUSE_DL_SUBPROCESS_MODULE, '/opt/muse/dev/hongguo/runtime/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js');
+  assert.equal(env.MUSE_DL_ENGINE_DIR, '/opt/muse/dev/hongguo/runtime/openhongguo');
+  assert.equal(env.OHG_CONFIG_DIR, env.MUSE_DL_DATA_DIR + '/openhongguo');
   for (const name of ['HOME', 'XDG_CACHE_HOME']) assert.ok(env[name].startsWith(env.MUSE_DL_DATA_DIR), name + ' stays inside the private state directory');
   assert.ok(!/SECRET|TOKEN|PASSWORD|ACCESS_KEY|COOKIE/u.test(template), 'the sample names no credential setting');
 

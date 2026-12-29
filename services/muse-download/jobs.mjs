@@ -97,7 +97,8 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
   function view(job) {
     const series = store.series(job.series_id);
     const mine = storedOf(job);
-    const facts = engine.preview({title: job.title, accessibleEpisodeCount: series?.accessible_count ?? null},
+    const displayTitle = series?.title || job.title;
+    const facts = engine.preview({title: displayTitle, accessibleEpisodeCount: series?.accessible_count ?? null},
       mine.map(episode => ({index: episode.idx, durationSeconds: episode.seconds, expectedDurationSeconds: episode.expected_seconds, webAvailable: episode.web_available})));
     const suspected = new Set(facts.episodes.filter(episode => episode.previewSuspected).map(episode => episode.index));
     const waiting = waitingText(job);
@@ -105,7 +106,7 @@ export function createJobs({store, engine, gate, storage, titles, config, now = 
       ok: true, job_id: job.id, state: job.state, state_text: STATE_TEXT[job.state],
       ...(job.code ? {code: job.code} : {}), ...(job.message ? {reason: job.message} : {}),
       ...(waiting ? {waiting_for: waiting} : {}),
-      series: {id: job.series_id, title: job.title, episode_count: series?.episode_count ?? null, accessible_episode_count: series?.accessible_count ?? null},
+      series: {id: job.series_id, title: displayTitle, episode_count: series?.episode_count ?? null, accessible_episode_count: series?.accessible_count ?? null},
       quality: job.quality, found: job.found,
       requested: job.episodes ? job.episodes.length : null, requested_episodes: job.episodes ? ranges(job.episodes) : '全部（目录还没读到）',
       done: mine.length, done_episodes: ranges(mine.map(episode => episode.idx)),

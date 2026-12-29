@@ -63,7 +63,7 @@ export function loadConfig(env) {
     paths: {dataDir, database: join(dataDir, 'download.sqlite'), workRoot: join(dataDir, 'work'), objects: join(dataDir, 'objects'), linkSecret: join(dataDir, 'link-secret')},
     socket: {path: path('MUSE_DL_SOCKET'), mode: Number.parseInt(mode, 8)},
     files: {host: '127.0.0.1', port},
-    engine: {directory: path('MUSE_DL_ENGINE_DIR', {required: !novelsOnly}), subprocessModule: path('MUSE_DL_SUBPROCESS_MODULE', {required: !novels?.web}), cordisModule: path('MUSE_DL_CORDIS_MODULE', {required: false}),
+    engine: {directory: path('MUSE_DL_ENGINE_DIR', {required: !novelsOnly}), subprocessModule: path('MUSE_DL_SUBPROCESS_MODULE', {required: !!novels && !novels.web}), cordisModule: path('MUSE_DL_CORDIS_MODULE', {required: false}),
       plugin: read('MUSE_DL_HONGGUO_SOURCE')
         ? {...executables, sourceMode: choice('MUSE_DL_HONGGUO_SOURCE', 'legacy', ['legacy', 'public'])} : executables},
     gate: {maxActive: integer('MUSE_DL_MAX_ACTIVE', 1, 1, 4), perMinute: integer('MUSE_DL_PER_MINUTE', 60, 1, 600), pauseMs,
