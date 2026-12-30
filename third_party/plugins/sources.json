@@ -61,7 +61,7 @@
     "commit": "ae3fb4a4b6d723c5e1ec0a3c933f80d19f686dc1",
     "license": "MIT",
     "localModifications": {
-      "description": "Own each OAuth flow and callback listener in the panel lifecycle, cancel and drain admitted work, redeem authorization codes once across concurrent polls, and reject unsafe skill import paths before writing payloads inside their staging directory. Preserve complete Skill files and resource bundles for panel Undo, restore exact paths and disabled state without overwriting conflicts, and retain originals after failed recovery. Report quick Skill migration from explicit per-item acknowledgements, retain failed selections and expose batch failure details without resubmission.",
+      "description": "Verify the Muse development MCP resource and same-site OAuth endpoints, limit default requests to catalog and data reads with optional download consent. Own each OAuth flow and callback listener in the panel lifecycle, cancel and drain admitted work, redeem authorization codes once across concurrent polls, and reject unsafe skill import paths before writing payloads inside their staging directory. Preserve complete Skill files and resource bundles for panel Undo, restore exact paths and disabled state without overwriting conflicts, and retain originals after failed recovery. Report quick Skill migration from explicit per-item acknowledgements, retain failed selections and expose batch failure details without resubmission.",
       "files": {
         "src/mcp/gateway.ts": {
           "upstreamSha256": "eb173c15272b291120fb172235a93aa78c4aa481273eca2968a8f77b245203fe",
@@ -69,7 +69,7 @@
         },
         "src/oauth.ts": {
           "upstreamSha256": "bc8295eefb0ad555d650571fe32e5721e4b719060b901fe72a78c9b5fc6e95fb",
-          "sha256": "4d4158f19443442766df9417df30afe5ae56d74dc4d0ea8e299e6f3803c8faef"
+          "sha256": "756f0dee32a5615f9caa249f6badb4ae3595b6065fb4c9806a025fd5580da006"
         },
         "README.md": {
           "upstreamSha256": "7b8271254dfd1f0ac99653b5853816bd3f644580c42bfba20d1ee1aef25f6592",
@@ -130,14 +130,12 @@
     "license": "MIT"
   },
   "ds-bot": {
-    "desktop": false,
     "repository": "https://github.com/Fei-Craft/DS-Bot",
     "version": "0.4.2",
     "commit": "4a31316bb5c45aa7408c7157d09fd5ad26f7ee50",
     "license": "Apache-2.0"
   },
   "deep-view": {
-    "desktop": false,
     "repository": "https://github.com/felir7at62co-wq/deep-view",
     "upstreamRepository": "https://github.com/Fei2411/deep-view",
     "version": "0.1.2",

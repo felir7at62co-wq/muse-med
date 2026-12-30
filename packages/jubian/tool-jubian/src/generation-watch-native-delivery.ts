@@ -8,6 +8,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session'
 import { HarnessError, MessageId } from '@deepseek-ai/dsh-llm'
 import { generationExecutionIdentity, type GenerationSessionBindings, type GenerationExecutionLease,
   type GenerationSessionBinding } from './generation-binding.ts'
+import { unchangedMandate, watchToolDenial } from './generation-mandate.ts'
 import { recordedSubmissionBinding } from './generation-watch-attestor.ts'
 import { deliverGenerationWatchNotice } from './generation-watch-delivery.ts'
 import type { GenerationNoticeDelivery, GenerationWatchDeliveryProjection } from './generation-watch-delivery.ts'
@@ -52,6 +53,9 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
   const held = new Map<SessionId, HeldContinuation>()
   const pending = new Map<SessionId, { token: symbol; signal: AbortSignal }>()
   const notices = new Map<SessionId, { agent: Agent; ids: Set<string> }>()
+  const automatic = new Map<string, GenerationWatchRun>()
+  // A notice queued during a human turn must not change the permissions of that turn.
+  const consumed = (agent: Agent) => projection.stateOf(agent.session).running.map(id => automatic.get(id))
   const inFlight = new Set<Promise<GenerationNoticeDelivery>>()
   // Notices whose delivery holds a binding and has not returned; one not yet enqueued keeps the binding.
   const delivering = new Map<SessionId, Set<string>>()
@@ -73,7 +77,10 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     const state = projection.stateOf(agent.session)
     for (const id of owned.ids) {
       const pending = agent.inbox.nextTurn.some(message => message.id === id) || agent.inbox.nextStep.some(message => message.id === id)
-      if (!pending && state.notices[id] !== 'queued' && state.notices[id] !== 'running' && state.notices[id] !== 'guard-rejected') owned.ids.delete(id)
+      if (!pending && state.notices[id] !== 'queued' && state.notices[id] !== 'running' && state.notices[id] !== 'guard-rejected') {
+        owned.ids.delete(id)
+        automatic.delete(id)
+      }
     }
     if (owned.ids.size === 0) notices.delete(agent.id)
   }
@@ -125,9 +132,15 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       }
     }, { prepend: true })
     yield ctx.tools.guard((exec) => {
-      const current = exec.agent === undefined ? undefined : held.get(exec.agent.session.id)
-      if (current === undefined) return undefined
-      try { assertOpen(); current.lease.assertCurrent(); return undefined }
+      const { agent } = exec
+      if (!agent) return undefined
+      const current = held.get(agent.session.id)
+      if (current === undefined) return consumed(agent).length ? 'GENERATION_WATCH_BINDING_CHANGED: continuation released' : undefined
+      try {
+        assertOpen()
+        current.lease.assertCurrent()
+        return watchToolDenial(consumed(agent), projection.stateOf(agent.session).owner, exec.name, exec.arguments)
+      }
       catch (error) { return `GENERATION_WATCH_BINDING_CHANGED: ${String(error)}` }
     })
     yield ctx.on('tools/execute', async (exec, next) => {
@@ -137,7 +150,26 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       current.lease.assertCurrent()
       const original = exec.signal
       exec.signal = AbortSignal.any([original, current.lease.signal])
-      try { return await next() } finally { exec.signal = original }
+      try {
+        const { agent } = exec
+        if (agent) {
+          const runs = consumed(agent)
+          if (exec.name === 'jubian_media' || exec.name === 'drama_render') {
+            for (const run of runs) {
+              const args: unknown = exec.arguments
+              const path = exec.name === 'jubian_media' && args && typeof args === 'object' && 'output_path' in args
+                && typeof args.output_path === 'string' ? args.output_path : undefined
+              if (!run || !await unchangedMandate(run, exec.signal, path)) {
+                throw new HarnessError('交付清单或分包依据已变化。请保留原单并报告缺口。', 'GENERATION_WATCH_SCOPE')
+              }
+            }
+          }
+          const deny = watchToolDenial(runs, projection.stateOf(agent.session).owner, exec.name, exec.arguments)
+          if (deny) throw new HarnessError(deny, 'GENERATION_WATCH_SCOPE')
+        }
+        current.lease.assertCurrent()
+        return await next()
+      } finally { exec.signal = original }
     }, { prepend: true })
     yield ctx.on('agent/status', ({ agent, status }) => {
       if (status === 'idle' && !closing) { held.get(agent.session.id)?.release(); forgetFinished(agent) }
@@ -167,6 +199,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
       } finally {
         for (const current of retained) current.release()
         notices.clear()
+        automatic.clear()
       }
       if (failures.length > 0) teardownError = new AggregateError(failures, 'Automatic continuation parking failed')
     })
@@ -248,6 +281,7 @@ export function createNativeGenerationDelivery(ctx: Context, projection: Generat
     let owned = notices.get(sessionId)
     if (owned === undefined) { owned = { agent, ids: new Set() }; notices.set(sessionId, owned) }
     owned.ids.add(notice.id)
+    automatic.set(notice.id, run)
     const bindingStillHeld = () => { assertOpen(); current.lease.assertCurrent(); return Promise.resolve(true) }
     const inFlightNotices = delivering.get(sessionId) ?? new Set<string>()
     inFlightNotices.add(notice.id)

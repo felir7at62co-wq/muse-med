@@ -2,6 +2,7 @@
 import { setTimeout as delay } from 'node:timers/promises'
 import type { JubianClient } from '@deepseek-ai/dsh-jubian'
 import { JubianError } from '@deepseek-ai/dsh-jubian'
+import { stopDirectRead } from './billing.ts'
 import { readTaskPage, readSubtaskPage, readVideoFailure, terminalOutcome, VIDEO_TASK_TYPES } from '@deepseek-ai/dsh-jubian-api'
 import type { GenerationFailureCode, VideoSubtask, VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import type { JobHooks, JobOutcome } from '@deepseek-ai/dsh-jobs'
@@ -185,7 +186,7 @@ async function failedChildReason(client: JubianClient, taskId: number, signal: A
  * @param args - The accepted task and expected operation stage.
  * @param signal - Cancellation for provider reads.
  * @param onTask - Optional local bookkeeping for the verified task row, such as settling its actual charge;
- *   its failure never fails the watch.
+ *   an explicit account refusal stops the watch.
  * @returns Verified terminal evidence, or undefined while the result is unresolved.
  */
 export async function observeWatchTask(client: JubianClient, args: WatchArgs, signal: AbortSignal,
@@ -196,7 +197,8 @@ export async function observeWatchTask(client: JubianClient, args: WatchArgs, si
   if (onTask !== undefined) {
     try { await onTask(task) } catch (error) {
       signal.throwIfAborted()
-      // Bookkeeping is retried on the next poll; the provider observation stays authoritative.
+      if (stopDirectRead(error)) throw error
+      // Local bookkeeping errors leave the provider observation authoritative.
       void error
     }
   }

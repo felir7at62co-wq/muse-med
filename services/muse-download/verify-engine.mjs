@@ -1,8 +1,8 @@
 /**
  * Try one engine copy against the real Hongguo with a few episodes, before the service is switched to it.
  *
- *   node verify-engine.mjs --engine <plugin dir> --subprocess <module file> --work <new empty dir> \
- *     [--cordis <module file>] [--episodes 1,2] [--per-minute 30] [--quality auto] [--ffmpeg <file>] [--ffprobe <file>] [--bytevc2 <file>] \
+ *   node verify-engine.mjs --engine <dir containing ohg> --work <new empty dir> \
+ *     [--episodes 1,2] [--per-minute 30] [--quality auto] [--ffmpeg <file>] [--ffprobe <file>] \
  *     <drama name | series ID | series page link> ...
  *
  * It runs the same code as the service (name search, gate, jobs, local storage) on a database in memory, one drama
@@ -21,12 +21,12 @@ import {openLocalStorage} from './storage-local.mjs';
 import {openStore} from './store.mjs';
 
 const {values, positionals} = parseArgs({allowPositionals: true, options: {
-  engine: {type: 'string'}, subprocess: {type: 'string'}, cordis: {type: 'string'}, work: {type: 'string'}, episodes: {type: 'string', default: '1,2'},
-  'per-minute': {type: 'string', default: '30'}, quality: {type: 'string', default: 'auto'}, ffmpeg: {type: 'string'}, ffprobe: {type: 'string'}, bytevc2: {type: 'string'},
+  engine: {type: 'string'}, work: {type: 'string'}, episodes: {type: 'string', default: '1,2'},
+  'per-minute': {type: 'string', default: '30'}, quality: {type: 'string', default: 'auto'}, ffmpeg: {type: 'string'}, ffprobe: {type: 'string'},
 }});
 const usage = message => { process.stderr.write(`${message}\n用法见本文件开头的说明。\n`); process.exit(2); };
-for (const name of ['engine', 'subprocess', 'work']) if (!values[name] || !isAbsolute(values[name])) usage(`--${name} 要给绝对路径。`);
-for (const name of ['cordis', 'ffmpeg', 'ffprobe', 'bytevc2']) if (values[name] && !isAbsolute(values[name])) usage(`--${name} 要给绝对路径。`);
+for (const name of ['engine', 'work']) if (!values[name] || !isAbsolute(values[name])) usage(`--${name} 要给绝对路径。`);
+for (const name of ['ffmpeg', 'ffprobe']) if (values[name] && !isAbsolute(values[name])) usage(`--${name} 要给绝对路径。`);
 const episodes = values.episodes.split(',').map(Number);
 if (!episodes.length || episodes.some(number => !Number.isSafeInteger(number) || number < 1)) usage('--episodes 是逗号分开的集号。');
 const perMinute = Number(values['per-minute']);
@@ -40,8 +40,8 @@ await mkdir(workRoot, {mode: 0o700});
 
 const store = openStore(':memory:');
 const gate = createGate({maxActive: 1, perMinute, pauseMs: 3_600_000});
-const engine = await loadEngine({directory: values.engine, subprocessModule: values.subprocess, cordisModule: values.cordis, gate, workRoot,
-  plugin: Object.fromEntries([['ffmpegExecutable', values.ffmpeg], ['ffprobeExecutable', values.ffprobe], ['bytevc2Executable', values.bytevc2]].filter(([, value]) => value))});
+const engine = await loadEngine({directory: values.engine, gate, workRoot,
+  plugin: Object.fromEntries([['ffmpegExecutable', values.ffmpeg], ['ffprobeExecutable', values.ffprobe]].filter(([, value]) => value))});
 const storage = await openLocalStorage({root: join(values.work, 'objects'), secretPath: join(values.work, 'link-secret'), publicBase: 'http://verify.invalid',
   loopbackBase: 'http://verify.invalid'});
 const {jobs} = assemble({store, gate, engine, storage, titles: {cacheMs: 86_400_000, maxPages: 3},

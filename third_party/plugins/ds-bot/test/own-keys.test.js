@@ -15,6 +15,7 @@ const TEAM = {
   mainBotIds: ['m1'],
   revision: 1,
   whaleStored: true,
+  museSpiderStored: true,
   bots: {
     m1: { id: 'm1', sessionId: 'm1', name: 'Chief', role: 'Lead', model: 'deepseek/v4', instructions: '', createdAt: 1, capabilities: [] },
     b2: { id: 'b2', sessionId: 'b2', name: 'Writer', role: 'Write', model: 'deepseek/v4', instructions: '', createdAt: 2, capabilities: [] },

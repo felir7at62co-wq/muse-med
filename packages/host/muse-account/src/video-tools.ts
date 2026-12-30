@@ -86,6 +86,22 @@ const savedSettings = z.object({ model: z.string().min(1), resolution: z.string(
   seconds: z.union([z.literal('script'), z.number().positive()]), saved_at: z.string() })
 
 /**
+ * Read the original conversation defaults, with no model selection or persistence.
+ * @param ctx - Scope that may contain the Bot settings provider.
+ * @param exec - Conversation whose existing defaults may be read.
+ * @returns Checked settings or null when unavailable.
+ */
+export async function savedVideoSettings(ctx: Context, exec: ToolRunContext): Promise<MuseVideoSettings | null> {
+  const service = ctx.get('museBotSettings') as MuseBotSettings | undefined, sessionId = exec.agent?.session.id
+  if (service === undefined || sessionId === undefined) return null
+  const parsed = savedSettings.safeParse(await service.get(sessionId, 'video'))
+  if (!parsed.success) return null
+  const { resolution, ratio, ...rest } = parsed.data
+  return { ...rest, ...(resolution === undefined ? {} : { resolution }), ...(ratio === undefined ? {} : { ratio }) }
+}
+
+
+/**
  * The video settings to save for a Bot, picked through `video_settings` set, a card or the Bot's details: the picked model with
  * the picked resolution, ratio and seconds. Omitted resolution and ratio stay where offered. A saved fixed length stays
  * unless explicitly replaced. An incompatible length prevents saving.
@@ -272,16 +288,6 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
     previous.abort()
   })
 
-  /** The Bot's saved video settings; unreadable saved values count as none. */
-  async function saved(exec: ToolRunContext): Promise<MuseVideoSettings | null> {
-    const service = ctx.get('museBotSettings') as MuseBotSettings | undefined, sessionId = exec.agent?.session.id
-    if (service === undefined || sessionId === undefined) return null
-    const parsed = savedSettings.safeParse(await service.get(sessionId, 'video'))
-    if (!parsed.success) return null
-    const { resolution, ratio, ...rest } = parsed.data
-    return { ...rest, ...(resolution === undefined ? {} : { resolution }), ...(ratio === undefined ? {} : { ratio }) }
-  }
-
   /**
    * The model and resolution a new batch is made on: the ones named in the call, else the Bot's saved ones. Without a model,
    * or with one the gateway cannot take now, the call stops with the models, their quality notes and prices; nothing is
@@ -409,7 +415,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
       try {
         if (args.action === 'get') {
           const listing = await batches.listing(exec.signal), closed = videoUnavailable(listing.models)
-          return generationResult({ state: 'ok', settings: await saved(exec), models: listing.models, ...resolutionRemark(listing), ...closed,
+          return generationResult({ state: 'ok', settings: await savedVideoSettings(ctx, exec), models: listing.models, ...resolutionRemark(listing), ...closed,
             ...(closed.video_unavailable === undefined ? {} : { guidance: NO_VIDEO_MODEL }) })
         }
         const service = ctx.get('museBotSettings') as MuseBotSettings | undefined, sessionId = exec.agent?.session.id
@@ -482,7 +488,7 @@ export function mountMuseVideoTools(ctx: Context, batches: MuseVideoBatches, opt
         if (args.batch_key !== undefined && !/^[A-Za-z0-9_-]{1,40}$/u.test(args.batch_key)) {
           throw new MuseGenerationError('invalid-input', 'batch_key 是 1–40 个字母、数字、- 或 _。')
         }
-        const defaults = await saved(exec)
+        const defaults = await savedVideoSettings(ctx, exec)
         const chosen = await chosenFor(exec, args, defaults)
         if ('stop' in chosen) return chosen.stop
         const params: MuseVideoBatchParams = { ...chosen, ratio: args.ratio ?? defaults?.ratio ?? null }

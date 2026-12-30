@@ -27,6 +27,7 @@ export async function apply(ctx) {
     projects: { '2708': { limit: '1.00', unit: 'CNY' } } }))
   const ledger = new JubianLedger({ root: ledgerRoot })
   let paidPuts = 0, finished = false, noticeQueued = false, replayedUnderGuard = false
+  let checkedNotice = false
   const queued = Promise.withResolvers()
   ctx.effect(() => {
     const originalFetch = globalThis.fetch
@@ -80,10 +81,19 @@ export async function apply(ctx) {
       assert.deepEqual((await ctx.sessionController.selectModel({ sessionId, ...selection, saveDefault: false })).selected, selection)
       assert.equal(options.model, originalChatModel)
     }
-    if (options.messages.some(message => message.role === 'user' && message.source.kind === 'jubian-generation-watch')) {
+    const notice = options.messages.find(message => message.role === 'user' && message.source.kind === 'jubian-generation-watch')
+    if (notice) {
       assert.equal(options.provider, selection.provider)
       assert.equal(options.model, selection.model)
       assert.equal(options.reasoningEffort, selection.reasoningEffort)
+      // The first turn reconciles while the notice is queued. Only the second turn consumes it.
+      const text = typeof notice.content === 'string' ? notice.content : notice.content.find(block => block.type === 'text')?.text
+      assert.match(text, /这条通知不授权提交或付费/u)
+      assert.match(text, /用户已叫停、要求暂停或禁止提交时，只核对和汇报/u)
+      assert.match(text, /只提交、仅核对或范围不明时，不下载、不剪辑、不渲染/u)
+      assert.match(text, /未核齐委托与应有分包，只汇报本批状态。不能认定本集已交付。/u)
+      assert.doesNotMatch(text, /宿主中断|jubian_media|drama_render/u)
+      checkedNotice = true
     }
     const prepared = options.messages.find(message => message.role === 'tool' && message.toolCallId === 'call_prepare_watch')
     const previewPath = prepared === undefined ? undefined
@@ -111,7 +121,7 @@ export async function apply(ctx) {
   })
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.callId === 'call_reconcile_watch') {
-      assert.equal(noticeQueued, true)
+      assert.equal(noticeQueued, true, 'The automatic notice must be queued before reconciliation')
       const identity = await ctx.generationWorkspaceAuthority.capture(exec.agent.session.id, exec.signal)
       assert.ok(identity)
       // The continuation holds this Agent's workspace lease; a second holder for the same Agent is refused by name.
@@ -124,6 +134,7 @@ export async function apply(ctx) {
   ctx.on('agent/turn-stopping', async ({ agent }) => {
     const events = agent.session.snapshotEvents()
     if (!events.some(event => event.type === 'user/message' && event.data.source.kind === 'jubian-generation-watch')) return
+    assert.equal(checkedNotice, true, 'The completion notice must reach the continuation model request')
     const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'call_reconcile_watch')
     assert.ok(result); assert.equal(result.data.message.isError, false, JSON.stringify(result.data.message.content))
     const readback = JSON.parse(result.data.message.content.find(block => block.type === 'text').text)

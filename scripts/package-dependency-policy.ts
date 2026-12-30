@@ -95,7 +95,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-jubian-api': [
     'AUTOMATIC_ERASE_MODEL', 'FAILED_STATUSES', 'GENERATION_FAILURE_CODES',
     'MANUSCRIPT_PRODUCER_TYPES', 'MANUSCRIPT_SCRIPT_FORMATS', 'MANUSCRIPT_TAG_CATEGORIES',
-    'MEDIA_LIMITS', 'MODEL_TASK_TYPES', 'SUCCESS_STATUSES', 'VIDEO_TASK_TYPES',
+    'MEDIA_ALLOWED_ORIGINS', 'MEDIA_LIMITS', 'MODEL_TASK_TYPES', 'SUCCESS_STATUSES', 'VIDEO_TASK_TYPES',
     'alignedReferenceSize', 'assertImageReferenceConsistency', 'audioMarkerName', 'buildBindableManuscriptsRequest', 'buildDocumentObjectKey',
     'buildImageRequest', 'buildManuscriptDetailRequest', 'buildManuscriptFileRequest', 'buildManuscriptProjectCheckRequest',
     'buildManuscriptStartProduceRequest', 'buildManuscriptTagOptionsRequest', 'buildManuscriptUploadRequest', 'buildNativeVideoPreview',
@@ -113,7 +113,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
     'readScriptList', 'readStoryboard', 'readStoryboardPage', 'readSubtaskPage', 'readSubtitleTaskId',
     'readTaskList', 'readTaskPage', 'readUpscaleTaskId', 'readVoiceSlot', 'referenceAudioUrls', 'referenceMaterialItem',
     'requestedImageStyle', 'resolveImageModel', 'resolveMaterialChannelIds', 'resolvePostProcessModel',
-    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'signTosObjectPut',
+    'resolveProjectImageStyle', 'resolveVideoModel', 'responseRecords', 'seedanceVideoVersion', 'signTosObjectPut',
     'stableJson', 'stableSha256', 'storyboardMaterials', 'subjectIdentitySignature', 'submissionSemantics',
     'taskIdOf', 'taskSemanticFields', 'taskStatusOf',
     'terminalOutcome', 'trustedSubjectId', 'validateAudioMaterial', 'validateImageRequestInput', 'validateNativeVideoPreview',
@@ -142,7 +142,7 @@ const PEER_REQUIRED_HOST_EXPORTS = {
   '@deepseek-ai/dsh-session-persistence': ['SessionPersistenceNotFoundError'],
   // Recovery recognizes the subprocess provider's missing-executable class with instanceof.
   '@deepseek-ai/dsh-subprocess': ['SubprocessExecutableNotFoundError'],
-  '@deepseek-ai/dsh-tools': ['defineTool'],
+  '@deepseek-ai/dsh-tools': ['defineTool', 'ToolArgsError', 'ToolContextUnavailableError'],
   '@deepseek-ai/dsh-tools/pipeline': ['TOOL_BODY_META_KEY'],
   // Listens on the caller's ctx for the Agent's inbox events, which only the Agent's own dsh-tools peer emits to.
   '@deepseek-ai/dsh-tools/user-message-release': ['releaseOnUserMessage'],

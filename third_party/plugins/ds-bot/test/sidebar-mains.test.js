@@ -163,6 +163,31 @@ test('one Main Bot is the single tile it was: avatar, name and label', () => {
   assert.match(scripts.type(scripts.props).props['aria-label'], /Pinned/)
 })
 
+test('the Muse startup spider lands on the Chief in both layouts, even after reordering', () => {
+  const bots = BOTS.map(bot => {
+    if (bot.id === 'chief') return { ...bot, avatar: { shape: 'muse-spider' }, color: 'aurora' }
+    if (bot.id === 'ops') return { ...bot, avatar: { shape: 'muse-spider' }, color: 'violet' }
+    return bot
+  })
+  const mains = ['scripts', 'ops', 'chief']
+  const roster = indexRoster({ ...team(mains), bots })
+  for (const pref of ['open', 'rail']) {
+    const rows = walk(sidebar(roster, pref), isBotRow)
+    const targets = rows.flatMap(row => walk(row.type(row.props), node => node.props?.['data-main-bot-tile'] === ''))
+    assert.deepEqual(targets.map(button => button.props['data-bot-id']), ['chief'], pref)
+  }
+})
+
+test('a custom image on the Chief is not a landing target', () => {
+  const bots = BOTS.map(bot => bot.id === 'chief'
+    ? { ...bot, avatar: { shape: 'muse-spider', image: 'data:image/png;base64,AA==' } }
+    : bot)
+  const roster = indexRoster({ ...team(['chief', 'scripts']), bots })
+  for (const row of openColumn(roster).tileRows) {
+    assert.equal(walk(row.type(row.props), node => node.props?.['data-main-bot-tile'] !== undefined).length, 0)
+  }
+})
+
 test('a team with no Main Bot yet draws no tile row', () => {
   const { tiles, listRows } = openColumn(team([]))
   assert.equal(tiles.length, 0)

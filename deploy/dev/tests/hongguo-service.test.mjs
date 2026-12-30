@@ -24,12 +24,23 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
   assert.equal(config.novels, null, 'the drama service carries no novels');
   assert.equal(config.storage.kind, 'local');
   assert.equal(config.gate.maxActive, 1);
-  assert.equal(config.jobs.dailyEpisodes, 20);
+  assert.equal(config.jobs.dailyEpisodes, 0);
+  assert.equal(config.gate.perMinute, 60);
+  assert.equal(config.gate.quietMs, 60000);
+  assert.equal(config.jobs.minFreeBytes, 25 * 1024 ** 3);
+  assert.equal(loadConfig({...env, MUSE_DL_DAILY_EPISODES: '20'}).jobs.dailyEpisodes, 20);
+  assert.equal(config.jobs.dramaNetwork, false);
+  assert.equal(config.engine.plugin.sourceMode, 'legacy');
+  assert.deepEqual(loadConfig({...env, MUSE_DL_HONGGUO_SOURCE: undefined}).engine.plugin,
+    {ffmpegExecutable: env.MUSE_DL_FFMPEG, ffprobeExecutable: env.MUSE_DL_FFPROBE});
+  assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_SOURCE: 'any'}), /MUSE_DL_HONGGUO_SOURCE/u);
+  assert.equal(loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'on'}).jobs.dramaNetwork, true);
+  assert.throws(() => loadConfig({...env, MUSE_DL_HONGGUO_NETWORK: 'typo'}), /MUSE_DL_HONGGUO_NETWORK/u);
   assert.equal(env.MUSE_DL_DATA_DIR, '/var/lib/muse-dev-hongguo');
   assert.equal(env.MUSE_DL_PUBLIC_BASE, 'http://127.0.0.1:' + env.MUSE_DL_FILES_PORT);
   assert.ok(template.includes('# MUSE_DL_PUBLIC_BASE=https://dev.muse.aigc-pipeline.cn/hongguo-files'));
-  assert.equal(env.MUSE_DL_ENGINE_DIR, '/opt/muse/dev/hongguo/runtime/muse-hongguo-download');
-  assert.equal(env.MUSE_DL_SUBPROCESS_MODULE, '/opt/muse/dev/hongguo/runtime/node_modules/@deepseek-ai/dsh-subprocess-local/lib/index.js');
+  assert.equal(env.MUSE_DL_ENGINE_DIR, '/opt/muse/dev/hongguo/runtime/openhongguo');
+  assert.equal(env.OHG_CONFIG_DIR, env.MUSE_DL_DATA_DIR + '/openhongguo');
   for (const name of ['HOME', 'XDG_CACHE_HOME']) assert.ok(env[name].startsWith(env.MUSE_DL_DATA_DIR), name + ' stays inside the private state directory');
   assert.ok(!/SECRET|TOKEN|PASSWORD|ACCESS_KEY|COOKIE/u.test(template), 'the sample names no credential setting');
 
@@ -50,6 +61,10 @@ test('the environment sample, the unit, the gateway drop-in and the reference ro
 
   assert.ok(route.includes('location ^~ /hongguo-files/f/ {'));
   assert.ok(route.includes('proxy_pass http://127.0.0.1:' + env.MUSE_DL_FILES_PORT + '/f/;'));
+  for (const check of ['if ($ssl_server_name != dev.muse.aigc-pipeline.cn)', 'if ($host != dev.muse.aigc-pipeline.cn)',
+    'if ($request_uri !~ "^/hongguo-files/f/[A-Za-z0-9_-]+[.][A-Za-z0-9_-]{43}$")', 'error_log /dev/null crit;',
+    'proxy_pass_request_headers off;', 'proxy_set_header Range $http_range;', 'proxy_next_upstream off;',
+    'add_header Referrer-Policy "no-referrer" always;']) assert.ok(route.includes(check), check);
   assert.ok(route.includes('access_log off;') && route.includes('proxy_cache off;') && route.includes('limit_except GET { deny all; }'));
 });
 

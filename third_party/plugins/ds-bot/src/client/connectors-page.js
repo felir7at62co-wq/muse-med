@@ -12,8 +12,7 @@ import { ChevronLeftIcon, ChevronRightIcon, CheckIcon, PlusIcon, SearchIcon } fr
 import { hostText, t } from './i18n.js'
 
 const CATEGORIES = [['dev', 'Developer'], ['docs', 'Docs & files'], ['work', 'Work'], ['design', 'Design'], ['data', 'Data'], ['commerce', 'Commerce'], ['search', 'Search']]
-// Muse: Jubian is a production channel, not an MCP server. Its tile opens the token form the
-// Jubian plugin registers as a DSH settings section, and the page lists it only where that plugin runs.
+// The built-in MCP has one editor, shared with Settings → Jubian.
 const JUBIAN_SECTION = 'jubian'
 const FEATURED = ['jubian', 'nexus', 'drama-shell', 'github', 'mail', 'notion', 'linear', 'figma', 'slack']
 // Muse: the gateway's connectors. Their tokens are saved on the web console and stay on the gateway; a tile only
@@ -39,19 +38,35 @@ function useJustConnected(state) {
   return fresh
 }
 
-// The Jubian tile: connected once the Host holds a token. The state is read again whenever
-// the page comes back from the token form.
+// The editor reads its own state. Discard replies from an earlier login or view.
 function useJubian(actions, dsh, view) {
   const present = (dsh?.sections ?? []).some(row => row.id === JUBIAN_SECTION)
-  const [configured, setConfigured] = useState(false)
+  const visible = present && (view === null || view === 'connected')
+  const [state, setState] = useState(null)
   useEffect(() => {
-    if (!present || !actions.jubianStatus) return undefined
-    let current = true
-    Promise.resolve(actions.jubianStatus()).then((status) => { if (current) setConfigured(status?.configured === true) }, () => {})
-    return () => { current = false }
-  }, [present, view])
+    if (!visible || !actions.jubianStatus) return undefined
+    let revision = 0
+    const read = async () => {
+      const current = ++revision
+      setState(null)
+      try {
+        const result = await actions.jubianStatus()
+        if (current === revision) setState(result)
+      } catch {
+        if (current === revision) setState('unavailable')
+      }
+    }
+    const stop = actions.watchJubianStatus?.(read)
+    void read()
+    return () => { revision++; stop?.() }
+  }, [actions, visible])
   if (!present) return null
-  return { id: 'jubian', name: t('Jubian'), category: 'work', about: t('Jubian projects, assets and generation tasks'), state: configured ? 'ready' : 'off', account: null }
+  const status = state === 'configured' ? t('API key saved') : state === 'missing' ? t('Needs an API key')
+    : state === 'signed-out' ? t('Sign in to Muse first') : state === null || state === 'verified' ? null : t('Unavailable')
+  return {
+    id: JUBIAN_SECTION, name: t('Jubian MCP'), category: 'work', about: t('Jubian projects, assets and generation tasks') + ' Jubian API Key',
+    state: state === 'verified' ? 'ready' : 'off', status, label: state === 'missing' ? t('Enter API key') : t('Settings'),
+  }
 }
 
 // The gateway connectors' tiles. The states are read again when the page comes back into view or the window
@@ -78,6 +93,7 @@ function AppIcon({ app, size = 36 }) {
 }
 
 function tileStatus(app) {
+  if (app.id === JUBIAN_SECTION) return app.status
   if (app.page !== undefined && app.state === 'error') return app.error
   if (app.state === 'ready') return app.account ?? null
   if (app.state === 'connecting') return app.pending ? t('Waiting for sign-in…') : t('Connecting…')
@@ -127,7 +143,7 @@ function AppTile({ app, actions, onOpen, showsSignIn, onSignIn }) {
         h('span', { className: 'bt-app-name' }, app.name, app.custom ? h('span', { className: 'bt-tag' }, t('Added')) : null),
         status ? h('span', { className: 'bt-app-status' }, status) : null)),
     signIn ? null : h('button', { type: 'button', className: ready ? 'bt-app-btn bt-app-btn-done' : 'bt-app-btn', disabled: busy, onClick: press },
-      ready ? h(CheckIcon) : null, label),
+      ready ? h(CheckIcon) : null, app.id === JUBIAN_SECTION && !ready ? app.label : label),
     signIn ? h(SignInPanel, { connector: app, actions, run }) : null)
 }
 
@@ -184,7 +200,7 @@ export function ConnectorsPage({ roster, actions, dsh }) {
   }
   const jubian = useJubian(actions, dsh, view)
   const gateway = useGatewayConnectors(actions, view)
-  const apps = [mailbox, ...(jubian ? [jubian] : []), ...gateway, ...(data.connectors ?? []).filter(c => c.id !== 'mail' && !Object.hasOwn(GATEWAY_NAMES, c.id))]
+  const apps = [mailbox, ...(jubian ? [jubian] : []), ...gateway, ...(data.connectors ?? []).filter(c => c.id !== 'mail' && c.id !== JUBIAN_SECTION && !Object.hasOwn(GATEWAY_NAMES, c.id))]
   const connected = apps.filter(app => app.state !== 'off' || app.pending)
   const marks = [...accounts.map(account => ({ id: `mail-${account.provider}`, name: account.address })), ...connected.filter(app => app.id !== 'mail')]
   const count = accounts.length + connected.filter(app => app.id !== 'mail').length

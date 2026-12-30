@@ -24,15 +24,17 @@ import type {} from '@deepseek-ai/dsh-api-remote-access/client'
 import type {} from '@deepseek-ai/dsh-tool-jubian/remote'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
 import type { RemoteResult, TypertRemoteContribution } from '@deepseek-ai/dsh-typert-protocol'
+import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
+import type { OfficialStatus } from '../types.ts'
+import type { OfficialKeyActions } from './OfficialKeySection.tsx'
 import { RecoveryDirectory, type RecoveryClient } from './recovery-directory.ts'
 import { RecoveryToast, type RecoveryInjected, type RecoveryToastInjected } from './VideoRecoverySection.tsx'
 import { JubianTokenSection } from './JubianTokenSection.tsx'
 import { registerEpisodeResources } from './episode-resources.ts'
-import type { JubianConsoleSave, JubianTokenInjected, JubianTokenOutcome, JubianTokenStatus } from './JubianTokenSection.tsx'
+import type { JubianTokenInjected } from './JubianTokenSection.tsx'
 import { en, zh, ja, es, fr, de, ru, pt, type JubianLocaleKey } from './locales.ts'
 
 export type {
-  JubianConsoleSave,
   JubianTokenInjected,
   JubianTokenOutcome,
   JubianTokenSectionProps,
@@ -60,12 +62,6 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-/** The muse-account Remote method the token page reads; declared here because this package does not depend on muse-account. */
-interface MuseAccountConsoleRemote {
-  /** muse-account's latest copy of the token to the company console. */
-  jubianConsoleSave(): Promise<RemoteResult<JubianConsoleSave>>
-}
-
 /** Dictionary namespace owned by this plugin. */
 export const NS = 'settings.jubian'
 
@@ -79,22 +75,45 @@ export const NS = 'settings.jubian'
  */
 export const inject = ['slots', 'locale', 'remote']
 
-/**
- * Map one Remote answer onto the outcome the component reads.
- * @param result - the generated Client namespace's result.
- * @returns the same facts, or the failure's code and message.
- */
-function outcomeOf(result: RemoteResult<JubianTokenStatus>): JubianTokenOutcome {
-  return result.ok
-    ? { ok: true, status: result.value }
-    : { ok: false, code: result.error.code, message: result.error.message }
+/** Official credentials have no diagnostic readback. Refusals and broken transports require a fresh status read. */
+async function officialOutcome(call: () => Promise<RemoteResult<OfficialStatus>>): Promise<OfficialStatus> {
+  let result: RemoteResult<OfficialStatus>
+  try { result = await call() }
+  catch (_transportError) { return { state: 'unavailable' } }
+  return result.ok ? result.value : { state: 'unavailable' }
 }
 
-/** Contribute credentials, recovery controls and shell feedback through Settings-owned facts. */
+/** Register the official key editor. Keep existing recovery providers and shell notices alive separately. */
 function registerSection(ctx: ClientContext, pollIntervalMs: number): void {
-  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'tool-jubian: token dictionaries')
+  ctx.effect(() => ctx.locale.register(NS, { zh, en, ja, es, fr, de, ru, pt }), 'tool-jubian: settings dictionaries')
 
   const t = ctx.locale.bind(NS)
+  const credentialSession = createSnapshotStore({ revision: 0, connected: false })
+  const official: OfficialKeyActions = {
+    officialStatus: () => officialOutcome(() => ctx.remote.jubianToken.officialStatus()),
+    officialSet: (value, owner) => officialOutcome(() => ctx.remote.jubianToken.officialSet(value, owner)),
+    officialCheck: owner => officialOutcome(() => ctx.remote.jubianToken.officialCheck(owner)),
+    officialUnset: owner => officialOutcome(() => ctx.remote.jubianToken.officialUnset(owner)),
+  }
+  if (typeof ctx.remote.$on === 'function') {
+    ctx.effect(() => ctx.remote.$on('muse-account/session-changed', () => {
+      credentialSession.update((state) => { state.revision++ })
+    }))
+  }
+  ctx.inject(['connection'], (scope) => {
+    const connection = scope.get('connection') as ConnectionHandle
+    const changed = (): void => {
+      credentialSession.update((state) => {
+        state.revision++
+        state.connected = connection.generation.getSnapshot() !== undefined
+      })
+    }
+    scope.effect(() => () => {
+      credentialSession.update((state) => { state.revision++; state.connected = false })
+    })
+    scope.effect(() => connection.generation.subscribe(changed))
+    changed()
+  })
   const recovery = new RecoveryDirectory()
   ctx.effect(() => () => { recovery.dispose() })
   ctx.inject(['remote.jubianEpisodeDelivery', 'connection', 'resources'], (scope) => {
@@ -163,29 +182,16 @@ function registerSection(ctx: ClientContext, pollIntervalMs: number): void {
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'jubian-recovery-toast', locale: NS, inject: toastFace,
   }, RecoveryToast))
-  // muse-account copies the token to the company console where it is mounted; the page reads how that copy went.
-  let museAccount: MuseAccountConsoleRemote | undefined
-  ctx.inject(['remote.museAccount'], (scope) => {
-    museAccount = scope.get('remote.museAccount') as MuseAccountConsoleRemote
-    scope.effect(() => () => { museAccount = undefined })
-  })
   const injected = (): JubianTokenInjected => ({
     ...recoveryFace,
-    hooks: { ...recoveryFace.hooks, episodeState: recovery.episodes.state },
+    ...official,
+    hooks: { ...recoveryFace.hooks, episodeState: recovery.episodes.state, credentialSession },
     setEpisodeText: (value) => { recovery.episodes.retireSelection(value) },
     checkEpisode: (input) => { recovery.episodes.check(input) },
     loadEpisodeHistory: (input) => { recovery.episodes.history(input) },
     selectEpisodeOriginal: (input, address) => { recovery.episodes.selectOriginal(input, address) },
     refreshEpisode: () => { recovery.episodes.refresh() },
     admitEpisode: resume => recovery.episodes.admit(resume),
-    describe: async (): Promise<JubianTokenOutcome> => outcomeOf(await ctx.remote.jubianToken.describe()),
-    set: async (value: string): Promise<JubianTokenOutcome> => outcomeOf(await ctx.remote.jubianToken.set(value)),
-    unset: async (): Promise<JubianTokenOutcome> => outcomeOf(await ctx.remote.jubianToken.unset()),
-    consoleSave: async (): Promise<JubianConsoleSave | undefined> => {
-      if (museAccount === undefined) return undefined
-      const result = await museAccount.jubianConsoleSave()
-      return result.ok ? result.value : undefined
-    },
   })
 
   ctx.inject(['sessions', 'remote.jubianVideoSelection'], (scope) => {

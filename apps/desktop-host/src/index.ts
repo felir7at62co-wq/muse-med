@@ -22,11 +22,13 @@ import { installDesktopUpdateTaskControl } from './update-tasks.ts'
 import { shutdownDesktopHost } from './shutdown.ts'
 import { installDesktopQuitInspection } from './quit-inspection.ts'
 import { installPlatformSessionPublisher } from './platform-session.ts'
+import { registerOfficialWorkspace } from './official-workspace.ts'
 import { installMuseConsoleSessionPublisher } from './muse-console-session.ts'
 import { attentionSoundForEvent } from './attention-sound.ts'
 import { installOperationDiagnostics } from './operation-diagnostics.ts'
 import { desktopDownloadEnvironment } from './download-runtime.ts'
 import { installDesktopDouyinBrowser } from './douyin-browser.ts'
+import { installDevelopmentDataDirectory, usesDevelopmentData } from './development-data.ts'
 import { DESKTOP_HOST_PROTOCOL_VERSION, DESKTOP_HOST_SHUTDOWN_GRACE_MS } from './host-protocol.ts'
 
 export { archiveDesktopUi, desktopProductPatches } from './muse-composition.ts'
@@ -194,6 +196,7 @@ async function main(): Promise<void> {
   process.once('disconnect', () => { void stop() })
   const { ctx } = await application
   await disableArchivedClients(ctx.loader)
+  if (usesDevelopmentData(process.env)) installDevelopmentDataDirectory(ctx)
   installDesktopDouyinBrowser(ctx)
   ctx.on('session/event', (session, event) => {
     const kind = attentionSoundForEvent(session.header, event)
@@ -227,6 +230,7 @@ async function main(): Promise<void> {
   installPlatformSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'platform-session', session })
   })
+  registerOfficialWorkspace(ctx)
   installMuseConsoleSessionPublisher(ctx, (session) => {
     if (process.connected) process.send?.({ type: 'muse-console-session', session })
   })

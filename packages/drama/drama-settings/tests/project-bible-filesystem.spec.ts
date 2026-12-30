@@ -147,3 +147,21 @@ it('uses fresh owner-only atomic replacements for both project outputs', async (
     write.mockRestore()
   }
 })
+
+it('cancels an official binding revoked after staging but before publishing the JSON', async () => {
+  const { ctx, home } = await fixture()
+  const file = join(home, 'project_config.json')
+  const bible = join(home, 'project-bible.md')
+  await writeFile(file, '{"title":"local"}')
+  await writeFile(bible, 'Original')
+  const files = await readdir(home)
+  const changes = { jubian_script_id: 123 }
+  const preview = await previewProjectBible(ctx.settings, home, changes, 'bind')
+  const guard = vi.fn().mockImplementationOnce(() => {}).mockImplementation(() => { throw new Error('Connection removed') })
+  await expect(updateProjectBible(ctx.settings, home, changes, 'bind', preview.expected_revision, preview.preview_fingerprint,
+    undefined, undefined, undefined, guard)).rejects.toThrow('Connection removed')
+  expect(guard).toHaveBeenCalledTimes(2)
+  expect(await readFile(file, 'utf8')).toBe('{"title":"local"}')
+  expect(await readFile(bible, 'utf8')).toBe('Original')
+  expect(await readdir(home)).toEqual(files)
+})

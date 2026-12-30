@@ -6,6 +6,34 @@
 import type { JubianClient, JubianLedger, JubianLedgerRecord, JubianLedgerTaskCharge } from '@deepseek-ai/dsh-jubian'
 import { FAILED_STATUSES, SUCCESS_STATUSES, readTaskPage, type VideoTask } from '@deepseek-ai/dsh-jubian-api'
 import { providerBilling, type WriteBudgetReceipt } from './write.ts'
+import { JubianError } from '@deepseek-ai/dsh-jubian'
+
+/**
+ * Stop background reads on an explicit authority or rate refusal.
+ * @param error - Provider error or local payer check failure.
+ * @returns True if the Host must wait for a person before the next read.
+ */
+export function stopDirectRead(error: unknown): boolean {
+  return error instanceof JubianError
+    && ['AUTHENTICATION_REQUIRED', 'PERMISSION_DENIED', 'RATE_LIMITED'].includes(error.code)
+}
+
+/**
+ * Verify that a background task still belongs to the original direct payment.
+ * @param ledger - Shared Host ledger.
+ * @param key - Frozen original order key.
+ * @param taskId - Task assigned to this key, when known.
+ * @returns Recorded intent after its account and original task have been checked.
+ */
+export async function directWatchRecord(ledger: JubianLedger, key: string, taskId?: number): Promise<JubianLedgerRecord> {
+  const record = await ledger.find(key)
+  if (!record || record.method !== 'storyboard_native_submit'
+    || taskId !== undefined && !record.task_ids?.includes(taskId)) {
+    throw new JubianError('PERMISSION_DENIED', '原单或任务归属未核实，暂停自动读取。')
+  }
+  await ledger.assertPayer(record)
+  return record
+}
 
 /** Provider task type of an image operation. */
 const IMAGE_TASK_TYPE = 2
@@ -27,7 +55,7 @@ export interface SettledCharge extends JubianLedgerTaskCharge {
  */
 export async function settleTaskRows(ledger: JubianLedger, rows: readonly VideoTask[]): Promise<SettledCharge[]> {
   const costs = rows.flatMap(row => row.real_cost !== null && FINISHED.includes((row.status ?? '').trim().toLowerCase())
-    ? [{ task_id: row.task_id, amount: row.real_cost }] : [])
+    ? [{ task_id: row.task_id, script_id: row.script_id, amount: row.real_cost }] : [])
   return (await ledger.recordTaskCharges(costs)).map(charge => ({ ...charge, unit: 'CNY' as const }))
 }
 
@@ -46,6 +74,7 @@ export async function settleLinkedTask(client: Pick<JubianClient, 'request'>, le
   signal?: AbortSignal): Promise<SettledCharge[]> {
   const owners = (await ledger.records()).filter(record => record.task_ids?.includes(taskId))
   if (owners.length !== 1 || owners[0]?.task_charges?.some(charge => charge.task_id === taskId)) return []
+  if (owners[0] && ledger.directPayer) await ledger.assertPayer(owners[0])
   let task: VideoTask
   try {
     task = readTaskPage((await client.request({ method: 'GET', path: `/admin/aigc/video/task/${taskId}`,

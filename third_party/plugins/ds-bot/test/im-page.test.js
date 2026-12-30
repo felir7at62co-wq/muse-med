@@ -177,7 +177,7 @@ test('a number of days set by the Muse tool gets its own button between the othe
   assert.deepEqual(idlePressed(page), [['Off', 'false'], ['7 days', 'false'], ['14 days', 'true'], ['30 days', 'false'], ['90 days', 'false']])
 })
 
-test('dsh-im accounts that no connection takes are listed with a Bot picker that links them', async t => {
+function renderList(t, props) {
   const dom = new JSDOM('<!doctype html><body><main></main></body>')
   dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} })
   const globals = { window: dom.window, document: dom.window.document, IS_REACT_ACT_ENVIRONMENT: true }
@@ -188,13 +188,6 @@ test('dsh-im accounts that no connection takes are listed with a Bot picker that
     ...globals, navigator: dom.window.navigator, module, exports: module.exports, require: requireWeb,
     setTimeout, clearTimeout, requestAnimationFrame: fn => setTimeout(fn, 0), cancelAnimationFrame: clearTimeout,
   })
-  const links = []
-  let opened = 0
-  const actions = { imLink: (body) => { links.push(structuredClone(body)); return Promise.resolve(true) } }
-  const roster = {
-    bots, rooms, im: { connections: [], platforms: ['feishu'] }, imStatus: {},
-    imAvailable: [{ botId: 'wx_one', channel: 'weixin', name: 'Studio WeChat', connected: true }, { botId: 'wecomapp_one', channel: 'wecom-app', name: 'HR app', connected: false }],
-  }
   const container = dom.window.document.querySelector('main')
   const root = createRoot(container)
   t.after(() => {
@@ -205,7 +198,66 @@ test('dsh-im accounts that no connection takes are listed with a Bot picker that
       else delete globalThis[key]
     }
   })
-  act(() => root.render(createElement(module.exports.ImPage, { roster, actions, openImPlugin: () => { opened += 1 } })))
+  const render = () => act(() => root.render(createElement(module.exports.ImPage, props)))
+  render()
+  return { container, dom, render }
+}
+
+test('an unsaved removal stays on the IM bot with its error and a usable remove button', async t => {
+  const conn = connection(chats)
+  const roster = { bots, rooms, im: { connections: [conn] } }
+  const calls = []
+  const actions = { imRemove: async id => {
+    calls.push(id)
+    throw new Error('Could not save. Try again.')
+  } }
+  const { container } = renderList(t, { roster, actions })
+  act(() => container.querySelector('.bt-im-bot').click())
+  const remove = () => container.querySelector('.bt-im-remove')
+  act(() => remove().click())
+  assert.deepEqual(calls, [])
+  await act(async () => remove().click())
+  assert.deepEqual(calls, [conn.id])
+  assert.equal(container.querySelector('[role=alert]').textContent, 'Could not save. Try again.')
+  assert.equal(remove().disabled, false)
+})
+
+test('pending cleanup offers one retry by connection id and stays visible until confirmed', async t => {
+  const id = 'im_12345678'
+  const calls = []
+  const first = Promise.withResolvers()
+  const roster = { bots, rooms, im: { connections: [], pendingRemovals: [{ id, platform: 'telegram' }] } }
+  const actions = { imRemove: (...args) => {
+    calls.push(args)
+    if (calls.length === 1) return first.promise
+    roster.im.pendingRemovals = []
+    return Promise.resolve(true)
+  } }
+  const { container, render } = renderList(t, { roster, actions })
+  const retry = () => container.querySelector('button[aria-describedby]')
+  assert.match(container.querySelector('[role=status]').textContent, /Telegram.*Local cleanup is pending/)
+  assert.equal(retry().textContent, 'Try again')
+  act(() => retry().click())
+  assert.ok(retry().disabled)
+  await act(async () => first.reject(new Error('IM bot removed. Retry local cleanup in Settings → IM.')))
+  assert.match(container.querySelector('[role=alert]').textContent, /Retry local cleanup/)
+  assert.equal(retry().disabled, false)
+  await act(async () => retry().click())
+  render()
+  assert.deepEqual(calls, [[id], [id]])
+  assert.equal(retry(), null)
+  assert.equal(container.querySelector('[role=alert]'), null)
+})
+
+test('dsh-im accounts that no connection takes are listed with a Bot picker that links them', async t => {
+  const links = []
+  let opened = 0
+  const actions = { imLink: (body) => { links.push(structuredClone(body)); return Promise.resolve(true) } }
+  const roster = {
+    bots, rooms, im: { connections: [], platforms: ['feishu'] }, imStatus: {},
+    imAvailable: [{ botId: 'wx_one', channel: 'weixin', name: 'Studio WeChat', connected: true }, { botId: 'wecomapp_one', channel: 'wecom-app', name: 'HR app', connected: false }],
+  }
+  const { container, dom } = renderList(t, { roster, actions, openImPlugin: () => { opened += 1 } })
   const rows = [...container.querySelectorAll('.bt-im-bot')]
   assert.deepEqual(rows.map(row => [row.querySelector('.bt-im-title').textContent, row.querySelector('.bt-im-status').textContent, row.getAttribute('data-state')]),
     [['Studio WeChat', 'WeChat', 'ready'], ['HR app', 'WeCom app', 'connecting']])

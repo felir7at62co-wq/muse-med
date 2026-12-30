@@ -14,6 +14,7 @@
  */
 import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises'
 import { isAbsolute, join, resolve } from 'node:path'
+import { JubianError } from './error.ts'
 import { withLedgerQueue } from './claim-queue.ts'
 /** Per-process suffix for record identities created in the same millisecond. */
 let recordCounter = 0
@@ -63,6 +64,8 @@ export interface JubianLedgerRecord {
   before_task_ids?: string[]
   /** Absolute frozen preview retained for original-key recovery; absent on older intents. */
   video_preview_path?: string
+  /** Direct payer and approval digests, absent on historical and gateway records. */
+  direct_payment?: { payer: string; approval: string }
   /** Accepted quote or operator estimate reserved before the request. */
   quoted_amount: string | null
   /** Currency unit of the accepted reservation, when one was available. */
@@ -102,6 +105,8 @@ export interface JubianLedgerTaskCharge {
 
 /** One finished task's actual charge offered to {@link JubianLedger.recordTaskCharges}. */
 export interface JubianTaskCost {
+  /** The task row's project. A direct charge requires this match. */
+  script_id?: number | null
   /** Provider task ID. */
   task_id: number
   /** The row's `real_cost`: a nonnegative CNY decimal string. */
@@ -160,6 +165,8 @@ export interface JubianLedgerBegin {
   beforeTaskIds?: string[]
   /** Absolute frozen preview retained for original-key recovery. */
   videoPreviewPath?: string
+  /** Direct operation identity and one approved scope, without login data. */
+  directPayment?: NonNullable<JubianLedgerRecord['direct_payment']>
   scriptId?: number
   quotedAmount?: string
   quoteUnit?: string
@@ -266,6 +273,8 @@ export interface JubianLedgerOptions {
    * Absent means `refuse`.
    */
   unbudgetedProjects?: () => UnbudgetedProjectPolicy
+  /** In direct mode, identify the live payer before recovering an existing order. */
+  directPayer?: () => Promise<string>
 }
 
 /** One folded record and the recovery events that affect future transitions. */
@@ -316,6 +325,17 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
   let refusalClearance: JubianLedgerRefusalClearance | undefined
   let refusalResumed = false
   for (const line of lines) {
+    const payment = line.direct_payment
+    if (line.phase === 'begin' || line.phase === 'resume') {
+      if (payment !== undefined && (!payment || typeof payment !== 'object'
+        || !('payer' in payment) || typeof payment.payer !== 'string' || !/^[a-f0-9]{64}$/u.test(payment.payer)
+        || !('approval' in payment) || typeof payment.approval !== 'string' || !/^[a-f0-9]{64}$/u.test(payment.approval))) {
+        throw new JubianError('CONTRACT_CHANGED', 'Invalid direct payment identity')
+      }
+      if (line.phase === 'resume' && ((payment as JubianLedgerRecord['direct_payment'])?.payer !== record?.direct_payment?.payer)) {
+        throw new JubianError('CONTRACT_CHANGED', 'Direct payment identity changed before resume')
+      }
+    }
     if (line.phase === 'begin') {
       const beforeTaskIds = line.before_task_ids
       const previewPath = line.video_preview_path
@@ -333,6 +353,7 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
         at: String(line.at), request_sha256: String(line.request_sha256),
         ...(beforeTaskIds === undefined ? {} : { before_task_ids: beforeTaskIds }),
         ...(previewPath === undefined ? {} : { video_preview_path: previewPath }),
+        ...(payment === undefined ? {} : { direct_payment: payment as NonNullable<JubianLedgerRecord['direct_payment']> }),
         quoted_amount: (line.quoted_amount as string | null) ?? null,
         quote_unit: (line.quote_unit as string | null) ?? null,
         quote_standard_id: (line.quote_standard_id as number | null) ?? null,
@@ -369,6 +390,7 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
       && line.quote_unit === record.quote_unit && line.quote_standard_id === record.quote_standard_id) {
       const { refusal: _cleared, ...resumedRecord } = record
       record = { ...resumedRecord,
+        ...(payment === undefined ? {} : { direct_payment: payment as NonNullable<JubianLedgerRecord['direct_payment']> }),
         quote_observed_at: typeof line.quote_observed_at === 'string' ? line.quote_observed_at : record.quote_observed_at,
         http_status: null, application_code: null, response_sha256: null, outcome: null }
       refusalResumed = true
@@ -389,6 +411,7 @@ function foldState(lines: Record<string, unknown>[]): FoldedLedgerRecord {
       && line.script_id === record.script_id && line.quoted_amount === record.quoted_amount
       && line.quote_unit === record.quote_unit && line.quote_standard_id === record.quote_standard_id) {
       record = { ...record,
+        ...(payment === undefined ? {} : { direct_payment: payment as NonNullable<JubianLedgerRecord['direct_payment']> }),
         quote_observed_at: typeof line.quote_observed_at === 'string' ? line.quote_observed_at : record.quote_observed_at,
         http_status: null, application_code: null, response_sha256: null, outcome: null }
       resumed = true
@@ -437,6 +460,7 @@ function sameResumeIntent(record: JubianLedgerRecord, input: JubianLedgerBegin):
     && input.method === record.method
     && input.requestSha256 === record.request_sha256
     && (input.scriptId ?? null) === record.script_id
+    && input.directPayment?.payer === record.direct_payment?.payer
     && (input.quotedAmount ?? null) === record.quoted_amount
     && (input.quoteUnit ?? null) === record.quote_unit
     && (input.quoteStandardId ?? null) === record.quote_standard_id
@@ -449,9 +473,25 @@ export class JubianLedger {
   /** Policy for projects without a saved budget; read at each paid claim and budget read. */
   readonly unbudgetedProjects: () => UnbudgetedProjectPolicy
 
+  /** Direct account lookup, absent on a gateway ledger. */
+  readonly directPayer: JubianLedgerOptions['directPayer']
+
   constructor(options: JubianLedgerOptions) {
+    this.directPayer = options.directPayer
     this.root = resolve(options.root)
     this.unbudgetedProjects = options.unbudgetedProjects ?? (() => 'refuse')
+  }
+
+  /**
+   * Do not reassign a direct order to a different login or infer ownership of an older unbound order.
+   * @param record - Original request.
+   * @param payer - Payer already checked for this operation, when available.
+   */
+  async assertPayer(record: JubianLedgerRecord, payer?: string): Promise<void> {
+    if (!this.directPayer && payer === undefined && !record.direct_payment) return
+    if (!record.direct_payment || record.direct_payment.payer !== (payer ?? await this.directPayer?.())) {
+      throw new JubianError('PERMISSION_DENIED', '原单付款身份未核对，保留原记录，请使用原账号核对。')
+    }
   }
 
   private fileFor(now: Date): string {
@@ -557,6 +597,7 @@ export class JubianLedger {
       script_id: input.scriptId ?? null, at: now.toISOString(), request_sha256: input.requestSha256,
       ...(input.beforeTaskIds === undefined ? {} : { before_task_ids: input.beforeTaskIds }),
       ...(input.videoPreviewPath === undefined ? {} : { video_preview_path: input.videoPreviewPath }),
+      ...(input.directPayment === undefined ? {} : { direct_payment: input.directPayment }),
       quoted_amount: input.quotedAmount ?? null, quote_unit: input.quoteUnit ?? null,
       quote_standard_id: input.quoteStandardId ?? null, quote_observed_at: input.quoteObservedAt ?? null,
       http_status: null, application_code: null, response_sha256: null, outcome: null }
@@ -625,6 +666,7 @@ export class JubianLedger {
       throw new Error('Jubian ledger: task costs need positive task IDs and nonnegative decimal amounts')
     }
     if (costs.length === 0) return []
+    const payer = await this.directPayer?.()
     return await withLedgerQueue(this.root, async () => {
       const owners = new Map<number, JubianLedgerRecord[]>()
       for (const record of await this.records()) {
@@ -635,7 +677,9 @@ export class JubianLedger {
       const lines: string[] = []
       for (const cost of costs) {
         const [owner, ...others] = owners.get(cost.task_id) ?? []
-        if (owner === undefined || others.length > 0 || written.some(charge => charge.task_id === cost.task_id)
+        if (owner === undefined || others.length > 0
+          || owner.direct_payment?.payer !== payer || (payer !== undefined && owner.script_id !== cost.script_id)
+          || written.some(charge => charge.task_id === cost.task_id)
           || owner.task_charges?.some(charge => charge.task_id === cost.task_id && charge.amount === cost.amount)) continue
         written.push({ idempotency_key: owner.idempotency_key, task_id: cost.task_id, amount: cost.amount,
           observed_at: observedAt })
@@ -799,11 +843,13 @@ export class JubianLedger {
         quoted_amount: record.quoted_amount, quote_unit: record.quote_unit,
         quote_standard_id: record.quote_standard_id,
         quote_observed_at: input.quoteObservedAt ?? record.quote_observed_at,
+        ...(input.directPayment ? { direct_payment: input.directPayment } : {}),
         ...proof, resumed_at: now.toISOString() }
       await mkdir(this.root, { recursive: true })
       await appendFile(this.fileFor(now), `${JSON.stringify(event)}\n`, 'utf8')
       const { refusal: _cleared, ...resumed } = record
       return { ...resumed, quote_observed_at: event.quote_observed_at,
+        ...(input.directPayment ? { direct_payment: input.directPayment } : {}),
         http_status: null, application_code: null, response_sha256: null, outcome: null }
     })
   }

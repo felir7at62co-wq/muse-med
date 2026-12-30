@@ -17,6 +17,8 @@ export interface KnowledgeSkillsConfig {
   readonly desktopMcp: boolean
   /** Same-layer priority; project, custom and personal filesystem skills normally precede this source. */
   readonly rank: number
+  /** Exact published methods that take desktop priority over same-layer local names. Empty preserves normal ranks. */
+  readonly preferredMethods: string[]
   /** Maximum console pages used by one complete directory or body read. */
   readonly maxPages: number
   /** Maximum complete instruction body; an over-limit body is never partially loaded. */
@@ -27,10 +29,11 @@ export interface KnowledgeSkillsConfig {
   readonly retryMs: number
 }
 
-/** Optional source settings; no skill names, task keywords, or method bodies are configured here. */
+/** Optional source settings. Only the desktop profile chooses which published methods to prefer. */
 export const KnowledgeSkillsConfig: Schema<Partial<KnowledgeSkillsConfig>, KnowledgeSkillsConfig> = Schema.object({
   desktopMcp: Schema.boolean().default(false),
   rank: Schema.number().step(1).min(501).max(599).default(550),
+  preferredMethods: Schema.array(Schema.string().max(200).pattern(/^[a-z0-9]+(?:-[a-z0-9]+)*$/u)).default([]),
   maxPages: Schema.number().step(1).min(1).max(100).default(20),
   maxChars: Schema.number().step(1).min(512).max(100_000).default(20_000),
   requestTimeoutMs: Schema.number().step(1).min(100).max(30_000).default(5000),
@@ -38,6 +41,8 @@ export const KnowledgeSkillsConfig: Schema<Partial<KnowledgeSkillsConfig>, Knowl
 })
 
 const provider = 'company-knowledge'
+// Lower ranks win within the Host layer. Explicitly scoped providers retain their own precedence.
+const preferredMethodRank = 0
 type KnowledgePageId = Branded<'MuseKnowledgePageId'>
 const pageId = z.string().min(1).transform(brandString<KnowledgePageId>)
 const identifier = z.string().min(1).max(200).refine(isSkillName)
@@ -95,7 +100,7 @@ function loadProblem(error: unknown): string {
 
 /**
  * Register company-approved knowledge pages as an optional, on-demand native skill source.
- * @param ctx - Global account scope; registering nearer an Agent would change existing personal-name precedence.
+ * @param ctx - Global account scope. Individual presets retain their scoped overrides.
  * @param client - The same authorized console client used by `muse_kb`.
  * @param config - Read bounds and priority resolved by the plugin schema.
  * @param desktop - Login-bound MCP and attachment resolver for the desktop account profile.
@@ -104,6 +109,7 @@ export function mountMuseKnowledgeSkills(
   ctx: Context, client: MuseConsoleClient, config: KnowledgeSkillsConfig, desktop?: DesktopKnowledge,
 ): void {
   if (scopeOf(ctx) !== undefined) throw new TypeError('knowledgeSkills requires the global account scope to preserve personal skills')
+  const preferred = new Set(desktop ? config.preferredMethods : [])
   let fingerprints = new WeakMap<Agent, string>()
   let generation = 0
   let unavailable = new WeakMap<Agent | MuseConsoleClient, number>()
@@ -165,12 +171,15 @@ export function mountMuseKnowledgeSkills(
         for (const item of found) counts.set(item.skill, (counts.get(item.skill) ?? 0) + 1)
         if ([...counts.values()].some(count => count > 1)) throw new MuseConsoleError('invalid-response')
         if (epoch !== generation || task !== taskOf(agent)) throw new MuseConsoleError('conflict')
-        const candidates: SkillCandidate[] = found.map((item) => {
+        // A same-name page from another source cannot stand in for a published method.
+        const published = found.filter(item => !reader.mcp || !preferred.has(item.skill) || item.source === 'company-methods')
+        const candidates: SkillCandidate[] = published.map((item) => {
           const edition = reader.mcp && item.source === 'company-methods' ? release : undefined
           if (reader.mcp && item.source === 'company-methods' && !edition) throw new MuseConsoleError('invalid-response')
           return {
             name: item.skill, description: `${edition ? '公司版本 ' + edition.slice(0, 12) + ' · ' : ''}${item.title}（公司知识页 ${item.sha256.slice(0, 12)}）：${item.summary}`,
-            source: 'company', provider, rank: config.rank, invocation: { modelInvocable: true, userInvocable: true },
+            source: 'company', provider, rank: edition && preferred.has(item.skill) ? preferredMethodRank : config.rank,
+            invocation: { modelInvocable: true, userInvocable: true },
             locator: { id: item.id, name: item.skill, sha256: item.sha256, source: item.source, mcp: reader.mcp, release: edition },
             metadata: { knowledge: { id: item.id, sha256: item.sha256, updated: item.updated, release: edition } },
           }
@@ -238,7 +247,7 @@ export function mountMuseKnowledgeSkills(
     const removeProblem = ctx.on('skills/load-problem', ({ scope, name, alternative }) => {
       const problem = problems.get(scope)
       if (alternative) {
-        if (alternative.provider === provider || !known.get(scope)?.names.has(name)) return
+        if (alternative.provider === provider || alternative.source === 'company' || !known.get(scope)?.names.has(name)) return
         return `[来源 ${alternative.source}，非公司版]`
       }
       return problem && (!problem.name || problem.name === name) ? problem.guidance : undefined
@@ -301,6 +310,8 @@ export function mountMuseKnowledgeSkills(
       const earlier = prepared.get(agent)
       const selection = selectionOf(agent)
       const names = new Set(selection?.names)
+      // A first offline step has no earlier directory from which to learn these collisions.
+      if (task && !callBotOf(ctx, agent.id)) for (const name of preferred) names.add(name)
       // Keep just the collision hints during cooldown, never a rejected directory or body.
       const prior = known.get(agent)
       if (task && prior?.epoch === epoch && prior.task === task && problems.has(agent)) {

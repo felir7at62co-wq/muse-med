@@ -87,6 +87,8 @@ import type PluginMarket from '@deepseek-ai/dsh-plugin-market'
 import * as PluginMarketTools from '@deepseek-ai/dsh-plugin-market/tools'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import * as ToolJubian from '@deepseek-ai/dsh-tool-jubian'
+import { registerOfficialTool } from '../packages/jubian/tool-jubian/src/official.ts'
+import { resolveVideoRecovery } from '../packages/jubian/tool-jubian/src/video-recovery-config.ts'
 import { JubianClient, JubianLedger } from '@deepseek-ai/dsh-jubian'
 import * as ToolAudioTranscribe from '@deepseek-ai/dsh-tool-audio-transcribe'
 import * as ToolDramaTosUpload from '@deepseek-ai/dsh-tool-drama-tos-upload'
@@ -1041,6 +1043,7 @@ const TOOL_PACKAGES: ToolPackage[] = [
       jubian_manuscript: 'packages/jubian/tool-jubian/src/index.ts',
       jubian_media: 'packages/jubian/tool-jubian/src/index.ts',
       jubian_model: 'packages/jubian/tool-jubian/src/index.ts',
+      jubian_official: 'packages/jubian/tool-jubian/src/official.ts',
       jubian_organize: 'packages/jubian/tool-jubian/src/index.ts',
       jubian_project: 'packages/jubian/tool-jubian/src/index.ts',
       jubian_snatch: 'packages/jubian/tool-jubian/src/index.ts',
@@ -1065,11 +1068,14 @@ const TOOL_PACKAGES: ToolPackage[] = [
         dshHome: home,
         watch: false,
       })
+      // The reference lists both mutually exclusive deployments. Desktop mounts only the official tool.
+      registerOfficialTool(ctx, resolveVideoRecovery({}, 30000))
       await ctx.plugin(ToolJubian, { ledgerRoot: join(home, 'ledger'), sessionVideoSelection: true,
         videoRecovery: { projectDir: home, ffmpegPath: process.execPath, keys: ['catalog-unrecorded-video-key'] } })
     },
     note:
-      'Every paid write (image_generate, image_generate_batch, generate, submit_video, submit_video_batch, erase_subtitle, upscale) requires a caller-supplied idempotency_key (one per batch item) and records each intent in the ledger before its request leaves; '
+      'Desktop uses only jubian_official for account-scoped reads, drafts, single-use previews, Host-confirmed changes, episode receipt checks and original video recovery. '
+      + 'The other tools require a separate direct deployment. Every paid write (image_generate, image_generate_batch, generate, submit_video, submit_video_batch, erase_subtitle, upscale) requires a caller-supplied idempotency_key (one per batch item) and records each intent in the ledger before its request leaves; '
       + 'image_generate_batch validates all local items before any request and runs the individually budgeted image writes at configured bounded concurrency; '
       + 'submit_video_batch verifies all previews and reserves the whole budget before bounded parallel storyboard submissions; '
       + 'erase_subtitle and upscale are asynchronous and return as soon as the provider accepts the task, so a caller re-reads `subtasks` instead of waiting on the call. '

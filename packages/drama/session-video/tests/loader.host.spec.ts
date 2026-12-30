@@ -2,14 +2,15 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { executeToolFixture } from '@deepseek-ai/dsh-tool-testkit'
-import { appendFileSync, copyFileSync, mkdtempSync, readFileSync, renameSync, rmSync, truncateSync, writeFileSync, mkdirSync } from 'node:fs'
+import { appendFileSync, copyFileSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync,
+  rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import { boot } from '@deepseek-ai/dsh-app-boot'
 import Sessions, { SessionId, SessionLogOffset } from '@deepseek-ai/dsh-session'
-import Tools, { type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import Tools, { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
+import { executeToolBatch, TOOL_BODY_META_KEY, ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import Projections from '@deepseek-ai/dsh-session-projection'
 import Query from '@deepseek-ai/dsh-session-query'
@@ -27,6 +28,7 @@ import SessionVideo, { type Config } from '../src/index.ts'
 import type { SessionVideoSourceId } from '../src/types.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { digest, sourceStateSchema } from '../src/sources.ts'
+import { officialReceipt, officialRequest } from './fixtures/official.ts'
 
 const roots: string[] = []
 const contexts: Context[] = []
@@ -90,6 +92,189 @@ async function localPlayback(overrides: Partial<Config> = {}) {
   if (!route || !source?.playbackUrl) throw Error('Expected a recorded local playback route')
   return { ...f, source, route, url: new URL(source.playbackUrl, 'http://localhost/') }
 }
+
+const exactSelection = { episodeId: 131, subTaskId: '170', resultId: '9'.repeat(40) }
+
+/** Only the provider result is synthetic. The tool pipeline creates the protected body and both native Session events. */
+async function recordedRecovery(exact = false) {
+  const f = await fixture()
+  const root = realpathSync(f.root)
+  const bytes = readFileSync(f.file)
+  const request = exact ? { ...officialRequest, params: { ...officialRequest.params, ...exactSelection } } : officialRequest
+  const receipt = { ...officialReceipt(bytes), ...(exact ? { ...exactSelection, episodeId: '131' } : {}) }
+  const folder = join(root, 'jubian-official'), path = join(root, receipt.path)
+  mkdirSync(folder)
+  writeFileSync(path, bytes)
+  const session = f.ctx.sessions.create(SessionId('historical-download'), { meta: { cwd: root } })
+  const name = 'jubian_official'
+  f.ctx.effect(() => f.ctx.tools.register(defineTool({
+    name, description: 'Synthetic recovery.', parameters: {
+      method: { type: 'string', required: true }, params: { type: 'object', additionalProperties: true },
+    },
+    output: { schema: { type: 'object', additionalProperties: true }, preserveBodyMeta: true,
+      presentationMeta: () => ({ officialVideo: receipt }), render: () => [{ type: 'text', text: 'Result shown separately.' }] },
+    async execute() { return receipt },
+  })))
+  let turn = 0
+  const logged = async (tool: string, args: Record<string, unknown>) => {
+    const step = { turn: ++turn, step: 1 }
+    const call = { type: 'tool-call' as const, id: ToolCallId('history-' + String(turn)), name: tool, arguments: JSON.stringify(args) }
+    session.append('turn/start', { turn })
+    session.append('step/start', step)
+    session.append('assistant/message', { ...step, stream: [], message: createAssistantMessage({
+      source: { provider: 'fixture', model: 'fixture' }, content: [call],
+    }) }, { surfaceOp: 'append' })
+    const batch = await executeToolBatch({ agent: { id: session.id, session } as never, signal: f.signal, log: step,
+      calls: [call] }, new ToolExecutionPipeline(f.ctx), () => 1)
+    session.append('step/end', step)
+    session.append('turn/end', { turn, reason: { kind: 'completed' } })
+    return batch.results[0]!.result
+  }
+  expect(await logged(name, request)).toMatchObject({ isError: false, meta: { [TOOL_BODY_META_KEY]: { officialVideo: receipt } } })
+  return { ...f, root, session, bytes, receipt, path, folder, logged }
+}
+
+it.each([false, true])('reopens historical official downloads from JSONL without an account or provider (exact=%s)', async (exact) => {
+  const f = await recordedRecovery(exact)
+  const { id } = f.session
+  const fetch = vi.fn(); vi.stubGlobal('fetch', fetch)
+  const initial = await f.ctx.sessionVideo.list(id, f.signal)
+  const source = initial.sources[0]
+  if (!source?.version || !source.playbackUrl) throw Error('Expected a verified local video')
+  expect(source).toMatchObject({ label: 'jubian-official-history-script-10-storyboard-51-task-17.mp4',
+    status: 'local', origin: 'generated', path: f.path, callId: 'history-1', remoteUrl: null })
+  expect(source.production).toBeUndefined()
+  expect(source.version).toContain('jubian-official-history:' + f.receipt.sha256)
+  expect(await f.logged('muse_video', { method: 'list' })).toMatchObject({ isError: false, value: JSON.stringify(initial) })
+  const fork = f.ctx.sessions.fork(f.session, undefined, SessionId('history-fork'))
+  expect((await f.ctx.sessionVideo.list(fork.id, f.signal)).sources).toEqual([])
+  const history = join(f.root, 'history')
+  await f.ctx.plugin(JsonlPersistence, { root: history, compression: 'none' })
+  const writer = await f.ctx.sessionPersistence.create(f.session.header, { inheritedEventCount: f.session.inheritedEventCount })
+  try { await writer.append(f.session.snapshotEvents()) } finally { await writer.close() }
+  await f.ctx.fiber.dispose()
+  const { ctx, routes } = await openFixture(f.root, {}, history, 'read-only')
+  const read = vi.spyOn(ctx.fs, 'readByteRange')
+  expect(ctx.sessions.get(id)).toBeUndefined()
+  expect(await ctx.sessionVideo.list(id, f.signal)).toEqual(initial)
+  expect(read).toHaveBeenCalledOnce()
+  const route = routes.get('/api/session-video')!
+  const url = new URL(source.playbackUrl, 'http://localhost/')
+  const response = await route.fetch(new Request(url, { headers: { range: 'bytes=0-15' } }))
+  expect(response.status).toBe(206)
+  expect(Buffer.from(await response.arrayBuffer())).toEqual(f.bytes.subarray(0, 16))
+  expect(read).toHaveBeenCalledTimes(2)
+  const changed = Buffer.from(f.bytes); changed.writeUInt8(255 - changed.readUInt8(0), 0)
+  writeFileSync(f.path, changed)
+  expect((await route.fetch(new Request(url))).status).toBe(409)
+  expect((await ctx.sessionVideo.list(id, f.signal)).sources[0]).toMatchObject({
+    status: 'unsupported', version: null, playbackUrl: null, remoteUrl: null, issue: 'Local video does not match the historical download',
+  })
+  expect((await ctx.sessionVideo.detect(id, source.id, source.version, f.signal)).state).toBe('failed')
+  unlinkSync(f.path)
+  expect((await ctx.sessionVideo.list(id, f.signal)).sources[0]).toMatchObject({ status: 'missing', playbackUrl: null })
+  expect(fetch).not.toHaveBeenCalled()
+})
+
+it.each([false, true])('replays missing, incompatible and mid-call checkpoints (exact=%s)', async (exact) => {
+  const f = await recordedRecovery(exact)
+  const { session, ctx } = f
+  const events = session.snapshotEvents()
+  const projection = ctx.sessionProjections
+  const current = projection.checkpoint(session).sessionVideoSources!
+  const restore = (checkpoint: Parameters<typeof projection.restore>[0], start = 0, end = events.length) =>
+    projection.restore(checkpoint, events.slice(start, end), SessionLogOffset(start),
+      session.header, session.inheritedEventCount).checkpoint
+  const cut = events.findIndex(event => event.type === 'tool/result')
+  const pending = restore({}, 0, cut)
+  expect(sourceStateSchema.parse(pending.sessionVideoSources?.val).officialCalls).toHaveLength(1)
+  expect(restore(pending, cut).sessionVideoSources).toEqual(current)
+  expect(restore({}).sessionVideoSources).toEqual(current)
+  expect(sourceStateSchema.parse(current.val).sources[0]?.official).toEqual(f.receipt)
+  for (const previous of [5, 6]) {
+    const old = { ...current, ver: Number.parseInt(digest(JSON.stringify([previous, 500, 4 * 1024 * 1024])).slice(0, 12), 16),
+      val: { sources: [], calls: [], issues: [], complete: true } }
+    expect(restore({ sessionVideoSources: old }).sessionVideoSources).toEqual(current)
+  }
+})
+
+it('rejects remapped, linked, unreadable, truncated and concurrently changed official files before playback', async () => {
+  const f = await recordedRecovery()
+  const current = async () => (await f.ctx.sessionVideo.list(f.session.id, f.signal)).sources[0]
+  const read = vi.spyOn(f.ctx.fs, 'readByteRange')
+  vi.spyOn(f.ctx.fs, 'processPathFromHostPath').mockReturnValueOnce(undefined)
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  unlinkSync(f.path)
+  linkSync(f.file, f.path)
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  unlinkSync(f.path)
+  writeFileSync(f.path, f.bytes.subarray(0, 20))
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  expect(read).not.toHaveBeenCalled()
+  writeFileSync(f.path, f.bytes)
+  read.mockRejectedValueOnce(new FsError('Read denied', 'FS_PERMISSION_DENIED'))
+  expect(await current()).toMatchObject({ version: null, playbackUrl: null, issue: 'Read denied' })
+  read.mockResolvedValueOnce(new Uint8Array(0))
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  read.mockImplementationOnce(async () => { appendFileSync(f.path, 'replacement'); return f.bytes })
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  writeFileSync(f.path, f.bytes)
+  const moved = join(f.root, 'moved')
+  read.mockImplementationOnce(async () => {
+    renameSync(f.folder, moved)
+    symlinkSync(moved, f.folder, 'junction')
+    return f.bytes
+  })
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  expect(await current()).toMatchObject({ status: 'unsupported', playbackUrl: null })
+  unlinkSync(f.folder)
+  renameSync(moved, f.folder)
+  expect(await current()).toMatchObject({ status: 'local', issue: null })
+})
+
+it('accepts explicit episode evidence only for the exact historical official source version and identifiers', async () => {
+  const f = await recordedRecovery()
+  const source = (await f.ctx.sessionVideo.list(f.session.id, f.signal)).sources[0]!
+  const evidence = join(f.root, 'episode.json')
+  const production = { scriptId: 10, storyboardId: 51, taskId: 17, episodeNumber: 2 }
+  writeFileSync(evidence, JSON.stringify(production))
+  const bind = async (value: typeof production & { subtaskId?: number }) => {
+    const args = { method: 'bind', source_id: source.id, source_version: source.version, production: value,
+      sha256: f.receipt.sha256.slice('sha256:'.length), evidence_paths: [evidence] }
+    return await f.logged('muse_video', args)
+  }
+  expectToolFailure(await bind({ ...production, taskId: 18 }), 'ToolArgsError', 'INVALID_ARGS', 'historical official')
+  expectToolFailure(await bind({ ...production, subtaskId: 170 }), 'ToolArgsError', 'INVALID_ARGS', 'historical official')
+  expect((await bind(production)).isError).toBe(false)
+  expect((await f.ctx.sessionVideo.list(f.session.id, f.signal)).sources[0]?.production).toEqual(production)
+  expect((await f.ctx.sessionVideo.detect(f.session.id, source.id, source.version!, f.signal)).state).toBe('ready')
+})
+
+it('binds only the verified official child and skips successful bodies paired with a different request', async () => {
+  const f = await recordedRecovery(true)
+  for (const extra of [{}, { ...exactSelection, resultId: '9'.repeat(39) + '8' },
+    { ...exactSelection, subTaskId: '171' }, { ...exactSelection, episodeId: 132 }]) {
+    const request = { ...officialRequest, params: { ...officialRequest.params, ...extra } }
+    expect((await f.logged('jubian_official', request)).isError).toBe(false)
+  }
+  const { sources } = await f.ctx.sessionVideo.list(f.session.id, f.signal)
+  expect(sources).toHaveLength(1)
+  const source = sources[0]!
+  expect(source.production).toBeUndefined()
+  const production = { scriptId: 10, storyboardId: 51, taskId: 17, episodeId: 131, subtaskId: 170, episodeNumber: 2 }
+  const evidence = join(f.root, 'episode.json')
+  writeFileSync(evidence, JSON.stringify(production))
+  const bind = (patch: object) => f.logged('muse_video', {
+    method: 'bind', source_id: source.id, source_version: source.version, production: { ...production, ...patch },
+    sha256: f.receipt.sha256.slice('sha256:'.length), evidence_paths: [evidence],
+  })
+  for (const patch of [{ episodeId: 132 }, { subtaskId: 171 }, { subTaskId: 171 }, { resultId: '42' }]) {
+    expectToolFailure(await bind(patch), 'ToolArgsError', 'INVALID_ARGS', 'historical official')
+  }
+  expect((await f.ctx.sessionVideo.list(f.session.id, f.signal)).sources[0]?.production).toBeUndefined()
+  expect((await bind({})).isError).toBe(false)
+  expect((await f.ctx.sessionVideo.list(f.session.id, f.signal)).sources[0]?.production).toEqual(production)
+})
 
 function expectToolFailure(result: ToolExecutionResult, name: string, code: string, message: string): void {
   expect(result).toMatchObject({ isError: true, error: { info: { name, code } } })

@@ -1,4 +1,6 @@
 import {createStudioUsageReader} from '../../integrations/localminidrama/cloud/studio-usage.mjs';
+import {departureEvent,eventKeys} from './feishu-departure-event.mjs';
+
 import {studioUsageRoute} from './studio-usage-http.mjs';
 import {createEmbedHttp,resolveEmbedConfig} from './embed-http.mjs';
 import {openKbAssetsHttp,resolveKbAssetsConfig} from './kb-assets-http.mjs';
@@ -18,7 +20,7 @@ import {renderAccountIdentity,renderAdminAccounts,renderAccountDetails,renderAcc
 import {resolveFeishuOnlyLogin,resolveKeepPasswordLogin,resolveSelfRegistration} from './auth-policy.mjs';
 import {resolveModelFallback} from './model-fallback.mjs';
 import {createAdministrators,resolveOwnerId} from './administrators.mjs';
-import {createFeishuOrgCoordinator} from './feishu-organization-coordinator.mjs';
+import {createFeishuOrgCoordinator,resolveFeishuDeparturePoll} from './feishu-organization-coordinator.mjs';
 import {createHash,randomBytes} from 'node:crypto';
 import {readFile,access,stat} from 'node:fs/promises';
 import {realpathSync} from 'node:fs';
@@ -202,10 +204,11 @@ export function resolveConsolePages(value){
 }
 /** Create the account gateway on a new or supplied HTTP carrier.
  * @param {object} options Account, session, service and deployment options.
+ * @param {Function} [options.departureKeys] Read webhook settings on delivery. Without a reader the departure endpoint is disabled.
  * @param {import('node:http').Server} [options.httpServer] Unhandled carrier, optionally already listening; the factory installs gateway handlers and owns their close cleanup.
  * @returns {import('node:http').Server} The supplied carrier or a new HTTP server.
  */
-export function createAccountServer({store,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,keepPasswordLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,embedHttp,kbAssetsHttp,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
+export function createAccountServer({store,departureKeys,connectors,runtime={},workspaceMode='cloud',desktopRelayOptions={},workbenchOptions={},desktopLoginOptions={},feishuLoginOptions={},workbenchClients,feishuOnlyLogin=false,keepPasswordLogin=false,selfRegistration=true,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog='selected',modelForward,embedHttp,kbAssetsHttp,modelUsage,usageLedger,sessionArchives,studioRuntime,studioUsage,productionFees,productionFeeReadRatePerMinute=120,nativeJubianAdmission,nativeJubianApprovals,nativeJubianMaxRequestBytes=262144,nativeJubianRequestRatePerMinute=120,archiveAdmissionOptions={},httpServer,modelKeyPoolPolicy=resolveModelKeyPoolPolicy(),modelKeyPool,feedback,adminAccess,adminHosts={},publicOrigin='https://muse.aigc-pipeline.cn',consolePages,modelAvailability,modelFallback,logoPath,kb,asr,asrStorage,asrRequestRatePerMinute=60,activityRequestRatePerMinute=120,desktopRefusedRatePerMinute=120,publicModelIds=PUBLIC_MODEL_IDS,publicModelRoles=new Map(),voiceSlots,webSearchOptions={},genRelay,credit,creditHttp,videoProjectsHttp,now=Date.now,sessionTtlMs=DEFAULT_SESSION_TTL_MS,sessionStore=createMemorySessionStore({now}),devOnlyAdmin=process.env.MUSE_DEV_ONLY_ADMIN==='true',environment=process.env.MUSE_ENVIRONMENT||(devOnlyAdmin?'development':'production'),maintenanceFile=process.env.MUSE_MAINTENANCE_FILE,cookieName=process.env.MUSE_COOKIE_NAME||'__Host-muse'}){
  if(httpServer&&(httpServer.listenerCount('request')!==0||httpServer.listenerCount('upgrade')!==0))throw Error('Account HTTP carrier must have no request or upgrade handlers');
  if(!Number.isSafeInteger(nativeJubianRequestRatePerMinute)||nativeJubianRequestRatePerMinute<1||nativeJubianRequestRatePerMinute>10000)throw Error('Invalid native Jubian metadata rate');
  if(!Number.isSafeInteger(productionFeeReadRatePerMinute)||productionFeeReadRatePerMinute<1||productionFeeReadRatePerMinute>10000)throw Error('Invalid production fee metadata rate');
@@ -384,6 +387,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
   if(retiredMarketPath(path)){
    req.resume();reply(res,404,JSON.stringify({error:'market-disabled'}),{'content-type':'application/json'});return;
   }
+  if(!mount&&path==='/auth/feishu/departure'){if(admissionStopped){reply(res,503);return;}await departureEvent(req,res,{config:feishuLoginOptions.config,store,keys:departureKeys,clock:now});return;}
   if(!mount&&path===DESKTOP_KNOWLEDGE_PATH){await desktopKnowledge.handle(req,res);return;}
   if(restricted(req)&&!trialPath(req,mount,path)){rejectTrial(res);return;}
   if(!mount&&await workbenchLogin(req,res,path))return;
@@ -791,7 +795,7 @@ export function createAccountServer({store,connectors,runtime={},workspaceMode='
    }
    return false;
   };
-  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
+  agentOAuth=createAgentOAuth({access,accounts:store,publicOrigin,scopes,scopeOffered,offerDownloads:library?.dramaStatus==='enabled',session:authorizingSession,originOK,rate,form,reply,page,escape,feishuEnabled:feishuLogin.enabled,now});
   novelControls=library?.novelControls??null;
   if(knowledge)desktopKnowledge.open(knowledge);
   genMcp=mcp;
@@ -910,7 +914,8 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  };
  const orgInterval=Number(process.env.MUSE_FEISHU_ORG_SYNC_INTERVAL_MS??900000);
  if(!Number.isSafeInteger(orgInterval)||orgInterval<60000||orgInterval>86400000)throw Error('Invalid Feishu organization sync interval');
- const feishuOrgSync=feishuConfig?.appType==='custom'?createFeishuOrgCoordinator({config:feishuConfig,store}):undefined;
+ const departurePoll=resolveFeishuDeparturePoll(process.env.MUSE_FEISHU_DEPARTURE_POLL);
+ const feishuOrgSync=feishuConfig?.appType==='custom'?createFeishuOrgCoordinator({config:feishuConfig,store,departurePoll}):undefined;
  // Money ledger (owner 12-01): every paid call is held, charged and limited per person. An empty MUSE_CREDIT_DB turns it off;
  // the mode file (off|record|enforce) switches it without a restart, and a missing mode file means off.
  let credit,creditHttp,creditStore,supplierOptions=null;
@@ -1074,7 +1079,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(realpathSync(process.argv[1]
  }
  const consolePages=resolveConsolePages(process.env.MUSE_CONSOLE_PAGES);
  if(consolePages)console.error('[muse-accounts] /admin and administrators\' /feedback pages go to '+consolePages);
- const accountServer=createAccountServer({store,connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,keepPasswordLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
+ const accountServer=createAccountServer({store,departureKeys:()=>eventKeys(process.env.MUSE_FEISHU_DEPARTURE_CONFIG),connectors,runtime,workspaceMode,embedHttp,kbAssetsHttp,desktopRelayOptions,workbenchOptions:{cloudDeviceId:process.env.MUSE_CLOUD_BOT_DEVICE_ID},feishuLoginOptions:{config:feishuConfig},workbenchClients,feishuOnlyLogin,keepPasswordLogin,selfRegistration,feishuOrgSync,modelConfig,globalModels,flashRouting,modelCatalog,publicModelIds,publicModelRoles,modelUsage,usageLedger,genRelay,sessionArchives,studioRuntime,studioUsage,productionFees,nativeJubianAdmission,nativeJubianApprovals:productionFees,nativeJubianMaxRequestBytes:process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES===undefined?262144:Number(process.env.MUSE_NATIVE_JUBIAN_REQUEST_BYTES),nativeJubianRequestRatePerMinute:process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_NATIVE_JUBIAN_RATE_PER_MINUTE),productionFeeReadRatePerMinute:process.env.MUSE_FEE_READ_RATE_PER_MINUTE===undefined?120:Number(process.env.MUSE_FEE_READ_RATE_PER_MINUTE),archiveAdmissionOptions,modelKeyPoolPolicy,modelKeyPool,feedback,adminAccess,adminHosts,consolePages,modelAvailability:createModelAvailability(),modelFallback,kb,asr,asrStorage,asrRequestRatePerMinute,activityRequestRatePerMinute,desktopRefusedRatePerMinute,voiceSlots,credit,creditHttp,videoProjectsHttp,sessionStore,sessionTtlMs,publicOrigin:process.env.MUSE_PUBLIC_ORIGIN,logoPath:process.env.MUSE_LOGO_PATH});
  // The MCP door and the sign-in agents reach it by open only with MUSE_MCP_DOOR=on. A connection store
  // that does not open leaves the gateway running with `/api/muse/mcp` answering 503.
  if(!['on','off',undefined].includes(process.env.MUSE_MCP_DOOR))throw Error('Invalid MUSE_MCP_DOOR; use on or off');

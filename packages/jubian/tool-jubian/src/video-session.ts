@@ -59,7 +59,8 @@ export function videoOptions(data: unknown): VideoModelOption[] {
 export function videoSelectionContext(selection: SessionVideoSelection | null): string {
   if (selection === null) return '本会话尚未选择视频生成模型。生成前使用 jubian_video_model 询问用户选择模型和分辨率；读取项目不得代替用户选择。'
   return `本会话的视频生成设置：${selection.modelName}；分辨率 ${selection.resolution}；通道 ${selection.platformId}；modelId=${selection.modelId}；standardId=${selection.standardId}。`
-    + (selection.maxDurationSeconds === null ? '本模型时长上限未知，不套用 Seedance 上限。' : `单次生成时长上限 ${selection.maxDurationSeconds} 秒；上限不代表推荐包长。`)
+    + (selection.maxDurationSeconds === null ? '本模型时长上限未知，不套用 Seedance 上限。'
+      : `单次生成时长上限 ${selection.maxDurationSeconds} 秒。同一段连续表演优先合在一包，尽量接近上限，不凑时长，不截断台词。`)
     + '后续生成以此会话选择为准；读取剧变项目不改变此选择，也不修改项目默认值。仅同步本次要生成的视频卡并回读，保留提示词与素材。'
     + '若原视频包超过新上限，使用 jubian_video_model 的 duration_conflict 询问用户保留模型重新拆包，或选择可容纳原包的模型；同批合并询问，不截断对白。已提交任务保持原配置。'
 }

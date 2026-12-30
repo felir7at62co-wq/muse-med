@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write docs/upgrade-guide/v0.2.2-rc.2/huanchang-video-default/guide.md
 /:
-  en: 43eb8484596e80ca
-  zh: cdf444e96421ff63
+  en: ced16842316eb4ba
+  zh: 9b13fc6123b306e7
 /jubian-becomes-an-optional-production-channel:
   en: 4cb36ce18e0dab12
   zh: 0076f52e521d2a5c
 /jubian-becomes-an-optional-production-channel/change:
-  en: 2e3d07199a6da7d3
-  zh: c184e9589638ea66
+  en: ee22497e00b586e5
+  zh: c3d3e88d6fc99767
 /jubian-becomes-an-optional-production-channel/migration:
-  en: 6d317472d9d6b2e3
-  zh: 331c90272f27a667
+  en: 9d54bdaa866de74e
+  zh: 57112d48518d1577

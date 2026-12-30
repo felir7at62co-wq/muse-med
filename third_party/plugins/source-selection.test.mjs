@@ -6,11 +6,12 @@ import { CLOUD_BOT_SOURCES, selectCommunitySources } from './source-selection.mj
 
 const pins = JSON.parse(readFileSync(new URL('./sources.json', import.meta.url), 'utf8'))
 const owned = JSON.parse(readFileSync(new URL('./owned-downloads.json', import.meta.url), 'utf8'))
-const desktop = [
+const shared = [
   'dshmarket', 'dsh-plugin-subscriptions', 'dsh-bridge', 'dsh-ffmpeg',
   'dsh-skill-mcp-panel', 'muse-hongguo-search', 'dsh-im',
 ]
-const cloudExtras = ['deep-view', 'dsh-visualize', 'ds-bot']
+const desktop = [...shared, 'ds-bot', 'deep-view']
+const cloudTail = ['deep-view', 'dsh-visualize', 'ds-bot']
 
 test('default and explicit Desktop builds select only the active community sources in inventory order', () => {
   assert.deepEqual(selectCommunitySources(pins), desktop)
@@ -20,31 +21,31 @@ test('default and explicit Desktop builds select only the active community sourc
   assert.equal(owned['muse-skill-evolution'].version, '0.1.0')
 })
 
-test('Cloud Bot adds only the two card providers and the Bot, in that order', () => {
-  assert.deepEqual(CLOUD_BOT_SOURCES, cloudExtras)
-  assert.deepEqual(selectCommunitySources(pins, undefined, 'cloud-bot'), [...desktop, ...cloudExtras])
+test('Cloud Bot keeps its ordered providers and a single Bot even when Desktop includes Bot', () => {
+  assert.deepEqual(CLOUD_BOT_SOURCES, cloudTail)
+  assert.deepEqual(selectCommunitySources(pins, undefined, 'cloud-bot'), [...shared, ...cloudTail])
   assert.deepEqual(selectCommunitySources(pins), desktop)
 })
 
 test('Cloud Bot appends each source once, after any owned tools in a combined profile', () => {
   const combined = { ...pins, ...owned, 'ds-bot': { desktop: true } }
   assert.deepEqual(selectCommunitySources(combined, undefined, 'cloud-bot'), [
-    ...desktop, ...Object.keys(owned), ...cloudExtras,
+    ...shared, ...Object.keys(owned), ...cloudTail,
   ])
 })
 
-for (const name of cloudExtras) {
-  test(`Cloud Bot requires its own pin for ${name} while Desktop builds can omit it`, () => {
+for (const name of cloudTail) {
+  test(`Cloud Bot requires a pin for ${name} and --only builds it independently`, () => {
     const partial = { ...pins }
     delete partial[name]
     assert.throws(() => selectCommunitySources(partial, undefined, 'cloud-bot'), {
       message: `community plugins: cloud-bot requires source ${name}`,
     })
-    assert.deepEqual(selectCommunitySources(partial), desktop)
+    assert.deepEqual(selectCommunitySources(pins, name), [name])
   })
 }
 
-for (const name of [...cloudExtras, 'dsh-feishu', 'dsh-codex-subscription']) {
+for (const name of ['dsh-visualize', 'dsh-feishu', 'dsh-codex-subscription']) {
   test(`retains ${name} for --only without adding it to Desktop builds`, () => {
     assert.equal(pins[name].desktop, false)
     assert.deepEqual(selectCommunitySources(pins, name), [name])

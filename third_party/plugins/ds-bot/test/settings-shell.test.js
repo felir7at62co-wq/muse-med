@@ -34,6 +34,7 @@ const load = (text, globals = {}, renderer = react) => {
 }
 const shell = load(await bundle("export * from './src/client/settings-shell.js'"))
 const { SettingsDialog } = load(await bundle("export { SettingsDialog } from './src/client/settings.js'"))
+const { searchHits } = load(await bundle("export { searchHits } from './src/client/settings-palette.js'"))
 const usagePage = await bundle("export { SpendLimit, UsagePage } from './src/client/usage-page.js'")
 const { SpendLimit } = load(usagePage)
 
@@ -147,15 +148,37 @@ function settingsInstall({ dsh = false, ready = true } = {}) {
   }
   const dshTrigger = () => null
   const dshSeat = () => null
+  const commands = new Map()
+  const calls = []
+  const ui = shell.snapshotStore({ settings: null })
+  const actions = {
+    openSettings: page => { calls.push(page); ui.set({ settings: { page } }) },
+    closeSettings: () => { calls.push('close'); ui.set({ settings: null }) },
+  }
+  const shortcuts = {
+    register(command) {
+      if (commands.has(command.id)) throw new Error('duplicate shortcut')
+      commands.set(command.id, command)
+      return () => { commands.delete(command.id) }
+    },
+  }
   if (dsh) {
     slots.register({ name: 'sidebar.settings', children: shell.SETTINGS_CHILDREN }, dshSeat)
     slots.register({ name: 'settings.trigger' }, dshTrigger)
+    shortcuts.register({ id: 'settings.open', resolve: () => ({ status: 'handled', run: () => calls.push('native') }) })
   }
-  const ctx = { slots, get: () => undefined, inject: () => ({ dispose() {} }), effect: (fn) => { const off = fn(); return { dispose: off } } }
+  const ctx = {
+    slots, get: () => undefined, effect: fn => ({ dispose: fn() }),
+    inject: ([service], mount) => {
+      const offs = []
+      if (service === 'shortcuts') mount({ shortcuts, effect: fn => offs.push(fn()) })
+      return { dispose: () => { for (const off of offs) off() } }
+    },
+  }
   const install = () => shell.installSettingsShell(ctx, {
-    face: () => ({}), actions: {}, ui: { getSnapshot: () => ({}) }, held: { set: value => held.push(value) },
+    face: () => ({}), actions, ui, held: { set: value => held.push(value) },
   })
-  return { entries, declared, held, dshTrigger, dshSeat, install, declare }
+  return { entries, declared, held, dshTrigger, dshSeat, install, declare, commands, calls }
 }
 
 test('an enabled DSH settings shell keeps its trigger and DS Bot installs without a collision (#1245)', () => {
@@ -164,7 +187,11 @@ test('an enabled DSH settings shell keeps its trigger and DS Bot installs withou
   assert.equal(rig.entries.get('settings.trigger:'), rig.dshTrigger)
   assert.equal(rig.entries.get('sidebar.settings:'), rig.dshSeat)
   assert.ok(!rig.held.includes(true))
+  assert.equal(rig.commands.size, 1)
+  rig.commands.get('settings.open').resolve({ modal: null }).run()
+  assert.deepEqual(rig.calls, ['native'])
   installed.dispose()
+  assert.equal(rig.commands.size, 1)
   assert.equal(rig.entries.get('sidebar.settings:'), rig.dshSeat)
   assert.equal(rig.entries.get('settings.trigger:'), rig.dshTrigger)
   for (const name of Object.keys(shell.SETTINGS_CHILDREN)) assert.ok(rig.declared.has(name))
@@ -176,7 +203,15 @@ test('DS Bot owns its default settings trigger only for its settings seat lifeti
     const installed = rig.install()
     assert.ok(rig.entries.has('sidebar.settings:'))
     assert.ok(rig.entries.has('settings.trigger:'))
+    assert.equal(rig.commands.size, 1)
+    const command = rig.commands.get('settings.open')
+    command.resolve({ modal: null }).run()
+    assert.deepEqual(rig.calls, ['overview'])
+    assert.equal(command.resolve({ modal: 'confirm' }).status, 'blocked')
+    command.resolve({ modal: 'settings' }).run()
+    assert.deepEqual(rig.calls.splice(0), ['overview', 'close'])
     installed.dispose()
+    assert.equal(rig.commands.size, 0)
     assert.equal(rig.entries.size, 0)
     assert.ok(!rig.declared.has('settings.trigger'))
   }
@@ -185,11 +220,14 @@ test('DS Bot owns its default settings trigger only for its settings seat lifeti
 test('the settings trigger waits for the seat and a disposed pending install stays inactive', () => {
   const rig = settingsInstall({ ready: false })
   const first = rig.install()
+  assert.equal(rig.commands.size, 0)
   first.dispose()
   rig.declare('sidebar.settings', {})
+  assert.equal(rig.commands.size, 0)
   assert.equal(rig.entries.size, 0)
   const second = rig.install()
   assert.ok(rig.entries.has('settings.trigger:'))
+  assert.equal(rig.commands.size, 1)
   second.dispose()
   assert.equal(rig.entries.size, 0)
 })
@@ -217,6 +255,7 @@ test('the coordinator runs first-run steps on a blank main view, and a requested
 
 test('a step\'s openSection lands on DS Bot\'s page for that section', () => {
   assert.deepEqual([...shell.settingsPlace('models')], ['models'])
+  assert.deepEqual([...shell.settingsPlace('muse-account')], ['account'])
   assert.deepEqual([...shell.settingsPlace('general')], ['general'])
   assert.deepEqual([...shell.settingsPlace('plugins')], ['dsh', 'plugins'])
 })
@@ -436,6 +475,22 @@ test('a DSH page opens in the dialog and draws that section', () => {
   assert.equal(textOf(walk(page.tree, node => node.type === 'h2')[0]), 'Archived sessions')
 })
 
+test('the official Jubian section is a direct destination in Bot settings and search', () => {
+  const sections = [{ id: 'jubian', order: 13, label: '剧变' }]
+  const nav = dialog({ sections })
+  const buttons = walk(nav.tree, node => node.type === 'button' && textOf(node) === '剧变')
+  assert.equal(buttons.length, 1)
+  buttons[0].props.onClick()
+  assert.deepEqual(nav.calls, [['dsh', 'jubian']])
+  const page = dialog({ page: 'dsh', id: 'jubian', sections })
+  assert.equal(page.drawn.filter(([name, only]) => name === 'settings.section' && only === 'jubian').length, 1)
+  for (const query of ['剧变', '剧变 API Key', 'Jubian MCP', '剧变密钥']) {
+    const result = searchHits(query, { roster, extra: sections }).find(hit => hit.dshId === 'jubian')
+    assert.equal(result?.page, 'dsh')
+  }
+  assert.equal(searchHits('Jubian', { roster }).length, 0)
+})
+
 const feishuSection = { id: 'xmanrui-dsh-im', order: 21, label: 'IM bots' }
 const mappedConnection = { id: 'im_a12bc345', platform: 'feishu', dshImBotId: 'legacy_feishu' }
 
@@ -475,6 +530,32 @@ test('DSH\'s Models page is Models → Advanced settings, with a way back', () =
   const providersOf = tree => walk(tree, node => typeof node.type === 'function' && node.type.name === 'ProvidersPage')[0]
   assert.equal(typeof providersOf(dialog({ page: 'models' }).tree).props.advanced, 'function')
   assert.equal(providersOf(dialog({ page: 'models', sections: [] }).tree).props.advanced, null)
+})
+
+test('the host model editor stays reachable without a provider reply or a Bot provider API', () => {
+  const pending = dialog({ page: 'models' })
+  const [providers] = walk(pending.tree, node => node.type?.name === 'ProvidersPage')
+  const [more] = walk(providers.type(providers.props), node => node.type === 'button' && textOf(node) === 'Advanced settings')
+  more.props.onClick()
+  assert.deepEqual(pending.calls, [['models', 'advanced']])
+  const native = dialog({ page: 'models', actions: { providers: undefined } })
+  assert.ok(native.drawn.some(([name, only]) => name === 'settings.section' && only === 'models'))
+})
+
+test('account navigation reaches the installed Muse section on the rail and the narrow settings list', () => {
+  const sections = [{ id: 'muse-account', label: 'Muse' }]
+  const home = dialog({ sections, page: 'overview' })
+  assert.equal(navLabels(home.tree).filter(label => label === 'Account').length, 1)
+  const [overview] = walk(home.tree, node => node.type?.name === 'OverviewPage')
+  const links = overview.props.homeGroups.flatMap(group => group.items).filter(link => link.page === 'account')
+  assert.equal(links.length, 1)
+  overview.props.onHomeOpen(links[0])
+  assert.deepEqual(home.calls, [['account']])
+  const account = dialog({ sections, page: 'account' })
+  const [page] = walk(account.tree, node => node.type?.name === 'AccountPage')
+  page.type(page.props)
+  assert.equal(account.drawn.filter(([name, only]) => name === 'settings.section' && only === 'muse-account').length, 1)
+  assert.ok(!navLabels(dialog({ sections: [], page: 'overview' }).tree).includes('Account'))
 })
 
 test('DSH\'s General rows join Appearance (look), General Basics (language), and Advanced (rest)', () => {
@@ -558,7 +639,7 @@ const mounted = async () => {
     wide: true, renderSlot: () => null, actions: { closeSettings() {}, openSettings() {} },
     useUi: pick({ settings: null }), useRoster: pick(roster), useUpdate: pick({}), useSessions: pick({}),
     useSections: pick([]), useGeneralItems: pick([]), useOnboardingSteps: pick([]), useOnboardingRequest: pick(undefined),
-    useConnectionState: pick('connected'), useDesktopUpdate: pick({}), useSettingsShortcut: pick(undefined),
+    useConnectionState: pick('connected'), useDesktopUpdate: pick({}), useSettingsShortcut: pick(undefined), useSkillPanelLabel: pick(null),
     reconnect() {}, openDesktopUpdate() {}, openOnboarding() {}, finishOnboarding() {}, holdSeat,
   })
   // Each render returns the cleanups of the layout effects it ran, like one mount.
@@ -609,6 +690,188 @@ test('the installer hands SettingsShell the hold through the seat\'s face', () =
   installed.dispose()
 })
 
+test('a live host Skills/MCP panel and the native account launcher remain reachable under the Bot shell', async () => {
+  const withBody = load(await bundle("export * from './src/client/settings-shell.js'"), { document: { body: {} } })
+  const slots = fakeSlots()
+  const entries = new Map()
+  const subscriptions = new Map()
+  slots.entriesOfSlot = name => entries.get(name) ?? []
+  slots.subscribe = (name, fn) => { subscriptions.set(name, fn); return () => subscriptions.delete(name) }
+  const ctx = { slots, get: () => undefined, inject: () => ({ dispose() {} }), effect: fn => fn() }
+  const calls = []
+  const actions = {
+    openSettings: (...target) => calls.push(target),
+    selectPanel: id => calls.push(id), closeSettings: () => calls.push('close'),
+  }
+  const ui = shell.snapshotStore({ settings: { page: 'capabilities', id: null } })
+  const installed = withBody.installSettingsShell(ctx, { face: () => ({ actions, hooks: {} }), actions, ui })
+  const face = slots.registered.find(row => row.options.name === 'sidebar.settings').options.inject()
+  const source = face.hooks.skillPanelLabel
+  const updates = []
+  const off = source.subscribe(() => updates.push(source.getSnapshot()))
+  const pick = value => fn => fn(value)
+  let launcher
+  const button = () => {
+    const tree = withBody.SettingsShell({
+      ...face, wide: true, useUi: pick(ui.getSnapshot()), useRoster: pick(roster), useUpdate: pick({}), useSessions: pick({}),
+      useSections: pick([]), useGeneralItems: pick([]), useOnboardingSteps: pick([]), useOnboardingRequest: pick(undefined),
+      useConnectionState: pick('connected'), useDesktopUpdate: pick({}), useSettingsShortcut: pick(undefined),
+      useSkillPanelLabel: pick(source.getSnapshot()),
+      renderSlot: (name, props) => { if (name === 'settings.launcher') launcher = props; return null },
+    })
+    const [settings] = walk(tree, node => node.type?.name === 'SettingsDialog')
+    const [part] = walk(settings.type(settings.props), node => node.type?.name === 'CapabilitiesPage')
+    const page = part.type(part.props)
+    assert.ok(textOf(page).includes('Shared capabilities'))
+    return walk(page, node => node.type === 'button' && textOf(node) === 'Open Skill / MCP')[0]
+  }
+  try {
+    assert.equal(button(), undefined)
+    launcher.openSection('muse-account')
+    launcher.openSettings('models')
+    launcher.openSettings()
+    assert.deepEqual(calls.splice(0), [['account'], ['models'], ['overview']])
+    entries.set('sidebar.panellist', [{ options: { id: 'skill-mcp', label: () => 'Skill / MCP' } }])
+    subscriptions.get('sidebar.panellist')()
+    assert.equal(button(), undefined)
+    entries.set('main', [{ options: { key: 'skill-mcp' } }])
+    subscriptions.get('main')()
+    const entry = button()
+    entry.props.onClick()
+    face.afterDialog(false, true)
+    assert.deepEqual(calls.splice(0), ['close'])
+    face.afterDialog(false, false)
+    face.afterDialog(false, false)
+    assert.deepEqual(calls.splice(0), ['skill-mcp'])
+    // A reopened dialog or a panel removed during exit cancels the request.
+    entry.props.onClick()
+    face.afterDialog(true, true)
+    face.afterDialog(false, false)
+    assert.deepEqual(calls.splice(0), ['close'])
+    entry.props.onClick()
+    entries.delete('main')
+    subscriptions.get('main')()
+    face.afterDialog(false, false)
+    assert.deepEqual(calls.splice(0), ['close'])
+    entry.props.onClick()
+    assert.deepEqual(calls, [])
+    assert.equal(button(), undefined)
+    assert.deepEqual(updates, [null, 'Skill / MCP', null])
+  } finally {
+    off()
+    installed.dispose()
+  }
+  assert.equal(subscriptions.size, 0)
+})
+
+test('Settings hands off to Skills only after its portal closes, in every Bot locale', async () => {
+  // Use the host's React and the Bot's actual actions. A panel switch remounts the
+  // sidebar here so a stale dialog or a second launcher click becomes observable.
+  const { JSDOM } = harnessRequire('jsdom')
+  const renderer = createRequire(packageFile('@deepseek-ai/dsh-client-ui-settings-general', 'package.json'))
+  const { window } = new JSDOM('<!doctype html><body><div id="root"></div></body>', { url: 'https://muse.invalid/' })
+  const { document, Element, HTMLElement, Node, navigator } = window
+  const globals = { window, document, IS_REACT_ACT_ENVIRONMENT: true }
+  const previous = new Map(Object.keys(globals).map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
+  const timers = new Set()
+  let root, installed, stopLocale, act
+  try {
+    Object.assign(globalThis, globals)
+    window.matchMedia = () => ({ matches: false })
+    const React = renderer('react')
+    const { createElement: h, useSyncExternalStore } = React
+    act = React.act ?? renderer('react-dom/test-utils').act
+    const { createRoot } = renderer('react-dom/client')
+    const module = { exports: {} }
+    const primitives = new Proxy({}, { get: () => ({ children }) => children ?? null })
+    runInNewContext(await bundle([
+      "export { installSettingsShell, SettingsShell, snapshotStore } from './src/client/settings-shell.js'",
+      "export { teamActions } from './src/client/team-actions.js'",
+      "export { installLocale, DICTIONARY } from './src/client/i18n.js'",
+    ].join('\n')), {
+      module, exports: module.exports, window, document, Element, HTMLElement, Node, navigator, performance, Promise, console,
+      requestAnimationFrame: () => 0, cancelAnimationFrame() {}, getComputedStyle: window.getComputedStyle.bind(window),
+      setTimeout: fn => { timers.add(fn); return fn }, clearTimeout: fn => timers.delete(fn),
+      require: name => name === 'react' ? React : name === 'react-dom' ? renderer(name) : primitives,
+    })
+    const { installSettingsShell, SettingsShell, snapshotStore, teamActions, installLocale, DICTIONARY } = module.exports
+    let language
+    const t = (key, params) => (DICTIONARY[language]?.[key] ?? key).replace(/\{(\w+)\}/g, (match, name) => params?.[name] ?? match)
+    stopLocale = installLocale({ register() {}, bind: () => t })
+    const panel = snapshotStore(null)
+    const ui = snapshotStore({ settings: null })
+    const team = snapshotStore(roster)
+    const actions = {
+      ...teamActions({ ui, roster: team, call: async () => ({}) }),
+      selectPanel: id => { assert.equal(document.querySelector('.bt-settings-layer'), null); panel.set(id) },
+    }
+    const slots = fakeSlots()
+    slots.entries = name => ({
+      'settings.section': [{ options: { id: 'muse-account' } }, { options: { id: 'models' } }],
+      'sidebar.panellist': [{ options: { id: 'skill-mcp', label: () => 'Skill / MCP' } }],
+      main: [{ options: { key: 'skill-mcp' } }],
+    })[name] ?? []
+    let command
+    const ctx = {
+      slots, get: () => undefined, effect: fn => fn(),
+      inject: ([name], fn) => {
+        if (name === 'shortcuts') fn({ shortcuts: { register: next => { command = next } }, effect: setup => setup() })
+      },
+    }
+    const hooks = { ui, roster: team, update: snapshotStore({}), sessions: snapshotStore({ phase: 'ready', byId: {} }) }
+    installed = installSettingsShell(ctx, { face: () => ({ actions, hooks }), actions, ui })
+    const face = slots.registered.find(row => row.options.name === 'sidebar.settings').options.inject()
+    const injected = Object.fromEntries(Object.entries(face.hooks).map(([key, source]) => [
+      'use' + key[0].toUpperCase() + key.slice(1), pick => pick(useSyncExternalStore(source.subscribe, source.getSnapshot)),
+    ]))
+    const renderSlot = (name, _props, opts) => name === 'settings.section' ? h('div', null, opts.only) : null
+    function Host() {
+      const selected = useSyncExternalStore(panel.subscribe, panel.getSnapshot)
+      return h('main', null, selected, h(SettingsShell, { ...face, ...injected, renderSlot, wide: true, key: selected ?? 'chat' }))
+    }
+    const click = async (selector, label) => {
+      const matches = [...document.querySelectorAll(selector)].filter(button => button.textContent === label)
+      assert.equal(matches.length, 1, language + ' ' + label)
+      await act(async () => matches[0].click())
+    }
+    root = createRoot(document.getElementById('root'))
+    await act(async () => root.render(h(Host)))
+    for (language of ['en', ...Object.keys(DICTIONARY)]) {
+      await act(async () => command.resolve({ modal: null }).run())
+      assert.equal(document.querySelectorAll('.bt-settings-layer').length, 1)
+      await click('.bt-settings-label', t('Account'))
+      assert.ok(document.body.textContent.includes('muse-account'))
+      await click('.bt-settings-label', t('Models'))
+      await click('button', t('Advanced settings'))
+      assert.equal(document.querySelector('.bt-dsh-section')?.textContent, 'models')
+      await click('.bt-settings-label', t('Tools'))
+      assert.ok([...document.querySelectorAll('.bt-anchor')].some(anchor => anchor.textContent === t('Shared capabilities')))
+      assert.ok(![...document.querySelectorAll('button')].some(button => button.textContent === t('Skills/MCP')))
+      await click('button', t('Open {title}', { title: 'Skill / MCP' }))
+      assert.equal(ui.getSnapshot().settings, null)
+      assert.equal(panel.getSnapshot(), null)
+      // Advance this render's scheduled callbacks without wall-clock sleeps.
+      await act(async () => {
+        const tasks = [...timers]
+        timers.clear()
+        for (const task of tasks) task()
+      })
+      assert.equal(panel.getSnapshot(), 'skill-mcp')
+      assert.equal(document.querySelectorAll('.bt-settings-layer').length, 0)
+      await act(async () => panel.set(null))
+    }
+  } finally {
+    if (root) await act(async () => root.unmount())
+    installed?.dispose()
+    stopLocale?.()
+    window.close()
+    for (const [key, descriptor] of previous) {
+      if (descriptor) Object.defineProperty(globalThis, key, descriptor)
+      else delete globalThis[key]
+    }
+  }
+})
+
 // Settings in Agent mode carries DS Bot's own rules only: the DSH page around it keeps its look.
 const styles = load(await bundle("export { botOwnCss, SHELL_CSS } from './src/client/styles.js'"))
 
@@ -643,7 +906,7 @@ test('an onboarding step receives a closer that shuts an open Settings dialog on
       actions: { closeSettings() { closed.push(true) }, openSettings() {} },
       useUi: pick({ settings }), useRoster: pick(roster), useUpdate: pick({}), useSessions: pick({}),
       useSections: pick([]), useGeneralItems: pick([]), useOnboardingSteps: pick([{ id: 'muse-account' }]), useOnboardingRequest: pick('muse-account'),
-      useConnectionState: pick('connected'), useDesktopUpdate: pick({}), useSettingsShortcut: pick(undefined),
+      useConnectionState: pick('connected'), useDesktopUpdate: pick({}), useSettingsShortcut: pick(undefined), useSkillPanelLabel: pick(null),
       reconnect() {}, openDesktopUpdate() {}, openOnboarding() {}, finishOnboarding() {}, holdSeat() {},
     })
     assert.equal(owners.length, 1)

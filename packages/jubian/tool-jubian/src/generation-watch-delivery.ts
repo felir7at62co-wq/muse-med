@@ -19,7 +19,8 @@ declare module '@deepseek-ai/dsh-session/types' {
 const sourceKind = 'jubian-generation-watch' as const
 const projectionKey = 'jubianGenerationNotices' as const
 const progress = z.enum(['queued', 'running', 'settled', 'interrupted', 'needs-review', 'guard-rejected', 'unknown'])
-const deliveryState = z.object({ notices: z.record(z.uuid(), progress), running: z.array(z.uuid()),
+// This id is derived only from the canonical user input. An inbox insertion invalidates a grant immediately.
+const deliveryState = z.object({ owner: z.string().nullable(), notices: z.record(z.uuid(), progress), running: z.array(z.uuid()),
   inbox: z.object({ 'next-turn': z.array(z.string()), 'next-step': z.array(z.string()) }),
   claimTurn: z.number().int().nonnegative().nullable(), claimed: z.record(z.uuid(), z.number().int().nonnegative()),
   durableClaim: z.object({ turn: z.number().int().nonnegative(), nextStep: z.array(z.string()), nextTurn: z.array(z.string()) }).nullable(),
@@ -55,7 +56,7 @@ export async function registerGenerationWatchDelivery(ctx: Context): Promise<Gen
   return await ctx.sessionProjections.register({
     key: projectionKey,
     stateSchema: deliveryState,
-    init: () => ({ notices: {}, running: [], inbox: { 'next-turn': [], 'next-step': [] }, claimTurn: null, claimed: {}, durableClaim: null, durableRunning: [] }),
+    init: () => ({ owner: null, notices: {}, running: [], inbox: { 'next-turn': [], 'next-step': [] }, claimTurn: null, claimed: {}, durableClaim: null, durableRunning: [] }),
     apply: (state, event) => {
       if (event.type === 'turn/start') return { ...state, claimTurn: event.data.turn }
       if (event.type === 'step/start') return { ...state, claimTurn: null }
@@ -115,14 +116,15 @@ export async function registerGenerationWatchDelivery(ctx: Context): Promise<Gen
         if (state.claimTurn !== null && outcome === undefined && inserted.length === 0) {
           for (const id of removed) if (notices[id] === 'queued') claimed[id] = state.claimTurn
         }
-        return { ...state, inbox, notices, claimed }
+        return { ...state, inbox, notices, claimed, owner: inserted.some(m => m.source.kind === 'user') ? null : state.owner }
       }
       if (event.type === 'user/message') {
         const { id } = event.data, claim = state.durableClaim
         const inDurable = claim !== null && (claim.nextStep.includes(id) || claim.nextTurn.includes(id))
         const durableClaim = claim === null ? null : { ...claim,
           nextStep: claim.nextStep.filter(item => item !== id), nextTurn: claim.nextTurn.filter(item => item !== id) }
-        if (event.data.source.kind !== sourceKind) return { ...state, durableClaim }
+        if (event.data.source.kind !== sourceKind) return { ...state, durableClaim,
+          owner: event.data.source.kind === 'user' ? id : state.owner }
         const notices: z.infer<typeof deliveryState>['notices'] = { ...state.notices, [id]: 'running' }
         const { [id]: _claimed, ...claimed } = state.claimed
         return { ...state, notices, claimed, durableClaim, running: [...state.running, id],
@@ -154,11 +156,12 @@ export async function registerGenerationWatchDelivery(ctx: Context): Promise<Gen
           'next-step': [...claim.nextStep, ...state.inbox['next-step']],
           'next-turn': [...claim.nextTurn, ...state.inbox['next-turn']],
         }
-        return { ...state, inbox, notices, claimed, running: [], claimTurn: null, durableClaim: null, durableRunning: [] }
+        return { ...state, inbox, notices, claimed, owner: drop ? null : state.owner,
+          running: [], claimTurn: null, durableClaim: null, durableRunning: [] }
       }
       return state
     },
-    stateVersion: 6,
+    stateVersion: 7,
   })
 }
 

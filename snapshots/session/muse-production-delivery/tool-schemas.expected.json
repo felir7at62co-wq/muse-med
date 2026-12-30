@@ -211,7 +211,7 @@
           },
           "max_submit_seconds": {
             "type": "integer",
-            "description": "启用会话视频选择时自动读取当前会话模型上限，此参数忽略；否则 preview/compile 必填，表示含收束的单包参考上限（至少4秒），须核实模型能力。上限不代表推荐包长；advisory 超预算仅提示，submit_seconds 需核对后再用于生成。"
+            "description": "启用会话视频选择时自动读取当前模型上限，忽略此参数。否则 preview/compile 必填，使用已核实的单包提交上限（至少4秒）。同场连续镜头尽量接近上限，含1秒收束，保留明确切点，不为凑时长拖戏。advisory 超预算仅提示，生成前核对 submit_seconds。"
           },
           "episode": {
             "type": "integer",

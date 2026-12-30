@@ -50,13 +50,19 @@ test('new work waits while another program on this machine downloads from Honggu
   assert.equal(gate.status().waitingFor, 'production');
   busy = false;
   const quietFrom = Date.now();
-  (await entered)();
+  // The service socket keeps the real process alive. This isolated gate has only an unreferenced poll
+  // timer, so hold the event loop until admission or a bounded failure on Node 22.
+  let timeout;
+  const deadline = new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('admission timed out')), 2000); });
+  const release = await Promise.race([entered, deadline]).finally(() => clearTimeout(timeout));
+  release();
   assert.ok(Date.now() - quietFrom >= 30);
   busy = true;
   const quiet = gate.quiet(signal).then(() => Date.now());
   await sleep(15);
   busy = false;
-  assert.ok(await quiet - quietFrom >= 30);
+  const secondQuietFrom = Date.now();
+  assert.ok(await quiet - secondQuietFrom >= 30);
 });
 
 test('a cancelled wait leaves the queue, and a slot is given back once', async () => {

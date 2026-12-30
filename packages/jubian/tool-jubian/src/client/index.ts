@@ -1,4 +1,4 @@
-/** Browser entry binding the generated Jubian Remote artifact to credential and recovery settings. */
+/** Browser entry binding the generated Jubian Remote artifact to desktop credentials or standalone recovery. */
 
 import jubianTokenRemote from '@deepseek-ai/dsh-tool-jubian/remote'
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
@@ -15,7 +15,7 @@ export type {
 } from './mount.ts'
 
 /**
- * Mount the generated Jubian Remote contribution and the credential and recovery Settings page.
+ * Mount the generated Jubian Remote contribution and its Settings section.
  * @param ctx - Client context carrying the slot registry, locale, and Remote service.
  * @returns a disposer that removes the page registrations and the namespace.
  */

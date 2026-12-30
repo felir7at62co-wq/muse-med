@@ -106,6 +106,36 @@ export async function reviewAssetReferences(projectRoot: string, prompt: string,
   let rows: Entry[] | undefined
   try { rows = entries(JSON.parse((await readFile(join(projectRoot, 'assets_manifest.json'), 'utf8')).replace(/^﻿/u, ''))) }
   catch { rows = undefined }
+  return reviewEntries(rows, prompt, episode)
+}
+
+/**
+ * Count advisory findings without disclosing prompt text, manifest fields or material keys.
+ * Numbered media tags such as `@[图片1]` cannot establish a named reference from the prompt alone.
+ * @param document - Parsed project manifest. An unreadable manifest disables both checks.
+ * @param prompt - Saved card prompt with any `@[name](key)` references.
+ * @param episodeNumber - Verified one-based episode number. Omit it when only an episode ID is known.
+ * @returns Counts and status only. Missing or invalid episode numbers disable scene scope checks.
+ */
+export function officialAssetReview(document: unknown, prompt: string, episodeNumber?: number): {
+  status: AssetReferenceReview['status']
+  unmentionedCount: number
+  offEpisodeCount: number
+  episodeChecked: boolean
+} {
+  const episode = episodeNumber !== undefined && Number.isSafeInteger(episodeNumber) && episodeNumber > 0
+    ? episodeNumber : undefined
+  const review = reviewEntries(entries(document), prompt, episode)
+  return {
+    status: review.status,
+    unmentionedCount: review.unmentioned.length,
+    offEpisodeCount: review.off_episode.length,
+    episodeChecked: episode !== undefined && review.status !== 'manifest_unavailable',
+  }
+}
+
+function reviewEntries(rows: readonly Entry[] | undefined, prompt: string,
+  episode: number | null | undefined): AssetReferenceReview {
   if (rows === undefined) {
     return { status: 'manifest_unavailable', unmentioned: [], off_episode: [],
       message: '未读到项目 assets_manifest.json，无法提醒漏 @ 或错 @ 的资产；请按自检清单人工核对。' }

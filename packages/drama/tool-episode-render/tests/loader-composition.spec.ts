@@ -10,6 +10,8 @@ import { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } from '@deep
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import SandboxPolicy from '@deepseek-ai/dsh-sandbox-policy'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import SkillRegistry from '@deepseek-ai/dsh-skill'
+import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import Tools, { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
@@ -31,11 +33,20 @@ import { parseShotScriptVoice } from '@deepseek-ai/dsh-tool-shot-script/voice-sc
 
 /** Load the real renderer contribution through a private test-only Cordis config. */
 async function loadRenderer(ctx: Context, root: string, agentConfig: Pick<Render.Config,
-  'enableLocalClipRepair' | 'enableContentListeningReview' | 'ffmpegPath' | 'ffprobePath'> = {}): Promise<void> {
+  'enableLocalClipRepair' | 'enableContentListeningReview' | 'ffmpegPath' | 'ffprobePath'> = {}, bundledSkillDir?: string): Promise<void> {
   const config = join(root, 'cordis.yml')
   await writeFile(config, [
     ...(ctx.get('systemPrompt') === undefined ? ["- name: '@deepseek-ai/dsh-system-prompt'"] : []),
     ...(ctx.get('tools') === undefined ? ["- name: '@deepseek-ai/dsh-tools'"] : []),
+    ...(bundledSkillDir === undefined ? [] : [
+      "- name: '@deepseek-ai/dsh-skill'",
+      '- id: skill-filesystem',
+      "  name: '@deepseek-ai/dsh-skill-filesystem'",
+      '  config:',
+      '    includeDefaultRoots: false',
+      '    excludedBundledSkills: [tweet-drama-background-render]',
+      `    bundledSkillDir: ${JSON.stringify(bundledSkillDir)}`,
+    ]),
     "- name: '@deepseek-ai/dsh-tool-episode-render'",
     '  config:',
     '    preferNvenc: false',
@@ -48,6 +59,8 @@ async function loadRenderer(ctx: Context, root: string, agentConfig: Pick<Render
   const modules = new Map<string, unknown>([
     ['@deepseek-ai/dsh-system-prompt', SystemPrompt],
     ['@deepseek-ai/dsh-tools', Tools],
+    ['@deepseek-ai/dsh-skill', SkillRegistry],
+    ['@deepseek-ai/dsh-skill-filesystem', SkillFilesystem],
     ['@deepseek-ai/dsh-tool-episode-render', Render],
   ])
   ctx.loader.internal = {
@@ -531,6 +544,95 @@ it('reads and writes mixed project-relative and absolute paths through all four 
     await cleanup(root)
   }
 })
+
+it.each(['desktop', 'body-only', 'animation', 'external', 'external-body-only', 'unmounted', 'relative-root'] as const)(
+  'resolves only the applicable bundled episode ending through the Loader (%s)', async (mode) => {
+    const root = await tempProject()
+    const ctx = new Context()
+    const bundle = join(root, 'app.asar.unpacked', '随包 技能')
+    const assets = join(bundle, 'tweet-drama-background-render', 'assets')
+    const audio = join(assets, 'ending_audio.mp3')
+    const effect = join(assets, 'ending_effect.mp4')
+    const output = join(root, 'exports', 'candidate.mp4')
+    const stub = stubChannel([
+      renderedPictureProbe(),
+      probeHandler({
+        [join(root, 'source.mp4')]: { durationSeconds: 5, video: {}, audio: {} },
+        [join(root, 'video', '23', 'shot_001.mp4')]: { durationSeconds: 5, video: {}, audio: {} },
+        [effect]: { durationSeconds: 1.02 },
+        [output]: { durationSeconds: mode === 'desktop' ? 7 : 5, sizeBytes: 5_000_000, video: {}, audio: {} },
+      }),
+      seekHandler('tail image'),
+      call => call.args.includes('framemd5') ? { stdout: `${framemd5Line(0, 'tail')}\n` } : undefined,
+      decodeHandler(),
+      placeholderHandler(),
+    ])
+    const mediaFactory = vi.spyOn(Media, 'createMediaToolkit').mockReturnValue(
+      Media.createMediaToolkit({ ffmpeg: 'ffmpeg', ffprobe: 'ffprobe', channel: stub.channel }))
+    try {
+      const external = mode === 'external' || mode === 'external-body-only'
+      const reference = mode === 'body-only' || mode === 'external-body-only'
+      vi.stubEnv('MUSE_DESKTOP_HOST', external ? undefined : '1')
+      vi.stubEnv('MUSE_REFERENCE_BODY_ONLY_PROJECT_ID', reference ? '123' : undefined)
+      await writePreviewInputs(root)
+      await writeFile(join(root, 'project_config.json'), JSON.stringify({ jubian_script_id: 123,
+        project_bible: { visual_medium: mode === 'animation' ? 'animation_3d' : 'photorealistic' } }))
+      const mountedRoot = mode === 'unmounted' ? undefined : mode === 'relative-root' ? 'skills' : bundle
+      await loadRenderer(ctx, root, {}, mountedRoot)
+      const tool = ctx.tools.get('drama_render')
+      if (tool === undefined) throw new Error('missing drama_render')
+      expect(tool.description.includes('桌面版从随包目录补齐')).toBe(!external)
+      if (reference) {
+        expect(tool.description).toContain('写实仅正文版保留水印')
+        expect(JSON.stringify(tool.parameters)).toContain('仅正文')
+        expect(JSON.stringify(tool.output.schema)).toContain('写实仅正文项目按正片时长交付')
+        expect(tool.description).not.toContain(bundle)
+      }
+      await invoke(tool, { method: 'prepare', project: root, episode: 23, shots: 'shots.json',
+        subtitle_srt: 'source.srt', bgm: 'approved-bgm.wav' })
+      const args = { method: 'render', project: root, episode: 23, timeline: 'editing/23-timeline.json',
+        subtitle_srt: 'editing/23.srt', last_shot: 1, bgm: 'approved-bgm.wav', output }
+      if (reference || mode === 'animation') {
+        await expect(invoke(tool, args)).resolves.toMatchObject({ ok: true, expected_duration_seconds: 5 })
+        expect(stub.calls.some(call => call.args.includes(effect) || call.args.includes(audio))).toBe(false)
+        return
+      }
+      await mkdir(assets, { recursive: true })
+      await copyFile(shippedEndingAsset('ending_audio.mp3'), audio)
+      if (mode !== 'desktop') {
+        const required = invoke(tool, args)
+        await expect(required).rejects.toHaveProperty('code', 'RENDER_ENDING_ASSET_REQUIRED')
+        await expect(required).rejects.toThrow('ending_audio.mp3')
+        return
+      }
+      await expect(invoke(tool, args)).rejects.toThrow(effect)
+      const unrelated = join(root, 'prior-private-selection.mp4')
+      await writeFile(join(root, 'video-bans.json'), JSON.stringify({ version: 1, videos: [
+        { sha256: '0'.repeat(64), labels: ['other'], reason: 'unrelated', banned: true,
+          video: unrelated, updated_at: '2026-01-01T00:00:00Z' },
+      ] }))
+      const missing = invoke(tool, args)
+      await expect(missing).rejects.toHaveProperty('code', 'RENDER_ENDING_ASSET_UNAVAILABLE')
+      await expect(missing).rejects.toThrow('片尾特效不存在或不可读')
+      await expect(missing).rejects.toThrow('请补齐随包原件')
+      await expect(missing).rejects.not.toThrow(/ENOENT|prior-private-selection/)
+      await expect(readFile(output)).rejects.toHaveProperty('code', 'ENOENT')
+      await copyFile(shippedEndingAsset('ending_effect.mp4'), effect)
+      const mismatch = invoke(tool, { ...args, ending_audio: 'approved-bgm.wav' })
+      await expect(mismatch).rejects.toHaveProperty('code', 'RENDER_ENDING_ASSET_MISMATCH')
+      await expect(mismatch).rejects.toThrow('不是随包素材')
+      await expect(invoke(tool, { ...args, ending_effect: 'source.mp4' })).rejects.toThrow('不是随包素材')
+      await expect(invoke(tool, args)).resolves.toMatchObject({ ok: true })
+      expect(stub.calls.some(call => call.command === 'ffmpeg' && call.args.includes(audio))).toBe(true)
+      expect(stub.calls.some(call => call.command === 'ffmpeg' && call.args.includes(effect))).toBe(true)
+    } finally {
+      vi.unstubAllEnvs()
+      mediaFactory.mockRestore()
+      await ctx.fiber.dispose()
+      await cleanup(root)
+    }
+  },
+)
 
 it('exposes the selected 480p render inputs through Loader prepare, render and the written log', async () => {
   const root = await tempProject()

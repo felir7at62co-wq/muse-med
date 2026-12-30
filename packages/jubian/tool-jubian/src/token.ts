@@ -1,18 +1,6 @@
 /**
- * Host half of the Jubian token Settings page: the `jubianToken` Remote
- * namespace, over exactly one credential reference.
- *
- * **One reference, fixed here.** `ctx.remote.credentials` writes any reference
- * a page names; this namespace writes only {@link JUBIAN_TOKEN_REF}, so the
- * browser that owns this page cannot repoint another provider's credential
- * even if the page is compromised.
- *
- * **The value crosses in one direction.** `set` takes a value; no method
- * returns one. Every answer is the credential seam's own configuration view —
- * configured, source, writable — projected field by field, because the Gateway
- * carries a business result without decoding it and a provider that returned
- * extra properties would otherwise widen what reaches the browser.
- *
+ * Host settings for one official MCP key per verified Muse account. Legacy writes are disabled on this channel.
+ * Callers can submit a secret but cannot read one back or choose a credential address.
  * @module @deepseek-ai/dsh-tool-jubian/src/token
  */
 
@@ -21,9 +9,10 @@ import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import type { CredentialInfo } from '@deepseek-ai/dsh-credentials/types'
 import { JUBIAN_TOKEN_REF } from '@deepseek-ai/dsh-jubian'
 import { Remote, RemoteError, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
-import './types.ts'
+import { officialSettings } from './official-owner.ts'
+import type { OfficialStatus } from './types.ts'
 
-/** The one reference this namespace reads and writes. */
+/** The legacy reference remains independent of account-specific official MCP records. */
 const REF = credentialRef(JUBIAN_TOKEN_REF)
 
 declare module '@deepseek-ai/cordis' {
@@ -46,16 +35,70 @@ function viewOf(info: CredentialInfo): CredentialInfo {
   }
 }
 
-/**
- * Host service backing the generated `ctx.remote.jubianToken` namespace: the
- * Jubian admin token as the Web Settings page reads, writes, and clears it.
- */
+/** The Remote Settings namespace returns only configuration and connectivity facts. */
 export class JubianToken extends TypertRemoteService {
   static inject = ['credentials']
 
-  /** @param ctx - Host context carrying the credential provider. */
-  constructor(ctx: Context) {
+  private readonly officialEnabled: boolean
+  private readonly directRetired: boolean
+
+  /**
+   * @param ctx - Host context carrying the credential provider.
+   * @param options - Capability selected by the same Host that mounts the official tool.
+   */
+  constructor(ctx: Context, options: { officialMcp?: boolean; isolated?: boolean } = {}) {
     super(ctx, 'jubianToken')
+    this.directRetired = options.officialMcp === true || process.env.MUSE_DESKTOP_HOST === '1'
+    this.officialEnabled = this.directRetired && !options.isolated
+  }
+
+  /**
+   * Read the official key configuration for this verified local Muse login without contacting Jubian.
+   * @returns The current configuration and an opaque identifier required for subsequent actions.
+   */
+  @Remote
+  async officialStatus(): Promise<OfficialStatus> {
+    if (!this.officialEnabled) return { state: 'disabled' }
+    return await officialSettings(this.ctx, { action: 'status' })
+  }
+
+  /**
+   * Save the official key for the login that opened Settings.
+   * @param value - Official MCP key. Blank or malformed values leave the existing key in place.
+   * @param owner - Identifier returned by officialStatus for this login.
+   * @returns The configuration after saving, or an unavailable state if the result could not be confirmed.
+   */
+  @Remote
+  async officialSet(value: string, owner: string): Promise<OfficialStatus> {
+    if (!this.officialEnabled) return { state: 'disabled' }
+    return await officialSettings(this.ctx, { action: 'set', value, owner })
+  }
+
+  /**
+   * List the official MCP tools once, without running any of them.
+   * @param owner - Identifier returned by officialStatus for this login.
+   * @returns A verified directory count on success. This check establishes no business permissions.
+   */
+  @Remote
+  async officialCheck(owner: string): Promise<OfficialStatus> {
+    if (!this.officialEnabled) return { state: 'disabled' }
+    return await officialSettings(this.ctx, { action: 'check', owner })
+  }
+
+  /**
+   * Remove this login's official key while keeping the official channel selected.
+   * @param owner - Identifier returned by officialStatus for this login.
+   * @returns The configuration after removal, or an unavailable state if the result could not be confirmed.
+   */
+  @Remote
+  async officialUnset(owner: string): Promise<OfficialStatus> {
+    if (!this.officialEnabled) return { state: 'disabled' }
+    return await officialSettings(this.ctx, { action: 'unset', owner })
+  }
+
+  /** Refuse older clients before looking up or modifying any direct credentials. */
+  private requireLegacy(): void {
+    if (this.directRetired) throw new RemoteError('jubian-token/retired', 'Use the official MCP key in Settings.', {})
   }
 
   /**
@@ -64,7 +107,13 @@ export class JubianToken extends TypertRemoteService {
    */
   @Remote
   async describe(): Promise<CredentialInfo> {
-    return viewOf(await this.ctx.credentials.describe(REF))
+    this.requireLegacy()
+    try {
+      return viewOf(await this.ctx.credentials.describe(REF))
+    } catch (_providerError) {
+      throw new RemoteError('jubian-token/rejected', 'Could not read the Jubian credential status. Check local storage.',
+        { ref: JUBIAN_TOKEN_REF })
+    }
   }
 
   /**
@@ -75,10 +124,11 @@ export class JubianToken extends TypertRemoteService {
    */
   @Remote
   async set(value: string): Promise<CredentialInfo> {
+    this.requireLegacy()
     if (value.trim().length === 0) {
       throw new RemoteError(
         'gateway/bad-request',
-        'the Jubian admin token must not be empty; clear it with unset instead',
+        'The Jubian credential must not be empty. Use unset to clear it.',
         {},
       )
     }
@@ -93,25 +143,23 @@ export class JubianToken extends TypertRemoteService {
    */
   @Remote
   async unset(): Promise<CredentialInfo> {
+    this.requireLegacy()
     await this.write(() => this.ctx.credentials.unset(REF))
     return await this.describe()
   }
 
   /**
-   * Run one write and report a refusal with the seam's own message. A
-   * read-only source shadowing the reference is what the page must show
-   * verbatim, and the details carry no field a value could ride in.
+   * Keep the standalone refusal code and reference. Provider messages and causes may include a submitted value.
    * @param write - the credential operation to run.
    */
   private async write(write: () => Promise<void>): Promise<void> {
     try {
       await write()
-    } catch (error: unknown) {
+    } catch (_providerError) {
       throw new RemoteError(
         'jubian-token/rejected',
-        error instanceof Error ? error.message : String(error),
+        'Jubian credential change unconfirmed. Check the saved status before making another change.',
         { ref: JUBIAN_TOKEN_REF },
-        { cause: error },
       )
     }
   }

@@ -2336,9 +2336,33 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
   },
   {
     key: 'jubianToken',
-    summary: 'Host service backing the generated `ctx.remote.jubianToken` namespace: the Jubian admin token as the Web Settings page reads, writes, and clears it.',
-    description: 'Host service backing the generated `ctx.remote.jubianToken` namespace: the Jubian admin token as the Web Settings page reads, writes, and clears it.',
+    summary: 'The Remote Settings namespace returns only configuration and connectivity facts.',
+    description: 'The Remote Settings namespace returns only configuration and connectivity facts.',
     methods: [
+      {
+        signature: '@Remote async officialStatus(): Promise<OfficialStatus>',
+        description: 'Read the official key configuration for this verified local Muse login without contacting Jubian.',
+        parameters: [],
+        returns: 'The current configuration and an opaque identifier required for subsequent actions.',
+      },
+      {
+        signature: '@Remote async officialSet(value: string, owner: string): Promise<OfficialStatus>',
+        description: 'Save the official key for the login that opened Settings.',
+        parameters: [{ name: 'value', description: 'Official MCP key. Blank or malformed values leave the existing key in place.' }, { name: 'owner', description: 'Identifier returned by officialStatus for this login.' }],
+        returns: 'The configuration after saving, or an unavailable state if the result could not be confirmed.',
+      },
+      {
+        signature: '@Remote async officialCheck(owner: string): Promise<OfficialStatus>',
+        description: 'List the official MCP tools once, without running any of them.',
+        parameters: [{ name: 'owner', description: 'Identifier returned by officialStatus for this login.' }],
+        returns: 'A verified directory count on success. This check establishes no business permissions.',
+      },
+      {
+        signature: '@Remote async officialUnset(owner: string): Promise<OfficialStatus>',
+        description: 'Remove this login\'s official key while keeping the official channel selected.',
+        parameters: [{ name: 'owner', description: 'Identifier returned by officialStatus for this login.' }],
+        returns: 'The configuration after removal, or an unavailable state if the result could not be confirmed.',
+      },
       {
         signature: '@Remote async describe(): Promise<CredentialInfo>',
         description: 'Describe the stored token without reading it.',
@@ -2795,6 +2819,13 @@ export const SERVICE_API: readonly ServiceApiEntry[] = [
         description: 'Identify the saved Muse login for Host-side consumers that key state per login.',
         parameters: [],
         returns: 'A private local identifier that changes when the saved Muse session is replaced.',
+      },
+      {
+        signature: 'async verifiedLoginOwner(): ReturnType<MuseAccountController[\'verifiedLoginOwner\']>',
+        description: 'Verify the account for a Host-only operation without refreshing models or reading profile or usage data.',
+        parameters: [],
+        returns: 'The owner and login fingerprint, or undefined without a saved login for this origin.',
+        throws: ['MuseGatewayError if this Host lacks the verifier or verification fails.'],
       },
       {
         signature: 'async verifyCliLogin(): Promise<MuseCliLogin>',
@@ -9658,6 +9689,14 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export type MuseAccountComputers = {\n    readonly devices: ReadonlyArray<{\n        readonly id: string;\n        readonly name: string;\n        readonly platform: string;\n        readonly lastSeenAt: number | null;\n        readonly state: \'online\' | \'offline\';\n    }>;\n};',
   },
   {
+    name: 'MuseAccountController',
+    declaration: 'export class MuseAccountController {\n    constructor(private readonly options: MuseAccountControllerOptions);\n    async details(request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>;\n    async usage(request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>;\n    async computers(): Promise<MuseAccountComputers>;\n    async status(request: MuseAccountStatusRequest = {}): Promise<MuseAccountStatus>;\n    async login(request: MuseAccountLoginRequest): Promise<MuseAccountLoginResult>;\n    async admits(stored: MuseStoredSession): Promise<boolean>;\n    async verifiedLoginOwner(): Promise<{\n        id: string;\n        username: string;\n        origin: string;\n        login: string;\n    } | undefined>;\n    async loginIdentity(): Promise<string>;\n    async logout(): Promise<MuseAccountStatus>;\n}',
+  },
+  {
+    name: 'MuseAccountControllerOptions',
+    declaration: 'export interface MuseAccountControllerOptions {\n    readonly baseUrl: string;\n    readonly sessionFile: string;\n    readonly gateway: MuseAccountGateway;\n    readonly accountPinFile?: string;\n    readonly computersUrl?: string;\n}',
+  },
+  {
     name: 'MuseAccountDetails',
     declaration: 'export type MuseAccountDetails = MuseAccountFullDetails | MuseAccountRelayDetails;',
   },
@@ -9670,12 +9709,20 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuseAccountFullDetails {\n    readonly protocol?: \'muse-account-details\';\n    readonly account: {\n        readonly id: MuseAccountId;\n        readonly username: string;\n        readonly createdAt: string;\n        readonly lastLoginAt: string | null;\n        readonly lastActivityAt: string | null;\n        readonly feishuIdentities: readonly {\n            readonly name: string;\n            readonly tenantKey: string | null;\n            readonly boundAt: string;\n            readonly lastLoginAt: string | null;\n            readonly organization?: {\n                readonly status: \'available\' | \'permission-required\' | \'unavailable\';\n                readonly syncedAt: string;\n                readonly departments: readonly {\n                    readonly id: MuseFeishuDepartmentId;\n                    readonly name: string;\n                    readonly path: string;\n                    readonly pathIds: readonly MuseFeishuDepartmentId[];\n                }[];\n            };\n        }[];\n    };\n    readonly groups: readonly {\n        readonly id: MuseAccountGroupId;\n        readonly name: string;\n        readonly description: string;\n    }[];\n    readonly usage: {\n        readonly since: string;\n        readonly updatedAt: string;\n        readonly tracking: \'gateway-and-desktop\';\n        readonly summary: MuseAccountUsageCounts;\n        readonly byModel: readonly (MuseAccountUsageCounts & {\n            readonly provider: string;\n            readonly model: string;\n     /* …truncated — full shape in source */',
   },
   {
+    name: 'MuseAccountGateway',
+    declaration: 'export interface MuseAccountGateway {\n    signIn(username: string, password: string): Promise<string>;\n    register(username: string, password: string): Promise<string>;\n    identity(cookie: string): Promise<MuseAccountIdentity>;\n    details(cookie: string, request: MuseAccountDetailsRequest): Promise<MuseAccountDetails>;\n    usage(cookie: string, request: MuseAccountDetailsRequest): Promise<MuseAccountRelayUsage>;\n    computers?(cookie: string): Promise<MuseAccountComputers>;\n    signOut(cookie: string): Promise<void>;\n}',
+  },
+  {
     name: 'MuseAccountGroupId',
     declaration: 'export type MuseAccountGroupId = Branded<\'MuseAccountGroupId\'>;',
   },
   {
     name: 'MuseAccountId',
     declaration: 'export type MuseAccountId = Branded<\'MuseAccountId\'>;',
+  },
+  {
+    name: 'MuseAccountIdentity',
+    declaration: 'export interface MuseAccountIdentity {\n    readonly username: string;\n    readonly accountId?: string;\n    readonly environment?: string;\n    readonly workspaceLabel?: string;\n    readonly admin?: boolean;\n    readonly adminUrl?: string;\n}',
   },
   {
     name: 'MuseAccountLoginRequest',
@@ -10074,6 +10121,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
     declaration: 'export interface MuseRankView {\n    readonly filter: MuseRankFilter;\n    readonly kind: MuseRankListKind;\n    readonly labels: {\n        readonly platform: string;\n        readonly list: string;\n        readonly category: string | null;\n    };\n    readonly command: string;\n    readonly period: \'day\' | \'range\' | \'all\';\n    readonly from: string | null;\n    readonly to: string | null;\n    readonly days: number | null;\n    readonly covered: number | null;\n    readonly columns: readonly MuseRankColumn[];\n    readonly total: number;\n    readonly items: readonly MuseRankItem[];\n}',
   },
   {
+    name: 'MuseStoredSession',
+    declaration: 'export interface MuseStoredSession extends Pick<MuseAccountIdentity, \'username\' | \'environment\' | \'workspaceLabel\'> {\n    readonly baseUrl: string;\n    readonly cookie: string;\n    readonly revision: string;\n}',
+  },
+  {
     name: 'MuseVideoBatchActivities',
     declaration: 'export interface MuseVideoBatchActivities {\n    readonly batches: readonly MuseVideoBatchActivity[];\n    readonly more: number;\n}',
   },
@@ -10212,6 +10263,10 @@ export const TYPE_API: readonly TypeApiEntry[] = [
   {
     name: 'OfficeWorkbookExtension',
     declaration: 'export type OfficeWorkbookExtension = \'xls\' | \'xlsx\' | \'ods\';',
+  },
+  {
+    name: 'OfficialStatus',
+    declaration: 'export interface OfficialStatus {\n    readonly state: \'disabled\' | \'signed-out\' | \'missing\' | \'configured\' | \'verified\' | \'unavailable\';\n    readonly checkFailure?: \'denied\' | \'rate-limited\' | \'timeout\' | \'connection\';\n    readonly owner?: string;\n    readonly selected?: boolean;\n    readonly toolCount?: number;\n}',
   },
   {
     name: 'OnboardingPage',

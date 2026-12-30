@@ -1,57 +1,61 @@
-/* Jubian token section: one status stack, one labeled password field, and the
- * Save/Clear pair.
- *
- * The Settings shell already scrolls this content column, so nothing here
- * declares overflow; the section is a plain stack that stays readable at the
- * column's ~564px usable width. */
-
-.section {
+.official {
   display: flex;
   flex-direction: column;
   gap: 12px;
+  min-width: 0;
   width: 100%;
   color: var(--dsw-alias-label-primary);
 }
 
-.status {
-  margin: 0;
-  font-size: 13px;
-  line-height: 20px;
-  color: var(--dsw-alias-label-tertiary);
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
 }
 
-.notice {
+.title, .notice, .status {
   margin: 0;
   font-size: 13px;
   line-height: 20px;
+  overflow-wrap: anywhere;
+}
+
+.title {
+  font-weight: 500;
+}
+
+.notice, .status {
   color: var(--dsw-alias-label-secondary);
+}
+
+.notice[role='alert'] {
+  color: var(--dsw-alias-label-primary);
+  font-weight: 500;
 }
 
 .field {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
+  min-width: 0;
 }
 
-.label {
-  font-size: 13px;
-  line-height: 20px;
+.field input::placeholder {
   color: var(--dsw-alias-label-secondary);
 }
 
-.input {
-  width: 100%;
-  height: 32px;
-  padding: 0 12px;
-  border: 0.5px solid var(--dsw-alias-border-l2);
-  border-radius: 8px;
-  background: var(--dsw-alias-bg-base);
-  color: var(--dsw-alias-label-primary);
-  font: inherit;
+.field:focus-within {
+  border-color: var(--dsw-alias-label-primary);
+}
+
+@media (pointer: coarse) {
+  .field input {
+    font-size: 16px;
+  }
 }
 
 .actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
 }

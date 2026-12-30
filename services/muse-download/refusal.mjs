@@ -1,13 +1,13 @@
 /**
  * Telling a refusal by Hongguo from every other failure.
  *
- * A refusal is an answer that says Hongguo does not want this server's requests: HTTP 403, 429 or 444, or the engine
+ * A refusal is an answer that says Hongguo does not want this server's requests: HTTP 401, 403, 429 or 444, or the engine
  * reporting that the signature, the anonymous device or the request was rejected. It says nothing about the drama. The
  * job stops where it is, the refusal is recorded, and the gate closes; nothing is retried.
  */
 
 /** HTTP statuses with which Hongguo refuses this server. 444 is its web server closing the connection without an answer. */
-const REFUSED_STATUS = new Set([403, 429, 444]);
+const REFUSED_STATUS = new Set([401, 403, 429, 444]);
 /** Engine codes for a rejected signature, device or request, as `sourceFailures[].code` or `registrationFailure`. */
 const REFUSED_CODE = /^(?:DEVICE_REJECTED|DEVICE_REGISTRATION_FAILED|SECURITY_BLOCKED|BUSINESS_REJECTED|HTTP_(?:403|429|444))$/u;
 /** Failures of the network path, which say nothing about Hongguo's will; one resume is allowed for them. */
@@ -23,6 +23,9 @@ const STAGES = {catalog: '读剧集目录', video_model: '取播放地址', medi
  */
 export function refusalOf(result) {
   if (!result || result.ok !== false) return null;
+  if (result.code === 'platform_error' && result.sourceStage === 'video_model') {
+    return {stage: STAGES.video_model, code: 'BUSINESS_REJECTED'};
+  }
   if (result.code === 'http_error' && REFUSED_STATUS.has(result.httpStatus)) {
     return {stage: STAGES[result.sourceStage] ?? STAGES.media, code: `HTTP_${result.httpStatus}`, status: result.httpStatus};
   }

@@ -3,6 +3,7 @@ import type {} from '@deepseek-ai/dsh-tool-executor-ptc'
 import { isAbsolute, relative } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import { videoDurationRange } from '@deepseek-ai/dsh-jubian-api'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
@@ -101,12 +102,16 @@ function recheckText(review: SavedReview, selection: SessionVideoSelection): str
   if (review.packages.length === 0) return prefix
     + `当前上限 ${selection.maxDurationSeconds} 秒；此前没有可用分包草案，请重新调用 drama_shot preview 按当前选择计算。仅作提示，原稿与视频卡未修改。`
   const maximum = selection.maxDurationSeconds
+  const minimum = videoDurationRange(selection.modelId)?.minimum
   const over = review.packages.filter(pack => pack.submit_seconds > maximum)
-  const detail = over.length === 0 ? `原 ${review.packages.length} 包的提交时长均未超过当前 ${selection.maxDurationSeconds} 秒上限。`
-    : `有 ${over.length} 包超过当前 ${selection.maxDurationSeconds} 秒上限：`
-      + over.map(pack => `第${pack.index}包（镜${pack.shots.join('、')}，原提交${pack.submit_seconds}秒）`).join('；')
+  const under = minimum === undefined ? [] : review.packages.filter(pack => pack.submit_seconds < minimum)
+  const counts = `本次复核 ${review.packages.length} 包，其中 ${over.length} 包超出当前 ${maximum} 秒上限`
+    + (under.length ? `，${under.length} 包低于当前 ${minimum} 秒下限` : '') + '。'
+  const detail = over.length + under.length === 0 ? `原 ${review.packages.length} 包的提交时长均未超过当前 ${maximum} 秒上限。`
+    : (under.length ? '需要重新分包的镜头：' : `有 ${over.length} 包超过当前 ${selection.maxDurationSeconds} 秒上限：`)
+      + [...under, ...over].map(pack => `第${pack.index}包（镜${pack.shots.join('、')}，原提交${pack.submit_seconds}秒）`).join('；')
       + '。请结合完整台词、情绪和叙事节奏重新分包；调用 drama_shot preview 计算新建议，或用 jubian_video_model duration_conflict 询问是否换模型；不截断对白。'
-  return `本次复核 ${review.packages.length} 包，其中 ${over.length} 包超出当前 ${selection.maxDurationSeconds} 秒上限。` + prefix + detail + '这是对上次工具结果的时长复核，未重新读取可能已修改的脚本或检查画面，不代表创作或生成验收通过。仅作提示，不自动改卡或提交生成。'
+  return counts + prefix + detail + '这是对上次工具结果的时长复核，未重新读取可能已修改的脚本或检查画面，不代表创作或生成验收通过。仅作提示，不自动改卡或提交生成。'
 }
 
 /**

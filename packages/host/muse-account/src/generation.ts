@@ -3,7 +3,7 @@ import { sendMuseAccountJson } from './account-details.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { z } from 'zod'
 import { museGatewayOrigin } from './gateway.ts'
-import { readMuseSession } from './session.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
 import { museCallLabelHeaders, type MuseCallLabels } from './call-labels.ts'
 import type { MuseGenerationMediaSize } from './types.ts'
 import type {
@@ -280,13 +280,55 @@ async function bounded(response: Response, maxBytes: number): Promise<unknown> {
   catch (_error) { throw new MuseGenerationError('invalid-response') }
 }
 
+// History may return project data only for the exact object or filter the owner requested. A status alone is insufficient.
+function matchesProjectRead(path: string, value: unknown): boolean {
+  const [route, query] = path.split('?')
+  const [kind, id, sub] = (route ?? '').split('/')
+  if (id !== undefined) {
+    if (kind === 'episodes' && sub === 'shots') {
+      return z.object({ episode_id: z.literal(id), shots: z.array(z.unknown()) }).safeParse(value).success
+    }
+    if (kind === 'clips' && sub === 'media') return true // Host-only signed link or original Jubian task reference.
+    return z.object({ id: z.literal(id) }).safeParse(value).success
+  }
+  if (kind === 'projects') return z.object({ projects: z.array(z.object({ id: z.string() })) }).safeParse(value).success
+  if (kind !== 'clips') return false
+  const params = new URLSearchParams(query)
+  const shot = params.get('shot'), episode = params.get('episode'), project = params.get('project')
+  const page = z.object({ clips: z.array(z.object({ id: z.string(), shots: z.array(z.string()),
+    episode_id: z.string(), project_id: z.string() })) }).safeParse(value)
+  return page.success && page.data.clips.every(clip => (shot === null || clip.shots.includes(shot))
+    && (episode === null || clip.episode_id === episode) && (project === null || clip.project_id === project))
+}
+
 /** Submission, query and signing requests made with the current private Muse login. */
 export class MuseGenerationClient {
   private readonly origin: string
 
-  /** @param options - Gateway origin, private session file and transport limits. */
-  constructor(private readonly options: MuseGenerationOptions) {
+  /**
+   * @param options - Gateway origin, private session file and transport limits.
+   * @param historyLogin - If present, restrict every request to reads under that exact login. Absent on production clients.
+   */
+  constructor(private readonly options: MuseGenerationOptions, private readonly historyLogin?: {
+    readonly fingerprint: string
+    readonly current: () => Promise<void>
+  }) {
     this.origin = museGatewayOrigin(options.baseUrl)
+  }
+
+  /** Read and authorize the very cookie used by the request, including subsequent pages and media lookups. */
+  private async login(method: string, path: string) {
+    const session = await readMuseSession(this.options.sessionFile, this.origin)
+    if (session === null) throw new MuseGenerationError('sign-in-required')
+    if (this.historyLogin !== undefined) {
+      // media only exchanges existing output references for short-lived download links.
+      const allowed = method === 'GET' ? path.startsWith('/api/muse/video-projects/')
+        || path === '/api/muse/gen/models' || /^\/api\/muse\/gen\/jobs(?:[/?]|$)/u.test(path)
+        : method === 'POST' && path === '/api/muse/gen/media'
+      if (!allowed || museSessionIdentity(session) !== this.historyLogin.fingerprint) throw new MuseGenerationError('forbidden')
+      await this.historyLogin.current()
+    }
+    return session
   }
 
   /** @returns The failure, and whether the gateway named it with a code it owns. */
@@ -337,9 +379,8 @@ export class MuseGenerationClient {
     signal: AbortSignal | undefined, paid = false, labels: Readonly<Record<string, string>> = {},
     timeoutMs = this.options.requestTimeoutMs): Promise<T> {
     signal?.throwIfAborted()
-    const session = await readMuseSession(this.options.sessionFile, this.origin)
+    const session = await this.login(method, path)
     signal?.throwIfAborted()
-    if (session === null) throw new MuseGenerationError('sign-in-required')
     const ceiling = AbortSignal.timeout(timeoutMs)
     const requestSignal = AbortSignal.any([ceiling, ...(signal === undefined ? [] : [signal])])
     let response: Response | undefined
@@ -394,9 +435,8 @@ export class MuseGenerationClient {
     signal?: AbortSignal): Promise<{ readonly status: number; readonly body: unknown }> {
     if (!/^[a-z]+(?:\/[A-Za-z0-9_]+){0,2}(?:\?[A-Za-z0-9_=&%.-]*)?$/u.test(path)) throw new MuseGenerationError('invalid-input')
     signal?.throwIfAborted()
-    const session = await readMuseSession(this.options.sessionFile, this.origin)
+    const session = await this.login(method, '/api/muse/video-projects/' + path)
     signal?.throwIfAborted()
-    if (session === null) throw new MuseGenerationError('sign-in-required')
     const requestSignal = AbortSignal.any([AbortSignal.timeout(this.options.requestTimeoutMs), ...(signal === undefined ? [] : [signal])])
     let response: Response | undefined
     try {
@@ -413,6 +453,7 @@ export class MuseGenerationClient {
         if (response.ok) throw error
         throw new MuseGenerationError('unavailable')
       }
+      if (this.historyLogin && response.ok && !matchesProjectRead(path, reply)) throw new MuseGenerationError('invalid-response')
       return { status: response.status, body: reply }
     } finally {
       await cancelBody(response)

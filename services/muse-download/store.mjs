@@ -131,6 +131,17 @@ export function openStore(path, {now = Date.now} = {}) {
     },
     series(seriesId) { return one('SELECT * FROM series WHERE series_id=?', seriesId) ?? null; },
 
+    /** Only this member's exact, confirmed titles with at least one of their requested episodes still available. */
+    ownCatalogTitles(accountId, name) {
+      return all(`SELECT DISTINCT s.series_id, s.title, s.episode_count AS episodes
+        FROM jobs j JOIN series s ON s.series_id=j.series_id
+        WHERE j.account_id=? AND j.title=? AND s.title=j.title AND j.state IN ('done','partial')
+          AND j.fetched+j.reused>0 AND s.accessible_count>0 AND s.episode_count>=s.accessible_count
+          AND EXISTS (SELECT 1 FROM episodes e WHERE e.series_id=j.series_id AND e.quality=j.quality
+            AND e.expires_at>? AND e.idx<=s.accessible_count AND e.idx IN (SELECT value FROM json_each(j.episodes)))
+        ORDER BY s.series_id LIMIT 10`, accountId, name, now());
+    },
+
     /** Record a stored episode; a second copy of the same drama, quality and number replaces the first. */
     putEpisode(episode) {
       run(`INSERT OR REPLACE INTO episodes(series_id,quality,idx,key,bytes,sha256,seconds,expected_seconds,width,height,codec,web_available,engine,stored_at,expires_at)

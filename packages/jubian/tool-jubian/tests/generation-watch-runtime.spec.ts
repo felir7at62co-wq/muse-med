@@ -149,6 +149,21 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     expect(deliver).toHaveBeenCalledExactlyOnceWith(owner, expect.objectContaining({ id: after?.notice?.id }),
       expect.any(AbortSignal), groupOrigin, groupOrigin === undefined ? undefined : after?.notice?.id,
       expect.objectContaining({ id, sessionId: owner }))
+    const [scope, receipt] = deliver.mock.calls[0]![1].text.split('\n')
+    expect(scope).toContain('先核对用户最新委托')
+    expect(scope).toContain('只提交')
+    expect(scope).toContain('叫停')
+    expect(scope).toContain('不授权提交或付费')
+    expect(scope).toContain('原 key')
+    expect(JSON.parse(receipt!)).toMatchObject(keys.map((key, index) => ({
+      idempotency_key: key, status: duplicate ? 'unverified' : 'succeeded', task_id: duplicate ? 42 : 42 + index,
+    })))
+    if (duplicate) {
+      expect(scope).not.toMatch(/jubian_media|drama_render/)
+    } else {
+      expect(scope).toContain('不能认定本集已交付')
+      expect(scope).not.toMatch(/jubian_media|drama_render|resume=true/)
+    }
     const redact = (value: string): string => value.replaceAll(root, '<fixture>')
       .replaceAll(root.replaceAll('\\', '/'), '<fixture>')
       .replace(/\b(?:https?:\/\/|Bearer\s+)\S+/giu, '<redacted>')
@@ -173,6 +188,53 @@ it.each([false, true])('restores a partially verified batch without another PUT 
     await first.close()
     await restored?.close()
     reconcile.mockReset()
+    await rm(root, { recursive: true, force: true })
+  }
+})
+
+it.each(['terminal', 'switched', 'forbidden', 'limited'])('observes only the owned direct order on %s', async (mode) => {
+  const root = await mkdtemp(join(tmpdir(), 'jubian-direct-watch-'))
+  const store = new GenerationWatchStore(join(root, 'watches'))
+  const id = '1'.repeat(64)
+  const key = '2'.repeat(64)
+  const payer = '3'.repeat(64)
+  const ledger = new JubianLedger({ root: join(root, 'ledger'), directPayer: async () => mode === 'switched' ? '9'.repeat(64) : payer })
+  const requests: string[] = []
+  const client = new JubianClient({ credential: async () => 'fixture', fetch: async (input, init) => {
+    requests.push(String(init?.method))
+    if (mode === 'forbidden' || mode === 'limited') return Response.json({}, { status: mode === 'limited' ? 429 : 403 })
+    const path = input instanceof Request ? input.url : input.toString()
+    if (path.endsWith('/task/42')) return Response.json({ code: 200,
+      data: { id: 42, taskType: 1, scriptId: 2708, taskStatus: 'failed', realCost: '0.12' } })
+    if (path.includes('/task/sub/list?')) return Response.json({ code: 200, data: { total: 0, rows: [] } })
+    throw new Error('Unexpected read')
+  } })
+  const deliver = vi.fn<ConstructorParameters<typeof GenerationWatchRuntime>[0]['deliver']>(async () => 'settled')
+  const runtime = new GenerationWatchRuntime({ store, client, ledger, deliver, warn: vi.fn(),
+    watchPollIntervalMs: 20, watchTimeoutMs: 5000, withoutInitiator: async operation => operation() })
+  try {
+    await ledger.begin({ method: 'storyboard_native_submit', scriptId: 2708, idempotencyKey: key, quotedAmount: '1.00',
+      quoteUnit: 'CNY', requestSha256: 'sha256:' + id, directPayment: { payer, approval: '4'.repeat(64) } })
+    await ledger.linkTasks(key, [42])
+    await store.create({ id, sessionId: SessionId('owner'), createdAt: Date.now(), deadlineAt: Date.now() + 5000,
+      packs: [{ key, previewPath: join(root, 'preview.json'), taskId: 42 }] })
+    runtime.start()
+    await vi.waitFor(async () => {
+      const state = await store.load(id)
+      if (mode === 'terminal') expect(state?.notice?.deliveredAt).toBeDefined()
+      else expect(state?.reviewRequired).toBe(true)
+    })
+    await runtime.close()
+    if (mode === 'terminal') {
+      expect(requests).toEqual(['GET', 'POST'])
+      expect((await ledger.find(key))?.task_charges).toMatchObject([{ task_id: 42, amount: '0.12' }])
+    } else {
+      expect(requests).toEqual(mode === 'switched' ? [] : ['GET'])
+      expect(deliver).not.toHaveBeenCalled()
+      expect((await ledger.find(key))?.task_charges).toBeUndefined()
+    }
+  } finally {
+    await runtime.close()
     await rm(root, { recursive: true, force: true })
   }
 })

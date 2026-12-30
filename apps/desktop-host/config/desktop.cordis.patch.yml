@@ -14,8 +14,7 @@
   config:
     transientErrorResume: { maxAttempts: 3, delayMs: 120000, codes: [SERVER, TIMEOUT, TRANSPORT, STREAM_CLOSED] }
 
-# The archived Bot bundle used to reserve the settings seat. Desktop now
-# loads DSH's session browser and the original Settings shell.
+# The native shell is the fallback. Desktop selects the Bot shell after user overrides.
 - id: ui-settings-general
   disabled: false
 
@@ -39,7 +38,7 @@
 - id: mcp-manager
   disabled: true
 
-# The former generative-card tool stays archived along with the separate Bot and view plugins.
+# The former generative-card tool stays archived.
 - id: dsh-visualize
   disabled: true
 - id: dsh-visualize-bridge
@@ -193,21 +192,18 @@
   config: {}
 
 - insert:
-    # Jubian is an optional production channel: its tools are found only
-    # by a search that names 剧变, and they need the token saved under Settings → Jubian. It
-    # also publishes the Remote services that connection reads, so it belongs on the Host
-    # rather than inside one agent preset.
+    # Save official MCP keys for the verified Muse account in the local credential service.
     - id: tool-jubian
       name: '@deepseek-ai/dsh-tool-jubian'
       config:
+        officialMcp: true
+        workspaceSecrets: false
+        # Supply the local decoder for explicit official recovery. No background poller is registered.
         videoRecoverySettings: true
-        imagePlatformId: KU_AI
-        imageAllowedStandardIds: [76, 66, 86]
         promptRiskReview:
           terms: [国旗, 国徽, 党旗, 党徽, 军旗, 军徽, 政治标语, 领袖画像, 共产主义红色象征, 露骨色情, 血腥伤害, 极端主义标识]
           contextChars: 24
           maxMatches: 100
-        generationWatch: true
 
     - id: ui-muse-data
       name: '@deepseek-ai/dsh-client-ui-muse-data'
@@ -264,7 +260,7 @@
         consoleTools: true
         # The knowledge tool stays discoverable even when the console lacks a versioned company directory.
         knowledgeTool: true
-        knowledgeSkills: !!js "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '0' ? undefined : { desktopMcp: true }"
+        knowledgeSkills: !!js "process.env.MUSE_COMPANY_KNOWLEDGE_SKILLS === '0' ? undefined : { desktopMcp: true, preferredMethods: ['muse-asset-design', 'muse-video-production', 'muse-episode-delivery', 'protagonist-asset-sheet'] }"
         mediaTools: true
         # Douyin videos are downloaded only by the data station under this account origin.
         douyinDownloadTool: true
@@ -272,13 +268,11 @@
         dataStation: true
         # Connector tokens are saved in Settings or the web console. The gateway keeps them.
         connectors: true
-        # The 剧变 token saved in Settings is also stored in this person's 剧变 connector, so the console reads their 剧变 projects (owner 12-05).
-        jubianConsoleTokenRef: JUBIANAI_ADMIN_TOKEN
-        # Paid image, video, upscale and subtitle-erase generation through the account gateway, charged per person.
-        generationTools: true
-        # Our own video through the gateway beside the 剧变 connector; the gateway's model list says which video models are open.
-        videoGeneration: true
-        # The 剧变 token the connector stores as a named reference is masked in tool results like the sign-in token.
+        # The shared profile can read the signed-in owner's history. Desktop adds workspace reads.
+        generationTools: false
+        videoGeneration: false
+        generationHistory: account
+        # Mask old credential references in retained results without using them for official MCP.
         maskCredentialRefs: [JUBIANAI_ADMIN_TOKEN, JUBIANAI_TOKEN]
         mediaNodePath: !!js process.execPath
         mediaFfmpegPath: !!js process.env.DSH_FFMPEG_PATH || 'ffmpeg'
@@ -342,24 +336,43 @@
         b: 0.75
         keywords:
           muse_feedback_download: [意见箱日志, 意见附件, 下载日志, 下载意见附件]
-          muse_console_read: [管理台, 权限清单, 剧本库, 剧本对账, 候选剧目, 我的用量, 用量管理, 额度, 生成记录, 导出记录, 意见箱, 连接器状态, 连接器记录, 我的电脑, 服务器状态, 服务状态, 数据榜, 储备栏, ADX题材, 短剧创作者中心, 人员名单, 我在管理台能做什么]
+          muse_console_read: [管理台, 权限清单, 剧本库, 剧本对账, 候选剧目, 我的用量, 用量管理, 额度, 管理台生成记录, 导出记录, 意见箱, 连接器状态, 连接器记录, 我的电脑, 服务器状态, 服务状态, 数据榜, 储备栏, ADX题材, 短剧创作者中心, 人员名单, 我在管理台能做什么]
           muse_kb: [公司知识库, 查找知识, 阅读知识, 知识关联, 专业方法]
-          muse_asset_manifest: [本地资产清单, 剧本读到哪一集, 角色图版本, 选用参考图, 修改资产提示词, 人像编号]
-          muse_asset_generate: [生成资产图, 重做角色图, 批量生图, 生成场景图, 生成道具图]
           muse_script_hand_in: [交剧本, 交稿, 交到剧本库, 存进剧本库, 剧本入库, 交精修稿, 交换梗稿, 交改编稿]
           muse_script_fetch: [取剧本, 拿底子, 找底子, 剧本正文, 整本剧本, 下载剧本, 剧本库取稿, 换梗底子, 改编底子]
           muse_console_change: [改管理台, 改剧本标签, 保存剧本, 定稿, 撤回定稿, 认领剧本, 改派剧本, 放回剧本, 归档剧本, 处理意见, 回复意见, 归档意见, 知识库建议, 数据采集, 采集间隔, 指定抖音话题, 加入储备栏, 移出储备栏]
-          jubian_find: [剧变剧本, 剧变项目, 剧变可认领剧本]
-          jubian_project: [剧变建项目, 剧变项目回执, 剧变分享项目]
-          jubian_manuscript: [剧变稿件, 剧变上传剧本]
-          jubian_asset: [剧变素材, 剧变角色素材, 剧变场景素材]
-          jubian_storyboard: [剧变视频卡, 剧变分镜卡, 剧变出片, 剧变视频生成, 生视频, 出片, 视频生成, 生成视频, 镜头视频, 批量出片, 按集出片, 剧变去字幕, 剧变擦字幕, 去字幕, 擦字幕]
-          jubian_video: [剧变视频任务, 剧变任务进度, 剧变实扣, 剧变生图, 剧变出图, 首帧, 剧变超分, 超分, 转高清]
-          jubian_catalog: [剧变模型, 剧变报价, 剧变分集列表]
-          jubian_budget: [剧变预算, 剧变项目预算, 剧变项目额度, 剧变剩余额度, 项目总预算, 项目额度, 剩余额度, 额度查询, 预算调整, 花了多少钱, 剧变余额, 账户余额, 余额查询, Muse 额度]
-          jubian_media: [剧变下载, 剧变取回, 取回视频, 取回图片, 下载成片]
-          drama_project: [项目圣经, 本地项目圣经, 人物关系, 修改画幅, 本地项目, 本地项目配置, 项目映射]
+          jubian_official: [
+            剧变时代, 剧变官方, 官方 MCP, 剧变项目, 剧变分集, 剧变分镜, 剧变素材, 剧变任务, 剧变余额, 剧变价目, 剧变原单, 取回原单,
+            剧变视频, 剧变预算, 剧变报价, 剧变出片,
+            剧变剧本, 剧变可认领剧本,
+            剧变建项目, 剧变项目回执, 剧变分享项目, 短剧项目, 剧变建项, 制作项目, 视频项目, 创建视频项目,
+            剧变稿件, 剧变上传剧本, 稿件登记,
+            剧变角色素材, 剧变场景素材, 素材清单, 角色图版本, 选用参考图, 查询资产, 出图结果,
+            剧变视频卡, 剧变分镜卡, 剧变去字幕, 字幕擦除, 擦字幕, 去字幕, 镜头重做, 短剧制作, 拍成短剧, 做成短剧, 拍短剧, 短剧拍摄,
+            按剧本制作, 剧本转视频, 做成视频, 分镜视频, 剧变视频生成, 生视频, 生成视频, 出片, 视频生成, 镜头视频, 批量出片, 按集出片,
+            剧变擦字幕,
+            剧变视频任务, 查看视频进度, 视频任务进度, 生成进度, 视频结果, 已生成视频, 视频来源, 查询任务实扣, 任务状态, 生成记录, 生图, 出图,
+            批量生图, 图片生成, 生成资产图, 生成角色图, 生成场景图, 生成道具图, 资产图, 海报, 角色图, 场景图, 道具图, 参考图,
+            首帧, 超分, 画质提升, 高清, 转高清, 放大视频, 剧变任务进度, 剧变实扣, 剧变生图, 剧变出图, 剧变超分,
+            剧变模型, 剧变分集列表,
+            剧变项目预算, 剧变项目额度, 剧变剩余额度, 项目总预算, 项目额度, 剩余额度, 额度查询, 预算调整, 花了多少钱, 账户余额, 余额查询, 项目剩余额度,
+            下载视频, 下载成片, 下载图片, 下载素材, 取回视频, 保存视频, 剧变下载, 剧变取回, 取回图片,
+            剧变写卡, 写分镜卡, 保存分镜, 实卡回读, 剧变生成, 只提交不下载, 剧变只提交, 停止出片, 叫停生成, 原单对账, 查原任务, 原单取回,
+            取回原单视频
+          ]
+          drama_project: [项目圣经, 本地项目圣经, 人物关系, 修改画幅, 短剧项目, 本地项目, 项目文件夹, 项目目录, 项目配置, 初始化项目, 项目初始化, 本地项目配置, 项目映射]
           drama_shot: [写镜头脚本, 校验分镜, 本地镜头预算]
+          generation_job: [Muse旧单, 旧任务取回, 历史生成文件, 旧单费用, 恢复旧任务, 旧生图回执, 旧视频回执]
+          video_project: [旧项目分镜, 历史选片, 旧项目候选片]
+          video_settings: [历史视频设置, 旧视频偏好]
+          video_batch: [旧视频批次, 历史批次回执]
+          # Subscriptions may own image_generate and video_generate. Never label a producer as a receipt reader.
+          video_upscale: [旧超分回执]
+          subtitle_erase: [旧擦字幕回执]
+          muse_image_history: [旧生图回执]
+          muse_video_history: [旧视频回执]
+          muse_asset_manifest: [本地资产清单, 旧资产清单, 本地素材版本, 角色提示词]
+          muse_asset_generate: [素材生成历史, 资产出图回执, 素材重做记录]
           drama_character_reference_project: [角色参考项目, 人物参考项目]
           drama_character_references: [角色参考图, 人物参考图, 角色三视图]
           drama_character_reference_view: [查看角色参考图, 预览人物参考图]
@@ -367,7 +380,7 @@
           mcp__muse-computer__launch_app: [打开软件, 启动应用, 打开程序, launch app]
           mcp__muse-computer__get_window_state: [查看窗口, 查看屏幕, 屏幕截图, 看界面]
           video_compress: [压缩视频, 视频压缩, 压缩录屏, 视频瘦身, 制作证明, 缩小视频, 压到, MB]
-          video_inspect: [抽帧, 看视频, 查看画面, 切镜, 运镜, 动作观察]
+          video_inspect: [抽帧, 看视频画面, 查看画面, 切镜, 运镜, 动作观察]
           video_contact_sheet: [视频接触表, 缩略图总览, 视频画面总览, 拼图预览]
           audio_transcribe: [语音识别, 台词转写, 音频转文字, 听视频]
           video_audio_clip: [原片回听, 原声片段, 复听, 核听, 声响, 听音]
@@ -405,7 +418,7 @@
           drama_script_download: [剧壳下载, 下载剧壳剧本, 剧本下到工作区]
           drama_shell_upload: [剧壳上传, 上传到剧壳, 传剧壳, 剧壳建剧, 成片上传, 交付剧壳]
           muse_media_data: [抖音数据, 抖音作品数据, 抖音链接数据, 抖音播放量, 抖音点赞, 抖音评论数, 抖音互动数据]
-          douyin_download: [抖音下载, 下载视频, 下载抖音视频, 抖音合集下载, 抖音下载进度, 抖音下载额度, 数据站下载]
+          douyin_download: [抖音下载, 下载抖音视频, 抖音合集下载, 抖音下载进度, 抖音下载额度, 数据站下载]
           hongguo_search: [红果搜索, 搜红果短剧, 按剧名找短剧, 红果剧集编号, 抖音短剧剧名]
           hongguo_download: [红果下载, 下载红果短剧, 下载短剧全集, 抖音短剧下载, 抖音完整短剧]
           hongguo_download_info: [红果分集目录, 红果集数, 核对红果剧集]
@@ -413,22 +426,16 @@
           screenplay_export_docx: [Word, docx, 导出剧本, 剧本文档]
           load_workspace_dependencies: [Word, docx, Office, 文档处理, 工作间依赖]
           muse_skill_evolution: [技能进化, 技能学习, 经验复盘, 技能提案, 技能版本, 撤回技能]
-          image_generate: [生图, 出图, 批量生图, 资产图, 海报, 角色图, 场景图, 道具图, 参考图]
-          video_generate: [Muse 出视频, Muse 出片, 镜头重做, 视频项目出片]
-          video_project: [Muse 视频项目, 旧视频项目, 镜头版本, 选用镜头, 镜头记录]
-          video_upscale: [Muse 画质提升, Muse 超分, Muse 转高清, 放大视频]
-          subtitle_erase: [Muse 字幕擦除, Muse 去字幕, Muse 擦字幕]
-          generation_job: [生成进度, 生成记录, 任务状态, 我生成的, 出图结果]
 
         capabilities:
           - id: jubian
-            title: 剧变项目与制作
-            description: 按已连接的剧变账号查平台项目、素材和原单。镜头出片和去字幕用分镜工具，生图、超分与进度用视频工具，取件用媒体工具。提交前核实通道、项目与费用，未连接请用户在设置中连接剧变，勿在聊天中索取令牌。
-            tools: ['jubian_*']
+            title: 剧变官方 MCP
+            description: 剧变只用 jubian_official 查项目、素材、分镜、任务和费用，按授权建项、写卡、生成或取回成功的原单视频。先登录 Muse，在设置 → 剧变保存本人官方 MCP Key，勿在聊天中索取。操作以实际可用范围为准。写卡不授权生成。只提交时报告回执后停止，叫停立即停。受理不明只核原单，不重发、不换通道。
+            tools: [jubian_official]
           - id: generation
-            title: Muse 账号下的项目与生成记录
-            description: 按原账号和项目编号查找镜头、批次及结果。与剧变项目分开，不能凭同名互换或在其他通道失败后自动代发。
-            tools: [image_generate, video_project, video_settings, video_generate, video_batch, video_upscale, subtitle_erase, generation_job, image_contact_sheet]
+            title: Muse 历史生成与取回
+            description: 按原来源查旧项目、选片、批次、费用与回执。用 generation_job 取回原文件。旧单只读，禁止补发。缺权限或所选通道缺能力时停止，不自动换通道。
+            tools: [generation_job, video_project, video_settings, video_batch, image_generate, video_generate, video_upscale, subtitle_erase, muse_image_history, muse_video_history]
           - id: interaction
             title: 对话交互与反馈
             description: 向用户提问、收集选择，提交和查询产品反馈，下载有权查看的意见附件。
@@ -444,15 +451,15 @@
           - id: video-understanding
             title: 视频理解与转写
             description: 查看视频画面、抽帧、识别对白和字幕，提取原声片段供回听。
-            tools: [video_inspect, video_contact_sheet, video_audio_clip, audio_transcribe, video_ocr]
+            tools: [video_inspect, video_contact_sheet, image_contact_sheet, video_audio_clip, audio_transcribe, video_ocr]
           - id: screenplay
             title: 剧本与分镜
             description: 按本地目录查看项目与记录的剧变映射，整理剧本、编写镜头脚本并对照来源证据。
             tools: [drama_project, drama_shot, 'manuscript_*', video_inspect]
           - id: assets
             title: 本地项目资产与角色参考
-            description: 用 muse_asset_manifest 读写本地清单、查看和选用版本，用 muse_asset_generate 生成清单中的图片。人物参考库仅供检索和看图，候选图不自动成为生成素材。
-            tools: ['drama_character_*', muse_asset_manifest, muse_asset_generate]
+            description: 离线查看本地资产清单、提示词、版本、选中素材与历史回执。检索和查看本地人物参考图。候选图不会自动成为生成素材。
+            tools: [muse_asset_manifest, muse_asset_generate, 'drama_character_*']
           - id: editing-delivery
             title: 剪辑配乐与交付
             description: 导出 Word 剧本、处理 Office 文档、创建剪映草稿、查找草稿目录、匹配配乐，核验工具或脚本导出的成片。

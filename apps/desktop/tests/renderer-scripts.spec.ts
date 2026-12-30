@@ -77,7 +77,7 @@ it.each(readdirSync(renderer).filter(file => file.endsWith('.html')))('%s declar
   expect(clashes(classicScripts(document))).toEqual([])
 })
 
-it('ships the greeting particle mark used by the boot screen and installer', () => {
+it('ships the greeting particle mark used by the welcome screen and installer', () => {
   const generator = fileURLToPath(new URL('../scripts/render-muse-mark.mjs', import.meta.url))
   execFileSync(process.execPath, [generator, '--check'], { env: {}, timeout: 10_000 })
   const svg = readFileSync(new URL('assets/muse-mark.svg', renderer), 'utf8')
@@ -91,13 +91,14 @@ it('ships the greeting particle mark used by the boot screen and installer', () 
   } finally { dom.window.close() }
 })
 
-it('renders only the particle mark and actual milestones, keeping the latest revision through handoff', async () => {
+it.each(['avatar', 'fade', 'reduced', 'disposed'] as const)('renders Muse Bot milestones and handles the %s handoff', async (mode) => {
   const dom = new JSDOM(readFileSync(new URL('boot.html', renderer), 'utf8'), { runScripts: 'outside-only', pretendToBeVisual: true })
   try {
     dom.window.matchMedia = vi.fn((media: string) => Object.assign(new dom.window.EventTarget(),
-      { matches: false, media, onchange: null, addListener: vi.fn(), removeListener: vi.fn() }))
-    const steps = 7
-    const view: BootSceneView = { revision: 1, locale: 'zh', label: '启动中', brand: 'Muse',
+      { matches: mode === 'reduced' && media.includes('reduced-motion'), media, onchange: null, addListener: vi.fn(), removeListener: vi.fn() }))
+    const stages = ['改编', '分镜', '资产', '出片', '配音', '剪辑', '交付']
+    const steps = stages.length
+    const view: BootSceneView = { revision: 1, locale: 'zh', label: '启动中', stages,
       captions: Array.from({ length: steps }, (_, i) => `说明${i}`), readyCaption: '好了', slowCaption: '稍等', done: Array<boolean>(steps).fill(false) }
     const unsubscribe = vi.fn()
     const api = { status: vi.fn(async () => view), finished: vi.fn(async () => {}),
@@ -109,23 +110,48 @@ it('renders only the particle mark and actual milestones, keeping the latest rev
     const page = dom.window.document
     expect(api.subscribe).toHaveBeenCalledOnce()
     await vi.waitFor(() => { expect(page.getElementById('scene')?.hidden).toBe(false) })
-    expect(page.querySelector('script[src="boot-cast.js"]')).toBeNull()
-    expect(page.querySelector('#mark')?.getAttribute('src')).toBe('assets/muse-mark.svg')
-    expect(page.querySelector('#brand')?.textContent).toBe('Muse')
-    expect(page.querySelectorAll('#steps i')).toHaveLength(steps)
+    expect(page.querySelector('script[src="boot-cast.js"]')).not.toBeNull()
+    expect(page.querySelectorAll('#stage .bot')).toHaveLength(steps)
+    expect(page.querySelector('#stage .muse .bt-leg')).not.toBeNull()
+    expect([...page.querySelectorAll('#stage .label')].map(label => label.textContent)).toEqual(stages)
+    expect(page.querySelectorAll('#dots i')).toHaveLength(steps)
     expect(page.getElementById('caption')?.textContent).toBe('说明0')
     const publish = api.subscribe.mock.calls[0]![0]
     publish({ ...view, revision: 2, done: [true, false, true, false, false, false, false] })
     publish(view)
-    expect(page.querySelector('#caption')?.textContent).toBe('说明1')
-    expect(page.querySelectorAll('#steps .done')).toHaveLength(2)
-    expect(page.querySelector('#steps i:nth-child(2)')?.className).toBe('now')
+    await vi.waitFor(() => { expect(page.querySelector('#caption')?.textContent).toBe('说明1') })
+    expect(page.querySelectorAll('#dots .done')).toHaveLength(2)
+    expect(page.querySelector('#dots i:nth-child(2)')?.className).toBe('now')
+    expect(page.querySelector('.bot.now')?.getAttribute('data-i')).toBe('1')
     expect(api.finished).not.toHaveBeenCalled()
-    publish({ ...view, revision: 3, done: view.done.map(() => true), landing: null })
+    const stage = page.getElementById('stage')!
+    const { DOMRect } = page.defaultView!
+    stage.getBoundingClientRect = () => new DOMRect(40, 30, 600, 300)
+    Object.assign(dom.window, { DOMMatrixReadOnly: class { readonly m41 = 300 } })
+    const landing = mode === 'fade' ? null : { x: 65, y: 117, size: 60 }
+    publish({ ...view, revision: 3, done: view.done.map(() => true), landing })
     publish({ ...view, revision: 4 })
-    expect(page.querySelector('#caption')?.textContent).toBe('好了')
-    expect(api.finished).toHaveBeenCalledOnce()
+    expect(page.body.classList.contains('leaving')).toBe(true)
+    const quick = mode === 'fade' || mode === 'reduced'
+    expect(page.body.classList.contains('quick')).toBe(quick)
+    const flyer = page.getElementById('flyer')!
+    if (quick) expect(flyer.childElementCount).toBe(0)
+    else {
+      expect(flyer.style.left).toBe('35px')
+      expect(flyer.style.top).toBe('87px')
+      expect(flyer.querySelector('.bt-leg')).not.toBeNull()
+      expect(page.querySelectorAll('#boot-muse')).toHaveLength(1)
+    }
+    if (mode !== 'disposed') {
+      await vi.waitFor(() => { expect(api.finished).toHaveBeenCalledOnce() }, { timeout: 2500 })
+      expect(page.querySelector('#caption')?.textContent).toBe('好了')
+      if (!quick) expect(flyer.classList.contains('flying')).toBe(true)
+    }
     dom.window.dispatchEvent(new dom.window.Event('pagehide'))
     expect(unsubscribe).toHaveBeenCalledOnce()
+    if (mode === 'disposed') {
+      await new Promise(resolve => setTimeout(resolve, 900))
+      expect(api.finished).not.toHaveBeenCalled()
+    }
   } finally { dom.window.close() }
 })

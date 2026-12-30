@@ -19,14 +19,15 @@
  */
 
 import { copyFile, mkdir, mkdtemp, writeFile } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { AUDIO_MIX_RESULT_SCHEMA, previewAudio } from './audio.ts'
-import type { Context } from '@deepseek-ai/cordis'
+import { FiberState, type Context } from '@deepseek-ai/cordis'
+import type {} from '@deepseek-ai/cordis-plugin-loader'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { createVideoSourceQaVerifier, type VideoSourceQaVerifier } from '@deepseek-ai/dsh-tool-video-inspect/source-qa'
 import z from '@deepseek-ai/schemastery'
-import { FONT_FAMILY_PATTERN, deliveryRenderSettings } from './delivery.ts'
+import { ENDING_AUDIO_ASSET, ENDING_EFFECT_ASSET, FONT_FAMILY_PATTERN, deliveryRenderSettings } from './delivery.ts'
 import { deliveryPolicyFor, resolveDeliveryPolicy } from './delivery-policy.ts'
 import { readBgmPlan } from './bgm.ts'
 import { BGM_LICENSE_RECORD_TOOL_SCHEMA, LICENSE_INFO_TOOL_SCHEMA } from '@deepseek-ai/dsh-bgm-license-info'
@@ -203,9 +204,9 @@ interface DramaRenderArguments {
   durationSeconds?: number
   /** Explicit intended use for an audio preview's advisory music license report. */
   intendedUse?: 'commercial' | 'non_commercial' | 'unknown'
-  /** Ending sound; required only for photorealistic or legacy marked delivery. */
+  /** Resolved ending sound. Body-only deliveries ignore it. */
   endingAudio?: string
-  /** Ending effect video; required only for photorealistic or legacy marked delivery. */
+  /** Resolved ending effect. Body-only deliveries ignore it. */
   endingEffect?: string
   /** Delivered file; required by `verify` and `stage_delivery`, defaulted for `render`. */
   output?: string
@@ -848,7 +849,7 @@ export async function runDramaRender(
 const CHECK_SHAPE = 'severity=failure 表示交付不可用（ok=false），warning 只记录不阻塞。'
 
 /** Model-facing base report and optional evidence for explicit audio profiles. */
-const RESULT_SCHEMA = {
+const resultSchema = (referenceDelivery: boolean) => ({
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -967,7 +968,9 @@ const RESULT_SCHEMA = {
     body_end_seconds: { type: 'number', required: true,
       description: '正片（不含片尾）结束时刻，秒。' },
     expected_duration_seconds: { type: 'number', required: true,
-      description: '按明确媒介计算的交付时长：3D 动画等于正片结束；写实或未声明媒介的旧项目再加片尾 2 秒。' },
+      description: referenceDelivery
+        ? '3D 动画和当前匹配的写实仅正文项目按正片时长交付。其他写实及未声明媒介的旧项目另加 2 秒片尾。'
+        : '按明确媒介计算的交付时长：3D 动画等于正片结束；写实或未声明媒介的旧项目再加片尾 2 秒。' },
     written: { type: 'array', required: true, items: { type: 'string' },
       description: '本次写入的绝对路径；verify 不改视频或所选 SRT，启用字幕视觉配置时保存字形测量证据。' },
     output: { type: 'string', required: true,
@@ -1088,10 +1091,10 @@ const RESULT_SCHEMA = {
       },
     },
   },
-} as const
+} as const)
 
 /** The operation choices, input obligations and result limits visible to the model. */
-const DESCRIPTION = '处理一集短剧的字幕、渲染准备、成片与检查，方法见 method。'
+const description = (desktop: boolean, referenceDelivery: boolean): string => '处理一集短剧的字幕、渲染准备、成片与检查，方法见 method。'
   + 'prepare 复制每镜成片到 video/<集>/shot_00N.mp4，按 ffprobe 实测时长写 editing/<集>-timeline.json，'
   + '按镜头起点拼接 48kHz 无损原声 master 到 audio/<集>.wav（不加增益、不逐镜重采样），安装 SRT，不编码画面。'
   + '源片 OCR 和完整审看使用 prepare.clips[].source。严格源复验同时返回 source_sha256 和清单里声明的 package。'
@@ -1116,8 +1119,11 @@ const DESCRIPTION = '处理一集短剧的字幕、渲染准备、成片与检�
   + 'subtitle_overlay 按 subtitle_plan 只去除完整覆盖且同文的外加 cue，导出新 SRT 与决定报告；部分重叠或文字不符只提醒，不自动切句。'
   + 'prepare/render 可用同一计划，原 SRT 不改写，草稿复用 resolved_srt 与 decision_report。原片烧字不可编辑或靠外加样式统一；evidence_paths 仅是调用方声明。'
   + 'render 按快照编码（旧时间线默认 1440x2560@60），24M 目标/30M 上限/48M 缓冲、H.264 high@5.1、AAC 192k/48kHz、+faststart。'
-  + '3D 动画不加水印、片尾或读取 ending 素材，仅混整集原声与 BGM。写实与旧项目定格真实尾帧 2 秒，'
-  + '按 ending_effect_fit 铺片尾特效，仅混 ending_audio 前 2 秒；只接受参数指定的随包素材及 SHA-256。'
+  + '3D 动画不加水印、片尾或读取 ending 素材，仅混整集原声与 BGM。'
+  + (referenceDelivery ? '匹配当前项目的写实仅正文版保留水印，省略片尾。其余' : '')
+  + '写实与旧项目定格真实尾帧 2 秒，'
+  + '按 ending_effect_fit 铺片尾特效，仅混 ending_audio 前 2 秒；'
+  + (desktop ? '桌面版从随包目录补齐省略的片尾文件并校验 SHA-256。未挂载时请显式提供两份路径。' : '只接受参数指定的随包素材及 SHA-256。')
   + '字幕只烧一次，标记类交付的「内容由AI生成」由 ASS 携带，不能另加 drawtext/overlay。'
   + '混音为原声+BGM（到正片结束）+适用片尾音，amix 后 alimiter=0.95；显式增益不改混音算法。'
   + 'h264_nvenc 探测失败回退 libx264，原因写入 encoder_fallback_reason 与日志；回读实际分辨率、帧率、码率、时长、大小和编码器。'
@@ -1142,6 +1148,18 @@ function toolSpeechCoverage(report: SpeechCoverageReport) {
     warnings: [...report.warnings] }
 }
 
+/** The Desktop Host resolves this native directory outside ASAR. Never search project or user skill roots. */
+function desktopEndingRoot(ctx: Context): string | undefined {
+  for (const row of ctx.get('loader')?.entries() ?? []) {
+    if (row.options.id !== 'skill-filesystem' || row.options.name !== '@deepseek-ai/dsh-skill-filesystem'
+      || row.disabled || row.fiber?.state !== FiberState.ACTIVE) continue
+    const config: unknown = row.fiber.effectiveConfig
+    if (typeof config === 'object' && config !== null && 'bundledSkillDir' in config
+      && typeof config.bundledSkillDir === 'string' && isAbsolute(config.bundledSkillDir)) return config.bundledSkillDir
+  }
+  return undefined
+}
+
 /**
  * Register the `drama_render` tool.
  * @param ctx - Host context carrying the tool registry.
@@ -1149,6 +1167,13 @@ function toolSpeechCoverage(report: SpeechCoverageReport) {
  */
 export function apply(ctx: Context, config: Config = {}): void {
   const settings = resolveSettings(config)
+  const desktop = process.env.MUSE_DESKTOP_HOST === '1'
+  // Describe the enabled exception without disclosing a project ID. The renderer still checks the live binding.
+  const referenceDelivery = desktop || Boolean(process.env.MUSE_REFERENCE_BODY_ONLY_PROJECT_ID)
+  const endingRule = desktop
+    ? '桌面版已挂载随包目录时可省略，显式路径优先。仅正文和 3D 动画不读取。'
+    : referenceDelivery ? '需要片尾时必填。匹配的写实仅正文项目和 3D 动画不读取。'
+      : '写实或旧版 render 必填，animation_3d 不读取且无需提供。'
   let sourceQaScope: {
     readonly verify: VideoSourceQaVerifier
     readonly verifyLocalClip?: Awaited<ReturnType<typeof createLocalClipRepairVerifier>>
@@ -1179,7 +1204,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   registerDramaVideo(ctx)
   ctx.tools.register(defineTool({
     name: 'drama_render',
-    description: DESCRIPTION,
+    description: description(desktop, referenceDelivery),
     parameters: {
       method: {
         type: 'string', required: true,
@@ -1245,11 +1270,11 @@ export function apply(ctx: Context, config: Config = {}): void {
       duration_seconds: { type: 'number', description: 'audio_preview 必填：试听长度，大于 0、最多 60 秒且不越正文结束。输出在新建 audio/previews/ 目录，不覆盖旧试听。' },
       intended_use: { type: 'string', enum: ['commercial', 'non_commercial', 'unknown'], description: 'audio_preview 可选：音乐实际用途，用于许可风险提示；不代表已经获得授权。' },
       ending_audio: { type: 'string',
-        description: '片尾音文件路径；写实或旧版 render 必填，animation_3d 不读取且无需提供。只能用随包素材 tweet-drama-background-render/assets/ending_audio.mp3'
+        description: '片尾音文件路径；' + endingRule + '只能用随包素材 tweet-drama-background-render/assets/ending_audio.mp3'
           + '（SHA-256 d1649e9c9231283a93ee3d28816c741ac3d389528654fca5ac69d75139943c0f，全长 3.474 秒）：'
           + '只有前 2 秒延迟到正片结束处进入混音，其余不进成片；换成别的文件 render 直接报错。' },
       ending_effect: { type: 'string',
-        description: '片尾特效视频路径；写实或旧版 render 必填，animation_3d 不读取且无需提供。只能用随包素材 tweet-drama-background-render/assets/ending_effect.mp4'
+        description: '片尾特效视频路径；' + endingRule + '只能用随包素材 tweet-drama-background-render/assets/ending_effect.mp4'
           + '（SHA-256 49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010，实测 1.020 秒）：'
           + 'timeline 的 ending_effect_fit 优先，缺省使用部署配置；stretch_to_window 时以 speed=0.51 铺满两秒，source_once 按原速播放一次。'
           + '换成别的文件会报错；source_once 拒绝长于两秒的素材，不做截断。' },
@@ -1263,13 +1288,17 @@ export function apply(ctx: Context, config: Config = {}): void {
       draft: { type: 'string', description: 'stage_delivery 必填。本集 02_剪映草稿 下由 jianying_draft 返回的实际草稿目录。' },
     },
     output: {
-      schema: RESULT_SCHEMA,
+      schema: resultSchema(referenceDelivery),
       render: (_args, value): ContentBlock[] => [{ type: 'text', text: JSON.stringify(value, null, 2) }],
     },
     execute: async ({ subtitle_srt, subtitle_plan, last_shot, ending_audio, ending_effect, bgm_plan,
       mix_profile, start_seconds, duration_seconds, intended_use, bgm_generation,
       speech_transcripts, speech_decisions, ...args }, exec) => {
       const session = exec.agent?.session
+      const endingRoot = desktop && args.method === 'render' && (ending_audio === undefined || ending_effect === undefined)
+        ? desktopEndingRoot(ctx) : undefined
+      const endingAudio = ending_audio ?? (endingRoot === undefined ? undefined : join(endingRoot, ENDING_AUDIO_ASSET.file))
+      const endingEffect = ending_effect ?? (endingRoot === undefined ? undefined : join(endingRoot, ENDING_EFFECT_ASSET.file))
       const { speech_coverage: coverage, ...report } = await runDramaRender({
         ...args,
         ...(subtitle_srt === undefined ? {} : { subtitleSrt: subtitle_srt }),
@@ -1283,8 +1312,8 @@ export function apply(ctx: Context, config: Config = {}): void {
         ...(duration_seconds === undefined ? {} : { durationSeconds: duration_seconds }),
         ...(intended_use === undefined ? {} : { intendedUse: intended_use }),
         ...(last_shot === undefined ? {} : { lastShot: last_shot }),
-        ...(ending_audio === undefined ? {} : { endingAudio: ending_audio }),
-        ...(ending_effect === undefined ? {} : { endingEffect: ending_effect }),
+        ...(endingAudio === undefined ? {} : { endingAudio }),
+        ...(endingEffect === undefined ? {} : { endingEffect }),
       }, settings, async (binding) => {
         const scope = sourceQaScope
         if (scope === undefined) throw Error('SOURCE_QA_HOST_UNAVAILABLE: 当前会话缺少源片复验服务，请恢复文件、沙箱策略和会话审看服务后重试。')

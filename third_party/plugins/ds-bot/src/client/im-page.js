@@ -423,6 +423,7 @@ export function ImPage({ roster, actions, renderFeishuSettings, openImPlugin }) 
   const [view, setView] = useState(null)
   const { busy, error, run } = useRun()
   const list = roster.im?.connections ?? []
+  const pending = roster.im?.pendingRemovals ?? []
   const available = roster.imAvailable ?? []
   const statuses = roster.imStatus ?? {}
   const platforms = (roster.im?.platforms ?? []).map(platformOf)
@@ -435,6 +436,14 @@ export function ImPage({ roster, actions, renderFeishuSettings, openImPlugin }) 
   const waiting = list.filter(conn => conn.requests.length > 0)
   return h('div', { className: 'bt-apps bt-im-page' },
     error ? h('div', { className: 'bt-im-banner', role: 'alert' }, hostText(error)) : null,
+    pending.length > 0 ? h('div', { className: 'bt-set-card bt-im-attn' }, pending.map(({ id, platform }) =>
+      h('div', { key: id, className: 'bt-set-row bt-im-bot', 'data-state': 'error' },
+        h(ImMark, { id: platform, size: 36 }),
+        h('span', { id: `bt-cleanup-${id}`, className: 'bt-set-copy', role: 'status' },
+          h('span', { className: 'bt-im-title' }, t(platformOf(platform).name)),
+          h('span', { className: 'bt-im-status' }, t('IM bot removed. Local cleanup is pending.'))),
+        h('button', { type: 'button', className: 'bt-soft bt-soft-sm', disabled: busy,
+          'aria-describedby': `bt-cleanup-${id}`, onClick: () => run(actions.imRemove(id)) }, t('Try again'))))) : null,
     waiting.length > 0 ? h('section', { className: 'bt-set-section' },
       h('h3', null, t('Waiting for approval')),
       h('div', { className: 'bt-set-card bt-im-attn' }, waiting.map(conn => h(Requests, { key: conn.id, conn, run, busy, actions, withSource: true })))) : null,

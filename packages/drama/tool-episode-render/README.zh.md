@@ -107,8 +107,8 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 | `start_seconds`、`duration_seconds` | `audio_preview` | 非负正文起点与大于零、最多 60 秒且不越过正文终点的试听时长 |
 | `bgm_generation` | 严格 `render` 采用配乐时必填，`audio_preview` 可选 | 项目内配乐合成收据，媒体 SHA-256 必须与实际 BGM 音轨一致 |
 | `intended_use` | 可选，`audio_preview` | `commercial`、`non_commercial` 或 `unknown`；覆盖计划中的声明用途，用于建议性许可风险提示 |
-| `ending_audio` | 带标记 `render` | 片尾音；只接受随包 `tweet-drama-background-render/assets/ending_audio.mp3`。成片只取它的前 2 秒，延迟到正片结束处 |
-| `ending_effect` | 带标记 `render` | 随包 `tweet-drama-background-render/assets/ending_effect.mp4`；默认 `source_once` 按原速播放，时间线显式 `stretch_to_window` 时把完整源特效适配 2 秒片尾 |
+| `ending_audio` | 有片尾且无法自动补齐时 | 只接受随包 `tweet-drama-background-render/assets/ending_audio.mp3`。原速取前 2 秒，从正片结束处播放 |
+| `ending_effect` | 有片尾且无法自动补齐时 | 只接受随包 `tweet-drama-background-render/assets/ending_effect.mp4`。时间线优先于部署设置，两者均未指定时按原速播放一次 |
 | `output` | `verify`、`stage_delivery`（`render`、`subtitle_overlay` 可选） | 成片或项目内全新外加字幕 SRT；显式字幕导出使用 `<output>.decision-report.json`，两文件均不覆盖 |
 | `force` | 可选 | `render` 忽略逐镜缓存、全部重编 |
 | `resume` | 可选，完整单集 `render` | 复用与当前输入完全一致且已复核的成片，或在项目内发布新候选 |
@@ -125,7 +125,7 @@ Host 调用方可提供 `SourceQaStagedAccess`，从私有捕获副本渲染，�
 
 所有项目输入与输出的相对路径都以 `project` 为基准，包括清单、字幕计划、对齐文档、字幕、BGM、片尾文件和显式输出。绝对路径保持不变。跨工具传递绝对 `project`；相对项目根目录只在入口按进程工作目录解析一次。项目外的片尾素材使用其安装位置的绝对路径。二进制与字体的部署配置保持不变。
 
-工具调用使用上表的 snake_case 参数名；注册的执行入口将其映射为渲染器内部的 camelCase 参数。通用必填参数在读文件前检查；片尾参数仅在异步解析明确媒介、选定带标记交付后才要求提供。缺输入、必要编码命令失败、片尾素材不是随包字节、`source_once` 特效长于片尾窗口或尾帧未获验证，都会抛错并给中文修法。成片自身的属性仍作为检查项返回，已编码交付会汇总报告实测缺陷。视觉检查失败会在正文编码前返回检查项，不发布新 MP4。
+工具调用使用上表的 snake_case 参数名，注册的执行入口将其映射为渲染器内部的 camelCase 参数。通用必填参数在读文件前检查。是否需要片尾由当前项目与时间线共同决定。缺输入、必要编码命令失败、片尾素材未通过摘要校验、`source_once` 特效长于片尾窗口或尾帧未获验证，都会抛错并给中文修法。成片属性仍作为检查项返回，已编码交付会汇总报告实测缺陷。视觉检查失败会在正文编码前返回检查项，不发布新 MP4。
 
 音频路径允许使用项目根目录的路径别名；输入及已有输出父目录解析后仍须位于真实项目目录内。试听与渲染时显式音频配置的增益优先于项目增益，项目增益优先于部署默认值；渲染预览显示相同的实际增益。
 
@@ -153,7 +153,7 @@ Muse 的 `short-drama`、`short-drama-v2` 和 `creation` 预设将 `bgmVolume` �
 
 `render` 与 `verify` 保留快照画幅。项目未声明媒介时使用快照的明确值；快照未声明时使用项目明确值。两者明确值冲突时要求重跑 `prepare`，不会静默覆盖。缺少交付快照的旧时间线保留旧版画幅；两处都未声明媒介时，结果报警并沿用带标记的旧版输出。显式 `canvas` 与快照画幅冲突时拒绝继续；动画时间线若声明的 `body_end` 不等于镜头终点，也会要求重新准备仅含正片的时间线。
 
-`animation_3d` 成片时长等于正片，不增加水印样式或事件，只混整集原声与 BGM，不打开片尾素材、不抽尾帧、不拼入缓存旧片尾，正片字幕仍启用。`photorealistic` 与未分类旧项目保留下面的带标记交付行为。所有方法的 `expected_duration_seconds` 都只增加所选策略的片尾长度。
+`animation_3d` 仅输出正片，保留字幕、原声与配乐，不加水印。`photorealistic` 和未分类旧项目通常保留水印与两秒片尾。仅当当前仿真人项目的正安全整数 `jubian_script_id` 与宿主指定的 `MUSE_REFERENCE_BODY_ONLY_PROJECT_ID` 逐字符匹配，才保留水印并省略片尾。旧时间线上的仅正文标志不能单独生效。两种无片尾模式都不读取片尾文件，不抽尾帧，不复用旧片尾，`expected_duration_seconds` 等于正片时长。
 
 ### 项目字幕与音频设置
 
@@ -203,16 +203,16 @@ Muse 的 `short-drama`、`short-drama-v2` 和 `creation` 预设将 `bgmVolume` �
 
 可选 `speech_decisions` 将调用方声明的核听决定绑定到完整证据哈希。源、转写、时间线、字幕或映射变化都会使绑定失效。先核听再补字、调整或明确保留不加字幕的决定，MP4与草稿核查复用同一份完整显示SRT。保留在原画面中的文字也属于该完整SRT，即使仅后加字幕的SRT已省略它。发现仍是建议；`listening_verified: false` 不会变成Host签发的人工验收声明。
 
-### 带标记交付前置：两份片尾素材
+### 需要片尾时如何提供两份素材
 
-带标记 `render` 要求两份随包素材，并在媒体命令前校验字节。缺失或替换素材只阻塞该模式；同目录正确哈希的另一份素材可证明安装目录存在，诊断据此指出安装缺失。
+需要片尾时，两份随包原件都必须可读。Muse 桌面单集 `drama_render` 从已启用且运行中的 `skill-filesystem` 的绝对路径 `bundledSkillDir` 分别补齐省略的参数。显式路径优先，错误时不换用默认文件。非桌面、无有效挂载或直接调用库时需传两份路径。渲染器在检查禁用视频前先核对两份素材和 SHA-256。缺件时若同目录的另一份原件通过校验，提示补回缺失的原件。否则请先核对路径及安装内容。校验失败不会生成新 MP4。
 
 | 素材 | 技能包内路径（`packages/drama/skills/skills/`） | 字节数 | SHA-256 |
 |---|---|---|---|
 | 片尾特效 | `tweet-drama-background-render/assets/ending_effect.mp4` | 904,502 | `49308bce84b964c5ec6768655e84920731dcaabe14509a0d84b4c92aea590010` |
 | 片尾音 | `tweet-drama-background-render/assets/ending_audio.mp3` | 83,432 | `d1649e9c9231283a93ee3d28816c741ac3d389528654fca5ac69d75139943c0f` |
 
-带标记交付的片尾严格为 2 秒（`ENDING_SECONDS = 2`）；片尾音只取前两秒，延迟至正片结束。时间线省略 `ending_effect_fit` 时保持 `source_once`：特效按自身原速播放一次，长于窗口时失败。显式 `stretch_to_window` 将完整源特效适配两秒窗口，不循环、不补黑场。随包特效长 1.020 秒，实测 speed 为 0.51；显式策略会返回 `ending_effect` 的源时长、目标覆盖时长和速度。两种策略均不改变正文终点、片尾音或随包字节校验，仍须提供两个片尾参数。
+片尾固定为 2 秒（`ENDING_SECONDS = 2`）。特效优先按时间线 `ending_effect_fit` 播放，未指定时用部署的 `defaultEndingEffectFit`，两处都省略时用 `source_once`。原速模式只播一次，余下时间保持定格，特效超过窗口则拒绝。桌面预设默认用 `stretch_to_window` 将 1.020 秒的原件以 0.51 倍速单次铺满两秒，不循环、不补黑。无显式策略时结果可省略 `ending_effect`，片尾音和正片结束点不变。
 
 ### subtitles 做什么
 
@@ -305,9 +305,9 @@ Muse 的 `short-drama`、`short-drama-v2` 和 `creation` 预设将 `bgmVolume` �
 | 画面 | 快照宽高与帧率，旧版默认 1440x2560@60，H.264 high@5.1，`yuv420p` |
 | 码率控制 | 目标 24M、上限 30M、缓冲 48M、GOP 2 秒 |
 | 总码率下限 | 成片整体 4.6 Mbps |
-| 片尾 | 3D 动画无片尾；带标记交付用最后一镜的真实尾帧定格 2.000 秒。默认 `source_once` 将特效以 0.90 不透明度叠在开头 1.020 秒；时间线显式 `stretch_to_window` 时，完整运动覆盖两秒 |
+| 片尾 | 3D 动画和匹配当前项目的仿真人仅正文版省略片尾。其余交付用最后一镜的真实尾帧定格 2.000 秒。特效按所选速度单次播放，以 0.90 不透明度滤色叠加 |
 | 字幕 | 旧样式使用配置字族、1080px 宽 ASS 画布上的字号 40、画布高度 140/1920 的底边距、字距 -2 及按宽度缩放的黑描边；`subtitle` 覆盖其正文字族、字号与边距。显式 `subtitle_visual` 则使用按参考高度缩放的字号与描边、零字距、居中位置及不折行。两种路径均保留带标记交付唯一的 `内容由AI生成` 水印与 `ScaledBorderAndShadow: yes`；烧录链以快照帧率的 `fps` 结尾，并保留拼接后的时间戳 |
-| 音频 | 按实际混音增益处理到正片结束。带标记交付保留片尾音前 2 秒延迟到正片结束，`amix` 关闭归一化，`alimiter=0.95` |
+| 音频 | 按实际混音增益处理到正片结束。有片尾时保留片尾音前 2 秒延迟到正片结束，`amix` 关闭归一化，`alimiter=0.95` |
 | 容器 | AAC 192k / 48kHz，`+faststart` |
 
 ### 三个已知的坑

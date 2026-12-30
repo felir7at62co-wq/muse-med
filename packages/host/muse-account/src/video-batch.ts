@@ -3,7 +3,7 @@
  * follows every shot of a confirmed batch, the durable record under the account home, and the read model for tools and cards.
  */
 import { createHash, randomBytes } from 'node:crypto'
-import { readdir, readFile, unlink } from 'node:fs/promises'
+import { lstat, readdir, readFile, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
@@ -499,6 +499,46 @@ function batchView(record: MuseVideoBatchRecord, fallbackPercent: number, episod
     ...(rest.stop === undefined ? {} : { stop: rest.stop }), started_at: rest.started_at, run_started_at: rest.run_started_at,
     finished_at: rest.finished_at, ...workbenchOf(record),
     ...(chosen === undefined ? {} : { shots: chosen.shots.map(shotRow) }) }
+}
+
+/**
+ * Read a single batch without loading the runner, resuming a request or changing its stored state.
+ * Old records lack an owner id. Every known job must still be readable on the current login, and at least one
+ * must corroborate the batch. Keep unacknowledged shots uncertain in this projection only.
+ * @param folder - Private batch directory.
+ * @param id - Validated local batch id.
+ * @param episode - Optional episode whose individual shots to include.
+ * @param fallbackPercent - Original estimate display policy.
+ * @param sessionId - Require the originating Session for tool calls. Omitted only for the owner's Host service.
+ * @param job - Login-bound job lookup. Failure ends the read without a second attempt.
+ * @returns Snapshot of the saved batch, without any pending actions.
+ */
+export async function readHistoricalBatch(folder: string, id: MuseVideoBatchId, episode: string | undefined,
+  fallbackPercent: number, sessionId: string | undefined,
+  job: (id: MuseGenerationJobId) => Promise<MuseGenerationJob>): Promise<MuseVideoBatchView> {
+  const path = join(folder, id + '.json')
+  const info = await lstat(path).catch(() => undefined)
+  if (!info?.isFile() || !(await lstat(folder)).isDirectory()) throw new MuseGenerationError('not-found')
+  const decoded = batchRecord.safeParse(JSON.parse(await readFile(path, 'utf8')))
+  if (!decoded.success || decoded.data.batch_id !== id) throw new MuseGenerationError('invalid-response')
+  const record = decoded.data
+  if (sessionId !== undefined && sessionId !== record.session_id) throw new MuseGenerationError('forbidden')
+  let verified = false
+  for (const { shot } of shotsOf(record)) {
+    if (shot.job_id !== undefined) {
+      const authorized = await job(shot.job_id)
+      if (authorized.job_id !== shot.job_id || authorized.kind !== 'video'
+        || (shot.sent !== undefined && authorized.request_id !== undefined && authorized.request_id !== shot.sent.key)) {
+        throw new MuseGenerationError('forbidden')
+      }
+      verified = true
+    } else if (shot.sent !== undefined && shot.state === 'queued') shot.state = 'uncertain'
+  }
+  if (!verified) throw new MuseGenerationError('forbidden')
+  const view = batchView(record, fallbackPercent, episode)
+  // An unresolved submission can still cost money. The confirmed subtotal is never the final charge in that case.
+  return view.totals.possibly_charged && view.spent.state === 'final'
+    ? { ...view, spent: { ...view.spent, state: 'partly-unpriced' } } : view
 }
 
 /** How many shots of a batch named for a drama have a workbench place and how many were sent without one, once any was. */

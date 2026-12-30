@@ -3,7 +3,7 @@
  * reference, a one-directional value, and a status answer that never carries
  * the token back.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { credentialRef } from '@deepseek-ai/dsh-credentials'
 import { MemoryCredentials } from '../../../credentials/credentials/tests/memory.ts'
@@ -68,25 +68,38 @@ describe('the jubianToken Remote namespace', () => {
     expect(await stored()).toBe('seeded')
   })
 
-  it('reports a provider refusal with the seam\'s own message and only the reference in the details', async () => {
+  it('preserves the standalone refusal code and reference without forwarding provider messages or causes', async () => {
     const ctx = new Context()
+    const privateText = 'fixture-provider-secret'
     ctx.provide('credentials', {
-      describe: async () => ({ configured: true, source: 'env', writable: false }),
-      set: async () => { throw new Error('refusing to write a reference shadowed by the launching environment') },
-      unset: async () => { throw 'plain refusal' },
+      describe: async () => { throw new Error(privateText) },
+      set: async () => { throw new Error('refused ' + privateText, { cause: privateText }) },
+      unset: async () => { throw privateText },
     })
     await ctx.plugin(JubianToken)
 
-    for (const call of [(): Promise<unknown> => ctx.jubianToken.set('next'),
+    for (const call of [(): Promise<unknown> => ctx.jubianToken.describe(), () => ctx.jubianToken.set(privateText),
       (): Promise<unknown> => ctx.jubianToken.unset()]) {
-      await expect(call()).rejects.toMatchObject({
+      const outcome = call()
+      await expect(outcome).rejects.toMatchObject({
         code: 'jubian-token/rejected',
         details: { ref: 'JUBIANAI_ADMIN_TOKEN' },
       })
+      await expect(outcome).rejects.not.toThrow(privateText)
+      await expect(outcome).rejects.not.toHaveProperty('cause')
     }
-    await expect(ctx.jubianToken.set('next')).rejects.toThrow(
-      'refusing to write a reference shadowed by the launching environment')
-    await expect(ctx.jubianToken.unset()).rejects.toThrow('plain refusal')
+  })
+
+  it('retires direct credentials on Desktop even without an explicit official setting', async () => {
+    vi.stubEnv('MUSE_DESKTOP_HOST', '1')
+    try {
+      const { ctx, stored } = await boot({ JUBIANAI_ADMIN_TOKEN: 'old-reference' })
+      await expect(ctx.jubianToken.describe()).rejects.toMatchObject({ code: 'jubian-token/retired' })
+      await expect(ctx.jubianToken.set('replacement')).rejects.toMatchObject({ code: 'jubian-token/retired' })
+      await expect(ctx.jubianToken.unset()).rejects.toMatchObject({ code: 'jubian-token/retired' })
+      await expect(stored()).resolves.toBe('old-reference')
+      await ctx.fiber.dispose()
+    } finally { vi.unstubAllEnvs() }
   })
 
   it('answers with the projected fields even when the provider widens its reply', async () => {

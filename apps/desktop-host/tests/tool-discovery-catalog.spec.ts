@@ -36,7 +36,9 @@ function packagesFromRows(value: unknown): string[] {
 }
 
 beforeAll(async () => {
-  catalog = await collectToolCatalog()
+  // The reference catalogs both deployments. The production-search suite independently checks the live plugin registration.
+  catalog = (await collectToolCatalog()).map(pack => pack.pkg === '@deepseek-ai/dsh-tool-jubian'
+    ? { ...pack, schemas: pack.schemas.filter(schema => schema.name === 'jubian_official') } : pack)
   const schemas = new Map(catalog.flatMap(entry => entry.schemas).map(schema => [schema.name, schema]))
   // The desktop Office plugin registers this local tool outside the generic package catalog.
   const ctx = new Context()
@@ -77,7 +79,10 @@ it.each([undefined, '0', '1', 'true'])('offers company skills with Desktop sign-
   expect(settings.baseUrl).toBe(baseUrl)
   expect(settings.knowledgeTool).toBe(true)
   expect(settings.consoleTools).toBe(true)
-  if (flag !== '0') expect(settings.knowledgeSkills).toMatchObject({ desktopMcp: true, requestTimeoutMs: 5000, retryMs: 10_000 })
+  if (flag !== '0') expect(settings.knowledgeSkills).toMatchObject({
+    desktopMcp: true, requestTimeoutMs: 5000, retryMs: 10_000,
+    preferredMethods: ['muse-asset-design', 'muse-video-production', 'muse-episode-delivery', 'protagonist-asset-sheet'],
+  })
   else expect(settings.knowledgeSkills).toBeUndefined()
   expect(config.alwaysLoad).not.toContain('muse_kb')
   expect(capabilityMemberships('muse_kb', config.capabilities ?? [])).toEqual(['knowledge'])
@@ -115,8 +120,8 @@ it.each(['short-drama', 'short-drama-v2', 'standard', 'bot-coordinator'])('class
   const schemas = catalog.filter(entry => packages.has(entry.pkg)).flatMap(entry => entry.schemas)
   expect(schemas.length).toBeGreaterThan(30)
   const resident = new Set([...config.alwaysLoad, 'tool_search', 'tool_context'])
-  // The reference catalog includes optional remote packaging and chat token tools.
-  // Classify them only if their matching Desktop configuration makes them available.
+  // Product packaging and credential tools require explicit opt-in. Only names are classified here.
+  // The workspace history suite checks the read-only schemas behind the two asset names.
   const account = loadOverlayPatches('desktop-discovery-catalog', patchPath)
     .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
   const settings: unknown = account?.config
@@ -151,23 +156,27 @@ it.each([
 })
 
 it.each([
-  ['修改剧变分镜卡', 'jubian_storyboard'],
-  ['剧变出片', 'jubian_storyboard'],
-  ['剧变去字幕', 'jubian_storyboard'],
-  ['剧变超分', 'jubian_video'],
-  ['剧变任务进度', 'jubian_video'],
-  ['取回视频', 'jubian_media'],
+  ['修改剧变分镜卡', 'jubian_official'],
+  ['剧变出片', 'jubian_official'],
+  ['剧变去字幕', 'jubian_official'],
+  ['剧变超分', 'jubian_official'],
+  ['剧变任务进度', 'jubian_official'],
+  ['取回视频', 'jubian_official'],
   ['核验成片', 'production_check'],
   ['项目映射', 'drama_project'],
+  ['核对剧变分镜', 'jubian_official'],
   ['根据剧本写镜头脚本', 'drama_shot'],
 ])('prioritizes the editing surface requested by %s', (query, expected) => {
   expect(catalogIndex.explicitNames(query)).toContain(expected)
   expect(catalogIndex.search(query, 1)[0]?.name).toBe(expected)
 })
 
-it.each(['剧变预算', '项目总预算', '项目额度', '剩余额度'])(
-  'recalls jubian_budget for the Chinese budget query %s', (query) => {
-    expect(catalogIndex.search(query, config.maxResults ?? 8).map(result => result.name)).toContain('jubian_budget')
+it.each([
+  '剧变余额', '剧变项目', '剧变预算', '剧变出片', '剧变原单', '剧变任务', '剧变写卡', '实卡回读',
+  '只提交不下载', '叫停生成', '原单对账', '取回原单视频',
+])(
+  'recalls the only Desktop Jubian tool for %s', (query) => {
+    expect(catalogIndex.search(query, 1)[0]?.name).toBe('jubian_official')
   })
 
 it('limits general knowledge guidance to actions present with just the directory', () => {
@@ -176,11 +185,13 @@ it('limits general knowledge guidance to actions present with just the directory
   expect(knowledge?.description).not.toMatch(/skill_catalog|muse_skill_evolution|管理技能版本/u)
 })
 
-it('describes jubian_budget as the project total budget so a search can name it', () => {
-  const budget = catalog.flatMap(entry => entry.schemas).find(schema => schema.name === 'jubian_budget')
-  expect(budget?.description).toContain('剧变')
-  expect(budget?.description).toContain('项目总预算')
-  expect(config.keywords?.jubian_budget).toEqual(expect.arrayContaining(['剧变预算', '项目额度', '剩余额度']))
+it('directs project and budget searches to the official tool without advertising a legacy deployment', () => {
+  const tools = catalog.flatMap(entry => entry.schemas).filter(schema => schema.name.startsWith('jubian_'))
+  expect(tools.map(tool => tool.name)).toEqual(['jubian_official'])
+  expect(config.keywords?.jubian_official).toEqual(expect.arrayContaining(['剧变预算', '项目总预算', '项目额度', '剩余额度']))
+  expect(Object.keys(config.keywords ?? {}).filter(name => name.startsWith('jubian_'))).toEqual(['jubian_official'])
+  expect(config.capabilities?.find(row => row.id === 'jubian')?.tools).toEqual(['jubian_official'])
+  expect(config.alwaysLoad).not.toContain('jubian_official')
 })
 
 it('keeps native delivery, project and memory tools deferred while giving each a capability', () => {
@@ -211,11 +222,15 @@ it('recalls the account data-station Douyin downloader without making it residen
   for (const retired of ['douyin_data', 'douyin_download_task']) expect(config.keywords).not.toHaveProperty(retired)
 })
 
-it('keeps connector access in Settings without asking for credentials in chat', () => {
+it('keeps other connectors in Settings without syncing the official Jubian credential to the account console', () => {
   const account = loadOverlayPatches('desktop-connector-token-composition', patchPath)
     .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'muse-account')
   expect(account?.config).toHaveProperty('connectors', true)
-  expect(account?.config).toHaveProperty('jubianConsoleTokenRef', 'JUBIANAI_ADMIN_TOKEN')
+  expect(account?.config).not.toHaveProperty('jubianConsoleTokenRef')
+  const settings = loadOverlayPatches('desktop-connector-token-composition', patchPath)
+    .flatMap(patch => patch.insert ?? []).find(entry => entry.id === 'tool-jubian')
+  expect(settings?.config).toHaveProperty('officialMcp', true)
+  expect(config.capabilities?.find(row => row.id === 'jubian')?.description).toContain('官方 MCP Key')
   expect(account?.config).not.toHaveProperty('connectorTokenSave')
   expect(capabilityMemberships('drama_spend_query', config.capabilities ?? [])).toContain('data-sourcing')
 })
@@ -274,8 +289,6 @@ it('routes native account searches to available capabilities without advertising
     ['muse_console_read', 'console', '候选剧目'],
     ['muse_console_change', 'console', '改派剧本'],
     ['muse_kb', 'knowledge', '公司知识库'],
-    ['muse_asset_manifest', 'assets', '本地资产清单'],
-    ['muse_asset_generate', 'assets', '生成场景图'],
     ['muse_script_fetch', 'console', '剧本库取稿'],
     ['muse_script_hand_in', 'console', '交到剧本库'],
   ] as const
@@ -287,6 +300,11 @@ it('routes native account searches to available capabilities without advertising
   const account = catalog.find(entry => entry.pkg === '@deepseek-ai/dsh-muse-account')
   expect(account?.schemas.map(schema => schema.name)).toEqual(expect.arrayContaining(cases.map(([name]) => name)))
   expect(account?.schemas.map(schema => schema.name).filter(name => name.endsWith('_card'))).toEqual([])
+  for (const name of ['muse_asset_manifest', 'muse_asset_generate']) {
+    expect(config.alwaysLoad).not.toContain(name)
+    expect(config.keywords?.[name]?.length).toBeGreaterThan(0)
+    expect(capabilityMemberships(name, config.capabilities ?? [])).toEqual(['assets'])
+  }
   const advertised = JSON.stringify([config.keywords, config.capabilities])
   expect(advertised).not.toMatch(/任务表|分派任务|改任务|改额度|删连接器|资产库|视频工作台|卡片/u)
   for (const tool of ['muse_cut_export', 'muse_cut_version']) expect(config.alwaysLoad).toContain(tool)

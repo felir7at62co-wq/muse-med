@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { stableSha256 } from '@deepseek-ai/dsh-jubian-api'
 import { ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { materialFieldLabel } from './assets.ts'
-import { MIN_CONTENT_SECONDS, packEpisode } from './episode.ts'
+import { MIN_CONTENT_SECONDS, NATURAL_HOLD_SECONDS, packEpisode } from './episode.ts'
 import { packageCard } from './production-numbering.ts'
 import { DEFAULT_SPEECH_CHARS_PER_SECOND, parseShotScript } from './script.ts'
 import type { CompiledShot, ParsedShot, ShotIssue } from './types.ts'
@@ -253,7 +253,8 @@ export function buildProductionPlan(input: Omit<ProductionPlan, 'version' | 'ope
   const ceiling = input.model.maxDurationSeconds
   const packed = ceiling === null ? compiled.flatMap((shot, index) => packEpisode([shot],
     Math.max(MIN_CONTENT_SECONDS, shot.shot.durationSeconds), { reviewMode: 'advisory', issues })
-    .map(task => ({ ...task, index: index + 1 }))) : packEpisode(compiled, ceiling - 1, { reviewMode: 'advisory', issues })
+    .map(task => ({ ...task, index: index + 1 }))) : packEpisode(compiled, ceiling - NATURAL_HOLD_SECONDS,
+    { reviewMode: 'advisory', issues, selectedModelId: input.model.modelId, speechCharsPerSecond })
   if (ceiling === null) warnings.push({ code: 'model_duration_unknown', shot: null,
     message: '当前模型没有可核实的时长上限；先保留每个完整镜头为独立草稿包，不借用其他模型上限，也不宣称可提交。Muse核实能力后自主调整分包。' })
   warnings.push(...issues.map(issue => ({ code: issue.code, shot: issue.shot, message: issue.message })))

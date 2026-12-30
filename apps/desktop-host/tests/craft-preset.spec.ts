@@ -1,4 +1,4 @@
-/** The lean short-drama preset keeps every resident craft rule, moved into preset-scoped skills. */
+/** The lean short-drama preset carries shared craft rules and uses the official Jubian entry. */
 import { readFile } from 'node:fs/promises'
 import { parse as parseYaml } from 'yaml'
 import { expect, it } from 'vitest'
@@ -92,8 +92,7 @@ it('carries every sentence of the resident short-drama prompt into the lean pers
   expect(carried).toContain(compact('以下规则用于将剧本制作为视频，不把视频转写或小说改剧本的来源正文强行改成分镜。'))
 })
 
-// 2026-11-29 owner decision: the full preset also carries the whole-drama order and the quote-based cost line.
-it('keeps the whole-drama order and the quote-based cost line resident in the full preset', async () => {
+it('keeps the whole-drama order and payment safeguards in both presets', async () => {
   const full = compact(prefix(await rows('short-drama')))
   const skill = (name: string): string => {
     const found = Craft.readCraftSkills().find(entry => entry.name === name)
@@ -101,10 +100,12 @@ it('keeps the whole-drama order and the quote-based cost line resident in the fu
     return found.content
   }
   const order = skill('muse-multi-episode-split').split('## 整部剧的制作顺序')[1]
-  const cost = skill('muse-video-production').split('\n').find(line => line.startsWith('费用按工具与网关的实际报价确认'))
   expect(order).toBeDefined()
-  expect(cost).toBeDefined()
-  expect(sentences(`${order ?? ''}\n${cost ?? ''}`).filter(sentence => !full.includes(sentence))).toEqual([])
+  expect(sentences(order ?? '').filter(sentence => !full.includes(sentence))).toEqual([])
+  for (const text of [full, compact(skill('muse-video-production'))]) {
+    expect(text).toContain('单次或累计达到审批额度时仍须通过工具的原生审批')
+    expect(text).toContain('本人未确认、拒绝或取消时不提交，受理未知时只查原任务。')
+  }
 })
 
 // 2026-11-26: a cloud Bot told to read a file in the owner's Mac folder searched only its own disk, never tried ssh,
@@ -295,9 +296,11 @@ it('gives a lead a topic-picking skill driven by free capacity and the station m
 it('keeps the episode defaults and separates proposals, card changes and paid generation', () => {
   const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill.content]))
   const production = skills.get('muse-video-production')
-  expect(production).toMatch(/480p.*planning_maximum.*max_submit_seconds.*duration_budget.*接近上限/su)
-  expect(production).toMatch(/单视图.*首尾帧.*select_assets.*回读/su)
-  expect(production).toMatch(/只看方案.*prepare_video.*不能拿来做只读预览.*idempotency_key.*reconcile_video/su)
+  expect(production).toMatch(/480p.*预排上限只供试排.*max_submit_seconds.*duration_budget.*接近上限/su)
+  expect(production).toMatch(/相邻短包先试合整包.*只计一次.*后包第一镜.*首次超限.*拆分理由/su)
+  expect(production).toMatch(/单视图.*首尾帧.*list_storyboard_materials.*回读/su)
+  expect(production).toMatch(/只看方案.*draft.*不保存、不生成.*prepare.*previewId.*写卡后回读实卡.*写卡不授权生成/su)
+  expect(production).toMatch(/逐镜写实戏.*默认后期配乐.*每张送拍卡.*全程无背景音乐.*重音.*第一次能反应的时刻.*动作幅度/su)
   const delivery = skills.get('muse-episode-delivery')
   expect(delivery).toMatch(/两段完整、不同的音乐.*−23 LUFS.*增益 1.*实听.*music_stem.*bed_path/su)
   expect(delivery).toMatch(/默认只复用本地.*inspect.*不新建、不补传.*request.*核价并请本人确认.*subtitles_stale.*先核同源回执和授权/su)
@@ -305,10 +308,37 @@ it('keeps the episode defaults and separates proposals, card changes and paid ge
   expect(delivery).toMatch(/朱雀仿宋.*46 px.*23 px.*ending_effect.*ending_audio.*真实尾帧定格 2 秒/su)
 })
 
-it('uses the local manifest, native choices and files without offering retired boards or actions', () => {
+it('uses the official Jubian entry and verified local files without offering retired boards or actions', () => {
   const skills = new Map(Craft.readCraftSkills().map(skill => [skill.name, skill.content]))
-  expect(skills.get('muse-asset-design')).toMatch(/muse_asset_manifest.*muse_asset_generate.*version_list.*present.*pick/su)
-  expect(skills.get('muse-video-production')).toMatch(/muse_asset_manifest.*费用确认.*video_batch get.*present.*video_project/su)
+  const assets = skills.get('muse-asset-design')
+  const production = skills.get('muse-video-production')
+  const delivery = skills.get('muse-episode-delivery')
+  for (const text of [assets, production, delivery]) {
+    expect(text).toMatch(/本机方法.*已指定或加载公司版.*不改用本机版/su)
+    expect(text).toMatch(/jubian_official.*本人官方 MCP Key.*设置 → 剧变.*不在聊天里索取/su)
+    expect(text).toMatch(/实扣.*未知/su)
+    expect(text).toMatch(/受理不明时只查原单.*不重复提交/su)
+    expect(text).not.toMatch(/直连剧变|令牌|\btoken\b|\bjubian_(?!official\b)\w+|\b(?:prepare|submit|reconcile)_video\b/iu)
+    expect(text).not.toMatch(/网关|muse_asset_(?:manifest|generate)|allow_text|generation_job/u)
+    expect(text).not.toMatch(/\b(?:image_generate(?:_batch)?|video_(?:generate|batch|project|settings|upscale)|subtitle_erase)\b/u)
+  }
+  for (const text of [assets, production]) {
+    expect(text).toMatch(/get_balance.*剧变余额.*项目预算/su)
+    expect(text).toMatch(/prepare.*本人.*submit.*previewId.*一次/su)
+  }
+  expect(assets).toMatch(/GPT Image.*list_assets.*list_materials.*项目权限.*generate_image.*本人费用确认/su)
+  expect(assets).toMatch(/query_task_sub_results.*取图.*逐张审看.*present/su)
+  expect(production).toMatch(/list_video_standards.*list_charge_standards.*Seedance 2\.5.*用户选定.*选型不含付费授权/su)
+  expect(production).toMatch(/逐包核算.*总额.*报价只作预估.*暂停付费提交/su)
+  expect(production).toContain('批量生成前在会话里确认一次，已确认范围内不逐包重复询问。')
+  expect(production).toMatch(/inspect_video.*generate_video.*query_task_sub_results.*叫停即停.*不下载、不渲染/su)
+  expect(production).toMatch(/inspect_episode.*不能证明整集交付.*recover_video.*缺范围、缺包.*完整可播放的成片.*present/su)
+  expect(delivery).toMatch(/recover_video.*保留原片.*转高清.*擦除原片字幕.*入口不支持就说明缺口/su)
+  expect(delivery).toMatch(/逐句核同步字幕.*起声和收声.*画外音和心声.*实际打开.*可编辑字幕/su)
+  expect(delivery).toMatch(/完整观看、试听交付版.*标实际时码.*指定原件优先.*缺件报缺.*3D 成片.*仅正文/su)
+  expect(delivery).toMatch(/两段完整、不同的音乐.*story\.evidence.*visual_review.*drama_bgm preview.*compose.*verify/su)
+  expect(delivery).toMatch(/−23 LUFS.*增益 1.*audio_preview.*实听.*music_stem/su)
+  expect(delivery).toMatch(/46 px.*1\.25 px.*ending_effect\.mp4.*ending_audio\.mp3.*末镜真实尾帧定格 2 秒/su)
   expect(skills.get('muse-episode-delivery')).toMatch(/ask_user_question.*已确认的选择.*decisions/su)
   expect(skills.get('muse-manuscript-delivery')).toMatch(/present.*muse_script_hand_in.*scripts.list/su)
   expect([...skills.values()].join('\n')).not.toMatch(/muse_\w+_card|show_view|transcribe_release|assets\.library|tasks\.(?:list|create|candidates\.)|付款卡|审批卡|资产卡|剪辑卡片/u)

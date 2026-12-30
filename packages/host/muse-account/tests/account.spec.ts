@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, expect, it } from 'vitest'
 import { MuseAccountController } from '../src/account.ts'
-import { MuseGatewayError, type MuseAccountGateway } from '../src/gateway.ts'
+import { createMuseAccountGateway, MuseGatewayError, type MuseAccountGateway } from '../src/gateway.ts'
 import { readMuseSession, writeMuseSession } from '../src/session.ts'
 
 const homes: string[] = []
@@ -32,6 +32,7 @@ it('does not use a production session left in an existing development home', asy
   }
   const account = new MuseAccountController({ baseUrl: 'https://dev.muse.aigc-pipeline.cn', sessionFile: file, gateway })
   expect(await account.status({ verify: true })).toEqual({ state: 'signed-out' })
+  expect(await account.verifiedLoginOwner()).toBeUndefined()
   expect(identityCalls).toBe(0)
   expect(await readMuseSession(file, 'https://muse.aigc-pipeline.cn')).toMatchObject({ cookie: '__Host-muse=old-fixture' })
 })
@@ -312,6 +313,65 @@ it('derives a private login identity that changes when the saved session is repl
   expect(await account.loginIdentity()).toBe(first)
   await writeMuseSession(file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=first', username: 'writer' })
   expect(await account.loginIdentity()).not.toBe(first)
+})
+
+it.each([
+  [{ username: 'writer' }, PIN, 'gateway-rejected'],
+  [{ username: 'writer', accountId: 'bad' }, PIN, 'gateway-rejected'],
+  [{ username: '   ', accountId: PIN }, PIN, 'gateway-rejected'],
+  [{ username: 'different', accountId: PIN }, PIN, 'invalid-credentials'],
+  [{ username: 'writer', accountId: PIN }, 'fedcba9876543210', 'account-not-allowed'],
+  [{ username: 'writer', accountId: PIN }, null, 'account-not-allowed'],
+] as const)('refuses an unverified login owner without removing the saved session (%#)', async (identity, pin, code) => {
+  const f = await pinnedFixture(identity, pin)
+  await writeMuseSession(f.file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=fixture', username: 'writer' })
+  const before = await f.account.loginIdentity()
+  await expect(f.account.verifiedLoginOwner()).rejects.toMatchObject({ code })
+  expect(await f.account.loginIdentity()).toBe(before)
+  expect(f.signedOut).toHaveLength(0)
+})
+
+it('checks the login owner against the current pin and rejects an unreadable session without exposing its contents', async () => {
+  const f = await pinnedFixture({ username: 'writer', accountId: PIN }, PIN)
+  await writeMuseSession(f.file, { baseUrl: 'https://muse.example', cookie: '__Host-muse=fixture', username: 'writer' })
+  expect(await f.account.verifiedLoginOwner()).toEqual({
+    id: PIN, origin: 'https://muse.example', username: 'writer', login: await f.account.loginIdentity(),
+  })
+  await writeFile(f.pinFile, 'fedcba9876543210')
+  await expect(f.account.verifiedLoginOwner()).rejects.toMatchObject({ code: 'account-not-allowed' })
+  await writeFile(f.file, 'private fixture')
+  await expect(f.account.verifiedLoginOwner()).rejects.toMatchObject({
+    code: 'gateway-unavailable', message: 'MUSE account gateway: gateway-unavailable',
+  })
+})
+
+it('rejects a login replaced during the owner read, including an identical cookie, with no further requests', async () => {
+  const sessionFile = join(await accountHome(), 'session.json')
+  const saved = { baseUrl: 'https://muse.example', cookie: '__Host-muse=fixture', username: 'writer' }
+  await writeMuseSession(sessionFile, saved)
+  let calls = 0
+  const gateway = createMuseAccountGateway(saved.baseUrl, 5_000, async () => {
+    calls++
+    await writeMuseSession(sessionFile, saved)
+    return Response.json({ username: saved.username, accountId: PIN })
+  })
+  const account = new MuseAccountController({ baseUrl: saved.baseUrl, sessionFile, gateway })
+  const first = await account.loginIdentity()
+  await expect(account.verifiedLoginOwner()).rejects.toMatchObject({ code: 'invalid-credentials' })
+  expect(await account.loginIdentity()).not.toBe(first)
+  expect(calls).toBe(1)
+})
+
+it('distinguishes a refused login from an absent one and preserves the refused session', async () => {
+  const sessionFile = join(await accountHome(), 'session.json')
+  const baseUrl = 'https://muse.example'
+  const gateway = createMuseAccountGateway(baseUrl, 5_000, async () => new Response(null, { status: 401 }))
+  const account = new MuseAccountController({ baseUrl, sessionFile, gateway })
+  expect(await account.verifiedLoginOwner()).toBeUndefined()
+  await writeMuseSession(sessionFile, { baseUrl, cookie: '__Host-muse=fixture', username: 'writer' })
+  const login = await account.loginIdentity()
+  await expect(account.verifiedLoginOwner()).rejects.toMatchObject({ code: 'invalid-credentials' })
+  expect(await account.loginIdentity()).toEqual(login)
 })
 
 it('admits a saved login without a network request when no pin is set', async () => {

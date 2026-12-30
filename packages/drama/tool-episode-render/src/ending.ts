@@ -10,15 +10,15 @@
  * decode; when it does not, the frame is re-extracted by index, and if that still
  * does not match, the render stops instead of freezing an unverified frame.
  *
- * The effect and the ending sound are caller-supplied paths, so this module also
- * checks what those paths hold: the shipped asset's bytes, and an effect that
- * fits inside the ending window it is blended over.
+ * Bundled defaults and caller-supplied paths require the same original bytes.
+ * The selected playback mode must fit the effect into the ending window.
  *
  * @module @deepseek-ai/dsh-tool-episode-render/ending
  */
 
 import { stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
+import { HarnessError } from '@deepseek-ai/dsh-llm'
 import { fileSha256 } from './cache.ts'
 import { DEFAULT_DELIVERY, ENDING_SECONDS, endingEffectFilter, type ShippedEndingAsset } from './delivery.ts'
 import { probeMedia, runFfmpeg } from './ffmpeg.ts'
@@ -50,29 +50,35 @@ const COMPARISON_PIXEL_FORMAT = 'rgb24'
  * @param path - Absolute path of the file the caller supplied.
  * @param asset - The asset the delivery spec ships and accepts.
  * @param sibling - The other shipped ending file, which shares this asset's directory.
- * @throws {Error} When the file is absent, unreadable, or empty.
+ * @throws {HarnessError} When the path is absent, inaccessible, empty or not a regular file.
  */
 export async function requireEndingAssetFile(
   path: string,
   asset: ShippedEndingAsset,
   sibling: ShippedEndingAsset,
 ): Promise<void> {
+  let info
+  try {
+    info = await stat(path)
+  } catch (cause) {
+    throw new HarnessError(`${asset.label}不存在或不可读：${path}。${await endingRepairHint(path, asset, sibling)}`,
+      'RENDER_ENDING_ASSET_UNAVAILABLE', { cause })
+  }
+  if (info.isFile() && info.size > 0) return
+  const issue = info.isFile() ? '是空文件' : '路径不是普通文件'
+  throw new HarnessError(`${asset.label}${issue}：${path}。${await endingRepairHint(path, asset, sibling)}`,
+    'RENDER_ENDING_ASSET_UNAVAILABLE')
+}
+
+/** Only inspect a sibling on failure. It identifies an incomplete installation but cannot replace the requested file. */
+async function endingRepairHint(path: string, asset: ShippedEndingAsset, sibling: ShippedEndingAsset): Promise<string> {
   const directory = dirname(path)
   const witness = join(directory, basename(sibling.file))
-  const siblingShipped = await pathExists(witness)
+  const siblingShipped = await stat(witness).then(info => info.isFile(), () => false)
     && await fileSha256(witness).then(measured => measured === sibling.sha256, () => false)
-  const hint = siblingShipped
-    ? `同一目录下的随包 ${basename(sibling.file)} 是随包字节，说明技能素材目录已随包安装，缺的就是 ${basename(asset.file)}：`
-      + `请用完整的安装包重装，或把随包的 ${asset.file}（SHA-256 ${asset.sha256}）放回 ${directory}，不要换成其它文件。`
-    : `请给出随包素材 ${asset.file} 的完整路径（SHA-256 ${asset.sha256}）；`
-      + `同一目录下也没有随包的 ${basename(sibling.file)}，说明这个路径不是随包 assets 目录，或者整个技能包没有随包安装。`
-  let size = 0
-  try {
-    size = (await stat(path)).size
-  } catch {
-    throw new Error(`${asset.label}不存在或不可读：${path}。${hint}`)
-  }
-  if (size === 0) throw new Error(`${asset.label}是空文件：${path}。${hint}`)
+  return siblingShipped
+    ? `同目录的 ${basename(sibling.file)} 校验通过，技能素材目录已随包安装。请补齐随包原件 ${asset.file}（SHA-256 ${asset.sha256}）。`
+    : `请核对路径和安装内容。若此处不是随包 assets 目录，请指定 ${asset.file}（SHA-256 ${asset.sha256}）的完整路径。`
 }
 
 /**
@@ -84,14 +90,20 @@ export async function requireEndingAssetFile(
  * refused by name instead.
  * @param path - Absolute path of the file the caller supplied.
  * @param asset - The asset the delivery spec ships and accepts.
- * @throws {Error} When the file's SHA-256 is not the shipped asset's.
+ * @throws {HarnessError} When reading fails or the file's SHA-256 differs from the shipped asset.
  */
 export async function requireShippedEndingAsset(path: string, asset: ShippedEndingAsset): Promise<void> {
-  const measured = await fileSha256(path)
+  let measured: string
+  try {
+    measured = await fileSha256(path)
+  } catch (cause) {
+    throw new HarnessError(`${asset.label}不可读。请检查随包文件 ${asset.file} 的位置与读取权限。`,
+      'RENDER_ENDING_ASSET_UNAVAILABLE', { cause })
+  }
   if (measured === asset.sha256) return
-  throw new Error(`${asset.label}不是随包素材：${path} 的 SHA-256 是 ${measured}，`
+  throw new HarnessError(`${asset.label}不是随包素材：${path} 的 SHA-256 是 ${measured}，`
     + `随包 ${asset.file} 才是本片尾的素材（SHA-256 ${asset.sha256}）。`
-    + '请改用随包素材，不要换成其它文件。')
+    + '请改用随包素材，不要换成其它文件。', 'RENDER_ENDING_ASSET_MISMATCH')
 }
 
 /**

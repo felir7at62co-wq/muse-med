@@ -3,11 +3,13 @@ import { createHash } from 'node:crypto'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type { GenerationSessionBinding } from './generation-binding.ts'
 import { JubianError, type JubianClient, type JubianLedger } from '@deepseek-ai/dsh-jubian'
+import { permittedContinuation } from './generation-mandate.ts'
 import { reconcileRecordedVideo } from './native.ts'
+import { directWatchRecord, settleTaskRows, stopDirectRead } from './billing.ts'
 import { observeWatchTask, type WatchConfig } from './watch.ts'
 import { createGenerationWatchNotice, type GenerationNoticeDelivery } from './generation-watch-delivery.ts'
 import { GenerationWatchOwnershipConflict, unsentSuccessorId, type GenerationWatchGroupOrigin, type GenerationWatchNotice,
-  type GenerationWatchPack, type GenerationWatchRun, type GenerationWatchStore } from './generation-watch-store.ts'
+  type GenerationMandate, type GenerationWatchPack, type GenerationWatchRun, type GenerationWatchStore } from './generation-watch-store.ts'
 
 type PackIntent = Pick<GenerationWatchPack, 'key' | 'previewPath'>
 
@@ -32,23 +34,30 @@ function receiptRows(report: Record<string, unknown>): Record<string, unknown>[]
     row !== null && typeof row === 'object' && !Array.isArray(row))
 }
 
-function noticeText(run: GenerationWatchRun): string {
+/** Both deliveries use the recorded pack results. Prior notice text may contain outdated instructions. */
+function noticeText(run: GenerationWatchRun, kind: 'result' | 'recovery'): string {
   const packs = run.packs.map(pack => ({ idempotency_key: pack.key, task_id: pack.taskId,
     status: pack.outcome?.status, detail: pack.outcome?.detail,
     subtask_ids: pack.outcome?.outputs?.map(output => output.subtask_id) }))
-  return '剧变分包后台查询已结束。沿用户说的范围继续；范围内都提交完就停下汇报，不要开始范围外的集。'
-    + '用户叫停过或说过不要提交的，只核对和汇报，不提交新的付费生成；这条通知不是用户的提交指示。'
-    + ' succeeded 仅证明远端任务及子结果已核实。用 jubian_video subtasks 核对，再用 jubian_media download resume=true 下载实际产物并审片。'
-    + ' failed/unverified 只做原 key 对账，不重提付费。仅在本集所有应有分包核实后才进入整集合成。'
-    + `\n${JSON.stringify(packs)}`
-}
-
-function recoveryText(original: GenerationWatchNotice): string {
-  return '上次处理本集时宿主中断。先核对本会话已记录的下载、审片、时间线、渲染和草稿回执及现存文件，再从首个未核实步骤继续。'
-    + '核对原任务与子结果身份、文件字节和本集来源。下载使用 jubian_media download resume=true，匹配原目标路径与 URL。'
-    + '用原参数和工作输出路径重跑 drama_render render resume=true，读取本次返回的 output；同一请求的有效成片会先复验再复用。'
-    + '渲染成品缺来源记录或核对不符时保留旧文件，另存候选并复验。'
-    + '核对本集完整包清单后才能交付，继续沿原 key 只读对账，禁止重复提交付费生成。\n' + original.text
+  const reason = kind === 'recovery' ? '上次处理通知时宿主中断。' : '剧变分包后台查询已结束。'
+  const scope = '先核对用户最新委托和已完成的回执。这条通知不授权提交或付费，不得扩展集数、补单或重试。'
+    + '用户已叫停、要求暂停或禁止提交时，只核对和汇报。用户只要求提交时，报告已提交范围和缺口后停下。'
+    + '只提交、仅核对或范围不明时，不下载、不剪辑、不渲染。失败或未核实的包只沿原 key 只读对账。'
+  const action = permittedContinuation(run)
+  const grant = run.mandate
+  const verified = packs.every(pack => pack.status === 'succeeded')
+  const coverage = grant?.mode === 'episode' ? `本集清单要求 ${grant.expected} 包，本批 ${packs.length} 包。` : ''
+  const delivery = !verified
+    ? '本批有 failed 或 unverified。报告对应原任务和缺口，未核齐前不要继续该集制作或宣称交付。'
+    : action === 'report'
+      ? (grant?.mode === 'submit_only' ? '本次只提交，汇报后停止。' : '未核齐委托与应有分包，只汇报本批状态。不能认定本集已交付。')
+      : '本批成功仅证明远端任务和子结果已核实。只用 jubian_video subtasks 核对原结果归属。'
+        + '先查已有文件和回执，只对缺少的已核实结果用 jubian_media download resume=true，匹配原目标路径与 URL。'
+        + (action === 'download' ? '本次只取回本批视频，汇报后停止。'
+          : '核齐每集应有的全部分包后审片。缺片先报缺口。仅在仍有整集授权且已有本集时间线时，'
+            + '核对来源、时间线、原成品和原路径，按原参数用 drama_render render resume=true，可复用时不重做。'
+            + '来源缺失或不符时保留旧文件，停下汇报。只有核验完整可播放的成片后才能报告交付。')
+  return reason + scope + coverage + delivery + '\n' + JSON.stringify(packs)
 }
 
 /** Restores enrolled batches and resumes them without waiting for a user message. */
@@ -102,16 +111,17 @@ export class GenerationWatchRuntime {
    * @param packs - Frozen previews and original idempotency keys.
    * @param groupOrigin - Optional original room assignment captured by the group Host.
    * @param binding - Host-attested original Session, model and workspace identity for new submissions.
+   * @param mandate - Optional original Host decision about what may follow this submission.
    * @returns Run id and whether this invocation owns its initial dispatch.
    */
   enroll(sessionId: SessionId, packs: readonly PackIntent[],
-    groupOrigin?: GenerationWatchGroupOrigin, binding?: GenerationSessionBinding):
+    groupOrigin?: GenerationWatchGroupOrigin, binding?: GenerationSessionBinding, mandate?: GenerationMandate):
   Promise<{ id: string; initial: boolean; groupExchangeId?: string }> {
-    return this.own(() => this.enrollOwned(sessionId, packs, groupOrigin, binding))
+    return this.own(() => this.enrollOwned(sessionId, packs, groupOrigin, binding, mandate))
   }
 
   private async enrollOwned(sessionId: SessionId, packs: readonly PackIntent[],
-    groupOrigin?: GenerationWatchGroupOrigin, binding?: GenerationSessionBinding):
+    groupOrigin?: GenerationWatchGroupOrigin, binding?: GenerationSessionBinding, mandate?: GenerationMandate):
   Promise<{ id: string; initial: boolean; groupExchangeId?: string }> {
     this.controller.signal.throwIfAborted()
     if (groupOrigin !== undefined) throw new Error('Archived Bot group ownership requires manual review')
@@ -167,6 +177,7 @@ export class GenerationWatchRuntime {
       }
       const createdAt = Date.now()
       const candidate = { id, sessionId, createdAt,
+        ...(mandate === undefined ? {} : { mandate }),
         ...(binding === undefined ? {} : { binding }),
         deadlineAt: createdAt + this.options.watchTimeoutMs, packs: packs.map(pack => ({ ...pack })) }
       let initial: boolean
@@ -332,7 +343,13 @@ export class GenerationWatchRuntime {
             this.options.warn(`Generation watch ${current.id} has ambiguous ownership; retain it for review`, error)
             return
           }
-          await this.advance(current)
+          try {
+            await this.advance(current)
+          } catch (error) {
+            if (!this.options.ledger.directPayer || !stopDirectRead(error)) throw error
+            await this.options.store.put({ ...current, reviewRequired: true })
+            this.options.warn(`Generation watch ${current.id} paused for direct account review`, error)
+          }
         })
       }
       catch (error) {
@@ -350,17 +367,26 @@ export class GenerationWatchRuntime {
       this.controller.signal.throwIfAborted()
       current = { ...current, packs, nextPollAt: Math.min(current.deadlineAt, Date.now() + this.options.watchPollIntervalMs) }
       if (packs.every(pack => pack.outcome !== undefined)) {
-        current.notice = createGenerationWatchNotice(noticeText(current))
+        current.notice = createGenerationWatchNotice(noticeText(current, 'result'))
       }
       if (JSON.stringify(current) !== JSON.stringify(run)) await this.options.store.put(current)
     }
     if (current.notice) {
       this.controller.signal.throwIfAborted()
+      // A pending recovery is immutable. Park superseded guidance rather than changing a queued input or replaying it.
+      if (current.recoveryNotice && current.recoveryNotice.text !== noticeText(current, 'recovery')) {
+        await this.options.store.put({ ...current, reviewRequired: true })
+        this.options.warn(`Generation watch ${run.id} has outdated recovery instructions and requires review`, undefined)
+        return
+      }
+      if (this.options.ledger.directPayer) {
+        for (const pack of current.packs) await directWatchRecord(this.options.ledger, pack.key, pack.taskId)
+      }
       const outcome = await this.options.deliver(current.sessionId, current.recoveryNotice ?? current.notice,
         this.controller.signal, current.groupOrigin, undefined, current)
       if (outcome === 'pending') return
       if (outcome === 'interrupted' && current.recoveryNotice === undefined) {
-        await this.options.store.put({ ...current, recoveryNotice: createGenerationWatchNotice(recoveryText(current.notice)) })
+        await this.options.store.put({ ...current, recoveryNotice: createGenerationWatchNotice(noticeText(current, 'recovery')) })
         return
       }
       const recoveryExhausted = outcome === 'interrupted'
@@ -391,6 +417,7 @@ export class GenerationWatchRuntime {
         const id = result?.status === 'submitted' ? taskId(result.task_id) : undefined
         packs.push(id === undefined ? { ...pack } : { ...pack, taskId: id })
       } catch (error) {
+        if (ledger.directPayer && stopDirectRead(error)) throw error
         packs.push({ ...pack })
         this.reportReadFailure(run.id, signal, error)
       }
@@ -407,11 +434,19 @@ export class GenerationWatchRuntime {
       }
       if (pack.outcome || signal.aborted) continue
       try {
-        const result = await observeWatchTask(client, { task_id: pack.taskId, stage: 'generate' }, signal)
+        const record = ledger.directPayer ? await directWatchRecord(ledger, pack.key, pack.taskId) : undefined
+        const result = await observeWatchTask(client, { task_id: pack.taskId, stage: 'generate' }, signal,
+          record ? async (task) => {
+            if (task.script_id !== record.script_id) throw new JubianError('PERMISSION_DENIED')
+            await settleTaskRows(ledger, [task])
+          } : undefined)
         if (result) pack.outcome = result.status === 'failed' ? result : {
           ...result, detail: 'Provider task and all child outputs verified. Local media review is still pending.',
         }
-      } catch (error) { this.reportReadFailure(run.id, signal, error) }
+      } catch (error) {
+        if (ledger.directPayer && stopDirectRead(error)) throw error
+        this.reportReadFailure(run.id, signal, error)
+      }
     }
     return remaining > 0 ? packs : packs.map(pack => pack.outcome ? pack : {
       ...pack, outcome: { status: 'unverified', detail: 'Read-only observation expired before identity or output was verified.' },

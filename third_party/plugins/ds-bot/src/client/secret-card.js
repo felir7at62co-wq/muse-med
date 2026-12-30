@@ -11,19 +11,18 @@ import { SPRING_POP, SPRING_SHAPE, spring } from './motion.js'
 import { useDockHold } from './card-hold.js'
 import { heldCardKey } from './sources.js'
 import { CellEmpty } from './cell-empty.js'
+import { isJubianKeyName } from '../shared/jubian-key.js'
 
 const MIN_VALUE = 4
 const NONE = {}
 
-// Muse: connections whose own key a card takes (host: KEY_CONNECTIONS in secrets.js). The value goes
-// to the connection's plugin; the Bot's key store never gets it.
-const CONNECTIONS = {
-  jubian: { title: () => t('Jubian'), key: () => t('Jubian token') },
-}
-// The Host says which cards are for a connection (`kind`); this page knows only some connections, and a card for
-// one it does not know takes no value here, so a value never goes to the Bot's own store by mistake.
-const isConnectionCard = request => request.kind === 'connection'
-const connectionOf = request => (isConnectionCard(request) && typeof request.connection === 'string' && Object.hasOwn(CONNECTIONS, request.connection) ? CONNECTIONS[request.connection] : undefined)
+// Pending cards from an older version can still open Settings, but cannot accept a value.
+const isJubian = request => request.connection === 'jubian' || isJubianKeyName(request.name)
+const isConnectionCard = request => request.kind === 'connection' || request.connection !== undefined || isJubian(request)
+const expiredRequest = () => t('This request expired. Cancel it and ask again after signing in to Muse.')
+const connectionError = failure => failure?.code === 'bot/jubian-expired' ? expiredRequest()
+  : failure?.code === 'bot/jubian-missing' ? t('Save your API key in Settings → Jubian first.')
+    : t('Could not confirm the key. Check Settings → Jubian.')
 
 export const KeyIcon = () => h('svg', { width: 15, height: 15, viewBox: '0 0 20 20', fill: 'none', stroke: 'currentColor', strokeWidth: 1.5, strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': true },
   h('path', { d: 'M7 9.5a3.5 3.5 0 1 1 0 .01z' }), h('path', { d: 'M10.4 10.6L17 10.6M14.5 10.6v2.4M16.6 10.6v1.8' }))
@@ -100,7 +99,7 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
   const busyRef = useRef(false)
   const hold = useDockHold(sessionId, 'secret', request.id, actions, inline)
   const noteId = useId()
-  const connection = connectionOf(request)
+  const connection = isConnectionCard(request)
   const secret = (roster.secrets ?? []).find(entry => entry.name === request.name)
   const run = (make) => {
     if (busyRef.current) return undefined
@@ -108,61 +107,67 @@ export function SecretCard({ sessionId, bot, request, roster, actions, inline = 
     busyRef.current = true
     setBusy(true)
     setError('')
-    return Promise.resolve().then(make).then(() => setValue(''), failure => setError(failure?.message ?? String(failure))).finally(() => {
+    return Promise.resolve().then(make).then(() => setValue(''), failure => setError(connection ? connectionError(failure) : failure?.message ?? String(failure))).finally(() => {
       busyRef.current = false
       setBusy(false)
     })
   }
   const cancel = () => run(() => actions.secretCancel(request.id))
-  const long = value.trim().length >= MIN_VALUE
-  // A connection's key goes to the connection first; only then is the Host told that the card is done.
-  const saveToConnection = async () => {
-    await actions.connectionKeySet(request.connection, value.trim())
-    await actions.secretConnectionSaved(request.id)
+  if (connection) {
+    const jubian = isJubian(request)
+    const confirmable = jubian && Boolean(request.loginBinding) && Boolean(actions.secretConnectionSaved)
+    const open = () => { hold(); actions.openSettings('dsh', 'jubian') }
+    const confirm = () => run(() => actions.secretConnectionSaved(request.id))
+    return h('div', { className: 'bt-q bt-secret', role: 'group', 'aria-describedby': noteId, 'data-kind': 'connection', onFocusCapture: hold, onPointerDownCapture: hold },
+      h(SecretHead, {
+        bot, title: jubian ? t('{name} needs the {key}', { name: bot.name, key: t('Jubian API key') }) : t('This connection is not part of this Muse.'),
+        name: jubian ? t('Jubian MCP') : request.name, detail: request.purpose, onClose: busy ? undefined : cancel,
+      }),
+      h('div', { className: 'bt-secret-note', id: noteId }, !jubian ? t('This connection is not part of this Muse.')
+        : confirmable ? t('Save your API key in Settings → Jubian, then return here. Never send it in chat.') : expiredRequest()),
+      error ? h('div', { className: 'bt-secret-error', role: 'alert' }, error) : null,
+      h('div', { className: 'bt-q-foot' },
+        h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: cancel }, t('Cancel')),
+        confirmable ? h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: confirm }, t('Saved, continue')) : null,
+        jubian && actions.openSettings ? h('button', { type: 'button', className: 'bt-q-submit', disabled: busy, onClick: open }, t('Open Jubian settings')) : null))
   }
+  const long = value.trim().length >= MIN_VALUE
   const save = () => {
-    if (!long || busy || (isConnectionCard(request) && !connection)) return
-    void run(connection ? saveToConnection : () => actions.secretSet({ requestId: request.id, value, scope }))
+    if (!long || busy) return
+    void run(() => actions.secretSet({ requestId: request.id, value, scope }))
   }
   const allow = () => { if (!busy) void run(() => actions.secretAllow(request.id)) }
-  // A connection this page does not know: the card can only be closed.
-  const unknown = isConnectionCard(request) && !connection
-  const filling = !unknown && (request.kind !== 'allow' || replacing)
+  const filling = request.kind !== 'allow' || replacing
   const warn = insecure() ? h('div', { className: 'bt-secret-warn', role: 'note' }, h(WarnIcon), t('This page is not on HTTPS: the key crosses the network unencrypted.')) : null
   return h('div', { className: 'bt-q bt-secret', role: 'group', 'aria-describedby': noteId, 'data-kind': request.kind, onFocusCapture: hold, onPointerDownCapture: hold },
     h(SecretHead, {
       bot,
-      title: connection ? t('{name} needs the {key}', { name: bot.name, key: connection.key() })
-        : request.kind === 'allow' ? t('Let {bot} use {name}?', { bot: bot.name, name: request.name }) : t('{name} needs a key', { name: bot.name }),
+      title: request.kind === 'allow' ? t('Let {bot} use {name}?', { bot: bot.name, name: request.name }) : t('{name} needs a key', { name: bot.name }),
       detail: request.purpose,
-      name: connection ? connection.title() : request.name,
+      name: request.name,
       onClose: busy ? undefined : cancel,
     }),
     request.kind === 'allow' ? h('div', { className: 'bt-secret-saved' }, h(KeyIcon), t('Saved for {scope}', { scope: scopeLabel(secret?.scope, roster) })) : null,
     filling ? h('div', { className: 'bt-secret-body' },
-      h('label', { className: 'bt-q-field bt-secret-field' }, h(MaskedInput, { value, onChange: next => { hold(); setValue(next) }, onEnter: save, label: t('Value of {name}', { name: connection ? connection.key() : request.name }), autoFocus: replacing })),
+      h('label', { className: 'bt-q-field bt-secret-field' }, h(MaskedInput, { value, onChange: next => { hold(); setValue(next) }, onEnter: save, label: t('Value of {name}', { name: request.name }), autoFocus: replacing })),
       request.kind === 'fill' ? h(ScopeSwitch, { value: scope, onChange: next => { hold(); setScope(next) }, bot }) : null) : null,
     h('div', { className: 'bt-secret-note', id: noteId },
-      unknown ? t('This connection is not part of this Muse.')
-      : connection
-        ? t('{bot} never sees the value. It is saved to the {connection} connection, where Settings → Connectors keeps it.', { bot: bot.name, connection: connection.title() })
-        : [t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), h('code', { key: 'env' }, `$DSH_SECRET_${request.name}`), '.'],
+      t("{bot} never sees the value. It reaches {bot}'s shell as ", { bot: bot.name }), h('code', null, `$DSH_SECRET_${request.name}`), '.',
       filling && value !== '' && !long ? t(' At least {count} characters.', { count: MIN_VALUE }) : ''),
     warn,
     error ? h('div', { className: 'bt-secret-error', role: 'alert' }, error) : null,
     h('div', { className: 'bt-q-foot' },
       request.kind === 'allow' && !replacing ? h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: () => { hold(); setReplacing(true) } }, t('Replace value')) : null,
       h('button', { type: 'button', className: 'bt-q-btn', disabled: busy, onClick: cancel }, t('Cancel')),
-      unknown ? null
-      : filling
+      filling
         ? h('button', { type: 'button', className: 'bt-q-submit', disabled: !long || busy, onClick: save }, busy ? t('Saving…') : t('Save'))
         : h('button', { type: 'button', className: 'bt-q-submit', disabled: busy, onClick: allow }, busy ? t('Allowing…') : t('Allow'))))
 }
 
 function SettledSecret({ bot, request, roster }) {
   const canceled = request.status === 'canceled'
-  const connection = connectionOf(request)
-  const name = connection ? connection.key() : request.name
+  const connection = request.kind === 'connection'
+  const name = connection && isJubian(request) ? (request.loginBinding ? t('Jubian API key') : t('Jubian')) : request.name
   const text = canceled ? t('{bot} asked for {name}', { bot: bot.name, name })
     : request.status === 'allowed' ? t('Allowed {bot} to use {name}', { bot: bot.name, name })
       : t('Saved {name}', { name })

@@ -126,16 +126,32 @@ describe('desktop core package set', () => {
     }).toThrow(/outside the local package set/u)
   })
 
+  it('uses the two reviewed Bot tarballs without registry substitutions', () => {
+    const { root, dsh, base, host } = packageSetProject()
+    const plugins = ['deep-view', 'ds-bot'].map((name) => {
+      const file = `${name}.tgz`
+      writeFileSync(join(root, DESKTOP_PACKAGES_DIR, file), name)
+      return record(name, file, Buffer.from(name), '0.1.0')
+    })
+    writeFileSync(join(root, DESKTOP_PACKAGE_SET_FILE), JSON.stringify({ schemaVersion: 1, packages: [dsh, base, host, ...plugins] }))
+    const packageSet = verifyDesktopCorePackageSet(root, '1.2.3')
+    for (const { name, file, version } of plugins) {
+      expect(desktopCorePackageOverrides(packageSet)[name]).toBe(`file:./desktop-packages/${file}`)
+      expect(() => { verifyDesktopCoreLockfile(`packages:\n  ${name}@file:desktop-packages/${file}: {}\n`, packageSet) }).not.toThrow()
+      expect(() => { verifyDesktopCoreLockfile(`packages:\n  ${name}@${version}: {}\n`, packageSet) }).toThrow('outside the local package set')
+    }
+  })
+
   it('rejects reused package sets and indirect lockfile resolutions that restore archived interfaces', () => {
     const { root, dsh, base, host } = packageSetProject()
     const packageSet = verifyDesktopCorePackageSet(root, '1.2.3')
-    const archived = record('ds-bot', 'ds-bot.tgz', Buffer.from('bot'))
+    const archived = record('muse-bot', 'muse-bot.tgz', Buffer.from('bot'))
     writeFileSync(join(root, DESKTOP_PACKAGES_DIR, archived.file), 'bot')
     writeFileSync(join(root, DESKTOP_PACKAGE_SET_FILE), JSON.stringify({ schemaVersion: 1, packages: [dsh, base, host, archived] }))
-    expect(() => verifyDesktopCorePackageSet(root, '1.2.3')).toThrow('archived UI ds-bot')
-    for (const key of ["'@nagi-ovo/dsh-visualize@1.0.0'", 'deep-view@file:plugins/old.tgz', '"muse-cut@1.0.0"']) {
+    expect(() => verifyDesktopCorePackageSet(root, '1.2.3')).toThrow('archived UI muse-bot')
+    for (const key of ["'@nagi-ovo/dsh-visualize@1.0.0'", 'muse-bot@file:plugins/old.tgz', '"muse-cut@1.0.0"']) {
       expect(() => { verifyDesktopCoreLockfile(`packages:\n  ${key}: {}\n`, packageSet) }).toThrow('lockfile resolved archived UI')
     }
-    expect(() => { verifyDesktopCoreLockfile('packages:\n  deep-view-custom@1.0.0: {}\n', packageSet) }).not.toThrow()
+    expect(() => { verifyDesktopCoreLockfile('packages:\n  muse-bot-custom@1.0.0: {}\n', packageSet) }).not.toThrow()
   })
 })

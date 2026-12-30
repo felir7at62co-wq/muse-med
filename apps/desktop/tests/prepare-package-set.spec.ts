@@ -3,9 +3,9 @@ import { globSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES,
+  DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_BOT_RUNTIME_FILES, DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES,
   DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES, DESKTOP_DRAMA_SKILLS_PACKAGE,
-  DESKTOP_DRAMA_SKILL_RUNTIME_FILES, DESKTOP_SOURCE_PLUGINS, DESKTOP_HOST_RUNTIME_FILES,
+  DESKTOP_DRAMA_SKILL_RUNTIME_FILES, DESKTOP_SOURCE_PLUGINS, DESKTOP_HOST_PACKAGE, DESKTOP_HOST_RUNTIME_FILES,
   DESKTOP_PACKAGES_DIR, verifyDesktopCorePackageSet,
 } from '../src/core-package-set.ts'
 import { fileURLToPath } from 'node:url'
@@ -146,7 +146,7 @@ describe('desktop package-set selection', () => {
     }
   })
 
-  it('selects native playback, production and export from the current workspace and Desktop source inventory', () => {
+  it('selects Bot, cards, native playback, production and export from the current Desktop sources', () => {
     const root = fileURLToPath(new URL('../../../', import.meta.url))
     const sources = join(root, 'third_party/plugins')
     const workspace = load(readFileSync(join(root, 'pnpm-workspace.yaml'), 'utf8')) as { packages: string[] }
@@ -168,6 +168,7 @@ describe('desktop package-set selection', () => {
       }
     }
     expect([...sourcesByName.keys()].sort()).toEqual([...DESKTOP_SOURCE_PLUGINS].sort())
+    expect(DESKTOP_SOURCE_PLUGINS.slice(-2)).toEqual(['deep-view', 'ds-bot'])
     const step = desktopPackageSteps(root, 'win-x64', true).find(candidate => candidate.id === 'S6')
     expect(step?.artifacts.map(artifact => artifact.glob.split('/').at(-1)).sort()).toEqual([...sourcesByName.values()].sort())
     for (const platform of ['darwin', 'win32'] as const) {
@@ -175,7 +176,7 @@ describe('desktop package-set selection', () => {
         .map(pkg => pkg.manifest.name)
       expect(names).toEqual(expect.arrayContaining([
         '@deepseek-ai/dsh-session', '@deepseek-ai/dsh-session-video', '@deepseek-ai/dsh-tool-present',
-        '@deepseek-ai/dsh-muse-market',
+        '@deepseek-ai/dsh-muse-market', 'ds-bot', 'deep-view',
         '@deepseek-ai/dsh-client-ui-deliverables', '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
         '@deepseek-ai/dsh-tool-jubian', '@deepseek-ai/dsh-tool-episode-render', '@deepseek-ai/dsh-tool-episode-subtitles',
         '@deepseek-ai/dsh-drama-skills', 'dsh-ffmpeg', 'dsh-plugin-subscriptions',
@@ -190,8 +191,8 @@ describe('desktop package-set selection', () => {
   })
 
   it.each([
-    ['dependencies', 'ds-bot', true],
-    ['dependencies', 'deep-view', false],
+    ['dependencies', 'muse-bot', true],
+    ['dependencies', 'muse-cut', false],
     ['peerDependencies', '@nagi-ovo/dsh-visualize', false],
     ['optionalDependencies', '@deepseek-ai/dsh-client-ui-session-video', true],
   ] as const)('rejects archived %s entry %s before registry resolution (packed=%s)', (section, archived, present) => {
@@ -375,7 +376,7 @@ it.each([{ os: 'darwin' }, { cpu: [42] }])('rejects malformed platform constrain
   expect(() => selectDesktopPackageClosure(packages, { platform: 'win32', arch: 'x64' })).toThrow(/has invalid/u)
 })
 
-it('copies no macOS tarball into the Windows package set', () => {
+it('checks both Bot archives before replacing a platform-specific package set', () => {
   const root = mkdtempSync(join(tmpdir(), 'desktop-platform-packages-'))
   onTestFinished(() => { rmSync(root, { recursive: true, force: true }) })
   const inputs = join(root, 'inputs')
@@ -385,19 +386,21 @@ it('copies no macOS tarball into the Windows package set', () => {
   for (const name of [...DESKTOP_SOURCE_PLUGINS, DESKTOP_DRAMA_SKILLS_PACKAGE, ...DESKTOP_ARCHIVED_UI_PACKAGES]) {
     inputsByName.set(name, packed(name))
   }
+  const requiredFiles = new Map<string, readonly string[]>([
+    [DESKTOP_HOST_PACKAGE, DESKTOP_HOST_RUNTIME_FILES],
+    [DESKTOP_DRAMA_SKILLS_PACKAGE, DESKTOP_DRAMA_SKILL_RUNTIME_FILES],
+    [DESKTOP_CODEX_PACKAGE, DESKTOP_CODEX_RUNTIME_FILES],
+    [DESKTOP_FEISHU_PACKAGE, DESKTOP_FEISHU_RUNTIME_FILES],
+    ...Object.entries(DESKTOP_BOT_RUNTIME_FILES),
+  ])
   for (const [name, entry] of inputsByName) {
     const stem = name.replaceAll('@', '').replaceAll('/', '-')
     const folder = join(root, stem, 'package')
     mkdirSync(folder, { recursive: true })
     writeFileSync(join(folder, 'package.json'), JSON.stringify(entry.manifest))
-    const required = name === '@deepseek-ai/dsh-desktop-host' ? DESKTOP_HOST_RUNTIME_FILES
-      : name === DESKTOP_DRAMA_SKILLS_PACKAGE ? DESKTOP_DRAMA_SKILL_RUNTIME_FILES
-        : name === DESKTOP_CODEX_PACKAGE ? DESKTOP_CODEX_RUNTIME_FILES : name === DESKTOP_FEISHU_PACKAGE ? DESKTOP_FEISHU_RUNTIME_FILES : []
-    {
-      for (const file of required) {
-        mkdirSync(join(folder, file, '..'), { recursive: true })
-        writeFileSync(join(folder, file), '')
-      }
+    for (const file of requiredFiles.get(name) ?? []) {
+      mkdirSync(join(folder, file, '..'), { recursive: true })
+      writeFileSync(join(folder, file), '')
     }
     createTar({ file: join(inputs, `${stem}.tgz`), cwd: join(folder, '..'), sync: true, gzip: true, portable: true }, ['package'])
   }
@@ -410,4 +413,14 @@ it('copies no macOS tarball into the Windows package set', () => {
   prepareDesktopPackageSet([inputs], output, { platform: 'darwin', arch: 'arm64' })
   expect(readFileSync(join(output, DESKTOP_PACKAGES_DIR, 'deepseek-ai-dsh-experimental-cua-macos.tgz')))
     .toEqual(readFileSync(join(inputs, 'deepseek-ai-dsh-experimental-cua-macos.tgz')))
+  for (const [name, missing] of [['ds-bot', 'office.js'], ['deep-view', 'client.js']] as const) {
+    const file = join(inputs, `${name}.tgz`)
+    const original = readFileSync(file)
+    createTar({ file, cwd: join(root, name), sync: true, gzip: true, portable: true,
+      filter: path => path !== `package/${missing}` }, ['package'])
+    expect(() => { prepareDesktopPackageSet([inputs], output, { platform: 'win32', arch: 'x64' }) })
+      .toThrow(`${name} tarball omits required file(s): package/${missing}`)
+    expect(readFileSync(join(output, DESKTOP_PACKAGES_DIR, `${name}.tgz`))).toEqual(original)
+    writeFileSync(file, original)
+  }
 })

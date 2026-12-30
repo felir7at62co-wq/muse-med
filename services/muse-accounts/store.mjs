@@ -1,3 +1,4 @@
+/** Serialized account updates, including revocation of credentials bound to an older account revision. */
 import {randomBytes,scrypt as derive,timingSafeEqual} from 'node:crypto';
 import {promisify} from 'node:util';
 import {readFile,writeFile,rename,mkdir,chmod} from 'node:fs/promises';
@@ -41,11 +42,20 @@ function feishuProfile(value){
  return profile;
 }
 const identityKey=value=>JSON.stringify([value.appId,value.tenantKey??null,value.openId]);
+// A directory response has no departure time. After a reactivation the same binding must
+// first return an explicit non-resigned status before another undated departure is actionable.
+function restartMembership(identity,at){
+ identity.membership={since:Math.max(at,identity.membership?.since??0),awaitingActive:true};
+}
 function validateIdentityRecords(a,keys){
+ if(a.lastDepartureAt!==undefined&&(!Number.isSafeInteger(a.lastDepartureAt)||a.lastDepartureAt<=0))throw Error('Invalid departure time');
  if(a.feishuIdentities===undefined)return;
  if(!Array.isArray(a.feishuIdentities))throw Error('Invalid Feishu identity records');
  for(const identity of a.feishuIdentities){
   feishuProfile(identity);
+  if(identity.lastDepartureEventId!==undefined&&!externalId(identity.lastDepartureEventId))throw Error('Invalid Feishu departure event');
+  const state=identity.membership;
+  if(state!==undefined&&(!Number.isSafeInteger(state?.since)||state.since<=0||typeof state.awaitingActive!=='boolean'))throw Error('Invalid Feishu membership state');
   if(!instant(identity.boundAt)||identity.lastLoginAt!==null&&!instant(identity.lastLoginAt)||keys.has(identityKey(identity)))throw Error('Invalid or duplicate Feishu identity records');
   keys.add(identityKey(identity));
  }
@@ -111,8 +121,53 @@ export async function openStore(file,{ownerId}={}){
   }
  }catch(e){if(e.code!=='ENOENT')throw e;}
  const events=new EventEmitter();let queue=Promise.resolve();
- function transaction(fn){const run=queue.then(async()=>{const next=structuredClone(accounts);const result=await fn(next);const temp=file+'.'+randomBytes(8).toString('hex')+'.tmp';await writeFile(temp,JSON.stringify({version:2,accounts:next}),{mode:0o600});await chmod(temp,0o600);await rename(temp,file);accounts=next;return result;});queue=run.catch(()=>{});return run;}
+ function transaction(fn,commitIf){
+  const run=queue.then(async()=>{
+   const next=structuredClone(accounts),result=await fn(next);
+   if(commitIf&&!commitIf(result))return result;
+   const temp=file+'.'+randomBytes(8).toString('hex')+'.tmp';
+   await writeFile(temp,JSON.stringify({version:2,accounts:next}),{mode:0o600});await chmod(temp,0o600);
+   await rename(temp,file);accounts=next;return result;
+  });
+  queue=run.catch(()=>{});
+  return run;
+ }
  function find(rows,id){if(!validId(id))throw Error('Invalid account id');const a=rows.find(x=>x.id===id);if(!a)throw Error('Account not found');return a;}
+ // A signed event names an instant. A directory read instead carries the membership
+ // state from before the request, so a late reply cannot cross a binding or status change.
+ async function applyFeishuStatus({id,revision,identity,stillTrusted,eventAt,eventId},resigned){
+  const outcome=await transaction(rows=>{
+   const a=rows.find(row=>row.id===id);
+   if(!a||!Number.isSafeInteger(revision)||revision<1||revision>=Number.MAX_SAFE_INTEGER||
+      a.revision!==revision||!identity?.tenantKey||!stillTrusted())return 'stale';
+   const bindings=a.feishuIdentities?.filter(bound=>bound.appId===identity.appId)??[];
+   const bound=bindings.find(value=>identityKey(value)===identityKey(identity));
+   if(!bound)return 'stale';
+   if(bindings.length!==1)return 'ambiguous';
+   if(a.disabled)return 'disabled';
+   const state=bound.membership;
+   if(eventAt!==undefined||eventId!==undefined){
+    if(!resigned||!externalId(eventId)||!Number.isSafeInteger(eventAt)||eventAt>Date.now())return 'ambiguous';
+    if(eventId===bound.lastDepartureEventId||eventAt<=Math.max(Date.parse(bound.boundAt),state?.since??0,a.lastDepartureAt??0))return 'historical';
+   }else{
+    if(bound.boundAt!==identity.boundAt||state?.since!==identity.membership?.since||
+       state?.awaitingActive!==identity.membership?.awaitingActive)return 'stale';
+    if(!resigned){
+     if(!state?.awaitingActive)return 'unchanged';
+     state.awaitingActive=false;
+     return 'active';
+    }
+    if(state?.awaitingActive)return 'unconfirmed';
+   }
+   if(a.id===ownerId||a.admin&&!rows.some(row=>row.id!==id&&row.admin&&!row.disabled))return 'protected';
+   if(eventId!==undefined)bound.lastDepartureEventId=eventId;
+   a.lastDepartureAt=Math.max(a.lastDepartureAt??0,eventAt??Date.now());
+   a.disabled=true;a.revision++;
+   return 'revoked';
+  },result=>result==='active'||result==='revoked');
+  if(outcome==='revoked')events.emit('change',id);
+  return outcome;
+ }
  return Object.assign(events,{
  get:id=>publicRecord(accounts.find(a=>a.id===id)),list:()=>accounts.map(publicRecord),
  create:(username,secret,{admin=false}={})=>transaction(async rows=>{const n=name(username);password(secret);if(rows.some(a=>a.key===n.key))throw Error('用户名已被使用');const a={id:randomBytes(8).toString('hex'),username:n.display,key:n.key,admin:!!admin,disabled:false,createdAt:new Date().toISOString(),revision:1,...await hash(secret)};rows.push(a);return publicRecord(a);}),
@@ -138,6 +193,9 @@ export async function openStore(file,{ownerId}={}){
   }
   const identities=account.feishuIdentities??[],previous=identities.find(identity=>identityKey(identity)===key);
   const identity={...profile,boundAt:previous?.boundAt??at,lastLoginAt:previous?.lastLoginAt??null};
+  if(previous?.lastDepartureEventId)identity.lastDepartureEventId=previous.lastDepartureEventId;
+  if(previous?.membership)identity.membership=previous.membership;
+  if(previous&&bindAccountId!==undefined)restartMembership(identity,Date.parse(at));
   if(previous)identities.splice(identities.indexOf(previous),1,identity);else identities.push(identity);
   account.feishuIdentities=identities;
   return publicRecord(account);
@@ -164,8 +222,21 @@ export async function openStore(file,{ownerId}={}){
  ownerId,
  /** Run the same target and actor checks before a separate service changes an account entitlement. */
  checkManagedAccess(actorId,id){checkManaged(accounts,find,{actorId,target:find(accounts,id),ownerId});},
+ /** Private polling snapshot. Membership checks never enter public account profiles or session data. */
+ feishuPollSnapshot:()=>accounts.map(({id,revision,disabled,feishuIdentities=[]})=>({
+  id,revision,disabled,feishuIdentities:feishuIdentities.map(({appId,tenantKey,openId,boundAt,membership})=>
+   ({appId,tenantKey,openId,boundAt,membership:membership&&{...membership}})),
+ })),
+ /** A current, verified departure invalidates all earlier login, MCP access and refresh credentials. */
+ disableDeparted:evidence=>applyFeishuStatus(evidence,true),
+ /** A positive directory observation only permits future checks. It never enables an account. */
+ confirmFeishuActive:evidence=>applyFeishuStatus(evidence,false),
  setDisabled:async(id,disabled,{actorId}={})=>{const a=await transaction(rows=>{const a=find(rows,id);checkManaged(rows,find,{actorId,target:a,ownerId});
   if(disabled&&!a.disabled){if(a.id===ownerId)reject('ACCOUNT_PROTECTED','The owner account cannot be disabled');if(a.admin&&!rows.some(other=>other.id!==a.id&&other.admin&&!other.disabled))reject('LAST_ADMINISTRATOR','At least one enabled administrator must remain');}
+  if(!disabled&&a.disabled){
+   const at=Date.now();
+   for(const identity of a.feishuIdentities??[])restartMembership(identity,at);
+  }
   a.disabled=!!disabled;a.revision++;return publicRecord(a);});events.emit('change',id);return a;},
  /** Sign an account out on every device without changing anything else: the revision moves, so every session issued before
   * stops working and the gateway closes its live connections. A person may sign themselves out; anyone else follows the

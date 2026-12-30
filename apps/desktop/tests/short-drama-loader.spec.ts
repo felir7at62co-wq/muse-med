@@ -1,3 +1,4 @@
+/** Load the shipped official connector and filesystem Skill provider in an offline Desktop Host. */
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import SessionProjections from '@deepseek-ai/dsh-session-projection'
@@ -6,7 +7,7 @@ import * as NativeExecutor from '@deepseek-ai/dsh-tool-executor-native'
 import { executeModelToolFixture } from '@deepseek-ai/dsh-tool-testkit'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import Include, { entryListSchema } from '@deepseek-ai/cordis-plugin-include'
@@ -17,6 +18,7 @@ import { MemoryCredentials } from '../../../packages/credentials/credentials/tes
 import SkillRegistry from '@deepseek-ai/dsh-skill'
 import * as SkillFilesystem from '@deepseek-ai/dsh-skill-filesystem'
 import * as ToolSkill from '@deepseek-ai/dsh-tool-skill'
+import * as Jubian from '@deepseek-ai/dsh-tool-jubian'
 import Commands from '@deepseek-ai/dsh-commands'
 import { SHORT_DRAMA_GUIDANCE } from '../../desktop-host/src/short-drama-guidance.ts'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
@@ -42,10 +44,17 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
     const hostPatches = loadOverlayPatches('muse-med', hostPatch)
     const plugins = hostPatches.flatMap(patch => patch.insert ?? [])
     expect(plugins.some(row => row.id === 'tool-jingliu' || row.id === 'jingliu-connection')).toBe(false)
-    // Jubian is an optional channel on the Host, mounted without its conversation video selector.
+    // Both short-drama presets inherit the single Host registration.
     const jubian = plugins.find(row => row.name === '@deepseek-ai/dsh-tool-jubian')
-    expect(jubian).toMatchObject({ id: 'tool-jubian', config: { generationWatch: true, imagePlatformId: 'KU_AI', videoRecoverySettings: true } })
-    expect(jubian).not.toHaveProperty('config.sessionVideoSelection')
+    if (!jubian) throw new Error('Missing official Jubian row')
+    expect(jubian.id).toBe('tool-jubian')
+    expect(jubian.config).toEqual({
+      officialMcp: true, workspaceSecrets: false, videoRecoverySettings: true,
+      promptRiskReview: {
+        terms: ['国旗', '国徽', '党旗', '党徽', '军旗', '军徽', '政治标语', '领袖画像', '共产主义红色象征', '露骨色情', '血腥伤害', '极端主义标识'],
+        contextChars: 24, maxMatches: 100,
+      },
+    })
     // The Host owns the only skill provider: the presets declare none, and the overlay is where
     // that provider's row comes from (its runtime directories arrive from `src/index.ts`).
     const provider = hostPatches.find(row => row.id === 'skill-filesystem')
@@ -57,6 +66,15 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
     expect(persona?.prefix).toContain('你是 muse-med 短剧编导 Agent')
     expect(presetRows.find(row => row.id === 'editing-policy')?.name).toBe('@deepseek-ai/dsh-desktop-host/editing-policy')
     expect(persona?.prefix).not.toContain('jingliu_')
+    const lean = yaml.load(await readFile(join(dirname(presetPath), '../short-drama-v2/agent.cordis.yml'), 'utf8'),
+      { schema: entryListSchema }) as typeof presetRows
+    for (const rows of [presetRows, lean]) {
+      const guidance = rows.find(row => row.id === 'persona')?.config?.prefix
+      expect(guidance).toMatch(/jubian_official.*prepare.*submit.*写卡授权不含生成/su)
+      expect(guidance).toMatch(/受理未知时只查原任务.*只要求提交.*不下载或渲染.*用户叫停/su)
+      expect(guidance).not.toMatch(/当前入口不能建项|jubian_(?:storyboard|asset|video|catalog|find)\b/u)
+      expect(rows.some(row => row.id === 'tool-jubian')).toBe(false)
+    }
     expect(presetRows.some(row => row.id === 'planning')).toBe(false)
     expect(presetRows.find(row => row.id === 'delegation')).toMatchObject({
       name: 'cordis:group', group: true, config: [
@@ -73,7 +91,6 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
       name: '@deepseek-ai/dsh-tool-shot-script',
       config: { reviewMode: 'advisory' },
     })
-    expect(presetRows.some(row => row.id === 'tool-jubian')).toBe(false)
     expect(presetRows.some(row => row.id === 'skill-filesystem')).toBe(false)
     if (!provider || !skill) throw new Error('Missing short-drama or Desktop Host row')
     const providerConfig: unknown = provider.config
@@ -93,6 +110,7 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
       { id: 'agents', name: '@deepseek-ai/dsh-agent' },
       { id: 'skills', name: '@deepseek-ai/dsh-skill' },
       { id: 'credentials', name: 'test:credentials' },
+      jubian,
       { id: 'skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem',
         config: { ...providerConfig, bundledSkillDir, watch: false } },
       skill,
@@ -108,6 +126,7 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
       ['@deepseek-ai/dsh-system-prompt', SystemPrompt], ['@deepseek-ai/dsh-tools', Tools],
       ['@deepseek-ai/dsh-agent', AgentRegistry], ['@deepseek-ai/dsh-skill', SkillRegistry],
       ['test:credentials', MemoryCredentials], ['@deepseek-ai/dsh-skill-filesystem', SkillFilesystem],
+      ['@deepseek-ai/dsh-tool-jubian', Jubian],
       ['@deepseek-ai/dsh-tool-skill', ToolSkill], ['test:commands', Commands],
     ])
     ctx.loader.internal = { version: 'v2', loadCache: new Map(),
@@ -122,6 +141,12 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
     await ctx.loader.await()
     for (const entry of ctx.loader.entries()) await entry.fiber?.await()
 
+    const registered = ctx.tools.schemas().filter(tool => tool.name.startsWith('jubian_'))
+    expect(registered.map(tool => tool.name)).toEqual(['jubian_official'])
+    expect(registered[0]?.parameters).toHaveProperty(['properties', 'method', 'enum'], expect.arrayContaining([
+      'list_storyboards', 'get_balance', 'prepare', 'submit', 'query_task', 'discover_episode', 'inspect_episode', 'recover_video',
+    ]))
+    expect(registered[0]?.parameters).toHaveProperty(['properties', 'method', 'enum'], expect.not.arrayContaining(['retry_task']))
     expect(ctx.get('jubianImage')).toBeUndefined()
     expect(ctx.tools.get('jubian_video')).toBeUndefined()
     const listed = await ctx.skills.list()
@@ -156,6 +181,8 @@ it('loads the short-drama skill tools from the bundled source root', async () =>
 
     const entries = [...ctx.loader.entries()]
     expect(ctx.tools.get('jubian_video')).toBeUndefined()
+    await entries.find(row => row.options.id === 'tool-jubian')?.fiber?.dispose()
+    expect(ctx.tools.get('jubian_official')).toBeUndefined()
     await entries.find(row => row.options.id === 'skill-filesystem')?.fiber?.dispose()
     expect(await ctx.skills.list()).toEqual([])
     await entries.find(row => row.options.id === 'tool-skill')?.fiber?.dispose()

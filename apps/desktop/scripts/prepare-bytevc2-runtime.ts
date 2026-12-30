@@ -5,8 +5,9 @@ import { existsSync } from 'node:fs'
 import { chmod, copyFile, lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { inventory, obtain, shortStage, unzip, verifyMediaResource, type MediaResource } from './media-resources.ts'
+import { inventory, shortStage, unzip, verifyMediaResource, type MediaResource } from './media-resources.ts'
 
 /** Supported Desktop payload architectures. */
 export type Bytevc2Target = 'mac-arm64' | 'mac-x64' | 'win-x64'
@@ -31,54 +32,54 @@ const recoveryPins = {
   'mac-arm64': { bytes: 26818318, sha256: '3a11384488cb5db8a988e49ffd377f44823fb13be4b8cae433dd3d7d58d7d0e5' },
 }
 
-const previousWindows = {
-  filename: 'muse-med-1.3.8-win-x64.exe', bytes: 703233538,
-  sha256: '5dd808815fb2567b55a1c96a473128a1ea1667b38da3963d0d819d8c197c3669',
-  url: 'https://muse.tos-cn-beijing.volces.com/releases/1.3.8/win-x64/muse-med-1.3.8-win-x64.exe',
-}
-const macCarrier = {
-  filename: 'hongguo-downloader-9.9.2-mac-arm64.zip', bytes: 190670503,
-  sha256: 'a98746d4d08bf6c968db3578fff58ac8e65596f1c8df7e6026dbb001113a9f3a',
-  url: `${releaseBase}v9.9.2/hongguo-downloader-9.9.2-mac-arm64.zip`,
+// Hongguo 9.0 at jackotom/hongguo-drama@6ea3af7be1edac4e0ddec6c6db8c1e9ee3a82179.
+// Mac inputs are the locked release ZIPs. Windows uses windows-media (artifact 16248249564)
+// and build/ffmpeg/LIBREMPEG-NOTICE.txt with the original Windows CRLF line endings.
+// Keep the shared source once. ZIP only the decoder and five notices in filename order
+// with DEFLATE 9, a 1980-01-01 timestamp and mode 0100644. Check the complete inventory too.
+const retainedRoot = fileURLToPath(new URL('../../../third_party/bytevc2/', import.meta.url))
+const retained = {
+  'mac-arm64': {
+    bytes: 3028496, sha256: '5a588ffcc4d51e5c224ab3e2c67b82260eb2b6a47e664c557eeb673cc9c626cf',
+    record: '6b17552161ef91019be6369daacfcb8ca0a5bed415a9d15832b2f291e7516170',
+  },
+  'mac-x64': {
+    bytes: 3081179, sha256: '6bfa3225f94cea610589284092b6631b41590d2f437490abb0bf64a39abd6788',
+    record: '21167d0e9bb6252debd2fb0e609ca3e369cb46233d070870eeebe6aaf08761f2',
+  },
+  'win-x64': {
+    bytes: 3440089, sha256: '48cf2e32b246c85a0cb2a633880e63bc196aebafaa2acc1ad41fdbd308e06278',
+    record: 'afce571282bfb33ba9bae739695194a25f9ed5946041b879d6328eee44276c37',
+  },
 }
 
-// Windows retained the original lock, license files and cross-platform source. Mac signing changes
-// the helper, so take only the unchanged decoder and notices from a separately pinned Mac carrier.
-async function extractRetainedPayload(stage: string, cache: string, target: keyof typeof recoveryPins): Promise<void> {
-  const windows = await obtain(previousWindows, cache)
-  const mac = target === 'mac-arm64' ? await obtain(macCarrier, cache) : undefined
-  const { path7za } = createRequire(import.meta.url)('7zip-bin') as { path7za: string }
-  const extractor = join(stage, process.platform === 'win32' ? 'extractor.exe' : 'extractor')
-  await copyFile(path7za, extractor)
-  await chmod(extractor, 0o755)
-  for (const name of [bytevc2RuntimeFilename(target), ...notices, sourceName, 'resources.lock.json']) {
-    const args = mac && name !== sourceName && name !== 'resources.lock.json'
-      ? ['-tzip', mac, `*/Contents/Resources/bin/${name}`]
-      : ['-t7z', windows, `resources/runtime/bytevc2/${name}`]
-    const bytes = execFileSync(extractor, ['e', '-so', ...args],
-      { timeout: 120_000, maxBuffer: 64 * 1024 ** 2, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
-    await writeFile(join(stage, name), bytes, { flag: 'wx', mode: 0o644 })
-  }
-  await rm(extractor)
-  const lock = validateBytevc2RuntimeLock(JSON.parse(await readFile(join(stage, 'resources.lock.json'), 'utf8')))
+async function extractRetainedPayload(stage: string, target: Bytevc2Target, lock: Bytevc2RuntimeLock): Promise<void> {
+  const filename = `librempeg-${target}.zip`
+  const archive = join(retainedRoot, filename)
+  const source = join(retainedRoot, sourceName)
+  await verifyMediaResource(archive, { ...retained[target], filename })
+  await verifyMediaResource(source, lock.targets[target].source)
+  await unzip(archive, stage)
+  await copyFile(source, join(stage, sourceName))
+  await writeFile(join(stage, 'resources.lock.json'), JSON.stringify(lock, null, 2) + '\n', { flag: 'wx' })
   const lockHash = createHash('sha256').update(JSON.stringify(lock)).digest('hex')
   const record = JSON.stringify({ version: 1, target, lockHash, files: await inventory(stage) }, null, 2) + '\n'
-  const expected = mac ? '6b17552161ef91019be6369daacfcb8ca0a5bed415a9d15832b2f291e7516170'
-    : 'afce571282bfb33ba9bae739695194a25f9ed5946041b879d6328eee44276c37'
-  if (createHash('sha256').update(record).digest('hex') !== expected) throw new Error('ByteVC2 runtime: recovered inventory mismatch')
+  if (createHash('sha256').update(record).digest('hex') !== retained[target].record) {
+    throw new Error('ByteVC2 runtime: recovered inventory mismatch')
+  }
   await writeFile(join(stage, 'bytevc2-runtime.json'), record, { flag: 'wx' })
 }
 
-async function recoverDecoder(target: keyof typeof recoveryPins, lock: Bytevc2RuntimeLock, cache: string, output: string): Promise<string> {
+async function recoverDecoder(target: Bytevc2Target, lock: Bytevc2RuntimeLock, cache: string, output: string): Promise<string> {
   const filename = `muse-bytevc2-v9.0-${target}.zip`
   const archive = join(cache, filename)
   const stage = await shortStage(output)
   try {
-    if (existsSync(archive)) {
+    if (target !== 'mac-x64' && existsSync(archive)) {
       await verifyMediaResource(archive, { ...recoveryPins[target], filename })
       await unzip(archive, stage)
     } else {
-      await extractRetainedPayload(stage, cache, target)
+      await extractRetainedPayload(stage, target, lock)
     }
     await verifyPreparedBytevc2Runtime(stage, target, lock)
     await chmod(join(stage, bytevc2RuntimeFilename(target)), 0o755)
@@ -202,7 +203,7 @@ export async function verifyPreparedBytevc2Runtime(root: string, target: Bytevc2
   await verifyMediaResource(join(root, lock.targets[target].source.filename), lock.targets[target].source)
 }
 
-/** Publish only the decoder, notices and exact source from hash-locked upstream release artifacts.
+/** Stage the decoder, notices and corresponding source offline. Corrupt inputs stop preparation before publication.
  * @param options - Selected target, new output directory, cache and public release lock.
  * @returns Absolute decoder runtime directory; existing changed outputs are never replaced.
  */
@@ -227,20 +228,14 @@ export async function prepareBytevc2Runtime(options: {
   await mkdir(cache, { recursive: true })
   await mkdir(dirname(output), { recursive: true })
   const entry = lock.targets[options.target]
-  if (options.target !== 'mac-x64' && existsSync(join(cache, `muse-bytevc2-v9.0-${options.target}.zip`))
-    && !existsSync(join(cache, entry.archive.filename)) && !existsSync(join(cache, entry.source.filename))) {
-    return recoverDecoder(options.target, lock, cache, output)
-  }
-  let archive: string, source: string
-  try {
-    archive = await obtain(entry.archive, cache)
-    source = await obtain(entry.source, cache)
-  } catch (error) {
-    // A missing upstream release may use independent pins. Never mask tampering or denied access.
-    if (options.target === 'mac-x64' || !(error instanceof Error) || !('mediaHttpStatus' in error)
-      || (error.mediaHttpStatus !== 404 && error.mediaHttpStatus !== 410)) throw error
-    return recoverDecoder(options.target, lock, cache, output)
-  }
+  // A cold checkout uses the reviewed local inputs. Keep complete legacy caches usable and
+  // reject damaged entries even when only half of the original pair remains.
+  const archive = join(cache, entry.archive.filename)
+  const source = join(cache, entry.source.filename)
+  const hasArchive = existsSync(archive), hasSource = existsSync(source)
+  if (hasArchive) await verifyMediaResource(archive, entry.archive)
+  if (hasSource) await verifyMediaResource(source, entry.source)
+  if (!hasArchive || !hasSource) return recoverDecoder(options.target, lock, cache, output)
   const stage = await shortStage(output)
   try {
     const require = createRequire(import.meta.url)
@@ -277,4 +272,5 @@ if (import.meta.main) {
   }
   const lock = validateBytevc2RuntimeLock(JSON.parse(await readFile(new URL('./bytevc2-runtime.lock.json', import.meta.url), 'utf8')))
   await prepareBytevc2Runtime({ target: values.target as Bytevc2Target, output: values.output, cache: values.cache, lock })
+  console.log(`ByteVC2 runtime verified for ${values.target} with corresponding source and notices`)
 }

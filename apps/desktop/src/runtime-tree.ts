@@ -5,7 +5,7 @@ import { lstatSync, readdirSync, readFile, readFileSync, writeFileSync } from 'n
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { valid } from 'semver'
-import { DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_HOST_PACKAGE } from './core-package-set.ts'
+import { DESKTOP_ARCHIVED_UI_PACKAGES, DESKTOP_BOT_RUNTIME_FILES, DESKTOP_HOST_PACKAGE } from './core-package-set.ts'
 import { parseDesktopRelease, type DesktopRelease } from './release.ts'
 
 /** Descriptor at the root of the immutable Desktop resource tree. */
@@ -227,11 +227,18 @@ export async function verifyDesktopRuntime(
   const release = parseDesktopRelease(descriptor.release)
   if (release.version !== expectedVersion) throw new Error(`desktop runtime: bundled ${release.version} is not the expected ${expectedVersion}`)
   const pending = new Map(descriptor.sharedPackages.map(entry => [`${entry.path}/package.json`, entry]))
+  // A previously sealed tree can match its own inventory and still predate the bundled Bot.
+  const required = new Set<string>()
+  for (const [name, files] of Object.entries(DESKTOP_BOT_RUNTIME_FILES)) {
+    if (!pending.has(`node_modules/${name}/package.json`)) throw new Error(`desktop runtime: missing shared package ${name}`)
+    for (const file of files) required.add(`node_modules/${name}/${file}`)
+  }
   const excluded = [...DESKTOP_ARCHIVED_UI_PACKAGES, `${DESKTOP_HOST_PACKAGE}/muse-cut-card`]
     .map(name => `/node_modules/${name}/`)
   // A nested npm alias can hide its identity in the directory name. Inspect the
   // same bytes we hash, including installed packages not shared with plugins.
   const actual = await inventoryRuntimeConcurrently(root, (path, body) => {
+    required.delete(path)
     if (excluded.some(prefix => `/${path}`.includes(prefix))) throw new Error(`desktop runtime: archived UI in ${path}`)
     if (!/(?:^|\/)node_modules\/(?:@[^/]+\/)?[^/]+\/package\.json$/u.test(path)) return
     let manifest: unknown
@@ -258,5 +265,6 @@ export async function verifyDesktopRuntime(
   if (JSON.stringify(comparable(descriptor.files)) !== JSON.stringify(comparable(actual))) {
     throw new Error('desktop runtime: integrity verification failed')
   }
+  if (required.size > 0) throw new Error(`desktop runtime: missing required file(s): ${[...required].join(', ')}`)
   return descriptor
 }

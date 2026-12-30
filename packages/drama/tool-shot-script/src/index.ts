@@ -16,7 +16,7 @@ import type { ManifestRead } from './assets.ts'
 import { readProjectDelivery } from './delivery.ts'
 import {
   buildMatchedPayload,
-  MIN_CONTENT_SECONDS,
+  packageBudgetIssue,
   MIN_SUBMIT_SECONDS,
   NATURAL_HOLD_SECONDS,
   packEpisode,
@@ -290,25 +290,26 @@ async function runDramaShot(
   if (args.method !== 'validate' && (durationBudget.source !== 'session' || durationBudget.max_submit_seconds !== null)) {
     const maximum = durationBudget.max_submit_seconds
     if (maximum === null || !Number.isSafeInteger(maximum) || maximum < MIN_SUBMIT_SECONDS) {
-      throw new Error('preview/compile 需要 max_submit_seconds：单包提交时长上限（至少4秒，含收束秒），且在已确认模型能力内；不要默认取模型最大值。')
+      throw new Error('preview/compile 需要 max_submit_seconds。请核实当前模型可用的单包提交上限，填入至少4秒的整数。同场连续镜头尽量接近上限，含1秒收束，不为凑时长拖戏。')
     }
     maxContentSeconds = maximum - NATURAL_HOLD_SECONDS
-    for (const { shot } of compiled) {
-      if (shot.durationSeconds > maxContentSeconds) {
-        issues.push({ severity: 'failure', code: 'shot_exceeds_package_budget', shot: shot.shot, line: shot.line,
-          message: `镜头${shot.shot}为${shot.durationSeconds}秒，超过本次内容预算${maxContentSeconds}秒（提交上限${maximum}秒，含${NATURAL_HOLD_SECONDS}秒收束）；请选择支持的分镜时长或按原文语义拆镜，不能截断。` })
+    if (config.reviewMode === 'strict') {
+      for (const { shot } of compiled) {
+        const issue = packageBudgetIssue(shot, maxContentSeconds, config.speechCharsPerSecond)
+        if (issue) issues.push(issue)
       }
     }
     if (config.reviewMode === 'advisory' || !issues.some(issue => issue.severity === 'failure')) {
-      tasks = packEpisode(compiled, maxContentSeconds, { reviewMode: config.reviewMode, issues })
+      tasks = packEpisode(compiled, maxContentSeconds, { reviewMode: config.reviewMode, issues,
+        selectedModelId: durationBudget.selection?.model_id, speechCharsPerSecond: config.speechCharsPerSecond })
       for (const task of tasks) {
-        if (task.contentSeconds >= MIN_CONTENT_SECONDS) continue
+        if (task.submitSeconds === task.contentSeconds + NATURAL_HOLD_SECONDS) continue
         const first = compiled.find(item => item.shot.shot === task.shots[0])
         /* v8 ignore next -- the packer numbers every package from these same shots. */
         if (first === undefined) continue
         issues.push({ severity: 'warning', code: 'package_below_minimum', shot: first.shot.shot, line: first.shot.line,
           message: `第${task.index}包只有${task.contentSeconds}秒内容（请求${task.submitSeconds}秒，镜头${task.shots.join('、')}），`
-            + `已增加自然停留至${MIN_SUBMIT_SECONDS}秒请求下限，不新增台词；可优先并入同场连续的相邻包。` })
+            + `保留完整镜头和切点后无法再合并。为满足${task.submitSeconds}秒请求下限，预留${task.submitSeconds - task.contentSeconds}秒自然收束，不新增台词。` })
       }
     }
   }
@@ -431,8 +432,8 @@ const RESULT_SCHEMA = {
           content_duration_ms: { type: 'integer', required: true,
             description: '本包净内容时长（整千毫秒），不含自然停留。它不一定等于卡时长减1秒，不直接透传为生成准备的同名参数；通常省略该可选输入。' },
           submit_seconds: { type: 'integer', required: true,
-            description: '提交给剧变的整秒时长：max(4, 内容时长 + 1秒自然收束)；实际停留时长见 natural_hold_seconds。' },
-          natural_hold_seconds: { type: 'integer', required: true, description: '自然收束秒数，至少 1；短包增加停留以达到 4 秒最低提交时长。' },
+            description: '提交整秒数取内容加1秒收束与已识别型号最低时长中的较大值。未识别型号时按4秒下限规划。' },
+          natural_hold_seconds: { type: 'integer', required: true, description: '自然收束至少1秒。只有保留完整镜头和切点后仍达不到最低时长的短包才增加停留。' },
           hold_instruction: { type: 'string', required: true, description: '写进提示词的收束要求，不新增台词。' },
           prompt: { type: 'string', required: true,
             description: 'strict 为编译提示词；advisory 保留原镜头正文，需结合警告核对后自行决定修改。' },
@@ -535,7 +536,7 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
             + '给了它就读该项目的 project_config.json（每镜有效字上限等交付要求）；'
             + 'validate/preview 省略时，从脚本所在目录向上找最近的 project_config.json。' },
         max_submit_seconds: { type: 'integer',
-          description: '启用会话视频选择时自动读取当前会话模型上限，此参数忽略；否则 preview/compile 必填，表示含收束的单包参考上限（至少4秒），须核实模型能力。上限不代表推荐包长；advisory 超预算仅提示，submit_seconds 需核对后再用于生成。' },
+          description: '启用会话视频选择时自动读取当前模型上限，忽略此参数。否则 preview/compile 必填，使用已核实的单包提交上限（至少4秒）。同场连续镜头尽量接近上限，含1秒收束，保留明确切点，不为凑时长拖戏。advisory 超预算仅提示，生成前核对 submit_seconds。' },
         episode: { type: 'integer',
           description: '集号（正整数，如 3）；compile 必填，写入时补成两位，如 03。'
             + 'validate/preview 也接受：给了就同时判定所挂资产登记的 episodes 是否覆盖这一集。' },

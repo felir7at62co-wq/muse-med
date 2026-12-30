@@ -2,7 +2,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { link, lstat, open, readFile, readdir, unlink } from 'node:fs/promises'
 import { isAbsolute, join, parse, relative, resolve, sep } from 'node:path'
-import { writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
+import { renameAtomicTemp, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import type SettingsForms from '@deepseek-ai/dsh-settings'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import type { ProjectBudget } from '@deepseek-ai/dsh-jubian/types'
@@ -727,7 +727,7 @@ async function migrationCandidate(root: string, target: { config: JsonObject; re
 }
 
 /** Pure readable projection; the JSON file remains the only editable source. */
-function markdown(config: JsonObject): string {
+function markdown(config: JsonObject, localOnly = false): string {
   const bible = object(config.project_bible, 'project_bible')
   const delivery = object(bible.delivery, 'delivery')
   const rows = [
@@ -746,7 +746,8 @@ function markdown(config: JsonObject): string {
   }
   rows.push(`成片：${display(delivery.width)} × ${display(delivery.height)}；${display(delivery.fps)} fps；最低 ${display(delivery.min_bitrate_mbps)} Mbps`, '',
     ...(bible.initial_budget_cents === undefined ? [] : [`预算初始记录：¥${(Number(bible.initial_budget_cents) / 100).toFixed(2)} CNY；初始记录不作为收费上限。`, '']),
-    '当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取。', '', '## 分集计划', '')
+    localOnly ? '本地项目未核对费用。绑定项目不授予付费权限。'
+      : '当前项目总额度和已花/在途费用通过 drama_project read 或 jubian_budget read 从实际授权账本读取。', '', '## 分集计划', '')
   if (bible.episode_plan !== undefined) rows.push('```json', JSON.stringify(bible.episode_plan, null, 2), '```', '')
   else rows.push('按剧情灵活确定集数、提纲和每集长度。', '')
   for (const [title, key] of [['角色与声音', 'characters'], ['稳定视频包绑定', 'package_bindings'], ['已完成任务', 'completed_tasks'], ['配乐用户反馈', 'bgm_feedback'], ['版本与影响记录', 'history']] as const) {
@@ -756,10 +757,10 @@ function markdown(config: JsonObject): string {
 }
 
 /** Add live authorization data to the model-facing projection without duplicating its editable amount. */
-async function withBudget<T extends ProjectBibleResult>(value: T, reader?: ProjectBudgetReader): Promise<T> {
+async function withBudget<T extends ProjectBibleResult>(value: T, reader?: ProjectBudgetReader | 'local'): Promise<T> {
   const selected = value.status === 'preview' ? value.proposed : value.config
   if (selected.jubian_script_id === undefined) return { ...value, budget: { status: 'unbound' } }
-  if (!reader) return { ...value, budget: { status: 'unavailable' } }
+  if (!reader || reader === 'local') return { ...value, budget: { status: 'unavailable' } }
   const budget = await reader.read(positive(selected.jubian_script_id, 'jubian_script_id'))
   const limit = budget.limit_cents !== null ? `¥${(budget.limit_cents / 100).toFixed(2)} ${budget.unit}`
     : budget.source === 'uncapped' ? '不设上限' : '未授权'
@@ -796,12 +797,12 @@ export async function readProjectBible(settings: SettingsForms, directory: strin
  * @param directory - Existing absolute project directory.
  * @param changes - Confirmed fields to merge; optional mappings and completed tasks append.
  * @param reason - User-visible reason preserved in revision history.
- * @param budget - Optional live reader shared with the actual Jubian authorization.
+ * @param budget - Optional live reader for Jubian authorization. Local-only hosts pass `local` to omit ledger instructions.
  * @param migrationFrom - Explicit source for initializing a different empty target directory.
  * @returns Candidate config, expected revision, preview fingerprint and affected stages.
  */
 export async function previewProjectBible(settings: SettingsForms, directory: string,
-  changes: JsonObject, reason: string, budget?: ProjectBudgetReader,
+  changes: JsonObject, reason: string, budget?: ProjectBudgetReader | 'local',
   migrationFrom?: ProjectMigrationSource): Promise<ProjectBibleResult & { changed_fields: string[] }> {
   const root = await projectRoot(directory), snapshot = await state(root), initial = defaults(settings)
   const migration = migrationFrom === undefined ? undefined : await migrationCandidate(root, snapshot, changes, migrationFrom)
@@ -811,13 +812,29 @@ export async function previewProjectBible(settings: SettingsForms, directory: st
   return await withBudget({ ...result(root, snapshot, initial), status: 'preview', proposed: proposed.config,
     preview_fingerprint: fingerprint, changed_fields: proposed.fields, affected_stages: proposed.stages,
     ...(migration === undefined ? {} : { migration: migration.migration }),
-    markdown: markdown(proposed.config) }, budget)
+    markdown: markdown(proposed.config, budget === 'local') }, budget)
 }
 
-/** Replace an inspected regular output through the shared owner-only atomic writer. */
-async function atomic(path: string, content: string): Promise<void> {
+/** For an official binding, recheck local revocation at every rename attempt, including Windows retries. */
+async function atomic(path: string, content: string, beforeCommit?: () => void): Promise<void> {
   await plainFile(path)
-  await writeFileAtomic(path, content, { mode: 0o600 })
+  if (!beforeCommit) {
+    await writeFileAtomic(path, content, { mode: 0o600 })
+    return
+  }
+  beforeCommit()
+  const temporary = `${path}.${randomUUID()}.tmp`
+  const file = await open(temporary, 'wx', 0o600)
+  try {
+    try { await file.writeFile(content, 'utf8') } finally { await file.close() }
+    await renameAtomicTemp(temporary, path, () => {
+      beforeCommit()
+      return Promise.resolve()
+    })
+  } catch (error) {
+    await unlink(temporary)
+    throw error
+  }
 }
 
 /**
@@ -831,13 +848,14 @@ async function atomic(path: string, content: string): Promise<void> {
  * @param expectedRevision - Exact revision returned by read or preview; missing creates a new config.
  * @param previewFingerprint - Fingerprint of the unchanged reviewed preview.
  * @param signal - Optional caller cancellation; observed before the commit starts.
- * @param budget - Optional live reader shared with the actual Jubian authorization.
+ * @param budget - Optional live reader for Jubian authorization. Local-only hosts pass `local` to omit ledger instructions.
  * @param migrationFrom - Same explicit source used by the reviewed migration preview.
+ * @param beforeCommit - Optional binding check before publishing the authoritative JSON. Ordinary edits use the local revision only.
  * @returns Saved config and new revision, preserving completed records and prior versions.
  */
 export async function updateProjectBible(settings: SettingsForms, directory: string, changes: JsonObject, reason: string,
-  expectedRevision: string, previewFingerprint: string, signal?: AbortSignal, budget?: ProjectBudgetReader,
-  migrationFrom?: ProjectMigrationSource): Promise<ProjectBibleResult> {
+  expectedRevision: string, previewFingerprint: string, signal?: AbortSignal, budget?: ProjectBudgetReader | 'local',
+  migrationFrom?: ProjectMigrationSource, beforeCommit?: () => void): Promise<ProjectBibleResult> {
   const root = await projectRoot(directory)
   const directories = [root]
   if (migrationFrom !== undefined) {
@@ -863,8 +881,8 @@ export async function updateProjectBible(settings: SettingsForms, directory: str
     await plainFile(biblePath)
     signal?.throwIfAborted()
     const contents = `${JSON.stringify(preview.proposed, null, 2)}\n`
-    await atomic(configPath, contents)
-    try { await atomic(biblePath, markdown(preview.proposed)) } catch (error) {
+    await atomic(configPath, contents, beforeCommit)
+    try { await atomic(biblePath, markdown(preview.proposed, budget === 'local')) } catch (error) {
       throw new Error(`Project JSON committed at revision ${digest(contents)}, but rendering project-bible.md failed. Read current config before retrying.`, { cause: error })
     }
     return await withBudget({ ...result(root, { config: preview.proposed, revision: digest(contents) }, defaults(settings)),

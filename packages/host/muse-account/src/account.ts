@@ -2,7 +2,7 @@
 
 import { clearMuseSessionIfUnchanged, museSessionIdentity, readMuseSession, writeMuseSession, type MuseStoredSession } from './session.ts'
 import { museAccountAllowed } from './account-pin.ts'
-import { MuseGatewayError, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
+import { MuseGatewayError, museGatewayOrigin, type MuseAccountGateway, type MuseAccountIdentity } from './gateway.ts'
 import type { MuseAccountComputers, MuseAccountDetails, MuseAccountDetailsRequest, MuseAccountLoginRequest, MuseAccountLoginResult, MuseAccountRelayUsage, MuseAccountStatus, MuseAccountStatusRequest } from './types.ts'
 
 /** Invalid credential fields supplied over the authenticated Remote request. */
@@ -183,6 +183,35 @@ export class MuseAccountController {
     if (await museAccountAllowed(this.options.accountPinFile, identity)) return true
     await clearMuseSessionIfUnchanged(this.options.sessionFile, stored)
     return false
+  }
+
+  /**
+   * Verify the saved login and its account pin with one identity request. Keep the session intact on refusal.
+   * @returns Host-only account identity and login fingerprint, or undefined without a login for this origin.
+   * @throws MuseGatewayError on an incomplete identity, a rejected pin, a replaced login or a failed read.
+   */
+  async verifiedLoginOwner(): Promise<{ id: string; username: string; origin: string; login: string } | undefined> {
+    const { sessionFile, baseUrl, gateway, accountPinFile } = this.options
+    try {
+      const origin = museGatewayOrigin(baseUrl)
+      const saved = await readMuseSession(sessionFile, origin)
+      if (!saved) return undefined
+      const identity = await gateway.identity(saved.cookie)
+      const { accountId: id, username } = identity
+      if (!id || !/^[0-9a-f]{16}$/u.test(id) || !username.trim()) throw new MuseGatewayError('gateway-rejected')
+      if (username !== saved.username) throw new MuseGatewayError('invalid-credentials')
+      if (!await museAccountAllowed(accountPinFile, identity)) throw new MuseGatewayError('account-not-allowed')
+      const login = museSessionIdentity(saved)
+      const current = await readMuseSession(sessionFile, origin)
+      if (!current || current.username !== username || museSessionIdentity(current) !== login) {
+        throw new MuseGatewayError('invalid-credentials')
+      }
+      return { id, username, origin, login }
+    } catch (error) {
+      // Storage and transport errors can contain private paths or credentials.
+      if (error instanceof MuseGatewayError) throw error
+      throw new MuseGatewayError('gateway-unavailable')
+    }
   }
 
   /**

@@ -79,6 +79,8 @@ export function createElectronBuilderConfig(
   const unpack = ['**/*.{node,dylib,dll,so,exe}', '**/*.so.*', '**/spawn-helper', '**/@vscode/ripgrep-*/bin/rg',
     '**/@deepseek-ai/dsh-drama-skills/**', '**/@deepseek-ai/dsh-desktop-host/skills/**',
     '**/@deepseek-ai/dsh-desktop-host/presets/cordis/skills/**', '**/@openai/codex*/**',
+    // The external Node helpers and Bot skill providers resolve paths under app.asar.unpacked.
+    '**/ds-bot/office.js', '**/ds-bot/link.js', '**/ds-bot/src/host/skills/**',
     ...packagesWindows ? ['**/@deepseek-ai/dsh-tool-video-inspect/scripts/**'] : [],
     '**/muse-douyin-download/python/**', '**/muse-hongguo-download/**',
     '**/muse-reverse-tools/resources/**', '**/muse-fanqie-download/python/**', '**/muse-lvpaopao/native/**',

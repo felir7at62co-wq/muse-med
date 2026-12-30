@@ -1,4 +1,5 @@
 import { call } from './api.js'
+import { jubianKeyState } from '../shared/jubian-key.js'
 import { isHex, inkText, paintCss } from './inks.js'
 import { DEFAULT_MASK, SHAPES, markupCache, maskOf } from './characters.js'
 import { clearLoginPayments, createSource, EMPTY_ROSTER, indexRoster } from './sources.js'
@@ -1057,13 +1058,17 @@ export function apply(ctx) {
       actions.reportError(new Error(t('Couldn’t steer the queued messages. Try again.')), 'steer-queue')
     }
   }
-  // Muse: Settings → Connectors shows whether Jubian is connected; the Jubian plugin owns the
-  // token and its form, and only reports that one is stored.
+  // The connector gets a status label only. Settings owns the login and every key operation.
   actions.jubianStatus = async () => {
     const remote = ctx.get('remote.jubianToken')
-    if (remote === undefined) return null
-    const result = await remote.describe()
-    return result.ok ? result.value : null
+    if (typeof remote?.officialStatus !== 'function') return 'unavailable'
+    const result = await remote.officialStatus()
+    return jubianKeyState(result?.ok ? result.value : null)
+  }
+  actions.watchJubianStatus = (read) => {
+    const offLogin = ctx.get('remote')?.$on?.('muse-account/session-changed', read)
+    const offConnection = ctx.get('connection')?.generation?.subscribe(read)
+    return () => { offLogin?.(); offConnection?.() }
   }
   // Muse: the gateway's connectors (消耗, 剧壳). Their tokens are saved on the web console and stay on the gateway;
   // this Muse reads only whether each one works and the page that saves it. The last answer is kept for the next
@@ -1077,15 +1082,6 @@ export function apply(ctx) {
     if (!result.ok) return null
     gatewayConnectors = result.value.connectors
     return gatewayConnectors
-  }
-  // Muse: a card for a connection's own key hands the value to the connection's plugin, over the
-  // namespace its Settings form writes through. Nothing here keeps the value, and no method reads one back.
-  const KEY_NAMESPACES = { jubian: 'remote.jubianToken' }
-  actions.connectionKeySet = async (connection, value) => {
-    const remote = Object.hasOwn(KEY_NAMESPACES, connection) ? ctx.get(KEY_NAMESPACES[connection]) : undefined
-    if (remote === undefined) throw new Error(t('This connection is not part of this Muse.'))
-    const result = await remote.set(value)
-    if (!result.ok) throw new Error(result.error?.message ?? t('The key could not be saved.'))
   }
   // Muse: the drawer's export button downloads the conversation's Session log through DSH's own
   // export (a ZIP of the Session, its sub-sessions and attachments), where that plugin runs.

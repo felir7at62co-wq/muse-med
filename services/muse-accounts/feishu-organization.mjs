@@ -1,4 +1,4 @@
-/** Read-only synchronization of account departments, job titles and managers from a single enterprise Feishu application, and the signed-in user's own department paths during OAuth authorization. */
+/** Enterprise synchronization of account departments, job titles and managers from a single enterprise Feishu application, and the signed-in user's own department paths during OAuth authorization. */
 const TOKEN_URL='https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal';
 const API='https://open.feishu.cn/open-apis/contact/v3';
 const id=value=>typeof value==='string'&&/^[A-Za-z0-9_-]{1,256}$/.test(value);
@@ -14,11 +14,12 @@ export const FEISHU_ORGANIZATION_SCOPES='contact:contact.base:readonly contact:u
 /**
  * Synchronize verified identities in one explicitly selected enterprise. Provider credentials and tokens remain in memory.
  * @param {object} options Feishu custom app credentials, verified tenant key, account store, optional fetch and clock, and concurrency limit.
+ * @param {Function} [options.onStatus] Receive verified directory membership changes with a pre-request snapshot. Omit for read-only synchronization.
  * @returns {object} Single-flight refresh, isolated snapshot accessor, and async close that cancels provider requests.
  * A ready account may carry `jobTitle`, `managerName`, `managerOpenId` (the manager's open_id in this application) and `managerAccountId`
  * (the one account whose identity in this application and tenant has that open_id, resolved against the store on every read).
  */
-export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fetch,now=Date.now,concurrency=4}={}){
+export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fetch,now=Date.now,concurrency=4,onStatus}={}){
  if(!config||config.appType!=='custom'||!id(config.appId)||typeof config.appSecret!=='string'||config.appSecret.length<16||!id(expectedTenantKey))throw Error('Feishu organization requires custom app credentials and a verified tenant key');
  if(!store||typeof store.list!=='function'||typeof fetchImpl!=='function'||typeof now!=='function'||!Number.isSafeInteger(concurrency)||concurrency<1||concurrency>20)throw Error('Invalid Feishu organization dependencies');
  const timeout=config.requestTimeoutMs??15000;
@@ -72,8 +73,8 @@ export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fe
   return value;
  }
  async function run(){
-  const accounts=store.list();
-  const rows=accounts.map(account=>({id:account.id,identities:eligible(account)}));
+  const accounts=onStatus?store.feishuPollSnapshot():store.list();
+  const rows=accounts.map(account=>({id:account.id,revision:account.revision,disabled:account.disabled,identities:eligible(account)}));
   const result={status:'ready',updatedAt:new Date(now()).toISOString(),departments:[],accounts:Object.fromEntries(rows.map(row=>[row.id,{status:'unknown',departmentIds:[]}]))};
   if(!rows.some(row=>row.identities.length))return publish(result);
   let access;
@@ -115,7 +116,25 @@ export function createFeishuOrgSync({config,expectedTenantKey,store,fetchImpl=fe
     for(const identity of row.identities){
      const url=new URL(API+'/users/'+encodeURIComponent(identity.openId));url.searchParams.set('user_id_type','open_id');url.searchParams.set('department_id_type','open_department_id');
      const response=await request(url.href,{headers}),user=response.data?.user;
-     if(!object(user)||user.open_id!==undefined&&user.open_id!==identity.openId||!Array.isArray(user.department_ids)||user.department_ids.length===0||user.department_ids.length>100||user.department_ids.some(value=>!id(value)))throw Error('Incomplete Feishu user departments');
+     // A departed user's department list can be empty. Missing contacts and API failures
+     // are inconclusive and must never be treated as a positive termination signal.
+     if(!object(user)||user.open_id!==undefined&&user.open_id!==identity.openId||
+        user.tenant_key!==undefined&&user.tenant_key!==expectedTenantKey||
+        user.app_id!==undefined&&user.app_id!==config.appId)throw Error('Mismatched Feishu directory identity');
+     const canCheck=onStatus&&!closed&&!row.disabled&&user.open_id===identity.openId;
+     const evidence={id:row.id,revision:row.revision,identity};
+     const status=user.status;
+     if(onStatus&&status?.is_resigned===true){
+      result.status='partial';
+      if(canCheck)await onStatus(evidence,true);
+      return;
+     }
+     if(canCheck&&identity.membership?.awaitingActive&&
+        status?.is_resigned===false&&(status.is_activated===undefined||status.is_activated===true)&&
+        [status.is_frozen,status.is_unjoin,status.is_exited].every(flag=>flag===undefined||flag===false)){
+      await onStatus(evidence,false);
+     }
+     if(!Array.isArray(user.department_ids)||user.department_ids.length===0||user.department_ids.length>100||user.department_ids.some(value=>!id(value)))throw Error('Incomplete Feishu user departments');
      for(const departmentId of user.department_ids)direct.add(departmentId);
      // Fields the application may not read are absent from the response; the first identity that has one supplies it.
      if(jobTitle===undefined&&name(user.job_title))jobTitle=user.job_title.trim();

@@ -4,7 +4,7 @@ import { createReadStream } from 'node:fs'
 import { lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dirname, extname } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
-import { downloadMedia, type MediaKind } from '@deepseek-ai/dsh-jubian-api'
+import { downloadMedia, type DownloadedMedia, type MediaKind } from '@deepseek-ai/dsh-jubian-api'
 import { z } from 'zod'
 
 /** Use the CDN transfer ceiling for full-resolution originals, with or without a download receipt. */
@@ -35,6 +35,39 @@ export function downloadedMediaPath(requested: string, mediaType: string): strin
   const decoded = `.${mediaType.replace(/^[^/]+\//u, '')}`
   return extension.toLowerCase() === decoded || extension.toLowerCase() === '.jpg' && decoded === '.jpeg'
     ? requested : requested.slice(0, requested.length - extension.length) + decoded
+}
+
+/**
+ * Transfer a full-resolution original and preserve the caller's cancellation for the tool registry.
+ * @param source - Provider media URL.
+ * @param kind - Expected media kind.
+ * @param signal - Cancellation from the tool invocation.
+ * @returns Header-verified bytes and their digest.
+ */
+export async function downloadOriginal(source: string, kind: MediaKind, signal?: AbortSignal): Promise<DownloadedMedia> {
+  signal?.throwIfAborted()
+  // Observe the API's combined signal at dispatch. Looking only at the caller in the catch
+  // would let a later cancellation mask an earlier transfer timeout.
+  let transfer: AbortSignal | null | undefined
+  let cancelled: AbortSignal | undefined
+  const onAbort = () => { if (signal?.aborted) cancelled = signal }
+  try {
+    const media = await downloadMedia(source, {
+      kind, timeoutMs: ORIGINAL_DOWNLOAD_TIMEOUT_MS, ...(signal ? { signal } : {}),
+      fetch(input, init) {
+        transfer = init?.signal
+        transfer?.addEventListener('abort', onAbort, { once: true })
+        return fetch(input, init)
+      },
+    })
+    signal?.throwIfAborted()
+    return media
+  } catch (error) {
+    cancelled?.throwIfAborted()
+    throw error
+  } finally {
+    transfer?.removeEventListener('abort', onAbort)
+  }
 }
 
 function candidatePath(path: string, source: string, attempt: number): string {
@@ -112,7 +145,7 @@ export async function resumeMediaDownload(source: string, kind: MediaKind, reque
         break
       }
     }
-    const downloaded = await downloadMedia(source, { kind, timeoutMs: ORIGINAL_DOWNLOAD_TIMEOUT_MS, ...(signal ? { signal } : {}) })
+    const downloaded = await downloadOriginal(source, kind, signal)
     const target = downloadedMediaPath(requested, downloaded.media_type)
     for (let attempt = 0; attempt < candidateLimit; attempt++) {
       signal?.throwIfAborted()

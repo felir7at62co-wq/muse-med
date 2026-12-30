@@ -606,6 +606,31 @@ function summaryOf(project: string, card: AssetCard): Record<string, JsonValue> 
 }
 
 /**
+ * Read a checked local manifest without starting a follower, preparing a quote, or marking a batch delivered.
+ * @param project - Real project root returned by assetProject.
+ * @returns The saved card, or undefined if none was saved.
+ */
+export async function readAssetManifest(project: string): Promise<AssetCard | undefined> {
+  const folder = await realpath(join(project, ASSET_DIR)).catch((error: unknown) => {
+    if ((error as { code?: unknown }).code === 'ENOENT') return undefined
+    throw error
+  })
+  if (folder === undefined) return undefined
+  if (!within(project, folder)) fail('项目里的 assets 不是项目里的文件夹。')
+  const path = join(folder, CARD_FILE)
+  const info = await lstat(path).catch((error: unknown) => {
+    if ((error as { code?: unknown }).code === 'ENOENT') return undefined
+    throw error
+  })
+  if (info === undefined) return undefined
+  if (!info.isFile()) fail('资产清单必须是项目 assets 里的普通文件。')
+  const text = await readFile(path, 'utf8')
+  let parsed: unknown
+  try { parsed = JSON.parse(text) } catch (error) { return fail(`${CARD_FILE} 不是 JSON：${messageOf(error)}`) }
+  return assetCardFrom(parsed)
+}
+
+/**
  * Register the manifest and image generation tools, including background job tracking.
  * @param ctx - Scope with the tool registry.
  * @param images - Image quoting, submission, job reads and saving, as `image_generate` does them.
@@ -638,27 +663,8 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
     turns.set(project, run)
     try { return await run } finally { if (turns.get(project) === run) turns.delete(project) }
   }
-  const load = async (project: string): Promise<AssetCard | undefined> => {
-    const folder = await realpath(join(project, ASSET_DIR)).catch((error: unknown) => {
-      if ((error as { code?: unknown }).code === 'ENOENT') return undefined
-      throw error
-    })
-    if (folder === undefined) return undefined
-    if (!within(project, folder)) fail('项目里的 assets 不是项目里的文件夹。')
-    const path = join(folder, CARD_FILE)
-    const info = await lstat(path).catch((error: unknown) => {
-      if ((error as { code?: unknown }).code === 'ENOENT') return undefined
-      throw error
-    })
-    if (info === undefined) return undefined
-    if (!info.isFile()) fail('资产清单必须是项目 assets 里的普通文件。')
-    const text = await readFile(path, 'utf8')
-    let parsed: unknown
-    try { parsed = JSON.parse(text) } catch (error) { return fail(`${CARD_FILE} 不是 JSON：${messageOf(error)}`) }
-    return assetCardFrom(parsed)
-  }
   /** The saved manifest of a project, an empty one when there is none. */
-  const loadOrEmpty = async (project: string): Promise<AssetCard> => await load(project) ?? { version: 1, items: [] }
+  const loadOrEmpty = async (project: string): Promise<AssetCard> => await readAssetManifest(project) ?? { version: 1, items: [] }
   /** Change the manifest of a project in its turn; `change` gets the saved manifest (an empty one when there is none). */
   type Changed<T> = { card: AssetCard; value: T }
   const update = async <T>(project: string, change: (card: AssetCard) => Changed<T> | Promise<Changed<T>>): Promise<Changed<T>> => {
@@ -699,7 +705,7 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
     void own(`sync\0${project}\0${id}`, async () => {
       let retry = again
       for (;;) {
-        const card = await inTurn(project, async () => await load(project))
+        const card = await inTurn(project, async () => await readAssetManifest(project))
         const item = card?.items.find(each => each.id === id)
         const version = item?.versions.find(each => each.n === item.picked && each.state === 'done')
         if (item === undefined || version?.file === undefined || item.category === 'poster' || stopped()) return
@@ -707,7 +713,7 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
         if (was === 'done' || (!retry && (was === 'failed' || was === 'no-project' || version.jubian?.reason === LEGACY_PUBLICATION_REVIEW))) return
         retry = false
         await syncVersion(sync, project, item, version, version.file)
-        const after = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === id)
+        const after = (await inTurn(project, async () => await readAssetManifest(project)))?.items.find(each => each.id === id)
         if (after?.picked === version.n && after.category === item.category && after.casting_key === item.casting_key) return
       }
     })
@@ -782,7 +788,7 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
           return
         }
         await set({ status: 'hosting', reason: published.reason, ...ids })
-        const live = (await inTurn(project, async () => await load(project)))?.items.find(each => each.id === item.id)
+        const live = (await inTurn(project, async () => await readAssetManifest(project)))?.items.find(each => each.id === item.id)
         if (live?.picked !== version.n || live.category !== item.category || live.casting_key !== item.casting_key) return
         await sleep(options.pollMs, undefined, { signal })
       }
@@ -900,7 +906,8 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
       return
     }
   }
-  const readCard = async (project: string): Promise<AssetCard | undefined> => await inTurn(project, async () => await load(project))
+  const readCard = async (project: string): Promise<AssetCard | undefined> =>
+    await inTurn(project, async () => await readAssetManifest(project))
   const versionOf = (card: AssetCard | undefined, id: string, n: number) => {
     const item = card?.items.find(each => each.id === id)
     const version = item?.versions.find(each => each.n === n)
@@ -1226,7 +1233,7 @@ export function mountMuseAssetManifest(ctx: Context, images: MuseImageGeneration
     async execute(args, exec) {
       const project = await toolProject(exec, args.project)
       if (!/^[A-Za-z0-9_-]{1,50}$/u.test(args.request_id)) fail('request_id 必须是 1–50 个字母、数字、- 或 _。')
-      const card = await load(project) ?? fail('这个项目还没有资产清单；先用 muse_asset_manifest 列出资产。')
+      const card = await readAssetManifest(project) ?? fail('这个项目还没有资产清单；先用 muse_asset_manifest 列出资产。')
       const earlier = args.redo_of_batch === undefined ? undefined
         : card.batches?.find(batch => batch.request_id === args.redo_of_batch) ?? fail(`资产清单里没有批次 ${args.redo_of_batch}。`)
       if (earlier !== undefined && args.ids === undefined) fail('重出要在 ids 里写明是哪几个资产。')

@@ -2,7 +2,7 @@
 // secrets.json (mode 600) and in this process; Bots use it as $DSH_SECRET_<NAME> in
 // their shell, tool results lose it before they are saved, and every model request
 // has it replaced by [secret:<NAME>] before it leaves.
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { chmodSync, copyFileSync, readFileSync, statSync } from 'node:fs'
 import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -11,6 +11,7 @@ import { cleanPassphrase, decryptSecrets, encryptSecrets, isEncryptedSecretsFile
 import { serviceOf } from './services.js'
 import { replaceFile } from './files.js'
 import { output } from './tools.js'
+import { isJubianKeyName, jubianKeyState } from '../shared/jubian-key.js'
 
 export const SECRET_NAME = /^[A-Z][A-Z0-9_]{0,63}$/
 export const ENV_PREFIX = 'DSH_SECRET_'
@@ -27,12 +28,13 @@ export const envName = name => `${ENV_PREFIX}${name}`
 export const canUse = (secret, botId) => secret !== undefined && botId !== undefined
   && (secret.scope === 'all' || (Array.isArray(secret.scope) && secret.scope.includes(botId)))
 
-// Muse: connections whose own key a card can take. The connection's plugin keeps the value and says
-// whether one is there (`service`, a Host service with `describe()`); the page hands the value to that
-// plugin itself, so this module never holds it and has nothing of it to save or to redact.
+// A connection card links to Settings. It never accepts a value or gives a Bot a shell key.
 export const KEY_CONNECTIONS = {
-  jubian: { title: 'Jubian', key: 'the Jubian token', service: 'jubianToken' },
+  jubian: { title: 'Jubian', key: 'the Jubian API key', service: 'jubianToken' },
 }
+// The request survives a restart. Bind it to this login without storing a reusable account identifier.
+const loginBinding = (id, owner) => createHash('sha256').update(JSON.stringify([id, owner])).digest('hex')
+const connectionFailure = (code, message) => Object.assign(new Error(message), { code: 'bot/jubian-' + code })
 // A card's request is found by `name`; a connection's is one no key can have.
 export const connectionRequestName = id => `connection:${id}`
 
@@ -322,13 +324,13 @@ export function install(rt) {
     readSecretsSync({ declare: true })
   }
 
-  // Resolves once secrets.json holds the current map; rejects when the write failed.
-  const persist = () => {
+  // Deletions publish to the live map only after this snapshot is durable.
+  const persist = (entries = [...secrets.values()], beforeReplace) => {
     if (blocked !== undefined) return Promise.reject(new Error(`The secrets file ${path} could not be read (${blocked}). Muse does not change it; fix or move the file and reload.`))
     const readOnly = rt.readOnly()
     if (readOnly !== undefined) return Promise.reject(new Error(readOnly))
     if (store.mode === 'encrypted' && (store.locked || store.passphrase === null)) return Promise.reject(new Error(LOCKED))
-    const payload = { version: 1, secrets: [...secrets.values()] }
+    const payload = { version: 1, secrets: entries }
     let snapshot
     try {
       snapshot = JSON.stringify(store.mode === 'encrypted' ? encryptSecrets(payload, store.passphrase) : payload, null, 2)
@@ -341,7 +343,8 @@ export function install(rt) {
       try {
         await writeFile(temp, snapshot, { encoding: 'utf8', mode: 0o600 })
         await chmod(temp, 0o600)
-        await replaceFile(temp, path)
+        beforeReplace?.()
+        await replaceFile(temp, path, beforeReplace)
       } catch (error) {
         await unlink(temp).catch(() => {})
         throw error
@@ -453,15 +456,19 @@ export function install(rt) {
   // A card for a connection's key: its value goes to the connection, never into this store.
   const pendingKeyRequest = (id) => {
     const found = pendingRequest(id)
-    if (found.request.connection !== undefined) throw new Error('This card saves its key to the connection')
+    if (found.request.connection !== undefined || isJubianKeyName(found.request.name)) throw new Error('Set the Jubian API key in Settings → Jubian')
     return found
   }
-  // The connection as this Host has it now, or undefined where its plugin does not run.
-  const connectionOf = (id) => {
-    const entry = Object.hasOwn(KEY_CONNECTIONS, id) ? KEY_CONNECTIONS[id] : undefined
-    const service = entry === undefined ? undefined : ctx.get?.(entry.service)
-    if (typeof service?.describe !== 'function') return undefined
-    return { ...entry, id, configured: async () => (await service.describe())?.configured === true }
+  // Only an explicit check in Settings contacts Jubian. Never copy provider errors into a chat.
+  const connectionStatus = async (entry) => {
+    try {
+      const service = serviceOf(ctx, entry.service)
+      if (typeof service?.officialStatus !== 'function') return { state: 'disabled' }
+      const status = await service.officialStatus()
+      return { state: jubianKeyState(status), owner: status?.owner }
+    } catch {
+      return { state: 'unavailable' }
+    }
   }
   const connectionList = () => Object.entries(KEY_CONNECTIONS).map(([id, entry]) => `${id} (${entry.key})`).join(', ')
 
@@ -616,16 +623,26 @@ export function install(rt) {
       await commit(notes)
       return secretView(secret)
     },
-    // The page saved a connection's key with the connection's own plugin and says so. The Bot is told
-    // only after the connection itself says that it holds one: the page's word is not taken for it.
+    // Acknowledge only after the user returns and the official plugin confirms the same login.
     async 'secret-connection-saved'(body) {
       const { botId, request } = pendingRequest(body.requestId)
-      const connection = request.connection === undefined ? undefined : connectionOf(request.connection)
-      if (connection === undefined) throw new Error('This card is not for a connection of this Muse')
-      if (!await connection.configured()) throw new Error(`${connection.title} holds no key yet`)
+      if (request.kind !== 'connection' || !Object.hasOwn(KEY_CONNECTIONS, request.connection)) throw new Error('This card is not for a connection of this Muse')
+      const { state, owner } = await connectionStatus(KEY_CONNECTIONS[request.connection])
+      pendingRequest(request.id)
+      if (state === 'unavailable' || state === 'disabled') throw connectionFailure('unavailable', 'Check the connection in Settings → Jubian')
+      if (state === 'signed-out' || request.loginBinding !== loginBinding(request.id, owner)) {
+        throw connectionFailure('expired', 'This request expired. Cancel it and ask again after signing in to Muse.')
+      }
+      if (state === 'missing') throw connectionFailure('missing', 'Save your API key in Settings → Jubian first')
       settle(botId, request, 'saved')
-      await rt.save()
-      await tell(botId, `The user saved ${connection.key} in the card, and the ${connection.title} connection holds it now. You cannot see the value; never ask the user to paste it into the chat. Carry on with what you needed it for.`)
+      try {
+        await rt.save()
+      } catch {
+        request.status = 'pending'
+        delete request.settledAt
+        throw connectionFailure('unavailable', 'Could not confirm this request. Check Settings → Jubian.')
+      }
+      await tell(botId, 'The Jubian API key is saved in Settings for this Muse login. Use jubian_official. You cannot see the value. This confirms neither access nor approval for generation, spending or resubmission.')
       return true
     },
     async 'secret-cancel'(body) {
@@ -647,12 +664,25 @@ export function install(rt) {
       await commit(notes)
       return secretView(secret)
     },
-    async 'secret-delete'(body) {
+    async 'secret-delete'(body, cleanup) {
       const name = normalizeName(body.name)
-      if (!secrets.delete(name)) throw new Error('No such key')
-      const notes = []
-      reconcile(name, notes)
-      await commit(notes)
+      const secret = secrets.get(name)
+      // Only an internal cleanup may resume after a partial deletion. Never
+      // treat an unreadable store as empty or remove a replacement key.
+      if (cleanup && blocked === undefined) {
+        cleanup.checkOwner()
+        if (secret === undefined) {
+          reconcile(name, [])
+          return true
+        }
+        if (secret.updatedAt > cleanup.removedAt) return true
+      }
+      if (!secret) throw new Error('No such key')
+      await persist([...secrets.values()].filter(entry => entry !== secret), cleanup?.checkOwner)
+      secrets.delete(name)
+      reconcile(name, [])
+      changed()
+      await rt.save()
       return true
     },
   }
@@ -660,11 +690,11 @@ export function install(rt) {
   // A locked store has no values to change; a write would also replace the encrypted
   // file with an empty one. Unlocking and rolling back are the exceptions.
   const LOCKED_ENDPOINTS = new Set(['secret-set', 'secret-allow', 'secret-update', 'secret-delete'])
-  function secretEndpoint(endpoint, body) {
+  function secretEndpoint(endpoint, body, cleanup) {
     return mutate(async () => {
       await loadSecrets()
       if (store.locked && LOCKED_ENDPOINTS.has(endpoint)) throw new Error(LOCKED)
-      return endpoints[endpoint](body ?? {})
+      return endpoints[endpoint](body ?? {}, cleanup)
     })
   }
 
@@ -705,16 +735,19 @@ export function install(rt) {
     return readOnly === undefined ? undefined : `No card can be shown now. ${readOnly}`
   }
 
-  // Muse: the card for a connection's own key. Nothing of the key store is needed, so a locked one does not stand in the way.
+  // The card is a shortcut to the official editor, independent of the Bot secret store.
   async function askForConnection(connectionId, args, exec, bot) {
     const id = exec.agent?.id
-    const connection = connectionOf(connectionId)
-    if (!Object.hasOwn(KEY_CONNECTIONS, connectionId)) return `No connection "${connectionId}" takes a key through a card. Connections: ${connectionList()}.`
-    if (connection === undefined) return `The ${KEY_CONNECTIONS[connectionId].title} connection is not part of this Muse, so there is nothing to save its key to.`
-    // Where no card may be shown, nothing is said of the connection either, not even whether it holds a key.
     const refusal = noCardHere(id)
     if (refusal !== undefined) return refusal
-    if (await connection.configured()) return `The ${connection.title} connection already holds ${connection.key}. You cannot see the value. If its tools still refuse it, tell the user that the saved one is not accepted, and that Settings → Connectors replaces it.`
+    if (!Object.hasOwn(KEY_CONNECTIONS, connectionId)) return `Unknown connection. Connections: ${connectionList()}.`
+    const { state, owner } = await connectionStatus(KEY_CONNECTIONS[connectionId])
+    if (state === 'disabled') return 'The official Jubian MCP is unavailable here. Use Muse desktop. Do not request a key in chat or the shell.'
+    if (state === 'signed-out') return 'Ask the user to sign in to Muse and save their Jubian API key in Settings → Jubian. Never request a key in chat.'
+    if (state === 'unavailable') return 'Jubian API key status is unavailable. Ask the user to refresh Settings → Jubian. Do not request a key in chat or the shell.'
+    if (state !== 'missing') return 'The Jubian connection already holds the Jubian API key. Only local storage was checked. Use jubian_official. If needed, the user can verify or replace it in Settings → Jubian. Never ask for it in chat.'
+    const stale = noCardHere(id)
+    if (stale !== undefined) return stale
     const list = requestsOf(bot.id)
     const now = Date.now()
     for (const request of list) {
@@ -723,13 +756,15 @@ export function install(rt) {
         request.settledAt = now
       }
     }
+    const requestId = randomUUID()
     list.push({
-      id: randomUUID(),
+      id: requestId,
+      loginBinding: loginBinding(requestId, owner),
       ...(exec.callId ? { callId: exec.callId } : {}),
       sessionId: id,
       name: connectionRequestName(connectionId),
       connection: connectionId,
-      // The Bot's words on a card the user types a key into: one plain line, no control or direction characters.
+      // Keep the Bot's explanation to one line without control or direction characters.
       purpose: [...String(args.purpose ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu, ' ').replace(/\s+/gu, ' ').trim()].slice(0, 120).join(''),
       kind: 'connection',
       status: 'pending',
@@ -738,31 +773,32 @@ export function install(rt) {
     trimRequests(list)
     await rt.save()
     exec.concludeTurn?.()
-    return `The card asking the user for ${connection.key} is on screen. A note arrives when the user saves or cancels; you will not see the value.`
+    return 'The card opens Settings → Jubian for the Jubian API key. Wait for the user to confirm or cancel. Never ask them to send the key in chat.'
   }
 
   rt.teamTools.push(defineTool({
     name: 'request_secret',
     description: 'Ask the user for a key, token, or password through a secure card in your own chat. The user types it into the card; you never see the value. '
       + 'With `name`, the key is yours to use: it reaches your shell as an environment variable, and when it is already saved for you, this only tells you its variable. '
-      + `With \`connection\` instead, the key is the one a connection of this Muse works with, and it goes to that connection, not to your shell: use it when the connection's own tools say that its key is missing or no longer accepted. Connections: ${Object.entries(KEY_CONNECTIONS).map(([id, entry]) => `${id} (${entry.key})`).join(', ')}. `
+      + `For the built-in Jubian MCP, use connection="jubian" without a name to open Settings → Jubian. Only Settings accepts this key. Never request it in chat or the shell. Connections: ${connectionList()}. `
       + 'Showing a card ends your turn; a note arrives when the user saves or cancels.',
     parameters: {
       name: { type: 'string', description: 'Key name in capitals, digits, and underscores, e.g. GITHUB_TOKEN. Leave out with `connection`.' },
-      connection: { type: 'string', enum: Object.keys(KEY_CONNECTIONS), description: 'A connection of this Muse whose own key the card asks for, in place of `name`.' },
+      connection: { type: 'string', enum: Object.keys(KEY_CONNECTIONS), description: 'Show a shortcut to the official API key editor in Settings. Omit `name`.' },
       purpose: { type: 'string', required: true, description: 'One short line for the user: what you need it for' },
     },
     output,
     async execute(args, exec) {
       await rt.load()
-      await loadSecrets()
       const id = exec.agent?.id
       const bot = rt.botOf(callerOf(exec))
       if (bot === undefined) return 'Only Bots on the team can use request_secret.'
       if (args.connection !== undefined && args.connection !== null && args.connection !== '') return askForConnection(String(args.connection), args, exec, bot)
+      const name = normalizeName(args.name)
+      if (isJubianKeyName(name)) return askForConnection('jubian', args, exec, bot)
+      await loadSecrets()
       if (store.locked) return LOCKED
       if (args.name === undefined || args.name === null || args.name === '') return `Give the key a \`name\`, or name a \`connection\` whose key you need (${connectionList()}).`
-      const name = normalizeName(args.name)
       if (!SECRET_NAME.test(name)) return 'Name the key with capitals, digits, and underscores, starting with a letter (for example GITHUB_TOKEN).'
       const secret = secrets.get(name)
       if (canUse(secret, bot.id)) return `${name} is already saved and you may use it: ${usage(name)}. You cannot see the value; never print it.`

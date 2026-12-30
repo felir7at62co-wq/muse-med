@@ -1,7 +1,7 @@
 /** The gateway's facts and prices join the 剧变 video catalogue by model ID, and a prepared card gets the gateway's estimate. */
 import { Context } from '@deepseek-ai/cordis'
 import { afterEach, expect, it, vi } from 'vitest'
-import { NO_PRICE, withGatewayVideoFacts, withPriceEstimate } from '../src/gateway-video.ts'
+import { directVideoEstimate, NO_PRICE, withGatewayVideoFacts, withPriceEstimate } from '../src/gateway-video.ts'
 
 const contexts: Context[] = []
 afterEach(async () => { await Promise.all(contexts.splice(0).map(ctx => ctx.fiber.dispose())) })
@@ -18,6 +18,60 @@ function scope(videoModels?: () => Promise<unknown>): Context {
   if (videoModels !== undefined) ctx.provide('museAccount', { videoModels } as never)
   return ctx
 }
+
+const spec = { id: 338, ratio: '9:16', resolution: '480p', width: 480, height: 854, frames: 24 }
+const offer = { id: 61, modelId: 'doubao-seedance-2-5-260628', platformId: 'provider', unit: '元/百万tokens', unitPrice: 70, videoStandards: [spec] }
+const selection = { modelId: offer.modelId, platformId: offer.platformId, standardId: offer.id,
+  videoStandardId: spec.id, ratio: spec.ratio, resolution: spec.resolution, genNum: 1, duration: 10 }
+
+it.each([
+  { modelId: 'Seedance_2.5', duration: 30 }, { modelId: 'dreamina-seedance-2.5', duration: 30 },
+  { modelId: 'Seedance_2.6', duration: 45 }, { modelId: 'doubao-seedance-2.6', duration: 45 },
+  { modelId: 'dreamina-seedance-2.6', duration: 45 },
+])(
+  'keeps the planning ceiling for $modelId independent of Seedance token pricing', ({ modelId, duration }) => {
+    const row = { ...offer, modelId, duration_seconds: { planning_maximum: duration, source: 'planning_only' } }
+    expect(directVideoEstimate([row], { ...selection, modelId, duration })).toMatchObject({ yuan: NO_PRICE })
+  })
+
+it('keeps the direct catalogue and preparation even when a Muse account has different prices', async () => {
+  const videoModels = vi.fn(async () => gateway)
+  const ctx = scope(videoModels)
+  const catalogue = { models: [offer] }
+  const direct = directVideoEstimate(catalogue.models, selection)
+  expect(direct).toEqual({ yuan: '6.76', model: offer.modelId, resolution: '480p', seconds: 10,
+    standard_id: 61, video_standard_id: 338,
+    basis: '剧变目录 70 元/百万tokens，按目录尺寸 480×854、24 帧/秒和 10 秒估算 96476 tokens，按分向上取整。仅为估算，实际扣费以任务行 real_cost 为准。' })
+  const prepared = { price_estimate: direct }
+  expect(await withGatewayVideoFacts(ctx, catalogue, true)).toBe(catalogue)
+  expect(await withPriceEstimate(ctx, prepared, true)).toBe(prepared)
+  const unanswered = { price_estimate: directVideoEstimate([], selection) }
+  expect(await withPriceEstimate(ctx, unanswered, true)).toMatchObject({ price_estimate: { yuan: NO_PRICE } })
+  expect(videoModels).not.toHaveBeenCalled()
+})
+
+it('uses the requested standard and rounds positive native per-clip and per-second prices up to fen', () => {
+  const decoy = { ...offer, id: 62, unitPrice: 1 }
+  for (const [unit, yuan] of [['元/条', '0.13'], ['元/秒', '1.21']] as const) {
+    const matching = { ...offer, unit, unitPrice: 0.121 }
+    expect(directVideoEstimate([decoy, matching], selection)).toMatchObject({ yuan })
+  }
+})
+
+it('returns no price for ambiguous, incomplete or unsupported direct inputs', () => {
+  for (const catalogue of [
+    null, [null], [offer, offer], [{ ...offer, unitPrice: null }], [{ ...offer, unitPrice: 0 }],
+    [{ ...offer, platformId: 'another' }], [{ ...offer, unit: '元/分钟' }], [{ ...offer, unitPrice: Number.MAX_VALUE }],
+    [{ ...offer, unitPrice: Number.MAX_SAFE_INTEGER }], [{ ...offer, videoStandards: [spec, spec] }],
+    [{ ...offer, videoStandards: [{ ...spec, height: null }] }], [{ ...offer, videoStandards: [{ ...spec, frames: 30 }] }],
+  ]) {
+    expect(directVideoEstimate(catalogue, selection)).toMatchObject({ yuan: NO_PRICE })
+  }
+  for (const changed of [{ ratio: '16:9' }, { resolution: '720p' }, { videoStandardId: 1 }, { duration: 0 },
+    { duration: 0.5 }, { genNum: 2 }, { backupModelList: [{ modelId: 'another' }] }]) {
+    expect(directVideoEstimate([offer], { ...selection, ...changed })).toMatchObject({ yuan: NO_PRICE })
+  }
+})
 
 it('adds the gateway\'s quality note, remark, measurements and price per second to each row, and 没有价钱 where it has none', async () => {
   expect(await withGatewayVideoFacts(scope(async () => gateway), { models: rows, total: 5 })).toEqual({ total: 5,

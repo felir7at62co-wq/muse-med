@@ -47,6 +47,37 @@ it('keeps a disputed explicit choice and reports the exact shot rather than bloc
   expect(plan.packages).toHaveLength(1)
 })
 
+it.each([
+  { maxDurationSeconds: 30, durations: [30, 20] },
+  { maxDurationSeconds: 45, durations: [45, 5] },
+])('packs the same continuous performance up to $maxDurationSeconds seconds including closure', ({ maxDurationSeconds, durations }) => {
+  const seconds = [...Array<number>(9).fill(3), 2, ...Array<number>(5).fill(3), 4]
+  const continuous = seconds.map((duration, i) => speakingShot(i + 1, `苏晚：第${i + 1}句`, [
+    '出镜人物：苏晚', '核心场景：后厨', '发声类型：dialogue', `时长：${duration}秒`,
+  ])).join('\n\n')
+  const plan = buildProductionPlan({ ...base, source: continuous, source_sha256: productionHash(continuous),
+    model: { ...base.model, maxDurationSeconds } }, 8, 2)
+  expect(plan.packages.map(row => row.duration)).toEqual(durations)
+  expect(plan.packages.flatMap(row => row.shots)).toEqual(seconds.map((_, i) => i + 1))
+  expect(plan.packages.flatMap(row => row.prompt.match(/台词：苏晚：第\d+句/gu))).toEqual(seconds.map((_, i) => `台词：苏晚：第${i + 1}句`))
+  expect(plan.source).toBe(continuous)
+})
+
+it('uses an exact model floor and the configured speech rate without rewriting declared timing', () => {
+  const spoken = '字'.repeat(44 * 5 + 1)
+  const script = [speakingShot(1, `苏晚：${spoken}`, ['时长：10秒', '子任务边界：是']),
+    speakingShot(2, '苏晚：走。', ['时长：1秒'])].join('\n\n')
+  const input = { ...base, source: script, source_sha256: productionHash(script),
+    model: { ...base.model, modelId: 'happywan', maxDurationSeconds: 45 } }
+  const plan = buildProductionPlan(input, 8, 2, 5)
+  expect(plan.packages.map(item => item.duration)).toEqual([11, 2])
+  expect(plan.packages[0]?.prompt).toContain(spoken)
+  expect(plan.warnings.find(w => w.code === 'shot_exceeds_package_budget')?.message).toContain('按5字/秒估算')
+  const unknown = buildProductionPlan({ ...input, model: { ...input.model, modelId: 'other', maxDurationSeconds: null } }, 8, 2, 5)
+  expect(unknown.warnings.some(w => w.code === 'shot_exceeds_package_budget')).toBe(false)
+  expect(unknown.warnings.some(w => w.code === 'model_duration_unknown')).toBe(true)
+})
+
 it('uses the current model ceiling and keeps overlong complete shots as warnings', () => {
   const short = buildProductionPlan({ ...base, requirements, model: { ...base.model, maxDurationSeconds: 15, revision: 2 } }, 8, 2)
   expect(short.packages.map(row => row.duration)).toEqual([13, 13])

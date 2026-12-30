@@ -5,7 +5,7 @@
  * the same name is not searched twice: for a day when a kept page has a drama of exactly that name, for an hour when
  * none has, so a drama Hongguo has just added is found soon. Which pages to read and whether a name matches is decided
  * by the engine plugin's `resolveTitle`: only one drama with exactly that name downloads; anything else returns the
- * candidates.
+ * candidates. The public player also checks verified, unexpired titles belonging to the requesting member.
  */
 import {searchRefusal} from './refusal.mjs';
 
@@ -71,8 +71,16 @@ export function createTitles({store, engine, gate, cacheMs, missCacheMs, maxPage
     const answer = await engine.search(name, number, signal);
     if (answer.state === 'ok') {
       store.saveTitle(key, number, {found: answer.found, hasMore: answer.hasMore === true});
-      for (const item of answer.found) store.saveSeries({seriesId: item.seriesId, title: item.title, episodeCount: item.episodes ?? null});
+      // A search hint must not overwrite a verified public title, shrink an entire-series request or confirm availability.
+      if (engine.sourceMode !== 'public') {
+        for (const item of answer.found) store.saveSeries({seriesId: item.seriesId, title: item.title, episodeCount: item.episodes ?? null});
+      }
     } else {
+      if (answer.code === 'search_failed' && answer.status === 401) {
+        const refused = {...answer, code: 'search_refused', message: '红果拒绝了本次剧名搜索（HTTP 401），已暂停请求。'};
+        onRefusal({...searchRefusal(refused), accountId, message: refused.message});
+        return refused;
+      }
       const refusal = searchRefusal(answer);
       if (refusal) onRefusal({...refusal, accountId, message: answer.message});
     }
@@ -116,6 +124,23 @@ export function createTitles({store, engine, gate, cacheMs, missCacheMs, maxPage
         },
       };
       const resolved = await engine.resolveTitle({title: request.title}, {appSearch}, signal);
+      // Only a successful search can be complemented. Never save a personal match in the shared search cache.
+      const miss = ['title_not_found', 'title_not_exact'].includes(resolved.result?.code);
+      if (engine.sourceMode === 'public' && accountId && read.size && (miss || resolved.match)) {
+        const requested = request.title.trim();
+        const own = store.ownCatalogTitles(accountId, requested);
+        const hit = resolved.match;
+        if (own.length > 1 || (own.length === 1 && hit && own[0].series_id !== hit.seriesId)) {
+          const candidates = hit ? [{series_id: hit.seriesId, title: hit.title, episodes: hit.episodes},
+            ...own.filter(item => item.series_id !== hit.seriesId)] : own;
+          return {error: {ok: false, code: 'title_ambiguous', pages_read: read.size, candidates,
+            reason: '有多部同名剧，没有下载。请核对候选剧号，用 series_id 指定一部。'}};
+        }
+        if (miss && own.length === 1) {
+          const {series_id: seriesId, title, episodes} = own[0];
+          return {seriesId, found: {by: 'title', source: 'own_catalog', requested, title, episodes, pages_read: read.size}};
+        }
+      }
       if (resolved.result) {
         // The plugin words its answers for its own tool; this interface calls the same things `series_id`.
         const {candidates, message, ...rest} = resolved.result;

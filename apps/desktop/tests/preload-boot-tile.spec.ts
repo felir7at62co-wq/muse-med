@@ -21,6 +21,17 @@ function tile(box: { left: number; top: number; size: number }): HTMLElement {
   return hero
 }
 
+function mainBot(left: number, size: number): HTMLElement {
+  const button = document.createElement('button')
+  button.dataset.mainBotTile = ''
+  const mark = document.createElement('span')
+  mark.className = 'bt-mark'
+  mark.setAttribute('aria-hidden', 'true')
+  mark.getBoundingClientRect = () => DOMRect.fromRect({ x: left, y: 80, width: size, height: size })
+  button.append(mark)
+  return button
+}
+
 beforeEach(() => {
   electron.webFrame.getZoomFactor.mockReturnValue(1)
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame'] })
@@ -31,7 +42,30 @@ afterEach(() => {
   vi.clearAllMocks()
 })
 
-it('waits for the particle canvas and reports its box in zoomed device pixels', async () => {
+it('prefers the visible main Bot over the conversation greeting, even after a hidden tile', async () => {
+  electron.webFrame.getZoomFactor.mockReturnValue(1.25)
+  const hidden = mainBot(10, 60)
+  hidden.setAttribute('aria-hidden', 'true')
+  const found = findMainTile(6000)
+  document.body.append(tile({ left: 110, top: 124, size: 60 }), hidden, mainBot(-400, 60), mainBot(20, 60))
+  await vi.advanceTimersByTimeAsync(40)
+  await expect(found).resolves.toEqual({ x: 62.5, y: 137.5, size: 75 })
+})
+
+it('waits for the main Bot to mount and lay out its avatar above a restored conversation', async () => {
+  const found = findMainTile(6000)
+  document.body.append(mainBot(10, 0))
+  await vi.advanceTimersByTimeAsync(40)
+  const resumed = document.createElement('div')
+  resumed.dataset.conversationContent = ''
+  resumed.dataset.contentPhase = 'active'
+  resumed.getBoundingClientRect = () => DOMRect.fromRect({ width: 720, height: 650 })
+  document.body.replaceChildren(resumed, mainBot(30, 36))
+  await vi.advanceTimersByTimeAsync(40)
+  await expect(found).resolves.toEqual({ x: 48, y: 98, size: 36 })
+})
+
+it('falls back to the native greeting when no Bot tile is present', async () => {
   electron.webFrame.getZoomFactor.mockReturnValue(1.25)
   const found = findMainTile(6000)
   document.body.append(tile({ left: 110, top: 124, size: 60 }))

@@ -81,7 +81,7 @@ function positiveId(value: unknown): number | undefined {
 function tenThousandths(value: unknown): number | undefined {
   const parsed = typeof value === 'number' ? value
     : typeof value === 'string' && /^-?\d{1,15}(?:\.\d{1,8})?$/u.test(value.trim()) ? Number(value) : undefined
-  return parsed !== undefined && Number.isFinite(parsed) ? Math.round(parsed * 10000) : undefined
+  return parsed !== undefined && Number.isSafeInteger(Math.round(parsed * 10000)) ? Math.round(parsed * 10000) : undefined
 }
 
 function text(value: unknown): string | null {
@@ -125,26 +125,39 @@ function readIdentity(user: Record<string, unknown> | undefined): JubianAccountI
   return { status: 'read', user_id: userId, user_name: userName, nick_name: text(user?.nickName) }
 }
 
+/**
+ * Read the current payer without also reading quota or the Muse gateway.
+ * @param client - The request-scoped Jubian transport.
+ * @param signal - Caller cancellation.
+ * @returns The named payer, or a typed refusal if identity is unavailable.
+ */
+export async function readDirectPayer(client: FundsClient, signal?: AbortSignal): Promise<JubianAccountIdentity> {
+  return readIdentity(record(record(await data(client, '/getInfo', signal))?.user))
+}
+
 async function readJubian(client: FundsClient, user: Record<string, unknown> | undefined,
-  signal: AbortSignal | undefined): Promise<JubianAccountBalance> {
+  signal: AbortSignal | undefined, direct: boolean): Promise<JubianAccountBalance> {
   const userId = positiveId(user?.userId)
   if (userId === undefined) return contractChanged('getInfo did not identify the current account')
   try {
     const rows = record(await data(client, `/quota/account/listUser?userId=${userId}&pageNum=1&pageSize=10`, signal))?.rows
-    const row = Array.isArray(rows) ? rows.map(record).find(item => positiveId(item?.userId) === userId) : undefined
+    const matches = Array.isArray(rows) ? rows.map(record).filter(item => positiveId(item?.userId) === userId) : []
+    if (direct && matches.length > 1) return contractChanged('Multiple quota rows identify the current account')
+    const row = matches[0]
     const remaining = tenThousandths(row?.remainingAmount)
-    if (row !== undefined && remaining !== undefined) {
-      const withheld = tenThousandths(row.withholdAmount), total = tenThousandths(row.totalAmount)
-      return { status: 'read', source: 'quota-row', available_cny: yuan(remaining - (withheld ?? 0)), remaining_cny: yuan(remaining),
+    const withheld = tenThousandths(row?.withholdAmount)
+    if (row !== undefined && remaining !== undefined && (!direct || withheld !== undefined && withheld >= 0)) {
+      const total = tenThousandths(row.totalAmount)
+      return { status: 'read', source: 'quota-row', available_cny: direct ? Math.floor((remaining - (withheld ?? 0)) / 100) / 100 : yuan(remaining - (withheld ?? 0)), remaining_cny: yuan(remaining),
         withheld_cny: withheld === undefined ? null : yuan(withheld), total_cny: total === undefined ? null : yuan(total) }
     }
   } catch (error) {
     // Any refusal of the quota row other than a lapsed login falls back to the single available amount, as the quota page does.
-    if (!(error instanceof JubianError) || error.code === 'AUTHENTICATION_REQUIRED') throw error
+    if (direct || !(error instanceof JubianError) || error.code === 'AUTHENTICATION_REQUIRED') throw error
   }
   const available = tenThousandths(await data(client, `/quota/account/userAvailable?userId=${userId}`, signal))
   if (available === undefined) return contractChanged('userAvailable did not return an amount')
-  return { status: 'read', source: 'available-only', available_cny: yuan(available), remaining_cny: null, withheld_cny: null, total_cny: null }
+  return { status: 'read', source: 'available-only', available_cny: direct ? Math.floor(available / 100) / 100 : yuan(available), remaining_cny: null, withheld_cny: null, total_cny: null }
 }
 
 async function readMuse(credit: (() => Promise<MuseCreditMe>) | undefined): Promise<MuseAccountQuota | FundsUnavailable> {
@@ -166,14 +179,18 @@ async function readMuse(credit: (() => Promise<MuseCreditMe>) | undefined): Prom
  * @param client - 剧变 client carrying the stored 剧变 sign-in; only fixed read-only GETs are sent.
  * @param credit - Muse ledger read of the signed-in person, absent when the composition has no Muse account service.
  * @param signal - Caller cancellation; an abort is rethrown instead of being reported as an unavailable part.
+ * @param directOnly - Read only the 剧变 account, even when a Muse credit reader is installed.
  * @returns Each part, or why that part could not be read.
  */
 export async function readAccountFunds(client: FundsClient, credit: (() => Promise<MuseCreditMe>) | undefined,
-  signal?: AbortSignal): Promise<AccountFunds> {
+  signal?: AbortSignal, directOnly = false): Promise<AccountFunds> {
   const user = data(client, '/getInfo', signal).then(info => record(record(info)?.user))
   const account = user.then(readIdentity).catch(jubianUnavailable('账号信息', signal))
-  const jubian = user.then(async found => await readJubian(client, found, signal)).catch(jubianUnavailable('余额', signal))
-  const [jubianAccount, jubianFunds, museFunds] = await Promise.all([account, jubian, readMuse(credit)])
+  const jubian = user.then(async found => await readJubian(client, found, signal, directOnly)).catch(jubianUnavailable('余额', signal))
+  const muse = directOnly
+    ? { status: 'unavailable' as const, code: 'direct-only', reason: '直连剧变，仅查询剧变余额' }
+    : readMuse(credit)
+  const [jubianAccount, jubianFunds, museFunds] = await Promise.all([account, jubian, muse])
   signal?.throwIfAborted()
   return { jubian_account: jubianAccount, jubian: jubianFunds, muse: museFunds }
 }

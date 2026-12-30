@@ -21,7 +21,7 @@ import { brandString } from '@deepseek-ai/dsh-brand'
 import { museGenerationRecordsFailure, type MuseGenerationRecordsClient } from './generation-records.ts'
 import { generationRatio, MuseGenerationError, type MuseGenerationClient } from './generation.ts'
 import type {
-  MuseGenerationJobId, MuseGenerationRef, MuseVideoSettings, MuseVideoSettingsChoice,
+  MuseGenerationJobId, MuseGenerationRef, MuseVideoBatchId, MuseVideoSettings, MuseVideoSettingsChoice,
 } from './generation-types.ts'
 import { parseVideoBatchId, type MuseVideoBatches } from './video-batch.ts'
 import { videoSettingsToSave, type MuseBotSettings } from './video-tools.ts'
@@ -43,7 +43,7 @@ import type { MuseConnectorStates, MuseAccountDetails, MuseAccountDetailsRequest
 
 /** Account operations implemented by the product-home controller. */
 type AccountOperations = Pick<MuseAccountController, 'status' | 'login' | 'logout' | 'details' | 'usage'>
-  & Partial<Pick<MuseAccountController, 'computers'>>
+  & Partial<Pick<MuseAccountController, 'computers' | 'verifiedLoginOwner'>>
 
 declare module '@deepseek-ai/cordis' {
   interface Context {
@@ -83,6 +83,8 @@ export interface MuseAccountServiceOptions {
   readonly generationRecords?: Pick<MuseGenerationRecordsClient, 'records'>
   /** One generation job and links to its outputs from the gateway; absent where the product does not relay generation. */
   readonly generation?: Pick<MuseGenerationClient, 'job' | 'media'>
+  /** Owner snapshot reader on a history-only Host. No batch runner is available there. */
+  readonly videoBatchHistory?: (id: MuseVideoBatchId, episode?: string) => Promise<MuseVideoBatchReading>
   /** Video batches of this Host, the video models and their estimates; absent where the product does not relay generation. */
   readonly videoBatches?: Pick<MuseVideoBatches, 'view' | 'activity' | 'stop' | 'estimate' | 'models' | 'listing'>
   /** Full administrator grants and removals; absent where the product does not offer them. */
@@ -120,6 +122,7 @@ export class MuseAccountService extends TypertRemoteService {
   private readonly administrators: MuseAccountServiceOptions['administrators']
   private readonly generationRecords: MuseAccountServiceOptions['generationRecords']
   private readonly generation: MuseAccountServiceOptions['generation']
+  private readonly videoBatchHistory: MuseAccountServiceOptions['videoBatchHistory']
   private readonly videoBatches: MuseAccountServiceOptions['videoBatches']
   private readonly connectors: MuseAccountServiceOptions['connectors']
   private readonly jubianConsole: MuseAccountServiceOptions['jubianConsole']
@@ -147,6 +150,7 @@ export class MuseAccountService extends TypertRemoteService {
     this.administrators = options.administrators
     this.generationRecords = options.generationRecords
     this.generation = options.generation
+    this.videoBatchHistory = options.videoBatchHistory
     this.videoBatches = options.videoBatches
     this.connectors = options.connectors
     this.jubianConsole = options.jubianConsole
@@ -161,6 +165,16 @@ export class MuseAccountService extends TypertRemoteService {
   async loginIdentity(): Promise<string> {
     if (!this.identity) throw new MuseGatewayError('gateway-unavailable')
     return await this.identity()
+  }
+
+  /**
+   * Verify the account for a Host-only operation without refreshing models or reading profile or usage data.
+   * @returns The owner and login fingerprint, or undefined without a saved login for this origin.
+   * @throws MuseGatewayError if this Host lacks the verifier or verification fails.
+   */
+  async verifiedLoginOwner(): ReturnType<MuseAccountController['verifiedLoginOwner']> {
+    if (!this.controller.verifiedLoginOwner) throw new MuseGatewayError('gateway-unavailable')
+    return await this.controller.verifiedLoginOwner()
   }
 
   /**
@@ -500,6 +514,9 @@ export class MuseAccountService extends TypertRemoteService {
    */
   @Remote('videoBatch')
   async videoBatch(batchId: string, episode?: string): Promise<MuseVideoBatchReading> {
+    if (this.videoBatchHistory !== undefined) {
+      return await this.withGenerations(this.videoBatchHistory, read => read(parseVideoBatchId(batchId), episode))
+    }
     return await this.withGenerations(this.videoBatches, batches => Promise.resolve(batches.view(parseVideoBatchId(batchId), episode)))
   }
 

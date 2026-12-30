@@ -258,7 +258,7 @@ def render(template: str, host: str) -> str:
 DOORS = ('basic', 'ip', 'open')
 
 
-def nginx_site(host: str, door: str, allow=(), with_tls: bool = True, *, novel_files: bool = False) -> str:
+def nginx_site(host: str, door: str, allow=(), with_tls: bool = True, *, novel_files: bool = False, hongguo_files: bool = False) -> str:
     """The dev site. `door` "basic" asks for a door password; "ip" lets only `allow` in; "open" leaves only the gateway's own
     sign-in. Without TLS it only answers ACME."""
     template = (TOOLS / 'nginx' / 'muse-dev.conf.in').read_text()
@@ -281,6 +281,9 @@ def nginx_site(host: str, door: str, allow=(), with_tls: bool = True, *, novel_f
     before, optional = text.split('    # @NOVEL_FILES_BEGIN@\n')
     location, after = optional.split('    # @NOVEL_FILES_END@\n')
     text = before + (location if novel_files else '') + after
+    # The explicit development approval must not follow a changed host or another reader's marker.
+    include = '    include /etc/nginx/muse-dev-hongguo.location;\n'
+    text = text.replace('    # @HONGGUO_FILES@\n', include if hongguo_files and host == 'dev.muse.aigc-pipeline.cn' else '')
     if not with_tls:
         text = text.split('# @TLS@\n', 1)[0].rstrip() + '\n'
     return text.replace('# @TLS@\n', '')
@@ -1450,6 +1453,10 @@ def nginx_test_or_restore(previous: str | None) -> bool:
 
 
 def novel_files_enabled(marker: Path) -> bool:
+    return delivery_enabled(marker)
+
+
+def delivery_enabled(marker: Path) -> bool:
     """Only an empty regular file under the deployment owner's control enables the reader."""
     try:
         info = marker.lstat()
@@ -1479,7 +1486,8 @@ def nginx_apply():
             stop(f'no certificate for {host}; does its DNS record point at this server? The ACME-only site stays (it answers only ACME)')
         say(f'certificate for {host} issued')
     write_text(L.nginx_site, nginx_site(host, s['door'], s.get('allow', ()),
-                                      novel_files=novel_files_enabled(L.etc / 'novel-files.enabled')))
+                                      novel_files=novel_files_enabled(L.etc / 'novel-files.enabled'),
+                                      hongguo_files=delivery_enabled(L.etc / 'hongguo-files.enabled')))
     if not nginx_test_or_restore(previous):
         stop('nginx refused the dev site')
     say(f'dev site live on https://{host}/ (door {s["door"]}); previous file saved as {backup.name if previous is not None else "none"}')

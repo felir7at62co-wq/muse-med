@@ -3,7 +3,7 @@
 import type { Context, Volatile } from '@deepseek-ai/cordis'
 // Type-only: resolves the `settings` service and its Context merge.
 import type {} from '@deepseek-ai/dsh-settings'
-import { defineTool } from '@deepseek-ai/dsh-tools'
+import { defineTool, ToolArgsError, ToolContextUnavailableError } from '@deepseek-ai/dsh-tools'
 import { draftDirectory } from './draft-directory.ts'
 import { DramaSettingsSchema, type DramaDeliverySpec } from './settings.ts'
 import { PROJECT_BIBLE_CHANGES, readProjectBible, previewProjectBible, updateProjectBible, createProjectBinding } from './project-bible.ts'
@@ -49,6 +49,11 @@ export interface Config {
  */
 export const Config = DramaSettingsSchema
 
+/** A binding preview ties the inspected local revision to the current host connection. */
+type BindingVerifier = (
+  scriptId: number, localFingerprint: string, signal: AbortSignal, reviewed?: string,
+) => Promise<{ fingerprint: string; assertCurrent: () => void }>
+
 /**
  * Mark this row as one that ships its own Settings page, when a settings
  * provider is composed.
@@ -60,8 +65,10 @@ export const Config = DramaSettingsSchema
  * adopts the policy and unloading the row removes it.
  * @param ctx - Host context that may acquire the settings service.
  * @param config - Resolved studio address, project editing mode and live settings.
+ * @param bindingVerifier - Resolve the active verifier for each Desktop binding preview and update.
+ *   Without this resolver local edits exclude provider IDs. An unavailable verifier blocks the binding.
  */
-export function apply(ctx: Context, config?: Config): void {
+export function apply(ctx: Context, config?: Config, bindingVerifier?: () => BindingVerifier | undefined): void {
   const script = standaloneScriptTool(config?.standaloneStudioAddress ?? '')
   if (script !== undefined) {
     ctx.inject(['tools'], scope => scope.effect(() => scope.tools.register(script)))
@@ -87,6 +94,8 @@ export function apply(ctx: Context, config?: Config): void {
     const voiceFields = characterFields.voice_profile.properties
     const localVoiceFields = { speaker_id: voiceFields.speaker_id, description: voiceFields.description }
     const changeFields = local ? {
+      ...(bindingVerifier ? { jubian_script_id: { type: 'integer' as const,
+        description: 'For an existing local project, record its first Jubian ID or refresh the same binding. Preview and update each check access through your official Jubian key.' } } : {}),
       title: PROJECT_BIBLE_CHANGES.title, style: PROJECT_BIBLE_CHANGES.style, visual_medium: PROJECT_BIBLE_CHANGES.visual_medium,
       aspect_ratio: { type: 'string' as const, description: 'Project aspect ratio.' },
       episode_plan: PROJECT_BIBLE_CHANGES.episode_plan, delivery: PROJECT_BIBLE_CHANGES.delivery,
@@ -128,7 +137,10 @@ export function apply(ctx: Context, config?: Config): void {
         render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
       },
       execute: async (args, exec) => {
-        const budget = local ? undefined : toolCtx.get('jubianBudget') as ProjectBudgetReader | undefined
+        const budget = local ? 'local' : toolCtx.get('jubianBudget') as ProjectBudgetReader | undefined
+        if (local && (args.action === 'bind_only' || args.migration_from !== undefined)) {
+          throw new ToolArgsError(['Local projects support read, preview and update without migration_from.'])
+        }
         if (args.action === 'bind_only') {
           const changes = args.changes
           if (args.migration_from !== undefined || !changes || Object.keys(changes).length !== 1
@@ -138,7 +150,7 @@ export function apply(ctx: Context, config?: Config): void {
         }
         if (args.action === 'read') {
           if (args.migration_from !== undefined) throw new Error('migration_from is only valid for preview/update.')
-          const project = await readProjectBible(toolCtx.settings, args.project_dir, budget)
+          const project = await readProjectBible(toolCtx.settings, args.project_dir, budget === 'local' ? undefined : budget)
           // A binding can predate the local bible. Only its explicit provider ID establishes a local mapping.
           const scriptId = project.config.jubian_script_id
           return { ...project, project_identity: {
@@ -150,10 +162,35 @@ export function apply(ctx: Context, config?: Config): void {
         if (local && Object.keys(args.changes).some(key => !Object.hasOwn(changeFields, key))) {
           throw new Error('The local project bible accepts only local production metadata.')
         }
-        if (args.action === 'preview') return await previewProjectBible(toolCtx.settings, args.project_dir,
-          args.changes, args.reason, budget, args.migration_from)
+        const changes = args.changes
+        if (local && 'jubian_script_id' in changes) {
+          const verify = bindingVerifier?.()
+          if (!verify) throw new ToolContextUnavailableError('Connect official Jubian MCP before binding a project.')
+          const id = changes.jubian_script_id
+          if (typeof id !== 'number' || !Number.isSafeInteger(id) || id <= 0) {
+            throw new ToolArgsError(['Use a positive safe integer for changes.jubian_script_id.'])
+          }
+          const preview = await previewProjectBible(toolCtx.settings, args.project_dir, changes, args.reason, budget)
+          if (preview.expected_revision === 'missing') {
+            throw new ToolArgsError(['Create the local project before setting changes.jubian_script_id.'])
+          }
+          if (args.action === 'preview') {
+            const grant = await verify(id, preview.preview_fingerprint, exec.signal)
+            return { ...preview, preview_fingerprint: grant.fingerprint }
+          }
+          if (args.expected_revision !== preview.expected_revision || !args.preview_fingerprint) {
+            throw new ToolArgsError(['Preview this project revision before updating its binding.'])
+          }
+          const grant = await verify(id, preview.preview_fingerprint, exec.signal, args.preview_fingerprint)
+          // Rebuild the same local preview under the project lock after the network read.
+          return await updateProjectBible(toolCtx.settings, args.project_dir, changes, args.reason,
+            preview.expected_revision, preview.preview_fingerprint, exec.signal, budget, undefined, grant.assertCurrent)
+        }
+        if (args.action === 'preview') {
+          return await previewProjectBible(toolCtx.settings, args.project_dir, changes, args.reason, budget, args.migration_from)
+        }
         if (!args.expected_revision || !args.preview_fingerprint) throw new Error('Update requires the expected_revision and preview_fingerprint from preview.')
-        return await updateProjectBible(toolCtx.settings, args.project_dir, args.changes, args.reason,
+        return await updateProjectBible(toolCtx.settings, args.project_dir, changes, args.reason,
           args.expected_revision, args.preview_fingerprint, exec.signal, budget, args.migration_from)
       },
     })))

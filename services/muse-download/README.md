@@ -38,9 +38,17 @@ Refusal codes: `invalid_request` (400); `not_found`, `title_not_found`, `episode
 
 A link answer lists one item per stored episode (`episode`, `url`, `expires_at`, `bytes`, `sha256`, `seconds`, `preview_suspected`) and `missing` for the episodes not stored. A link never outlives its episode. Never log a link.
 
+For agent downloads, use an account linked to Feishu. Select Hongguo downloads on the consent page or request only `dl.use`. Refreshing an existing connection cannot add this permission. Reading Hongguo charts does not grant downloads.
+
+Omit `episodes` to request the entire series. Development sets `MUSE_DL_DAILY_EPISODES=0`. There is no daily or per-member download count cap. The default page size of 20 in `dl_jobs` only affects listing. On hosts configured with a positive daily limit, all members share that allowance. If `daily_limit` stops the job, collect the available links and check `missing`. After local midnight, submit a new job with the same series ID and quality to reuse unexpired episodes.
+
+In `public` mode, the service reads the official player’s declared total and open episode count. If only the first three of 83 episodes are open, it requests only those three. A whole-series request reports `partial` with `public_preview_only` and lists episodes 4–83 as missing. `dl_job.failed` identifies attempted episodes that failed. An error stops the job without trying a different source.
+
 ## Name search
 
 A name goes through the engine's own Hongguo App search, which signs requests with the same anonymous device as downloads. Only one drama with exactly that name downloads, and the answer says which drama it was; otherwise the answer is `title_ambiguous`, `title_not_exact` or `title_not_found` with the candidates, and nothing is downloaded. Later result pages are read only when the request asks for them and only while no exact name has turned up. Each page read is kept in the database, so the same name is not searched twice: for a day when a kept page has a drama of exactly that name, and for an hour when none has, so a drama Hongguo has just added is found soon.
+
+In public mode, when a successful search misses the title, the service checks the same member’s confirmed downloads. Only an identical full title with a requested episode still in storage can match. The result marks this as `found.source=own_catalog`. A conflict between series IDs returns candidates without starting a job. A refusal or failed search never uses this fallback. A search result cannot replace the public catalog’s episode count or title. Check the series page or use its ID if the title cannot be confirmed.
 
 ## Sharing and the gate
 
@@ -82,6 +90,8 @@ The following engine and media settings apply to the default combined deployment
 | `MUSE_DL_FILES_PORT`, `MUSE_DL_PUBLIC_BASE` | Loopback port of the file listener and the address prefix of links; `local` only | required |
 | `MUSE_DL_TOS_PREFIX` | Bucket prefix; `tos` only | `muse-download` |
 | `MUSE_DL_MAX_ACTIVE`, `MUSE_DL_PER_MINUTE` | Dramas at once, requests per minute | `1`, `60` |
+| `MUSE_DL_HONGGUO_NETWORK` | The development example sets `off` to reject new jobs with `drama_offline` while allowing retrieval of existing jobs and files. Host egress rules are separate. | `on` |
+| `MUSE_DL_HONGGUO_SOURCE` | `public` uses the official player’s open episodes only. Development selects this mode. `legacy` uses the bundled engine. | `legacy` |
 | `MUSE_DL_DAILY_EPISODES` | Episodes downloaded per day; `0` is no limit | `20` |
 | `MUSE_DL_PAUSE_MINUTES` | How long the gate stays closed after a refusal | `30` |
 | `MUSE_DL_QUIET_SECONDS`, `MUSE_DL_BUSY_PATTERNS` | How long other downloads must be quiet, and the words that mark their processes; empty turns the watch off | `60`, `hongguo-sdk-playback,/hongguo-` |

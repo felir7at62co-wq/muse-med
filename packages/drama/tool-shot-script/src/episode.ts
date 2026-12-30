@@ -10,6 +10,7 @@
  * @module @deepseek-ai/dsh-tool-shot-script/episode
  */
 
+import { videoDurationRange } from '@deepseek-ai/dsh-jubian-api'
 import { access, copyFile, lstat, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type {
@@ -25,6 +26,7 @@ import type {
   PackedTask,
   ShotIssue,
 } from './types.ts'
+import { speechSeconds } from './script.ts'
 import { characterNames } from './assets.ts'
 import { continuityPeriod, reviewSceneTimes, reviewShotQuality } from './quality.ts'
 
@@ -32,7 +34,7 @@ import { continuityPeriod, reviewSceneTimes, reviewShotQuality } from './quality
 export const NATURAL_HOLD_SECONDS = 1
 
 /**
- * The provider's floor on a requested duration, in its own words on `doubao-seedance-2-5-260628`:
+ * Fallback planning floor when no exact model is available. On `doubao-seedance-2-5-260628`:
  * a two-second request fails with `火山方舟创建任务失败: 时长仅支持 4~30 秒之间 或 -1`, a four-second one succeeds.
  */
 export const MIN_SUBMIT_SECONDS = 4
@@ -232,8 +234,8 @@ function splitContinuityUnits(
   const periods = new Map<string, string>()
   const { times: sceneTimes } = reviewSceneTimes(shots.map(item => item.shot))
   for (const item of shots) {
-    const duration = item.shot.durationSeconds
-    if (duration > maxContentSeconds) {
+    const budget = packageBudgetIssue(item.shot, maxContentSeconds)
+    if (budget) {
       if (advisory) {
         if (current.length > 0) units.push(current)
         units.push([item])
@@ -241,7 +243,7 @@ function splitContinuityUnits(
         scene = undefined
         continue
       }
-      throw new Error(`镜头${item.shot.shot}时长${duration}秒超过内容预算${maxContentSeconds}秒；不能截断镜头。`)
+      throw new Error(budget.message)
     }
     const period = continuityPeriod(item.shot) || periods.get(item.scene) || ''
     if (item.scene !== '') periods.set(item.scene, period)
@@ -265,17 +267,44 @@ function splitContinuityUnits(
   return units
 }
 
+/**
+ * Explain an indivisible overrun without cutting speech or overriding authored timing.
+ * @param shot - One whole source shot.
+ * @param ceiling - Net content seconds after reserving closure.
+ * @param rate - Configured speech estimate. Omit for a draft with no verified budget.
+ * @returns A strict failure for an oversized shot, advice for an estimated overrun, or no finding.
+ */
+export function packageBudgetIssue(shot: CompiledShot['shot'], ceiling: number, rate?: number): ShotIssue | undefined {
+  const oversized = shot.durationSeconds > ceiling
+  const speech = rate !== undefined && shot.text ? speechSeconds(shot.effectiveChars, rate) : 0
+  if (!oversized && speech <= ceiling) return undefined
+  const duration = Math.max(shot.durationSeconds, speech)
+  const detail = speech > shot.durationSeconds
+    ? `声明${shot.durationSeconds}秒，按${rate}字/秒估算台词约需${speech}秒`
+    : `时长${duration}秒`
+  const repair = shot.text
+    ? '单镜内没有已确认的安全切点。请沿原文完整句或自然停顿标出连续分镜，保留说话人和全部台词。整句不能拆时请换用已核实时长足够的模型，或经用户同意后修改台词。'
+    : '请按原动作的自然停顿标出连续分镜，或换用已核实时长足够的模型。'
+  return { severity: oversized ? 'failure' : 'warning', code: 'shot_exceeds_package_budget', shot: shot.shot, line: shot.line,
+    message: `镜头${shot.shot}${detail}，超过内容预算${ceiling}秒。含${NATURAL_HOLD_SECONDS}秒收束需${duration + NATURAL_HOLD_SECONDS}秒，`
+      + `本次上限${ceiling + NATURAL_HOLD_SECONDS}秒。原镜保留，不能截断。${speech > shot.durationSeconds ? '请先试读核对。' : ''}${repair}` }
+}
+
 /** Optional non-blocking review; strict generation packaging remains the default. */
 export interface EpisodeReviewOptions {
   /** Advisory packages preserve authored prompts and may exceed the model duration limit. */
   reviewMode?: 'strict' | 'advisory'
   /** Findings accumulated by the caller, including any package-level warnings. */
   issues?: ShotIssue[]
+  /** Exact selected model ID. Without it the compiler keeps its four-second request floor. */
+  selectedModelId?: string | undefined
+  /** Resolved rate for checking declared speech against a known budget. Omit when there is no verified ceiling. */
+  speechCharsPerSecond?: number
 }
 
 /** Review raw prompts without inventing references or accepting disputed material identities. */
 function advisoryPackages(
-  shots: readonly CompiledShot[], maxContentSeconds: number, issues: ShotIssue[],
+  shots: readonly CompiledShot[], maxContentSeconds: number, issues: ShotIssue[], minimum: number, rate?: number,
 ): PackedTask[] {
   const candidates = new Map<string, MaterialBinding>()
   const rejectedKeys = new Set<string>()
@@ -285,10 +314,8 @@ function advisoryPackages(
     issues.push({ severity: 'warning', code, shot: item.shot.shot, line: item.shot.line, message })
   }
   for (const item of shots) {
-    if (item.shot.durationSeconds > maxContentSeconds) {
-      warn(item, 'shot_exceeds_package_budget', `镜头${item.shot.shot}原时长${item.shot.durationSeconds}秒超过内容预算${maxContentSeconds}秒；`
-        + '检查草稿保留完整镜头与原时长，未截断，生成前核对模型能力与分包。')
-    }
+    const budget = packageBudgetIssue(item.shot, maxContentSeconds, rate)
+    if (budget) issues.push({ ...budget, severity: 'warning' })
     const referenced = new Set<string>()
     for (const asset of item.assets) {
       if (!asset.official || asset.assetId === '' || asset.materialId === '' || asset.url === '') {
@@ -333,8 +360,7 @@ function advisoryPackages(
   const tasks: PackedTask[] = []
   const { openings } = reviewShotQuality(shots.map(item => item.shot))
   for (const unit of splitContinuityUnits(shots, maxContentSeconds, true)) {
-    const packs = unit.length === 1 ? [unit] : splitUnitEvenly(unit, maxContentSeconds)
-    for (const pack of packs) {
+    for (const pack of packContinuousShots(unit, maxContentSeconds, minimum - NATURAL_HOLD_SECONDS)) {
       const contentSeconds = pack.reduce((sum, item) => sum + item.shot.durationSeconds, 0)
       const [first] = pack as readonly [CompiledShot, ...CompiledShot[]]
       const opening = openings.get(first.shot.shot)
@@ -345,7 +371,7 @@ function advisoryPackages(
         return binding === undefined || rejectedKeys.has(key) || rejectedParents.has(binding.asset_id) ? [] : [binding]
       })
       tasks.push({ index: tasks.length + 1, shots: pack.map(item => item.shot.shot), contentSeconds,
-        submitSeconds: Math.max(MIN_SUBMIT_SECONDS, contentSeconds + NATURAL_HOLD_SECONDS), prompt,
+        submitSeconds: Math.max(minimum, contentSeconds + NATURAL_HOLD_SECONDS), prompt,
         materialKeys: bindings.map(binding => binding.material_key), materialNames: [...new Set(bindings.map(binding => binding.name))],
         materialBindings: bindings })
     }
@@ -354,73 +380,53 @@ function advisoryPackages(
 }
 
 /**
- * Cut one run into the fewest packages that each fit the ceiling, as evenly as the
- * shots allow.
- *
- * Balancing targets the arithmetic minimum package count. Whole-shot boundaries
- * can require more packages; a greedy partition then retains the ceiling and
- * source order. Short tails remain visible for the caller to report.
- * @param unit - One nonempty run of continuous shots.
- * @param ceiling - Content-second ceiling of one package.
- * @returns Nonempty consecutive packs covering the run in order.
+ * Pack whole shots in order. At equal package counts, minimize extra hold first,
+ * then prefer the latest feasible cut to keep earlier packages near the limit.
+ * @param unit - One continuous run. An oversized advisory shot arrives alone.
+ * @param ceiling - Net content seconds per package.
+ * @param floor - Net seconds needed to avoid extra hold.
+ * @returns Nonempty packs covering each original shot exactly once.
  */
-function splitUnitEvenly(unit: readonly CompiledShot[], ceiling: number): readonly (readonly CompiledShot[])[] {
-  const secondsOf = (shots: readonly CompiledShot[]): number =>
-    shots.reduce((sum, item) => sum + item.shot.durationSeconds, 0)
-  const total = secondsOf(unit)
-  const count = Math.max(1, Math.ceil(total / ceiling))
-  const fair = total / count
-
-  /** Best split of one suffix into `packs` packages; `undefined` when impossible. */
-  const solve = (
-    packs: number, shots: readonly CompiledShot[],
-  ): { packs: readonly (readonly CompiledShot[])[]; cost: number } | undefined => {
-    let winner: { packs: readonly (readonly CompiledShot[])[]; cost: number } | undefined
-    if (packs === 1) {
-      const only = secondsOf(shots)
-      if (only <= ceiling) winner = { packs: [shots], cost: (only - fair) ** 2 }
-    } else {
-      let run = 0
-      for (const [index, item] of shots.entries()) {
-        run += item.shot.durationSeconds
-        if (run > ceiling) break
-        const rest = solve(packs - 1, shots.slice(index + 1))
-        if (rest === undefined) continue
-        const cost = (run - fair) ** 2 + rest.cost
-        if (winner === undefined || cost < winner.cost) {
-          winner = { packs: [shots.slice(0, index + 1), ...rest.packs], cost }
-        }
+function packContinuousShots(unit: readonly CompiledShot[], ceiling: number, floor: number): readonly (readonly CompiledShot[])[] {
+  if (unit.length === 1 || unit.reduce((sum, item) => sum + item.shot.durationSeconds, 0) <= ceiling) return [unit]
+  // Each suffix needs only its next cut, count and unavoidable padding.
+  const best: { next: number; count: number; padding: number }[] = []
+  best[unit.length] = { next: unit.length, count: 0, padding: 0 }
+  for (let start = unit.length - 1; start >= 0; start--) {
+    let content = 0
+    for (let end = start; end < unit.length; end++) {
+      const item = unit[end]
+      const rest = best[end + 1]
+      if (!item || !rest) throw new Error('缺少完整镜头或后续分包方案。')
+      content += item.shot.durationSeconds
+      if (content > ceiling) break
+      const count = rest.count + 1
+      const padding = rest.padding + Math.max(0, floor - content)
+      const current = best[start]
+      if (!current || count < current.count || (count === current.count && padding <= current.padding)) {
+        best[start] = { next: end + 1, count, padding }
       }
     }
-    return winner
   }
-
-  const balanced = solve(count, unit)
-  if (balanced !== undefined) return balanced.packs
   const packs: CompiledShot[][] = []
-  let current: CompiledShot[] = []
-  let seconds = 0
-  for (const item of unit) {
-    if (seconds + item.shot.durationSeconds > ceiling && current.length > 0) {
-      packs.push(current)
-      current = []
-      seconds = 0
-    }
-    current.push(item)
-    seconds += item.shot.durationSeconds
+  for (let start = 0; start < unit.length;) {
+    const cut = best[start]?.next
+    if (cut === undefined || cut <= start) throw new Error('无法在完整镜头之间找到可用切点。')
+    packs.push(unit.slice(start, cut))
+    start = cut
   }
-  packs.push(current)
   return packs
 }
 
 /**
  * Pack an episode's shots into the packages one submission each renders.
  *
- * A package holds a run of complete, continuous shots of one scene and is split
- * as evenly as the run allows. Strict packages stay within the content budget;
- * advisory drafts preserve overlong complete shots and report their budgets. A package below
- * {@link MIN_CONTENT_SECONDS} receives enough natural hold to meet the four-second
- * request floor, without adding dialogue or crossing a scene boundary.
+ * Each package takes as many continuous whole shots of one scene as fit,
+ * reserving enough content for the final request where possible.
+ * Strict packages stay within the content budget.
+ * Advisory drafts preserve overlong complete shots and report their budgets.
+ * Short packages use the selected model's minimum request duration when known
+ * and otherwise retain the four-second floor, without adding dialogue or changing scenes.
  * @param shots - Compiled shots in script order.
  * @param maxContentSeconds - Content-second ceiling of one package.
  * @param options - Advisory draft review and its findings; omitted options retain strict packaging.
@@ -432,7 +438,10 @@ export function packEpisode(shots: readonly CompiledShot[], maxContentSeconds: n
   if (!Number.isSafeInteger(maxContentSeconds) || maxContentSeconds < MIN_CONTENT_SECONDS) {
     throw new Error(`内容预算至少为${MIN_CONTENT_SECONDS}秒，提交总时长至少为${MIN_SUBMIT_SECONDS}秒。`)
   }
-  if (options.reviewMode === 'advisory') return advisoryPackages(shots, maxContentSeconds, options.issues ?? [])
+  const minimum = videoDurationRange(options.selectedModelId ?? '')?.minimum ?? MIN_SUBMIT_SECONDS
+  if (options.reviewMode === 'advisory') {
+    return advisoryPackages(shots, maxContentSeconds, options.issues ?? [], minimum, options.speechCharsPerSecond)
+  }
   for (const item of shots) {
     for (const asset of item.assets) {
       if (!asset.official || asset.assetId === '' || asset.materialId === '' || asset.url === '') {
@@ -446,7 +455,7 @@ export function packEpisode(shots: readonly CompiledShot[], maxContentSeconds: n
   const tasks: PackedTask[] = []
   const { openings } = reviewShotQuality(prepared.map(item => item.shot))
   for (const unit of splitContinuityUnits(prepared, maxContentSeconds)) {
-    for (const pack of splitUnitEvenly(unit, maxContentSeconds)) {
+    for (const pack of packContinuousShots(unit, maxContentSeconds, minimum - NATURAL_HOLD_SECONDS)) {
       const contentSeconds = pack.reduce((sum, item) => sum + item.shot.durationSeconds, 0)
       const [first] = pack as readonly [CompiledShot, ...CompiledShot[]]
       const opening = openings.get(first.shot.shot)
@@ -467,7 +476,7 @@ export function packEpisode(shots: readonly CompiledShot[], maxContentSeconds: n
         index: tasks.length + 1,
         shots: pack.map(item => item.shot.shot),
         contentSeconds,
-        submitSeconds: Math.max(MIN_SUBMIT_SECONDS, contentSeconds + NATURAL_HOLD_SECONDS),
+        submitSeconds: Math.max(minimum, contentSeconds + NATURAL_HOLD_SECONDS),
         prompt,
         materialKeys: materialKeys(prompt),
         materialNames: [...new Set(pack.flatMap(item => item.assets.map(asset => asset.name)))],

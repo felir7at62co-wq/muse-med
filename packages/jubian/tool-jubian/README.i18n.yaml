@@ -3,14 +3,14 @@
 # After editing either side, bring the other along and re-record with:
 #   pnpm run verify-translation-pairing --write packages/jubian/tool-jubian/README.md
 /:
-  en: 072e74263f793e0f
-  zh: 236322477f8170b2
+  en: f504fa22d6ff8728
+  zh: 8ed4249c514b6cfa
 /deepseek-ai-dsh-tool-jubian:
-  en: 752e2110703730fa
-  zh: 13d0090f049cd4e0
+  en: 56a7eebb91fad08b
+  zh: 919c4e2063a1e69b
 /deepseek-ai-dsh-tool-jubian/summary:
-  en: b9912a4e73e37122
-  zh: 2988547382ee303c
+  en: c77247409acbbe7e
+  zh: fe58e1a13aa64f00
 /deepseek-ai-dsh-tool-jubian/table-of-contents:
   en: d152484eb41ac6b4
   zh: 09388d293f9be9cb
@@ -30,32 +30,32 @@
   en: f4d976a1fc7024ff
   zh: 4587c848a5c5128c
 /deepseek-ai-dsh-tool-jubian/use-this-package/conversation-video-selection:
-  en: 1729121eb4367bf3
-  zh: 730be139f2c0f7ed
+  en: f50df2d97eacedf0
+  zh: 1f65f1bda70ddadd
 /deepseek-ai-dsh-tool-jubian/use-this-package/minimal-configuration:
-  en: 2f681e0a941dc3fa
-  zh: ebbda75e3e546045
-/deepseek-ai-dsh-tool-jubian/use-this-package/credential:
-  en: 94922876847fd5e4
-  zh: be4c63fa7e88b47a
-/deepseek-ai-dsh-tool-jubian/use-this-package/the-token-settings-page:
-  en: 6915ef5bdca9403b
-  zh: e291d2f147292e8d
-/deepseek-ai-dsh-tool-jubian/use-this-package/the-image-route-remote-namespace:
-  en: 49f1e6ef203989a3
-  zh: d0ddbdec1df58443
+  en: 491eaef5f7e17daf
+  zh: bd3860c87389e6eb
+/deepseek-ai-dsh-tool-jubian/use-this-package/legacy-direct-credential:
+  en: a595b91d9267b453
+  zh: a617010345be29b1
+/deepseek-ai-dsh-tool-jubian/use-this-package/official-jubian-mcp-key:
+  en: 47a5d6e89d192539
+  zh: 65375c96e3cf5e26
+/deepseek-ai-dsh-tool-jubian/use-this-package/image-routes-for-standalone-direct-deployments:
+  en: 2b367e0c2f2e72af
+  zh: 181654ded7c91a69
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-tools:
-  en: 439d4a1d17e1ef63
-  zh: 31d57ad27974903c
+  en: 021fcac319761371
+  zh: 255a70b0b31cd4ca
 /deepseek-ai-dsh-tool-jubian/use-this-package/account-pool-claims:
   en: 68c5994090adba15
   zh: fe026f16ce38818a
 /deepseek-ai-dsh-tool-jubian/use-this-package/paid-submission-follows-the-user-s-words:
-  en: 55d7cfef08374453
-  zh: 9cc86ebf9d641174
+  en: 8142a287315f38bc
+  zh: 0ba45487314561b8
 /deepseek-ai-dsh-tool-jubian/use-this-package/background-operation-watching:
-  en: a6c190063e1f3633
-  zh: cec7f9d5050ddc65
+  en: 2d41fee6c5f932f7
+  zh: c64b5bbab91fb81f
 /deepseek-ai-dsh-tool-jubian/use-this-package/the-naming-convention:
   en: 125e1a08a1111b0a
   zh: d4c9994038a450a7
@@ -96,11 +96,11 @@
   en: ecd0be6d668f2d66
   zh: 89b05c3bb208629e
 /deepseek-ai-dsh-tool-jubian/use-this-package/original-key-video-recovery:
-  en: aa5f1d70e72e5801
-  zh: b1fdfb02ea72d408
+  en: 5417a550bf95363f
+  zh: f350c98c8c9afbdf
 /deepseek-ai-dsh-tool-jubian/use-this-package/approved-episode-export:
-  en: e2bf9752c8fb7c80
-  zh: 3f473e2637564554
+  en: 2ab7330dbed5c47c
+  zh: 82a84e1e12706f36
 /deepseek-ai-dsh-tool-jubian/use-this-package/episode-execution-library:
   en: aa67cfd6bed7ec68
   zh: 09b7d178a42c2da6

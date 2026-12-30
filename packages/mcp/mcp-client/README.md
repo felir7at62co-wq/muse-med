@@ -83,6 +83,8 @@ The model sees each tool under a stable server-qualified name: `mcp__<serverName
 - The SDK owns discovery pagination and its page limit. A discovery failure preserves the previous tools; malformed cursor chains follow the SDK's behavior.
 - An update that conflicts with an already-registered tool name is rejected entirely — you never get a partial tool set from that server.
 
+When several connections offer the same tool, pass the original definition from `ctx.tools` and the exact resolved URL to `mcpToolSourceAt(definition, endpoint)`. For a live Streamable HTTP registration, it returns only the configured `serverName` and the full `rawName`, even when the public name is shortened. A different URL, a copied or local definition, a stdio tool, or a disconnected, replaced or removed registration returns `undefined`.
+
 ### Calling tools and reading results
 
 When the model calls an MCP tool, the call runs against the remote server with a per-call timeout (default 60 seconds) and can be cancelled like any other tool call. The result preserves content order and includes structured result fields as JSON text; resource links appear as text with their name and URI. If the server reports an error, the call fails visibly — the model does not see a fake success.

@@ -32,6 +32,49 @@ function warningCodes(report: DramaShotReport): string[] {
   return report.warnings.map(issue => issue.code)
 }
 
+it('uses the verified argument up to an explicit cut and leaves a shorter final performance intact', async () => {
+  const script = Array.from({ length: 12 }, (_, i) => speakingShot(i + 1, '苏晚：等我回来。', [
+    '出镜人物：苏晚', '核心场景：后厨', '时长：3秒', ...(i === 9 ? ['子任务边界：是'] : []),
+  ])).join('\n\n')
+  const f = await fixture({ script })
+  const preview = (max_submit_seconds: number) => f.tool.report({ ...f.args, method: 'preview', max_submit_seconds })
+  const short = await preview(30)
+  const long = await preview(45)
+  expect(short.packages.map(pack => pack.submit_seconds)).toEqual([28, 4, 7])
+  expect(long.packages.map(pack => pack.submit_seconds)).toEqual([31, 7])
+  expect(long.packages[1]?.shots).toEqual([11, 12])
+  expect(await readFile(f.script, 'utf8')).toBe(script)
+})
+
+it.each([30, 45])('keeps indivisible speech and explains the next step at %i seconds', async (maximum) => {
+  const spoken = '字'.repeat((maximum - 1) * 7 + 1)
+  const f = await fixture({ script: speakingShot(1, `苏晚：${spoken}`, ['出镜人物：苏晚', '核心场景：后厨']) })
+  const preview = () => f.tool.report({ ...f.args, max_submit_seconds: maximum, method: 'preview' })
+  const report = await preview()
+  const issues = report.warnings.filter(issue => issue.code === 'shot_exceeds_package_budget')
+  expect(issues).toHaveLength(1)
+  expect(issues[0]?.message).toContain(`含1秒收束需${maximum + 1}秒`)
+  expect(issues[0]?.message).toMatch(/安全切点.*换用.*模型.*用户同意.*修改台词/u)
+  expect(report.shots).toMatchObject([{ speaker: '苏晚', text: spoken }])
+  expect(report.packages).toMatchObject([{ submit_seconds: maximum + 1 }])
+  expect(report.packages[0]?.prompt).toContain(spoken)
+  expect(await readFile(f.script, 'utf8')).toBe(f.original)
+
+  await writeFile(f.script, f.original + '\n时长：4秒')
+  const declared = await preview()
+  expect(declared.shots).toMatchObject([{ duration_seconds: 4, text: spoken }])
+  expect(declared.warnings.find(issue => issue.code === 'shot_exceeds_package_budget')?.message)
+    .toContain(`估算台词约需${maximum}秒`)
+})
+
+it('keeps a manual 45-second ceiling independent of the selected-model floor', async () => {
+  const f = await fixture({ script: speakingShot(1, '苏晚：走。', ['核心场景：后厨']) })
+  const report = await f.tool.report({ ...f.args, max_submit_seconds: 45, method: 'preview' })
+  expect(report.duration_budget).toMatchObject({ source: 'argument', selection: null })
+  expect(report.packages).toMatchObject([{ submit_seconds: 4, natural_hold_seconds: 3 }])
+  expect(warningCodes(report)).toContain('package_below_minimum')
+})
+
 it('reports an undersized performance plan as advice without accepting it for generation', async () => {
   const f = await fixture({ script: speakingShot(1, '苏晚：等我回来。', [
     '出镜人物：苏晚', '核心场景：后厨', '时长：4秒', '动作预算：6秒',

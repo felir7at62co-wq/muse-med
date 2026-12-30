@@ -255,8 +255,9 @@ function isBotOrigin(origin: string): boolean {
  * Mount both console tools.
  * @param ctx - Tool scope; `museSpend` and `approval` are read for the card and for who is asking.
  * @param client - Console calls with the saved Muse sign-in.
+ * @param showRankExamples - Include ranking examples by default. False omits them without changing account permissions.
  */
-export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): void {
+export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient, showRankExamples = true): void {
   const ask = (): OwnerAsk | undefined => ctx.get('museSpend') as OwnerAsk | undefined
 
   /**
@@ -340,11 +341,11 @@ export function mountMuseConsoleTools(ctx: Context, client: MuseConsoleClient): 
 
   ctx.tools.register(defineTool({
     name: CONSOLE_READ_TOOL, deferLoading: true,
-    description: '查询当前账号可见的剧本、数据榜、公司知识、用量、生成记录、反馈、人员、连接器、设备和服务状态。'
+    description: `查询当前账号可见的剧本、${showRankExamples ? '数据榜、' : ''}公司知识、用量、生成记录、反馈、人员、连接器、设备和服务状态。`
       + 'do 填 abilities 查看本轮可用操作和参数。用普通会话正文、表格或工作区文件呈现结果。金额单位为分。'
       + '非本人或来源不明的会话只可查选题与剧本的限定内容。写入使用 muse_console_change。',
     parameters: {
-      do: { type: 'string', required: true, description: 'abilities 或清单中的查询名，如 usage.person、scripts.read、data.boards。' },
+      do: { type: 'string', required: true, description: `abilities 或清单中的查询名，如 usage.person、scripts.read、${showRankExamples ? 'data.boards' : 'tasks.list'}。` },
       args: { type: 'object', additionalProperties: true, description: '所选查询的参数。' },
     },
     output: { schema: { type: 'json' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },

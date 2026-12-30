@@ -260,7 +260,7 @@ describe('package dependency scope', () => {
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-session'])
       .toEqual(['SESSION_FORMAT_VERSION', 'appendPluginRecord', 'pluginRecordOf'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-timeout']).toEqual(['deadline'])
-    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-tools']).toEqual(['defineTool'])
+    expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-tools']).toEqual(['defineTool', 'ToolArgsError', 'ToolContextUnavailableError'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-tools/pipeline']).toEqual(['TOOL_BODY_META_KEY'])
     expect(PACKAGE_DEPENDENCY_POLICY.peerRequiredHostExports['@deepseek-ai/dsh-tools/user-message-release']).toEqual(['releaseOnUserMessage'])
     expect(PACKAGE_DEPENDENCY_POLICY.safeHostDependencyExports['@deepseek-ai/dsh-tools']).toBeUndefined()
@@ -1356,6 +1356,7 @@ it.each([
   ['@deepseek-ai/dsh-llm', 'HarnessError'],
   ['@deepseek-ai/dsh-subprocess', 'SubprocessExecutableNotFoundError'],
   ['@deepseek-ai/dsh-jubian', 'SPENDING_METHODS'],
+  ['@deepseek-ai/dsh-jubian-api', 'MEDIA_ALLOWED_ORIGINS'],
   ['@deepseek-ai/dsh-jubian-api', 'MEDIA_LIMITS'],
 ] as const)('keeps the recovery export %s#%s on the provider peer', async (dependency, exportName) => {
   const root = mkdtempSync(join(tmpdir(), 'dsh-recovery-peer-policy-'))

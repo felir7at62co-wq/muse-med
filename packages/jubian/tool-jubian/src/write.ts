@@ -10,6 +10,7 @@
  * ambiguous outcome bypass the record of the first attempt, which is the only
  * thing standing between a timeout and a second charge.
  */
+import type { DirectOrder } from './direct-payment.ts'
 import { createHash } from 'node:crypto'
 import type { BudgetDecision, JubianLedger, JubianLedgerBegin, JubianLedgerMethod, JubianLedgerRecord } from '@deepseek-ai/dsh-jubian'
 import { JubianError, SPENDING_METHODS, actualCharge, centsOf, checkBudget, type JubianClient } from '@deepseek-ai/dsh-jubian'
@@ -169,6 +170,12 @@ export function acceptedWriteResponse(transport: { http_status: number | null
 
 /** What one write call states about itself beyond its body. */
 export interface WriteOptions {
+  /** User confirmation and catalogue verification for image and post-processing orders. */
+  readonly directOrder?: DirectOrder | undefined
+  readonly directLabel?: string
+  readonly checkCatalogue?: () => Promise<void> | undefined
+  /** Host-approved direct order and payer digests. */
+  readonly directPayment?: JubianLedgerBegin['directPayment']
   /** Caller check after budget validation and before a fresh reservation. */
   readonly beforeReserve?: () => Promise<void> | void
   /** Project the charge belongs to; the budget gate refuses a paid call without it. */
@@ -388,13 +395,45 @@ export async function writeUnderLedger(
   options?: WriteOptions,
 ): Promise<WriteOutcome & { budget: WriteBudgetReceipt }> {
   const key = requireKey(idempotencyKey)
+  const dispatch = async (payload: Record<string, unknown> | undefined, budgetSummary: WriteBudgetReceipt):
+  Promise<WriteOutcome & { budget: WriteBudgetReceipt }> => {
+    try {
+      const response = await send(payload)
+      const code = response.transport.application_code
+      const http = response.transport.http_status
+      const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
+      await ledger.settle(key, { httpStatus: http, applicationCode: code,
+        responseSha256: response.response_sha256, outcome,
+        ...(outcome === 'unknown' && response.refusal !== undefined ? { refusal: response.refusal } : {}) })
+      return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
+        budget: budgetSummary }
+    } catch (error) {
+      // The provider may have applied the change; only readback can resolve this.
+      // Preserve any response status and digest the client observed before it rejected
+      // the envelope. A business rejection is still unknown for side effects, but no
+      // longer masquerades as a transport failure with no HTTP response.
+      const evidence = error instanceof JubianError ? error.responseEvidence : undefined
+      await ledger.settle(key, { httpStatus: evidence?.httpStatus ?? null,
+        applicationCode: evidence?.applicationCode ?? null,
+        responseSha256: evidence?.responseSha256 ?? null,
+        outcome: 'unknown' })
+      throw error
+    }
+  }
+  const order = options?.directOrder
   const existing = await ledger.find(key)
   if (existing !== undefined && existing.outcome !== 'not_sent') {
+    if (SPENDING_METHODS.has(method)) await ledger.assertPayer(existing, options?.directPayment?.payer ?? order?.payer)
     if (existing.method !== method) throw new JubianError('CONTRACT_CHANGED', 'Idempotency key belongs to a different write')
     if (options?.verifyReplayBody) {
-      if ((options.scriptId ?? null) !== existing.script_id
-        || existing.request_sha256 !== bodyHash(await body())) {
+      const request = await body()
+      if ((options.scriptId ?? null) !== existing.script_id || existing.request_sha256 !== bodyHash(request)) {
         throw new JubianError('CONTRACT_CHANGED', 'Idempotency key belongs to a different image request')
+      }
+      if (method === 'image_generate' && order?.claimImage(existing)) {
+        client.assertHistoryWritable()
+        const recorded = recordedWriteBudget(existing)
+        return dispatch(request, { ...recorded, status: 'authorized' })
       }
     }
     return replayedWrite(existing, existing.outcome ?? 'unknown')
@@ -415,8 +454,24 @@ export async function writeUnderLedger(
   // A body may learn the project from the provider; its quote takes precedence.
   // Check the current cap and persist the reservation under one ledger claim.
   const scriptId = quoted?.scriptId ?? options?.scriptId
+  const free = method === 'erase_subtitle' && quoted?.verifiedFreeSubtitleErase === true
+    && quoted.amount === '0.00' && quoted.unit === 'CNY' && quoted.standardId === 67
+  if (order && !free && (quoted?.unit !== 'CNY' || !quoted.amount || !scriptId || !options.checkCatalogue)) {
+    throw new JubianError('BUDGET_EXCEEDED', '无可核对的剧变本次价格或项目，未提交。')
+  }
+  const approval = order && !free && await order.authorize(ledger, need(scriptId), [{
+    key, request: bodyHash(payload), amount: need(quoted?.amount), basis: '剧变实时目录',
+    label: need(options.directLabel),
+  }])
+  if (order) await options.checkCatalogue?.()
+  const payment = options?.directPayment ?? (approval ? approval.receipt
+    : order && free ? await order.freeErase(key, bodyHash(payload)) : undefined)
+  if (ledger.directPayer && SPENDING_METHODS.has(method) && !free && !payment) {
+    throw new JubianError('BUDGET_EXCEEDED', '未获本次剧变费用确认，未提交。')
+  }
   let budget: Awaited<ReturnType<typeof checkBudget>> | undefined
   const prepare = async (): Promise<JubianLedgerBegin> => {
+    if (approval) await approval.check()
     budget = await checkBudget({ ledger, method,
       ...(scriptId === undefined ? {} : { scriptId }),
       ...(quoted === undefined ? {} : { quote: quoted }),
@@ -425,6 +480,7 @@ export async function writeUnderLedger(
     if (budget.status === 'refused') throw new JubianError('BUDGET_EXCEEDED', budget.reason)
     const intent: JubianLedgerBegin = { idempotencyKey: key, method, requestSha256: bodyHash(payload),
       ...options?.videoRecovery,
+      ...(payment ? { directPayment: payment } : {}),
       ...(options?.recordNumber === undefined ? {} : { recordNumber: options.recordNumber }),
       ...(scriptId === undefined ? {} : { scriptId }),
       ...(budget.chargedAmount === undefined ? {} : { quotedAmount: budget.chargedAmount }),
@@ -458,6 +514,7 @@ export async function writeUnderLedger(
   } else {
     const begun = await ledger.beginChecked(key, prepare)
     if (begun.replayed) {
+      if (SPENDING_METHODS.has(method)) await ledger.assertPayer(begun.record, payment?.payer)
       if (begun.record.method !== method || begun.record.request_sha256 !== bodyHash(payload)) {
         throw new JubianError('CONTRACT_CHANGED', 'Idempotency key belongs to a different write')
       }
@@ -470,26 +527,5 @@ export async function writeUnderLedger(
   // A fresh beginChecked result has completed its authorization callback; replay skips it.
   const approved = budget as Awaited<ReturnType<typeof checkBudget>>
   const budgetSummary = checkedWriteBudget(method, approved, quoted?.estimateBasis)
-  try {
-    const response = await send(payload)
-    const code = response.transport.application_code
-    const http = response.transport.http_status
-    const outcome = acceptedWriteResponse(response.transport) ? 'accepted' : 'unknown'
-    await ledger.settle(key, { httpStatus: http, applicationCode: code,
-      responseSha256: response.response_sha256, outcome,
-      ...(outcome === 'unknown' && response.refusal !== undefined ? { refusal: response.refusal } : {}) })
-    return { replayed: false, outcome, response_sha256: response.response_sha256, data: response.data,
-      budget: budgetSummary }
-  } catch (error) {
-    // The provider may have applied the change; only readback can resolve this.
-    // Preserve any response status and digest the client observed before it rejected
-    // the envelope. A business rejection is still unknown for side effects, but no
-    // longer masquerades as a transport failure with no HTTP response.
-    const evidence = error instanceof JubianError ? error.responseEvidence : undefined
-    await ledger.settle(key, { httpStatus: evidence?.httpStatus ?? null,
-      applicationCode: evidence?.applicationCode ?? null,
-      responseSha256: evidence?.responseSha256 ?? null,
-      outcome: 'unknown' })
-    throw error
-  }
+  return dispatch(payload, budgetSummary)
 }

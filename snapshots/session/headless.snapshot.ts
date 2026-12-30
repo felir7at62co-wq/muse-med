@@ -130,6 +130,7 @@ interface SessionLog {
 const botPeerFixtureScenarios = new Set([
   'muse-browser-handoff-flush-recovery',
   'muse-bot-company-status',
+  'muse-bot-jubian-key',
   'muse-bot-learning-privacy',
   'muse-bot-payment-login',
   'muse-generative-cards',

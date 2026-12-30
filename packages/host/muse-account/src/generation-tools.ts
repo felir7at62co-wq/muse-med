@@ -430,12 +430,15 @@ async function saveFolder(root: string, segments: readonly string[]): Promise<st
   return current
 }
 
+/** History saves need no media commands, uploads or paid generation settings. */
+export type HistorySaveOptions = Pick<MuseGenerationToolOptions, 'directory' | 'maxDownloadBytes' | 'downloadTimeoutMs' | 'concurrency'>
+
 /**
  * Stream one signed output into a new file within the byte cap. The storage host receives no Muse cookie; the
  * signature in the link authorizes this one object, and the link never leaves this function.
  * @returns Bytes written.
  */
-async function download(signed: MuseGenerationMediaLink, path: string, options: MuseGenerationToolOptions,
+async function download(signed: MuseGenerationMediaLink, path: string, options: HistorySaveOptions,
   caller: AbortSignal): Promise<number> {
   if (signed.bytes !== undefined && signed.bytes > options.maxDownloadBytes) throw new SaveError('file-too-large')
   const signal = AbortSignal.any([caller, AbortSignal.timeout(options.downloadTimeoutMs)])
@@ -703,11 +706,13 @@ interface Finished {
  * @param signal - Stops the downloads; an output a stop interrupts is reported as unavailable.
  * @param caller - The stop that rejects instead: the call this save belongs to.
  * @param finish - Last step on each downloaded file, such as putting sound back; the download is published as it is when absent.
+ * @param current - Recheck access before downloading and publishing history. Absent on the original generation path.
  * @returns Each output's saved file or failure code, in output order.
  */
-async function publishOutputs(client: Pick<MuseGenerationClient, 'media'>, options: MuseGenerationToolOptions, root: string, folder: string,
+async function publishOutputs(client: Pick<MuseGenerationClient, 'media'>, options: HistorySaveOptions, root: string, folder: string,
   job: MuseGenerationJob, stem: string | undefined, signal: AbortSignal, caller: AbortSignal,
   finish: (downloaded: string, muxed: string) => Promise<Finished> = downloaded => Promise.resolve({ published: downloaded }),
+  current?: () => Promise<void>,
 ): Promise<SavedFile[]> {
   const links = await client.media(job.outputs.map(output => output.ref), signal)
   return await pool(job.outputs, options.concurrency, async (output, index): Promise<SavedFile> => {
@@ -715,6 +720,10 @@ async function publishOutputs(client: Pick<MuseGenerationClient, 'media'>, optio
     try {
       if (signed === undefined) throw new SaveError('unavailable')
       if (!('url' in signed)) throw new SaveError(SIGNING_REFUSALS[signed.code] ?? 'unavailable')
+      if (current !== undefined) {
+        if (signed.kind !== output.type) throw new SaveError('unavailable')
+        await current()
+      }
       const own = stem === undefined ? `${index + 1}` : job.outputs.length === 1 ? stem : `${stem}-${index + 1}`
       const name = `${own}${extensionFor(signed.mime, output.type)}`
       const final = join(folder, name)
@@ -724,6 +733,10 @@ async function publishOutputs(client: Pick<MuseGenerationClient, 'media'>, optio
         let bytes = await download(signed, downloaded, options, signal)
         const done = await finish(downloaded, muxed)
         if (done.published !== downloaded) bytes = (await stat(done.published)).size
+        if (current !== undefined) {
+          await current()
+          signal.throwIfAborted()
+        }
         try { await hardLink(done.published, final) }
         catch (error) { throw new SaveError(errorCode(error) === 'EEXIST' ? 'exists' : 'write-failed') }
         return { index: index + 1, ref: output.ref, path: relative(root, final), bytes,
@@ -734,6 +747,36 @@ async function publishOutputs(client: Pick<MuseGenerationClient, 'media'>, optio
       return { index: index + 1, ref: output.ref, code: error instanceof SaveError ? error.code : 'unavailable' }
     }
   })
+}
+
+/**
+ * Recover the original output bytes of a verified historical job under the current Session's file policy.
+ * @param ctx - Host with the Session file policy. An absent policy does not grant file access.
+ * @param exec - Requesting Session and its cancellation signal.
+ * @param client - Login-bound media reader.
+ * @param options - Output directory and limits.
+ * @param job - The exact job just read with this login.
+ * @param dir - Optional directory beneath the workspace, otherwise the configured directory.
+ * @param current - Recheck the login before publishing each complete file.
+ * @returns Per-output results. No existing file is replaced.
+ */
+export async function saveHistoryJob(ctx: Context, exec: ToolRunContext, client: Pick<MuseGenerationClient, 'media'>,
+  options: HistorySaveOptions, job: MuseGenerationJob, dir: string | undefined,
+  current: () => Promise<void>): Promise<MuseGenerationSaved> {
+  const session = exec.agent?.session, cwd = session?.header.cwd
+  const policy = ctx.get('sandboxPolicy')
+  if (session === undefined || !cwd || policy === undefined || policy.resolve({ session }).mode === 'read-only') {
+    throw new MuseGenerationError('forbidden')
+  }
+  if (!token.test(job.job_id) || job.state !== 'done' || job.outputs.length === 0) throw new MuseGenerationError('not-ready')
+  const target = resolve(cwd, dir ?? options.directory)
+  if (!within(cwd, target)) throw new MuseGenerationError('invalid-input')
+  const root = await realpath(cwd)
+  await current()
+  const folder = await saveFolder(root, [...relative(cwd, target).split(sep).filter(Boolean), job.job_id.replaceAll(':', '_')])
+  const files = await publishOutputs(client, options, root, folder, job, undefined, exec.signal, exec.signal, undefined, current)
+  const saved = files.filter(file => 'path' in file).length
+  return { state: saved === 0 ? 'failed' : saved === files.length ? 'saved' : 'partial', job_id: job.job_id, files }
 }
 
 /** Saved file of one output: its path relative to the working directory, its size and what happened to its sound. */
@@ -894,8 +937,12 @@ function compactJob(job: MuseGenerationJob) {
     ...(present(job.finished_at) ? { finished_at: job.finished_at } : {}) }
 }
 
-/** The job as the agent reads it, without an older gateway's error `hint`: that logical model changes channels without asking. */
-function shownJob(job: MuseGenerationJob): MuseGenerationJob {
+/**
+ * Remove older hints that suggest switching channels.
+ * @param job - Authorized job.
+ * @returns Existing receipt with no implicit retry hint.
+ */
+export function shownJob(job: MuseGenerationJob): MuseGenerationJob {
   if (job.error === undefined) return job
   const { hint: _hint, ...error } = job.error
   return { ...job, error }

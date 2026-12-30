@@ -1,5 +1,5 @@
 import { createElement as h, Fragment, useEffect, useRef, useState } from 'react'
-import { PlusIcon } from './icons.js'
+import { ChevronRightIcon, PlusIcon } from './icons.js'
 import { t } from './i18n.js'
 import { Segmented } from './motion.js'
 import { SelectMenu } from './select-menu.js'
@@ -128,7 +128,7 @@ function CapabilityRow({ item, onEdit, onDelete, onApprove, confirming }) {
         h('button', { type: 'button', className: 'bt-soft bt-soft-sm', onClick: onDelete }, confirming ? t('Click again to delete.') : t('Delete')))))
 }
 
-export function CapabilitiesPage({ roster, actions, run }) {
+export function CapabilitiesPage({ roster, actions, run, skillPanel }) {
   const items = [...(roster.capabilities ?? [])].sort((a, b) => a.name.localeCompare(b.name))
   const [draft, setDraft] = useState(null)
   const [confirming, setConfirming] = useState('')
@@ -153,6 +153,9 @@ export function CapabilitiesPage({ roster, actions, run }) {
     void run(actions.deleteCapability(item.name))
   }
   return h('section', { className: 'bt-set-section' },
+    skillPanel && !draft ? h('div', { className: 'bt-set-card' },
+      h('button', { type: 'button', className: 'bt-set-row bt-bs-row bt-advanced', onClick: skillPanel.open },
+        h('span', { className: 'bt-set-copy' }, h('span', null, t('Open {title}', { title: skillPanel.label }))), h(ChevronRightIcon))) : null,
     h('div', { className: 'bt-la-sec-head' },
       h('h3', null, t('Shared capabilities')),
       draft ? null : h('button', { type: 'button', className: 'bt-soft bt-soft-sm bt-with-icon', 'data-tour': 'cap-add', onClick: startNew }, h(PlusIcon), t('Add capability'))),

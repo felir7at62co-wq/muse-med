@@ -85,17 +85,17 @@ export function createDownloadTools({socket,timeoutMs=TIMEOUT_MS,localRequest}){
  const READS={readOnlyHint:true,openWorldHint:false};
  return {scope:DOWNLOAD_SCOPE,note:DOWNLOAD_NOTE,tools:[
   tool('dl_start','start','下载一部红果短剧',{readOnlyHint:false,destructiveHint:false,idempotentHint:false,openWorldHint:true},
-   '在 Muse 服务器上下载一部红果短剧。title（剧名）、series_id（红果剧集编号）、url（红果剧集页链接）三样只给一样；episodes 是要的集号，不给就是全部。马上返回任务，不等下载完；之后用 dl_job 看进度，用 dl_links 拿限时链接。剧名只有和红果上恰好一部剧完全一样才会下载，返回里的 series 说明下的是哪一部，请告诉用户；对不上时不下载，返回 candidates（每项有 series_id、title、episodes），请让用户挑一部，再用它的 series_id 调用。别人已经下过的集直接算进来，不再向红果请求。按人记用量。返回 search_pending 时搜索还在进行，过十几秒用同样的参数再调一次；返回 search_refused 或 search_paused 时红果暂时拒绝了我们的服务器，不要马上重试，把 reason 告诉用户。',
+   '在 Muse 服务器上下载一部红果短剧。title（剧名）、series_id（红果剧集编号）、url（红果剧集页链接）三样只给一样；省略 episodes 会请求全集，也可指定集号。请只下载有权使用的内容。马上返回任务，不等下载完；之后用 dl_job 看进度，用 dl_links 拿限时链接。剧名只有和红果上恰好一部剧完全一样才会下载，返回里的 series 说明下的是哪一部，请告诉用户；对不上时不下载，返回 candidates（每项有 series_id、title、episodes），请让用户挑一部，再用它的 series_id 调用。相同剧号和清晰度下仍在缓存的集可以复用。按人记用量。返回 search_pending 时搜索还在进行，过十几秒用同样的参数再调一次；返回 search_refused 或 search_paused 时红果暂时拒绝了我们的服务器，不要马上重试，把 reason 告诉用户。',
    [],{
-    title:{type:'string',maxLength:200,description:'剧名，要和红果上的名字完全一样，最多 200 个字'},
-    series_id:{type:'string',maxLength:40,description:'红果剧集编号，一串数字'},
-    url:{type:'string',maxLength:2048,description:'红果剧集页的链接'},
+    title:{type:'string',maxLength:100,description:'剧名，要和红果上的名字完全一样，最多 100 个字'},
+    series_id:{type:'string',maxLength:30,description:'红果剧集编号，一串数字'},
+    url:{type:'string',maxLength:2048,description:'hongguoduanju.com 或 www.hongguoduanju.com 上的 /detail?series_id=剧号 或 /player/剧号 链接'},
     episodes:{...EPISODES,description:'要下载的集号列表，例如 [1,2,3]，正整数、不重复，最多 2000 个；不填是全部'},
     quality:{type:'string',enum:['auto','720p','1080p'],description:'清晰度：auto、720p 或 1080p，不填是 auto'},
     pages:{type:'integer',minimum:1,maximum:3,description:'按剧名找时，第一页没有完全同名的剧，最多再往后读到第几页搜索结果，1 到 3；不填是 1'},
    }),
   tool('dl_job','job','一条下载任务',READS,
-   '看这个人自己的一条下载任务：状态 state（queued 排队、running 在下、done 下完、partial 下了一部分、refused 被红果拒绝、failed 失败、stopped 已停、interrupted 服务重启时中断）、已下好的集 done_episodes、每一集的实际时长 seconds、红果标的时长 expected_seconds 和大小、没下成的集和原因 failed。有的剧本来就是三四十秒一集，短不等于没下全。failed 里某一集的 code 是 shorter_than_stated 时，是下到的比红果标的时长短，这一集没有交付，请照它的 reason 那句话告诉用户，不要说成网络问题或文件坏了。waiting_for 不为空时是在等什么。preview_notice 不为空时，说明有的集很可能只是开头一段，请原样告诉用户。state 是 refused 表示红果暂时拒绝了我们的服务器，任务已停下，不要马上重试，按 reason 里说的时间之后再要。code 是 series_unavailable 表示红果上现在没有这部剧了（多半已下架），不是网络问题，请照实告诉用户，不要重试。',
+   '看这个人自己的一条下载任务：状态 state（queued 排队、running 在下、done 下完、partial 下了一部分、refused 被红果拒绝、failed 失败、stopped 已停、interrupted 服务重启时中断）、已下好的集 done_episodes、每一集的实际时长 seconds、红果标的时长 expected_seconds 和大小、没下成的集和原因 failed。有的剧本来就是三四十秒一集，短不等于没下全。failed 里某一集的 code 是 shorter_than_stated 时，是下到的比红果标的时长短，这一集没有交付，请照它的 reason 那句话告诉用户，不要说成网络问题或文件坏了。遇 daily_limit 时，先用 dl_links 核对已下载和缺集。任务不会自动续下，次日经确认后用相同剧号和清晰度再请求，仍在缓存的集会复用。waiting_for 不为空时是在等什么。preview_notice 不为空时，说明有的集很可能只是开头一段，请原样告诉用户。state 是 refused 表示红果暂时拒绝了我们的服务器，任务已停下，不要马上重试，按 reason 里说的时间之后再要。code 是 series_unavailable 表示红果上现在没有这部剧了（多半已下架），不是网络问题，请照实告诉用户，不要重试。',
    ['job_id'],{job_id:JOB_ID}),
   tool('dl_jobs','jobs','我的下载任务',READS,
    '列出这个人自己的下载任务，新的在前。可以按 state 只看一种状态；limit 最多 50；结果里的 next 不为空时还有下一页，把它原样填进 cursor 再查。',

@@ -71,7 +71,7 @@ class ConsoleFixture extends MuseConsoleClient {
   }
 }
 
-async function setup(overrides: Partial<typeof settings> = {}) {
+async function setup(overrides: Partial<KnowledgeSkillsConfig> = {}) {
   const ctx = new Context()
   onTestFinished(async () => { await ctx.fiber.dispose() })
   await mountAgentLoopTestDependencies(ctx)
@@ -281,6 +281,20 @@ it('preserves an existing personal same-name contribution and never reads its co
   expect((await list())[0]?.source).toBe('user-muse')
   expect((await get())?.content).toBe('My own method.')
   expect(client.calls.filter(row => row.name === 'knowledge.read')).toEqual([])
+})
+
+it('does not apply desktop priority to a Bot or a console directory', async () => {
+  const { ctx, client, get } = await setup({ preferredMethods: [method.skill] })
+  ctx.skills.register({ name: method.skill, description: 'Personal.', source: 'user-muse', content: 'Personal instructions.' })
+  expect((await get())?.content).toBe('Personal instructions.')
+  expect(client.calls.filter(row => row.name === 'knowledge.read')).toEqual([])
+})
+
+it('accepts exact preferred method names only and preserves ordinary ranks by default', () => {
+  expect(KnowledgeSkillsConfig({ desktopMcp: true }).preferredMethods).toEqual([])
+  for (const invalid of ['', '*', 'draft-*', 'Draft', 'draft--a', 'a'.repeat(201)]) {
+    expect(() => KnowledgeSkillsConfig({ desktopMcp: true, preferredMethods: [invalid] })).toThrow()
+  }
 })
 
 it('keeps a real personal filesystem skill ahead of the company source without changing its file', async () => {

@@ -214,7 +214,10 @@ it('uses the HappyWan ceiling to plan 44 seconds of action plus a one-second end
   const catalogue: unknown = JSON.parse(await readFile(new URL('../../../jubian/jubian-api/tests/fixtures/catalogue-happywan-20261208.json',
     import.meta.url), 'utf8'))
   if (!Array.isArray(catalogue)) throw new Error('Expected the recorded HappyWan catalogue')
-  const f = await sessionVideoShot(w.root, { reviewMode: 'advisory', sessionVideoSelection: true }, false, false, catalogue)
+  const happywan: readonly unknown[] = catalogue
+  const seedance = { id: 7, modelId: 'doubao-seedance-2.5', platformId: 'offline',
+    videoStandards: [{ resolution: '480p', ratio: '9:16' }] }
+  const f = await sessionVideoShot(w.root, { reviewMode: 'advisory', sessionVideoSelection: true }, false, false, [...happywan, seedance])
   cleanups.push(f.dispose)
   const agent = await f.create('happywan-shot-review')
   await f.service.select(agent, '121:720p', 0)
@@ -225,6 +228,16 @@ it('uses the HappyWan ceiling to plan 44 seconds of action plus a one-second end
   expect(report.duration_budget).toMatchObject({ source: 'session', max_submit_seconds: 45,
     selection: { model_id: 'happywan' } })
   expect(report.packages).toMatchObject([{ content_seconds: 44, submit_seconds: 45 }])
+  await writeFile(script, [speakingShot(1, '苏晚：等一下。', ['时长：4秒', '子任务边界：是']),
+    speakingShot(2, '苏晚：走。', ['时长：1秒'])].join('\n\n'))
+  const tail = await f.run(agent, { ...w.args, script })
+  expect(tail.packages).toMatchObject([{ shots: [1], submit_seconds: 5 },
+    { shots: [2], content_seconds: 1, submit_seconds: 2, natural_hold_seconds: 1 }])
+  expect(tail.warnings.map(issue => issue.code)).not.toContain('package_below_minimum')
+  await f.service.select(agent, '7:480p', 1)
+  expect(latestChoiceText(agent)).toContain('1 包低于当前 4 秒下限')
+  expect(latestChoiceText(agent)).toContain('第2包（镜2，原提交2秒）')
+  expect(reviewState(f.ctx, agent.session)?.latest?.packages).toEqual([{ submit_seconds: 5 }, { submit_seconds: 2 }])
   expect(f.requests.every(request => request.method === 'GET')).toBe(true)
   await w.unchanged()
 })

@@ -13,6 +13,20 @@
 import type {} from '@deepseek-ai/dsh-typert-protocol'
 import type { Branded } from '@deepseek-ai/dsh-brand'
 
+/** What the current Muse account can see about its official MCP connection. */
+export interface OfficialStatus {
+  /** Only a live tool listing may report verified. */
+  readonly state: 'disabled' | 'signed-out' | 'missing' | 'configured' | 'verified' | 'unavailable'
+  /** Coarse failure of an explicit directory check. Never contains the key or provider response. */
+  readonly checkFailure?: 'denied' | 'rate-limited' | 'timeout' | 'connection'
+  /** Opaque current-login guard for writes from the settings pane. */
+  readonly owner?: string
+  /** True even after a selected Key has been cleared, to prevent silent fallback. */
+  readonly selected?: boolean
+  /** Number of distinct tool names from this check, when available. */
+  readonly toolCount?: number
+}
+
 /** Whether a live image row's own catalogue price can pass the paid-call gate. */
 export type ImagePriceCheckStatus = 'priced' | 'needs_an_explicit_estimate' | 'unavailable'
 
@@ -307,6 +321,8 @@ declare module '@deepseek-ai/dsh-typert-protocol' {
     'jubian-video-recovery/rejected': {}
     /** New episode admission is paused during update inspection or teardown. */
     'jubian-episode-delivery/paused': {}
+    /** The desktop uses official credentials only. No legacy credential was read or changed. */
+    'jubian-token/retired': {}
     /**
      * The credential provider refused a write of the Jubian admin token — for
      * example because a read-only source shadows the reference. The details

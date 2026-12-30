@@ -44,8 +44,24 @@ it('verifies a runtime after relocation without depending on build paths', async
   cpSync(join(root, 'dsh'), join(root, 'moved'), { recursive: true })
   expect(await verifyDesktopRuntime(join(root, 'moved'), '1.0.0')).toEqual(before)
 })
+it.each(['ds-bot', 'deep-view'])('rejects a reused runtime that omitted %s from its shared packages', async (name) => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  const names = original.sharedPackages.map(entry => entry.name).filter(pkg => pkg !== name)
+  writeDesktopRuntime(dsh, original.release, names)
+  await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(`missing shared package ${name}`)
+})
 it.each([
-  'node_modules/ds-bot/lib/client.js',
+  'ds-bot/client.js', 'ds-bot/plugin.js', 'ds-bot/src/host/skills/goal-grill/SKILL.md', 'deep-view/client.js',
+])('rejects an intact runtime sealed without the required file %s', async (file) => {
+  const dsh = join(fixture(), 'dsh')
+  const original = readDesktopRuntime(dsh)
+  rmSync(join(dsh, 'node_modules', file))
+  writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name))
+  await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(`missing required file(s): node_modules/${file}`)
+})
+it.each([
+  'node_modules/muse-bot/lib/client.js',
   'node_modules/example/node_modules/@deepseek-ai/dsh-client-ui-session-video/lib/index.js',
   'node_modules/@deepseek-ai/dsh-desktop-host/muse-cut-card/editor.js',
 ])('rejects an intact reused runtime containing %s at package verification', async (path) => {
@@ -57,7 +73,7 @@ it.each([
   await expect(verifyDesktopRuntime(dsh, '1.0.0')).rejects.toThrow(`archived UI in ${path}`)
 })
 it.each([
-  ['node_modules/p/node_modules/view-alias', 'deep-view'],
+  ['node_modules/p/node_modules/bot-alias', 'muse-bot'],
   ['node_modules/@example/wrapper/node_modules/@scope/chart', '@nagi-ovo/dsh-visualize'],
   ['node_modules/@example/editor', 'muse-cut'],
 ])('checks the package identity of unlisted runtime alias %s', async (directory, name) => {
@@ -74,8 +90,8 @@ it('accepts unrelated packages and ignores package examples outside installed pa
   const original = readDesktopRuntime(dsh)
   const directory = join(dsh, 'node_modules/p/node_modules/@example/view-alias')
   mkdirSync(join(directory, 'examples'), { recursive: true })
-  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: 'deep-view-next', version: '1.0.0' }))
-  writeFileSync(join(directory, 'examples/package.json'), JSON.stringify({ name: 'deep-view' }))
+  writeFileSync(join(directory, 'package.json'), JSON.stringify({ name: 'muse-bot-next', version: '1.0.0' }))
+  writeFileSync(join(directory, 'examples/package.json'), JSON.stringify({ name: 'muse-bot' }))
   const sealed = writeDesktopRuntime(dsh, original.release, original.sharedPackages.map(entry => entry.name))
   expect(await verifyDesktopRuntime(dsh, '1.0.0')).toEqual(sealed)
 })

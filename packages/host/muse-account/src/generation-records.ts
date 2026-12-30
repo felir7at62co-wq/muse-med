@@ -9,7 +9,7 @@ import { generationProgressFields } from './generation.ts'
 import { museSessionToken } from './session-cookie.ts'
 import { museGatewayOrigin } from './gateway.ts'
 import { readMuseAccountJson } from './account-details.ts'
-import { readMuseSession } from './session.ts'
+import { museSessionIdentity, readMuseSession } from './session.ts'
 import type { MuseGenerationRecords, MuseGenerationRecordsRequest } from './types.ts'
 
 /** Fixed failures; response bodies and the account token are never retained. */
@@ -99,13 +99,15 @@ export class MuseGenerationRecordsClient {
   /**
    * One page of generation records, newest first, from the console's copy of the gateway's records.
    * @param request - Filters, and the previous page's cursor.
+   * @param fingerprint - Expected login in history mode. Other Hosts use the current login.
+   * @param signal - History lifetime. Without it the caller uses the original client lifetime and timeout.
    * @returns Rows with output references only, the next page's cursor, and the time range read.
    */
-  async records(request: MuseGenerationRecordsRequest): Promise<MuseGenerationRecords> {
+  async records(request: MuseGenerationRecordsRequest, fingerprint?: string, signal?: AbortSignal): Promise<MuseGenerationRecords> {
     const query = new URLSearchParams()
     for (const [key, value] of Object.entries(request)) if (value !== undefined && value !== '') query.set(key, String(value))
     const found = query.size === 0 ? '' : `?${query}`
-    return page.parse(await this.read(`${this.options.consolePath}/generations${found}`))
+    return page.parse(await this.read(`${this.options.consolePath}/generations${found}`, fingerprint, signal))
   }
 
   /** Abort requests still running. */
@@ -113,17 +115,18 @@ export class MuseGenerationRecordsClient {
     this.stop.abort()
   }
 
-  private async read(path: string): Promise<unknown> {
+  private async read(path: string, fingerprint?: string, signal?: AbortSignal): Promise<unknown> {
     let session
     try { session = await readMuseSession(this.options.sessionFile, this.origin) }
     catch (_error) { throw new MuseGenerationRecordsError('unavailable') }
     if (session === null) throw new MuseGenerationRecordsError('sign-in-required')
+    if (fingerprint !== undefined && museSessionIdentity(session) !== fingerprint) throw new MuseGenerationRecordsError('forbidden')
     const token = museSessionToken(session.cookie)
     const timeout = AbortSignal.timeout(this.options.requestTimeoutMs)
     try {
       // Node fetch adds no Origin header, which the console refuses on account-token requests.
       const response = await (this.options.fetcher ?? fetch)(new URL(path, this.origin), {
-        redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout]),
+        redirect: 'manual', signal: AbortSignal.any([this.stop.signal, timeout, ...(signal ? [signal] : [])]),
         headers: { 'x-muse-account-token': token, accept: 'application/json' },
       })
       if (!response.ok) {

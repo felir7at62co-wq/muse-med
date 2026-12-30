@@ -172,7 +172,7 @@ function parseAuthorization(text: string, path: string): BudgetAuthorization {
 }
 
 /** Sum one project's settled spend and in-flight reservations. */
-function summarise(records: readonly JubianLedgerRecord[], scriptId: number): {
+function summarise(records: readonly JubianLedgerRecord[], scriptId: number, direct: boolean): {
   settled: number
   reserved: number
   unquoted: string[]
@@ -204,7 +204,7 @@ function summarise(records: readonly JubianLedgerRecord[], scriptId: number): {
       continue
     }
     summary.units.add(record.quote_unit)
-    if (record.outcome === 'accepted') summary.settled += cents
+    if (record.outcome === 'accepted' && !direct && !record.direct_payment) summary.settled += cents
     else summary.reserved += cents
   }
   return summary
@@ -297,7 +297,7 @@ export async function checkBudget(input: {
     return { status: 'refused', ...empty,
       reason: `本次计费报价单位 ${input.quote.unit} 与项目授权单位 ${unit} 不一致。` }
   }
-  const summary = summarise(records, scriptId)
+  const summary = summarise(records, scriptId, !!input.ledger.directPayer)
   const quoteCents = centsOf(input.quote?.amount)
   if (entry === undefined) {
     const totals = { settledCents: summary.settled, reservedCents: summary.reserved }
@@ -394,7 +394,7 @@ export async function readProjectBudget(ledger: JubianLedger, scriptId: number):
   const entry = authorization?.projects[String(scriptId)]
   const policy = ledger.unbudgetedProjects()
   const limit = entry === undefined ? null : centsOf(entry.limit)
-  const summary = summarise(await ledger.records(), scriptId)
+  const summary = summarise(await ledger.records(), scriptId, !!ledger.directPayer)
   const unit = entry?.unit ?? 'CNY'
   const complete = summary.unquoted.length === 0 && summary.unattributed.length === 0
     && [...summary.units].every(currency => currency === unit)

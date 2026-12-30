@@ -34,7 +34,8 @@ it('retains pinned community source and licenses without tracking installed runt
     'deep-view', 'ds-bot', 'dsh-bridge', 'dsh-codex-subscription', 'dsh-feishu', 'dsh-ffmpeg', 'dsh-im', 'dsh-plugin-subscriptions', 'dsh-skill-mcp-panel', 'dsh-visualize', 'dshmarket', 'muse-hongguo-search',
   ])
   expect(pins['dsh-codex-subscription']?.desktop).toBe(false)
-  for (const name of ['ds-bot', 'deep-view', 'dsh-visualize']) expect(pins[name]?.desktop, name).toBe(false)
+  for (const name of ['ds-bot', 'deep-view']) expect(pins[name]?.desktop, name).not.toBe(false)
+  expect(pins['dsh-visualize']?.desktop).toBe(false)
   expect(pins['dsh-plugin-subscriptions']?.desktop).not.toBe(false)
   expect(pins['dsh-feishu']?.desktop).toBe(false)
   expect(pins['dsh-im']?.desktop).not.toBe(false)

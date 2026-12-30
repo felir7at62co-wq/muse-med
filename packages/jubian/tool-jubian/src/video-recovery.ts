@@ -10,6 +10,8 @@ import type { JubianClient, JubianLedger, JubianLedgerRecord } from '@deepseek-a
 import { downloadMedia, MEDIA_LIMITS } from '@deepseek-ai/dsh-jubian-api'
 import type { JsonValue } from '@deepseek-ai/dsh-util-values'
 import { z } from 'zod'
+import { JubianError } from '@deepseek-ai/dsh-jubian'
+import { directWatchRecord, settleTaskRows, stopDirectRead } from './billing.ts'
 import { recoverVideoSubmission } from './native.ts'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import { recordedVideoPreview, recoveryProject } from './video-recovery-project.ts'
@@ -754,7 +756,11 @@ export async function runVideoRecovery(client: JubianClient, ledger: JubianLedge
           if (isAborted(signal)) return
           if (recovery?.status !== 'submitted') continue
           const args = watchArgs({ task_id: Number(recovery.task_id), stage: 'generate' })
-          const outcome = await observe(client, args, signal)
+          const record = ledger.directPayer ? await directWatchRecord(ledger, key, args.task_id) : undefined
+          const outcome = await observe(client, args, signal, record ? async (task) => {
+            if (task.script_id !== record.script_id) throw new JubianError('PERMISSION_DENIED')
+            await settleTaskRows(ledger, [task])
+          } : undefined)
           if (isAborted(signal)) return
           if (!outcome) continue
           const mediaChecks = []
@@ -762,6 +768,7 @@ export async function runVideoRecovery(client: JubianClient, ledger: JubianLedge
             for (const url of outputUrls(outcome.result)) mediaChecks.push(await inspect(url, signal))
           }
           if (isAborted(signal)) return
+          if (record) await ledger.assertPayer(record)
           await reportDirectory(reportPath, true)
           signal.throwIfAborted()
           await publishOnce(reportPath, {
@@ -778,6 +785,7 @@ export async function runVideoRecovery(client: JubianClient, ledger: JubianLedge
         if (isAborted(signal)) return
         void error // A failed read remains pending for the next operator-configured poll.
         onError(key)
+        if (ledger.directPayer && stopDirectRead(error)) return
       }
     }
     if (keys === undefined || pending.size > 0) {

@@ -118,9 +118,10 @@
 2. 把同一提交的 `services/muse-download` 和 `deploy/dev/hongguo` 放到 `/opt/muse/dev/hongguo/current/` 下，保留两个路径。使用现有 Node 运行时、`/usr/bin/ffmpeg`、`/usr/bin/ffprobe`，以及专用的 `muse-dev-hongguo` 用户和组。服务不能和别的服务共用用户：它靠别的用户有没有红果下载进程来给云上 Muse 让路，自己用户的进程不算。确认回环端口 29865 空闲。
 3. 按[示例](hongguo/hongguo.env.example)创建 `/etc/muse-dev/hongguo.env`，仅 root 可读；文件里没有密钥。安装并启动单元。私有 socket 上的 `GET /v1/status` 报告带红果引擎时，就绪检查通过。
 4. 把[网关配置片段](hongguo/gateway.conf.example)装为 `muse-dev-gateway.service.d/hongguo.conf`，确认 `MUSE_MCP_DOOR=on` 并重启网关，网关只在启动时发现 socket。小说仍用 `MUSE_DOWNLOAD_SOCKET`。管理台不加入 socket 所在组。
-5. 请一位同意参与的测试成员用 `dl.use` 连接一个智能体。确认它能列出 `dl_start`、`dl_job`、`dl_jobs`、`dl_links`、`dl_stop`，`dl_jobs` 返回空列表，「我的电脑」显示这项权限。单元只能连回环期间，按剧名调用 `dl_start` 返回 `search_failed`，按 `series_id` 调用 `dl_start` 会开出一条无法完成的任务，用 `dl_stop` 停掉。
-6. 另获首次请求的同意后，才按批准的范围调整单元出站限制，并避开云上 Muse 正在下红果的时候。先试两集，再试一整部，第一次被拒就停。撤回时恢复回环限制并重启单元，或停掉单元并移除网关配置片段。
-7. HTTPS 取件另行批准。没有站点引用[参考 location](hongguo/files.nginx.example)。
+5. 请一位同意参与的普通成员通过飞书登录，单独勾选红果短剧下载，或仅申请 `dl.use`。验证 `dl_start`、`dl_job`、`dl_jobs`、`dl_links`、`dl_stop` 和「我的电脑」里的授权说明。验证旧连接仍无此权限，其他成员无法读取或停止此人的任务。示例配置 `MUSE_DL_HONGGUO_NETWORK=off` 使 `dl_start` 返回 `drama_offline`，不创建任务。
+6. 另获首次访问同意后，避开云上 Muse 正在下载的时段，按批准范围调整单元出站限制并设置 `MUSE_DL_HONGGUO_NETWORK=on`，重启单元。只试有权下载的免费样本。先试两集，再请求全集，首次被拒即停。核对目录、实际文件、失败和缺集。遇到限额按[下载服务说明](../../services/muse-download/README.zh.md#interface)续取。撤回时把开关改回 `off`，恢复回环限制并重启单元。
+7. HTTPS 取件另行批准。仅在开发域名将[限时取件配置](hongguo/files.nginx.example)安装到 `/etc/nginx/muse-dev-hongguo.location`，创建归 root 所有、模式为 `0600` 的空文件 `/etc/muse-dev/hongguo-files.enabled`。核对站点差异，校验并平滑重载 nginx，再把公开地址改为示例中的 HTTPS 地址，重启下载服务。普通 HTTP 应拒绝取件。取件路径不写入日志、重定向或报告。撤销时先移出标记并重新生成站点，确认不再引用配置后再移出配置文件。
+8. 开发站显式设置 `MUSE_DL_DAILY_EPISODES=0`，不限每天的新增集数和成员下载次数。任务列表默认每页 20 条。保留单剧排队、每分钟请求节奏、平台拒绝即停和磁盘余量检查。
 
 ## 测试
 
