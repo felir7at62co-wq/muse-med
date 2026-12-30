@@ -45,6 +45,34 @@ describe('daily Douyin topic readings', () => {
   });
   afterEach(async () => { await database.close(); });
 
+  it('shows unsafe historic counts as missing without changing stored rows', async () => {
+    const job = daily(); await job.initialize();
+    await job.run('2026-12-01');
+    await database.query("UPDATE douyin_topic_daily SET view_count='9007199254740993' WHERE work_id='hongguo:1'");
+    clock += DAY;
+    await job.run('2026-12-02');
+    expect(await job.curve('hongguo:1', 2)).toMatchObject({ points: [{ viewCount: null }, { gain: null }] });
+    expect((await job.latest()).find(row => row.workId === 'hongguo:1')).toMatchObject({ gain: null, rising: false });
+  });
+
+  it('skips a renamed automatic topic without corrupting history and can retry that day', async () => {
+    const job = daily(); await job.initialize();
+    await job.run('2026-12-01');
+    clock += DAY;
+    const recorded = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      topics.set('hongguo:1', { ...check('101'), keyword: '剧第二季' });
+      await job.run('2026-12-02');
+      const rows = await database.query('SELECT work_id FROM douyin_topic_daily WHERE day=$1 ORDER BY work_id', ['2026-12-02']);
+      expect(rows.rows).toEqual([{ work_id: 'hongguo:2' }, { work_id: 'hongguo:3' }]);
+      expect(recorded).toHaveBeenCalledTimes(1);
+      topics.set('hongguo:1', check('101'));
+      views.set('101', 1600);
+      await job.run('2026-12-02');
+      expect(await job.curve('hongguo:1', 1)).toMatchObject({ points: [{ gain: 600 }] });
+    } finally { recorded.mockRestore(); }
+  });
+
   it('reads every known topic once a Beijing day from the start hour, hottest first, and skips dramas without a topic', async () => {
     const job = daily(); await job.initialize();
     clock = start - HOUR; // 05:30 Beijing

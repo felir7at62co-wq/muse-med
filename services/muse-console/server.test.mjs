@@ -2235,6 +2235,29 @@ test('a data station that does not answer turns the 数据榜 pages into one not
  }finally{await app.close();}
 });
 
+test('Douyin gains separate missing observations, missing comparisons, title filters and signed changes',async()=>{
+ const day='2026-12-29',path='/console/data?platform=douyin&list=douyin-gain&from='+day+'&to='+day;
+ const board={from:day,to:day,days:[],previous:null,items:[]};
+ const data={rankOptions:async()=>RANK_OPTIONS,douyinGain:async()=>board,douyinDays:async()=>({days:[
+  {day:'2026-12-27',views:109,gain:0,posts:null},{day:'2026-12-28',views:100,gain:-9,posts:null},{day,views:null,gain:null,posts:null}]})};
+ const app=await serve({data});
+ try{
+  const read=async suffix=>(await app.get('d',path+suffix)).text();
+  assert.ok((await read('')).includes('所选日期没有话题读数'));
+  board.days=[day];
+  assert.ok((await read('')).includes('没有可计算日增的连续两天同话题读数'));
+  const row={position:1,work:{id:'hongguo:1',title:'合成剧'},gain:-9,gainDays:1,views:100,rankChange:null};
+  board.items=[row];
+  const html=await read('&open=hongguo%3A1');
+  for(const text of ['2026-12-27 +0','2026-12-28 -9','12-28 日增 -9','缺 1 天','仅检索已收录数据'])assert.ok(html.includes(text),text);
+  assert.ok(!html.includes('+-9')&&!html.includes('新上榜'));
+  assert.ok((await read('&q=absent')).includes('榜内没有匹配的作品'));
+  board.items=Array.from({length:201},(_,i)=>({...row,work:{id:'hongguo:'+i,title:'item-'+i},position:i+1}));
+  const tail=await read('&q=item-200');
+  assert.ok(tail.includes('>item-200</a>')&&!tail.includes('只列日增最多的'));
+ }finally{await app.close();}
+});
+
 test('全部收录 pages every collected work with its first-collected day, and Douyin\'s two lists come from the topic readings',async()=>{
  const seen=[],work=(id,title,extra={})=>({id,sourceId:id.split(':')[1],platform:'hongguo',title,tags:['都市'],topics:[],metrics:[{key:'heat',label:'热度',value:2_000_000}],rank:null,rankChange:null,...extra});
  let latestReadingDay='2026-12-05';

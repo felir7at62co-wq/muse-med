@@ -884,10 +884,14 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    const board=await sources.data.douyinGain(viewer,{...range??{},category});
    if(!board)return {...page,empty:range?'这段时间没有抖音话题读数':'还没有抖音话题读数',latest:!!range};
    const daily=board.from===board.to;
-   const rows=board.items.slice(0,200).map(item=>({id:item.work.id,workId:item.work.id,category:workCategory(item.work)??category,rank:item.position,title:item.work.title??'（无标题）',topicName:item.topic?.name??null,
+   const selected=board.items.filter(item=>matches({title:item.work.title??'（无标题）'}));
+   const rows=selected.slice(0,200).map(item=>({id:item.work.id,workId:item.work.id,category:workCategory(item.work)??category,rank:item.position,title:item.work.title??'（无标题）',topicName:item.topic?.name??null,
     meta:[item.topic?.name?'#'+item.topic.name:null,meta(item.work)].filter(Boolean).join(' · '),script:scriptOf(item.work),gain:item.gain,gainDays:item.gainDays,views:item.views,
-    change:daily?item.rankChange??null:null,isNew:daily&&board.previous!==null&&item.rankChange===null})).filter(matches);
-   return {...page,shown:{from:board.from,to:board.to},daily,rows,detail:await douyinDetail(rows),notice:board.items.length>200?'只列日增最多的 200 部':null};
+    change:daily?item.rankChange??null:null,isNew:daily&&!!board.previous&&item.rankChange===null}));
+   const empty=rows.length?null:board.items.length?'榜内没有匹配的作品':!board.days?.length?'所选日期没有话题读数':
+    category?'所选大类没有可比较的作品':'没有可计算日增的连续两天同话题读数';
+   return {...page,shown:{from:board.from,to:board.to},daily,rows,empty,latest:!!range&&!board.items.length,detail:await douyinDetail(rows),
+    notice:selected.length>200?'只列日增最多的 200 部':null};
   }
   const view=await sources.data.period(viewer,{platform:platform.id,board:list.id,...range??{},category});
   if(!view)return {...page,empty:range?range.from===range.to?'当天未采集':'这段时间未采集':'这个榜单还没有采集记录',latest:!!range};

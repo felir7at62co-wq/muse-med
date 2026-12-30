@@ -58,6 +58,21 @@ describe('抖音全部收录 and 抖音日增榜', () => {
   });
   afterEach(async () => { await database.close(); });
 
+  it('does not mark every work new when the previous day has readings but no comparable rank', async () => {
+    await database.query("DELETE FROM douyin_topic_daily WHERE day='2026-12-03'");
+    const prior = await collection.gainBoard({ from: '2026-12-04', to: '2026-12-04' });
+    expect(prior).toMatchObject({ days: ['2026-12-04'], items: [] });
+    const current = await collection.gainBoard();
+    expect(current!.items).toHaveLength(3);
+    expect(current!.previous).toBeNull();
+    expect(current!.items.every(item => item.rankChange === null)).toBe(true);
+  });
+
+  it('excludes unsafe historic readings from daily gains without hiding other works', async () => {
+    await database.query("UPDATE douyin_topic_daily SET view_count='9007199254740993' WHERE work_id='hongguo:1' AND day='2026-12-04'");
+    expect((await collection.gainBoard())!.items.map(item => item.work.id)).toEqual(['hongguo:3', 'hongguo:2']);
+  });
+
   it('ranks dramas by summed daily gains, sharing positions, without filling a missing or switched day', async () => {
     const range = await collection.gainBoard({ from: '2026-12-02', to: '2026-12-04' });
     expect(range).toMatchObject({ from: '2026-12-02', to: '2026-12-04', days: ['2026-12-02', '2026-12-03', '2026-12-04'], previous: null, category: null });

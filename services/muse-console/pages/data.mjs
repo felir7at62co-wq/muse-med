@@ -151,15 +151,28 @@ ${runs.map(points=>points.length>1?`<polyline points="${points.join(' ')}" fill=
 }
 // 抖音逐日: each day's gain of the drama's Douyin topic as bars, with the latest total and the topic's name. A day without a
 // reading is a gap, never a zero.
+const gainText=value=>Number.isFinite(value)?(value<0?'-':'+')+big(Math.abs(value)):'—';
+const gainTone=value=>value>0?' up':value<0?' down':'';
 function douyinChart({topic,points}){
- const gains=points.map(point=>Number.isFinite(point.gain)?Math.max(0,point.gain):null),known=gains.filter(value=>value!==null);
  const last=[...points].reverse().find(point=>Number.isFinite(point.viewCount));
  const head=`<div class="dyh"><b>抖音</b>${topic?`<span class="note">#${escape(topic)}</span>`:''}<span class="sp"></span>${last?`<span>${big(last.viewCount)}</span>`:''}</div>`;
- if(!known.length)return `<div class="dy">${head}<p class="note">还没有逐日读数</p></div>`;
- const top=Math.max(...known)||1,w=300,h=56,bw=w/points.length;
- const bars=gains.map((gain,index)=>gain===null?'':`<rect x="${(index*bw+bw*.15).toFixed(1)}" y="${(h-gain/top*(h-2)).toFixed(1)}" width="${(bw*.7).toFixed(1)}" height="${(gain/top*(h-2)).toFixed(1)}" rx="1"><title>${escape(points[index].day)} +${number(gain)}</title></rect>`).join('');
- const lastGain=[...points].reverse().find(point=>Number.isFinite(point.gain));
- return `<div class="dy">${head}<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="近 ${points.length} 天抖音日增">${bars}</svg><div class="dyx"><span>${escape(points[0].day.slice(5))}</span>${lastGain?`<span class="up">最近一天 +${big(lastGain.gain)}</span>`:''}<span>${escape(points.at(-1).day.slice(5))}</span></div></div>`;
+ const known=points.filter(point=>Number.isFinite(point.gain));
+ if(!known.length)return `<div class="dy">${head}<p class="note">没有可比较的日增读数</p></div>`;
+ // Keep missing calendar days empty, show a zero on the baseline, and draw corrections below it.
+ const offset=point=>(Date.parse(point.day)-Date.parse(points[0].day))/86_400_000;
+ const span=offset(points.at(-1))+1,days=Number.isSafeInteger(span)&&span>=points.length&&span<=366?span:points.length;
+ const gains=known.map(p=>p.gain),top=Math.max(0,...gains),low=Math.min(0,...gains);
+ const w=300,h=56,bw=w/days,scale=(h-3)/(top-low||1),baseline=1+top*scale;
+ const bars=points.map((point,index)=>{
+  const value=point.gain;
+  if(!Number.isFinite(value))return '';
+  const x=(days===points.length?index:offset(point))*bw+bw*.15;
+  const height=Math.max(1,Math.abs(value)*scale),y=value>0?baseline-height:baseline;
+  return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(bw*.7).toFixed(1)}" height="${height.toFixed(1)}" rx="1"${value<0?' style="fill:var(--danger)"':''}><title>${escape(point.day)} ${value<0?'':'+'}${number(value)}</title></rect>`;
+ }).join('');
+ const recent=known.at(-1),label=recent===points.at(-1)?'最近一天':recent.day.slice(5)+' 日增';
+ const missing=days-known.length;
+ return `<div class="dy">${head}<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="近 ${days} 天抖音日增"><line x2="${w}" y1="${baseline}" y2="${baseline}" stroke="var(--line)"/>${bars}</svg><div class="dyx"><span>${escape(points[0].day.slice(5))}</span><span class="${gainTone(recent.gain).trim()}">${escape(label)} ${gainText(recent.gain)}</span>${missing?`<span>缺 ${number(missing)} 天</span>`:''}<span>${escape(points.at(-1).day.slice(5))}</span></div></div>`;
 }
 // Beijing month-day of an ISO time.
 const mmdd=iso=>{const ms=Date.parse(iso??'');return Number.isFinite(ms)?new Date(ms+8*3_600_000).toISOString().slice(5,10):'';};
@@ -281,7 +294,7 @@ function boardTable({rows,daily,open,detail,link,base,ours}){
 function gainTable({rows,daily,open,detail,link,ours}){
  const columns='44px minmax(200px,1.8fr) 116px 100px 100px 80px',minWidth=44+220+116+100+100+80+16*6+32;
  const head=header(columns,minWidth,[['名次',true],['作品'],['我们'],[daily?'日增':'日增合计',true],['话题播放',true],[daily?'变化':'有日增天数']]);
- const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="num ${row.rank<4?'rk1':'off'}">${number(row.rank)}</span><span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${oursCell(row,ours)}</span><span class="num up">+${big(row.gain)}</span><span class="num">${big(row.views)}</span><span>${daily?move(row):`<span class="note">${number(row.gainDays)} 天</span>`}</span>`,
+ const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="num ${row.rank<4?'rk1':'off'}">${number(row.rank)}</span><span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${oursCell(row,ours)}</span><span class="num${gainTone(row.gain)}">${gainText(row.gain)}</span><span class="num">${big(row.views)}</span><span>${daily?move(row):`<span class="note">${number(row.gainDays)} 天</span>`}</span>`,
   open===row.id&&detail?douyinFacts(row,detail):'')).join('');
  return head+(lines||noWorks('没有作品'));
 }
@@ -303,7 +316,7 @@ function readingDay(day,latest){
 function douyinTable({rows,open,detail,link,ours,latestReadingDay=null}){
  const columns='minmax(220px,1.8fr) 116px 100px 100px 96px',minWidth=220+116+100+100+96+16*5+32;
  const head=header(columns,minWidth,[['作品'],['我们'],['话题播放',true],['最新日增',true],['收录于']]);
- const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${row.script||row.matched||ours.reserve?.add||ours.reserve?.has(row)?oursCell(row,ours):'<span class="note">—</span>'}</span><span class="num rd"><span>${big(row.views)}</span>${readingDay(row.readingDay,latestReadingDay)}</span><span class="num${row.gain>0?' up':''}">${row.gain===null?'—':'+'+big(row.gain)}</span><span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`,
+ const lines=rows.map(row=>rowLine(row,columns,minWidth,`<span class="two"><b>${opener(row,open,link)}</b><span>${escape(row.meta)}${row.rising?' <span class="up">在涨</span>':''}</span></span><span>${row.script||row.matched||ours.reserve?.add||ours.reserve?.has(row)?oursCell(row,ours):'<span class="note">—</span>'}</span><span class="num rd"><span>${big(row.views)}</span>${readingDay(row.readingDay,latestReadingDay)}</span><span class="num${gainTone(row.gain)}">${gainText(row.gain)}</span><span class="tm" data-first-collected>${escape(firstDay(row.firstCollectedAt))}</span>`,
   open===row.id&&detail?douyinFacts(row,detail):'')).join('');
  return head+(lines||noWorks('没有作品'));
 }
@@ -321,6 +334,7 @@ export function dataBoardBody({base,admin,options,choice,today,shown,daily=true,
  const link=changes=>base+'/data'+query({...params,...changes});
  const categoryLabel=options.categories.find(item=>item.id===category)?.label;
  const notes=[];
+ if(kind==='douyin-gain'||kind==='douyin-collected')notes.push('<span class="note">仅检索已收录数据</span>');
  if(kind==='board'&&!daily)notes.push('<span class="tag">本站按每天的榜合算，非平台官方</span>');
  if(categoryLabel&&kind==='board')notes.push(`<span class="note">${escape(daily?`只显示${categoryLabel}，名次沿用${list.label}全部大类的官方名次`:`只显示${categoryLabel}，按每天的榜合算后重新排名`)}</span>`);
  if(categoryLabel&&kind==='douyin-gain')notes.push(`<span class="note">${escape(`只显示${categoryLabel}`)}</span>`);

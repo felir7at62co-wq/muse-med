@@ -26,7 +26,11 @@ interface SeenDayRow { id: string; day: string; posts: Record<string, number | n
 interface TopicRow { work_id: string; hashtag_id: string; day: string; view_count: string | number | null; }
 
 const iso = (value: Date | string): string => new Date(value).toISOString();
-const views = (value: string | number | null): number | null => value === null ? null : Number(value);
+// SQL bigint values can exceed JS integer precision. Treat those days as missing on both sides of a comparison.
+function views(value: string | number | null): number | null {
+  const n = value === null ? NaN : Number(value);
+  return Number.isSafeInteger(n) && n >= 0 ? n : null;
+}
 
 /** One drama of a recorded search page. */
 interface Sighting { id: string; title: string; mixes: DouyinSeenMix[]; posts: Record<string, number | null>; episodes: number | null; }
@@ -291,9 +295,10 @@ export class DouyinCollection {
     const items = board(from, to);
     const days = [...new Set(rows.filter(row => row.day >= from && row.day <= to).map(row => row.day))].sort();
     const previousDay = addDays(from, -1);
-    const previous = single && rows.some(row => row.day === previousDay) ? previousDay : null;
+    // A reading alone does not establish a previous ranking (the day before it may be missing).
+    const before = new Map((single ? board(previousDay, previousDay) : []).map(item => [item.work.id, item.position]));
+    const previous = before.size ? previousDay : null;
     if (previous) {
-      const before = new Map(board(previous, previous).map(item => [item.work.id, item.position]));
       for (const item of items) {
         const position = before.get(item.work.id);
         item.rankChange = position === undefined ? null : position - item.position;

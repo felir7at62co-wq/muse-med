@@ -82,7 +82,7 @@ export interface DouyinGainBoard {
   to: string;
   /** Days in the range with readings, oldest first. */
   days: string[];
-  /** Single day only: the previous day when it has readings; `rankChange` compares against it. */
+  /** Single day only: the previous day when it has a comparable ranking; `rankChange` compares against it. */
   previous: string | null;
   category: RankCategory | null;
   items: DouyinGainItem[];
