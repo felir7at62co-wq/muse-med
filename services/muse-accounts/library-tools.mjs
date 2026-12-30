@@ -44,7 +44,7 @@ const BOARDS=[
   }},
  {name:'data_station_shortdramas',tool:'shortdramas',title:'读短剧创作者中心作品榜',
   description:'读数据站已保存的短剧创作者中心平台榜快照，不发起同步。observedAt 是同步的时刻；not-synced 表示这张榜还没有快照（或那一天没有采集），stale 表示快照已过期。和红果网页榜、ADX 分开。'
-   +'每天留当天最后一次读数：period 是这份榜的北京日期，previousPeriod 是更早一天有读数的日期，previousRank 是那天的名次（null 表示那天不在榜上）。',
+   +'每天留当天最后一次读数：period 是这份榜的北京日期，previousPeriod 是更早一天有读数的日期。previousRank 是前次采集的名次。previousRankAmbiguous 为 true 表示无法比较。仅在有 previousPeriod、无歧义且 previousRank 为 null 时才算新上榜。',
   properties:{
    board:{type:'string',enum:['hongguo_hot','hongguo_rating','hongguo_upcoming','douyin_hot'],description:'哪张榜，默认 hongguo_hot'},
    offset:{type:'integer',minimum:0,maximum:99,description:'从第几条开始，默认 0'},
