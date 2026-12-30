@@ -194,6 +194,34 @@ describe('Douyin topic check', () => {
     expect(await checkDouyinTopic(exact, '剧', { ...options, hashtagId: '555', manual: true })).toMatchObject({ state: 'below', hashtagId: '555', manual: true });
   });
 
+  it('rejects a different season on detail or when refreshing a cached automatic match', async () => {
+    const reader = { read: async (path: string) => path === 'search/posts' ? { items: [post([['808', '剧名！']])] }
+      : { hashtag_id: '808', hashtag_name: '剧名第二季', view_count: 90_000_000 } };
+    for (const known of [{}, { hashtagId: '808' }]) {
+      expect(await checkDouyinTopic(reader, '剧名', { ...options, ...known })).toMatchObject({ state: 'error', viewCount: null, postCount: null });
+    }
+    expect(await checkDouyinTopic(reader, '剧名', { ...options, hashtagId: '808', manual: true })).toMatchObject({ state: 'pass', manual: true });
+  });
+
+  it('rejects another topic id even for manual links and keeps exact long string identifiers', async () => {
+    const reader = { read: async () => ({ hashtag_id: '9007199254740993', hashtag_name: '剧 名', view_count: 90_000_000 }) };
+    expect(await checkDouyinTopic(reader, '剧名', { ...options, hashtagId: '9007199254740992', manual: true })).toMatchObject({ state: 'error', viewCount: null });
+    expect(await checkDouyinTopic(reader, '剧名', { ...options, hashtagId: '9007199254740993' })).toMatchObject({ state: 'pass' });
+  });
+
+  it('keeps unsafe integer counts out of ranking decisions and preserves zero', async () => {
+    const known = { ...options, hashtagId: '808' };
+    const invalid = { read: async () => ({ stats: { view_count: '9007199254740993' } }) };
+    expect(await checkDouyinTopic(invalid, '剧名', known)).toMatchObject({ state: 'error', viewCount: null });
+    const valid = { read: async () => ({ view_count: '0', content_count: '9007199254740993' }) };
+    expect(await checkDouyinTopic(valid, '剧名', known)).toMatchObject({ state: 'below', viewCount: 0, postCount: null });
+  });
+
+  it('never auto-matches empty normalized titles', async () => {
+    const reader = { read: async (path: string) => path === 'search/posts' ? { items: [post([['808', '？？']])] } : { view_count: 90_000_000 } };
+    expect(await checkDouyinTopic(reader, '！', options)).toMatchObject({ state: 'not_found', hashtagId: null });
+  });
+
   it('reports not_found without an exact topic and error on DTK failures', async () => {
     const none = { read: async () => ({ items: [post([['111', '别的剧']])] }) };
     expect(await checkDouyinTopic(none, '无限白粥，朕可是忠臣啊', options)).toMatchObject({ state: 'not_found', hashtagId: null, viewCount: null });

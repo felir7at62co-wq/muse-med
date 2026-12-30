@@ -9,7 +9,7 @@ import type { PGlite } from '@electric-sql/pglite';
 import { z } from 'zod';
 import type { DouyinTopicCheck } from '../../shared/hits.ts';
 import { DouyinSearchError, waitForDouyinRead, type DtkReader } from '../douyin-search.ts';
-import { readHashtag } from './douyin-topic.ts';
+import { readHashtag, topicCount } from './douyin-topic.ts';
 
 const SETTINGS_KEY = 'douyin_topic_daily_v1';
 const DAY_MS = 86_400_000;
@@ -234,7 +234,8 @@ export class DouyinTopicDaily {
       if (index) await this.#sleep(this.options.intervalMs, signal);
       try {
         signal.throwIfAborted();
-        const reading = await readHashtag(this.reader, check.hashtagId);
+        const reading = await readHashtag(this.reader, check.hashtagId, check.manual ? undefined : check.keyword);
+        if (reading.viewCount === null) throw new DouyinSearchError('话题没有返回有效播放量', 502);
         signal.throwIfAborted();
         await this.database.query(`INSERT INTO douyin_topic_daily(work_id,day,hashtag_id,view_count,post_count,measured_at) VALUES($1,$2,$3,$4,$5,$6)
           ON CONFLICT(work_id,day) DO UPDATE SET hashtag_id=EXCLUDED.hashtag_id,view_count=EXCLUDED.view_count,post_count=EXCLUDED.post_count,measured_at=EXCLUDED.measured_at`,
@@ -271,8 +272,8 @@ export class DouyinTopicDaily {
     const history = new Map<string, { lastDay: string; growth: number | null }>();
     for (const [workId, [last, before]] of recent) {
       const days = before ? (Date.parse(`${last!.day}T00:00:00Z`) - Date.parse(`${before.day}T00:00:00Z`)) / DAY_MS : 0;
-      const growth = before && last!.view_count !== null && before.view_count !== null && days > 0
-        ? (Number(last!.view_count) - Number(before.view_count)) / days : null;
+      const current = topicCount(last!.view_count), prior = topicCount(before?.view_count);
+      const growth = current !== null && prior !== null && days > 0 ? (current - prior) / days : null;
       history.set(workId, { lastDay: last!.day, growth });
     }
     return history;
@@ -292,11 +293,11 @@ export class DouyinTopicDaily {
     const rows = (await this.database.query<{ day: string; view_count: string | number | null; post_count: string | number | null; measured_at: Date | string }>(
       'SELECT day,view_count,post_count,measured_at FROM douyin_topic_daily WHERE work_id=$1 AND day>=$2 AND hashtag_id=$3 ORDER BY day',
       [workId, previousDay(since), topic.hashtagId])).rows;
-    const byDay = new Map(rows.map(row => [row.day, row.view_count === null ? null : Number(row.view_count)]));
+    const byDay = new Map(rows.map(row => [row.day, topicCount(row.view_count)]));
     return { ...topic, points: rows.filter(row => row.day >= since).map(row => {
-      const views = row.view_count === null ? null : Number(row.view_count);
+      const views = byDay.get(row.day) ?? null;
       const previous = byDay.get(previousDay(row.day));
-      return { day: row.day, viewCount: views, postCount: row.post_count === null ? null : Number(row.post_count),
+      return { day: row.day, viewCount: views, postCount: topicCount(row.post_count),
         measuredAt: new Date(row.measured_at).toISOString(), gain: views !== null && previous !== undefined && previous !== null ? views - previous : null };
     }) };
   }
@@ -316,7 +317,7 @@ export class DouyinTopicDaily {
       if (topics.get(row.work_id)?.hashtagId === row.hashtag_id) grouped.set(row.work_id, [...grouped.get(row.work_id) ?? [], row]);
     }
     return [...grouped.entries()].map(([workId, list]) => {
-      const views = new Map(list.map(row => [row.day, row.view_count === null ? null : Number(row.view_count)]));
+      const views = new Map(list.map(row => [row.day, topicCount(row.view_count)]));
       const last = list.at(-1)!;
       const gainOf = (day: string): number | null => {
         const today = views.get(day), before = views.get(previousDay(day));

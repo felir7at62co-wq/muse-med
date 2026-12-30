@@ -2,6 +2,8 @@
 
 English | [中文](README.zh.md)
 
+Douyin automatic matches check the topic title and any returned identifier before a reading enters history. A manual alias still needs a consistent identifier. Counts outside the safe integer range remain unknown. Console searches cover saved observations. A day without comparable readings leaves a gap. An empty previous ranking gives no basis for a new-entry label.
+
 The data station (数据站) is Muse's work-data site at `/data/` on the Muse website. It collects the public rankings of Hongguo, Fanqie and Qimao into its own PGlite database, searches Douyin and saves Douyin videos to TOS, takes the 绿泡泡 rankings that a Mac collector pushes, keeps the scripts and original novels that members obtained, and runs the 储备看板, which selects hit dramas every day and tracks their transcription jobs. The client is React built by Vite; the server is Hono on Node, bundled by esbuild into one file.
 
 Hongguo catalog topics report collected-work coverage separately from same-board heat samples; desktop Muse reads the same data with its member account token. See [the API](docs/api.md#红果全部收录题材).
