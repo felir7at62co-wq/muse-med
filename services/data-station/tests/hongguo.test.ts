@@ -131,6 +131,23 @@ describe('Hongguo read-only ranking collector', () => {
     expect(result.coverage).toContain('2/5 页');
   });
 
+  it('rejects mixed board dates and pagination changes within one public ranking', async () => {
+    for (const second of [embedded({ page: 2, totalPages: 3 }).replace('11月13日已更新', '11月14日已更新'),
+      embedded({ page: 2, totalPages: 2 }), embedded({ page: 2, totalPages: 3 }).replace('"rank":21', '"rank":1')]) {
+      const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(htmlResponse(embedded({ totalPages: 3 })))
+        .mockResolvedValueOnce(htmlResponse(second));
+      await expect(collectHongguo({ boards: ['hot-drama'], maxPages: 2, requestIntervalMs: 0, fetch })).rejects.toThrow(/跨页/);
+      expect(fetch).toHaveBeenCalledTimes(2);
+    }
+  });
+
+  it('does not merge different dates across boards and keeps long work ids', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>().mockResolvedValueOnce(htmlResponse(embedded()))
+      .mockResolvedValueOnce(htmlResponse(embedded({ board: 'hot-ai-drama' }).replace('11月13日已更新', '11月14日已更新')));
+    const result = await collectHongguo({ boards: ['hot-drama', 'hot-ai-drama'], requestIntervalMs: 0, fetch });
+    expect(result.works.map(w => [w.sourceId, w.sourceUpdatedAt])).toEqual([[longId, '11月13日已更新'], [longId, '11月14日已更新']]);
+  });
+
   it('rejects a mixed batch when any page fails instead of publishing partial data', async () => {
     const fetchPage = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(htmlResponse(embedded({ totalPages: 2 })))

@@ -24,6 +24,40 @@ test('only Hongguo series page links carry a series ID', () => {
     'ftp://hongguoduanju.com/player/1', '爱会有天意', '']) assert.equal(seriesIdFromUrl(other), null);
 });
 
+// Different public series can differ by just one internal punctuation mark. No remote requests here.
+const original = {seriesId: '8000000000000000011', title: '合成短剧：标点测试', episodes: 48};
+const other = {seriesId: '8000000000000000022', title: '合成短剧，标点测试', episodes: 24};
+
+test('punctuation-only near matches never open a job or mask the requested work in the cache', async t => {
+  const s = await service(t, {dramas: [other]});
+  const answer = await s.jobs.start({account: ANA, title: original.title, episodes: [1]});
+  assert.equal(answer.code, 'title_not_exact');
+  assert.equal(answer.candidates[0].series_id, other.seriesId);
+  assert.deepEqual(s.jobs.list(ANA.id).items, []);
+  assert.equal(s.engine.calls.download.length, 0);
+  assert.equal(s.engine.calls.info.length, 0);
+});
+
+test('the exact title wins across punctuation variants, including a requested second page', async t => {
+  const s = await service(t, {dramas: [other, original], maxPages: 2, pageSize: 1});
+  const result = await s.jobs.start({account: ANA, title: '《合成短剧: 标点测试》', pages: 2, episodes: [1]});
+  assert.equal(result.series?.id, original.seriesId);
+  assert.equal(result.found.pages_read, 2);
+  const again = await s.jobs.start({account: ANA, title: original.title, pages: 2, episodes: [1]});
+  assert.equal(again.series?.id, original.seriesId);
+  assert.equal(s.engine.calls.search.length, 2);
+  const alternate = await s.jobs.start({account: ANA, title: other.title, episodes: [1]});
+  assert.equal(alternate.series?.id, other.seriesId);
+  assert.equal(s.engine.calls.search.length, 3);
+});
+
+test('one literal match wins on a shared search page and duplicate literal titles still need an ID', async t => {
+  const s = await service(t, {dramas: [other, original]});
+  assert.equal((await s.jobs.start({account: ANA, title: original.title, episodes: [1]})).series?.id, original.seriesId);
+  const duplicate = await service(t, {dramas: [original, {...original, seriesId: '777'}]});
+  assert.equal((await duplicate.jobs.start({account: ANA, title: original.title, episodes: [1]})).code, 'title_ambiguous');
+});
+
 test('a name with other dramas around it still downloads when exactly one drama has that name', async t => {
   const s = await service(t);
   const opened = await s.jobs.start({account: ANA, title: '爱会有天意', episodes: [1]});

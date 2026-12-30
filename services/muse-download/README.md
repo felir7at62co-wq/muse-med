@@ -9,6 +9,8 @@ English | [中文](README.zh.md)
 
 ## Summary
 
+Title matching and the search cache preserve internal punctuation. A comma and a colon can identify different works. Matching normalizes width, spaces and enclosing Chinese book-title brackets. If only near matches remain, check the series ID.
+
 Use the novel-only deployment to issue short-lived TXT links for selected Fanqie and Qimao chapters. The combined deployment serves shared Hongguo episodes and optional offline Fanqie books. The authenticated gateway supplies the account over a protected Unix socket. Novel jobs and files belong to that account.
 
 Both deployments refuse paid, VIP and restricted chapters. A platform refusal stops the work without switching sources, accounts or network routes.
