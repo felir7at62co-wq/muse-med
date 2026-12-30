@@ -13,6 +13,10 @@ import {searchRefusal} from './refusal.mjs';
 const ID = /^\d{1,30}$/u;
 const LINK_HOSTS = ['hongguoduanju.com', 'www.hongguoduanju.com'];
 
+// A comma and a colon can identify two different Hongguo dramas. Only normalize presentation differences.
+// Namespace the pages so an old, punctuation-blind cache entry cannot answer a new request.
+const titleKey = name => 'literal:' + name.normalize('NFKC').toLowerCase().replace(/\s/gu, '').replace(/^《(.+)》$/u, '$1');
+
 /**
  * The series ID a Hongguo website link carries: `/detail?series_id=<id>` or `/player/<id>` with an optional episode.
  * @param {string} text A link pasted by a person.
@@ -54,14 +58,14 @@ export function createTitles({store, engine, gate, cacheMs, missCacheMs, maxPage
     const page = store.title(key, number, cacheMs);
     if (!page || page.ageMs < missCacheMs) return page;
     for (let other = 1; other <= maxPages; other++) {
-      if (store.title(key, other, cacheMs)?.found.some(item => engine.folded(item.title) === key)) return page;
+      if (store.title(key, other, cacheMs)?.found.some(item => titleKey(item.title) === key)) return page;
     }
     return null;
   }
 
   /** One page of search results for a name, from the database when a kept page is still good. */
   async function readPage(name, number, signal, accountId) {
-    const key = engine.folded(name);
+    const key = titleKey(name);
     const kept = keptPage(key, number);
     if (kept) return {state: 'ok', found: kept.found, page: number, hasMore: kept.hasMore, cached: true};
     try { await gate.request(signal); } catch (error) {
@@ -105,18 +109,32 @@ export function createTitles({store, engine, gate, cacheMs, missCacheMs, maxPage
       const pages = request.pages === undefined ? 1 : request.pages;
       if (!Number.isSafeInteger(pages) || pages < 1 || pages > maxPages) return {error: {ok: false, code: 'invalid_request', reason: `pages 是 1 到 ${maxPages} 的整数。`}};
       const accountId = typeof request.account?.id === 'string' ? request.account.id : null;
-      const read = new Set();
+      const read = new Set(), near = new Map();
       // The plugin reads a later page only while no drama on the pages so far has exactly this name, up to `pages`.
       const appSearch = {
         pages,
         async find(name, _signal, {page = 1} = {}) {
           const answer = await readPage(name, page, signal, accountId);
-          if (answer.state === 'ok') read.add(page);
-          return answer;
+          if (answer.state !== 'ok') return answer;
+          read.add(page);
+          // Keep a punctuation-only match as a suggestion. Let the plugin continue to the next requested page.
+          const key = titleKey(name), folded = engine.folded(name);
+          const found = answer.found.filter(item => {
+            if (engine.folded(item.title) !== folded || titleKey(item.title) === key) return true;
+            near.set(item.seriesId, {series_id: item.seriesId, title: item.title, episodes: item.episodes});
+            return false;
+          });
+          return {...answer, found};
         },
       };
       const resolved = await engine.resolveTitle({title: request.title}, {appSearch}, signal);
       if (resolved.result) {
+        if (near.size && ['title_not_found', 'title_not_exact'].includes(resolved.result.code)) {
+          const other = (resolved.result.candidates ?? []).map(({seriesId, ...item}) => ({series_id: seriesId, ...item}));
+          return {error: {ok: false, code: 'title_not_exact', title: request.title, pages_read: read.size,
+            reason: '剧名标点不同，可能是另一部剧。请核对作品和集数后使用 series_id。',
+            candidates: [...near.values(), ...other].slice(0, 10)}};
+        }
         // The plugin words its answers for its own tool; this interface calls the same things `series_id`.
         const {candidates, message, ...rest} = resolved.result;
         return {error: {...rest, reason: interfaceWords(message),

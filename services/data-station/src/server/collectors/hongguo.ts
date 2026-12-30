@@ -138,6 +138,8 @@ export async function collectHongguo(options: HongguoOptions = {}): Promise<Coll
 
   for (const board of selected) {
     let totalPages = 1;
+    let boardDate: string | null = null;
+    const ranks = new Set<number>();
     for (let page = 1; page <= Math.min(totalPages, maxPages); page++) {
       const url = new URL(`/rank/${board}`, ORIGIN);
       if (page > 1) url.searchParams.set('page', String(page));
@@ -184,6 +186,18 @@ export async function collectHongguo(options: HongguoOptions = {}): Promise<Coll
         }
       }
       if (!parsed) throw new HongguoCollectionError(`${BOARD_LABELS[board]}第 ${page} 页数据未完成`);
+      // A refresh between two pages must not replace a good snapshot with a mixed ranking.
+      // Compare only an explicit calendar day, not a changing update caption or an unknown date.
+      const day = parsed.updateDate?.match(/(\d{1,2})月(\d{1,2})日/);
+      const period = day ? Number(day[1]) + '-' + Number(day[2]) : null;
+      if (page > 1 && (parsed.totalPages !== totalPages || (period && boardDate && period !== boardDate))) {
+        throw new HongguoCollectionError(`${BOARD_LABELS[board]}第 ${page} 页跨页榜期或总页数发生变化，保留上次成功数据`);
+      }
+      boardDate ??= period;
+      for (const { observation: { rank } } of parsed.items) {
+        if (ranks.has(rank)) throw new HongguoCollectionError(`${BOARD_LABELS[board]}第 ${page} 页榜单名次重复，跨页数据无法确认，保留上次成功数据`);
+        ranks.add(rank);
+      }
       totalPages = parsed.totalPages;
       fetchedPages++;
       works.push(...parsed.items.map(row => toWork(row, observedAt)));
