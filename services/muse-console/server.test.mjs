@@ -52,7 +52,7 @@ const answer={administrator:true,organization:{status:'ready',departments:[{id:'
  {id:'u4',name:'丁',username:'d',departmentPaths:[[{id:'d0',name:'制作部'},{id:'d2',name:'二组'}]]}]};
 const accounts={own:'u0',adm:'u1',lead:'u2',c:'u3',d:'u4'};
 
-async function serve({hideArchivedEntries=false,feishuSchedule=null,defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null,production=null}={}){
+async function serve({fanqieIP='off',hideArchivedEntries=false,feishuSchedule=null,defaultCategory=null,scriptsDepartments=null,connectors=null,computers=null,agentConnections=null,media=null,data=null,characters=null,videoProjects=null,delivery=null,images=null,videoModels=null,jobs=[],downloadRoot=null,download=null,jubian=false,ledger=createFakeLedger(),feedbackItems=null,market=null,knowledgeSources=null,knowledgeTtl=null,live=null,unitStates=async()=>null,signIn='feishu',audit=null,production=null}={}){
  const dir=mkdtempSync(join(tmpdir(),'muse-console-server-'));
  const path=join(dir,'export.sqlite'),db=openExport(path);
  const add=row=>db.prepare(`INSERT INTO requests(${COLUMNS.join(',')}) VALUES(${COLUMNS.map(()=>'?').join(',')})`).run(...COLUMNS.map(column=>row[column]??null));
@@ -90,10 +90,10 @@ async function serve({hideArchivedEntries=false,feishuSchedule=null,defaultCateg
  const records=openRecords(path),state=openState(join(dir,'state.sqlite'),{schemas:STATE_SCHEMAS});
  const org=createOrganizationStore({path:join(dir,'org.json')});org.update(answer,now);
  setLeadDepartment(state,{lead:'u2',department:'d1',assign:true,actor:'u0',now});
- const config={basePath:'/console',loginPath:'/account',signIn,hideArchivedEntries,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,defaultCategory,
+ const config={basePath:'/console',loginPath:'/account',signIn,fanqieIP,hideArchivedEntries,services:[],publicOrigin:PUBLIC,roles:{owner:'u0',admins:['u1']},scriptsDepartments,defaultCategory,
   stopListFile:join(dir,'blocked.json'),viewersFile:join(dir,'viewers.json'),cookieName:'__Host-muse',...(downloadRoot?{downloadRoot}:{}),
   ...(knowledgeSources?{knowledgeSources:parseKnowledgeSources({version:1,sources:knowledgeSources(dir)})}:{})};
- const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:value},gatewayAdmin:id==='u0',session:value}:{state:'anonymous',reason:value?'session_rejected':'no_cookie'};}};
+ const gateway={credit:ledger.credit,viewer:async cookie=>{const value=cookieValue(cookie,'__Host-muse');const id=accounts[value];return id?{state:'signed-in',account:{id,name:fanqieIP==='off'?value:answer.members.find(member=>member.id===id).username},gatewayAdmin:id==='u0',session:value}:{state:'anonymous',reason:value?'session_rejected':'no_cookie'};}};
  const secret=formSecret(state);
  const feedbackItem={id:'f'.repeat(32),ownerId:'u3',status:'new',category:'bug',title:'<坏了>',body:'x',createdAt:new Date(now).toISOString(),revision:1,username:'c',
   attachments:[{name:'diagnostic.log',type:'application/octet-stream',size:30,file:'0.bin'}],
@@ -4118,7 +4118,7 @@ test('创作者中心 picks a 采集日 from the station\'s history and shows ho
  const asked=[],at='2026-12-17T04:00:00.000Z';let kept=true;
  const row=(rank,previousRank)=>({id:String(rank),rank,title:'合成作品'+rank,genreType:1,metricType:'热度',metricValue:rank,changeType:2,changeAmount:'源站给的',
   directors:[],writers:[],actors:[],heatTrend:[],companies:[],description:null,...kept?{previousRank}:{}});
- const moves=[[1,3],[2,2],[3,1],[4,null]];
+ const moves=[[1,3],[2,2],[3,1],[4,null],[5,null]];
  const data=createDataSource({socketPath:'/synthetic',cookieName:'test',fetch:async url=>{throw Error('unexpected route '+new URL(url).pathname);}});
  Object.assign(data,{health:async()=>({ok:true}),
   shortdramasSnapshot:async(viewer,query)=>{
@@ -4126,17 +4126,19 @@ test('创作者中心 picks a 采集日 from the station\'s history and shows ho
    if(query.date==='2026-12-01')return {state:'not-synced',board:query.board,offset:query.offset,limit:query.limit};
    const first=query.date==='2026-12-15';
    return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,observedAt:at,cachedAt:at,fromCache:true,stale:false,
-    returned:4,requested:100,offset:0,...kept?{period:query.date??'2026-12-17',previousPeriod:first?null:'2026-12-16'}:{},items:moves.map(([rank,before])=>row(rank,first?null:before))};
+    returned:5,requested:100,offset:0,...kept?{period:query.date??'2026-12-17',previousPeriod:first?null:'2026-12-16'}:{},items:moves.map(([rank,before])=>({
+     ...row(rank,first?null:before),...kept&&!first&&rank===5?{previousRankAmbiguous:true}:{}}))};
   },
-  shortdramasPeriods:async(viewer,{board})=>({board,periods:['2026-12-17','2026-12-16','2026-12-15'].map(period=>({period,observedAt:at,returned:4}))})});
+  shortdramasPeriods:async(viewer,{board})=>({board,periods:['2026-12-17','2026-12-16','2026-12-15'].map(period=>({period,observedAt:at,returned:5}))})});
  const app=await serve({data,connectors:{list:async()=>[],calls:async()=>({rows:[]})}});
  const work=(page,rank,cell)=>assert.match(page,new RegExp(`合成作品${rank}</b>(?:(?!合成作品)[^])*?${cell}`));
  try{
   const newest=await (await app.get('d','/console/data?view=shortdramas')).text();
   assert.equal('date' in asked.at(-1),false,'the newest read is asked for without a date');
-  assert.match(newest,/<span class="note">采集日<\/span><select name="date" aria-label="采集日"><option value="" selected>12-17<\/option><option value="2026-12-16">12-16<\/option><option value="2026-12-15">12-15<\/option><\/select>/);
+  assert.match(newest,/<span class="note">采集日<\/span><select name="date" aria-label="采集日"><option value="2026-12-17" selected>12-17<\/option><option value="2026-12-16">12-16<\/option><option value="2026-12-15">12-15<\/option><\/select>/);
   assert.match(newest,/<span>变化 <small class="note">比 12-16<\/small><\/span>/);
   work(newest,1,'<span class="up">↑ 2</span>');work(newest,2,'<span class="note">—</span>');work(newest,3,'<span class="down">↓ 2</span>');work(newest,4,'<span class="fresh">新上榜</span>');
+  work(newest,5,'<span class="note">无法比较</span>');
   assert.doesNotMatch(newest,/源站给的/,'变化 is our own count, not the source\'s');
   const first=await (await app.get('d','/console/data?view=shortdramas&date=2026-12-15')).text();
   assert.equal(asked.at(-1).date,'2026-12-15');
@@ -4149,6 +4151,301 @@ test('创作者中心 picks a 采集日 from the station\'s history and shows ho
   kept=false;delete data.shortdramasPeriods;
   const old=await (await app.get('d','/console/data?view=shortdramas')).text();
   assert.doesNotMatch(old,/采集日/);work(old,1,'<span>源站给的</span>');
+ }finally{await app.close();}
+});
+
+test('creator entry is reachable from the selection landing page with or without an archive',async()=>{
+ const {rankingBody}=await import('./pages/fanqie-ranking.mjs');
+ const data={shortdramasSnapshot:async()=>({state:'not-synced'})};
+ const app=await serve({data,fanqieIP:'read'});
+ try{
+  for(const who of ['d','adm']){
+   const res=await app.get(who,'/console/data');
+   assert.equal(res.status,200);
+   const home=await res.text();
+   assert.ok(home.includes('其他数据页'));
+   const boards=[...home.matchAll(/href="(\/console\/data\?view=[a-z]+(?:&amp;board=hongguo_hot)?)">([^<]+)<\/a>/g)].map(([,href,label])=>({href:href.replaceAll('&amp;','&'),label}));
+   const entry=boards.find(item=>item.label==='创作者中心');
+   assert.equal(entry?.href,'/console/data?view=shortdramas&board=hongguo_hot');
+   const ranking=rankingBody({base:'/console',style:'test',csrf:'test',boards});
+   assert.ok(ranking.includes('href="'+entry.href.replaceAll('&','&amp;')+'">创作者中心</a>'));
+   assert.equal(ranking.includes('aria-label="数据榜设置"'),who==='adm');
+   const opened=await (await app.get(who,entry.href)).text();
+   assert.ok(opened.includes('该榜尚未同步'));
+   assert.ok(opened.includes('href="/console/data?view=board">榜单</a>'));
+  }
+ }finally{await app.close();}
+});
+
+// Exercise the actual HTTP routes and controls, with no outside reads.
+test('creator routes keep four boards, role, date and page on navigation, refresh and a missing view',async()=>{
+ const reads=[],url='/console/data?view=shortdramas';
+ const data={health:async()=>({ok:true}),rankOptions:async()=>{throw new SourceError('unavailable');},
+  shortdramasSnapshot:async(_viewer,q)=>{
+   reads.push(q);
+   return {state:'ok',period:q.date??'2026-12-29',returned:60,observedAt:'2026-12-29T01:00:00Z',items:[],stale:true};
+  },shortdramasPeriods:async()=>({periods:[{period:'2026-12-29'},{period:'2026-12-28'}]})};
+ const app=await serve({data});
+ try{
+  for(const who of ['d','adm']){
+   const first=await (await app.get(who,url)).text();
+   const nav=first.match(/href="([^"]+)" aria-current="page">创作者中心<\/a>/)?.[1];
+   assert.equal(nav,url+'&amp;board=hongguo_hot');
+   assert.equal(first.includes('>设置</a>'),who==='adm');
+   const menu=await (await app.get(who,nav.replaceAll('&amp;','&'))).text();
+   for(const [board,label] of [['hongguo_hot','红果热榜'],['hongguo_rating','红果评分榜'],['hongguo_upcoming','红果待播榜'],['douyin_hot','抖音热榜']]){
+    const href=menu.match(new RegExp('href="([^"]+)"[^>]*>'+label+'</a>'))?.[1].replaceAll('&amp;','&');
+    assert.equal(href,url+'&board='+board);
+    const body=await (await app.get(who,href)).text();
+    assert.equal(reads.at(-1).board,board);
+    assert.ok(body.includes('aria-current="page">'+label+'</a>'));
+    assert.ok(body.includes('快照已过期'));
+    assert.ok(body.includes('name="view" value="shortdramas"'));
+    const dated=href+'&date=2026-12-28&page=2';
+    for(let n=0;n<2;n++){
+     const page=await (await app.get(who,dated)).text();
+     assert.deepEqual(reads.at(-1),{board,date:'2026-12-28',offset:25,limit:25});
+     assert.deepEqual(Object.fromEntries(creatorNav(page,'下一页').searchParams),{view:'shortdramas',board,date:'2026-12-28',page:'3',snapshotAt:String(Date.parse('2026-12-29T01:00:00Z'))});
+    }
+   }
+  }
+  const recovered=await app.get('d','/console/data?board=douyin_hot&date=2026-12-28&page=2');
+  assert.equal(recovered.status,200);
+  assert.deepEqual(reads.at(-1),{board:'douyin_hot',date:'2026-12-28',offset:25,limit:25});
+  assert.ok((await recovered.text()).includes('aria-current="page">抖音热榜</a>'));
+  for(const path of ['/console/data','/console/data?platform=hongguo&board=douyin_hot','/console/data?view=board&board=douyin_hot']){
+   assert.equal((await app.get('d',path)).status,503,'unrelated requests use the public catalogue fixture');
+  }
+  assert.equal((await app.get('d',url+'&board=other')).status,400);
+ }finally{await app.close();}
+});
+
+test('creator default links, date form and last-page redirect keep the board if view is lost',async()=>{
+ const reads=[];
+ const data={shortdramasSnapshot:async(_viewer,q)=>{
+   reads.push(q);
+   return {state:'ok',period:q.date??'2026-12-29',returned:30,observedAt:'2026-12-29T01:00:00Z',items:[],stale:false};
+  },shortdramasPeriods:async()=>({periods:[{period:'2026-12-29'},{period:'2026-12-28'}]})};
+ const app=await serve({data});
+ try{
+  for(const who of ['d','adm']){
+   const path='/console/data?view=shortdramas&date=2026-12-28';
+   const html=await (await app.get(who,path)).text();
+   assert.ok(html.includes('name="board" value="hongguo_hot"'),'explicit hot on date form');
+   const link=html.match(/href="([^"]*page=2[^"]*)"/)?.[1]?.replaceAll('&amp;','&');
+   assert.ok(link?.includes('board=hongguo_hot'),'explicit hot on next page');
+   const afterLoss=link.replace('view=shortdramas&','');
+   assert.equal((await app.get(who,afterLoss)).status,200);
+   assert.deepEqual(reads.at(-1),{board:'hongguo_hot',date:'2026-12-28',offset:25,limit:25});
+   const redirect=await app.get(who,path+'&page=4');
+   assert.equal(redirect.status,303);
+   const fixed=new URL(redirect.headers.get('location'),'http://127.0.0.1');
+   assert.equal(fixed.pathname+fixed.hash,'/console/data#list');
+   assert.deepEqual(Object.fromEntries(fixed.searchParams),{view:'shortdramas',board:'hongguo_hot',date:'2026-12-28',page:'2',snapshotAt:String(Date.parse('2026-12-29T01:00:00Z'))});
+  }
+ }finally{await app.close();}
+});
+
+test('creator 30-row chart uses 25 + 5, shows its official metric and never invents a work ID',async()=>{
+ const seen=[];
+ const data={shortdramasSnapshot:async(_viewer,q)=>{
+   seen.push(q);
+   const items=Array.from({length:Math.min(25,Math.max(0,30-q.offset))},(_,i)=>({
+    id:null,rank:q.offset+i+1,title:'模拟短剧'+(q.offset+i+1),metricValue:20-i,metricType:'热度',
+    companies:[],description:'简述<样本>',previousRank:null}));
+   return {state:'ok',period:'2026-12-29',returned:30,observedAt:'2026-12-29T01:00:00Z',items,stale:false};
+  }};
+ const app=await serve({data});
+ try{
+  for(const who of ['d','adm']){
+   for(const page of [1,2]){
+    const path='/console/data?view=shortdramas&board=douyin_hot&page='+page;
+    const html=await (await app.get(who,path)).text();
+    assert.equal((html.match(/<b>模拟短剧/g)||[]).length,page===1?25:5);
+    assert.deepEqual(seen.at(-1),{board:'douyin_hot',offset:(page-1)*25,limit:25});
+    for(const text of ['抖音热播榜','短剧热度','共 30 条','采集日 2026-12-29','作品编号未提供','简述&lt;样本&gt;'])assert.ok(html.includes(text),text);
+    assert.doesNotMatch(html,/简述<样本>|page=3|data-ranking-detail|作品编号 0|同步一次/);
+   }
+  }
+  assert.equal(seen.length,4);
+ }finally{await app.close();}
+});
+
+test('creator cached work details retain exact long identifiers, escape text and label the source measure',async()=>{
+ const data={shortdramasSnapshot:async(_viewer,q)=>({state:'ok',board:q.board,returned:1,observedAt:'2026-12-29T01:00:00Z',
+  items:[{id:'7720000000000000071',rank:1,title:'合成剧',metricValue:42,metricType:null,description:'简介<一>',companies:['剧场&甲']}]})};
+ const app=await serve({data});
+ try{
+  for(const [key,official,metric] of [['hongguo_hot','红果热播榜','短剧热度'],['hongguo_rating','红果好评榜','短剧评分'],['hongguo_upcoming','红果预约榜','短剧期待值']]){
+   const html=await (await app.get('d','/console/data?view=shortdramas&board='+key)).text();
+   for(const text of [official,metric,'共 1 条','作品编号 7720000000000000071','简介&lt;一&gt;','剧场&amp;甲'])assert.ok(html.includes(text),text);
+   assert.doesNotMatch(html,/采集日 2026|简介<一>|榜期 2026|预约人数/);
+  }
+ }finally{await app.close();}
+});
+
+// Decode generated links like a browser. Parameter order and HTML escaping are not the contract.
+function creatorNav(html,label){
+ const match=[...html.matchAll(/<a [^>]*href="([^"]+)"[^>]*>([^<]*)<\/a>/g)].find(([,_,text])=>text===label);
+ assert.ok(match,'missing '+label);
+ return new URL(match[1].replaceAll('&amp;','&'),'http://127.0.0.1');
+}
+
+test('creator paging pins the actual read, detects a same-day replacement and restarts only on user action',async()=>{
+ const day='2026-12-29',next='2026-12-30',reads=[];
+ let latest=day,revision=0;
+ const data={shortdramasSnapshot:async(_,query)=>{
+  reads.push(query);
+  const period=query.date??latest,observedAt=period+'T01:00:00.00'+revision+'Z';
+  return {state:'ok',period,observedAt,returned:30,items:[{rank:query.offset+1,title:'版本'+revision+'-'+period,metricValue:5}]};
+ }};
+ for(const fanqieIP of ['off','on','read']){
+  const app=await serve({data,fanqieIP});
+  try{
+   for(const who of ['adm','d'])for(const board of ['hongguo_hot','hongguo_rating','hongguo_upcoming','douyin_hot']){
+    revision=0;latest=day;reads.length=0;
+    const path='/console/data?view=shortdramas&board='+board;
+    const first=await (await app.get(who,path)).text(),link=creatorNav(first,'下一页');
+    assert.equal(link.searchParams.get('date'),day);
+    assert.equal(link.searchParams.get('board'),board);
+    assert.equal(link.searchParams.get('snapshotAt'),String(Date.parse(day+'T01:00:00Z')));
+    latest=next;
+    const second=await (await app.get(who,link.pathname+link.search)).text();
+    assert.ok(second.includes('版本0-'+day));
+    assert.equal(creatorNav(second,'上一页').searchParams.get('date'),day);
+    assert.deepEqual(reads.at(-1),{board,offset:25,limit:25,date:day});
+    revision=1;
+    const replaced=await (await app.get(who,link.pathname+link.search)).text();
+    assert.ok(replaced.includes('这份榜单已更新'));
+    assert.doesNotMatch(replaced,/版本1-|红果 · 全部收录|下一页/);
+    assert.equal(reads.length,3);
+    const reset=creatorNav(replaced,'重新查看当天榜单'),current=creatorNav(replaced,'查看最新');
+    assert.equal(reset.searchParams.get('date'),day);
+    assert.ok(!reset.searchParams.has('snapshotAt')&&!reset.searchParams.has('page'));
+    assert.deepEqual(Object.fromEntries(current.searchParams),{view:'shortdramas',board});
+    const refreshed=await (await app.get(who,current.pathname+current.search)).text();
+    assert.ok(refreshed.includes('版本1-'+next));
+    assert.equal(reads.length,4);
+   }
+  }finally{await app.close();}
+ }
+});
+
+test('creator out-of-range redirect carries the actual date and read time, legacy paging needs neither',async()=>{
+ let legacy=false;
+ const data={shortdramasSnapshot:async(_,q)=>({state:'ok',...legacy?{}:{period:q.date??'2026-12-29'},
+  observedAt:'2026-12-29T01:00:00Z',returned:30,items:[]})};
+ const app=await serve({data});
+ try{
+  for(const who of ['d','adm'])for(legacy of [false,true]){
+   const path='/console/data?view=shortdramas&board=douyin_hot';
+   const r=await app.get(who,path+'&page=4');
+   assert.equal(r.status,303);
+   const target=new URL(r.headers.get('location'),'http://127.0.0.1');
+   const expected={view:'shortdramas',board:'douyin_hot',page:'2',...legacy?{}:{date:'2026-12-29',snapshotAt:String(Date.parse('2026-12-29T01:00:00Z'))}};
+   assert.deepEqual(Object.fromEntries(target.searchParams),expected);
+   const html=await (await app.get(who,path)).text();
+   assert.deepEqual(Object.fromEntries(creatorNav(html,'下一页').searchParams),expected);
+   assert.ok(!creatorNav(html,'红果热榜').searchParams.has('snapshotAt'));
+  }
+ }finally{await app.close();}
+});
+
+test('creator embedded recovery accepts only unambiguous board, paging and presentation fields',async()=>{
+ const reads=[],catalog=[];
+ const data={health:async()=>({ok:true}),rankOptions:async()=>RANK_OPTIONS,
+  collected:async(_,q)=>{catalog.push(q.platform);return {items:[],page:q.page,total:100,limit:50};},
+  shortdramasSnapshot:async(_,q)=>{reads.push(q);return {state:'ok',returned:30,items:[],period:q.date??'2026-12-29',observedAt:'2026-12-29T01:00:00Z'};}};
+ const app=await serve({data,fanqieIP:'read'});
+ try{
+  for(const who of ['d','adm']){
+   const get=async q=>{reads.length=0;catalog.length=0;return app.get(who,'/console/data?'+q);};
+   const b='board=douyin_hot';
+   for(const embed of ['card','off']){
+    const first=await get(b+'&embed='+embed);
+    assert.equal(first.status,200);
+    assert.equal(reads.length,1);
+    const next=creatorNav(await first.text(),'下一页');
+    next.searchParams.delete('view');next.searchParams.set('embed',embed);
+    const second=await get(next.searchParams.toString());
+    assert.equal(second.status,200);
+    assert.deepEqual(reads,[{board:'douyin_hot',offset:25,limit:25,date:'2026-12-29'}]);
+    assert.equal(catalog.length,0);
+    const fixed=await get('embed='+embed+'&page=2&date=2026-12-28&'+b);
+    assert.equal(fixed.status,200);
+    assert.deepEqual(reads,[{board:'douyin_hot',offset:25,limit:25,date:'2026-12-28'}]);
+   }
+   for(const extra of ['embed=other','embed=','embed=card&embed=card','embed=off&embed=card','page=1&page=2',
+    'date=2026-12-28&date=2026-12-29','board=douyin_hot','board=hongguo_hot','date=2026-02-29','date=no',
+    'page=0','page=2.5','page=-1','page=two','snapshotAt=1','date=2026-12-29&snapshotAt=invalid',
+    'platform=hongguo','view=board&embed=card','list=all','q=test','unknown=true']){
+    await get(b+'&'+extra);
+    assert.equal(reads.length,0,extra);
+   }
+   for(const q of ['page=2&date=2026-12-29&embed=off','embed=card&board=unknown','view=board&board=hongguo_hot&embed=off']){
+    const publicPage=await get(q);
+    assert.equal(reads.length,0,q);assert.deepEqual(catalog,['hongguo']);assert.equal(publicPage.status,200);
+   }
+   const explicit=await get('view=shortdramas&board=hongguo_hot&embed=card');
+   assert.equal(explicit.status,200);assert.equal(reads[0].board,'hongguo_hot');
+  }
+  const denied=await app.get('d','/console/data?view=settings&board=douyin_hot&embed=card');
+  assert.equal(denied.status,403);
+ }finally{await app.close();}
+});
+
+test('creator read errors preserve source and tabs without a second read or public fallback',async()=>{
+ let reason,periods=0;
+ const data={shortdramasSnapshot:async()=>{throw new SourceError(reason);},shortdramasPeriods:async()=>{periods++;return {periods:[]};}};
+ const app=await serve({data});
+ try{
+  for(const [code,status,text] of [['timeout',503,'数据站暂不可用'],['forbidden',403,'没有查看这张榜的权限'],['signin',401,'请重新登录 Muse'],
+    ['rate_limited',429,'读取过于频繁'],['bad_response',502,'数据站返回异常'],['incompatible',200,'数据站版本不兼容']]){
+   reason=code;
+   const res=await app.get('d','/console/data?view=shortdramas&board=hongguo_rating');
+   assert.equal(res.status,status,code);
+   const body=await res.text();
+   for(const s of [text,'红果热榜','红果待播榜','抖音热榜','aria-current="page">红果评分榜</a>'])assert.ok(body.includes(s),s);
+   assert.ok(!/全部收录|尚未同步|>设置<\/a>/.test(body));
+  }
+  assert.equal(periods,0);
+ }finally{await app.close();}
+});
+
+test('creator settings survive a partial outage without offering an invented interval or collection action',async()=>{
+ let cause='settings',calls=0;
+ const fail=()=>{throw new SourceError('timeout');};
+ const data={settings:async()=>cause==='settings'?fail():{intervalHours:6},collectors:async()=>cause==='collectors'?fail():[],
+  douyinAccounts:async()=>null,lvpaopao:async()=>null,shortdramasStatus:async()=>{calls++;return {manageable:false,saved:false};}};
+ const app=await serve({data});
+ try{
+  const path='/console/data?view=settings';
+  assert.equal((await app.get('d',path)).status,403);
+  assert.equal(calls,0);
+  for(cause of ['settings','collectors']){
+   const res=await app.get('adm',path);
+   assert.equal(res.status,200);
+   const html=await res.text();
+   assert.ok(html.includes('id="shortdramas"'));
+   assert.ok(html.includes(cause==='settings'?'采集间隔暂不可用':'采集记录暂不可用'));
+   assert.equal(html.includes('name="hours"'),cause!=='settings');
+   assert.ok(!html.includes('action="/console/data/collect"'));
+  }
+ }finally{await app.close();}
+});
+
+test('creator admin status distinguishes old station, access and rate limits',async()=>{
+ let reason;
+ const data={settings:async()=>({intervalHours:6}),collectors:async()=>[],douyinAccounts:async()=>null,lvpaopao:async()=>null,
+  shortdramasStatus:async()=>{if(!reason)return null;throw new SourceError(reason);}};
+ const app=await serve({data});
+ try{
+  for(const [code,text] of [[null,'数据站版本不兼容'],['forbidden','没有管理权限'],['rate_limited','读取过于频繁'],['signin','请重新登录 Muse']]){
+   reason=code;
+   const html=await (await app.get('own','/console/data?view=settings')).text();
+   assert.ok(html.includes('id="shortdramas"')&&html.includes(text),text);
+   assert.ok(!html.includes('action="/console/data/shortdramas'));
+  }
  }finally{await app.close();}
 });
 

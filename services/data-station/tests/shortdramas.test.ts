@@ -530,12 +530,61 @@ describe('history by Beijing day', () => {
   beforeEach(async () => { s = await station(); await s.save(); });
   afterEach(async () => { await s.close(); });
   const DAY = 24 * 3_600_000;
-  type Page = { period: string; previousPeriod: string | null; observedAt: string; returned: number; items: { rank: number; title: string; id: string | null; previousRank: number | null }[] };
+  type Page = { period: string; previousPeriod: string | null; observedAt: string; returned: number; items: { rank: number; title: string; id: string | null; previousRank: number | null; previousRankAmbiguous?: true }[] };
   const page = async (query: string) => {
     const response = await s.call(`/api/shortdramas/snapshot?${query}`, { user: 'member' });
     expect(response.status, await response.clone().text()).toBe(200);
     return await response.json() as Page;
   };
+
+  it('resolves creator identities across both full days before slicing a member snapshot', async () => {
+    const prior = board(30).data.list;
+    const put = (rows: typeof prior, rank: number, title: string, id: unknown = 0) => {
+      rows[rank - 1] = { ...rows[rank - 1], title, book_id: id };
+    };
+    put(prior, 1, '两天重名');
+    put(prior, 26, '两天重名', '0');
+    put(prior, 5, '当天重名');
+    put(prior, 6, '前期重名');
+    put(prior, 27, '前期重名');
+    put(prior, 3, '编号互换', '8800000000000000003');
+    put(prior, 4, '编号互换', '8800000000000000004');
+    put(prior, 7, '后来有编号');
+    put(prior, 8, '后来无编号', '88');
+    put(prior, 9, '编号冲突', '89');
+    put(prior, 10, '原名', '90');
+    put(prior, 12, '混合重名', '92');
+    put(prior, 13, '无编号唯一');
+    s.control.respond = () => new Response(JSON.stringify(ranked(prior)));
+    expect((await s.sync('douyin_hot')).status).toBe(200);
+    s.advance(DAY);
+    const current = structuredClone(prior);
+    put(current, 30, '当天重名');
+    put(current, 27, '新上榜');
+    put(current, 3, '编号互换', '8800000000000000004');
+    put(current, 4, '编号互换', '8800000000000000003');
+    put(current, 7, '后来有编号', '87');
+    put(current, 8, '后来无编号');
+    put(current, 9, '编号冲突', '99');
+    put(current, 10, '原名');
+    put(current, 11, '改名', '90');
+    put(current, 28, '混合重名');
+    s.control.respond = () => new Response(JSON.stringify(ranked(current)));
+    expect((await s.sync('douyin_hot')).status).toBe(200);
+    const head = await page('board=douyin_hot&limit=25');
+    const tail = await page('board=douyin_hot&limit=25&offset=25&date=' + head.period);
+    const all = [...head.items, ...tail.items];
+    expect([head.items.length, tail.items.length, tail.returned]).toEqual([25, 5, 30]);
+    expect(all.filter(item => item.previousRankAmbiguous).map(item => item.rank)).toEqual([1, 5, 6, 9, 10, 26, 28, 30]);
+    expect(all.filter(item => item.previousRankAmbiguous).every(item => item.previousRank === null)).toBe(true);
+    expect([3, 4, 7, 8, 11, 12, 13, 27].map(rank => all[rank - 1]!.previousRank)).toEqual([4, 3, 7, 8, 10, 12, 13, null]);
+    expect(tail.items[0]).toMatchObject({ title: '两天重名', rank: 26, description: '测试简介', metricValue: 40 });
+    const single = await page('board=douyin_hot&offset=29&limit=1');
+    expect(single.items[0]).toEqual(tail.items[4]);
+    const firstDay = await page('board=douyin_hot&date=' + head.previousPeriod);
+    expect(firstDay.items.every(item => item.previousRank === null && !item.previousRankAmbiguous)).toBe(true);
+    expect(s.calls).toHaveLength(2);
+  });
 
   it('keeps the last reading of each day and gives every work its rank on the previous stored day', async () => {
     const first = board().data.list;

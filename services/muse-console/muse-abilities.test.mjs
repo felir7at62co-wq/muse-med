@@ -1324,7 +1324,7 @@ test('shortdramas ability reads only the chosen stored snapshot and preserves ex
    if(mode==='none')return {state:'not-synced',...query};
    if(mode==='old')throw new SourceError('incompatible',404);
    return {state:'ok',source:'短剧创作者中心',sourceUrl:'https://www.shortdramas.com/',board:query.board,period:query.date??'2026-12-13',previousPeriod:'2026-12-11',
-    observedAt:at,cachedAt:at,fromCache:true,stale:true,returned:2,requested:100,offset:query.offset,items:[row(1,'考题剧'),row(2,'其他合成剧')]};
+    observedAt:at,cachedAt:at,fromCache:true,stale:true,returned:2,requested:100,offset:query.offset,items:[row(1,'考题剧'),{...row(2,'其他合成剧'),...mode==='ambiguous'?{previousRank:null,previousRankAmbiguous:true}:{}}]};
   }};
   const owner={...fixture.contextOfViewer('u0'),sources:{data}};
   addExam(owner,{category:'exam',hide:'script',names:'考题剧',works:''});
@@ -1341,6 +1341,9 @@ test('shortdramas ability reads only the chosen stored snapshot and preserves ex
   await ability.run(member,{board:'douyin_hot',offset:25,limit:25});
   assert.deepEqual(calls.at(-1).query,{board:'douyin_hot',offset:25,limit:25});
   const before=calls.length;await assert.rejects(()=>ability.run(member,{limit:26}),error=>error.code==='invalid');assert.equal(calls.length,before);
+  mode='ambiguous';
+  const [ambiguous]=(await ability.run(member,{})).items;
+  assert.deepEqual([ambiguous.rank,ambiguous.previousRank,ambiguous.previousRankAmbiguous],[2,null,true]);
   mode='none';assert.equal((await ability.run(member,{})).state,'not-synced');
   mode='old';await assert.rejects(()=>ability.run(member,{}),error=>error.code==='unavailable'&&error.reason==='数据站版本不兼容');
  }finally{fixture.close();}

@@ -50,10 +50,13 @@ test('a stored day carries its period and each work its previous rank, and a req
  assert.equal(latest.period,'2026-12-13');assert.equal(latest.previousPeriod,'2026-12-12');assert.equal(latest.items[0].previousRank,3);
  assert.equal(urls[0].searchParams.has('date'),false);
  assert.equal((await data.shortdramasSnapshot(viewer,{date:'2026-12-13'})).period,'2026-12-13');assert.equal(urls[1].searchParams.get('date'),'2026-12-13');
+ payload.items=[{...row(),previousRank:null,previousRankAmbiguous:true}];
+ assert.equal((await data.shortdramasSnapshot(viewer,{})).items[0].previousRankAmbiguous,true);
  for(const other of [snapshot(),snapshot({period:'2026-12-12',previousPeriod:null})]){
   payload=other;await assert.rejects(data.shortdramasSnapshot(viewer,{date:'2026-12-13'}),{code:'incompatible'});
  }
- for(const invalid of [snapshot({period:'20261213',previousPeriod:null}),snapshot({period:'2026-12-13',previousPeriod:'2026-12-14'}),snapshot({period:'2026-12-13'}),
+ for(const invalid of [snapshot({period:'2026-12-13',previousPeriod:'2026-12-12',items:[{...row(),previousRank:3,previousRankAmbiguous:true}]}),
+  snapshot({period:'20261213',previousPeriod:null}),snapshot({period:'2026-12-13',previousPeriod:'2026-12-14'}),snapshot({period:'2026-12-13'}),
   snapshot({period:'2026-12-13',previousPeriod:null,items:[{...row(),previousRank:0}]})]){
   payload=invalid;await assert.rejects(data.shortdramasSnapshot(viewer,{}),{code:'incompatible'});
  }

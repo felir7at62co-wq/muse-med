@@ -227,7 +227,8 @@ function shortdramasSnapshotAnswer(body,board,offset,limit,date){
   &&Array.isArray(value.heatTrend)&&value.heatTrend.every(point=>record(point)&&typeof point.date==='string'&&/^\d{8}$/.test(point.date)
    &&typeof point.value==='number'&&Number.isFinite(point.value))
   &&Array.isArray(value.companies)&&value.companies.every(item=>typeof item==='string')&&text(value.description)
-  &&(value.previousRank===undefined||value.previousRank===null||Number.isSafeInteger(value.previousRank)&&value.previousRank>0);
+  &&(value.previousRank===undefined||value.previousRank===null||Number.isSafeInteger(value.previousRank)&&value.previousRank>0)
+  &&(value.previousRankAmbiguous===undefined||value.previousRankAmbiguous===true&&value.previousRank===null&&typeof body.previousPeriod==='string');
  const day=value=>typeof value==='string'&&SHORTDRAMAS_DAY.test(value);
  return record(body)&&(body.period===undefined?date===undefined:day(body.period)&&(date===undefined||body.period===date)
    &&(body.previousPeriod===null||day(body.previousPeriod)&&body.previousPeriod<body.period))
@@ -516,7 +517,8 @@ export function createDataSource({origin,socketPath=null,selectionEvidenceRoot=n
     ...body.period===undefined?{}:{period:body.period,previousPeriod:body.previousPeriod},observedAt:body.observedAt,cachedAt:body.cachedAt,
     fromCache:true,stale:body.stale,returned:body.returned,requested:body.requested,offset:body.offset,
     items:body.items.map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,metricType:item.metricType,metricValue:item.metricValue,
-     changeType:item.changeType,changeAmount:item.changeAmount,...item.previousRank===undefined?{}:{previousRank:item.previousRank},directors:item.directors.map(({name,role})=>({name,role})),
+     changeType:item.changeType,changeAmount:item.changeAmount,...item.previousRank===undefined?{}:{previousRank:item.previousRank},
+     ...item.previousRankAmbiguous===true?{previousRankAmbiguous:true}:{},directors:item.directors.map(({name,role})=>({name,role})),
      writers:item.writers.map(({name,role})=>({name,role})),actors:item.actors.map(({name,role})=>({name,role})),
      heatTrend:item.heatTrend.map(({date,value})=>({date,value})),companies:[...item.companies],description:item.description}))};
   },

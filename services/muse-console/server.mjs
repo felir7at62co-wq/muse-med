@@ -64,7 +64,7 @@ import {reserveSchema,mayPick,addPick,removePick,stationReserve,readReserve,work
 import {reserveBody} from './pages/reserve.mjs';
 import {adxNotice} from './pages/adx-connector.mjs';
 import {shortdramasNotice,SHORTDRAMAS_WHY,SHORTDRAMAS_REASONS} from './pages/shortdramas-connector.mjs';
-import {SHORTDRAMAS_BOARDS,SHORTDRAMAS_FAILURES,isShortdramasBoard} from './shortdramas.mjs';
+import {SHORTDRAMAS_BOARDS,SHORTDRAMAS_FAILURES,isShortdramasBoard,creatorRevision,recoverCreatorView} from './shortdramas.mjs';
 import {rankChoice,beijingDay} from './rank-choice.mjs';
 import {accountsBody} from './pages/accounts.mjs';
 import {peopleSchema,overridesOf,withManagers,peopleLog} from './people.mjs';
@@ -1002,7 +1002,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
  async function shortdramasConnector(ctx,params){
   const here=params.get('c')==='shortdramas';
   const status=typeof sources.data.shortdramasStatus==='function'?await sources.data.shortdramasStatus(dataViewer(ctx)).catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};}):null;
-  return {status,probe:shortdramasProbe,notice:here?shortdramasNotice(params):null,syncNotice:here?takeShortdramasNotice(ctx,params):null,
+  return {status:status??{error:'incompatible'},probe:shortdramasProbe,notice:here?shortdramasNotice(params):null,syncNotice:here?takeShortdramasNotice(ctx,params):null,
    focused:here,now:ctx.now,warnMs:config.connectorWarnDays*86_400_000};
  }
 
@@ -2416,7 +2416,7 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
    }catch(error){if(!stationDown(res,ctx,error))throw error;return;}
    if(path==='/data'&&sources.data)try{
     const view=params.get('view'),admin=manages(ctx.scope);
-    if(view==='shortdramas'){
+    if(view==='shortdramas'||recoverCreatorView(params)){
      const board=params.get('board')??'hongguo_hot';
      if(!isShortdramasBoard(board))throw status('invalid_action',400);
      // A 采集日 is the Beijing date of one stored read of the board; without one the newest read is shown.
@@ -2426,16 +2426,23 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
       snapshot=typeof sources.data.shortdramasSnapshot==='function'
        ?await sources.data.shortdramasSnapshot(dataViewer(ctx),{board,offset:(current-1)*25,limit:25,...date?{date}:{}}):{state:'incompatible'};
      }catch(error){
-      if(error?.name!=='SourceError'||error.code!=='incompatible')throw error;
-      snapshot={state:'incompatible'};
+      if(error?.name!=='SourceError'||error.code==='invalid')throw error;
+      const state=error.code;
+      const code=({incompatible:200,signin:401,forbidden:403,rate_limited:429,timeout:503,unreachable:503,unavailable:503})[state]??502;
+      page(res,ctx,{active:'data',title:'数据榜 · 创作者中心',code,headers:code===503?{'retry-after':'30'}:undefined,
+       body:shortdramasBoardBody({base,admin,board,page:current,snapshot:{state},date})});return;
+     }
+     // History keeps only the last successful read of each day. Do not splice two revisions.
+     if(snapshot.state==='ok'&&date&&params.has('snapshotAt')&&params.get('snapshotAt')!==creatorRevision(snapshot).snapshotAt){
+      page(res,ctx,{active:'data',title:'数据榜 · 创作者中心',body:shortdramasBoardBody({base,admin,board,page:current,snapshot:{state:'replaced'},date})});return;
      }
      // The board's 采集日 to choose from; a station that keeps no history, or cannot list it now, leaves the choice out.
-     if(typeof sources.data.shortdramasPeriods==='function')try{periods=(await sources.data.shortdramasPeriods(dataViewer(ctx),{board})).periods;}
+     if(snapshot.state!=='incompatible'&&typeof sources.data.shortdramasPeriods==='function')try{periods=(await sources.data.shortdramasPeriods(dataViewer(ctx),{board})).periods;}
      catch(error){if(error?.name!=='SourceError')throw error;}
      if(snapshot.state==='ok'){
       const last=pageAt(current,snapshot.returned,25).number;
       if(last!==current){
-       const next=new URLSearchParams({view:'shortdramas',...board==='hongguo_hot'?{}:{board},...date?{date}:{},...last===1?{}:{page:String(last)}});
+       const next=new URLSearchParams({view:'shortdramas',board,...date?{date}:{},...creatorRevision(snapshot),...last===1?{}:{page:String(last)}});
        redirect(res,base+'/data?'+next+'#list');return;
       }
      }
@@ -2502,11 +2509,16 @@ export function createConsole({config,prices,gateway,records,state,org,secret,so
      if(!admin)throw status('administrator_required',403);
      // The accounts and the 绿泡泡 collector are read on their own: one the station cannot answer leaves the rest of the page.
      const apart=read=>read.catch(error=>{if(error?.name!=='SourceError')throw error;return {error:error.code};});
-     const [settings,collectors,douyin,lvpaopao,adx,shortdramas]=await Promise.all([sources.data.settings(dataViewer(ctx)),sources.data.collectors(dataViewer(ctx)),
+     // Keep healthy sections usable on partial outages. Do not turn a denied read into an editable default.
+     const section=read=>read.catch(error=>{
+      if(error?.name!=='SourceError'||!['timeout','unavailable','unreachable'].includes(error.code))throw error;
+      return null;
+     });
+     const [settings,collectors,douyin,lvpaopao,adx,shortdramas]=await Promise.all([section(sources.data.settings(dataViewer(ctx))),section(sources.data.collectors(dataViewer(ctx))),
       apart(sources.data.douyinAccounts(dataViewer(ctx))),apart(sources.data.lvpaopao(dataViewer(ctx))),adxConnector(ctx,params),shortdramasConnector(ctx,params)]);
      // A form of the ADX or 短剧创作者中心 section says how it went on its own card, not again at the top.
      const said=params.get('c')==='shortdramas'||params.get('c')==='adx'?null:settingsNotice(params);
-     page(res,ctx,{active:'data',title:'数据榜设置',body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,adx:{...adx,now:ctx.now,warnMs:config.connectorWarnDays*86_400_000},shortdramas,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
+     page(res,ctx,{active:'data',title:'数据榜设置',code:!settings&&!collectors?503:200,headers:!settings&&!collectors?{'retry-after':'30'}:undefined,body:dataSettingsBody({base,csrf,settings,collectors,douyin,lvpaopao,adx:{...adx,now:ctx.now,warnMs:config.connectorWarnDays*86_400_000},shortdramas,loginRequested:params.get('n')==='login',notice:said?.text??null,bad:!!said?.bad})});return;
     }
     const board=await dataBoardPage(ctx,params);
     page(res,ctx,{active:'data',title:'数据榜',body:dataBoardBody({base,admin,...board,reserve:await reserveMarks(ctx,params)})});return;

@@ -56,9 +56,11 @@ export interface ShortdramasProbeResult {
 export interface ShortdramasRankedItem extends ShortdramasItem {
   /**
    * The work's rank on `previousPeriod`, matched by book id, or by title when the source gives no id;
-   * null when the work was not on that day's board or when there is no earlier day.
+   * null without an earlier day, for a new arrival or when identity is ambiguous.
    */
   previousRank: number | null;
+  /** True only when a possible match cannot be identified reliably. Never count it as new. */
+  previousRankAmbiguous?: true;
 }
 
 /** A page of one ranking with how old the reading is. */

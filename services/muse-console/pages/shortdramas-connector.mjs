@@ -37,7 +37,11 @@ const STOPPED='已停止读取。重新复制 Cookie，在下面更新凭证后�
  * @returns {{dot:'ok'|'warn'|'bad'|'off',label:string,lines:string[]}} The status pill, its word and the lines under it.
  */
 export function shortdramasConnectorState({status,now=Date.now(),warnMs=0}){
- if(!status||status.error)return {dot:'off',label:'暂不可用',lines:['数据站没给出短剧创作者中心的连接状态，稍后刷新']};
+ if(!status||status.error){
+  const reason=({incompatible:'数据站版本不兼容，请核对管理台与数据站的版本',forbidden:'没有管理权限',
+   signin:'请重新登录 Muse 后查看',rate_limited:'读取过于频繁，请稍后再试'})[status?.error];
+  return {dot:'off',label:'暂不可用',lines:[reason??'数据站没给出短剧创作者中心的连接状态，稍后刷新']};
+ }
  if(!status.saved)return {dot:'off',label:'没填',lines:[]};
  const ends=Date.parse(status.cookieExpiresAt??''),read=status.lastRead??null,tried=read?Date.parse(read.finishedAt):NaN,saved=Date.parse(status.updatedAt??'');
  const lines=[];
@@ -91,9 +95,9 @@ export function shortdramasConnectorCard({base,csrf,status,probe=null,notice=nul
 <button class="btn sm" type="submit"${status.paused?' disabled':''}>同步一次</button></form>`:'';
  const savedAt=saved&&status.updatedAt&&Number.isFinite(Date.parse(status.updatedAt))?`<span class="note">凭证保存于 ${escape(time(Date.parse(status.updatedAt)))}</span>`:'';
  return `<h2 class="st2" id="shortdramas">短剧创作者中心</h2><div class="card cc${focused?' on':''}">
-<span class="st2">${pill(dot,label)}${savedAt}</span>
+<span class="st2">${pill(dot,dot==='ok'?'上次读取成功':label)}${savedAt}</span>
 ${lines.map(line=>`<span class="note">${escape(line)}</span>`).join('')}
-<span class="note">公司数据，凭证由管理员维护。同步只更新所选榜单。</span>
+<span class="note">公司数据，凭证由管理员维护。同步只更新所选榜单。试读只检查红果热榜，不更新榜单。查看每张榜的采集时间可确认新旧。</span>
 ${notice?`<span class="${notice.bad?'bad':'good'}" role="status">${escape(notice.text)}</span>`:''}${syncNotice?`<span class="${syncNotice.bad?'bad':'good'}" role="status">${escape(syncNotice.text)}</span>`:''}${probeLine(probe)}
 ${sync}${acts}${form}</div>`;
 }

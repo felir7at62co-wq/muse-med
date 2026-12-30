@@ -114,17 +114,38 @@ export class ShortdramasService {
     } else reading = await this.store.reading(board, period);
     if (!reading) return null;
     const previous = await this.store.readingBefore(board, reading.period);
-    const byId = new Map<string, number>(), byTitle = new Map<string, number>();
-    for (const item of previous?.items ?? []) {
-      if (item.id !== null && !byId.has(item.id)) byId.set(item.id, item.rank);
-      if (!byTitle.has(item.title)) byTitle.set(item.title, item.rank);
-    }
+    // Index both complete readings before paging. A null entry marks a repeated key.
+    const idOf = (item: ShortdramasItem) => item.id && /^\d+$/.test(item.id) && !/^0+$/.test(item.id) ? item.id : null;
+    const index = (items: ShortdramasItem[]) => {
+      const ids = new Map<string, ShortdramasItem | null>(), titles = new Map<string, ShortdramasItem | null>();
+      for (const item of items) {
+        const id = idOf(item);
+        if (id) ids.set(id, ids.has(id) ? null : item);
+        titles.set(item.title, titles.has(item.title) ? null : item);
+      }
+      return { ids, titles };
+    };
+    const now = index(reading.items), then = index(previous?.items ?? []);
+    const compare = (item: ShortdramasItem) => {
+      const id = idOf(item);
+      const ambiguous = { previousRank: null, previousRankAmbiguous: true } as const;
+      if (id && then.ids.has(id)) {
+        const match = then.ids.get(id);
+        return match && now.ids.get(id) === item ? { previousRank: match.rank } : ambiguous;
+      }
+      const prior = then.titles.get(item.title);
+      if (prior === undefined) return { previousRank: null };
+      if (!prior || now.titles.get(item.title) !== item) return ambiguous;
+      // Different IDs cannot match. A renamed work may already own the previous rank.
+      const priorId = idOf(prior);
+      if (priorId && (id || now.ids.has(priorId))) return ambiguous;
+      return { previousRank: prior.rank };
+    };
     const age = this.now() - Date.parse(reading.observedAt);
     return { source: SHORTDRAMAS_SOURCE, sourceUrl: `${SHORTDRAMAS_ORIGIN}/`, board, period: reading.period, previousPeriod: previous?.period ?? null,
       observedAt: reading.observedAt, cachedAt: reading.observedAt, fromCache: true,
       stale: age < 0 || age >= this.cacheMs, returned: reading.items.length, requested: 100, offset,
-      items: reading.items.slice(offset, offset + limit).map(item => ({ ...item,
-        previousRank: previous === null ? null : (item.id === null ? byTitle.get(item.title) : byId.get(item.id)) ?? null })) };
+      items: reading.items.slice(offset, offset + limit).map(item => ({ ...item, ...compare(item) })) };
   }
 
   /** The Beijing days with a stored reading of one board, newest first. */

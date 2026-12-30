@@ -2,6 +2,7 @@
 import {gzipSync} from 'node:zlib';
 import {formToken, readForm} from './forms.mjs';
 import {manages} from './access.mjs';
+import {creatorEntry} from './shortdramas.mjs';
 import {readerContent} from './fanqie-reader.mjs';
 import {reviewPage} from './fanqie-review.mjs';
 import {rankingBootstrap,rankingCovers,rankingPage,viewerVersion} from './fanqie-ranking.mjs';
@@ -22,8 +23,8 @@ import {beginCovers,grantedCovers,storedBookImage,storedDramaImage,withCovers} f
 
 // Keep the existing production station's destinations. Only managers get its settings link.
 function dataBoardViews(base, admin) {
-  const views = [['board','榜单'],['topics','题材'],['reserve','储备'],...admin ? [['settings','设置']] : []];
-  return views.map(([id,label]) => ({label,href:base+'/data?view='+id}));
+  const views = [['board','榜单'],['topics','题材'],['shortdramas','创作者中心'],['reserve','储备'],...admin ? [['settings','设置']] : []];
+  return views.map(([id,label]) => ({label,href:id==='shortdramas'?creatorEntry(base):base+'/data?view='+id}));
 }
 
 const writable = ctx => ctx.config.fanqieIP === 'on';

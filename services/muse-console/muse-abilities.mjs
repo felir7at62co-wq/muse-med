@@ -579,7 +579,7 @@ export function abilitiesFor(reach){
  if(sources.data)add({name:'data.shortdramas',kind:'read',title:'短剧创作者中心作品榜',asker:'account',
   summary:'只读数据站已保存的短剧创作者中心平台榜，不发起同步；not-synced 表示尚无快照（或那一天没有采集），stale 表示快照已过期。与红果全量、ADX 和自营作品分开。'
    +'每天留当天最后一次读数：period 是这份榜的北京日期，previousPeriod 是更早一天有读数的日期（没有就是 null），用它当 date 可以往前翻。'
-   +'每部的 previousRank 是它在 previousPeriod 那天的名次，null 表示那天不在榜上；changeType、changeAmount 是来源自己给的变化。',
+   +'previousRank 是前次采集的名次。previousRankAmbiguous 为 true 表示无法比较。仅在有 previousPeriod、无歧义且 previousRank 为 null 时才算新上榜。changeType、changeAmount 是来源自己给的变化。',
   args:{board:'hongguo_hot、hongguo_rating、hongguo_upcoming、douyin_hot，默认 hongguo_hot',offset:'从第几条开始，0–99，默认 0',limit:'每页 1–25，默认 10',
    date:'哪一天的榜，北京日期 YYYY-MM-DD；不填是最新一次'},
   run:async(ctx,args)=>{
@@ -597,7 +597,8 @@ export function abilitiesFor(reach){
     fromCache:answer.fromCache,stale:answer.stale,returned:answer.returned,requested:answer.requested,offset:answer.offset,
     items:answer.items.filter(item=>!held({title:item.title})).map(item=>({id:item.id,rank:item.rank,title:item.title,genreType:item.genreType,
      metricType:item.metricType,metricValue:item.metricValue,changeType:item.changeType,changeAmount:item.changeAmount,
-     ...item.previousRank===undefined?{}:{previousRank:item.previousRank}}))};
+     ...item.previousRank===undefined?{}:{previousRank:item.previousRank},
+     ...item.previousRankAmbiguous===true?{previousRankAmbiguous:true}:{}}))};
   }});
 
  if(sources.data)add({name:'data.adx',kind:'read',title:'ADX 短剧热力榜',asker:'account',

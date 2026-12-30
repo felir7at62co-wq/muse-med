@@ -2,6 +2,7 @@
 import {gzipSync} from 'node:zlib';
 import {escape} from '../html.mjs';
 import {readingList,visiblePhotos} from '../fanqie-first-reader.mjs';
+import {creatorEntry} from '../shortdramas.mjs';
 
 // If the projection later gains a non-catalog field, leave the lists in their original location.
 function catalogOnly(exclusions,reclassified) {
@@ -75,7 +76,8 @@ function firstScreen(page) {
  */
 export function rankingBody({base,csrf,style,boards,mayCheck=false,initial}) {
   const settings=boards.find(b=>b.href===base+'/data?view=settings');
-  const available=['board','topics','reserve'].map(view=>base+'/data?view='+view);
+  const available=['board','topics','shortdramas','reserve'].map(view=>base+'/data?view='+view);
+  available.push(creatorEntry(base));
   const navigation=boards.filter(b=>available.includes(b.href)).map(b=>
     '<a class="dataSettings" href="'+escape(b.href)+'">'+escape(b.label)+'</a>').join('');
   const review=mayCheck?'<button type="button" class="dataSettings" id="openChecks" aria-haspopup="dialog" aria-controls="checks">核查</button>':'';
